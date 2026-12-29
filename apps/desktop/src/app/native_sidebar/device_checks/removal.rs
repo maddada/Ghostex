@@ -14,15 +14,26 @@
 //! another now, or another saved computer has the same, only its saved entry goes.
 #[cfg(not(ghostex_web))]
 use super::mesh::Shown;
+#[cfg(not(ghostex_web))]
+use super::mesh::{end_bringing_in, look, now_ms};
+#[cfg(not(ghostex_web))]
+use super::mesh_answer::No;
+#[cfg(not(ghostex_web))]
+use super::mesh_join::forget_approved;
+#[cfg(not(ghostex_web))]
+use super::mesh_saved::connected_since;
 use super::*;
 #[cfg(not(ghostex_web))]
-use crate::app::owner_security::{computer_keys::ComputerKeys, re_added::another_saved_with};
+use crate::app::owner_security::{
+    computer_keys::ComputerKeys,
+    re_added::{another_saved_with, others_saved},
+};
 use crate::app::window::settings_modal::tabs::remote::your_devices::LetIn;
 use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette::SettingsPalette};
 #[cfg(not(ghostex_web))]
 use ghostex_pair_route::mesh::Listed;
 #[cfg(not(ghostex_web))]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(super) struct Remove {
     /// The saved entry, until it is forgotten.
@@ -46,6 +57,9 @@ pub(super) struct Remove {
     focus: gpui::FocusHandle,
     focused: bool,
     working: bool,
+    /// When the user confirmed it.
+    #[cfg(not(ghostex_web))]
+    pressed: Instant,
     /// Counts the steps, so an answer that comes after its time was up is dropped.
     #[cfg(not(ghostex_web))]
     step: u32,
@@ -55,7 +69,7 @@ pub(super) struct Remove {
 
 impl Remove {
     #[cfg(not(ghostex_web))]
-    fn saved_as(&self) -> Option<&str> {
+    pub(super) fn saved_as(&self) -> Option<&str> {
         self.machine.as_ref()?["id"].as_str()
     }
 
@@ -71,6 +85,17 @@ impl Remove {
     #[cfg(not(ghostex_web))]
     fn own_server(&self) -> Option<&str> {
         self.server.as_deref().filter(|_| !self.shared)
+    }
+
+    /// The no this is. Taken out of the group, the whole computer goes; else other saved entries
+    /// stay, and any of them may be the same computer.
+    #[cfg(not(ghostex_web))]
+    fn no(&self) -> No {
+        let others = match self.member {
+            Some(_) => vec![],
+            None => others_saved(self.saved_as().unwrap_or_default()),
+        };
+        No::to_removed(self.server.as_deref(), self.saved_as(), others)
     }
 
     /// It runs or stopped halfway: closing the page must not drop it, or the computer would keep
@@ -172,6 +197,14 @@ const SAYS_ANOTHER: &str = "It says it is another computer than the one you save
 #[cfg(not(ghostex_web))]
 const CHANGED_PLACE: &str = "Your computers just changed, so nothing more was removed. Look at the list and press Remove… on what is still there.";
 
+#[cfg(not(ghostex_web))]
+const KNOWN_NOW: &str =
+    "Ghostex now knows which of your computers this is. Read this again, then go on.";
+#[cfg(not(ghostex_web))]
+const JUST_CHANGED: &str = "Your computers just changed. Read this again, then go on.";
+#[cfg(not(ghostex_web))]
+const CAME_BACK: &str = "It was connected again meanwhile, so it is still one of your computers. Read this again, then go on.";
+
 /// The place in the group of the member that was `pressed`, else of the computer behind `server`, or
 /// why it stays there. Two members can say they are one server: only the pressed one is certain.
 #[cfg(not(ghostex_web))]
@@ -200,6 +233,11 @@ fn place_in_group(
         Some(_) if !shown.may_change() => (None, Some(NOT_FROM_HERE)),
         place => (place.map(|one| one.id.clone()), None),
     }
+}
+
+#[cfg(not(ghostex_web))]
+fn cant_tell(why: String) -> String {
+    format!("Ghostex can’t tell whether it is one of your computers: {why}")
 }
 
 /// The server of the computer saved as `id`, or why it isn't certain.
@@ -390,6 +428,8 @@ impl GhostexGpuiApp {
             focus: cx.focus_handle(),
             focused: false,
             working: false,
+            #[cfg(not(ghostex_web))]
+            pressed: Instant::now(),
             #[cfg(not(ghostex_web))]
             step: 0,
             error: None,
@@ -689,21 +729,54 @@ impl GhostexGpuiApp {
         }
         #[cfg(not(ghostex_web))]
         {
+            // It registered while the question was open: more stops than the question said.
+            if self.known_since() {
+                return self.ask_anew(cx);
+            }
             let Some(remove) = self.native_sidebar.checks.removal.as_mut() else {
                 return;
             };
             remove.working = true;
+            remove.pressed = Instant::now();
             remove.error = None;
-            // Nothing in the group is certain to be one that is known by neither.
-            if remove.server.is_some() || remove.member.is_some() {
-                self.look_up_the_group(cx)
-            } else {
-                self.end_pairings(cx)
-            }
+            // Also to a click or an approval from a moment ago that still works on it.
+            remove.no().say(cx);
+            self.main_card_without_removed(cx);
+            self.look_up_the_group(cx);
             cx.notify();
         }
         #[cfg(ghostex_web)]
         self.show_on_desktop(cx);
+    }
+
+    /// Whether the server of the computer being removed only became certain after the question.
+    #[cfg(not(ghostex_web))]
+    fn known_since(&self) -> bool {
+        let checks = &self.native_sidebar.checks;
+        let unknown =
+            |remove: &&Remove| remove.server.is_none() && remove.kept.as_deref() == Some(WHICH_ONE);
+        let remove = checks.removal.as_ref().filter(unknown);
+        remove.and_then(Remove::saved_as).is_some_and(|id| {
+            sure_server(checks, id).is_ok_and(|server| another_saved_with(&server, id).is_none())
+        })
+    }
+
+    /// Asks again with what stops, now that it is certain which computer it is.
+    #[cfg(not(ghostex_web))]
+    fn ask_anew(&mut self, cx: &mut Context<Self>) {
+        let checks = &mut self.native_sidebar.checks;
+        // While the page is closed nobody can be asked: Try again asks once it is open.
+        if let Some(removal) = checks.removal.take_if(|_| checks.open) {
+            if let Some(id) = removal.saved_as() {
+                self.review_remote_removal(id, cx);
+            }
+            // Not there any more to ask about: it stays as it was.
+            let asked = &mut self.native_sidebar.checks.removal;
+            if asked.is_none() {
+                *asked = Some(removal);
+            }
+        }
+        self.removal_stopped(KNOWN_NOW.into(), cx);
     }
 
     /// Reads the group as it is now, so a computer is never called removed while it is still in it:
@@ -712,21 +785,31 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     fn look_up_the_group(&mut self, cx: &mut Context<Self>) {
         let step = self.limit_step(Duration::from_secs(60), cx);
+        let Some(remove) = self.native_sidebar.checks.removal.as_ref() else {
+            return;
+        };
+        let no = remove.no();
+        let known = remove.server.is_some() || remove.member.is_some();
+        let before = now_ms();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |app, cx| {
-            let now = super::mesh::look(&executor, false).await;
+            // First, so a connect that is still running can't bring it in after the look.
+            let now = match end_bringing_in(&executor, no, before).await {
+                Ok(()) if known => look(&executor, false).await.map(Some).map_err(cant_tell),
+                Ok(()) => Ok(None),
+                Err(why) => Err(format!(
+                    "A connect to it is still running and couldn’t be ended: {why}"
+                )),
+            };
             let _ = app.update(cx, |app, cx| {
                 if !app.removal_is_at(step) {
                     return;
                 }
                 let shown = match now {
-                    Ok(shown) => shown,
-                    Err(why) => {
-                        let why = format!(
-                            "Ghostex can’t tell whether it is one of your computers: {why}"
-                        );
-                        return app.removal_stopped(why, cx);
-                    }
+                    Ok(Some(shown)) => shown,
+                    // Nothing in the group is certain to be one that is known by neither.
+                    Ok(None) => return app.end_pairings(cx),
+                    Err(why) => return app.removal_stopped(why, cx),
                 };
                 let checks = &mut app.native_sidebar.checks;
                 let Some(remove) = checks.removal.as_ref() else {
@@ -758,10 +841,7 @@ impl GhostexGpuiApp {
                     remove.server = None;
                 }
                 match member {
-                    _ if unsaid => app.removal_stopped(
-                        "Your computers just changed. Read this again, then go on.".into(),
-                        cx,
-                    ),
+                    _ if unsaid => app.removal_stopped(JUST_CHANGED.into(), cx),
                     Some(_) if busy => app.removal_stopped(
                         "Another change to your computers is still running. Try again.".into(),
                         cx,
@@ -810,9 +890,11 @@ impl GhostexGpuiApp {
         };
         // These calls have limits of their own.
         remove.step += 1;
+        let mut step = remove.step;
         let (server, pressed) = (remove.server.clone(), remove.pairing.clone());
         let own_server = remove.own_server().map(str::to_owned);
         let machine = remove.saved_as().map(str::to_owned);
+        let executor = cx.background_executor().clone();
         cx.spawn(async move |app, cx| {
             let ended = async {
                 let ask = |path: &'static str, params: Value, timeout: Duration| {
@@ -828,6 +910,14 @@ impl GhostexGpuiApp {
                     machine.as_deref(),
                     own_server.as_deref(),
                     pressed.as_deref(),
+                );
+                // An Approve they didn't use yet ends with them.
+                let ends = |one: &&Value| end.iter().any(|id| one["id"] == id.as_str());
+                let devices = answer["devices"].as_array().into_iter().flatten();
+                forget_approved(
+                    devices
+                        .filter(ends)
+                        .filter_map(|one| one["deviceKeyId"].as_str()),
                 );
                 for device in end {
                     let params = json!({ "deviceId": device });
@@ -845,12 +935,33 @@ impl GhostexGpuiApp {
                 Ok::<Value, String>(answer)
             }
             .await;
+            // Its own app may have connected the two while the pairing was still there.
+            let mut now = None;
+            if server.is_some() && ended.is_ok() {
+                let limit = Duration::from_secs(60);
+                step = app
+                    .update(cx, |app, cx| app.limit_step(limit, cx))
+                    .unwrap_or(step);
+                now = Some(look(&executor, false).await);
+            }
             let _ = app.update(cx, |app, cx| match ended {
                 Ok(answer) => {
                     if let Some(view) = app.native_sidebar.checks.controls.view.clone() {
                         view.update(cx, |view, cx| view.paired_devices_answered(&answer, cx));
                     }
-                    app.forget_saved(cx);
+                    if !app.removal_is_at(step) {
+                        return;
+                    }
+                    if app.known_since() {
+                        return app.ask_anew(cx);
+                    }
+                    match now.transpose() {
+                        Ok(now) => match now.and_then(|now| app.changed_since(now)) {
+                            Some(why) => app.removal_stopped(why.into(), cx),
+                            None => app.forget_saved(cx),
+                        },
+                        Err(why) => app.removal_stopped(cant_tell(why), cx),
+                    }
                 }
                 Err(why) => app.removal_stopped(
                     format!("It may still be able to open this computer: {why}"),
@@ -861,6 +972,27 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// What the question has to say first, where the group as it is `now` still has the computer or
+    /// can't be told any more. Try again then takes it out.
+    #[cfg(not(ghostex_web))]
+    fn changed_since(&mut self, now: Shown) -> Option<&'static str> {
+        let checks = &mut self.native_sidebar.checks;
+        let remove = checks.removal.as_mut()?;
+        let (member, stays) = place_in_group(&now, remove.server.as_deref(), None);
+        if member.is_none() && (stays.is_none() || stays == remove.stays) {
+            return None;
+        }
+        let why = member.as_ref().map_or(JUST_CHANGED, |_| CAME_BACK);
+        if stays == Some(SAME_ID) {
+            remove.server = None;
+        }
+        (remove.member, remove.stays) = (member, stays);
+        if !checks.mesh.busy {
+            checks.mesh.shown = Some(now);
+        }
+        Some(why)
+    }
+
     /// Last, this computer forgets the saved entry.
     #[cfg(not(ghostex_web))]
     fn forget_saved(&mut self, cx: &mut Context<Self>) {
@@ -868,6 +1000,19 @@ impl GhostexGpuiApp {
         let Some(remove) = checks.removal.as_ref().filter(|remove| remove.working) else {
             return;
         };
+        // The user connected it again while this still ran.
+        let anew = |id: &str| connected_since(id, remove.pressed);
+        if remove.saved_as().is_some_and(anew) {
+            let stays = format!(
+                "{} was connected again meanwhile, so it stays.",
+                remove.name
+            );
+            self.say_if_unseen("info", stays.clone(), "", String::new(), cx);
+            let checks = &mut self.native_sidebar.checks;
+            checks.removal = None;
+            checks.notice = Some(stays);
+            return cx.notify();
+        }
         let title = format!("Removed {}.", remove.name);
         let stays = remove.stays.map(str::to_owned);
         let mut more: Vec<String> = stays.into_iter().chain(remove.kept.clone()).collect();

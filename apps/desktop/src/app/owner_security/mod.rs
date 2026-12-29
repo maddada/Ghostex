@@ -2358,15 +2358,17 @@ pub(crate) fn answerer(transport: &Transport) -> Answerer {
 }
 
 /// Shows the system prompt with the request's summary, signs the request with this computer's
-/// approver key (enrolling it on that gxserver the first time) and approves it there.
+/// approver key (enrolling it on that gxserver the first time) and approves it there. The user
+/// pressed Approve at `pressed`.
 pub(crate) fn approve_request(
     transport: &Transport,
     request: &ApprovalRequest,
+    pressed: std::time::Instant,
 ) -> Result<(), String> {
     sign_approval(transport, request)?;
     // The computer let in here may connect back in a moment, and then comes in with the others.
     if matches!(transport, Transport::Local) {
-        crate::app::native_sidebar::device_checks::mesh_join::note_approved(request);
+        crate::app::native_sidebar::device_checks::mesh_join::note_approved(request, pressed);
     }
     Ok(())
 }
@@ -2515,7 +2517,7 @@ fn approve_local_request(id: &str) -> Result<ApprovalRequest, String> {
         )
         .map_err(|_| "This request is no longer waiting.".to_string())
     })?;
-    approve_request(&transport, &request)?;
+    approve_request(&transport, &request, std::time::Instant::now())?;
     Ok(request)
 }
 
@@ -2569,7 +2571,7 @@ pub(crate) fn approve_own_call(transport: &Transport, status: u16, body: &str) -
         log::info!("own call not prompted: another approval prompt is open");
         return None;
     }
-    let approved = approve_request(transport, &request);
+    let approved = approve_request(transport, &request, std::time::Instant::now());
     PROMPT_OPEN.store(false, std::sync::atomic::Ordering::Release);
     match approved {
         Ok(()) => Some(request.id),

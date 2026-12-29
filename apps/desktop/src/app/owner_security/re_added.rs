@@ -166,6 +166,12 @@ pub(crate) fn another_saved_with(server_id: &str, machine_id: &str) -> Option<St
         .map(|(id, ..)| id)
 }
 
+/// The entries in Settings > Devices beside `machine_id`.
+pub(crate) fn others_saved(machine_id: &str) -> Vec<String> {
+    let saved = configured_machine_ids().into_iter().flatten();
+    saved.filter(|id| id != machine_id).collect()
+}
+
 /// The machine ids in Settings > Devices now; `None` when the settings say nothing about remote
 /// machines (not read yet), so nothing counts as removed.
 pub(crate) fn configured_machine_ids() -> Option<HashSet<String>> {
