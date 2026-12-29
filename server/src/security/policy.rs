@@ -133,6 +133,8 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     // GBot Settings: another computer, computer use and an approval level above ask are yours
     // alone (CDXC:GBots 2026-12-11 at `Asker::of` in server/src/gbots/endpoint.rs).
     crate::gbots::GBOTS_ENDPOINT,
+    // Settings > Projects: Enable leads for this project (agents/lead_links/project_switch.rs).
+    crate::agents::lead_links::PROJECT_LEADS_ENDPOINT,
     // A page's copy online and Send to Claude, the user's own click only (`makes_owner_clicks` below).
     crate::sharing::SHARING_ENDPOINT,
     crate::visual_pages::SEND_PAGE_TO_CLAUDE_ENDPOINT,

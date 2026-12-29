@@ -44,7 +44,8 @@ Usage:
 
 Behavior:
   Unlocked only when the user invokes the *Lead Boost or asks for `ghostex lead`
-  (\"use ghostex leads command\"). Stays a regular chat where you discuss and
+  (\"use ghostex leads command\"), or enabled leads for the project in Settings >
+  Projects. Stays a regular chat where you discuss and
   build directly with the user while spinning up workers whose final results,
   approvals, secret cards and Live pages route back to you.
   `ghostex leads` is an alias for `ghostex lead`.

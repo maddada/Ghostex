@@ -640,6 +640,7 @@ impl<'a> DomainRepository<'a> {
         self.db
             .execute("DELETE FROM projects WHERE projectId = ?1", [project_id])
             .map_err(sql_error)?;
+        crate::agents::lead_links::forget_project(self.db, project_id)?;
         Ok(current)
     }
 

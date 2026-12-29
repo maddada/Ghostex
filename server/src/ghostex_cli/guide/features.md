@@ -266,6 +266,7 @@ How each project is set up, and what they all share.
 - **Key capabilities**:
   - **On a project's page**: **Run in new worktrees**, **Extra docs folder**, **Linear key** (and with Beads on, **Ticket key** and **Beads folder**), its cloud box, and what each custom view opens. A row shows the value in use and whose it is: **Only here**, **Shared** or **Its own file** (a setup file of the project such as `.cursor/worktrees.json`, once trusted).
   - **Change** opens the row: **Save for <project>** keeps it for that project, **Save for every project** shares it. **Put back** returns to the shared value; the page's **⋯** puts all changes back.
+  - **Enable leads for this project**, under **Power User Flags** at the bottom of a project's page: its chats (and its worktrees' chats) may start leads without you asking in each chat. A lead works with you and starts other chats that report back to it. Off at first, because leads use far more tokens than coordinators. Only you can turn it on, in the app; an agent can't.
   - **For every project**, closed at the bottom of the list: the shared command and docs folder, and **New worktrees go in**, **New projects go in**, **Chats without a project start in** and **Folders Files looks for docs in**.
 - **CLI & settings**: `ghostex settings get|set <key>`. Settings: `globalWorktreeCommand`, `globalDocsDirectory`, `globalWorktreesFolder`, `defaultProjectsFolder`, `noProjectChatsFolder`, `manageAdditionalDocsFolders`.
 
