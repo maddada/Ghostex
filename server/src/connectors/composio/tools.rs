@@ -26,8 +26,6 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a failed `tools/list` waits before a read tries again on its own.
 const LIST_RETRY_AFTER: Duration = Duration::from_secs(60);
-/// How long agents' tool lists wait for Composio's.
-const AGENTS_WAIT: Duration = Duration::from_secs(10);
 
 fn hidden(name: &str) -> bool {
     HIDDEN_TOOLS.iter().any(|hidden| name.contains(hidden))
@@ -149,39 +147,6 @@ pub(crate) fn mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
     if list_due(paths, workspace) {
         let _ = refresh(paths, workspace);
     }
-    listed_tools(paths, workspace)
-}
-
-/// [`mcp_tools`] for agents' lists, where the other connectors' tools wait for Composio's: after
-/// [`AGENTS_WAIT`] what is known so far. A list that comes later announces itself.
-pub(crate) fn agents_mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
-    if list_due(paths, workspace) {
-        let (done, finished) = std::sync::mpsc::channel();
-        let (paths, workspace) = (paths.clone(), workspace.to_string());
-        std::thread::spawn(move || {
-            let _ = refresh(&paths, &workspace);
-            let _ = done.send(());
-        });
-        let _ = finished.recv_timeout(AGENTS_WAIT);
-    }
-    listed_tools(paths, workspace)
-}
-
-/// One more try at a list that failed; `true` once there is nothing left to try. [`refresh`]
-/// announces the tools itself.
-pub(crate) fn retry_list(paths: &GxserverPaths, workspace: &str) -> bool {
-    if !list_missing(paths, workspace) {
-        return true;
-    }
-    list_due(paths, workspace) && refresh(paths, workspace).is_ok()
-}
-
-/// Signed in, and Composio hasn't given its tools since gxserver started.
-pub(crate) fn list_missing(paths: &GxserverPaths, workspace: &str) -> bool {
-    account::signed_in(paths, workspace) && !with_live(paths, workspace, |live| live.listed)
-}
-
-fn listed_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
     if !account::signed_in(paths, workspace) {
         return Vec::new();
     }
@@ -206,6 +171,20 @@ fn listed_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
             })
             .collect()
     })
+}
+
+/// One more try at a list that failed; `true` once there is nothing left to try. [`refresh`]
+/// announces the tools itself.
+pub(crate) fn retry_list(paths: &GxserverPaths, workspace: &str) -> bool {
+    if !list_missing(paths, workspace) {
+        return true;
+    }
+    list_due(paths, workspace) && refresh(paths, workspace).is_ok()
+}
+
+/// Signed in, and Composio hasn't given its tools since gxserver started.
+pub(crate) fn list_missing(paths: &GxserverPaths, workspace: &str) -> bool {
+    account::signed_in(paths, workspace) && !with_live(paths, workspace, |live| live.listed)
 }
 
 /// The workspace's app list for Settings: connected apps first, then the suggestions.

@@ -6,8 +6,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -28,33 +29,56 @@ use super::pick::{self, Route};
 const QUICK: Duration = Duration::from_secs(60);
 /// An agent's tool list: the helper gives up on its own after a little longer.
 const LIST: Duration = Duration::from_secs(20);
+/// This computer's services for a tool list, within `LIST`. A first start of Executor takes about 12.
+const SERVICES_WITHIN: Duration = Duration::from_secs(15);
 /// Settings' read: the page waits 15 seconds for its whole answer.
 const READ: Duration = Duration::from_secs(8);
 /// A tool call: Executor ends a program after 5 minutes, and Composio's slowest tools take a few.
 const LONG: Duration = Duration::from_secs(7 * 60);
 
 /// The tools a workspace's agents get from this computer's own connectors. Blocking.
+///
+/// CDXC:Connectors 2026-12-30 WHY:
+/// One answer carries every connector's tools, so a silent service must not hold back the others'. Codex gives a server 30 seconds to start and list its tools and by default takes no later ones (codex-cli 0.180.0), and another computer waits [`LIST`]: both services are asked at once and share one limit. The retries announce what comes later.
 pub(crate) fn local_workspace_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
-    let mut tools = composio::agents_mcp_tools(paths, workspace);
+    let until = Instant::now() + SERVICES_WITHIN;
+    let from_composio = {
+        let (paths, workspace) = (paths.clone(), workspace.to_string());
+        in_background(move || composio::mcp_tools(&paths, &workspace))
+    };
+    let from_executor = in_background(|| match executor::enabled() {
+        true => executor::agent_tools(),
+        false => Ok(Vec::new()),
+    });
+    let left = || until.saturating_duration_since(Instant::now());
+    let mut tools = from_composio.recv_timeout(left()).unwrap_or_default();
     if composio::list_missing(paths, workspace) {
         let (paths, workspace) = (paths.clone(), workspace.to_string());
         RETRIES.ask_again(&format!("composio {workspace}"), move || {
             !connectors_enabled(&paths) || composio::retry_list(&paths, &workspace)
         });
     }
-    if executor::enabled() {
-        // A workspace whose Executor can't answer still gets its Composio tools.
-        match executor::agent_tools() {
-            Ok(executor_tools) => tools.extend(executor_tools),
-            Err(_) => {
-                let paths = paths.clone();
-                RETRIES.ask_again("executor", move || {
-                    !connectors_enabled(&paths) || executor::retry_list()
-                });
-            }
+    match from_executor.recv_timeout(left()) {
+        Ok(Ok(executor_tools)) => tools.extend(executor_tools),
+        _ => {
+            let paths = paths.clone();
+            RETRIES.ask_again("executor", move || {
+                !connectors_enabled(&paths) || executor::retry_list()
+            });
         }
     }
     tools
+}
+
+/// Runs `read` on a thread of its own. Without a thread the receiver ends at once.
+fn in_background<T: Send + 'static>(read: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    let (done, finished) = mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("connector-tools".into())
+        .spawn(move || {
+            let _ = done.send(read());
+        });
+    finished
 }
 
 /// `{id, name}`: how the main computer finds the workspace (peer.rs).
