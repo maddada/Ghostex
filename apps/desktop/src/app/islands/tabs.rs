@@ -11,6 +11,7 @@ use gpui::{
 use gpui_component::ElementExt as _;
 
 use super::bar::{SPEAKER, TEXT, button, dot, sound, tab_icon, text_width, title};
+use super::middle::Middle;
 use super::stage::{CloseAsked, IslandsStage, on_stage};
 use crate::app::consts::WORKAREA_VIEW_TAB_GAP;
 use crate::app::helpers::*;
@@ -254,6 +255,8 @@ impl IslandsStage {
         let whole = text_width(&face.title, TEXT, window);
         let cut = (whole > room).then(|| face.title.clone());
         let speaker = self.speaker(tab.content.id, face, cx);
+        let middle = Middle::new(scale, window);
+        let words = middle.line(TEXT * scale, window);
         let (places, strip) = {
             let bars = self.bars.borrow();
             let bar = bars.get(&island)?;
@@ -356,9 +359,9 @@ impl IslandsStage {
             .when_some(cut, |tab, whole| {
                 tab.tooltip(move |window, cx| titlebar_tooltip(whole.clone(), window, cx))
             })
-            .child(tab_icon(face, ICON * scale))
+            .child(tab_icon(face, middle.icon(ICON * scale)))
             .child(match readable(whole, room) {
-                true => title(face, TEXT * scale).flex_1(),
+                true => words.of(title(face, TEXT * scale)).flex_1(),
                 false => div().flex_1(),
             })
             .children(speaker)

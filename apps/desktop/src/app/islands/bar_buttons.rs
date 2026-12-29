@@ -32,6 +32,7 @@ use serde_json::Value;
 
 use super::bar::{BUTTON, GAP, text_width};
 use super::chats::shell_id;
+use super::middle::Middle;
 use super::middle_click::BarButton;
 use super::new_pane_menu::PinnedView;
 use super::stage::IslandsStage;
@@ -39,6 +40,7 @@ use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, WORKAREA_HEADER_COMPACT_WIDTH};
 use crate::app::helpers::{HEADER_ICON_BOX, HeaderSlot, TabStrip};
 use crate::app::model::TitlebarMode;
+use crate::app::native_chat::session_details::{RING, RING_LABEL};
 use crate::app::native_sidebar::menus::MenuOwner;
 use crate::app::render::workarea_header::header_pins::HeaderSlotState;
 
@@ -211,13 +213,18 @@ impl IslandsStage {
     ) -> Vec<AnyElement> {
         let session = shell_id(tile.content().id);
         let scale = self.scale;
+        let middle = Middle::new(scale, window);
+        let percent = middle.line(RING_LABEL * scale, window);
         let buttons = self.app.update(cx, |app, cx| {
             let mut button = |slot| match slot {
                 HeaderSlot::Voice => Some(
                     app.render_workarea_header_voice_button(scale, cx)
                         .into_any_element(),
                 ),
-                HeaderSlot::SessionDetails => app.render_session_details_button(session, scale, cx),
+                HeaderSlot::SessionDetails => {
+                    let on_middle = Some((middle.icon(RING * scale), percent));
+                    app.render_session_details_button(session, scale, on_middle, cx)
+                }
                 HeaderSlot::Share => app.render_share_button(session, scale, cx),
                 HeaderSlot::Popout => app.render_popout_button(session, scale, cx),
                 HeaderSlot::NewPane => None,
