@@ -105,7 +105,7 @@ const OTHER_ACTORS: &[&str] = &[
     "collabGuest",
 ];
 
-/// An agent on Skip permissions started a terminal with its command (agents/own_terminal.rs). The
+/// An agent on Skip permissions started a terminal with a command (agents/own_terminal.rs). The
 /// user sees that terminal in the sidebar, so it is logged without a bell.
 pub(crate) const AGENT_TERMINAL: &str = "terminal.agentOpen";
 

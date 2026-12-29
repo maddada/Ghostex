@@ -230,6 +230,22 @@ async fn only_its_own_new_terminal_in_its_own_project() {
         rig.starts(start, &file, project, &terminal).await,
         "a user's caller, as before"
     );
+    // One the user closed and the chat reopened.
+    let (status, body) = call(
+        &rig.state,
+        "/api/createSession",
+        &token,
+        json!({ "projectId": project, "kind": "terminal", "title": "Dev server", "restoredFromSessionId": users }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let reopened = &body["result"]["session"];
+    assert!(
+        reopened["runtimeSettings"]["openedByChat"].is_null(),
+        "{reopened}"
+    );
+    let reopened = reopened["sessionId"].as_str().expect("sessionId");
+    assert!(!rig.starts(start, &token, project, reopened).await);
     // One that ran before.
     let ran = rig.new_terminal(&token, project, json!({})).await;
     let db = crate::storage::open_gxserver_database(&rig.state.paths).expect("database");
@@ -340,6 +356,11 @@ async fn an_allowed_start_is_in_the_security_log_with_its_chat_and_command() {
             entry.action == "terminal.agentOpen" && entry.target.as_deref() == Some(target.as_str())
         })
         .expect("an entry");
-    assert!(logged.summary.contains("bun run dev"), "{}", logged.summary);
+    assert!(
+        logged.summary.contains("runs bun in ") && logged.summary.ends_with("shop"),
+        "{}",
+        logged.summary
+    );
+    assert!(!logged.summary.contains("run dev"), "{}", logged.summary);
     assert_eq!(logged.actor.kind, "session");
 }

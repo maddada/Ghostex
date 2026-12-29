@@ -18,9 +18,6 @@ use crate::server::AppState;
 /// writes it, from the token of the caller that created the terminal.
 pub(crate) const OPENED_BY_CHAT_KEY: &str = "openedByChat";
 
-/// The longest command the security log keeps.
-const LOGGED_COMMAND_CHARS: usize = 300;
-
 /// Notes the calling chat on a plain terminal it just created, and answers the session as saved.
 /// Any opener the request named is gone by now (`guard_create_session_params`).
 pub(crate) fn note_opener(
@@ -37,8 +34,14 @@ pub(crate) fn note_opener(
         return Ok(session);
     };
     let text = |key: &str| session.get(key).and_then(Value::as_str);
-    let restored =
-        text("restoredFromSessionId").is_some() || text("restoredFromHistoryId").is_some();
+    // A terminal the user closed and this chat reopened is not the chat's own.
+    let restored = ["restoredFromSessionId", "restoredFromHistoryId"]
+        .iter()
+        .any(|key| {
+            session
+                .pointer(&format!("/hiddenMetadata/{key}"))
+                .is_some_and(|value| !value.is_null())
+        });
     if restored || text("kind") != Some("terminal") {
         return Ok(session);
     }
@@ -218,29 +221,35 @@ pub(crate) async fn lets_through(
         let db = crate::storage::open_gxserver_database(&read_state.paths).ok()?;
         let settings = read_agent_settings(&db).ok()?;
         let repository = DomainRepository::new(&db, read_state.metadata.server_id.as_str());
-        read_saved(
+        let saved = read_saved(
             &repository,
             &settings,
             (&read_chat.0, &read_chat.1),
             (&terminal.0, &terminal.1),
         )
-        .ok()
+        .ok()?;
+        let folder = folder_of(&repository, (&terminal.0, &terminal.1)).unwrap_or_default();
+        Some((saved, folder))
     })
     .await;
+    let Some((saved, folder)) = saved else {
+        return false;
+    };
     let allowed = match saved {
-        Some(Saved::Allowed) => true,
-        Some(Saved::AskHost) => {
+        Saved::Allowed => true,
+        Saved::AskHost => {
             crate::acp::channel::current_approval_level(state, &chat.0, &chat.1).await
                 == AcpApprovalLevel::FullAccess
         }
-        Some(Saved::Refused) | None => false,
+        Saved::Refused => false,
     };
     if allowed {
-        let command = logged_command(&text("startupText"));
+        let command = text("startupText");
+        let program = logged_program(&command).unwrap_or("a command");
         crate::audit::record(
             crate::audit::Action::new(
                 crate::audit::AGENT_TERMINAL,
-                format!("Asked to start a terminal that runs: {command}"),
+                format!("Asked to start a terminal that runs {program} in {folder}"),
             )
             .target(format!("{}:{}", chat.0, chat.1)),
             crate::audit::Actor::current(),
@@ -251,19 +260,35 @@ pub(crate) async fn lets_through(
     allowed
 }
 
-/// `command` as the security log keeps it: on one line, without anything that looks like a key, and
-/// cut short. Any agent can read the log, so a key a command carries stays out of it; keys go
-/// before the cut, which could leave half of one. A plain password is not recognised.
-fn logged_command(command: &str) -> String {
-    use ghostex_gx_chat_core::composer::secret_like::mask_key_fragments;
-    mask_key_fragments(command)
-        .unwrap_or_else(|| command.to_string())
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(LOGGED_COMMAND_CHARS)
-        .collect()
+/// The folder a terminal opens in: its own, else its project's.
+fn folder_of(repository: &DomainRepository<'_>, terminal: (&str, &str)) -> Option<String> {
+    let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
+    let session = repository.get_session(terminal.0, terminal.1).ok()??;
+    text(&session, "cwd").or_else(|| text(&repository.get_project(terminal.0).ok()??, "path"))
+}
+
+/// The name of the program `command` runs, for the security log, which any agent can read: never
+/// its arguments nor a variable set in front of it, since either may hold a password. `None` where
+/// the name can't be told apart from those for certain.
+fn logged_program(command: &str) -> Option<&str> {
+    let is_variable = |word: &str| {
+        word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    };
+    for word in command.split_whitespace() {
+        if is_variable(word) {
+            // A quoted or computed value may go on in the next word.
+            if word.contains(['"', '\'', '\\', '$', '`', '(']) {
+                return None;
+            }
+            continue;
+        }
+        let name = word.rsplit('/').next()?;
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+');
+        return (!name.is_empty() && name.len() <= 40 && name.chars().all(plain)).then_some(name);
+    }
+    None
 }
 
 /// Whether the saved rows let `chat` start `terminal` with a command, its running level aside.
@@ -282,18 +307,26 @@ pub(crate) fn allowed_by_rows(
 
 #[cfg(test)]
 mod tests {
-    use super::logged_command;
+    use super::logged_program;
 
     #[test]
-    fn the_log_keeps_one_line_and_no_key_not_even_half_of_one() {
-        let key = format!("sk-ant-api03-{}", "aB3dE5gH7jK9mN1pQ2rS".repeat(4));
-        let command = format!("{} API_KEY={key} bun run dev\nsecond line", "x".repeat(270));
-        let logged = logged_command(&command);
-        assert!(!logged.contains("sk-ant-api03-aB3"), "{logged}");
-        assert!(logged.chars().count() <= 300);
-        assert_eq!(
-            logged_command("bun run dev\n  --port 3000"),
-            "bun run dev --port 3000"
-        );
+    fn the_log_names_the_program_and_nothing_else_of_the_command() {
+        for (command, program) in [
+            ("bun run dev", Some("bun")),
+            ("/usr/bin/node dev.js --token hunter2", Some("node")),
+            ("PORT=3000 TOKEN=hunter2 bun run dev", Some("bun")),
+            ("git clone https://me:hunter2@github.com/o/r", Some("git")),
+            (
+                "DATABASE_URL=postgres://me:hunter2@host/db bun dev",
+                Some("bun"),
+            ),
+            ("TOKEN='my hunter2' bun run dev", None),
+            ("TOKEN=my\\ hunter2 bun run dev", None),
+            ("TOKEN=$(echo hunter2 x) bun run dev", None),
+            ("TOKEN=hunter2", None),
+            ("me:hunter2@host", None),
+        ] {
+            assert_eq!(logged_program(command), program, "{command}");
+        }
     }
 }
