@@ -66,6 +66,9 @@ pub(crate) struct FolderPopover {
     pub(crate) remove_armed: Option<Instant>,
 }
 
+/// How much of the rows shows again when a popover closes that had scrolled them all away.
+const LAST_ROWS: f32 = 96.0;
+
 /// The room under the list's last row for an open popover that reaches below it.
 #[derive(Default)]
 pub(crate) struct FolderCardRoom {
@@ -169,7 +172,14 @@ impl GhostexGpuiApp {
         });
         if !open && room.get() > px(0.0) {
             let in_sight = sidebar.scroll.bounds().bottom() - sidebar.opened.end_in_window();
-            room.set(room.get().min(in_sight.max(px(0.0))));
+            // Scrolled so far down the popover that no row is left in sight: the last ones come back.
+            let list = sidebar.scroll.bounds().size.height;
+            let keep = if in_sight > list - px(8.0) {
+                list - px(LAST_ROWS)
+            } else {
+                in_sight
+            };
+            room.set(room.get().min(keep.max(px(0.0))));
         }
         room.get()
     }
