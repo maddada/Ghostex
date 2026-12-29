@@ -52,6 +52,14 @@ pub(crate) fn main_computer(cx: &App) -> Option<MainComputer> {
         .cloned()
 }
 
+/// [`remember_followed_settings`] with the answer from the app's start, unless Settings has read a
+/// newer one: the first page then opens with these lines, not with everything moving down for them.
+pub(crate) fn know_main_computer(status: &Value, cx: &mut App) {
+    if !cx.has_global::<MainComputer>() {
+        remember_followed_settings(status, cx);
+    }
+}
+
 /// Keeps what a `/api/readSettingsSync` answer says follows the primary.
 pub(crate) fn remember_followed_settings(status: &Value, cx: &mut App) {
     let main = status
@@ -243,4 +251,22 @@ pub(crate) fn no_main_with_others(cx: &App) -> bool {
         && cx
             .try_global::<SyncGroupSize>()
             .is_some_and(|group| group.other_computers > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{know_main_computer, main_computer, remember_followed_settings};
+    use serde_json::json;
+
+    #[gpui::test]
+    fn the_answer_from_the_start_never_replaces_a_newer_one(cx: &mut gpui::TestAppContext) {
+        let main = |name: &str| json!({ "primary": { "name": name } });
+        cx.update(|cx| {
+            know_main_computer(&main("Atlas"), cx);
+            assert_eq!(main_computer(cx).unwrap().name, "Atlas");
+            remember_followed_settings(&main("Borea"), cx);
+            know_main_computer(&main("Atlas"), cx);
+            assert_eq!(main_computer(cx).unwrap().name, "Borea");
+        });
+    }
 }
