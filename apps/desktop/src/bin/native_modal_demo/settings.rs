@@ -460,7 +460,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 if path == "/api/readSettingsPagesInUse" {
                     let pages = json!({
                         "autopilot": false, "computerUse": false, "dictation": false,
-                        "grokBot": false, "mediaGen": false, "secrets": false, "sharing": false,
+                        "grokBot": false,
+                        "mediaGen": host_state.starts_with("media-gen") && host_state != "media-gen-start", "secrets": false, "sharing": false,
                         "storage": false, "sync": false, "voiceAgent": false,
                     });
                     cx.defer(move |cx| reply(Ok(json!({ "pages": pages })), cx));

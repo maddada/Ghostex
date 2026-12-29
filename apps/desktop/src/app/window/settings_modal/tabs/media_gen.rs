@@ -7,17 +7,19 @@
 mod cost;
 mod kept;
 mod models;
+mod opened;
 mod plan_sign_in;
 mod services;
 mod snapshot;
 
 use super::super::super::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
+use super::super::computer_title::names_computers;
 use super::super::fields::notice::{
     SERVICE_UNREACHABLE, service_unreachable_state, settings_notice_colors,
 };
 use super::super::fields::{
-    ButtonVariant, DropdownState, FieldStates, HasMoreMenu, OpenMenu, SettingsPage,
-    settings_button, settings_note_row, settings_section,
+    ButtonVariant, DropdownState, FieldStates, HasMoreMenu, OpenMenu, SettingsPage, keep_answer,
+    last_answer, settings_button, settings_note_row, settings_section, unseen,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -27,11 +29,12 @@ use super::HoldsUnsavedInput;
 use super::extensions::place::{extension_place, open_place};
 use cost::wrapped_row;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::v_flex;
+use opened::Opened;
 use plan_sign_in::PlanSignIn;
 use serde_json::{Value, json};
 use services::{KeyService, key_service};
@@ -40,6 +43,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+/// The page's last answers (fields/steady.rs).
+const ANSWERS: &str = "media-gen";
 const ICON_ALERT: &str = "modals/settings/alert-triangle.svg";
 const ICON_KEY: &str = "modals/settings/key.svg";
 const ICON_COMPUTER: &str = "modals/settings/device-desktop.svg";
@@ -64,8 +69,10 @@ pub(crate) struct MediaGenTab {
     read_error: Option<String>,
     /// Counts the reads, so an answer that a newer read overtook is dropped.
     reads: u64,
-    /// The plans are being asked whether they are signed in.
-    checking: bool,
+    /// What the page keeps until it is opened again.
+    opened: Option<Opened>,
+    /// The user set something up on the page, and the answer about it is still to come.
+    acted: bool,
     /// The one form open on the page.
     form: Option<OpenForm>,
     sign_in: Option<PlanSignIn>,
@@ -136,6 +143,7 @@ impl MediaGenTab {
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::MediaGen;
             if active && !page.was_active {
+                page.opened = None;
                 page.reload(cx);
             }
             page.was_active = active;
@@ -152,15 +160,18 @@ impl MediaGenTab {
         let mut page = Self {
             store,
             fields: FieldStates::default(),
-            media: None,
+            media: last_answer(ANSWERS, None, "media"),
             read_error: None,
             reads: 0,
-            checking: false,
+            opened: None,
+            acted: false,
             form: None,
             sign_in: None,
             menus: Default::default(),
             more_menu: None,
-            table_width: Rc::new(Cell::new(f32::MAX)),
+            table_width: Rc::new(Cell::new(
+                last_answer(ANSWERS, None, "table-width").unwrap_or(f32::MAX),
+            )),
             was_active: true,
             preview_applied: false,
         };
@@ -177,7 +188,6 @@ impl MediaGenTab {
             return;
         }
         self.reads += 1;
-        self.checking = true;
         self.read(self.reads, false, cx);
         self.read(self.reads, true, cx);
     }
@@ -212,7 +222,6 @@ impl MediaGenTab {
         if number != self.reads {
             return;
         }
-        self.checking &= !checked_sign_in;
         let read = result.and_then(|answer| {
             serde_json::from_value::<Snapshot>(answer).map_err(|error| error.to_string())
         });
@@ -228,6 +237,8 @@ impl MediaGenTab {
                             .and_then(|shown| shown.signed_in);
                     }
                 }
+                self.settle_parts(&media, checked_sign_in);
+                keep_answer(ANSWERS, None, "media", media.clone());
                 self.media = Some(media);
                 self.read_error = None;
             }
@@ -241,6 +252,9 @@ impl MediaGenTab {
     fn change_config(&mut self, patch: Value, cx: &mut Context<Self>) {
         if let Some(media) = &mut self.media {
             media.change(&patch);
+            if let Some(opened) = &mut self.opened {
+                opened.limit_notice &= media.limit_reached();
+            }
             cx.notify();
         }
         let this = cx.weak_entity();
@@ -266,7 +280,7 @@ impl MediaGenTab {
             .update(cx, |store, cx| store.toast("error", title, detail, cx));
     }
 
-    /// What needs the user, above everything else.
+    /// What needs the user, above everything else: what was known when the page was opened.
     fn notices(
         &mut self,
         p: &SettingsPalette,
@@ -274,40 +288,58 @@ impl MediaGenTab {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let colors = settings_notice_colors(p);
+        let Some(opened) = &self.opened else {
+            return Vec::new();
+        };
         let mut notices = Vec::new();
-        if media.limit_reached() {
+        let keys = opened.key_notices.clone();
+        if opened.limit_notice {
             let raise = bind_press(cx, |page: &mut Self, window, cx| {
                 page.focus_day_limit(window, cx);
             });
-            notices.push(
+            let notice =
                 NoticeCard::new("media-gen-limit", ICON_ALERT, "Today's limit is reached")
                     .body("Until midnight your agents ask you before each paid picture, video or sound. Your plans still work.")
                     .action(NoticeAction::primary("Raise the Limit", raise))
-                    .render(&colors),
-            );
+                    .render(&colors);
+            notices.push((media.limit_reached(), notice));
         }
-        for service in media.providers.iter().filter(|service| service.unreadable) {
-            let Some(known) = key_service(&service.id) else {
-                continue;
-            };
+        for known in keys.into_iter().filter_map(key_service) {
             let paste = bind_press(cx, move |page: &mut Self, window, cx| {
                 page.open_key_form(known.id, window, cx);
             });
-            notices.push(
-                NoticeCard::new(
-                    format!("media-gen-unreadable-{}", known.id),
-                    ICON_KEY,
-                    ghostex_i18n::tr_args(
-                        "{service} needs its key again",
-                        &[("service", known.name)],
-                    ),
-                )
-                .body("Ghostex can't read the saved one anymore. Paste it again to go on.")
-                .action(NoticeAction::primary("Paste Key…", paste))
-                .render(&colors),
-            );
+            let notice = NoticeCard::new(
+                format!("media-gen-unreadable-{}", known.id),
+                ICON_KEY,
+                ghostex_i18n::tr_args("{service} needs its key again", &[("service", known.name)]),
+            )
+            .body("Ghostex can't read the saved one anymore. Paste it again to go on.")
+            .action(NoticeAction::primary("Paste Key…", paste))
+            .render(&colors);
+            let needed = (media.service(known.id)).is_some_and(|service| service.unreadable);
+            notices.push((needed, notice));
         }
+        // One that an answer took back leaves its room, so the page under it stays where it is.
         notices
+            .into_iter()
+            .map(|(needed, notice)| if needed { notice } else { unseen(notice) })
+            .collect()
+    }
+
+    /// A card of the page. Until the first answer its rows only take their room.
+    fn card(
+        &self,
+        p: &SettingsPalette,
+        title: &'static str,
+        line: Option<SharedString>,
+        rows: Vec<AnyElement>,
+    ) -> Option<Div> {
+        let rows = if self.media.is_some() {
+            rows
+        } else {
+            rows.into_iter().map(unseen).collect()
+        };
+        settings_section(p, title, line, None, rows)
     }
 
     /// The computer with the keys can't be reached: nothing else on the page would work.
@@ -394,18 +426,26 @@ impl MediaGenTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<PageBlock> {
-        let Some(media) = self.media.clone() else {
-            return vec![PageBlock::plain(self.no_answer(p, cx))];
+        let waiting = self.media.is_none();
+        // What the page will look like is only known where something was set up before.
+        let likely =
+            self.read_error.is_none() && self.store.read(cx).set_up_here(SettingsTabId::MediaGen);
+        let media = match self.media.clone() {
+            Some(media) => media,
+            None if likely => Snapshot::likely(names_computers(self.store.read(cx))),
+            None => return vec![PageBlock::plain(self.no_answer(p, cx))],
         };
-        if self.checking && media.waits_for_sign_in() {
-            return vec![PageBlock::plain(self.no_answer(p, cx))];
-        }
         if media.paused {
             return vec![PageBlock::section(
                 "mediaGenMainComputer",
                 self.away_section(p, &media, window, cx),
             )];
         }
+        let first_visit = !waiting
+            && self
+                .opened
+                .get_or_insert_with(|| Opened::known(&media))
+                .first_visit;
         let mut blocks: Vec<PageBlock> = self
             .notices(p, &media, cx)
             .into_iter()
@@ -417,7 +457,7 @@ impl MediaGenTab {
         let mut section = |anchor: &str, element: Option<gpui::Div>| {
             blocks.extend(element.map(|element| PageBlock::section(anchor, element)));
         };
-        if media.first_visit() {
+        if first_visit {
             let [plans, keys] = self.start_sections(p, &media, window, cx);
             section("mediaGenPlans", plans);
             section("mediaGenProviders", keys);
@@ -431,7 +471,7 @@ impl MediaGenTab {
         let gallery = self.gallery_row(p, &media, true, cx);
         section(
             "mediaGenOpen",
-            settings_section(p, "", None, None, gallery.into_iter().collect()),
+            self.card(p, "", None, gallery.into_iter().collect()),
         );
         section("mediaGenSpending", self.cost_section(p, &media, window, cx));
         section(
@@ -447,6 +487,13 @@ impl MediaGenTab {
             "mediaGenMainComputer",
             self.kept_section(p, &media, None, window, cx),
         );
+        // What was known stays. That the service stopped answering is said under it.
+        if self.read_error.is_some() {
+            blocks.push(PageBlock {
+                margin_top: 12.0,
+                ..PageBlock::plain(self.no_answer(p, cx))
+            });
+        }
         blocks
     }
 

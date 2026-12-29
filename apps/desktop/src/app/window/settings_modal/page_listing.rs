@@ -109,7 +109,7 @@ impl SettingsStore {
 
     /// gxserver's word on page `tab` (server/src/settings_pages_in_use.rs). Until it answers the
     /// page is left out; a gxserver that can't say (an older one, a failed read) leaves out none.
-    fn set_up_here(&self, tab: SettingsTabId) -> bool {
+    pub(super) fn set_up_here(&self, tab: SettingsTabId) -> bool {
         // The user may just have set it up on the page they are leaving: it stays until the read
         // that follows answers.
         if self.optional_page_left() == Some(tab) {
