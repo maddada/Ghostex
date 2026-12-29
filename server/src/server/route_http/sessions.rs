@@ -566,7 +566,7 @@ pub(super) async fn route_sessions_http(
                 // CDXC:StateSync 2026-12-29 WHY:
                 // Every `ghostex` command an agent runs first reads its own row, and asking for one
                 // row listed them all: 1.4 MB and about 0.3 s of processor time with 400 open
-                // sessions, about once a second with 40 agents, a third of what gxserver used.
+                // sessions, about once a second with 40 agents (an estimated third of its steady use).
                 // `onlySessions` names the rows wanted, as on `/api/readPresentationSnapshot`; a
                 // gxserver from before it ignores it and lists every row, which the caller filters.
                 let only_sessions = parse_only_sessions_param(params);
