@@ -173,6 +173,26 @@ pub(crate) fn delayed_send(
     })
 }
 
+/// `SessionRow::counts_its_crew` off the store, where a row's project says whether it is muted or
+/// Autopilot's.
+pub(crate) fn session_counts_its_crew(session: &PresentationSession) -> bool {
+    !session_is_worker(session)
+        && (session.is_chief
+            || session.is_lead
+            || session.coordinator_role.as_deref() == Some("coordinator"))
+}
+
+/// `SessionRow::has_unseen_finished_turn` off the store.
+pub(crate) fn session_has_unseen_finished_turn(session: &PresentationSession) -> bool {
+    session.activity.as_str() == "attention" && !attention_needs_input(session)
+}
+
+fn attention_needs_input(session: &PresentationSession) -> bool {
+    session.attention.as_ref().is_some_and(|attention| {
+        attention.kind == Some(ghostex_gx_protocol::presentation::AttentionKind::NeedsInput)
+    })
+}
+
 /// [`SessionRow::is_worker`] read off the session itself: a coordinator's thread (not a session
 /// linked to a lead, not a browser tab). The machine tabs count with it (`machines.rs`).
 pub(crate) fn session_is_worker(session: &PresentationSession) -> bool {
@@ -388,9 +408,7 @@ pub(crate) fn session_row(
         },
         title_tooltip: tooltip,
         activity: session.activity.as_str().to_string(),
-        attention_needs_input: session.attention.as_ref().is_some_and(|attention| {
-            attention.kind == Some(ghostex_gx_protocol::presentation::AttentionKind::NeedsInput)
-        }),
+        attention_needs_input: attention_needs_input(session),
         has_background_work: session.background_work_detected_at.is_some(),
         // One red dot says something went wrong and needs the user, whichever it was.
         model_selection_failed: failure.is_some(),

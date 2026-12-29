@@ -135,6 +135,7 @@ pub use machine_switch::{
 pub use machine_tab_layout::{
     machine_tab_layout, machine_tab_reveal_offset, machine_tabs_out_of_view, MachineTabLayout,
 };
+pub use machines::finished_turn_waits_for_crew;
 pub use merged_order::MergedProjectRow;
 pub use model::{RetiredSidebarCache, SidebarUpdateWork, SidebarViewModel};
 pub use narrow_column::{

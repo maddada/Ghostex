@@ -643,7 +643,8 @@ impl SessionView {
     /// worker under it works.
     ///
     /// CDXC:Coordinators 2026-12-28 DECISION:
-    /// User, on issue #3128 (a coordinator had handed out the work and waited, so its row showed the working dot and its Space showed none): one working dot per coordinator on Spaces, computer tabs and folded projects. A coordinator counts as working while any thread under it works, once however many do; its workers still count nothing themselves. What needs the user keeps coming first: red, pink and blue win over it.
+    /// User, on issue #3128 (a coordinator had handed out the work and waited, so its row showed the working dot and its Space showed none): one working dot per coordinator on Spaces, computer tabs and folded projects. A coordinator counts as working while any thread under it works, once however many do; its workers still count nothing themselves. What needs the user keeps coming first: red and pink win over it.
+    /// User, on the page that showed it with blue first too (2026-12-30): "when coordinator finishes it's own turn and it has workers working then no need for blue dot on it's space or session blue on coordinator only when it's turn finished AND all it's workers become not working after finishing their work", "ALWAYS no blue on coordinator except as i said above". So its finished turn waits (`SessionRow::hold_finished_turn`) and shows once no worker under it works.
     /// SEE-ALSO: machines.rs `machine_tab_summary` (the same count for the computers whose list is not built), apps/mobile/app/src/contract/grouping.ts (the phone's twin).
     pub fn counted_tile_status(&self) -> Option<TileStatus> {
         with_crew(self.row.counted_tile_status(), self.crew_working)
@@ -1024,6 +1025,19 @@ impl SessionRow {
             && !self.is_worker()
             && !self.muted
             && !self.is_autopilot_supervisor
+    }
+
+    /// Leaves out the blue of the row's finished turn, on the row and in every count, while a worker
+    /// under it works (CDXC:Coordinators 2026-12-28 at `SessionView::counted_tile_status`). A turn
+    /// that stopped to ask the user something keeps its mark.
+    pub(crate) fn hold_finished_turn(&mut self) {
+        if self.has_unseen_finished_turn() {
+            self.activity = "idle".to_string();
+        }
+    }
+
+    pub(crate) fn has_unseen_finished_turn(&self) -> bool {
+        self.activity == "attention" && !self.attention_needs_input
     }
 
     /// Whether the row draws its own status dot: every row but a worker's (`is_worker`), which

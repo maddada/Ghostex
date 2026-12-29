@@ -159,6 +159,23 @@ pub(crate) fn tally_threads<'a>(
     tallies
 }
 
+/// [`SessionRow::hold_finished_turn`] on every coordinator with a worker that works.
+pub(super) fn hold_finished_turns(
+    plans: &mut [super::groups::GroupPlan],
+    tallies: &HashMap<SessionKey, ThreadTally>,
+) {
+    for row in plans.iter_mut().flat_map(|plan| &mut plan.rows) {
+        let held = row.row.has_unseen_finished_turn()
+            && row.row.counts_its_crew()
+            && (row.row.key.as_ref())
+                .and_then(|key| tallies.get(key))
+                .is_some_and(|tally| tally.crew_working);
+        if held {
+            Arc::make_mut(&mut row.row).hold_finished_turn();
+        }
+    }
+}
+
 /// `first` and everything above it. The walk stops at a loop or past any real depth.
 pub(super) fn with_ancestors<'a, K: PartialEq>(
     first: &'a K,
