@@ -85,6 +85,8 @@ pub(super) struct ModelOption {
     pub(super) quality_tier: String,
     pub(super) included_in_plan: bool,
     pub(super) est_cost_usd: Option<f64>,
+    /// The computer doesn't know the price, and the ones here are only a guess.
+    pub(super) price_is_a_guess: bool,
     pub(super) est_cost_per_sec_usd: Option<f64>,
     pub(super) kinds: Vec<String>,
     pub(super) sound: Option<SoundFacts>,
@@ -406,6 +408,7 @@ impl MediaGenPage {
                     quality_tier: m["qualityTier"].as_str().unwrap_or("").to_string(),
                     included_in_plan: m["includedInPlan"].as_bool().unwrap_or(false),
                     est_cost_usd: m["estCostUsd"].as_f64(),
+                    price_is_a_guess: m["priceIsAGuess"].as_bool().unwrap_or(false),
                     est_cost_per_sec_usd: m["estCostPerSecUsd"].as_f64(),
                     kinds: m["kinds"]
                         .as_array()
@@ -527,6 +530,10 @@ impl MediaGenPage {
                             );
                             if let Some((_, why)) = &mut page.banner {
                                 *why = format!("{so_far} {why}");
+                            }
+                            // The next press makes only what is left.
+                            if page.bar.count == count {
+                                page.bar.count = count - made;
                             }
                         }
                         // The ones already made stay, also when a later one fails.

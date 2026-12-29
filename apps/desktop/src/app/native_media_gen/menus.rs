@@ -172,13 +172,17 @@ impl MediaGenPage {
             model
                 .est_cost_usd
                 .or(model.est_cost_per_sec_usd)
+                .filter(|_| !model.price_is_a_guess)
                 .unwrap_or(f64::MAX)
         };
         let (ready, locked): (Vec<_>, Vec<_>) = models.partition(|model| model.ready);
         let (plan, mut paid): (Vec<_>, Vec<_>) =
             ready.into_iter().partition(|model| model.included_in_plan);
         paid.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
-        let is_new = typed.contains(':') && self.model_of(&typed).is_none();
+        let whole = typed
+            .split_once(':')
+            .is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty());
+        let is_new = whole && self.model_of(&typed).is_none();
         (is_new.then_some(typed), [plan, paid, locked])
     }
 

@@ -231,6 +231,9 @@ impl MediaGenPage {
         if model.included_in_plan {
             return tr("In your plan").to_string();
         }
+        if model.price_is_a_guess {
+            return tr("Price unknown").to_string();
+        }
         match self.kind {
             GenKind::Video => format!(
                 "~{}",
