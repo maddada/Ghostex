@@ -69,6 +69,9 @@ pub struct SidebarMenus<'a> {
     filter_catalog: TagCatalog,
     spaces: Option<SpacesState>,
     collections: CollectionsState,
+    /// The project groups of every loaded computer: the one list draws projects of all of them, and
+    /// a project's group is on its own computer.
+    collections_of: std::collections::BTreeMap<MachineId, CollectionsState>,
     /// This computer's workspaces, while this computer's section is drawn and its daemon has them.
     workspaces: Option<ghostex_gx_protocol::SidebarWorkspacesState>,
     /// The workspace each of this computer's projects is in (worktrees follow their parent).
@@ -286,6 +289,14 @@ impl<'a> SidebarMenus<'a> {
                     .map(CollectionsState::from_local_json)
                     .unwrap_or_default(),
             },
+            collections_of: store
+                .machines()
+                .map(|(machine, entry)| {
+                    let state = entry.side_state().project_collections.as_ref();
+                    let groups = state.map(CollectionsState::from_wire);
+                    (machine.clone(), groups.unwrap_or_default())
+                })
+                .collect(),
             server_id: store
                 .loaded(&machine)
                 .map(|loaded| loaded.server_id.clone())
@@ -364,6 +375,7 @@ impl<'a> SidebarMenus<'a> {
         self.filter_catalog.hash(&mut hasher);
         self.spaces.hash(&mut hasher);
         self.collections.hash(&mut hasher);
+        self.collections_of.hash(&mut hasher);
         self.workspaces.hash(&mut hasher);
         self.project_workspaces.hash(&mut hasher);
         self.remote_workspaces.hash(&mut hasher);
@@ -743,7 +755,12 @@ impl<'a> SidebarMenus<'a> {
             group: &menu_group,
             sessions: &group.core.sessions,
             collection_id: group.collection_id.as_deref(),
-            collections: &self.collections,
+            collections: (group.core.remote_machine.as_ref())
+                .and_then(|remote| {
+                    let machine = MachineId::Remote(remote.machine_id.clone());
+                    self.collections_of.get(&machine)
+                })
+                .unwrap_or(&self.collections),
             spaces: project_spaces.as_deref(),
             hidden_group: self
                 .inputs

@@ -46,6 +46,15 @@ impl ChatPlacesHost {
     }
 }
 
+/// Why a change on another computer did not go through, in plain words: a call nobody answered
+/// speaks of tunnels and requests.
+pub(crate) fn why_not_changed(message: String) -> String {
+    match message.starts_with("Remote gxserver ") {
+        true => "That computer didn't answer.".to_string(),
+        false => message,
+    }
+}
+
 impl GhostexGpuiApp {
     /// Reads the places: when this computer's gxserver is back, and when it says they changed (here,
     /// in the CLI, or on another computer). An older gxserver has none.

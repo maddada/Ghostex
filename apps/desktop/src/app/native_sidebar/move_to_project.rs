@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::chat_move::read_move_question;
+use crate::app::gx_store::chat_places::why_not_changed;
 use crate::app::gx_store::git::calls::{self, Remote};
 
 /// Stopping the agent and carrying a long chat take a while.
@@ -115,7 +116,7 @@ impl GhostexGpuiApp {
                 read_move_question(remote, &go.session, &go.target.project_id, &name).await;
             let _ = this.update(cx, |this, cx| match question {
                 Ok(question) => this.confirm_native_sidebar_project_move(go, question, cx),
-                Err(error) => this.say_chat_not_moved(&error.message, cx),
+                Err(error) => this.say_chat_not_moved(&why_not_changed(error.message), cx),
             });
         })
         .detach();
@@ -200,7 +201,7 @@ impl GhostexGpuiApp {
                             this.ask_before_moving_working_session(go, &error.message, cx);
                             return;
                         }
-                        this.say_chat_not_moved(&error.message, cx);
+                        this.say_chat_not_moved(&why_not_changed(error.message), cx);
                     });
                     return;
                 }
