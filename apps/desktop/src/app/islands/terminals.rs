@@ -473,11 +473,13 @@ impl GhostexGpuiApp {
         if self.islands.terminals.contains_key(&id) || self.island_is_failed_start(id) {
             return;
         }
-        let Some(session) = self.islands.contents.key(id) else {
+        let Some(session) = self.islands.contents.key(id).cloned() else {
             return;
         };
+        // What is typed in a terminal no message box knows of: this chat never closes by itself.
+        self.gx_store_untrack_untouched_draft(&session);
         let remote = !session.machine.is_local();
-        let starting = match workspace_key(session) {
+        let starting = match workspace_key(&session) {
             GpuiWorkspaceTerminalSessionKey::Local(key) => self.gx_store_is_created_attach(&key),
             GpuiWorkspaceTerminalSessionKey::Remote(_) => false,
         };

@@ -286,6 +286,17 @@ pub struct GroupView {
     /// The project's coordinator while it is the only chat the unfolded project would list, which a
     /// click on the header then opens (`assemble.rs` `mark_only_coordinators`).
     pub only_coordinator: Option<String>,
+    /// Unfolding the project would show nothing but its `only_coordinator`, so it stays folded and
+    /// its chevron is dimmed.
+    pub nothing_to_unfold: bool,
+}
+
+impl GroupView {
+    /// Whether the list draws the group folded. `core.collapsed` stays what the user left it at, so
+    /// the project is as they had it once it holds a second chat.
+    pub fn is_folded(&self) -> bool {
+        self.core.collapsed || self.nothing_to_unfold
+    }
 }
 
 /// The facts a Space decides a group's visibility from (`space_claims_project`).
@@ -1182,6 +1193,8 @@ pub struct SessionRow {
     pub agent_icon: Option<String>,
     /// `terminal`, `browser`, or whatever else a newer daemon publishes.
     pub session_kind: Option<String>,
+    /// A terminal with no agent in it (`ordering.rs` `section_of`).
+    pub is_plain_terminal: bool,
     /// The sidebar's own lifecycle vocabulary: `running`, `sleeping`, `error`, `done`.
     pub lifecycle_state: String,
     /// A Native chat (gxserver's `nonCliMode`). Ghostex stops its idle agent by itself
@@ -1250,6 +1263,9 @@ pub struct SessionRow {
     /// `isMainCoordinator`): its row shows the quiet "Main" tag, and its menu offers no
     /// "Make main coordinator".
     pub is_main_coordinator: bool,
+    /// The main coordinator its own computer picked, also when the project it is drawn in has its
+    /// one main coordinator elsewhere: for a list that draws each computer's projects apart.
+    pub is_computers_main: bool,
     /// What this coordinator said last (`lastMessage`), and when if known; Gx Air's sidebar shows it.
     pub last_message: Option<(String, Option<i64>)>,
     /// The coordinator this session is a thread of: on the same machine, or (for a thread a

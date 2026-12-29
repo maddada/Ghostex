@@ -183,8 +183,10 @@ pub(super) fn item_menu(
                     let mut command = command("rate");
                     command["item"] = row["id"].clone();
                     command["priority"] = choice["id"].clone();
+                    // This Ghostex's own words, whatever version the computer has.
+                    let known = suggestion_ratings::parse(text(choice, "id"));
                     json!({
-                        "label": choice["label"],
+                        "label": known.map_or(text(choice, "label"), |rating| rating.label),
                         "checked": choice["checked"],
                         "command": command,
                     })
