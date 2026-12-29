@@ -6,6 +6,7 @@
 use std::fs;
 
 use super::*;
+use ghostex_settings_catalog::ToJson as _;
 use tokio::time::{timeout, Duration};
 
 pub(super) struct Computer {
