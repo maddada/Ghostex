@@ -9,7 +9,9 @@
 //! never count: they are on the card, or wait in Settings › Devices.
 use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, look};
 use super::mesh_easy::is_setting_up;
-use super::mesh_saved::{DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_here};
+use super::mesh_saved::{
+    DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_at, known_here, last_clicked,
+};
 use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
@@ -35,8 +37,8 @@ const HAS_OTHERS: &str = "It has others of its own. Ghostex asks about them next
 /// Computers the user let in with an Approve in this app, by the pairing key each asked with.
 static APPROVED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
-/// The user approved `request` on this computer, in this app.
-pub(crate) fn note_approved(request: &ApprovalRequest) {
+/// The user approved `request` on this computer, in this app, with a click at `pressed`.
+pub(crate) fn note_approved(request: &ApprovalRequest, pressed: Instant) {
     // A phone never comes in as a computer.
     if ghostex_gx_protocol::plain_ask::pairs_a_phone(request) {
         return super::mesh_phones::note_approved(request);
@@ -46,19 +48,16 @@ pub(crate) fn note_approved(request: &ApprovalRequest) {
     };
     let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
     approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
-    approved.push((key, Instant::now()));
+    approved.push((key, pressed));
 }
 
-/// Whether the user approved the computer with pairing key `key` here just now. Each Approve
-/// counts once.
-fn take_approved(key: &str) -> bool {
+/// When the user approved the computer with pairing key `key` here, if that was just now. Each
+/// Approve counts once.
+fn take_approved(key: &str) -> Option<Instant> {
     let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
     approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
-    let Some(found) = approved.iter().position(|(known, _)| known == key) else {
-        return false;
-    };
-    approved.remove(found);
-    true
+    let found = approved.iter().position(|(known, _)| known == key)?;
+    Some(approved.remove(found).1)
 }
 
 /// Held while a click on that switch is noted.
@@ -246,7 +245,7 @@ impl GhostexGpuiApp {
                 let mut off: Vec<String> = vec![];
                 for one in &joined {
                     if let Ok(Came::In(went_off)) = &one.done {
-                        connected_here(&one.machine, cx);
+                        known_here(&one.machine, cx);
                         off.extend(went_off.iter().cloned());
                     }
                 }
@@ -309,10 +308,21 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The user connected `machine_id` with its code or its SSH details here.
-    pub(crate) fn join_after_connecting(&mut self, machine_id: &str, cx: &mut Context<Self>) {
-        connected_here(machine_id, cx);
-        self.join_once_registered(machine_id, false, cx);
+    /// The user connected `machine_id` here, with a click at `clicked`.
+    pub(crate) fn join_after_connecting(
+        &mut self,
+        machine_id: &str,
+        clicked: Instant,
+        cx: &mut Context<Self>,
+    ) {
+        connected_at(machine_id, clicked, cx);
+        self.join_once_registered(machine_id, clicked, false, cx);
+    }
+
+    /// `machine_id`, saved with its code, signed in now. The user's click was when it was saved.
+    pub(crate) fn join_after_signing_in(&mut self, machine_id: &str, cx: &mut Context<Self>) {
+        let clicked = last_clicked(machine_id).unwrap_or_else(Instant::now);
+        self.join_after_connecting(machine_id, clicked, cx);
     }
 
     /// Connect a computer opened: its "Fall back to Easy Connect" starts as it is now.
@@ -398,15 +408,23 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         self.main_card.connecting(machine_id);
-        if asking_key.is_some_and(take_approved) {
-            connected_here(machine_id, cx);
-            self.join_once_registered(machine_id, true, cx);
+        if let Some(pressed) = asking_key.and_then(take_approved) {
+            connected_at(machine_id, pressed, cx);
+            self.join_once_registered(machine_id, pressed, true, cx);
         } else {
             came_by_itself(machine_id, cx);
         }
     }
 
-    fn join_once_registered(&mut self, machine_id: &str, approved: bool, cx: &mut Context<Self>) {
+    /// The user asked for it at `asked`: a removal since then counts more, however long the computer
+    /// took to come. `approved`: with an Approve here.
+    fn join_once_registered(
+        &mut self,
+        machine_id: &str,
+        asked: Instant,
+        approved: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.main_card.connecting(machine_id);
         let machine_id = machine_id.to_owned();
         let name = crate::app::connect_computer_lifecycle::saved_machine_name(&machine_id);
@@ -453,7 +471,7 @@ impl GhostexGpuiApp {
                 change = change.with_easy(easy.unwrap_or_default()).await?;
                 let now = change.shown.easy_pick();
                 let _ = this.update(cx, |app, cx| app.connect_window_easy(now, cx));
-                change.want(&new, like, started).await
+                change.want(&new, like, asked).await
             }
             .await;
             let _ = this.update(cx, |app, cx| match wanted {
