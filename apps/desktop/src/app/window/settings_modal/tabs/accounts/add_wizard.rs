@@ -221,7 +221,7 @@ impl AccountsTab {
     }
 
     /// The tiles the first step offers: Claude and Codex while Ghostex may read their sign-ins,
-    /// the others on this computer only.
+    /// the others on this computer, and Antigravity on a connected one too.
     fn add_wizard_tiles(&self, cx: &gpui::App) -> Vec<(&'static str, &'static str, &'static str)> {
         let chats = self.sign_in_providers(cx);
         let usage = self.offered_usage_providers(cx);
@@ -441,6 +441,12 @@ impl AccountsTab {
         self.cli_login_call("cliLoginStatus", true, cx);
     }
 
+    /// Opens the second step for an account that is saved already, to sign it in again.
+    pub(crate) fn open_cli_login_step(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        self.select_pane(Pane::AddUsage(provider), cx);
+        self.start_cli_login_step(provider, cx);
+    }
+
     /// Media Gen's Sign In: that agent's second step, whose CLI login the page starts by itself.
     pub(crate) fn show_asked_sign_in(&mut self, cx: &mut Context<Self>) {
         let asked = self
@@ -453,8 +459,7 @@ impl AccountsTab {
         }) else {
             return;
         };
-        self.select_pane(Pane::AddUsage(provider), cx);
-        self.start_cli_login_step(provider, cx);
+        self.open_cli_login_step(provider, cx);
     }
 
     /// Leaving the second step: its state goes; a login it started keeps running in gxserver
@@ -474,12 +479,16 @@ impl AccountsTab {
             step.error = None;
         }
         let provider = step.provider;
-        let this = cx.weak_entity();
+        let (this, computer) = (cx.weak_entity(), self.shown_computer(cx));
         AccountsClient::call(
             &self.client.clone(),
             json!({ "operation": operation, "provider": provider, "now": now }),
             move |result, cx| {
-                let _ = this.update(cx, |page, cx| page.apply_cli_login(provider, result, cx));
+                let _ = this.update(cx, |page, cx| {
+                    if page.shown_computer(cx) == computer {
+                        page.apply_cli_login(provider, result, cx)
+                    }
+                });
             },
             cx,
         );
@@ -624,13 +633,16 @@ impl AccountsTab {
         };
         step.sending = true;
         step.error = None;
-        let this = cx.weak_entity();
+        let (this, computer) = (cx.weak_entity(), self.shown_computer(cx));
         AccountsClient::call_at(
             &self.client.clone(),
             "/api/agentSignInCode",
             json!({ "agentId": "antigravity", "signInId": sign_in_id, "code": code }),
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    if page.shown_computer(cx) != computer {
+                        return;
+                    }
                     if let Some(step) = page.cli_login.as_mut() {
                         step.sending = false;
                         if let Err(error) = result {
@@ -694,7 +706,7 @@ impl AccountsTab {
             .filter(|who| !who.trim().is_empty())
             .map(|who| account_text(who, hide));
         let id = format!("accounts-add-wizard-{provider}");
-        let mut body: Vec<AnyElement> = vec![sentence(p, step_intro(provider).to_string())];
+        let mut body: Vec<AnyElement> = vec![sentence(p, self.step_intro(provider, cx))];
         let mut buttons: Vec<AnyElement> = Vec::new();
         let signing_in = state["signingIn"] == true;
         if !signing_in && let Some(error) = error {
@@ -892,6 +904,15 @@ impl AccountsTab {
     ) -> AnyElement {
         let label = provider_label(provider);
         let id = format!("accounts-add-wizard-{provider}");
+        let there = self.shown_machine_name(cx);
+        // Switch Google account runs on that computer, which finishes or cancels it.
+        if there.is_some() && state["switching"] == true {
+            return sentence(
+                p,
+                "Switch Google account is running on the computer. Finish or cancel it there."
+                    .to_string(),
+            );
+        }
         let url = state["url"]
             .as_str()
             .filter(|url| url.starts_with("https://"))
@@ -921,10 +942,20 @@ impl AccountsTab {
                     } else {
                         "Waiting for the code\u{2026}".to_string()
                     }),
-                    detail: format!(
-                        "{}Sign in with Google in the browser that opened, then paste the code its last page shows.",
-                        from_chat.unwrap_or_default()
-                    ),
+                    detail: match &there {
+                        Some(name) => format!(
+                            "{}{}",
+                            from_chat.unwrap_or_default(),
+                            ghostex_i18n::tr_args(
+                                "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.",
+                                &[("computer", name)],
+                            )
+                        ),
+                        None => format!(
+                            "{}Sign in with Google in the browser that opened, then paste the code its last page shows.",
+                            from_chat.unwrap_or_default()
+                        ),
+                    },
                     url: url.clone(),
                     sign_in_id: state["signInId"].as_str().map(str::to_string),
                 }
@@ -1061,6 +1092,23 @@ impl AccountsTab {
             .into_any_element()
     }
 
+    /// What the second step says first: one account per computer, and what Ghostex shows of it.
+    fn step_intro(&self, provider: &str, cx: &gpui::App) -> String {
+        match provider {
+            "grok" => {
+                "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here."
+            }
+            "copilot" => {
+                "Copilot works with one account per computer: the one its CLI is signed in to here. Ghostex shows its usage in the sidebar and here."
+            }
+            "antigravity" => return self.antigravity_one_account(cx),
+            _ => {
+                "Ghostex keeps one Cursor account per computer and shows its usage in the sidebar and here."
+            }
+        }
+        .to_string()
+    }
+
     fn retry_button(&self, p: &SettingsPalette, id: &str, cx: &mut Context<Self>) -> AnyElement {
         settings_sized_button(
             p,
@@ -1101,22 +1149,6 @@ impl AccountsTab {
             |page: &mut Self, _window, cx| page.cli_login_call("cliLoginStatus", true, cx),
             cx,
         )
-    }
-}
-
-/// What the second step says first: one account per computer, and what Ghostex shows of it.
-fn step_intro(provider: &str) -> &'static str {
-    match provider {
-        "grok" => {
-            "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here."
-        }
-        "copilot" => {
-            "Copilot works with one account per computer: the one its CLI is signed in to here. Ghostex shows its usage in the sidebar and here."
-        }
-        "antigravity" => super::usage_flow::ANTIGRAVITY_ONE_ACCOUNT,
-        _ => {
-            "Ghostex keeps one Cursor account per computer and shows its usage in the sidebar and here."
-        }
     }
 }
 

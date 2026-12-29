@@ -10811,5 +10811,8 @@
  "Ask the agent for the file's full path, then download that.": "请向智能体询问文件的完整路径，然后再下载。",
  "Ghostex can't play this kind of file": "Ghostex 无法播放此类文件",
  "Download it to play it on this computer.": "下载后即可在此电脑上播放。",
- "Open it on {computer}.": "请在 {computer} 上打开。"
+ "Open it on {computer}.": "请在 {computer} 上打开。",
+ "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "每台电脑上的 Antigravity 只能使用一个账户：即在 {computer} 上登录的账户。根据 Google 的最新政策（2026 年 12 月 1 日），在 Ghostex 中正常使用 Antigravity 是安全的。不建议在一台电脑上切换多个账户，因为 Google 不允许这样做（不同于允许多个账户的 Claude 和 Codex）。要使用其他账户，请在另一台电脑上登录，并在那里运行协调器的线程。",
+ "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "在此处打开的浏览器中使用 Google 登录，然后粘贴其最后一页显示的代码。这会登录 {computer} 上的 Antigravity。",
+ "Switch Google account is running on the computer. Finish or cancel it there.": "该电脑上正在切换 Google 账户。请在那里完成或取消。"
 }

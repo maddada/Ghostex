@@ -10809,5 +10809,8 @@
  "Ask the agent for the file's full path, then download that.": "エージェントにファイルのフルパスを聞いて、そこからダウンロードしてください。",
  "Ghostex can't play this kind of file": "Ghostex はこの種類のファイルを再生できません",
  "Download it to play it on this computer.": "ダウンロードすると、このコンピューターで再生できます。",
- "Open it on {computer}.": "{computer} で開いてください。"
+ "Open it on {computer}.": "{computer} で開いてください。",
+ "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "Antigravity で使えるアカウントはコンピューターごとに1つ、{computer} でサインインしているものです。最新の Google のポリシー(2026年12月1日)によれば、Ghostex で Antigravity を通常どおり使うことに問題はありません。1台のコンピューターで複数のアカウントを切り替えることは、Google が許可していないためおすすめしません(複数のアカウントを許可している Claude や Codex とは異なります)。別のアカウントを使うには、別のコンピューターでサインインし、コーディネーターのスレッドをそこで実行してください。",
+ "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "ここで開いたブラウザで Google にサインインし、最後のページに表示されるコードを貼り付けてください。これで {computer} の Antigravity がサインインします。",
+ "Switch Google account is running on the computer. Finish or cancel it there.": "そのコンピューターで Google アカウントの切り替えが進行中です。そちらで完了するかキャンセルしてください。"
 }

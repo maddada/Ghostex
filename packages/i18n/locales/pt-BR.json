@@ -10805,5 +10805,8 @@
  "Ask the agent for the file's full path, then download that.": "Peça ao agente o caminho completo do arquivo e baixe por ele.",
  "Ghostex can't play this kind of file": "O Ghostex não consegue reproduzir esse tipo de arquivo",
  "Download it to play it on this computer.": "Baixe-o para reproduzir neste computador.",
- "Open it on {computer}.": "Abra-o em {computer}."
+ "Open it on {computer}.": "Abra-o em {computer}.",
+ "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "O Antigravity funciona com uma conta por computador: a que está conectada em {computer}. Usar o Antigravity regularmente no Ghostex é seguro segundo a política mais recente do Google (1º de dezembro de 2026). Trocar entre várias contas em um mesmo computador não é recomendado, já que o Google não permite (ao contrário do Claude e do Codex, que permitem várias contas). Para usar outra conta, entre com ela em outro computador e rode lá as threads de um coordenador.",
+ "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "Entre com o Google no navegador que abriu aqui e cole o código que a última página dele mostra. Isso conecta o Antigravity em {computer}.",
+ "Switch Google account is running on the computer. Finish or cancel it there.": "A troca de conta do Google está em andamento no computador. Conclua ou cancele por lá."
 }

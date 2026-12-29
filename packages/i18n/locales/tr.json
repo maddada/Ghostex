@@ -10806,5 +10806,8 @@
  "Ask the agent for the file's full path, then download that.": "Ajandan dosyanın tam yolunu isteyin, sonra onu indirin.",
  "Ghostex can't play this kind of file": "Ghostex bu tür dosyayı oynatamıyor",
  "Download it to play it on this computer.": "Bu bilgisayarda oynatmak için indirin.",
- "Open it on {computer}.": "{computer} üzerinde açın."
+ "Open it on {computer}.": "{computer} üzerinde açın.",
+ "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "Antigravity, bilgisayar başına tek hesapla çalışır: {computer} üzerinde oturum açılan hesap. Antigravity'yi Ghostex'te normal şekilde kullanmak, en son Google politikasına göre (1 Aralık 2026) güvenlidir. Bir bilgisayarda birkaç hesap arasında geçiş yapmak önerilmez, çünkü Google buna izin vermez (birkaç hesaba izin veren Claude ve Codex'in aksine). Başka bir hesap kullanmak için onunla başka bir bilgisayarda oturum açın ve bir koordinatörün iş parçacıklarını orada çalıştırın.",
+ "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "Burada açılan tarayıcıda Google ile oturum açın, ardından son sayfasının gösterdiği kodu yapıştırın. Bu, {computer} üzerindeki Antigravity'de oturum açar.",
+ "Switch Google account is running on the computer. Finish or cancel it there.": "Google hesabı değiştirme işlemi o bilgisayarda sürüyor. Orada tamamlayın veya iptal edin."
 }
