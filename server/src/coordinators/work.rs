@@ -1263,7 +1263,72 @@ pub(crate) fn delete_work_item(
 
 /// The next W<number>: one past the highest ever used, the board's B numbers included, so a
 /// number is never reused while its old row is still around to be confused with it.
-pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64, DomainStateError> {
+fn work_number_floor_key(key: &SessionKey) -> String {
+    format!("coordinatorWorkNumberFloor:{}:{}", key.0, key.1)
+}
+
+pub(crate) fn read_work_number_floor(db: &Connection, key: &SessionKey) -> i64 {
+    db.query_row(
+        "SELECT value FROM metadata WHERE key = ?1",
+        [work_number_floor_key(key)],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .and_then(|raw| raw.trim().parse::<i64>().ok())
+    .unwrap_or(0)
+}
+
+/// Raises a coordinator's work-item number floor so new items count above `floor` even when
+/// finished/archived items from a predecessor stayed behind in the old chat.
+pub(crate) fn raise_work_number_floor(
+    db: &Connection,
+    key: &SessionKey,
+    floor: i64,
+) -> Result<(), DomainStateError> {
+    let next = read_work_number_floor(db, key).max(floor);
+    if next <= 0 {
+        return Ok(());
+    }
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        params![work_number_floor_key(key), next.to_string(), now_iso()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+pub(crate) fn carry_work_number_floor(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    if from == to {
+        return Ok(());
+    }
+    let from_key = work_number_floor_key(from);
+    let to_key = work_number_floor_key(to);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&to_key])
+        .map_err(sql_error)?;
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) \
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1",
+        params![&from_key, &to_key, now_iso()],
+    )
+    .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&from_key])
+        .map_err(sql_error)?;
+    Ok(())
+}
+
+/// Highest work-item number ever used by `key` across active items, legacy board rows, archive,
+/// and any inherited number floor.
+pub(crate) fn max_work_item_number(
+    db: &Connection,
+    key: &SessionKey,
+) -> Result<i64, DomainStateError> {
     let work: i64 = db
         .query_row(
             "SELECT COALESCE(MAX(itemNumber), 0) FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
@@ -1280,7 +1345,12 @@ pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64,
         )
         .unwrap_or(0);
     let archived = super::work_requests::max_archived_item_number(db, key);
-    Ok(work.max(board).max(archived) + 1)
+    let floor = read_work_number_floor(db, key);
+    Ok(work.max(board).max(archived).max(floor))
+}
+
+pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64, DomainStateError> {
+    Ok(max_work_item_number(db, key)? + 1)
 }
 
 /// The status a word names (`needs-you`, `in-progress`, `on-hold`…) and the Later kind it implies.

@@ -346,6 +346,48 @@ pub fn active_rules_for_trigger(
         .collect()
 }
 
+/// Copies standing rules from `from` onto a handoff successor `to` while keeping `from` intact
+/// until commit. Never promotes unconfirmed rules and clears stale `confirm_tag` pointers since
+/// the successor is a fresh chat without the old confirmation card. Deduplicates by `(when, text)`
+/// so handoff `resume` is idempotent. Returns `(copied_count, fingerprint)`.
+pub fn copy_standing_rules_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    dry_run: bool,
+) -> Result<(usize, String), Error> {
+    let source = read_store(db, from);
+    if source.rules.is_empty() {
+        return Ok((0, String::new()));
+    }
+    let serialized = serde_json::to_string(&source.rules).unwrap_or_default();
+    let fp = super::handoff::handoff_item_fingerprint(&["standing_rules", &serialized]);
+    let mut target = read_store(db, to);
+    let mut copied = 0usize;
+    for mut rule in source.rules {
+        let already = target
+            .rules
+            .iter()
+            .any(|r| r.when == rule.when && r.text.eq_ignore_ascii_case(rule.text.trim()));
+        if already {
+            continue;
+        }
+        if !rule.confirmed {
+            rule.confirm_tag.clear();
+            rule.confirm_session_id.clear();
+            rule.confirmed_at.clear();
+        }
+        target.next_id += 1;
+        rule.id = format!("SR{}", target.next_id);
+        target.rules.push(rule);
+        copied += 1;
+    }
+    if copied > 0 && !dry_run && from != to {
+        write_store(db, to, &target)?;
+    }
+    Ok((copied, fp))
+}
+
 /// Moves standing rules onto a restored or handed-over coordinator session (`restore.rs`,
 /// `chief/session.rs`), replacing any stale row at `to` and removing `from`'s row.
 /// Never promotes pending rules to confirmed, and clears stale confirmation card tags on any

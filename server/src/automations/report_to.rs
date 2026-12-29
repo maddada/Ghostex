@@ -99,6 +99,106 @@ pub(crate) fn automation_reports_to_of(session: &Value) -> Option<AutomationRepo
     })
 }
 
+/// Lists automations whose explicit `reportTo` targets the specific session `(project_id, session_id)`.
+pub(crate) fn list_automations_reporting_to_session(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<Vec<(String, String)>, DomainStateError> {
+    let mut stmt = db
+        .prepare("SELECT id, name, reportToJson FROM automations WHERE reportToJson IS NOT NULL ORDER BY name, id")
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    let mut matches = Vec::new();
+    for row in rows {
+        let (id, name, raw) =
+            row.map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        let Some(raw) = raw else {
+            continue;
+        };
+        let Ok(parsed) = serde_json::from_str::<AutomationReportTo>(&raw) else {
+            continue;
+        };
+        if let AutomationReportTo::Session {
+            project_id: target_pid,
+            session_id: target_sid,
+            ..
+        } = parsed
+        {
+            if target_pid == project_id && target_sid == session_id {
+                matches.push((id, name));
+            }
+        }
+    }
+    Ok(matches)
+}
+
+/// Repoints every automation whose explicit `reportTo` targets `from` (`kind: "session"`) onto
+/// `to` inside the caller's existing SQLite transaction, returning the moved `(id, name)` pairs.
+pub(crate) fn repoint_automations_reporting_to_session(
+    db: &Connection,
+    from: (&str, &str),
+    to: (&str, &str),
+    to_title: Option<&str>,
+) -> Result<Vec<(String, String)>, DomainStateError> {
+    if from == to {
+        return Ok(Vec::new());
+    }
+    let mut stmt = db
+        .prepare("SELECT id, name, reportToJson FROM automations WHERE reportToJson IS NOT NULL ORDER BY name, id")
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    let rows: Vec<(String, String, Option<String>)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    drop(stmt);
+    let now = now_iso();
+    let mut moved = Vec::new();
+    for (id, name, raw) in rows {
+        let Some(raw) = raw else {
+            continue;
+        };
+        let Ok(AutomationReportTo::Session {
+            project_id,
+            session_id,
+            title,
+        }) = serde_json::from_str::<AutomationReportTo>(&raw)
+        else {
+            continue;
+        };
+        if project_id != from.0 || session_id != from.1 {
+            continue;
+        }
+        let updated = AutomationReportTo::Session {
+            project_id: to.0.to_string(),
+            session_id: to.1.to_string(),
+            title: to_title
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .or(title),
+        };
+        let payload = serde_json::to_string(&updated)
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        db.execute(
+            "UPDATE automations SET reportToJson = ?2, updatedAt = ?3 WHERE id = ?1",
+            params![id, payload, now],
+        )
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        moved.push((id, name));
+    }
+    Ok(moved)
+}
+
 /// Returns whether `(project_id, session_id)` exists, is not closed, and has no cleaned-up
 /// worktree refusal (sleeping sessions count as live because queueing a prompt wakes them).
 pub(crate) fn live_session_title(
