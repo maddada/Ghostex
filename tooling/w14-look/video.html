@@ -1,0 +1,16 @@
+<!doctype html><title>MP4 try</title><body style="margin:0;background:#111;color:#fff;font:22px sans-serif"><video id=v src="clip.mp4" muted controls playsinline style="width:100%;max-height:70vh"></video><p id=s>starting</p>
+<script>
+const v=document.getElementById('v'),R={},wait=ms=>new Promise(r=>setTimeout(r,ms)),ev=(n,ms)=>Promise.race([new Promise(r=>v.addEventListener(n,()=>r(true),{once:true})),wait(ms).then(()=>false)]);
+const c=document.createElement('canvas');c.width=128;c.height=72;const g=c.getContext('2d',{willReadFrequently:true});
+const shot=()=>{g.drawImage(v,0,0,128,72);return g.getImageData(0,0,128,72).data};const diff=(a,b)=>{let n=0;for(let i=0;i<a.length;i+=4)if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>60)n++;return +(100*n/(a.length/4)).toFixed(1)};
+let frames=0;const count=()=>{frames++;v.requestVideoFrameCallback(count)};v.requestVideoFrameCallback(count);
+(async()=>{try{
+R.agent=navigator.userAgent.match(/Chrome\/[\d.]+/)[0];
+R.can={h264_aac:v.canPlayType('video/mp4; codecs="avc1.640028, mp4a.40.2"'),h264:v.canPlayType('video/mp4; codecs="avc1.42E01E"'),aac:v.canPlayType('audio/mp4; codecs="mp4a.40.2"')};
+await v.play();await wait(1500);const t0=v.currentTime,f0=frames,p0=performance.now(),a=shot();await wait(3000);const b=shot();
+R.play={from:+t0.toFixed(2),to:+v.currentTime.toFixed(2),wall:+((performance.now()-p0)/1000).toFixed(2),frames:frames-f0,changed_percent:diff(a,b),size:v.videoWidth+'x'+v.videoHeight,length:+v.duration.toFixed(2),muted:v.muted,audio_bytes:v.webkitAudioDecodedByteCount};
+R.jumps=[];for(const t of [15,3,18]){const k=shot(),q=ev('seeked',5000);v.currentTime=t;const ok=await q;await wait(1200);R.jumps.push({to:t,seeked:ok,then:+v.currentTime.toFixed(2),changed_percent:diff(k,shot())})}
+v.currentTime=5;await wait(300)
+}catch(e){R.failed=String(e)}R.error=v.error&&v.error.code+' '+v.error.message;R.dropped=v.getVideoPlaybackQuality();R.dropped={total:R.dropped.totalVideoFrames,dropped:R.dropped.droppedVideoFrames};
+s.textContent=JSON.stringify(R);v.play();fetch('/result',{method:'POST',body:JSON.stringify(R)})})()
+</script>

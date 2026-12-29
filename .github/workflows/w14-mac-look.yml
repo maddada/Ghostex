@@ -1,0 +1,30 @@
+name: Signed Mac app, a look
+# TEST ONLY, never merge. The signed app of the build-only run in tooling/w14-look/run.env on throwaway Macs. No secret, nothing published.
+on:
+  push:
+    branches: ['test/w14-mac-look']
+permissions:
+  contents: read
+  actions: read # fetches the other run's app and parts
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix: { part: [video] }
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - name: Fetch the run's app and parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . tooling/w14-look/run.env
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/w14/got" -p release-macos-arm64 -p release-macos-cef-component-arm64 -p 'first-use-part-*-darwin-arm64' -p 'first-use-part-*-any'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" -q '"commit under test: "+.head_sha' | tee "$RUNNER_TEMP/w14/commit.txt"
+      - run: /bin/bash tooling/w14-look/${{ matrix.part }}.sh
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: 'w14-look-${{ matrix.part }}', path: '${{ runner.temp }}/w14/out', retention-days: 3 }
