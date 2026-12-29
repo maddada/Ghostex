@@ -23,6 +23,7 @@ mod groups;
 mod hooks_card;
 mod idle_compaction;
 mod inline_input;
+mod kept_list;
 pub(crate) mod logos;
 mod memory;
 mod menus;
@@ -143,6 +144,11 @@ pub(crate) struct AgentsTab {
     roster_seq: u64,
     /// gxserver answered on this visit, with a roster or without one.
     roster_answered: bool,
+    /// `roster` was read on this visit; until then it is what was known last (kept_list.rs).
+    roster_fresh: bool,
+    /// Its answer takes long or failed, so what waits for it is dimmed.
+    roster_late: bool,
+    roster_reading: bool,
     /// The `hud.agents` the roster was read against; a change re-reads it.
     roster_hud_signature: Option<String>,
     /// Switches flipped here whose write has not come back yet.
@@ -273,6 +279,9 @@ impl AgentsTab {
             agent_model_pins: HashMap::new(),
             roster_seq: 0,
             roster_answered: false,
+            roster_fresh: false,
+            roster_late: false,
+            roster_reading: false,
             roster_hud_signature: None,
             pending_enabled: HashMap::new(),
             pending_modes: HashMap::new(),
@@ -366,6 +375,7 @@ impl AgentsTab {
                 page.cli_list_refresh(cx);
                 page.default_agent_refresh(cx);
                 page.roster_refresh(cx);
+                page.watch_kept_list(cx);
                 machine_picker::request_machine_states(&page.store, cx);
             });
         })

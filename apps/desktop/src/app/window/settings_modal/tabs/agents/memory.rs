@@ -33,6 +33,8 @@ pub(super) struct MemoryState {
     fresh: bool,
     /// A call is on its way.
     asking: bool,
+    /// It takes long, so what waits for it is dimmed.
+    late: bool,
     /// The switch value just flipped, per agent, until gxserver answers.
     pending: Option<(&'static str, bool)>,
     /// Why the last call did not work.
@@ -112,7 +114,20 @@ impl AgentsTab {
 
     fn ask_memory(&mut self, params: Value, cx: &mut Context<Self>) {
         self.memory.asking = true;
+        self.memory.late = false;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(super::kept_list::LATE_AFTER)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if page.memory.asking && !page.memory.late {
+                    page.memory.late = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         let machine = self.shown_machine.clone();
         let target = machine.clone();
         let this = cx.weak_entity();
@@ -237,10 +252,13 @@ impl AgentsTab {
             spec = spec.issue_opens("Memory is on", row_card_reopen(&self.store, key.clone()));
         }
         // What was known from the last visit is only shown; the switch waits for this visit's answer.
-        let waits = if self.memory.asking {
-            Some("Checking\u{2026}".into())
+        // An answer that comes at once doesn't dim it first.
+        let waits: Option<SharedString> = if self.memory.asking {
+            (self.memory.late || status.is_none())
+                .then(|| ghostex_i18n::tr("Checking\u{2026}").to_string().into())
         } else if !self.memory.fresh {
-            Some("Couldn't read memory settings".into())
+            let words = ghostex_i18n::tr("Couldn't read memory settings");
+            Some(words.to_string().into())
         } else {
             None
         };
@@ -252,6 +270,9 @@ impl AgentsTab {
             waits.is_some(),
             waits,
             move |page: &mut Self, next, _window, cx| {
+                if page.memory.asking {
+                    return;
+                }
                 page.memory.pending = Some((agent, next));
                 page.ask_memory(json!({ "action": "set", "agent": agent, "on": next }), cx);
             },
@@ -423,17 +444,20 @@ impl AgentsTab {
                         }
                     }),
                 )
-                .busy(self.memory.asking),
+                .busy(self.memory.asking && self.memory.late),
             );
         }
-        card.action(NoticeAction::secondary(
-            "Dismiss",
-            bind_press(cx, move |page: &mut Self, _window, cx| {
-                if !page.memory.asking {
-                    store.update(cx, |store, cx| store.dismiss_row_card(&dismiss_key, cx));
-                    page.ask_memory(json!({ "action": "dismiss", "agent": agent }), cx);
-                }
-            }),
-        ))
+        card.action(
+            NoticeAction::secondary(
+                "Dismiss",
+                bind_press(cx, move |page: &mut Self, _window, cx| {
+                    if !page.memory.asking {
+                        store.update(cx, |store, cx| store.dismiss_row_card(&dismiss_key, cx));
+                        page.ask_memory(json!({ "action": "dismiss", "agent": agent }), cx);
+                    }
+                }),
+            )
+            .busy(self.memory.asking && self.memory.late),
+        )
     }
 }

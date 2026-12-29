@@ -46,6 +46,7 @@ impl AgentsTab {
         }
         self.roster_seq += 1;
         let seq = self.roster_seq;
+        self.roster_reading = true;
         let hud = self.hud_agents_signature(cx);
         self.roster_hud_signature = Some(hud.clone());
         let weak = cx.entity().downgrade();
@@ -60,6 +61,8 @@ impl AgentsTab {
                     if page.roster_seq != seq {
                         return;
                     }
+                    page.roster_reading = false;
+                    let read = result.is_ok();
                     if !page.roster_answered {
                         page.roster_answered = true;
                         cx.notify();
@@ -84,6 +87,7 @@ impl AgentsTab {
                                 .is_some_and(|agent| agent.enabled != *enabled)
                         });
                         page.roster = Some(roster);
+                        page.roster_fresh = true;
                         if let Some(pins) = answer
                             .get("agentModelPins")
                             .and_then(Value::as_object)
@@ -105,6 +109,10 @@ impl AgentsTab {
                             pins: page.agent_model_pins.clone(),
                         };
                         keep_answer(still::PAGE, None, still::ROSTER, known);
+                        cx.notify();
+                    } else if read {
+                        // An older gxserver has no roster: the page falls back to `hud.agents`.
+                        page.roster = None;
                         cx.notify();
                     }
                 });
@@ -219,6 +227,9 @@ impl AgentsTab {
     /// A drop in the list. `from` and `to` count the rows the list shows; an agent under Needs you
     /// is not one of them and keeps its place in the order.
     pub(super) fn move_agent(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if !self.list_is_current() {
+            return;
+        }
         let ids = |agents: Vec<AgentButton>| -> Vec<String> {
             agents.into_iter().map(|agent| agent.agent_id).collect()
         };

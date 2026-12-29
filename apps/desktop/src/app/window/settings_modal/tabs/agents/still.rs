@@ -125,6 +125,8 @@ impl AgentsTab {
             self.default_agent_facts = facts;
         }
         self.roster_answered = false;
+        self.roster_fresh = false;
+        self.roster_late = false;
         self.roster = None;
         if let Some(known) = last_answer::<KnownRoster>(PAGE, None, ROSTER)
             .filter(|known| known.hud == self.hud_agents_signature(cx))
