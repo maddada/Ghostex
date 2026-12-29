@@ -1568,6 +1568,7 @@
  "Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.": "このコンピューターの Grok Build はサインアウトしているか、サインインの期限が切れているため、Ghostex は使用量を読み取れません。",
  "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here.": "Grok Build で使えるアカウントはコンピューターごとに1つ、ここでサインインしているものです。Ghostex はそのプランの使用量をサイドバーとここに表示します。",
  "Group by tags": "タグでグループ化",
+ "Group deleted": "グループを削除しました",
  "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.": "プロジェクトをスペースにまとめ、サイドバー上部のアイコンの列またはスワイプで切り替えます。新規インストールではスペースは最初はオフです。オフにしても、保存したスペースは残ります。",
  "Guards & limits": "ガードと上限",
  "HTML, SVG and PDF": "HTML、SVG、PDF ファイル",
