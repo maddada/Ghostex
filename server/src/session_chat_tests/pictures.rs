@@ -627,10 +627,15 @@ fn codex_fork_from_message_with_cold_cache_saves_tool_screenshot() {
     let shot_path = expected_kept_path("tool", &shot_b64);
     let _ = fs::remove_file(&shot_path);
 
+    let temp_dir = tempfile::tempdir().unwrap();
+    let codex_id = format!(
+        "019b2871-0000-7000-8000-{:012x}",
+        (std::process::id() as u64) & 0xffff_ffff_ffff
+    );
     let meta = json!({
         "type": "session_meta",
         "timestamp": "2026-12-29T10:00:00.000Z",
-        "payload": {"id": "codex-fork-2871"}
+        "payload": {"id": codex_id}
     });
     let user = json!({
         "type": "event_msg",
@@ -651,13 +656,11 @@ fn codex_fork_from_message_with_cold_cache_saves_tool_screenshot() {
         "timestamp": "2026-12-29T10:00:03.000Z",
         "payload": {"type": "agent_message", "message": "Screenshot captured."}
     });
-    // Brand-new temp file -> guaranteed cold tail cache!
-    let codex_file = write_temp_transcript(&[
-        &meta.to_string(),
-        &user.to_string(),
-        &out.to_string(),
-        &reply.to_string(),
-    ]);
+    // Brand-new temp rollout file with valid Codex UUID stem -> guaranteed cold tail cache!
+    let codex_file = temp_dir
+        .path()
+        .join(format!("rollout-2026-12-29T10-00-00-{codex_id}.jsonl"));
+    fs::write(&codex_file, format!("{meta}\n{user}\n{out}\n{reply}\n")).unwrap();
 
     // Find the assistant reply's message id with a Skip read (so cache stays Skip / cold for Save).
     let skip_page =
@@ -677,7 +680,6 @@ fn codex_fork_from_message_with_cold_cache_saves_tool_screenshot() {
         .id
         .clone();
 
-    let temp_dir = tempfile::tempdir().unwrap();
     let handover = temp_dir.path().join("handover.md");
     fs::write(&handover, "# Handover").unwrap();
     let session = json!({
@@ -686,7 +688,7 @@ fn codex_fork_from_message_with_cold_cache_saves_tool_screenshot() {
         "title": "Codex Fork Test",
         "agentId": "codex",
         "runtimeSettings": {
-            "agentSessionId": "codex-fork-2871",
+            "agentSessionId": codex_id,
             "agentSessionPath": codex_file.to_string_lossy(),
         }
     });
