@@ -521,7 +521,7 @@ async fn reconnect(state: &Arc<AppState>, params: &Map<String, Value>) -> Result
         .or(linked)
         .ok_or_else(|| {
             bad(format!(
-                "No saved computer called \"{name}\" could be reached from here. Saved computers are in Settings > Devices."
+                "No saved computer called \"{name}\" could be reached from here. They are in Settings > Devices."
             ))
         })?;
     Ok(json!({ "computer": found }))
