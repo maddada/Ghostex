@@ -106,6 +106,7 @@ fn row_is_inactive(row: &super::view::SessionRow) -> bool {
     row.lifecycle_state == "running"
         && row.activity != "working"
         && row.activity != "attention"
+        && !row.finished_turn_held
         && !row.has_question()
         && !row.awaiting_approval
         && !row.wait_snoozed

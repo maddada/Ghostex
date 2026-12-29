@@ -1049,7 +1049,7 @@ pub fn resolve_gxserver_server_target(flags: &Flags, params: &Value) -> CliResul
         }
         let Some(profile) = find_gxserver_connection_profile_by_server_id(&server_id) else {
             return Err(CliError::Other(format!(
-                "{global_ref} is a session on a computer this one isn't connected to. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect it, or list connected sessions with `ghostex sessions --computer <name>`."
+                "{global_ref} is a session on a computer this one isn't connected to. Open Settings > Devices (`ghostex settings open --tab remote`) so the user can connect it, or list connected sessions with `ghostex sessions --computer <name>`."
             )));
         };
         return resolve_gxserver_profile_target(&profile, flags);
@@ -1866,7 +1866,7 @@ fn start_gxserver_tailcat_tunnel(
 
 fn tailcat_missing_error(target: &Target) -> CliError {
     CliError::Connection(format!(
-        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Devices › Pairing & access, or point GHOSTEX_TAILCAT_BIN at one.",
+        "Could not set up tailcat gxserver profile{} because no \"tailcat\" {} or newer was found. Install it in Settings › Devices › Ways to connect, or point GHOSTEX_TAILCAT_BIN at one.",
         target.profile_suffix(),
         ghostex_paths::tailcat::TAILCAT_MIN_VERSION
     ))

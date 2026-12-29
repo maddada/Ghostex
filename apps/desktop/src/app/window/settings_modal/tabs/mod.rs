@@ -77,13 +77,9 @@ pub(crate) fn settings_tab_view(
             .new(|cx| general::GeneralTab::new(store.clone(), tab, window, cx))
             .into(),
         SettingsTabId::Updates => updates::updates_tab_view(store, cx),
-        SettingsTabId::Remote
-        | SettingsTabId::DevicesPairing
-        | SettingsTabId::DevicesSaved
-        | SettingsTabId::DevicesThisComputer
-        | SettingsTabId::DevicesTailscale
-        | SettingsTabId::DevicesScreen
-        | SettingsTabId::DevicesAdvanced => remote::remote_tab_view(store, tab, window, cx),
+        SettingsTabId::Remote | SettingsTabId::DevicesPairing | SettingsTabId::DevicesScreen => {
+            remote::remote_tab_view(store, tab, window, cx)
+        }
         SettingsTabId::Sync => sync::sync_tab_view(store, cx),
         SettingsTabId::Projects => projects::projects_tab_view(store, window, cx),
         SettingsTabId::Agents => agents::agents_tab_view(store, window, cx),

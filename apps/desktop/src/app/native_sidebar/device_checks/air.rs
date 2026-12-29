@@ -9,6 +9,7 @@ use super::*;
 impl GhostexGpuiApp {
     pub(super) fn air_computers(
         &mut self,
+        dialogs: Vec<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -43,6 +44,7 @@ impl GhostexGpuiApp {
                 add,
             )))
             .children(self.mesh_dialog(window, cx))
+            .children(dialogs)
             .into_any_element()
     }
 }
