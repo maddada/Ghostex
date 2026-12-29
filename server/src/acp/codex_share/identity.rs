@@ -29,8 +29,26 @@ pub(in crate::acp) enum Sharing {
     Own(String),
 }
 
+/// Settings > Agents > Codex > Share one Codex between Native chats.
+///
+/// CDXC:AgentProviders 2026-12-29 DECISION:
+/// The coordinator of Ghostex 15.0.0, for the user: sharing ships switched off, for new and existing users alike, and is tried on one computer first, because it has not run with a real login yet and a fault in the shared Codex stops every chat in it. Off is exactly how it was without sharing: each chat starts a Codex of its own, and what the driver does for a shared one stays out of its way (`driver_codex`: `CodexState::shared_agent`). It is asked at every start, so a chat changes over the next time it starts, in both directions.
+const SHARE_SETTING: &str = "codexSharedByNativeChats";
+
+/// Only a saved `true` turns it on.
+fn is_on(settings: Option<&Value>) -> bool {
+    settings.and_then(|settings| settings.get(SHARE_SETTING)) == Some(&Value::Bool(true))
+}
+
+pub(in crate::acp) fn turned_on() -> bool {
+    let paths = crate::paths::get_gxserver_paths(None);
+    is_on(crate::session_lifecycle::read_sidebar_settings(&paths).as_ref())
+}
+
 /// What decides whether a chat may share.
 pub(in crate::acp) struct ChatFacts<'a> {
+    /// The user's switch ([`turned_on`]).
+    pub(in crate::acp) turned_on: bool,
     pub(in crate::acp) prog: &'a str,
     /// The program's arguments without what belongs to this chat ([`per_chat_config`]).
     pub(in crate::acp) argv: &'a [String],
@@ -44,7 +62,7 @@ pub(in crate::acp) struct ChatFacts<'a> {
 /// one: the login or a program may have changed since the last.
 ///
 /// CDXC:AgentProviders 2026-12-28 WHY:
-/// A chat keeps a Codex of its own where sharing can't be right:
+/// A chat keeps a Codex of its own while the switch is off (`SHARE_SETTING`), and where sharing can't be right:
 /// - On Windows: the sharing program talks over a Unix socket.
 /// - On macOS, until it was tried on a Mac: macOS decides the access to Documents, Desktop, Downloads and the local network by the program it holds responsible, and that is the `zmx` of the chat that started the shared Codex. Once that chat is closed the others would lose their network (GitHub #504, .dependencies/zmx/src/daemonize.zig) and could lose their folders. The sharing program needs a launchd job of its own there, as a session has (zmx/launch.rs).
 /// - On a deny profile (chats at the home folder, GBots) and for a GBot chat strangers write in: its commands are kept from the user's secrets, so it neither lends its Codex to other chats nor borrows theirs. Its `TMPDIR` rule and launch flags are per program too (`keep_default`).
@@ -59,8 +77,8 @@ pub(in crate::acp) fn share_or_own(chat: &ChatFacts) -> Sharing {
     if !cfg!(target_os = "linux") {
         return own("chats share one on Linux only so far");
     }
-    if std::env::var_os("GHOSTEX_NATIVE_CODEX_OWN").is_some() {
-        return own("sharing is turned off for this process");
+    if !chat.turned_on {
+        return own("sharing one is turned off in Settings");
     }
     if chat.gbot_api_chat {
         return own("people outside write in this chat");
@@ -405,6 +423,30 @@ mod tests {
         );
         assert_eq!(config["shell_environment_policy.set.RUST_LOG"], "info");
         assert!(!config.to_string().contains("channel\""));
+    }
+
+    /// Off is what everyone has who never touched the switch.
+    #[test]
+    fn chats_share_only_when_the_user_turned_it_on() {
+        let on = json!({ SHARE_SETTING: true });
+        assert!(is_on(Some(&on)));
+        for settings in [
+            json!({}),
+            json!({ SHARE_SETTING: false }),
+            json!({ SHARE_SETTING: "true" }),
+        ] {
+            assert!(!is_on(Some(&settings)), "{settings}");
+        }
+        assert!(!is_on(None));
+        let chat = ChatFacts {
+            turned_on: is_on(None),
+            prog: "codex",
+            argv: &[],
+            envs: &[],
+            deny_profile: false,
+            gbot_api_chat: false,
+        };
+        assert!(matches!(share_or_own(&chat), Sharing::Own(_)));
     }
 
     #[test]

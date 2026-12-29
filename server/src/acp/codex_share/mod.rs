@@ -1,4 +1,5 @@
-//! One `codex app-server` for all Native Codex chats that can share one.
+//! One `codex app-server` for all Native Codex chats that can share one, once the user turned that
+//! on (`identity.rs`, `SHARE_SETTING`; off by default).
 //!
 //! - `identity.rs`: which chats may share a program, and what belongs to one chat alone.
 //! - `connect.rs`: the chat host's side: reach the sharing program, starting it when none runs.
@@ -28,7 +29,9 @@ mod serve;
 
 #[cfg(unix)]
 pub(super) use connect::{connect, ShareLink};
-pub(super) use identity::{per_chat_config, share_or_own, ChatFacts, ShareSpec, Sharing};
+pub(super) use identity::{
+    per_chat_config, share_or_own, turned_on, ChatFacts, ShareSpec, Sharing,
+};
 
 /// What the sharing program says before the connections end with a Codex that did not crash, with
 /// an [`EndReason`].

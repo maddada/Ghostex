@@ -109,7 +109,7 @@ pub(super) fn spawn_and_init_codex(
         let mut started = start_codex(cfg, deny_profiles.is_some())?;
         let shared = started.agent.is_shared();
         let stdin = std::mem::replace(&mut started.stdin, Box::new(std::io::sink()));
-        let transport = Arc::new(CodexTransport::new(stdin, &cfg.spool_session_id));
+        let transport = Arc::new(CodexTransport::new(stdin, &cfg.spool_session_id, shared));
         let opened = open_in_codex(
             cfg,
             started,
@@ -517,6 +517,15 @@ fn open_in_codex(
         }
         (!config.is_empty()).then_some(Value::Object(config))
     };
+    // In a shared Codex every conversation has a config, so there only a profile takes its place.
+    let names_sandbox = |has_config: bool| {
+        let has_other = if per_chat.is_some() {
+            profile_table.is_some()
+        } else {
+            has_config
+        };
+        !has_other && !keep_cli_default
+    };
     let (init_approval, init_reviewer, _) = codex_turn_policies(approval_level, read_only, &roots);
     let init_sandbox_mode = match approval_level {
         AcpApprovalLevel::FullAccess => "danger-full-access",
@@ -535,10 +544,12 @@ fn open_in_codex(
             start_params.insert("approvalPolicy".to_string(), init_approval.clone());
             start_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
         }
-        if let Some(config) = thread_config() {
+        let config = thread_config();
+        let names_sandbox = names_sandbox(config.is_some());
+        if let Some(config) = config {
             start_params.insert("config".to_string(), config);
         }
-        if profile_table.is_none() && !keep_cli_default {
+        if names_sandbox {
             start_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
         }
         if let Some(m) = model
@@ -583,10 +594,12 @@ fn open_in_codex(
                     req_params.insert("approvalPolicy".to_string(), init_approval.clone());
                     req_params.insert("approvalsReviewer".to_string(), json!(init_reviewer));
                 }
-                if let Some(config) = thread_config() {
+                let config = thread_config();
+                let names_sandbox = names_sandbox(config.is_some());
+                if let Some(config) = config {
                     req_params.insert("config".to_string(), config);
                 }
-                if profile_table.is_none() && !keep_cli_default {
+                if names_sandbox {
                     req_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
                 }
                 if let Some(instr) = thread_instr.as_deref() {

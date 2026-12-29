@@ -34,7 +34,7 @@ pub(super) fn share_of_chat(
     connector_envs: &[(String, String)],
 ) -> Option<CodexShare> {
     // Unit tests drive a stand-in Codex over its own stdin.
-    if cfg!(test) {
+    if cfg!(test) || !chat.turned_on {
         return None;
     }
     let why = match codex_share::share_or_own(chat) {
@@ -162,6 +162,7 @@ const LOOKS: usize = 3;
 #[cfg(unix)]
 fn join_shared(cfg: &CodexSpawnConfig, share: &CodexShare) -> Result<StartedCodex, String> {
     let chat = codex_share::ChatFacts {
+        turned_on: codex_share::turned_on(),
         prog: &cfg.prog,
         argv: &share.argv,
         envs: &cfg.acp_envs,
@@ -366,6 +367,7 @@ done
             share: Some(CodexShare::new(argv.clone(), Map::new())),
         };
         let group = codex_share::share_or_own(&codex_share::ChatFacts {
+            turned_on: true,
             prog: &cfg.prog,
             argv: &argv,
             envs: &[],
