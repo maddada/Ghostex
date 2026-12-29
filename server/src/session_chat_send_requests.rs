@@ -388,9 +388,12 @@ pub(crate) fn stored_send_result(
 }
 
 /// What is on disk about an id: its answer, or `None` in it for an attempt that was cut off.
-/// Nothing for one that was refused or never came.
-pub(crate) fn on_disk(paths: &GxserverPaths, key: &SendRequestKey) -> Option<Option<Value>> {
-    let db = open_gxserver_database(paths).ok()?;
+/// Nothing for one that was refused or never came; an error when that can't be read.
+pub(crate) fn on_disk(
+    paths: &GxserverPaths,
+    key: &SendRequestKey,
+) -> Result<Option<Option<Value>>, DomainStateError> {
+    let db = open_gxserver_database(paths).map_err(internal_error)?;
     let row: Option<(String, Option<String>)> = db
         .query_row(
             r#"
@@ -401,14 +404,14 @@ pub(crate) fn on_disk(paths: &GxserverPaths, key: &SendRequestKey) -> Option<Opt
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
-        .ok()?;
-    match row? {
-        (state, response) if state == STATE_SENT => Some(Some(
+        .map_err(sql_error)?;
+    Ok(match row {
+        Some((state, response)) if state == STATE_SENT => Some(Some(
             (response.and_then(|text| serde_json::from_str(&text).ok())).unwrap_or_default(),
         )),
-        (state, _) if state == STATE_SENDING => Some(None),
+        Some((state, _)) if state == STATE_SENDING => Some(None),
         _ => None,
-    }
+    })
 }
 
 /// Settles an interrupted attempt the transcript proved arrived.

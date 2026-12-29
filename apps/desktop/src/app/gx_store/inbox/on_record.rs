@@ -50,6 +50,9 @@ const KEEP_PRESS: Duration = Duration::from_secs(60);
 /// How long gxserver surely knows what it sent: its ledger keeps that for a day
 /// (server/src/session_chat_send_requests.rs, `RETENTION_MS`).
 const KNOWN_FOR: Duration = Duration::from_secs(23 * 60 * 60);
+/// How long an older Ghostex, which can't be asked, surely takes an answer only once: it forgets one
+/// ten minutes after it went out.
+const OLDER_KNOWS_FOR: Duration = Duration::from_secs(9 * 60);
 /// How long an Undo is told to a computer that does not answer: past the longest wait there.
 const KEEP_UNDO: Duration = Duration::from_secs(100);
 const RETRY_LONGEST: Duration = Duration::from_secs(8);
@@ -70,9 +73,9 @@ struct Kept {
     /// Taken back; its computer has not said yet that it heard so.
     #[serde(default)]
     undone: bool,
-    /// Some try may have got there, so its computer can have it.
+    /// The first try that may have got there, so that its computer can have it since then.
     #[serde(skip)]
-    tried: bool,
+    tried_ms: Option<i64>,
 }
 
 impl Kept {
@@ -223,9 +226,22 @@ fn forget(id: &str, cx: &mut App) {
     store(Change::Forget(id.to_string()), cx);
 }
 
-fn first_app(cx: &App) -> Option<WeakEntity<GhostexGpuiApp>> {
+/// `app` while its window is open, or another window's.
+fn open_app(app: &WeakEntity<GhostexGpuiApp>, cx: &App) -> Option<WeakEntity<GhostexGpuiApp>> {
     let apps = &cx.try_global::<OnRecord>()?.apps;
-    apps.iter().find(|app| app.upgrade().is_some()).cloned()
+    let mut apps = std::iter::once(app).chain(apps);
+    apps.find(|app| app.upgrade().is_some()).cloned()
+}
+
+/// The same, waiting for a window to open while there is none: the window an answer was given in
+/// can be closed long before its computer says what became of it.
+async fn an_app(app: &WeakEntity<GhostexGpuiApp>, cx: &mut AsyncApp) -> WeakEntity<GhostexGpuiApp> {
+    loop {
+        if let Some(open) = cx.update(|cx| open_app(app, cx)) {
+            return open;
+        }
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+    }
 }
 
 /// Tells every open chat of the item `kept` answers. Deferred: one of them may be what is being
@@ -305,7 +321,7 @@ pub(super) fn give(
         pressed_ms: now_ms(),
         until_ms: now_ms() + wait.as_millis() as i64,
         undone: false,
-        tried: false,
+        tried_ms: None,
     };
     tell_chats(&kept, kept.told_to_chat(), cx);
     store(Change::Keep(Box::new(kept.clone())), cx);
@@ -333,7 +349,7 @@ pub(super) fn take_back(id: &str, cx: &mut App) {
 /// Its computer knows of the Undo of `id`, or was told long enough. Whether that computer can have
 /// the answer at all.
 pub(super) fn taken_back(id: &str, cx: &mut App) -> bool {
-    let tried = find(id, cx).is_some_and(|kept| kept.tried);
+    let tried = find(id, cx).is_some_and(|kept| kept.tried_ms.is_some());
     forget(id, cx);
     tried
 }
@@ -372,7 +388,7 @@ pub(super) fn start(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
                 }
                 let undone = kept.undone;
                 let kept = Kept {
-                    tried: true,
+                    tried_ms: Some(kept.until_ms),
                     ..kept
                 };
                 cx.default_global::<OnRecord>().kept.push(kept);
@@ -421,86 +437,116 @@ async fn what_became(kept: &Kept, app: &WeakEntity<GhostexGpuiApp>, cx: &mut Asy
     }
 }
 
+/// How it ends with an answer.
+enum End {
+    /// It went out, as this message when it became one.
+    Landed(Value),
+    /// It was taken back.
+    Back,
+    /// It did not go out, or nobody can say: a title and its line.
+    CameBack([String; 2]),
+}
+
+impl End {
+    fn not_sent(why: &str) -> Self {
+        Self::CameBack([NOT_SENT.to_string(), why.to_string()])
+    }
+
+    fn unsure() -> Self {
+        Self::CameBack(UNSURE.map(str::to_string))
+    }
+}
+
 /// Brings the answer `id` to its computer and stays with it until that says what became of it.
 /// `again` for one an earlier run gave, which gxserver or another window may have by now.
-async fn see_through(
-    id: String,
-    mut app: WeakEntity<GhostexGpuiApp>,
+async fn see_through(id: String, app: WeakEntity<GhostexGpuiApp>, again: bool, cx: &mut AsyncApp) {
+    let Some(end) = how_it_ends(&id, &app, again, cx).await else {
+        return;
+    };
+    let app = an_app(&app, cx).await;
+    cx.update(|cx| {
+        // Taken back meanwhile, which says so itself.
+        let Some(kept) = find(&id, cx).filter(|kept| !kept.undone) else {
+            return;
+        };
+        match end {
+            End::Landed(message) => {
+                let landed = json!({ "op": "landed", "message": message });
+                ended(&id, &app, landed, cx);
+            }
+            End::Back => ended(&id, &app, json!({ "op": "back" }), cx),
+            End::CameBack([title, line]) => came_back(&kept, &app, [&title, &line], cx),
+        }
+    });
+}
+
+/// `None` once it was taken back here.
+async fn how_it_ends(
+    id: &str,
+    app: &WeakEntity<GhostexGpuiApp>,
     again: bool,
     cx: &mut AsyncApp,
-) {
+) -> Option<End> {
     if again {
         // The window it was given in may still take it back.
-        wait_for_undo(&id, Duration::from_secs(4), cx).await;
-        if !still_stored(&id, cx).await {
-            cx.update(|cx| ended(&id, &app, json!({ "op": "back" }), cx));
-            return;
+        wait_for_undo(id, Duration::from_secs(4), cx).await;
+        if !still_stored(id, cx).await {
+            return Some(End::Back);
         }
     }
     let mut tries = 0;
     'give: loop {
-        let Some(kept) = cx.update(|cx| find(&id, cx).filter(|kept| !kept.undone)) else {
-            return;
-        };
-        if app.upgrade().is_none() {
-            match cx.update(|cx| first_app(cx)) {
-                Some(open) => app = open,
-                None => return,
-            }
-        }
+        let app = an_app(app, cx).await;
+        let wanted = |cx: &mut AsyncApp| cx.update(|cx| find(id, cx).filter(|kept| !kept.undone));
+        let kept = wanted(cx)?;
         // One that may have got there is asked after first. `cut`: it may have arrived all the same.
         let mut cut = false;
-        if kept.tried {
+        if let Some(tried_ms) = kept.tried_ms {
             let became = what_became(&kept, &app, cx).await;
-            if cx.update(|cx| find(&id, cx).is_none_or(|kept| kept.undone)) {
-                return;
-            }
+            wanted(cx)?;
+            let now = now_ms();
             match became {
-                Became::Sent(message) => {
-                    let landed = json!({ "op": "landed", "message": message });
-                    cx.update(|cx| ended(&id, &app, landed, cx));
-                    return;
-                }
-                Became::Undone => {
-                    cx.update(|cx| ended(&id, &app, json!({ "op": "back" }), cx));
-                    return;
-                }
-                Became::Refused(words) => {
-                    cx.update(|cx| came_back(&kept, &app, [NOT_SENT, &words], cx));
-                    return;
-                }
+                Became::Sent(message) => return Some(End::Landed(message)),
+                Became::Undone => return Some(End::Back),
+                Became::Refused(words) => return Some(End::not_sent(&words)),
                 Became::Waiting => continue,
-                Became::NoAnswer if !kept.too_old(now_ms()) => {
+                Became::NoAnswer if !kept.too_old(now) => {
                     rest(&mut tries, cx).await;
                     continue;
                 }
-                Became::NoAnswer => cut = true,
+                Became::NoAnswer => return Some(End::unsure()),
                 Became::Cut => cut = true,
-                Became::Older => cut = kept.too_old(now_ms()),
+                // It would take one it has forgotten a second time.
+                Became::Older => {
+                    let since = now - tried_ms.max(kept.until_ms);
+                    if since > OLDER_KNOWS_FOR.as_millis() as i64 || kept.too_old(now) {
+                        return Some(End::unsure());
+                    }
+                }
                 Became::Unknown => {}
             }
         }
         let now = now_ms();
         if kept.too_old(now) {
             let forgotten = now - kept.pressed_ms > KNOWN_FOR.as_millis() as i64;
-            let why = match cut || (kept.tried && forgotten) {
-                true => UNSURE,
-                false => [NOT_SENT, OUT_OF_REACH[1]],
-            };
-            cx.update(|cx| came_back(&kept, &app, why, cx));
-            return;
+            return Some(match cut || (kept.tried_ms.is_some() && forgotten) {
+                true => End::unsure(),
+                false => End::not_sent(OUT_OF_REACH[1]),
+            });
         }
         let mut params = kept.about("answer");
         params["item"] = json!(kept.item);
         params["offer"] = json!(kept.offer);
         params["command"] = kept.command.clone();
         params["waitMs"] = json!((kept.until_ms - now).max(0));
-        let Some((call, answer)) = change_inbox(&app, &kept.machine, params, cx).await else {
+        let given = change_inbox(&app, &kept.machine, params, cx).await;
+        // Without an answer its window was closed meanwhile, and the call may have got there.
+        if !matches!(&given, Some((_, Err(words))) if words == OUT_OF_REACH[0]) {
+            cx.update(|cx| note_tried(id, now, cx));
+        }
+        let Some((call, answer)) = given else {
             continue;
         };
-        if !matches!(&answer, Err(words) if words == OUT_OF_REACH[0]) {
-            cx.update(|cx| note_tried(&id, cx));
-        }
         // It took it now. Otherwise an earlier try got there, or somebody was first.
         let taken = answer.is_ok();
         match answer {
@@ -508,15 +554,11 @@ async fn see_through(
                 rest(&mut tries, cx).await;
                 continue;
             }
-            Err(words) if words != ALREADY_ANSWERED || !kept.tried => {
-                let why = match cut {
-                    true => UNSURE,
-                    false => [NOT_SENT, &words],
-                };
-                if cx.update(|cx| find(&id, cx).is_some_and(|kept| !kept.undone)) {
-                    cx.update(|cx| came_back(&kept, &app, why, cx));
-                }
-                return;
+            Err(words) if words != ALREADY_ANSWERED || kept.tried_ms.is_none() => {
+                return Some(match cut {
+                    true => End::unsure(),
+                    false => End::not_sent(&words),
+                });
             }
             answer => {
                 tries = 0;
@@ -531,48 +573,31 @@ async fn see_through(
                 });
             }
         }
-        wait_for_undo(&id, Duration::ZERO, cx).await;
+        wait_for_undo(id, Duration::ZERO, cx).await;
         loop {
-            if cx.update(|cx| find(&id, cx).is_none_or(|kept| kept.undone)) {
-                return;
-            }
+            wanted(cx)?;
+            let app = an_app(&app, cx).await;
             let became = what_became(&kept, &app, cx).await;
-            if cx.update(|cx| find(&id, cx).is_none_or(|kept| kept.undone)) {
-                return;
-            }
-            match became {
+            wanted(cx)?;
+            return Some(match became {
                 Became::Waiting => continue,
                 // Started again meanwhile, so what waited there is lost: it is given again.
                 Became::Unknown | Became::Cut if taken => continue 'give,
-                Became::Unknown if !cut => {
-                    const SOMEBODY: &str =
-                        "This is already answered. Look in the chat before you send it again.";
-                    cx.update(|cx| came_back(&kept, &app, [NOT_SENT, SOMEBODY], cx));
-                }
-                Became::Unknown | Became::Cut => {
-                    cx.update(|cx| came_back(&kept, &app, UNSURE, cx));
-                }
-                Became::Refused(words) => {
-                    cx.update(|cx| came_back(&kept, &app, [NOT_SENT, &words], cx));
-                }
-                Became::Undone => {
-                    cx.update(|cx| ended(&id, &app, json!({ "op": "back" }), cx));
-                }
+                Became::Unknown if !cut => End::not_sent(
+                    "This is already answered. Look in the chat before you send it again.",
+                ),
+                Became::Unknown | Became::Cut => End::unsure(),
+                Became::Refused(words) => End::not_sent(&words),
+                Became::Undone => End::Back,
                 Became::NoAnswer if !kept.too_old(now_ms()) => {
                     rest(&mut tries, cx).await;
                     continue;
                 }
-                Became::NoAnswer => cx.update(|cx| came_back(&kept, &app, UNSURE, cx)),
-                Became::Sent(message) => {
-                    let landed = json!({ "op": "landed", "message": message });
-                    cx.update(|cx| ended(&id, &app, landed, cx));
-                }
+                Became::NoAnswer => End::unsure(),
+                Became::Sent(message) => End::Landed(message),
                 // It has the answer, and says no more than that.
-                Became::Older => {
-                    cx.update(|cx| ended(&id, &app, json!({ "op": "landed" }), cx));
-                }
-            }
-            return;
+                Became::Older => End::Landed(Value::Null),
+            });
         }
     }
 }
@@ -597,10 +622,10 @@ async fn rest(tries: &mut u32, cx: &mut AsyncApp) {
 }
 
 /// Kept in memory alone: a run that ended says nothing of its tries, so they count as made.
-fn note_tried(id: &str, cx: &mut App) {
+fn note_tried(id: &str, at_ms: i64, cx: &mut App) {
     let kept = &mut cx.default_global::<OnRecord>().kept;
     if let Some(kept) = kept.iter_mut().find(|kept| kept.id == id) {
-        kept.tried = true;
+        kept.tried_ms.get_or_insert(at_ms);
     }
 }
 
@@ -659,6 +684,7 @@ async fn tell_undo(id: String, app: WeakEntity<GhostexGpuiApp>, cx: &mut AsyncAp
         return;
     };
     let answer = keep_telling(&app, &kept.machine, kept.about("undo"), cx).await;
+    let app = an_app(&app, cx).await;
     let _ = app.update(cx, |app, cx| match answer {
         Some((call, Ok(list))) => {
             app.gx_store.inbox.hold(&kept.machine, call, Some(list));
@@ -675,6 +701,7 @@ async fn tell_undo(id: String, app: WeakEntity<GhostexGpuiApp>, cx: &mut AsyncAp
 }
 
 /// An Undo, told again while its computer does not answer: the answer waits there and would go out.
+/// Through another window once `app`'s is closed; `None` only when none was open to the end.
 pub(super) async fn keep_telling(
     app: &WeakEntity<GhostexGpuiApp>,
     machine: &MachineId,
@@ -684,10 +711,18 @@ pub(super) async fn keep_telling(
     let began = web_time::Instant::now();
     let mut tries = 0;
     loop {
-        let answer = change_inbox(app, machine, params.clone(), cx).await?;
-        let lost = matches!(&answer.1, Err(words) if is_lost(words));
+        let open = cx.update(|cx| open_app(app, cx));
+        let answer = match open {
+            Some(app) => change_inbox(&app, machine, params.clone(), cx).await,
+            None => None,
+        };
+        let lost = match &answer {
+            Some((_, Err(words))) => is_lost(words),
+            Some(_) => false,
+            None => true,
+        };
         if !lost || began.elapsed() >= KEEP_UNDO {
-            return Some(answer);
+            return answer;
         }
         rest(&mut tries, cx).await;
     }

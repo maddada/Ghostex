@@ -42,6 +42,9 @@ const SETTLES_MS: [u64; 5] = [300, 600, 1_200, 2_400, 4_800];
 const CHANGED: &str = "This changed since you saw it. Look at it again.";
 const FAILED: &str = "Your answer didn't go through. Try again.";
 
+const CANT_SAY: &str =
+    "Couldn't check whether your answer was sent. Look in the chat before you send it again.";
+
 /// How long an answer that was undone or went out is remembered, for a call that comes late.
 const REMEMBERED_FOR: Duration = Duration::from_secs(10 * 60);
 
@@ -86,10 +89,18 @@ fn entry_of(project_id: &str, session_id: &str, answer_id: &str) -> Option<SendR
 }
 
 /// What the ledger has of an answer: the message it became, or `None` in it when gxserver stopped
-/// while it went out.
-async fn on_disk(state: &Arc<AppState>, entry: Option<SendRequestKey>) -> Option<Option<Value>> {
-    let (paths, entry) = (state.paths.clone(), entry?);
-    crate::server::blocking_section(move || ledger::on_disk(&paths, &entry)).await
+/// while it went out. An error when it can't be read: then nobody may say it was not sent.
+async fn on_disk(
+    state: &Arc<AppState>,
+    entry: Option<SendRequestKey>,
+) -> Result<Option<Option<Value>>, String> {
+    let Some(entry) = entry else {
+        return Ok(None);
+    };
+    let paths = state.paths.clone();
+    crate::server::blocking_section(move || ledger::on_disk(&paths, &entry))
+        .await
+        .map_err(|_| CANT_SAY.to_string())
 }
 
 /// Undo: `false` when the answer went out already.
@@ -136,7 +147,7 @@ fn note_went(answer_id: &str, went: Went) {
 /// without a word, while its app had long shown it as sent. And one that did go out was `unknown`
 /// after ten minutes or a restart, so an app opened again later said it was not sent, and the
 /// reader sent it twice. What went out is in the send ledger.
-async fn outcome(state: &Arc<AppState>, params: &Value) -> Value {
+async fn outcome(state: &Arc<AppState>, params: &Value) -> Result<Value, String> {
     let answer_id = &text(params, "answerId")[..];
     const LOOK_EVERY: Duration = Duration::from_millis(50);
     const LONGEST: Duration = Duration::from_secs(8);
@@ -154,17 +165,18 @@ async fn outcome(state: &Arc<AppState>, params: &Value) -> Value {
             Some(Undoable::Waiting(_) | Undoable::Sent(_, None)) => None,
         };
         match known {
-            Some(known) => return known,
-            None if asked.elapsed() >= LONGEST => return json!({ "answer": "waiting" }),
+            Some(known) => return Ok(known),
+            None if asked.elapsed() >= LONGEST => return Ok(json!({ "answer": "waiting" })),
             None => tokio::time::sleep(LOOK_EVERY).await,
         }
     }
     let (project, session) = (text(params, "projectId"), text(params, "sessionId"));
-    match on_disk(state, entry_of(&project, &session, answer_id)).await {
+    let known = on_disk(state, entry_of(&project, &session, answer_id)).await?;
+    Ok(match known {
         Some(Some(message)) => json!({ "answer": "sent", "message": message }),
         Some(None) => json!({ "answer": "cut" }),
         None => json!({ "answer": "unknown" }),
-    }
+    })
 }
 
 /// The mark of an answer that was refused before it could wait, forgotten so it can be given again;
@@ -432,11 +444,18 @@ async fn update(
             let id = text(params, "answerId");
             let entry = entry_of(&text(params, "projectId"), &text(params, "sessionId"), &id);
             let forgotten = !undoable().contains_key(&id);
-            if (forgotten && on_disk(state, entry).await.is_some()) || !undo(&id) {
+            let sent = match forgotten {
+                true => on_disk(state, entry).await,
+                false => Ok(None),
+            };
+            let late = matches!(sent, Ok(Some(_))) || !undo(&id);
+            // Undone here all the same, should it only come now.
+            sent?;
+            if late {
                 return Err("Too late to undo. Your answer was already sent.".to_string());
             }
         }
-        "outcome" => return Ok(outcome(state, params).await),
+        "outcome" => return outcome(state, params).await,
         "answer" => {
             return answer(state, headers, body_json, params).await;
         }
@@ -479,7 +498,7 @@ async fn answer(
     }
     // Sent before a restart, or long ago: a Recent item can always be answered, and would be again.
     let entry = entry_of(&answer.project_id, &answer.session_id, &answer_id);
-    if let Some(Some(_)) = on_disk(state, entry).await {
+    if let Some(Some(_)) = on_disk(state, entry).await? {
         return Err("This is already answered.".to_string());
     }
     let undone = {
