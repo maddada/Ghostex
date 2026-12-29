@@ -16,11 +16,11 @@ use super::mesh::{Ask, Candidate, Operation, Shown};
 use super::*;
 use crate::app::gx_chat::session_directory::{computer_icon, this_computer_icon};
 use crate::app::owner_security::computer_keys::ComputerKeys;
-use crate::app::owner_security::{HeldBack, held_back};
+use crate::app::owner_security::{HeldBack, held_back, own_ask_words};
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
-    switch_row_wash,
+    own_ask_is_pin, switch_row_wash,
 };
 use crate::app::window::settings_modal::palette::SettingsPalette;
 use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
@@ -950,6 +950,18 @@ impl GhostexGpuiApp {
                 // It doesn't come in by itself after a no: the user has to press again.
                 let target = new.as_ref().and_then(|new| new.target.as_ref());
                 match target.filter(|_| !old).and_then(held_back) {
+                    // Nothing to press here: it comes in once somebody presses Approve there.
+                    Some(HeldBack::Waiting) => {
+                        let waits = held_back_line(HeldBack::Waiting);
+                        let shows = |pin: &String| {
+                            own_ask_is_pin(pin)
+                                && !crate::app::screenshot_mode::screenshot_mode_on()
+                        };
+                        match target.and_then(own_ask_words).filter(shows) {
+                            Some(pin) => and_also(waits, &format!("PIN {pin}")),
+                            None => waits.to_owned(),
+                        }
+                    }
                     Some(why) => {
                         add = new.filter(|_| may_add);
                         held_back_line(why).to_owned()
@@ -1169,6 +1181,7 @@ fn joins_line(old: bool) -> String {
 /// Why a computer the user wants here doesn't come in by itself.
 fn held_back_line(why: HeldBack) -> &'static str {
     match why {
+        HeldBack::Waiting => "Waiting for approval",
         HeldBack::TooMany => "Takes no more requests for now",
         HeldBack::Denied => "Your request was denied",
         HeldBack::Lapsed => "Nobody pressed Approve there",

@@ -146,6 +146,8 @@ impl RemoteTab {
             .into_iter()
             .find(|machine| machine["id"].as_str() == Some(id));
         if let Some(machine) = saved {
+            // It may have connected since the page opened.
+            self.request_computer_icons(cx);
             self.open_machine_dialog(Some(&machine), window, cx);
         }
     }

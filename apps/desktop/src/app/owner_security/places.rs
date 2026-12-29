@@ -9,10 +9,13 @@ use super::{
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use serde_json::{Value, json};
 
-/// An answer that keeps this app from asking on another computer until the user presses again.
+/// Why another computer doesn't let this app manage it: its ask waits there, or it got an answer that
+/// ends the asking until the user presses again.
 #[cfg(not(ghostex_web))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeldBack {
+    /// The ask waits for an Approve there.
+    Waiting,
     /// It takes no more asks for now.
     TooMany,
     Denied,
@@ -20,13 +23,15 @@ pub(crate) enum HeldBack {
     Lapsed,
 }
 
-/// What `target`'s computer last answered this app's ask, when that ended it. Only for the words
-/// on a page: reading it asks nothing and changes nothing.
+/// How this app's ask on `target`'s computer stands. Only for the words on a page: reading it asks
+/// nothing and changes nothing.
 #[cfg(not(ghostex_web))]
 pub(crate) fn held_back(target: &GpuiRemoteGxserverRequestTarget) -> Option<HeldBack> {
     with_session(&Transport::Remote(target.clone()).key(), |session| {
-        if session.token.is_some() || session.waiting_approval.is_some() {
+        if session.token.is_some() {
             None
+        } else if session.waiting_approval.is_some() {
+            Some(HeldBack::Waiting)
         } else if session.flooded.is_some() {
             Some(HeldBack::TooMany)
         } else if session.gave_up {
