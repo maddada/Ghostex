@@ -17740,7 +17740,7 @@
       "section": "start",
       "sectionTitle": "When connectors start",
       "type": "boolean",
-      "default": false,
+      "default": true,
       "agentWritable": true
     },
     {
