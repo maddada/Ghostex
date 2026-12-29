@@ -399,6 +399,10 @@ pub struct Document {
     /// Family f.
     #[serde(default)]
     pub inbox_reply_in_chat: bool,
+    /// What the chat box answers now, not sent yet: the words after its pill by question tag
+    /// (`Q12`), which an ask card marks its answer by; `""` by form id for a card. Family f.
+    #[serde(default)]
+    pub answers_in_box: std::collections::BTreeMap<String, String>,
     /// This chat is a coordinator's worker thread (`extras::agent_message_bubbles`): messages from
     /// and to other agents draw as open bubbles, and thread reports start opened. Family f.
     #[serde(default)]

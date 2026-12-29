@@ -70,10 +70,13 @@ pub(crate) async fn handle_session_chat_queue_http(
         {
             return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
         }
+        // What the user was writing when a tapped answer took its place is kept, not sent.
+        let sends = params.get("comesBack").and_then(Value::as_bool) != Some(true);
         if let Some((project_id, session_id)) = params
             .get("projectId")
             .and_then(Value::as_str)
             .zip(params.get("sessionId").and_then(Value::as_str))
+            .filter(|_| sends)
         {
             crate::session_chat_first_message::before_send(
                 state,

@@ -104,6 +104,11 @@ pub struct SessionChatQueuedPrompt {
     /// The user paused it (`set_prompt_paused`). Always written, so its presence tells a client
     /// this gxserver can pause rows; a client from before it ignores the field.
     pub paused: bool,
+    /// What the user was writing when a tapped answer took its place in the chat box: paused, and
+    /// back in the chat box once the answers are sent (gx-chat-core `questions/box_answers.rs`).
+    /// Additive; a client from before it shows a paused message.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub comes_back: bool,
     /// A gxserver restart cut this row's delivery off (`recover_session_chat_queue_after_restart`).
     #[serde(skip)]
     pub after_restart: bool,
@@ -724,6 +729,7 @@ pub fn handle_session_chat_queue_endpoint(
                     updated_at: now_iso(),
                     version: None,
                     paused: false,
+                    comes_back: false,
                     compact_reason: None,
                     after_restart: false,
                     suggestions: Vec::new(),
@@ -752,6 +758,21 @@ pub fn handle_session_chat_queue_endpoint(
                 crate::chat_compactions::cause_param(params),
                 None,
             )?;
+            // CDXC:SessionChat 2026-12-29 WHY: what the user was writing when a tapped answer took
+            // its place goes in already paused, in this one transaction. Queued first and paused
+            // after, an idle agent could be handed the half-written message in between.
+            let kept_for_later = params.get("comesBack").and_then(Value::as_bool) == Some(true);
+            if kept_for_later || params.get("paused").and_then(Value::as_bool) == Some(true) {
+                set_prompt_paused(&transaction, &project_id, &session_id, &prompt.id, true)?;
+            }
+            if kept_for_later {
+                transaction
+                    .execute(
+                        "UPDATE session_chat_queued_prompts SET comesBack = 1 WHERE promptId = ?1",
+                        params![prompt.id],
+                    )
+                    .map_err(sql_error)?;
+            }
             let edited_suggestion = suggestions.is_some()
                 && !startup_send
                 && crate::session_needs_you::queue_edited_suggestion(
@@ -777,12 +798,14 @@ pub fn handle_session_chat_queue_endpoint(
                 )?;
             }
             // The words have left the chat box, so the draft's row takes its name from here.
-            crate::agents::note_first_message_words(
-                &DomainRepository::new(&transaction, server_id),
-                &project_id,
-                &session_id,
-                &text,
-            )?;
+            if !kept_for_later {
+                crate::agents::note_first_message_words(
+                    &DomainRepository::new(&transaction, server_id),
+                    &project_id,
+                    &session_id,
+                    &text,
+                )?;
+            }
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             let mut value = snapshot_value(&snapshot);
             let enriched = snapshot
@@ -800,7 +823,9 @@ pub fn handle_session_chat_queue_endpoint(
                     (&project_id, &session_id),
                 );
             }
-            crate::coordinators::task_wait::cancel(&project_id, &session_id);
+            if !kept_for_later {
+                crate::coordinators::task_wait::cancel(&project_id, &session_id);
+            }
             (value, true)
         }
         "/api/updateSessionChatQueuedPrompt" => {
@@ -2025,6 +2050,7 @@ pub(crate) fn append_prompt(
             updated_at: now_iso(),
             version: Some(next_version),
             paused: false,
+            comes_back: false,
             compact_reason: compact_reason.map(str::to_string),
             after_restart: false,
             suggestions: Vec::new(),
@@ -2276,7 +2302,8 @@ fn remove_prompt(
 
 /// Pauses or resumes one row. Pausing moves it to the very bottom; resuming puts it back in line
 /// at the bottom of the rows that are not paused, ahead of any still paused. A row going to the
-/// agent right now can't be paused.
+/// agent right now can't be paused. A row the user pauses or resumes is a message of the queue from
+/// then on: it no longer goes back to the chat box by itself (`comes_back`).
 fn set_prompt_paused(
     db: &Connection,
     project_id: &str,
@@ -2298,7 +2325,7 @@ fn set_prompt_paused(
         db.execute(
             r#"
             UPDATE session_chat_queued_prompts
-            SET paused = ?4, updatedAt = ?5, version = ?6
+            SET paused = ?4, comesBack = 0, updatedAt = ?5, version = ?6
             WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
             "#,
             params![
@@ -2938,7 +2965,7 @@ pub(crate) fn read_prompt(
     db.query_row(
         r#"
         SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend, imagePaths,
-          version, paused, compactReason, suggestions
+          version, paused, compactReason, suggestions, comesBack
         FROM session_chat_queued_prompts
         WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
         "#,
@@ -2966,6 +2993,7 @@ pub(crate) fn read_prompt(
                 image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                 version: u64::try_from(version).ok(),
                 paused: row.get(9)?,
+                comes_back: row.get(12)?,
                 compact_reason: row.get(10)?,
                 suggestions: Vec::new(),
                 suggestion_edited: false,

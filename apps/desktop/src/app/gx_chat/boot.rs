@@ -269,6 +269,10 @@ pub(super) fn chat_settings() -> ChatSettings {
             .get("chatInboxReplyArrow")
             .and_then(Value::as_str)
             .map(|arrow| arrow == "chat"),
+        answer_tap_in_chat: object
+            .get("chatAnswerTap")
+            .and_then(Value::as_str)
+            .map(|tap| tap == "chat"),
         model_picks_session_only: object
             .get("chatModelPickScope")
             .and_then(Value::as_str)

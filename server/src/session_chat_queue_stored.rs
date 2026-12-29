@@ -157,7 +157,7 @@ fn read_from_database(
         .prepare_cached(
             r#"
             SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend,
-              imagePaths, version, paused, compactReason, suggestions
+              imagePaths, version, paused, compactReason, suggestions, comesBack
             FROM session_chat_queued_prompts
             WHERE projectId = ?1 AND sessionId = ?2
             ORDER BY position, createdAt, promptId
@@ -184,6 +184,7 @@ fn read_from_database(
                     image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                     version: u64::try_from(version).ok(),
                     paused: row.get(9)?,
+                    comes_back: row.get(12)?,
                     compact_reason: row.get(10)?,
                     suggestions: Vec::new(),
                     suggestion_edited: false,

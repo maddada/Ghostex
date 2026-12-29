@@ -296,7 +296,9 @@ pub fn pick(
     state.core.request_publish();
     let mut effects = save(state, id);
     // CDXC:SessionChat 2026-10-16 DECISION: User: "please add a setting to enable the behavior ... but keep it disabled by default. and in case this is enabled and here's only 1 question in the card then just seelcting sends in that case", "make it an advanced setting". With Send when you pick an answer on (`chatSendOnPick`), picking a choice sends the form at once, but only for a form of exactly one single-choice question: never two or more, a multi-select, or a text question. It goes through `send`, the form's one send path. The same rule sends an agent's async question card (`async_question_option_picked` in questions/actions.rs).
+    // With tapped answers going into the chat box, the card's button puts it there instead.
     if state.core.send_on_pick_enabled
+        && !crate::questions::box_answers::applies(state)
         && picked_choice
         && !asked.multiple
         && form(state, id).is_some_and(|form| form.questions.len() == 1)
@@ -462,9 +464,15 @@ pub fn send(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effec
     if !open(state, id) {
         return Vec::new();
     }
-    let Some(form) = form(state, id).cloned() else {
+    let Some((form, answers)) = answers_to_send(state, id) else {
         return Vec::new();
     };
+    dispatch_answers(state, context, &form, answers)
+}
+
+/// The form `id` with the answers its Send sends now.
+pub(crate) fn answers_to_send(state: &ChatState, id: &str) -> Option<(QuestionForm, Value)> {
+    let form = form(state, id).cloned()?;
     let (mut drafts, notes) = state
         .questions
         .forms
@@ -477,7 +485,7 @@ pub fn send(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effec
         draft.skipped = true;
     }
     let answers = answers(&form, &drafts, &notes);
-    dispatch_answers(state, context, &form, answers)
+    Some((form, answers))
 }
 
 /// Sends `answers` for `form` as the agent's `<ghostex-page-answers>` message and records the send
@@ -1084,6 +1092,10 @@ pub struct FormsInputs {
     collab_guest: Stamped<Option<Value>>,
     /// The tags work items ask, which cover a form (`extras::work_cards::card_tags`).
     card_tags: CardTags,
+    /// The questions the chat box answers (`questions/box_answers.rs`).
+    in_box: Stamped<crate::questions::box_answers::InBox>,
+    /// A card's answers go into the chat box instead of being sent.
+    to_chat_box: bool,
 }
 
 fn forms_digest_of(index: &crate::questions::resource_index::ResourceIndex) -> u128 {
@@ -1118,6 +1130,8 @@ impl FormsInputs {
             collab: state.session.collab.clone(),
             collab_guest: state.session.collab_guest.clone(),
             card_tags: CardTags::of(state),
+            in_box: state.composer.in_box.clone(),
+            to_chat_box: crate::questions::box_answers::applies(state),
         }
     }
 
@@ -1141,6 +1155,8 @@ impl FormsInputs {
             collab,
             collab_guest,
             card_tags,
+            in_box,
+            to_chat_box,
         } = self;
         question_forms.same_as(&state.transcript_view.question_forms)
             && askers.same_as(&state.transcript_view.askers)
@@ -1162,6 +1178,8 @@ impl FormsInputs {
             && collab.same_as(&state.session.collab)
             && collab_guest.same_as(&state.session.collab_guest)
             && card_tags.matches(state)
+            && in_box.same_as(&state.composer.in_box)
+            && *to_chat_box == crate::questions::box_answers::applies(state)
     }
 }
 
@@ -1190,6 +1208,7 @@ pub fn project(state: &ChatState) -> BTreeMap<String, Value> {
 fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
     let card_tags = crate::extras::work_cards::card_tags(state);
     let later = crate::questions::open_questions::later_waiting(state);
+    let to_chat_box = crate::questions::box_answers::applies(state);
     let removed = crate::questions::later::removed_ids(state);
     let index = state.session.resource_index.view();
     let on_the_way = crate::questions::open_questions::answers_on_the_way(state);
@@ -1327,6 +1346,20 @@ fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
                     "changing".to_string(),
                     json!(state.questions.inline_answers.changing.contains(&form.id)),
                 );
+                // Its answer waits in the chat box, not sent yet (`questions/box_answers.rs`): the
+                // words after its pill, `""` for a card.
+                let in_box = tags
+                    .iter()
+                    .find_map(|tag| state.composer.in_box.get(&tag.to_ascii_uppercase()))
+                    .filter(|_| form.inline)
+                    .or_else(|| state.composer.in_box.get(&form.id));
+                if let Some(words) = in_box {
+                    object.insert("inBox".to_string(), json!(words));
+                }
+                if to_chat_box && !form.inline {
+                    object.insert("toChatBox".to_string(), json!(true));
+                    object.insert("submit".to_string(), json!("Put in chat box"));
+                }
                 object.insert("takesNotes".to_string(), json!(takes_notes));
                 object.insert("notes".to_string(), json!(notes));
                 // What a box's edits carry back (`questions/dictation.rs`): this core's name, and

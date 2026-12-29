@@ -187,6 +187,10 @@ fn held_pill_block(kind: ReferenceKind, href: &str) -> Option<String> {
 pub fn expand_held_pills(text: &str) -> String {
     // A model pill is its plain words, in the line it sits in (`model_mentions.rs`).
     let text = &crate::composer::model_mentions::as_text(text);
+    // A question card's pill is the answers message it holds. The chat that puts it in the box
+    // sends that message itself (`send::begin_named`); a draft sent from an older app gets here.
+    let cards = crate::questions::answer_pills::expand_cards(text);
+    let text: &str = cards.as_deref().unwrap_or(text);
     let references: Vec<_> = composer_references(text)
         .into_iter()
         .filter(|reference| {

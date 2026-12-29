@@ -182,6 +182,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(in_chat) = settings.inbox_reply_in_chat {
                 state.core.inbox_reply_in_chat = in_chat;
             }
+            if let Some(in_chat) = settings.answer_tap_in_chat {
+                state.core.answer_tap_in_chat = in_chat;
+            }
             if let Some(session_only) = settings.model_picks_session_only {
                 state.core.model_picks_session_only = session_only;
             }
@@ -367,6 +370,9 @@ pub fn boot_read(
         }
         if let Some(in_chat) = settings.inbox_reply_in_chat {
             state.core.inbox_reply_in_chat = in_chat;
+        }
+        if let Some(in_chat) = settings.answer_tap_in_chat {
+            state.core.answer_tap_in_chat = in_chat;
         }
         if let Some(session_only) = settings.model_picks_session_only {
             state.core.model_picks_session_only = session_only;

@@ -136,6 +136,9 @@ pub struct QuestionsState {
     /// One-click answers being changed (`crate::questions::inline_answers`).
     pub inline_answers: crate::state::Stamped<crate::questions::inline_answers::InlineAnswersState>,
 
+    /// Tapped answers on their way into the chat box (`crate::questions::box_answers`).
+    pub box_answers: crate::questions::box_answers::BoxAnswersState,
+
     // ---- unanswered questions --------------------------------------------
     /// The Previous question pill's place and the last jump (`crate::questions::open_questions`).
     pub open_questions: crate::questions::open_questions::OpenQuestionsState,

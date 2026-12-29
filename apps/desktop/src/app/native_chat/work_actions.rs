@@ -296,6 +296,16 @@ impl NativeChatView {
             buttons.extend(self.work_answer_buttons(&format!("{key}:rest"), &rest, busy, p, cx));
             return buttons;
         }
+        // The answer that waits in the chat box, not sent yet (gx-chat-core
+        // `questions/box_answers.rs`). An Inbox row's answers are sent, so none is marked there.
+        let in_box = answers
+            .iter()
+            .filter(|answer| {
+                answer["command"][ghostex_gx_chat_core::extras::inbox_undo::PARAM].is_null()
+            })
+            .find_map(|answer| answer["command"]["ask"].as_str())
+            .and_then(|tag| self.snapshot["answersInBox"][tag.to_ascii_uppercase()].as_str())
+            .and_then(|words| super::inline_answers::in_box_choice(Some(&answers.to_vec()), words));
         answers
             .iter()
             .enumerate()
@@ -329,11 +339,16 @@ impl NativeChatView {
                 let show_draft_dot =
                     reply.is_object() && !picked && !locked && self.has_reply_draft();
                 let stays_open = answer["staysOpen"] == true;
+                let in_box = in_box == Some(index as u64);
                 self.dock_tone_button(
                     gpui::SharedString::from(format!("work-answer:{key}:{index}")),
                     &label,
                     icon,
-                    ToneButton::Secondary,
+                    if in_box {
+                        ToneButton::Primary
+                    } else {
+                        ToneButton::Secondary
+                    },
                     None,
                     (busy || locked) && !picked,
                     p,
@@ -360,7 +375,13 @@ impl NativeChatView {
                         }),
                     |button, tip| button.tooltip(tip),
                 )
-                .when(answer["recommended"] == true, |button| {
+                .when(in_box, |button| {
+                    button.tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip(super::question_form::IN_CHAT_BOX)
+                            .build(window, cx)
+                    })
+                })
+                .when(answer["recommended"] == true && !in_box, |button| {
                     button
                         .aria_label(format!("{label}, Recommended"))
                         .tooltip(|window, cx| {

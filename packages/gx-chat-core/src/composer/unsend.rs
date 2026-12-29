@@ -289,6 +289,7 @@ fn can_wait(state: &ChatState, action: &UserAction, attaching: bool) -> bool {
         return false;
     }
     if crate::questions::page_import::is_exported_answers(text)
+        || (state.core.answer_tap_in_chat && crate::questions::box_answers::is_answers(text))
         || crate::composer::side_chat::starts_side_chat(state, text)
         || crate::composer::document::send_refused(state).is_some()
     {

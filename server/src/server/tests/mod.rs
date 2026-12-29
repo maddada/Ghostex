@@ -43,6 +43,7 @@ mod project_directories;
 mod protocol_and_routes;
 mod push;
 mod push_delivery;
+mod queue_comes_back;
 mod queued_messages;
 mod queued_suggestions;
 mod queued_wake;
