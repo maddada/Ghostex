@@ -154,6 +154,7 @@ fn project_group(machine: &MachineId, project: &Value, sessions: &[&Value]) -> G
                     nesting: Default::default(),
                     machine_fold: None,
                     thread_of: None,
+                    crew_working: false,
                 })
                 .collect(),
             remote_machine: None,
@@ -303,6 +304,7 @@ fn borrow_remote_threads(
             nesting: Default::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         });
     }
 }

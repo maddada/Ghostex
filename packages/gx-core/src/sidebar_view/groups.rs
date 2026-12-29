@@ -238,6 +238,12 @@ pub(crate) fn build_group(
                 nesting: Default::default(),
                 machine_fold: None,
                 thread_of: None,
+                crew_working: row.counts_its_crew()
+                    && row
+                        .key
+                        .as_ref()
+                        .and_then(|key| thread_tallies.get(key))
+                        .is_some_and(|tally| tally.crew_working),
                 is_multi_selected: ui
                     .selected_session_ids
                     .iter()
@@ -550,8 +556,9 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
     let mut summary = GroupSummary::default();
     for session in sessions {
         let row = &session.row;
-        // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`).
-        if row.counted_working() {
+        // A worker adds only its red dot (CDXC:Coordinators 2026-12-07 in view.rs `is_worker`); its
+        // coordinator counts as working for it (`SessionView::crew_working`).
+        if session.counted_working() {
             summary.working_count += 1;
         }
         if row.waits_muted() {
@@ -563,7 +570,7 @@ pub(crate) fn group_summary(sessions: &[SessionView]) -> GroupSummary {
             Some(NeedsYou::Attention) => summary.attention_count += 1,
             None => {}
         }
-        if row.counted_background_work() {
+        if session.counted_background_work() {
             summary.background_work_count += 1;
         }
         let is_terminal_or_browser = row.is_browser
@@ -598,6 +605,7 @@ mod summary_tests {
             nesting: RowNesting::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         }
     }
 

@@ -112,6 +112,7 @@ pub(crate) fn tally_threads<'a>(
     let mut tallies: HashMap<SessionKey, ThreadTally> = HashMap::new();
     let mut parents: HashMap<&SessionKey, &SessionKey> = HashMap::new();
     let mut approvals: Vec<&SessionKey> = Vec::new();
+    let mut working: Vec<&SessionKey> = Vec::new();
     let bump = |count: &mut u16| *count = count.saturating_add(1);
     for row in rows {
         let Some(parent) = row.coordinator_parent.as_ref() else {
@@ -136,20 +137,40 @@ pub(crate) fn tally_threads<'a>(
         tally.needs_you |= row.thread_state.as_deref() != Some("done")
             && row.is_worker()
             && row.worker_needs_you();
+        if row.thread_state.as_deref() != Some("done") && row.is_worker() && row.worker_is_working()
+        {
+            working.push(parent);
+        }
     }
     // A session waiting for approval counts on every orchestrator above it, so a nested
     // orchestrator's stuck thread turns the top crew badge red too (CDXC:SessionStatus 2026-10-27
-    // in view.rs). The walk stops at a loop or past any real depth.
+    // in view.rs).
+    let parent_of = |key: &SessionKey| parents.get(key).copied();
     for parent in approvals {
-        let mut ancestor = Some(parent);
-        let mut visited: Vec<&SessionKey> = Vec::new();
-        while let Some(key) = ancestor.filter(|key| !visited.contains(key) && visited.len() < 32) {
+        for key in with_ancestors(parent, parent_of) {
             bump(&mut tallies.entry(key.clone()).or_default().approval);
-            visited.push(key);
-            ancestor = parents.get(key).copied();
+        }
+    }
+    for parent in working {
+        for key in with_ancestors(parent, parent_of) {
+            tallies.entry(key.clone()).or_default().crew_working = true;
         }
     }
     tallies
+}
+
+/// `first` and everything above it. The walk stops at a loop or past any real depth.
+pub(super) fn with_ancestors<'a, K: PartialEq>(
+    first: &'a K,
+    parent_of: impl Fn(&K) -> Option<&'a K>,
+) -> Vec<&'a K> {
+    let mut visited: Vec<&K> = Vec::new();
+    let mut next = Some(first);
+    while let Some(key) = next.filter(|key| !visited.contains(key) && visited.len() < 32) {
+        visited.push(key);
+        next = parent_of(key);
+    }
+    visited
 }
 
 /// Every coordinator's title, by its key, over all rows (a thread can sit in another group than
@@ -605,6 +626,7 @@ mod tests {
             nesting: RowNesting::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         }
     }
 

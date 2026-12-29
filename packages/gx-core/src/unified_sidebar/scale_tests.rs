@@ -66,6 +66,7 @@ fn group(project: &str, origin: &str, sessions: Vec<SessionRow>) -> GroupView {
                     nesting: Default::default(),
                     machine_fold: None,
                     thread_of: None,
+                    crew_working: false,
                 })
                 .collect(),
             remote_machine: None,
