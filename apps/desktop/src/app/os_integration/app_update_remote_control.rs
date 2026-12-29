@@ -154,11 +154,12 @@ pub(crate) fn sync_windows_ready_update(present: bool) {
 }
 
 /// Clears any held automatic update state when a manual restart or interactive Sparkle dialog
-/// takes over directly in the app.
+/// takes over directly in the app. Leaves `REMOTE_INSTALL_REQUESTED` intact so a Windows
+/// `apply_after_exit` failure after `clear_auto_install_ready()` is still reported by
+/// `note_remote_install_failed`.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(crate) fn clear_auto_install_ready() {
     AUTO_INSTALL_HOLD.store(false, Ordering::Release);
-    REMOTE_INSTALL_REQUESTED.store(false, Ordering::Release);
     with_track(|track| track.ready_waiting = false);
 }
 
