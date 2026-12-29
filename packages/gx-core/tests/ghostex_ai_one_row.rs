@@ -3,8 +3,8 @@
 //! so every chat here is checked to stand in exactly one place.
 
 use ghostex_gx_core::{
-    ConnectionUpdate, Core, Event, Intent, MachineId, MachineTabInput, SessionKey, SidebarInputs,
-    SidebarView, SidebarViewModel, MACHINE_STATE_CONNECTED,
+    ChangeSummary, ConnectionUpdate, Core, Event, Intent, MachineId, MachineTabInput, SessionKey,
+    SidebarInputs, SidebarView, SidebarViewModel, TileStatus, MACHINE_STATE_CONNECTED,
 };
 use serde_json::{json, Value};
 
@@ -92,7 +92,12 @@ fn computer(tag: &str, main: Option<&str>, old: bool) -> (Vec<Value>, Vec<Value>
     (projects, sessions)
 }
 
-fn feed(core: &mut Core, machine: MachineId, server: &str, rows: (Vec<Value>, Vec<Value>)) {
+fn feed(
+    core: &mut Core,
+    machine: MachineId,
+    server: &str,
+    rows: (Vec<Value>, Vec<Value>),
+) -> ChangeSummary {
     let (projects, sessions) = rows;
     let groups: Vec<Value> = projects
         .iter()
@@ -120,7 +125,8 @@ fn feed(core: &mut Core, machine: MachineId, server: &str, rows: (Vec<Value>, Ve
         },
     });
     core.handle_raw_frame(machine, &frame.to_string(), NOW_MS)
-        .expect("the frame parses");
+        .expect("the frame parses")
+        .changes
 }
 
 fn inputs(remote_state: Option<&str>) -> SidebarInputs {
@@ -339,4 +345,101 @@ fn a_hidden_computer_that_dropped_out_does_not_take_the_row_along() {
         inputs.settings.hide_disconnected_machines = false;
         assert_eq!(listed(&build(&core, &inputs), "Ghostex AI"), ["AI2"]);
     }
+}
+
+/// This computer and `m2`, whose Ghostex AI has `flags`.
+fn other_wants(flags: Value) -> Core {
+    let mut core = Core::new();
+    let local = computer("1", Some("S1"), false);
+    feed(&mut core, MachineId::Local, "S1", local);
+    let (projects, mut sessions) = computer("2", Some("S1"), false);
+    for (key, value) in flags.as_object().expect("flags") {
+        sessions[0][key] = value.clone();
+    }
+    let other = MachineId::Remote("m2".to_string());
+    feed(&mut core, other, "S2", (projects, sessions));
+    core
+}
+
+fn row_dot(view: &SidebarView) -> Option<TileStatus> {
+    let mut rows = view.groups.iter().flat_map(|group| &group.core.sessions);
+    let row = rows.find(|row| row.row.is_chief).expect("Ghostex AI");
+    row.row.elsewhere_dot(row.nesting.team_status)
+}
+
+#[test]
+fn the_row_shows_what_another_computers_ghostex_ai_wants() {
+    let connected = inputs(Some(MACHINE_STATE_CONNECTED));
+    for (flags, dot) in [
+        (json!({}), None),
+        (json!({ "activity": "working" }), None),
+        (
+            json!({ "activity": "attention" }),
+            Some(TileStatus::Attention),
+        ),
+        (
+            json!({ "activity": "attention", "pendingQuestionCount": 1 }),
+            Some(TileStatus::Question),
+        ),
+        (
+            json!({ "awaitingApproval": true, "pendingQuestionCount": 1 }),
+            Some(TileStatus::Approval),
+        ),
+    ] {
+        let view = build(&other_wants(flags.clone()), &connected);
+        assert_eq!(listed(&view, "Ghostex AI"), ["AI1"]);
+        assert_eq!(row_dot(&view), dot, "{flags}");
+    }
+}
+
+/// A worker nobody but the user can help is red on the row, although the row's own chat is idle: a
+/// finished chat or a question on the other computer does not take that dot's place.
+#[test]
+fn a_dot_from_elsewhere_never_hides_the_red_one_of_a_worker() {
+    let connected = inputs(Some(MACHINE_STATE_CONNECTED));
+    for (theirs, over_idle) in [
+        (json!({ "activity": "attention" }), TileStatus::Attention),
+        (json!({ "pendingQuestionCount": 1 }), TileStatus::Question),
+    ] {
+        for stuck in [false, true] {
+            let mut core = other_wants(theirs.clone());
+            let (projects, mut sessions) = computer("1", Some("S1"), false);
+            let mut worker =
+                json!({ "coordinatorProjectId": "HOME1", "coordinatorSessionId": "AI1" });
+            if stuck {
+                worker["stuckSince"] = json!("2026-12-28T00:00:00.000Z");
+            }
+            sessions.push(session("P1", "WORKER1", "running", worker));
+            feed(&mut core, MachineId::Local, "S1", (projects, sessions));
+            let view = build(&core, &connected);
+            let mut rows = view.groups.iter().flat_map(|group| &group.core.sessions);
+            let row = rows.find(|row| row.row.is_chief).expect("Ghostex AI");
+            assert_eq!(row.nesting.team_status.approval, stuck, "{theirs}");
+            assert_eq!(row_dot(&view), (!stuck).then_some(over_idle), "{theirs}");
+        }
+    }
+}
+
+/// The sidebar keeps what it built; the row's own session does not move when the other one asks.
+#[test]
+fn the_dot_comes_and_goes_with_the_other_computer() {
+    let connected = inputs(Some(MACHINE_STATE_CONNECTED));
+    let other = || MachineId::Remote("m2".to_string());
+    let mut core = other_wants(json!({}));
+    let mut model = SidebarViewModel::new();
+    model.update(&core, &connected, &Default::default(), NOW_MS);
+    assert_eq!(row_dot(model.view()), None);
+    let (projects, mut sessions) = computer("2", Some("S1"), false);
+    sessions[0]["pendingQuestionCount"] = json!(1);
+    let changes = feed(&mut core, other(), "S2", (projects, sessions));
+    model.update(&core, &connected, &changes, NOW_MS + 1);
+    assert_eq!(row_dot(model.view()), Some(TileStatus::Question));
+    // A computer that dropped out shows no old dot.
+    let lost = Event::Connection {
+        machine: other(),
+        update: ConnectionUpdate::Lost { error: None },
+    };
+    let changes = core.handle(lost, NOW_MS + 2).changes;
+    model.update(&core, &connected, &changes, NOW_MS + 2);
+    assert_eq!(row_dot(model.view()), None);
 }
