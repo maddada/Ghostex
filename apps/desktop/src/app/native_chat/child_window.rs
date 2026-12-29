@@ -388,9 +388,6 @@ pub(crate) fn move_child_window(
     frame: Bounds<Pixels>,
     cx: &mut gpui::App,
 ) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
-    };
     if parent.is_null()
         || !matches!(
             handle.update(cx, |_, window, _| window_native_view(window)),
@@ -400,41 +397,83 @@ pub(crate) fn move_child_window(
         return false;
     }
     cx.spawn(async move |cx| {
-        let parent_origin = cx.update(|cx| {
+        let over = cx.update(|cx| {
             cx.windows().into_iter().find_map(|window| {
                 window
                     .update(cx, |_, window, _| {
                         (window_native_view(window) == Some(parent))
-                            .then(|| content_bounds(window).origin)
+                            .then(|| (content_bounds(window).origin, window.scale_factor()))
                     })
                     .ok()
                     .flatten()
             })
         });
-        let Some(origin) = parent_origin else {
+        let Some((origin, scale)) = over else {
             return;
         };
-        let Ok(Some((hwnd, scale))) = handle.update(cx, |_, window, _| {
-            window_native_view(window).map(|hwnd| (hwnd, window.scale_factor()))
-        }) else {
+        let Ok(Some(hwnd)) = handle.update(cx, |_, window, _| window_native_view(window)) else {
             return;
         };
-        let screen = Bounds::new(origin + frame.origin, frame.size);
-        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                device(screen.origin.x),
-                device(screen.origin.y),
-                device(screen.size.width),
-                device(screen.size.height),
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
-            );
-        }
+        place_child_hwnd(hwnd, origin, scale, frame);
     })
     .detach();
     true
+}
+
+/// Puts a child window's HWND on `frame`, in the content coordinates of the parent whose origin and
+/// `scale_factor` these are, without activating it or changing its stacking. Call it from a task:
+/// `SetWindowPos` delivers `WM_SIZE` at once and GPUI's resize callback needs the app free.
+///
+/// CDXC:PlatformSupport 2026-12-29 WHY:
+/// The place is worked out at the parent's scale, never the child's own: a hidden tooltip or menu window that is kept for its next use still has the scale of the screen it was last on, so after the main window moved to a screen with another scale it landed in the wrong place at the wrong size. Its size follows the screen it lands on, which its content is drawn for (a parent may lie across two), and is set again after the move: crossing screens makes Windows send `WM_DPICHANGED`, whose suggested size GPUI takes.
+#[cfg(all(target_os = "windows", not(ghostex_web)))]
+pub(crate) fn place_child_hwnd(
+    hwnd: *mut std::ffi::c_void,
+    origin: gpui::Point<Pixels>,
+    scale: f32,
+    frame: Bounds<Pixels>,
+) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+    };
+    let device = |value: Pixels, scale: f32| (f32::from(value) * scale).round() as i32;
+    let left = device(origin.x + frame.origin.x, scale);
+    let top = device(origin.y + frame.origin.y, scale);
+    let size_at = |scale| {
+        (
+            device(frame.size.width, scale),
+            device(frame.size.height, scale),
+        )
+    };
+    let place = |(width, height)| unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            left,
+            top,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+        )
+    };
+    place(size_at(scale));
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `rect` outlives the calls, and a window that is gone only makes them fail.
+    let (read, dpi) = unsafe { (GetWindowRect(hwnd, &mut rect) != 0, GetDpiForWindow(hwnd)) };
+    if !read || dpi == 0 {
+        return;
+    }
+    let wanted = size_at(dpi as f32 / 96.0 * crate::app::app_zoom::app_zoom());
+    if (rect.right - rect.left, rect.bottom - rect.top) != wanted {
+        place(wanted);
+    }
 }
 
 #[cfg(not(any(

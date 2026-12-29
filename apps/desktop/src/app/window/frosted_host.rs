@@ -588,40 +588,17 @@ fn move_host(
     frame: Bounds<Pixels>,
     cx: &mut App,
 ) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
-    };
+    use crate::app::native_chat::child_window::{content_bounds, place_child_hwnd};
     cx.spawn(async move |cx| {
-        let Some(origin) = parent
-            .update(cx, |_, window, _| {
-                crate::app::native_chat::child_window::content_bounds(window).origin
-            })
-            .ok()
-        else {
+        let Ok((origin, scale)) = parent.update(cx, |_, window, _| {
+            (content_bounds(window).origin, window.scale_factor())
+        }) else {
             return;
         };
-        let Some((hwnd, scale)) = handle
-            .update(cx, |_, window, _| {
-                native_view(window).map(|hwnd| (hwnd, window.scale_factor()))
-            })
-            .ok()
-            .flatten()
-        else {
+        let Ok(Some(hwnd)) = handle.update(cx, |_, window, _| native_view(window)) else {
             return;
         };
-        let screen = Bounds::new(origin + frame.origin, frame.size);
-        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                device(screen.origin.x),
-                device(screen.origin.y),
-                device(screen.size.width),
-                device(screen.size.height),
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
-            );
-        }
+        place_child_hwnd(hwnd, origin, scale, frame);
     })
     .detach();
 }
@@ -823,6 +800,32 @@ fn clamp_into_app_window(owner: gpui::WindowId, bounds: Bounds<Pixels>) -> Bound
     })
 }
 
+/// The place of a tooltip under `element`, left edges aligned; above it where the app window has no
+/// room below, so keeping it inside the window never pushes it over its own button.
+fn anchored_tooltip_bounds(
+    owner: gpui::WindowId,
+    element: Bounds<Pixels>,
+    bounds: Bounds<Pixels>,
+) -> Bounds<Pixels> {
+    let at = |y: Pixels| {
+        clamp_into_app_window(
+            owner,
+            Bounds::new(gpui::point(element.left(), y), bounds.size),
+        )
+    };
+    let slack = gpui::px(1.0);
+    let below = at(element.bottom());
+    if below.top() + slack >= element.bottom() {
+        return below;
+    }
+    let above = at(element.top() - bounds.size.height);
+    if above.bottom() <= element.top() + slack {
+        above
+    } else {
+        below
+    }
+}
+
 /// Shows the tooltip `view` (once it is handed to the tooltip host) right under `element`, left
 /// edges aligned, at the size it laid out at: how a link row's card sits under its row the way
 /// the sidebar's session card sits under its card. Only one tooltip is up at a time, so the last
@@ -885,13 +888,15 @@ pub(crate) fn sync_frosted_tooltip_presenter(window: &mut Window, cx: &mut App) 
         move |presentation, cx: &mut App| match presentation {
             Some((view, bounds)) => {
                 let key = view.entity_id();
-                let bounds = TOOLTIP_ANCHOR.with(|anchor| match *anchor.borrow() {
-                    Some((anchored, below)) if anchored == key => {
-                        Bounds::new(gpui::point(below.left(), below.bottom()), bounds.size)
-                    }
-                    _ => bounds,
+                let anchor = TOOLTIP_ANCHOR.with(|anchor| {
+                    (*anchor.borrow())
+                        .filter(|(anchored, _)| *anchored == key)
+                        .map(|(_, element)| element)
                 });
-                let bounds = clamp_into_app_window(parent.window_id(), bounds);
+                let bounds = match anchor {
+                    Some(element) => anchored_tooltip_bounds(parent.window_id(), element, bounds),
+                    None => clamp_into_app_window(parent.window_id(), bounds),
+                };
                 show_frosted_host(
                     FrostedHostKind::Tooltip,
                     parent,
