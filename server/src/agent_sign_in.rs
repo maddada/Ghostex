@@ -533,8 +533,13 @@ pub(crate) fn accounts_status(home: &Path, agent_id: &str, now: bool) -> Value {
 
 /// Settings › Accounts' Add account: runs the agent CLI's own login when the CLI reads signed out,
 /// or follows the one that already runs. `Ok(true)` when it reads signed in and nothing started.
-pub(crate) fn start_from_accounts(home: &Path, agent_id: &str) -> Result<bool, String> {
+pub(crate) fn start_from_accounts(
+    home: &Path,
+    agent_id: &str,
+    from_another_device: bool,
+) -> Result<bool, String> {
     let mut how = Start::from(Origin::Settings);
+    how.from_another_device = from_another_device;
     if is_antigravity(agent_id) {
         how.if_signed_in = IfSignedIn::Finish;
         return start_antigravity_from_settings(home, how);

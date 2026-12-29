@@ -10825,5 +10825,8 @@
  "What keeps you on Classic?": "クラシックを使い続ける理由は何ですか？",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "チャットはタブに隠れず横に並び、ファイル、変更、Web ページもその隣に開きます。",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "入力した文章は、Ghostex のバージョンとお使いのシステムとともに GitHub で公開されます。ほかには何も送信されません。",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切り替えても、チャット、プロジェクト、スペース、ピン留め、設定はそのままです。クラシックがなくなるまでは元に戻せます。設定 > Flow で Flow をオフにします。"
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切り替えても、チャット、プロジェクト、スペース、ピン留め、設定はそのままです。クラシックがなくなるまでは元に戻せます。設定 > Flow で Flow をオフにします。",
+ "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "Antigravity で使えるアカウントはコンピューターごとに1つ、{computer} でサインインしているものです。最新の Google のポリシー(2026年12月1日)によれば、Ghostex で Antigravity を通常どおり使うことに問題はありません。1台のコンピューターで複数のアカウントを切り替えることは、Google が許可していないためおすすめしません(複数のアカウントを許可している Claude や Codex とは異なります)。別のアカウントを使うには、別のコンピューターでサインインし、コーディネーターのスレッドをそこで実行してください。",
+ "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "ここで開いたブラウザで Google にサインインし、最後のページに表示されるコードを貼り付けてください。これで {computer} の Antigravity がサインインします。",
+ "Switch Google account is running on the computer. Finish or cancel it there.": "そのコンピューターで Google アカウントの切り替えが進行中です。そちらで完了するかキャンセルしてください。"
 }
