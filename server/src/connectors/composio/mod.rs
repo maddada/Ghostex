@@ -26,7 +26,9 @@ pub(crate) use read_rule::{
     call_decision, call_label, rule_tools, ComposioDecision, MULTI_WORD_TOOLKITS,
 };
 pub(crate) use signin::{sign_in, sign_in_unreadable, sign_out, signed_in};
-pub(crate) use tools::{apps, call_tool, clip_legacy_output, mcp_tools, refresh};
+pub(crate) use tools::{
+    apps, call_tool, clip_legacy_output, list_missing, mcp_tools, refresh, retry_list,
+};
 
 /// Apps suggested before the workspace connected any (Open Dot's SUGGESTED).
 pub(crate) const SUGGESTED_APPS: &[&str] = &[
