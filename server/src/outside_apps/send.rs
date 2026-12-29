@@ -501,6 +501,8 @@ fn ask(state: &AppState, id: &str, message: &Message, title: &str) -> bool {
             .detail(detail)
             .target(format!("{}:{}", message.project_id, message.session_id))
             .params(json!({ "message": id }))
+            // Every message is a question of its own, also two for the same chat.
+            .replaces(id)
             .pending_ttl(left)
             .resume(RESUME, json!({ "message": id }));
         action.approve_label = Some("Send it".to_string());

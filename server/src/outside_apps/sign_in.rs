@@ -199,7 +199,19 @@ impl SignIns {
     pub(crate) fn is_idle(&mut self, now_ms: i64) -> bool {
         self.tidy(now_ms);
         let answered = self.ended.iter().all(|ended| ended.answer.is_none());
-        self.window.is_none() && answered && self.grants.is_empty()
+        // A used code is only remembered, in case somebody has a copy.
+        let used = self.grants.iter().all(|grant| grant.app_id.is_some());
+        self.window.is_none() && answered && used
+    }
+
+    /// The user switched other apps off: a sign-in they said yes to, but that isn't through yet,
+    /// ends too and can't finish when the door opens again.
+    pub(crate) fn end_all(&mut self) {
+        self.window = None;
+        for ended in &mut self.ended {
+            ended.answer = None;
+        }
+        self.grants.retain(|grant| grant.app_id.is_some());
     }
 
     pub(crate) fn pick(&mut self, id: &str, picked: Picked, now_ms: i64) -> Result<(), Refused> {
@@ -594,6 +606,31 @@ mod tests {
         };
         assert!(location.contains("error=access_denied") && !location.contains("code="));
         assert!(all.is_open(1), "the user can go on with another sign-in");
+    }
+
+    #[test]
+    fn off_ends_a_sign_in_that_was_allowed_but_isnt_through() {
+        let mut all = SignIns::default();
+        let allowed = |all: &mut SignIns| {
+            let window = all.open(0);
+            all.pick(&window, picked(Level::Look), 0).unwrap();
+            let begun = all.begin(from("Claude"), 0).unwrap();
+            all.decide(&window, &begun.code, true, 0).unwrap();
+            begun.page_secret
+        };
+        let page = allowed(&mut all);
+        assert!(!all.is_idle(1));
+        all.end_all();
+        assert!(all.is_idle(1));
+        assert_eq!(all.page(&page, 1), PageAnswer::Over);
+
+        // Also when the app has its code already.
+        let page = allowed(&mut all);
+        let code = code_in(all.page(&page, 1));
+        assert!(!all.is_idle(1));
+        assert!(all.grant(&code).is_some());
+        all.end_all();
+        assert!(all.is_idle(1) && all.grant(&code).is_none());
     }
 
     #[test]
