@@ -1944,21 +1944,20 @@ pub(crate) fn restore_transferred_items_on_cancel(
     let marker = format!("Transferred from {} (", source_key.1);
     let external_wait_prefix = format!("{} (", source_key.1);
 
-    // Build effective reverse map (`dest_num -> orig_num`) from the persisted handoff map plus any
-    // legacy history marker fallback.
+    // Build effective reverse map (`dest_num -> orig_num`) from the persisted handoff map, always
+    // filling any missing entries from history markers (e.g. a transfer started on 15.0.0 and
+    // resumed on 15.1 where only newly transferred items are in `itemNumberMap`).
     let mut effective_map: HashMap<i64, i64> = dest_to_src.clone();
-    if effective_map.is_empty() {
-        for item in &dest_items {
-            if item.dropped_at.is_some() {
-                continue;
-            }
-            if let Some(orig_num) = item.history.iter().rev().find_map(|ev| {
-                let rest = ev.text.strip_prefix(&marker)?;
-                let old_ref = rest.strip_suffix(')')?;
-                item_number_of(old_ref)
-            }) {
-                effective_map.insert(item.number, orig_num);
-            }
+    for item in &dest_items {
+        if item.dropped_at.is_some() {
+            continue;
+        }
+        if let Some(orig_num) = item.history.iter().rev().find_map(|ev| {
+            let rest = ev.text.strip_prefix(&marker)?;
+            let old_ref = rest.strip_suffix(')')?;
+            item_number_of(old_ref)
+        }) {
+            effective_map.entry(item.number).or_insert(orig_num);
         }
     }
 
@@ -1977,7 +1976,13 @@ pub(crate) fn restore_transferred_items_on_cancel(
         item.parent_number = item
             .parent_number
             .and_then(|parent_dest| effective_map.get(&parent_dest).copied())
-            .filter(|&parent_orig| parent_orig != orig_num);
+            .filter(|&parent_orig| parent_orig != orig_num)
+            .or_else(|| {
+                source_by_num
+                    .get(&orig_num)
+                    .and_then(|orig_src| orig_src.parent_number)
+                    .filter(|&parent_orig| parent_orig != orig_num)
+            });
         if let Some(orig_src) = source_by_num.get(&orig_num) {
             item.requests = orig_src.requests.clone();
         }
@@ -2004,8 +2009,12 @@ pub(crate) fn restore_transferred_items_on_cancel(
                 if let Some(dest_w) = item_number_of(&trimmed) {
                     if let Some(&orig_w) = effective_map.get(&dest_w) {
                         wait.on = format!("W{orig_w}");
-                        continue;
+                    } else {
+                        // Item created in the successor (not mapped from source): namespace it so
+                        // it never points at an unrelated item on source.
+                        wait.on = format!("{} (W{dest_w})", dest_key.1);
                     }
+                    continue;
                 }
             }
             if let Some(q_num) = TransferTagState::parse_q_number(&trimmed) {
