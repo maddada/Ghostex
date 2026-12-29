@@ -498,7 +498,12 @@ impl GhostexGpuiApp {
                 }
                 None => {
                     self.gx_store.remote.clients.remove(&machine_id);
-                    if enabled.contains_key(machine_id.as_str()) {
+                    // Flush on disconnect and on disable (a disabled computer stays saved in
+                    // Settings and keeps its last-seen copy); skip only for removed computers so
+                    // we do not race with `remote_last_seen_prune.rs`.
+                    if enabled.contains_key(machine_id.as_str())
+                        || remote_machine_is_saved(&machine_id)
+                    {
                         self.gx_store_flush_machine_last_seen(&machine_id, cx);
                     }
                 }
@@ -1334,6 +1339,22 @@ pub(crate) fn enabled_remote_machines() -> (Vec<(String, String)>, u64) {
         })
         .unwrap_or_default();
     (machines, settings.revision())
+}
+
+/// Whether `machine_id` is still listed in `settings.remoteMachines`, including disabled entries
+/// (which keep their last-seen copy in `remote_last_seen_prune.rs`).
+fn remote_machine_is_saved(machine_id: &str) -> bool {
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    settings
+        .object()
+        .get("remoteMachines")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|machines| {
+            machines
+                .iter()
+                .filter_map(gpui_remote_machine_id_from_value)
+                .any(|id| id == machine_id)
+        })
 }
 
 /// Two computers that go by the same name are told apart wherever their tabs' names show (Clone

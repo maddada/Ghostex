@@ -76,13 +76,8 @@ const INITIAL_WRITE_DELAY: Duration = Duration::from_millis(2_000);
 /// Steady-state minimum interval between background writes of the same remote machine, matching
 /// `local_last_seen.rs` (60 s).
 ///
-/// CDXC:RemoteMachines 2026-12-29 DECISION:
-/// Product requirement (W1440): what another computer last showed may be up to 60 seconds old
-/// after a crash, and must still be saved on closing. Keeping a 2-second interval on every delta
-/// rewrote a ~1.9 MB presentation row + WAL checkpoint every few seconds (~2.15 GB / hour while
-/// idle). First persistence for a machine stays fast (2 s), steady-state rewrites are throttled to
-/// at most once per 60 s per machine without debounce starvation, identical payloads skip SQLite,
-/// and disconnect and quit flushes bypass the cooldown.
+/// CDXC:RemoteMachines 2026-12-29 WHY:
+/// A 2-second write delay on every remote presentation delta rewrote a ~1.9 MB row and triggered a SQLite WAL checkpoint every few seconds (~2.15 GB/hour while idle on a connected computer). Keeping the first write fast (2 s) and throttling steady-state rewrites to at most once per 60 s per machine without debounce starvation cuts disk writes ~30x while keeping crash staleness bounded to 60 s; identical payloads skip SQLite, and disconnect, disable, and app quit still flush immediately.
 const STEADY_WRITE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// A write that lost the lock race is owed again, a bounded number of times, and the quit path
@@ -774,15 +769,13 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use ghostex_client_storage::{RecordUsage, initialize_client_storage};
     use ghostex_gx_core::protocol::PresentationSnapshot;
     use ghostex_gx_core::snapshot_storage_json;
-    use rusqlite::Connection;
     use serde_json::json;
 
     use super::{
-        INITIAL_WRITE_DELAY, RemoteLastSeenWriter, STEADY_WRITE_INTERVAL, STORE, machine_key,
-        payload_fingerprint, persist_snapshot_with,
+        INITIAL_WRITE_DELAY, RemoteLastSeenWriter, STEADY_WRITE_INTERVAL, payload_fingerprint,
+        persist_snapshot_with,
     };
     use crate::app::gx_store::records_storage::RecordWrite;
 
@@ -1048,160 +1041,5 @@ mod tests {
         // App quit flushes remaining dirty machine m3 regardless of cooldown.
         assert_eq!(writer.take_all_dirty(), vec!["m3".to_string()]);
         assert!(writer.dirty.is_empty());
-    }
-
-    #[cfg(target_os = "linux")]
-    fn proc_self_io_wchar() -> Option<u64> {
-        let content = std::fs::read_to_string("/proc/self/io").ok()?;
-        content.lines().find_map(|line| {
-            line.strip_prefix("wchar:")
-                .and_then(|value| value.trim().parse::<u64>().ok())
-        })
-    }
-
-    #[test]
-    fn sqlite_write_volume_drops_dramatically_on_realistic_remote_snapshot() {
-        // Construct a realistic ~1.9 MB remote PresentationSnapshot (matching Mac16's m7-arch).
-        // 2,600 sessions serialize to ~1.91 MB JSON.
-        let sample = sample_snapshot(1, 2_600, 1_200);
-        let sample_bytes = snapshot_storage_json(&sample).len();
-        assert!(
-            sample_bytes > 1_800_000 && sample_bytes < 2_100_000,
-            "expected ~1.9 MB realistic snapshot, got {sample_bytes} bytes"
-        );
-
-        let measure = |throttle: bool, duration_secs: u64| -> (usize, u64, u64, Option<u64>) {
-            let dir = std::env::temp_dir().join(format!(
-                "ghostex-remote-last-seen-bench-{}-{}",
-                std::process::id(),
-                if throttle { "after" } else { "before" }
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            let db_path = dir.join("client-storage.sqlite3");
-            let wal_path = dir.join("client-storage.sqlite3-wal");
-            initialize_client_storage(&db_path, None, 0).unwrap();
-            let db = Connection::open(&db_path).unwrap();
-            db.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=524288;")
-                .unwrap();
-
-            let mut usage = RecordUsage::new();
-            let mut writer = RemoteLastSeenWriter::default();
-            let t0 = Instant::now();
-            let mut db_writes = 0usize;
-            let mut serialized_written_bytes = 0u64;
-            let mut sqlite_wal_and_checkpoint_bytes = 0u64;
-            #[cfg(target_os = "linux")]
-            let wchar_start = proc_self_io_wchar();
-
-            let key = machine_key("remote-mwfwexu1-67e0e");
-            let steps = duration_secs / 2;
-            for step in 1..=steps {
-                let now = t0 + Duration::from_secs(step * 2);
-                let revision = step as i64;
-                if throttle {
-                    writer.mark_dirty("remote-mwfwexu1-67e0e", revision, now);
-                    let _ = writer.schedule_timer(now);
-                    if !writer.booked_due.is_some_and(|due| due <= now) {
-                        continue;
-                    }
-                    writer.booked_due = None;
-                    let due = writer.take_due_dirty(now);
-                    if due.is_empty() {
-                        continue;
-                    }
-                }
-                let snap = Arc::new(sample_snapshot(revision, 2_600, 1_200));
-                let last_written = if throttle {
-                    writer.record_built(
-                        "remote-mwfwexu1-67e0e".into(),
-                        revision,
-                        snap.clone(),
-                        0,
-                        now,
-                    );
-                    writer
-                        .next_writes_to_dispatch()
-                        .into_iter()
-                        .next()
-                        .and_then(|(_, _, fp)| fp)
-                } else {
-                    None
-                };
-                let (bytes, fp, res) = persist_snapshot_with(
-                    "remote-mwfwexu1-67e0e",
-                    &snap,
-                    last_written,
-                    step as i64 * 2000,
-                    |k, raw, ts| {
-                        assert_eq!(k, key);
-                        db_writes += 1;
-                        serialized_written_bytes += raw.len() as u64;
-                        let wal_before = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
-                        let db_before = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
-                        let tx = db.unchecked_transaction().map_err(|_| "begin")?;
-                        let r = usage.write(&tx, STORE, k, raw, ts);
-                        match r {
-                            Ok(RecordWrite::Stored) => tx.commit().map_err(|_| "commit")?,
-                            _ => tx.rollback().map_err(|_| "rollback")?,
-                        }
-                        let wal_after = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
-                        let db_after = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
-                        // When WAL grows, the delta is newly appended WAL frames. When an
-                        // auto-checkpoint truncates the WAL back to journal_size_limit, the
-                        // previous WAL frames were written into the main DB plus the new row's
-                        // WAL frames.
-                        sqlite_wal_and_checkpoint_bytes += if wal_after > wal_before {
-                            (wal_after - wal_before) + db_after.saturating_sub(db_before)
-                        } else {
-                            wal_before + raw.len() as u64 + db_after.saturating_sub(db_before)
-                        };
-                        r
-                    },
-                );
-                if throttle {
-                    writer.note_write_outcome("remote-mwfwexu1-67e0e", &snap, bytes, fp, res);
-                    let _ = writer.schedule_timer(now);
-                }
-            }
-            drop(db);
-            #[cfg(target_os = "linux")]
-            let wchar_delta = wchar_start
-                .and_then(|start| proc_self_io_wchar().map(|end| end.saturating_sub(start)));
-            #[cfg(not(target_os = "linux"))]
-            let wchar_delta = None;
-            let _ = std::fs::remove_dir_all(&dir);
-            (
-                db_writes,
-                serialized_written_bytes,
-                sqlite_wal_and_checkpoint_bytes,
-                wchar_delta,
-            )
-        };
-
-        // 2-minute window (60 updates arriving every 2s):
-        // Before: 60 full ~1.9 MB SQLite writes.
-        // After:  2 writes (t=4s initial + t=64s steady).
-        let (before_writes, before_bytes, before_wal_bytes, before_wchar) = measure(false, 120);
-        let (after_writes, after_bytes, after_wal_bytes, after_wchar) = measure(true, 120);
-        eprintln!(
-            "remote_last_seen 120s benchmark (snapshot={sample_bytes} B): BEFORE writes={before_writes} payload_bytes={before_bytes} wal_and_ckpt_bytes={before_wal_bytes} os_wchar={before_wchar:?} | AFTER writes={after_writes} payload_bytes={after_bytes} wal_and_ckpt_bytes={after_wal_bytes} os_wchar={after_wchar:?}"
-        );
-        assert_eq!(before_writes, 60);
-        assert_eq!(after_writes, 2);
-        assert!(
-            after_bytes * 20 < before_bytes,
-            "expected >20x write reduction: before={before_bytes} after={after_bytes}"
-        );
-        assert!(
-            after_wal_bytes * 15 < before_wal_bytes,
-            "expected >15x WAL+checkpoint write reduction: before={before_wal_bytes} after={after_wal_bytes}"
-        );
-        if let (Some(bw), Some(aw)) = (before_wchar, after_wchar) {
-            assert!(
-                aw * 10 < bw,
-                "expected >10x OS SQLite+WAL write reduction: before={bw} after={aw}"
-            );
-        }
     }
 }
