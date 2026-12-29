@@ -524,10 +524,17 @@ fn ghostex_ai_machine(
     if !inputs.host.merge_machines || inputs.settings.separate_by_machine {
         return home.clone();
     }
+    // The list has no rows of a computer that dropped out while such computers are hidden
+    // (merged.rs), so its Ghostex AI can't be the row, open or not.
+    let has_rows = |machine: &MachineId| {
+        !inputs.settings.hide_disconnected_machines
+            || !super::machines::is_out_of_reach(store, machine)
+    };
     // Another computer's Ghostex AI, opened from the pill above the chat box, is the row while it
     // is the open chat, so the open chat always has a row.
-    let opened = store.machines().find(|(_, entry)| {
-        entry.loaded().is_some_and(|loaded| {
+    let opened = store.machines().find(|(machine, entry)| {
+        let rows = entry.loaded().filter(|_| has_rows(machine));
+        rows.is_some_and(|loaded| {
             loaded.server_sessions().any(|session| {
                 session.is_chief
                     && focus.focused_session_id.as_deref() == Some(session.session_id.as_str())
@@ -557,6 +564,7 @@ fn ghostex_ai_machine(
         })
         .find(|(machine, entry)| {
             homes(machine).is_some()
+                && has_rows(machine)
                 && entry
                     .loaded()
                     .is_some_and(|loaded| loaded.server_id == main)
