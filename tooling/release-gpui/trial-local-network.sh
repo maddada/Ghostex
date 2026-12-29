@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Trial only. Does macOS ask about local networks for a published Ghostex, with no installer near it? Presses nothing.
-# trial-local-network.sh <published .dmg> <report folder>
+# Trial only. When does macOS ask about local networks? Answers no question of macOS.
+# trial-local-network.sh <way> <older .dmg> <newer .dmg> <installer .dmg> <report folder>
+#   same       the older one, with a terminal, closed and opened again
+#   swap       the newer one put in its place without the installer
+#   installer  the newer one through the installer; only the installer's own button is pressed
 [[ "${GITHUB_ACTIONS:-}" == true ]] || exit 1
-REPORT="$2"
+WAY="$1" OLDER="$2" NEWER="$3" INSTALLER="$4" REPORT="$5"
 APP=/Applications/Ghostex.app
-mkdir -p "$REPORT/mount" "$HOME/Library/Application Support/Ghostex/State"
+CLI="$APP/Contents/Resources/CLI/ghostex"
+MOUNT="$(mktemp -d)"
+mkdir -p "$REPORT" "$HOME/Library/Application Support/Ghostex/State"
 say() { printf '%s  %s\n' "$(date +%T)" "$*" | tee -a "$REPORT/report.txt"; }
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$REPORT/mount" "$1"
-rm -rf "$APP"
-ditto "$REPORT/mount/Ghostex.app" "$APP"
-hdiutil detach -quiet "$REPORT/mount"
-rmdir "$REPORT/mount"
-echo '{"firstLaunchSetupComplete":true}' >"$HOME/Library/Application Support/Ghostex/State/gpui-first-run-onboarding-state.json"
+version() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist"; }
+put() {
+	hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$1"
+	rm -rf "$APP"
+	ditto "$MOUNT/Ghostex.app" "$APP"
+	hdiutil detach -quiet "$MOUNT"
+}
+close() {
+	osascript -e 'tell application id "com.madda.ghostex.host" to quit' >/dev/null 2>&1 || true
+	for _ in {1..20}; do pgrep -xq Ghostex || return 0; sleep 1; done
+	say "Ghostex did not close"
+}
 question() {
 	osascript -l JavaScript -e "function run() {
 		const words = []
@@ -22,25 +33,40 @@ question() {
 		return words.join(' ')
 	}" 2>/dev/null || true
 }
-# Which program sends what to addresses of the own network. -k NP prints the program's name.
-sudo tcpdump -l -n -i pktap,all -k NP 'net 10.0.0.0/8 or net 172.16.0.0/12 or net 192.168.0.0/16 or net 169.254.0.0/16 or multicast or broadcast' >"$REPORT/network.txt" 2>"$REPORT/network-errors.txt" &
+# Watches for $1 seconds.
+watch() {
+	local started=$SECONDS asked=""
+	while ((SECONDS - started < $1)); do
+		asked="$(question)"
+		[[ -z "$asked" ]] || break
+		sleep 2
+	done
+	say "$2, Ghostex $(version), after $((SECONDS - started)) s: macOS asks: ${asked:-nothing}"
+	screencapture -x "$REPORT/$2.png" || true
+}
+echo '{"firstLaunchSetupComplete":true}' >"$HOME/Library/Application Support/Ghostex/State/gpui-first-run-onboarding-state.json"
+ME="$(ipconfig getifaddr en0)"
+# Everything that leaves for the own network or for all; -k NP prints the program.
+sudo tcpdump -l -n -i pktap,all -k NP "(src host $ME or ip6) and (dst net 10.0.0.0/8 or dst net 172.16.0.0/12 or dst net 192.168.0.0/16 or dst net 169.254.0.0/16 or dst net 224.0.0.0/4 or dst host 255.255.255.255 or ip6 multicast)" >"$REPORT/network.txt" 2>"$REPORT/network-errors.txt" &
+put "$OLDER"
 open "$APP"
-START=$SECONDS
-say "Ghostex $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist") opened"
-ASKED=""
-while ((SECONDS - START < 270)); do
-	ASKED="$(question)"
-	[[ -z "$ASKED" ]] || break
-	((SECONDS - START < 90)) || [[ -n "${PAGE:-}" ]] || {
-		PAGE=1
-		"$APP/Contents/Resources/CLI/ghostex" settings open --tab macPermissions >/dev/null 2>&1 || true
-		say "Permissions page opened"
-	}
-	sleep 3
-done
-say "after $((SECONDS - START)) s: macOS asks: ${ASKED:-nothing}"
-screencapture -x "$REPORT/end.png" || true
+for _ in {1..60}; do pgrep -xq gxserver && break; sleep 1; done
+sleep 5
+"$CLI" create-session kept --no-project --start --cwd "$HOME" >/dev/null
+watch 50 before
+case "$WAY" in
+same) close; open "$APP" ;;
+swap) close; put "$NEWER"; open "$APP" ;;
+installer)
+	hdiutil attach -quiet -noautoopen -readonly -mountpoint "$MOUNT" "$INSTALLER"
+	open "$MOUNT/Install Ghostex.app"
+	sleep 5
+	osascript -e 'tell application "System Events" to keystroke return'
+	;;
+esac
+for _ in {1..60}; do sleep 1; [[ "$WAY" == same || "$(version 2>/dev/null)" != "" ]] && pgrep -xq Ghostex && break; done
+watch 100 "after-$WAY"
+ps -Axo pid,ppid,lstart,command | grep -i -E 'ghostex|gxserver|zmx' | grep -v grep | cut -c1-260 >"$REPORT/programs.txt" || true
 sudo pkill tcpdump || true
-grep -a -i -E 'ghostex|gxserver' "$REPORT/network.txt" | head -60 >"$REPORT/network-ghostex.txt" || true
-log show --last 6m --style compact --info --predicate '(process == "nehelper" OR process == "UserNotificationCenter" OR process == "mDNSResponder" OR subsystem == "com.apple.networkextension")' 2>/dev/null |
-	grep -i -E 'ghostex|gxserver|local.?network' | cut -c1-400 | tail -200 >"$REPORT/log.txt" || true
+log show --last 5m --style compact --info --debug --predicate '(process == "nehelper" OR process == "nesessionmanager" OR process == "UserNotificationCenter" OR (process == "kernel" AND eventMessage CONTAINS[c] "local network"))' 2>/dev/null | cut -c1-500 >"$REPORT/log.txt" || true
+grep -E '^[0-9]{4}' "$REPORT/log.txt" | grep -i -E 'local.?network|prompt|ghostex' | tail -40 >"$REPORT/log-short.txt" || true

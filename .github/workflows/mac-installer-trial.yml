@@ -11,13 +11,14 @@ permissions:
   contents: read
 
 jobs:
-  permission:
+  network:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, xcode-27]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+        way: [same, swap, installer]
+        try: [1, 2]
+    runs-on: macos-26
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -29,38 +30,12 @@ jobs:
           path: ${{ runner.temp }}/installer
           run-id: 52604905467
           github-token: ${{ github.token }}
-      - name: The permission check
-        run: |
-          curl -fsSL --retry 4 -o "$RUNNER_TEMP/published.dmg" https://github.com/maddada/Ghostex/releases/download/v15.0.1/ghostex-15.0.1-arm64.dmg
-          tooling/release-gpui/macos-installer-permission-check.sh "$RUNNER_TEMP/published.dmg" "$RUNNER_TEMP/installer/ghostex-15.0.2-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"
-      - if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: report-${{ matrix.runner }}
-          path: ${{ runner.temp }}/installer-report
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # No installer here: only the published app.
-  network:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26]
-        version: [14.3.0, 15.0.1, 15.0.2]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: false
-          persist-credentials: false
       - run: |
-          curl -fsSL --retry 4 -o "$RUNNER_TEMP/published.dmg" "https://github.com/maddada/Ghostex/releases/download/v${{ matrix.version }}/ghostex-${{ matrix.version }}-arm64.dmg"
-          tooling/release-gpui/trial-local-network.sh "$RUNNER_TEMP/published.dmg" "$RUNNER_TEMP/report"
+          for VERSION in 15.0.1 15.0.2; do curl -fsSL --retry 4 -o "$RUNNER_TEMP/$VERSION.dmg" "https://github.com/maddada/Ghostex/releases/download/v$VERSION/ghostex-$VERSION-arm64.dmg"; done
+          tooling/release-gpui/trial-local-network.sh "${{ matrix.way }}" "$RUNNER_TEMP/15.0.1.dmg" "$RUNNER_TEMP/15.0.2.dmg" "$RUNNER_TEMP/installer/ghostex-15.0.2-arm64-installer.dmg" "$RUNNER_TEMP/report"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: network-${{ matrix.version }}-${{ matrix.runner }}
+          name: network-${{ matrix.way }}-${{ matrix.try }}
           path: ${{ runner.temp }}/report
           retention-days: 7
