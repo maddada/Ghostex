@@ -199,9 +199,10 @@ impl SignIns {
     pub(crate) fn is_idle(&mut self, now_ms: i64) -> bool {
         self.tidy(now_ms);
         let answered = self.ended.iter().all(|ended| ended.answer.is_none());
-        // A used code is only remembered, in case somebody has a copy.
-        let used = self.grants.iter().all(|grant| grant.app_id.is_some());
-        self.window.is_none() && answered && used
+        // A used code counts until its own minute is over, since its app may still be on its way
+        // to the disk. After that it is only remembered, in case somebody has a copy.
+        let through = |grant: &Grant| grant.app_id.is_some() && grant.ends_at_ms <= now_ms;
+        self.window.is_none() && answered && self.grants.iter().all(through)
     }
 
     /// The user switched other apps off: a sign-in they said yes to, but that isn't through yet,
@@ -631,6 +632,15 @@ mod tests {
         assert!(all.grant(&code).is_some());
         all.end_all();
         assert!(all.is_idle(1) && all.grant(&code).is_none());
+
+        // A used code stays known, and counts until its minute is over.
+        let page = allowed(&mut all);
+        let code = code_in(all.page(&page, 1));
+        let used = all.redeem(&code, "client of Claude", None, VERIFIER, "a", 2);
+        assert!(matches!(used, Redeemed::Good { .. }));
+        all.end_all();
+        assert!(!all.is_idle(GRANT_MS));
+        assert!(all.is_idle(1 + GRANT_MS) && all.grant(&code).is_some());
     }
 
     #[test]
