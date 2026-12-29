@@ -167,7 +167,7 @@ impl GhostexGpuiApp {
         );
     }
 
-    /// The browser app has no such notice.
+    /// The browser app has no such notice: its Delete Group asks first (gx-core sidebar_menu/collection.rs).
     #[cfg(ghostex_web)]
     fn gx_store_offer_ungroup_undo(
         &mut self,
