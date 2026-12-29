@@ -18,7 +18,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::catalog;
-use crate::link::Link;
+use crate::link::{Link, ResolvedTarget};
 use crate::stdio::McpStdio;
 
 /// Longer than the 30 minutes a card may wait.
@@ -36,6 +36,8 @@ struct Call {
     cancelled: bool,
     /// The running command, until it was waited for.
     pid: Option<u32>,
+    /// The resolved chat target gxserver knows this call under.
+    target: Option<ResolvedTarget>,
 }
 
 struct Server {
@@ -123,13 +125,14 @@ impl Server {
                 id: call_id.clone(),
                 cancelled: false,
                 pid: None,
+                target: None,
             },
         );
         call_id
     }
 
     fn call_tool(&self, request_key: &str, call_id: &str, params: &Value) -> Value {
-        let answer = self.link.call(
+        let (target, answer) = self.link.call_with_target(
             "/api/callGhostexTool",
             json!({
                 "tool": params.get("name"),
@@ -142,12 +145,24 @@ impl Server {
                     .get(request_key)
                     .is_none_or(|call| call.cancelled)
             },
+            |resolved| {
+                if let Some(call) = self.calls().get_mut(request_key) {
+                    if call.id == call_id {
+                        call.target = Some(resolved.clone());
+                    }
+                }
+            },
         );
         let result = match answer {
             Ok(answer) => match (&answer["run"]["args"], answer["refused"].as_str()) {
                 (Value::Array(args), _) => {
                     let args: Vec<&str> = args.iter().filter_map(Value::as_str).collect();
-                    self.run_command(request_key, &args, answer["run"]["stdin"].as_str())
+                    self.run_command(
+                        request_key,
+                        target.as_ref(),
+                        &args,
+                        answer["run"]["stdin"].as_str(),
+                    )
                 }
                 (_, Some(refused)) => said(refused, true),
                 _ => said("Ghostex gave no answer.", true),
@@ -158,7 +173,13 @@ impl Server {
         result
     }
 
-    fn run_command(&self, request_key: &str, args: &[&str], stdin: Option<&str>) -> Value {
+    fn run_command(
+        &self,
+        request_key: &str,
+        target: Option<&ResolvedTarget>,
+        args: &[&str],
+        stdin: Option<&str>,
+    ) -> Value {
         let mut command = cli_command(&self.cli);
         command
             .args(args)
@@ -169,6 +190,35 @@ impl Server {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if self.link.is_claude_daemon() {
+            if let Some(target) = target {
+                command
+                    .env_remove("GHOSTEX_NATIVE_SESSION_ID")
+                    .env_remove("ZMX_SESSION")
+                    .env_remove("GHOSTEX_SESSION_STATE_FILE")
+                    .env_remove("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
+                    .env_remove("GHOSTEX_HOME")
+                    .env_remove("GHOSTEX_GXSERVER_DEV_PORT")
+                    .env("GHOSTEX_DAEMON_TARGET_BOUND", "1")
+                    .env("GHOSTEX_SESSION_TOKEN", &target.token)
+                    .env("GHOSTEX_GXSERVER_BASE_URL", &target.base_url);
+                if let Some(global_ref) = &target.caller_session {
+                    command.env("GHOSTEX_GLOBAL_SESSION_REF", global_ref);
+                }
+                if let Some(zmx_session) = &target.zmx_session {
+                    command.env("GHOSTEX_SESSION_ID", zmx_session);
+                }
+                if let Some(auth_file) = &target.auth_token_file {
+                    command.env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", auth_file);
+                }
+                if let Some(home) = &target.ghostex_home {
+                    command.env("GHOSTEX_HOME", home);
+                }
+                if let Some(dev_port) = &target.dev_port {
+                    command.env("GHOSTEX_GXSERVER_DEV_PORT", dev_port);
+                }
+            }
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -248,7 +298,7 @@ impl Server {
     }
 
     fn cancel(&self, request_key: &str) {
-        let waiting = {
+        let (waiting, target) = {
             let mut calls = self.calls();
             let Some(call) = calls.get_mut(request_key) else {
                 return;
@@ -258,13 +308,22 @@ impl Server {
                 end(pid);
                 return;
             }
-            call.id.clone()
+            (call.id.clone(), call.target.clone())
         };
-        let _ = self.link.post(
-            "/api/cancelGhostexToolCall",
-            json!({ "callId": waiting }),
-            CANCEL_TIMEOUT,
-        );
+        if let Some(target) = target {
+            let _ = self.link.post_target(
+                &target,
+                "/api/cancelGhostexToolCall",
+                json!({ "callId": waiting }),
+                CANCEL_TIMEOUT,
+            );
+        } else if !self.link.is_claude_daemon() {
+            let _ = self.link.post(
+                "/api/cancelGhostexToolCall",
+                json!({ "callId": waiting }),
+                CANCEL_TIMEOUT,
+            );
+        }
     }
 
     /// The agent is gone: nothing reads these commands' answers any more. A card still waiting

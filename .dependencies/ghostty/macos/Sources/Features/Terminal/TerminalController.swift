@@ -751,7 +751,26 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             }
         }
 
+        selectTabBeforeClosing()
         window.close()
+    }
+
+    /// Honor window-close-tab-focus before this tab's window closes. By
+    /// default AppKit selects the right neighbor when the selected tab
+    /// closes; `left` selects the left neighbor instead. Only reroutes
+    /// when we're closing the currently selected tab and a left neighbor
+    /// exists.
+    private func selectTabBeforeClosing() {
+        guard ghostty.config.windowCloseTabFocus == .left,
+              let window,
+              let tabGroup = window.tabGroup,
+              tabGroup.selectedWindow == window,
+              let index = tabGroup.windows.firstIndex(of: window),
+              index > 0 else { return }
+
+        // Select the tab the same way goto_tab does so it also becomes
+        // key and its surface gets keyboard focus.
+        tabGroup.windows[index - 1].makeKeyAndOrderFront(nil)
     }
 
     private func closeOtherTabsImmediately() {
@@ -1043,6 +1062,17 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
             // If we have a tab group and index, restore the tab to its original position
             if let tabGroup = undoState.tabGroup,
                let tabIndex = undoState.tabIndex {
+                // Our window starts with `tabbingMode = .preferred`, so the
+                // showWindow call above may have already let AppKit add it as
+                // a tab next to the key window. Adding a window that is already
+                // in the group again leaves `tabbedWindows` out of sync with
+                // the visual tab order (wrong goto_tab labels, inline rename
+                // editing the wrong tab), so remove it first. See newTab.
+                if let currentGroup = window.tabGroup,
+                   currentGroup.windows.count > 1 {
+                    currentGroup.removeWindow(window)
+                }
+
                 if tabIndex < tabGroup.windows.count {
                     // Find the window that is currently at that index
                     let currentWindow = tabGroup.windows[tabIndex]

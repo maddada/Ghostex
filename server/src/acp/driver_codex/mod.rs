@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -32,8 +32,8 @@ use super::spec::{
     transcript_path_for_session, AcpAgentSpec,
 };
 use super::{
-    activity_report, channel, child_lifetime, driver_claude, host, live_rate_limits, screen_input,
-    startup_error, validate_acp_image_path, CODEX_NETWORK_ASK_REASON,
+    activity_report, channel, child_lifetime, codex_share, driver_claude, host, live_rate_limits,
+    screen_input, startup_error, validate_acp_image_path, CODEX_NETWORK_ASK_REASON,
 };
 
 #[path = "../driver_codex_rewind.rs"]
@@ -63,14 +63,17 @@ mod process;
 mod reader;
 mod requests;
 mod run;
+mod start;
 mod state;
 mod transport;
 
 use errors::*;
 use permissions::*;
+pub(in crate::acp) use process::initialize_params;
 use process::*;
 use reader::*;
 use requests::*;
 pub(super) use run::*;
+use start::*;
 use state::*;
 use transport::*;

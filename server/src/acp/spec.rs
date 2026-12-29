@@ -2062,6 +2062,15 @@ pub fn build_cli_switch_argv_with_options(
         spec.family,
         full_gbot_terminal,
     ));
+    if let Some(cwd) = cwd {
+        inner_args.extend(crate::connectors::when_used_args(
+            spec.family,
+            profile,
+            &envs,
+            &inner_args,
+            Path::new(cwd),
+        ));
+    }
     if spec.family == "claude" {
         inner_args.extend(slack_args(profile));
     }

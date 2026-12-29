@@ -16,8 +16,15 @@ path = "src/main.rs"
 [dependencies]
 ghostex-gx-protocol = { workspace = true }
 ghostex-paths = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
 
+[dev-dependencies]
+tempfile = { workspace = true }
+
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

@@ -248,6 +248,30 @@ pub(crate) fn read_powershell_native_arg(text: &str) -> Option<(String, usize)> 
     Some((value, len))
 }
 
+/// `command` with each [`powershell_native_arg`] expression as a plain literal of the same value,
+/// for a reader that knows only literals. Not a command to run.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn with_plain_native_args(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut rest = command;
+    while let Some(at) = rest.find("$(if ($PSNativeCommandArgumentPassing") {
+        let (before, expression) = rest.split_at(at);
+        out.push_str(before);
+        match read_powershell_native_arg(expression) {
+            Some((value, len)) => {
+                out.push_str(&powershell_single_quote(&value));
+                rest = &expression[len..];
+            }
+            None => {
+                out.push_str(&expression[..2]);
+                rest = &expression[2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The value of the single-quoted literal at the start of `text` (as `powershell_single_quote`
 /// writes it) and the length it takes.
 #[cfg_attr(not(windows), allow(dead_code))]

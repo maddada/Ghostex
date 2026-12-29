@@ -228,6 +228,7 @@ impl InboxPage {
                 MenuPlace::CatchUp,
                 gone,
                 agents_shown,
+                self.live_page_finds(),
             )
         });
 

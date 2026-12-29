@@ -7,7 +7,8 @@ use serde_json::Value;
 
 use crate::paths::GxserverPaths;
 
-/// The master switch in the shared settings file (off by default).
+/// The master switch in the shared settings file: off until somebody turns it on, or until another
+/// of the user's computers connects (`switch.rs`, `byDefault`).
 pub(crate) const REMOTE_SCREEN_SETTING: &str = "remoteScreenEnabled";
 /// Ask once per remote device before sharing (defaults to true).
 pub(crate) const REMOTE_SCREEN_ASK_ONCE_SETTING: &str = "remoteScreenAskOnce";
@@ -57,6 +58,38 @@ pub(crate) fn remote_screen_enabled_checked(paths: &GxserverPaths) -> std::io::R
         .and_then(|s| s.get(REMOTE_SCREEN_SETTING))
         .and_then(Value::as_bool)
         .unwrap_or(false))
+}
+
+/// Says that somebody turned the switch on or off here once. It has a file of its own because the
+/// settings file can lose an "off": a damaged one starts on defaults or on an older copy.
+fn chosen_mark(paths: &GxserverPaths) -> std::path::PathBuf {
+    paths.root_dir.join("remote-screen-chosen")
+}
+
+/// Nobody has turned the switch on or off yet. A file that can't be read answers `false`, so what
+/// may be an "off" is never taken for "not chosen". Looked at with every status, on every change and
+/// at each start, so the mark is there from the first choice on.
+pub(crate) fn remote_screen_never_chosen(paths: &GxserverPaths) -> bool {
+    let mark = chosen_mark(paths);
+    if !matches!(mark.try_exists(), Ok(false)) {
+        return false;
+    }
+    let Ok(settings) = crate::shared_settings_file::read_shared_settings_checked(paths) else {
+        return false;
+    };
+    // How often it was switched off is counted beside the settings, so that says it too.
+    let Ok(offs) = super::approvals::generation_checked(paths) else {
+        return false;
+    };
+    let chosen = offs > 0
+        || settings
+            .as_ref()
+            .is_some_and(|settings| settings.get(REMOTE_SCREEN_SETTING).is_some());
+    if chosen {
+        // Not written now: the next look tries again.
+        let _ = std::fs::write(&mark, "");
+    }
+    !chosen
 }
 
 pub(crate) fn remote_screen_ask_once(paths: &GxserverPaths) -> bool {
@@ -379,5 +412,45 @@ mod tests {
         let refused = remote_screen_enabled_checked(&paths);
         std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(refused.is_err());
+    }
+
+    /// The computer that connects turns Remote screen on only while nobody chose: an "off", and a
+    /// file it can't read, must never count as that.
+    #[cfg(unix)]
+    #[test]
+    fn an_off_somebody_chose_is_never_taken_for_not_chosen() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_owned()));
+        std::fs::create_dir_all(&paths.app_config_dir).unwrap();
+        std::fs::create_dir_all(&paths.root_dir).unwrap();
+        let settings_path = crate::shared_settings_file::shared_settings_path(&paths);
+        assert!(remote_screen_never_chosen(&paths));
+        for (saved, never) in [
+            (r#"{"remoteScreenQuality":"sharp"}"#, true),
+            (r#"{"remoteScreenEnabled":false}"#, false),
+            (r#"{"remoteScreenEnabled":true}"#, false),
+        ] {
+            std::fs::write(&settings_path, saved).unwrap();
+            let _ = std::fs::remove_file(chosen_mark(&paths));
+            assert_eq!(remote_screen_never_chosen(&paths), never, "{saved}");
+        }
+        // The file lost the choice (it was damaged, or an older copy came back).
+        std::fs::write(&settings_path, "{}").unwrap();
+        assert!(!remote_screen_never_chosen(&paths));
+        std::fs::remove_file(chosen_mark(&paths)).unwrap();
+        assert!(remote_screen_never_chosen(&paths));
+        // It was switched off once, which is counted in a file of its own.
+        let offs = settings_path.with_file_name("native-sidebar-settings.json.offs");
+        std::fs::write(&offs, r#"{"remoteScreenEnabled":1}"#).unwrap();
+        assert!(!remote_screen_never_chosen(&paths));
+        std::fs::remove_file(&offs).unwrap();
+        std::fs::remove_file(chosen_mark(&paths)).unwrap();
+        std::fs::write(&settings_path, r#"{"remoteScreenEnabled":false}"#).unwrap();
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = remote_screen_never_chosen(&paths);
+        std::fs::set_permissions(&settings_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(!unreadable);
     }
 }

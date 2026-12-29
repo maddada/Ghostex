@@ -25,22 +25,27 @@ use std::time::Duration;
 const MAP_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl ConnectorsTab {
-    /// Reads the map (`/api/readConnectorsMap`); a failure shows where the apps would be.
+    /// Reads the map (`/api/readConnectorsMap`); a failure shows where the apps would be. The
+    /// connectors this computer runs come along only while they are shown (when_used.rs): finding
+    /// them reads every project's settings.
     pub(super) fn read_map(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             return;
         }
+        let programs = self.starts_when_used(cx);
+        self.programs_asked = programs;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
             "/api/readConnectorsMap",
-            serde_json::json!({}),
+            serde_json::json!({ "programs": programs }),
             MAP_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     match result {
                         Ok(map) => {
                             page.map = Some(map);
+                            page.programs_known = programs;
                             page.map_error = None;
                         }
                         Err(error) => page.map_error = Some(error),

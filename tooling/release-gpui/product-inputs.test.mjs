@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
@@ -579,6 +579,17 @@ describe('pinned toolchain values track the workflows', () => {
     expect(android).toContain(`"build-tools;${TOOLCHAIN.androidBuildTools}"`);
     expect(android).toContain(`"ndk;${TOOLCHAIN.androidNdk}"`);
     expect(readFileSync('tooling/release-gpui/prepare-zig.ps1', 'utf8')).toContain(`$Version = "${TOOLCHAIN.zig}"`);
+  });
+
+  test('package.json and every workflow name the same Bun version', () => {
+    expect(JSON.parse(readFileSync('package.json', 'utf8')).packageManager).toBe(`bun@${TOOLCHAIN.bun}`);
+    const files = readdirSync('.github/workflows').map((name) => `.github/workflows/${name}`);
+    for (const file of [...files, 'tooling/remote-build/linux-x64.yml']) {
+      const text = readFileSync(file, 'utf8');
+      const setups = text.match(/uses: oven-sh\/setup-bun@/gu) ?? [];
+      const versions = [...text.matchAll(/bun-version: *(\S+)/gu)].map((match) => match[1]);
+      expect(versions, file).toEqual(setups.map(() => TOOLCHAIN.bun));
+    }
   });
 
   // The module minimum and the compiler are independently pinned. Require

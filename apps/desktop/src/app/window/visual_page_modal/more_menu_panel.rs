@@ -13,20 +13,21 @@
 //! CDXC:SessionChat 2026-11-25 DECISION:
 //! User, of the Live page window's ⋯ menu ("color of the bg of that menu and it's style in general is bit too basic"), picked from the mockup page (page-window/page.html, Q4904): "A (but bit darker bg in darkmode pls) + D + G". A: raised glass, a thinner grey glass over a stronger blur with a 14% hairline, a lit 1px top edge, 12px corners and a soft shadow (the host window's own, `more_menu.rs`), a 10% hover wash with 8px corners, and in dark mode a fill a step darker than A's.
 
-use crate::app::helpers::menu_letters::{menu_key_cell, menu_row_key};
+use crate::app::helpers::menu_letters::{hotkey_waits_for_pointer, menu_key_cell, menu_row_key};
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction, PageLine, PageOffers};
 use ghostex_gx_core::menu_letters::{MenuLabel, MenuLetter, menu_letters};
 use ghostex_gx_protocol::snooze::{CUSTOM_LABEL, SNOOZE_CHOICES};
 use gpui::{
     AnyElement, App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Stateful, StatefulInteractiveElement as _, Styled as _, div, point, px, svg,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, point, px, svg,
 };
 use std::rc::Rc;
 
 /// The menu's width and inset; the narrower widths of the Snooze lengths and of More.
 pub(crate) const MENU_WIDTH: f32 = 232.0;
 pub(crate) const SUBMENU_WIDTH: f32 = 150.0;
-pub(crate) const MORE_WIDTH: f32 = 190.0;
+/// 24 of it is the room a hidden hotkey may take (`HIDDEN_HOTKEY_ROOM`), for Find in page's.
+pub(crate) const MORE_WIDTH: f32 = 214.0;
 const MENU_PADDING: f32 = 6.0;
 /// The panels' corners, which their host windows take too (`frosted_host.rs`
 /// `PAGE_WINDOW_MENU_HOST_RADIUS`).
@@ -171,12 +172,14 @@ pub(crate) fn row_letters(lines: &[MenuLine]) -> Vec<Option<MenuLetter>> {
 }
 
 /// A panel of `lines`, filling what holds it; `pick` gets the index of the row pressed (counting
-/// rows only), `open` marks the submenu row whose submenu is open.
+/// rows only), `open` marks the submenu row whose submenu is open. `find_key` is the hotkey of Find
+/// in page.
 pub(crate) fn panel(
     id: &'static str,
     ink: MenuInk,
     lines: Vec<MenuLine>,
     open: Option<usize>,
+    find_key: Option<String>,
     pick: Rc<dyn Fn(usize, &mut App)>,
 ) -> AnyElement {
     let hover = ink.hover;
@@ -242,8 +245,17 @@ pub(crate) fn panel(
                         );
                     }
                     item = item.child(div().flex_1().min_w_0().truncate().child(row.label));
-                    if let Some(key) = menu_row_key(letters[index], None) {
-                        item = item.child(menu_key_cell(key, ink.foreground.into(), 1.0));
+                    let hotkey =
+                        (find_key.as_deref()).filter(|_| row.action == Some(PageAction::Find));
+                    if let Some(key) = menu_row_key(letters[index], hotkey) {
+                        let cell = menu_key_cell(key, ink.foreground.into(), 1.0);
+                        item = if hotkey_waits_for_pointer(hotkey) {
+                            let lit = SharedString::from(format!("{id}:{index}"));
+                            item.group(lit.clone())
+                                .child(cell.invisible().group_hover(lit, |cell| cell.visible()))
+                        } else {
+                            item.child(cell)
+                        };
                     }
                     if arrows && !row.submenu {
                         item = item.child(div().flex_none().w(px(14.0)));

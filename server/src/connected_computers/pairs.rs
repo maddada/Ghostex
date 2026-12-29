@@ -433,6 +433,18 @@ pub(super) fn saved_server_ids(paths: &GxserverPaths) -> Option<Vec<String>> {
         .collect()
 }
 
+/// The server id this computer's settings keep for one saved computer, once the desktop app has connected there.
+pub(super) fn saved_server_id(paths: &GxserverPaths, machine_id: &str) -> Option<String> {
+    let settings = crate::shared_settings_file::read_shared_settings_arc(paths)?;
+    settings["remoteMachines"]
+        .as_array()?
+        .iter()
+        .find(|machine| machine["id"].as_str() == Some(machine_id))?["computerServerId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
 fn file(paths: &GxserverPaths) -> PathBuf {
     paths.root_dir.join("pairing").join("approved-pairs.json")
 }

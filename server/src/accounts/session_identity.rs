@@ -38,6 +38,11 @@ pub(crate) fn display_account_id<'a>(
         .map(|account| account.id.as_str())
 }
 
+/// The Codex login in the folder `root`, by name.
+pub(crate) fn codex_login_identity(root: &Path, home: &Path) -> Option<String> {
+    login_identity(Provider::Codex, root, home)
+}
+
 pub(crate) fn login_identity(provider: Provider, root: &Path, home: &Path) -> Option<String> {
     if !crate::agent_data_access::sign_ins_allowed() {
         return None;

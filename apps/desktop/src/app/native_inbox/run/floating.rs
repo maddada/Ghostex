@@ -266,6 +266,7 @@ impl InboxPage {
                 MenuPlace::Card,
                 false,
                 agents_shown,
+                self.live_page_finds(),
             )
         });
         let more = menu.filter(|items| !items.is_empty()).map(|items| {

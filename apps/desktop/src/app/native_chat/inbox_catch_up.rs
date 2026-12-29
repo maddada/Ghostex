@@ -25,10 +25,12 @@ use super::{
     state::NativeChatView,
     transcript::text,
 };
+use crate::app::hotkeys::gpui_configured_hotkey_label;
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::window::page_controls::{
     ControlGlass, keep_open_button, scaled_control_button, size_button,
 };
+use ghostex_gx_chat_core::extras::page_menu::{FIND_HOTKEY, PageAction};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -70,6 +72,8 @@ const PLAY_ICON: &str = "titlebar/player-play.svg";
 const MORE_TRIGGER: &str = "inbox-catch-up-more";
 /// The ⋯ menu's Pop out row: the chat view opens the page itself (state.rs `invoke`).
 pub(super) const POP_OUT: &str = "inboxCatchUpPopOut";
+/// The same menu's Find in page row, while a page shows.
+pub(super) const FIND: &str = "inboxCatchUpFind";
 
 /// The Live page's own background (`--gx-backdrop-top`, window/visual_page_modal/glass.rs), which
 /// the whole Catch up card paints.
@@ -505,6 +509,15 @@ impl NativeChatView {
                 "description": "In its own window (\u{21b5})",
                 "command": { "type": POP_OUT },
             })];
+            if this.catch_up_page_on_screen(cx) {
+                rows.push(json!({
+                    "label": PageAction::Find.label(),
+                    "iconPath": PageAction::Find.icon(),
+                    "detail": gpui_configured_hotkey_label(FIND_HOTKEY),
+                    "hotkeyAction": FIND_HOTKEY,
+                    "command": { "type": FIND },
+                }));
+            }
             // A finished item's links and numbers, which its card leaves out.
             let row = &this.inbox_catch_up()["card"]["row"];
             if !text(row, "detailsBody").is_empty() {
