@@ -181,6 +181,25 @@ impl RestartableHost {
                 if let Some((label, log)) = &events {
                     log.lock().unwrap().push(format!("wake:{label}"));
                 }
+                if let Ok(db) = open_gxserver_database(&hook_state.paths) {
+                    let repo = DomainRepository::new(&db, hook_state.metadata.server_id.as_str());
+                    if let Ok(Some(row)) = repo.get_session(&pid, &sid) {
+                        let mut runtime = row["runtimeSettings"]
+                            .as_object()
+                            .cloned()
+                            .unwrap_or_default();
+                        runtime.insert("agentActivity".into(), json!({ "activity": "idle" }));
+                        let _ = repo.update_session(
+                            json!({
+                                "projectId": pid,
+                                "sessionId": sid,
+                                "runtimeSettings": runtime,
+                            })
+                            .as_object()
+                            .unwrap(),
+                        );
+                    }
+                }
                 let n = hook_wakes.fetch_add(1, Ordering::SeqCst) + 1;
                 let fresh = Self::spawn_host(
                     hook_state.clone(),
@@ -542,7 +561,7 @@ async fn card_sign_in_with_two_held_chats_restarts_both_and_skips_busy_chat() {
     );
     let db = open_gxserver_database(&chat1.state.paths).unwrap();
     let repo = DomainRepository::new(&db, chat1.state.metadata.server_id.as_str());
-    let create_sibling = |title: &str, activity: &str| {
+    let create_sibling = |title: &str, activity: Value| {
         repo.create_session(
             json!({
                 "projectId": chat1.project,
@@ -552,7 +571,7 @@ async fn card_sign_in_with_two_held_chats_restarts_both_and_skips_busy_chat() {
                 "lifecycleState": "running",
                 "runtimeSettings": {
                     "agentName": "claude",
-                    "agentActivity": { "activity": activity, "lastChangedAt": Utc::now().to_rfc3339() },
+                    "agentActivity": activity,
                     "nonCliMode": true,
                     "acpMode": true,
                     "acpFamily": "claude",
@@ -570,8 +589,26 @@ async fn card_sign_in_with_two_held_chats_restarts_both_and_skips_busy_chat() {
             .unwrap()
             .to_string()
     };
-    let sid2 = create_sibling("Second held idle chat", "idle");
-    let sid3 = create_sibling("Third held busy chat", "working");
+    let now_iso = Utc::now().to_rfc3339();
+    // Second held chat finished its turn with only background work (`backgroundOnlySince`): a
+    // sign-in still restarts it, unlike `sid3` which is genuinely mid-turn (`workingSource: explicit`).
+    let sid2 = create_sibling(
+        "Second held chat with background work",
+        json!({
+            "activity": "working",
+            "workingSource": "explicit",
+            "backgroundOnlySince": now_iso,
+            "lastChangedAt": now_iso,
+        }),
+    );
+    let sid3 = create_sibling(
+        "Third held busy chat",
+        json!({
+            "activity": "working",
+            "workingSource": "explicit",
+            "lastChangedAt": now_iso,
+        }),
+    );
     drop(db);
 
     let account = saved_claude_account("claude:1", "1", None, Some(Utc::now().to_rfc3339()));

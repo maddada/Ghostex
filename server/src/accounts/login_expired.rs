@@ -820,10 +820,12 @@ pub(crate) fn heal(state: &AppState, db: &rusqlite::Connection) -> Result<(), Do
 }
 
 /// Whether a running chat is mid-turn or waiting on an approval/question, so a sign-in restart
-/// from Settings > Accounts or another card must not put it to sleep mid-turn.
+/// from Settings > Accounts or another card must not put it to sleep mid-turn. Background-only
+/// work left running after a turn ended (`backgroundOnlySince`) is not an active turn.
 pub(crate) fn session_in_turn(session: &Value) -> bool {
     let now = Utc::now().to_rfc3339();
-    crate::presentation::presentation_activity(session, &now) == "working"
+    (crate::presentation::presentation_activity(session, &now) == "working"
+        && !crate::presentation::working_only_in_background(session, &now))
         || crate::session_approval::session_awaits_approval(session, &now)
         || crate::session_approval::session_awaits_answer(session)
 }
@@ -835,7 +837,9 @@ fn session_busy_for_recovery(state: &AppState, session: &Value) -> bool {
     else {
         return false;
     };
+    let now = Utc::now().to_rfc3339();
     session_in_turn(session)
+        || crate::presentation::working_only_in_background(session, &now)
         || crate::session_details::session_has_running_background_work(state, pid, sid, session)
 }
 
