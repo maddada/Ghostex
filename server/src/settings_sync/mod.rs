@@ -28,7 +28,9 @@ pub(crate) use engine::AppPatchQueue;
 pub(crate) use exchange::{handle_settings_sync_exchange, EXCHANGE_ENDPOINT};
 #[cfg(test)]
 pub(crate) use for_the_user::list_a_lost_change;
-pub(crate) use for_the_user::{switches_turned_on, SWITCH_REFUSAL};
+pub(crate) use for_the_user::{
+    switches_turned_on, RISKY_SWITCH_REFUSAL, STEP_REFUSAL, SWITCH_REFUSAL,
+};
 pub(crate) use group_view::{
     group_view, main_computer_pick, take_main_computer_pick, GroupComputer, GroupView,
 };

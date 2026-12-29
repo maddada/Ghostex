@@ -18,6 +18,13 @@ use super::store::SyncStore;
 
 /// What a refused call is told about a switch.
 pub(crate) const SWITCH_REFUSAL: &str = "Sync wasn't turned on, because it would change settings on every computer that follows the main one. Turn it on in Settings > Sync, or from a terminal outside Ghostex.";
+/// The same for the switches that could also bring accept-all here, which an agent's own token may
+/// not turn on without a main computer either (server/security_gates.rs asks before this module).
+pub(crate) const RISKY_SWITCH_REFUSAL: &str =
+    "Sync wasn't turned on. Turn it on in Settings > Sync, or from a terminal outside Ghostex.";
+/// Undo and adding a computer back, which the same gate keeps from an agent's own token.
+pub(crate) const STEP_REFUSAL: &str =
+    "Nothing was changed in Sync. Make this change in Settings > Sync.";
 const MAIN_REFUSAL: &str = "The main computer wasn't changed. Pick it in Settings > Sync, or from a terminal outside Ghostex with `ghostex gbots main-computer --use <computer>`.";
 const ADD_BACK_REFUSAL: &str = "The main computer wasn't added back, because the others would follow it again. Add it back in Settings > Sync.";
 

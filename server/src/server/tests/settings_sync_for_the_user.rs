@@ -233,6 +233,24 @@ async fn without_a_main_computer_an_agent_turns_sync_on_too() {
     }
 }
 
+/// Agents and Agent defaults could bring accept-all from another computer, so an older gate answers
+/// an agent's own token first, with or without a main computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_switches_that_could_bring_accept_all_name_the_page_too() {
+    let mut alone = Computer::new("S1a", existing(json!({}))).await;
+    let [agent, _] = agents(&alone.state);
+    for switch in ["syncAgents", "syncAgentDefaults"] {
+        let on = save(&mut alone, &agent, json!({ switch: true })).await;
+        let message = refused(&agent, on);
+        assert!(message.contains("Sync wasn't turned on"), "{message}");
+    }
+    let both = json!({ "syncAgents": true, "agentAcceptAllEnabled": true });
+    let (status, body) = save(&mut alone, &agent, both).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("accept-all"), "{message}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_user_turns_sync_on_and_picks_the_main_computer_in_the_sync_calls() {
     let (main, laptop) = main_and_laptop().await;
@@ -279,12 +297,17 @@ async fn the_user_turns_sync_on_and_picks_the_main_computer_in_the_sync_calls() 
         );
     }
     let user = the_app(&main.state);
-    // Another computer of the group comes back as before, whoever asks.
-    let [agent, _] = agents(&main.state);
+    // Another computer of the group comes back from any terminal, as before; an agent's own token
+    // adds none back (security_gates.rs).
+    let [agent, terminal] = agents(&main.state);
     taken(&user, call(&main.state, &user, REMOVE, pick.clone()).await);
-    taken(
+    refused(
         &agent,
         call(&main.state, &agent, ADD_BACK, pick.clone()).await,
+    );
+    taken(
+        &terminal,
+        call(&main.state, &terminal, ADD_BACK, pick.clone()).await,
     );
 
     taken(
@@ -327,10 +350,14 @@ async fn the_user_undoes_a_listed_change_that_turned_sync_off() {
         );
         assert!(!syncs(&main, SWITCH).await, "{}", agent.name);
     }
-    let [agent, _] = agents(&main.state);
-    taken(
+    let [agent, terminal] = agents(&main.state);
+    refused(
         &agent,
         call(&main.state, &agent, UNDO, json!({ "id": "off" })).await,
+    );
+    taken(
+        &terminal,
+        call(&main.state, &terminal, UNDO, json!({ "id": "off" })).await,
     );
     let user = the_app(&main.state);
     taken(
