@@ -72,7 +72,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     );
     if computers.is_empty() {
         println!(
-            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect one."
+            "No computer is connected to this one. Open Settings > Devices (`ghostex settings open --tab remote`) so the user can connect one."
         );
         return Ok(());
     }
@@ -244,7 +244,7 @@ Pass --computer auto to coordinator start-thread or agents create to use the fre
 the most room that has this project and the agent, and tell the user where the work ran.
 
 Then names this computer and its server id (the start of its session refs), and lists the computers
-this one is connected to (Settings > Devices > Saved computers on either
+this one is connected to (Settings > Devices on either
 computer, while the desktop app keeps the connection, or a server link). Agents on this computer
 can start, message and read sessions on each one, and its agents can do the same here, unless its
 Agent access switch is off.
