@@ -16,7 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-15, macos-26, xcode-27]
-        try: [1, 2]
+        try: [1]
+        include:
+          # Allow on Ghostex's page is never pressed, so macOS never asks, and the check has to fail.
+          - runner: macos-26
+            try: no-question
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -35,6 +39,13 @@ jobs:
           mkdir -p "$HOME/Library/Caches/Ghostex/cef"
           echo '{"async_dns":{"enabled":false}}' >"$HOME/Library/Caches/Ghostex/cef/Local State"
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/published.dmg" https://github.com/maddada/Ghostex/releases/download/v15.0.1/ghostex-15.0.1-arm64.dmg
+          if [[ "${{ matrix.try }}" == no-question ]]; then
+            sed -i '' 's/^click \$BUTTON$/: $BUTTON/' tooling/release-gpui/macos-installer-permission-check.sh
+            git diff --stat
+            if tooling/release-gpui/macos-installer-permission-check.sh "$RUNNER_TEMP/published.dmg" "$RUNNER_TEMP/installer/ghostex-15.0.2-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"; then echo "It passed without a question"; exit 1; fi
+            grep -qx 'FAIL  before: macOS did not ask about the microphone' "$RUNNER_TEMP/installer-report/report.txt"
+            exit
+          fi
           tooling/release-gpui/macos-installer-permission-check.sh "$RUNNER_TEMP/published.dmg" "$RUNNER_TEMP/installer/ghostex-15.0.2-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"
       - if: always()
         uses: actions/upload-artifact@v7

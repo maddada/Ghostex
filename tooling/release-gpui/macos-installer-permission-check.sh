@@ -164,7 +164,8 @@ click() {
 		}' "$1" "$2" >>"$REPORT/details.txt" 2>&1
 }
 
-# macOS's own permission question: its words, or nothing. "press" presses Allow, for the microphone only.
+# macOS's own permission question: its words, or nothing. "microphone" looks for the one about the microphone only, and
+# "press" presses Allow in that one.
 question() {
 	osascript -l JavaScript - "${1:-}" 2>>"$REPORT/details.txt" <<'JS'
 function run(argv) {
@@ -182,11 +183,8 @@ function run(argv) {
 				try { left.push(...part.uiElements()) } catch (err) {}
 			}
 			const words = texts.join(' ')
-			if (!allow) continue
-			if (argv[0] === 'press') {
-				if (!/microphone/i.test(words)) continue
-				allow.actions.byName('AXPress').perform()
-			}
+			if (!allow || (argv[0] && !/microphone/i.test(words))) continue
+			if (argv[0] === 'press') allow.actions.byName('AXPress').perform()
 			return words
 		}
 	}
@@ -260,7 +258,7 @@ STARTED=$SECONDS
 ASKED=""
 while [[ -z "$ASKED" ]] && ((SECONDS - STARTED < 20)); do
 	sleep 1
-	ASKED="$(question || true)"
+	ASKED="$(question microphone || true)"
 done
 picture macos-asks
 [[ -n "$ASKED" ]] || give_up "before: macOS did not ask about the microphone"
