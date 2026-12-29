@@ -548,6 +548,7 @@ impl GhostexGpuiApp {
             }
             self.gx_store_seed_last_seen_machine(machine_id, cx);
         }
+        let mut came = false;
         for (machine_id, (port, token)) in &connected {
             let running = self
                 .gx_store
@@ -568,6 +569,10 @@ impl GhostexGpuiApp {
                 continue;
             }
             self.start_gx_store_remote_client(machine_id, *port, token, cx);
+            came = true;
+        }
+        if came {
+            self.finish_coordinator_moves(cx);
         }
 
         let tabs = self.remote_machine_tabs(&ordered);
