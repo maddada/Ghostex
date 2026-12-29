@@ -1,5 +1,5 @@
 //! How a sound's player looks: one row, Play at its left, the name over the line to drag, the
-//! position and the length at its right.
+//! position, the length and Download at its right.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -383,6 +383,15 @@ impl Render for SoundPlayerView {
                         .whitespace_nowrap()
                         .child(time),
                 )
+            })
+            .when_some(self.source.download.clone(), |row, press| {
+                row.child(crate::app::helpers::download_button::download_button(
+                    "sound-download",
+                    &self.source.name,
+                    look.muted,
+                    s,
+                    press,
+                ))
             })
     }
 }

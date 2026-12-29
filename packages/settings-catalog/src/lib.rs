@@ -37,6 +37,7 @@ pub mod key_icons;
 pub mod layout;
 pub mod modules;
 pub mod never_stop;
+pub mod new_chats_open_in;
 pub mod new_rail;
 pub mod new_views;
 mod pages;

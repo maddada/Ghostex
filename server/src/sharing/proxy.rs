@@ -8,6 +8,8 @@
 //! CDXC:Sharing 2026-12-12 DECISION:
 //! Q12 adds GET/HEAD for this snapshot’s own videos only. No generic forwarding to
 //! gxserver, no original media grants in the shared markup. Every other path stays 404.
+//! `<video>/check` and `<video>/copy` are the same grant: whether a copy the visitor's decoder can
+//! play is ready, and that copy.
 //! - For a localhost port: HTTP and WebSocket reverse-proxying strictly to `127.0.0.1:<port>`,
 //!   ignoring visitor `Host` headers for routing and stripping spoofed forwarding headers.
 //! Both kinds enforce expiry and optional passcode cookies with brute-force lockout.
@@ -310,10 +312,31 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
             ..
         } => {
             if method == Method::GET || method == Method::HEAD {
-                if let Some(source) = videos.get(&path) {
+                let checked = path
+                    .strip_suffix("/check")
+                    .filter(|_| method == Method::GET);
+                if let Some(checked) = checked {
+                    let film = checked.strip_suffix("/copy");
+                    if let Some((address, source)) = videos.get_key_value(film.unwrap_or(checked)) {
+                        let answer = crate::visual_pages::check_shared_video(
+                            source,
+                            address,
+                            film.is_some(),
+                        );
+                        return match answer.await {
+                            Some(answer) => json_response(StatusCode::OK, answer),
+                            None => json_response(StatusCode::NOT_FOUND, json!({ "ok": false })),
+                        };
+                    }
+                }
+                let source = match path.strip_suffix("/copy").and_then(|film| videos.get(film)) {
+                    Some(film) => crate::visual_pages::shared_copy(film).await,
+                    None => videos.get(&path).cloned(),
+                };
+                if let Some(source) = source {
                     let gate = state.clone();
                     return crate::visual_pages::serve_page_video(
-                        source.clone(),
+                        source,
                         req.headers().clone(),
                         method == Method::HEAD,
                         Arc::new(move || !is_expired_or_stopped(&gate)),

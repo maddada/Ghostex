@@ -5,13 +5,14 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Local, Utc};
+use ghostex_gx_protocol::answer_note::NOTE_LEAD;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::records::{now_iso, read_coordinator, sql_error, SessionKey};
 use super::work::{
-    after_work_items_committed, insert_work_item_strict, is_unique_constraint_error,
+    after_work_items_committed, chat_replies, insert_work_item_strict, is_unique_constraint_error,
     item_number_of, list_work_items, next_item_number, withdraw_open_asks, write_work_item_row,
     WorkEvent, WorkItem, HISTORY_KEEP,
 };
@@ -379,9 +380,29 @@ pub fn extract_recordable_request_text(text: &str) -> Option<String> {
         );
     let without_boosts =
         ghostex_gx_chat_core::extras::boosts::without_boost_links(&around_envelopes);
+    // The note beside an answer (`answer_with_note`) is part of it.
+    // It runs on to the next answer or the end, empty lines included. Under a work item's answer or
+    // an answer pill only another of these ends it, because `chat_replies` keeps everything up to
+    // there as that answer.
+    let mut answers = false;
+    let mut of_item = false;
+    let mut noting = false;
     let kept: Vec<&str> = without_boosts
         .lines()
-        .filter(|line| !is_pure_work_answer_line(line))
+        .filter(|line| {
+            let blank = line.trim().is_empty();
+            // An answer line that opens with a bracket is a pill.
+            let to_item = line.trim_start().starts_with('[') || !chat_replies(line).is_empty();
+            let answer =
+                !blank && is_pure_work_answer_line(line) && (to_item || !(noting && of_item));
+            // A page's pill starts words of their own.
+            let page = line.contains("](regarding:");
+            let starts = answers && line.starts_with(NOTE_LEAD.trim_end());
+            noting = !answer && !page && (noting || starts);
+            answers = answer;
+            of_item = if answer { to_item } else { of_item };
+            !blank && !answer && !noting
+        })
         .collect();
     let collapsed = kept
         .join(" ")

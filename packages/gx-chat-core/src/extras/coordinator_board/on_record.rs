@@ -11,6 +11,7 @@
 //! answers in it ([`merged`]). An answer another window can still undo is only read here, and looked
 //! up again when its Undo is over: written back, it would outlive that Undo and go out.
 
+use ghostex_gx_protocol::answer_note::note_beside;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -42,7 +43,7 @@ pub struct OnRecord {
     /// The card it answered, as the chat shows it: its answer, and the version it was given on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shown: Option<(String, Option<String>)>,
-    /// What the reader typed, empty for a pick.
+    /// What the reader typed, or the note beside a pick. Empty for a pick alone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     typed: String,
 }
@@ -142,6 +143,18 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
         let answer = panels.board_answers.get(key)?.clone();
         Some((answer, panels.board_answer_versions.get(key).cloned()))
     };
+    // Whether a Take back waits for the queued answer `request` to arrive. One that was pressed
+    // after that Take back waits behind it.
+    let taken_back = |request: u64, key: &str| {
+        let calls = &panels.status_note_calls;
+        let own = calls.iter().position(|(_, id, _)| *id == request);
+        let status = key.strip_prefix("status-note:").unwrap_or_default();
+        calls.iter().enumerate().any(|(at, (id, _, call))| {
+            call["op"] == "restore"
+                && id.eq_ignore_ascii_case(status)
+                && own.is_none_or(|own| own < at)
+        })
+    };
     let change = |request: u64, change: &PendingBoardChange, call: &Value| {
         let (way, typed, bubble) = match change {
             PendingBoardChange::RecentReply {
@@ -159,6 +172,10 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
                 words.clone(),
                 bubble.clone(),
             ),
+            // Pressed Take back since: told again after a restart, it would be queued once more.
+            PendingBoardChange::AnswerSuggestion {
+                key, queued: true, ..
+            } if taken_back(request, key) => return None,
             PendingBoardChange::AnswerSuggestion {
                 key,
                 reply_text,
@@ -201,10 +218,10 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
                 delivery_id: panels.board_answer_delivery_ids.get(key).cloned(),
             },
             shown: shown(key),
-            typed: if reply {
-                label.to_string()
-            } else {
-                String::new()
+            typed: match (panels.board_answer_notes.get(key), reply) {
+                (Some(note), _) => note.clone(),
+                (None, true) => label.to_string(),
+                (None, false) => note_beside(text, label).unwrap_or_default().to_string(),
             },
         };
         (request, on_record, bubble)
@@ -525,6 +542,10 @@ fn take_over(state: &mut ChatState, context: &ChatContext, entry: Entry) -> Vec<
         } => {
             if let Some(id) = delivery_id {
                 panels.board_answer_delivery_ids.insert(key.clone(), id);
+            }
+            // The note that went with a pick as one text, for an older gxserver.
+            if reply && kept.typed != label {
+                panels.board_answer_notes.insert(key.clone(), kept.typed);
             }
             (panels.board_answer_bubbles).insert(super::attempt(&key, &text), bubble);
             (panels.board_answer_waiting).push((key, label, text, reply, message, kept.call, 0));

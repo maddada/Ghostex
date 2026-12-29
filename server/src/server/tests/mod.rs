@@ -35,6 +35,7 @@ mod live_page_gone;
 mod live_page_linked_rows;
 mod live_page_pings;
 mod moved_chat_asks;
+mod named_session_reads;
 mod notification_failures;
 #[cfg(unix)]
 mod omp_screen_approval;
@@ -44,6 +45,7 @@ mod page_owner_clicks;
 mod presentation_snapshot_cache;
 mod project_chat;
 mod project_directories;
+mod project_leads;
 mod protocol_and_routes;
 mod push;
 mod push_delivery;

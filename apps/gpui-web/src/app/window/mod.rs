@@ -12,6 +12,7 @@ pub(crate) mod create_linear_ticket_modal;
 pub(crate) mod create_worktree_modal;
 pub(crate) mod delayed_send_modal;
 pub(crate) mod delete_worktree_modal;
+pub(crate) mod easy_fallback;
 pub(crate) mod edit_project_modal;
 pub(crate) mod export_transcript_modal;
 pub(crate) mod feedback_modal;

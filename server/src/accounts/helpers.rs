@@ -134,7 +134,7 @@ fn install_dirs(home: &Path) -> Vec<PathBuf> {
     ]);
     // codex-swap's Windows installer owns this directory and adds it to the user PATH.
     #[cfg(windows)]
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+    if let Some(local) = ghostex_paths::env_dir_for_home(home, "LOCALAPPDATA") {
         dirs.push(local.join("Programs").join("codex-swap"));
     }
     // uv installed by Ghostex, which installs and manages Claude Swap.

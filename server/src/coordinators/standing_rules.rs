@@ -1032,6 +1032,19 @@ pub fn restore_rejected_rule(
     write_store(db, coord, &store).is_ok()
 }
 
+/// Whether an answer on a rule's card saves the rule. A `note` beside Confirm that is no yes itself
+/// asks for another rule, so this one is not saved and the coordinator reads the note.
+pub(super) fn confirms_rule(outcome: &str, answer: &str, note: &str) -> bool {
+    let answer = answer.trim().to_ascii_lowercase();
+    outcome == "answered"
+        && (answer.starts_with("confirm")
+            || answer.starts_with("approve")
+            || answer.starts_with("yes")
+            || answer == "ok"
+            || answer == "done")
+        && super::note_agrees(note)
+}
+
 /// Handles a 1-click Confirm / Reject / Dismiss answer on a standing-rule confirmation card.
 /// Activating (`confirmed = true`) is strictly limited to `owner_caller == true` (W218 review B1);
 /// non-owner callers can only dismiss/reject a pending rule.
@@ -1042,6 +1055,7 @@ pub fn handle_confirm_answer(
     tag: &str,
     outcome: &str,
     answer: &str,
+    note: &str,
     owner_caller: bool,
 ) -> Option<(String, bool)> {
     let tag_upper = tag.trim().to_ascii_uppercase();
@@ -1061,16 +1075,11 @@ pub fn handle_confirm_answer(
             &tag_upper,
             outcome,
             answer,
+            note,
             owner_caller,
         );
     };
-    let ans_lower = answer.trim().to_ascii_lowercase();
-    let wants_confirm = outcome == "answered"
-        && (ans_lower.starts_with("confirm")
-            || ans_lower.starts_with("approve")
-            || ans_lower.starts_with("yes")
-            || ans_lower == "ok"
-            || ans_lower == "done");
+    let wants_confirm = confirms_rule(outcome, answer, note);
     if wants_confirm && !owner_caller {
         return None;
     }

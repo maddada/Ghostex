@@ -10,3 +10,6 @@ pub mod store;
 pub mod tui;
 pub mod unicode;
 pub mod wyhash;
+
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("ghostex-find");

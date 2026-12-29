@@ -121,7 +121,6 @@ impl GpuiVisualPageModalWindow {
                 let starred = status["starred"].as_bool();
                 let sender = super::sender::PageSender::of(&status);
                 if status["refreshable"] != true && questions_left.is_none() {
-                    let _ = this.update(cx, |this, cx| this.sender_settled(cx));
                     return;
                 }
                 let changed = status["refreshable"] == true && status["changed"] == true;
@@ -131,11 +130,11 @@ impl GpuiVisualPageModalWindow {
                         this.page_session = session;
                         menu_changed = true;
                     }
-                    if sender.is_some() && this.sender != sender {
+                    // Its row goes with a chat that was deleted.
+                    if this.sender != sender {
                         this.sender = sender;
-                        cx.notify();
+                        menu_changed = true;
                     }
-                    this.sender_settled(cx);
                     if starred.is_some() && this.page_starred != starred {
                         this.page_starred = starred;
                         menu_changed = true;

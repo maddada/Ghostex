@@ -540,6 +540,7 @@ fn read_chat(session: &Value, limit: usize, flags: &Flags) -> Option<Value> {
     let params = json!({
         "globalRef": session["globalRef"], "projectId": session["projectId"], "sessionId": session["sessionId"],
         "limit": limit,
+        "omitPictures": true,
     });
     call_gxserver_rpc("/api/readSessionChat", &params, flags).ok()
 }

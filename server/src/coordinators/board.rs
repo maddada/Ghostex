@@ -963,6 +963,8 @@ pub fn handle_board_request(
                     "op": "answer",
                     "item": name,
                     "answer": params.get("answer"),
+                    "picks": params.get("picks"),
+                    "note": params.get("note"),
                     "ask": params.get("ask"),
                 }))?;
                 return Ok((
