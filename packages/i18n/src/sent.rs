@@ -370,6 +370,9 @@ const SENT: &[&str] = &[
     "from {price} an hour",
     "{size}, cheapest",
     "{size} at Hetzner",
+    // Settings > Updates: Ghostex card note when Auto-update is on (server/src/updates/items.rs,
+    // apps/desktop/src/app/updates/items.rs).
+    "Auto-update waits until you're away; agents keep running.",
 ];
 
 /// `message` in the current language when it is one of [`SENT`], else as it came.

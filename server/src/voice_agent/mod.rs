@@ -79,6 +79,11 @@ pub(crate) use speech::{
     spawn_old_speech_models_delete,
 };
 
+/// Whether a voice conversation is currently open on this gxserver.
+pub(crate) fn has_active_call() -> bool {
+    registry::count() > 0
+}
+
 /// The OpenAI API key saved for the voice agent, for Freefall's brain (server/src/freefall/keys.rs),
 /// which shares it. `None` when none is saved, or when OpenAI uses the ChatGPT sign-in, which is
 /// not an API key the brain's other OpenAI calls take. Blocking.

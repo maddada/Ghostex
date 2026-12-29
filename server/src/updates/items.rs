@@ -1453,8 +1453,11 @@ async fn app_item(state: &AppState) -> Value {
         );
         item.insert("settledState".into(), json!(settled));
     }
+    let auto_update = status["autoUpdate"] == true;
     let note = if available && !supported {
         text("unsupportedReason")
+    } else if available && auto_update {
+        Some("Auto-update waits until you're away; agents keep running.".to_string())
     } else if available {
         // Short enough for two lines of Settings > Updates' card (the remote tile audit, finding 9:
         // the longer note ended "your agents keep runni…").

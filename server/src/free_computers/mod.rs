@@ -60,7 +60,7 @@ use presence::{now_ms, Input, Look, Use};
 use rules::ComputerRules;
 
 pub(crate) use peers::{answers, list_computer_states};
-pub(crate) use presence::{drives_this_computer, note_agent_tool, note_native_tool};
+pub(crate) use presence::{drives_this_computer, note_agent_tool, note_native_tool, Use};
 pub(crate) use slow::STARTED_FROM_COMPUTER_KEY;
 pub use start::START_CHECK_PARAM;
 pub(crate) use start::{
@@ -90,6 +90,8 @@ pub(crate) struct Own {
     pub(crate) using: Use,
     pub(crate) since: Option<i64>,
     pub(crate) readings: readings::Readings,
+    /// The display is asleep or locked: nobody is looking at what is on screen.
+    pub(crate) screen_off: bool,
     read_at: i64,
     /// The newest input that no agent made (epoch milliseconds).
     person_input_at: Option<i64>,
@@ -185,6 +187,7 @@ fn watch(state: &AppState, stopped: &std::sync::atomic::AtomicBool) {
             using,
             since,
             readings: readings.clone(),
+            screen_off: look.screen_off,
             read_at,
             person_input_at,
         });
@@ -237,6 +240,11 @@ fn own_reading(state: &AppState) -> Value {
 
 pub(crate) fn own_now() -> Option<Own> {
     own().clone()
+}
+
+/// How long without input counts as away on this computer (from Settings > Coordinators).
+pub(crate) fn away_after_ms(state: &AppState) -> i64 {
+    saved_rules(state).away_after_ms()
 }
 
 /// Somebody typed or moved the pointer here after `since_ms` (not an agent). `false` too when this

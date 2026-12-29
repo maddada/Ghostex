@@ -2,14 +2,22 @@
 //!
 //! The answer always goes through the updater this app already runs (Sparkle on macOS, Velopack on Windows; Linux only announces), so a remote install is the same download, signature check and restart as clicking Update and Restart here, minus the dialogs nobody is in front of. That restart quits the app, never gxserver or the zmx sessions (`flush_gpui_quit_persistence`); the relaunched app replaces gxserver with its own build through `/api/control/stop`, which leaves the sessions and their agents running.
 //! SEE-ALSO: server/src/app_update/, apps/desktop/native/macos/GpuiSparkleUpdater.m (`GhostexGpuiSparkleInstallUnattended`), apps/desktop/src/app/os_integration/updater.rs.
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::AppUpdateOp;
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
+
+static APP_STARTED_AT: OnceLock<Instant> = OnceLock::new();
+
+/// Records when the app first opened a workspace window, so automatic updates on computers whose
+/// OS input cannot be read know how long Ghostex has sat untouched.
+pub(crate) fn note_app_started() {
+    let _ = APP_STARTED_AT.get_or_init(Instant::now);
+}
 
 /// Another device asked for an install: the updater installs and restarts without its dialogs.
 pub(crate) static REMOTE_INSTALL_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -108,7 +116,7 @@ impl GhostexGpuiApp {
             AppUpdateOp::Check => Some(self.start_remote_update_check(cx)),
             AppUpdateOp::Install => Some(self.start_remote_update_install(cx)),
         };
-        let mut report = self.app_update_report();
+        let mut report = self.app_update_report(cx);
         if let (Some(result), Some(object)) = (accepted, report.as_object_mut()) {
             object.insert("accepted".to_string(), json!(result.is_ok()));
             if let Err(message) = result {
@@ -118,8 +126,42 @@ impl GhostexGpuiApp {
         json!({ "ok": true, "appUpdate": report })
     }
 
-    /// `{ platform, appVersion, supported, unsupportedReason, phase, updateAvailable, availableVersion, progress, message }`.
-    fn app_update_report(&self) -> Value {
+    /// Whether this workspace window has an open card, Live page, question, or modal in front
+    /// that an automatic update should not close while the screen is awake.
+    fn has_open_surface_for_auto_update(&self, cx: &gpui::App) -> bool {
+        let checks = &self.native_sidebar.checks;
+        let presentation = self.gx_store.core.presentation();
+        let visible_question_or_approval =
+            self.gx_store
+                .core
+                .focus()
+                .visible_sessions
+                .iter()
+                .any(|chat| {
+                    presentation
+                        .session(chat)
+                        .is_some_and(|chat| chat.awaiting_approval || chat.has_question())
+                });
+        let chat_has_open_card = self
+            .native_chat_views
+            .values()
+            .chain(self.island_chat_views())
+            .any(|chat| chat.read(cx).has_open_card_or_question());
+        self.has_open_app_modal()
+            || self.settings_window.is_some()
+            || self.app_notices.window.is_some()
+            || (self.inbox_showing() && self.inbox_run().is_some())
+            || self.gx_air_page_shown(cx).is_some()
+            || self.outside_ask.is_some()
+            || self.link_outside_ask.is_some()
+            || self.terminal_paste_confirmation_dialog_open
+            || checks.has_open_removal()
+            || visible_question_or_approval
+            || chat_has_open_card
+    }
+
+    /// `{ platform, appVersion, supported, unsupportedReason, phase, updateAvailable, availableVersion, progress, message, typing, inCall, dictating, remoteControlOpen, openSurface, windowFocused, appIdleMs, appUptimeMs }`.
+    fn app_update_report(&self, cx: &gpui::Context<Self>) -> Value {
         let (checking, error, installing) = with_track(|track| {
             if track
                 .checking_since
@@ -158,6 +200,32 @@ impl GhostexGpuiApp {
         } else {
             "idle"
         };
+        let others = crate::app::workspace_windows::other_workspace_window_apps(cx.entity_id());
+        let typing = crate::app::voice_agent::typing::user_is_typing()
+            || crate::app::voice_agent::typing::typing_in_page()
+            || crate::app::gx_store::client_presence::typed_within(
+                crate::app::voice_agent::typing::USER_TYPING_WINDOW,
+            );
+        let in_call = self.voice_agent.active()
+            || self.freefall.active()
+            || others.iter().any(|other| {
+                let app = other.read(cx);
+                app.voice_agent.active() || app.freefall.active()
+            });
+        let dictating = crate::app::voice_agent::dictation::any_active();
+        let remote_control_open = crate::app::remote_screen_state::this_screen_is_viewed()
+            || crate::app::window::remote_screen::window::any_open(cx);
+        let open_surface = self.has_open_surface_for_auto_update(cx)
+            || others
+                .iter()
+                .any(|other| other.read(cx).has_open_surface_for_auto_update(cx));
+        let window_focused = cx.active_window().is_some();
+        let app_idle_ms = crate::app::gx_store::client_presence::last_user_interaction_elapsed()
+            .map(|elapsed| elapsed.as_millis() as u64);
+        let app_uptime_ms = APP_STARTED_AT
+            .get_or_init(Instant::now)
+            .elapsed()
+            .as_millis() as u64;
         json!({
             "platform": std::env::consts::OS,
             "appVersion": env!("GHOSTEX_BUILD_MARKETING_VERSION"),
@@ -168,6 +236,14 @@ impl GhostexGpuiApp {
             "availableVersion": available_version,
             "progress": self.update_downloading.then_some(self.update_download_progress).flatten(),
             "message": error,
+            "typing": typing,
+            "inCall": in_call,
+            "dictating": dictating,
+            "remoteControlOpen": remote_control_open,
+            "openSurface": open_surface,
+            "windowFocused": window_focused,
+            "appIdleMs": app_idle_ms,
+            "appUptimeMs": app_uptime_ms,
         })
     }
 

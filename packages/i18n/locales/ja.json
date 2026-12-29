@@ -10824,5 +10824,9 @@
  "What keeps you on Classic?": "クラシックを使い続ける理由は何ですか？",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "チャットはタブに隠れず横に並び、ファイル、変更、Web ページもその隣に開きます。",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "入力した文章は、Ghostex のバージョンとお使いのシステムとともに GitHub で公開されます。ほかには何も送信されません。",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切り替えても、チャット、プロジェクト、スペース、ピン留め、設定はそのままです。クラシックがなくなるまでは元に戻せます。設定 > Flow で Flow をオフにします。"
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切り替えても、チャット、プロジェクト、スペース、ピン留め、設定はそのままです。クラシックがなくなるまでは元に戻せます。設定 > Flow で Flow をオフにします。",
+ "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.": "各カードにあるスイッチで、デフォルトはオフです。オンにすると、チェックで見つかったアップデートを、使用していないときだけ Ghostex が自動でインストールします(エージェントはセッションが作業していないとき、その他のツールはどのエージェントも作業していないとき、Ghostex 本体は離席中でどのエージェントも作業していないとき)。Ghostex 自身のカードでは「このマシンを最新に保つ」です。",
+ "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "離席中でそのコンピューターのエージェントがどれも作業していない間に、Ghostex が自動でアップデートをインストールします。セッションは再起動後も続行します。",
+ "Auto-update waits until you're away; agents keep running.": "自動アップデートは離席するまで待機します。エージェントは動き続けます。",
+ "Installs Ghostex updates while you're away and no agent is working.": "離席中でどのエージェントも作業していない間に Ghostex のアップデートをインストールします。"
 }
