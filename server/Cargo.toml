@@ -125,7 +125,7 @@ ureq = { version = "3.5", features = ["json"] }
 # User chose OpenTunnel as the default built-in tunnel provider, embedded as the Rust library crate
 # behind a pluggable provider trait (server/src/sharing/). Pure Rust (tokio + rustls + ring).
 opentunnel = "0.6.2"
-hyper = { version = "1", features = ["client", "http1"] }
+hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # Native Muse Code speaks MSP through Meta's own Rust SDK; pin the exact Muse Code release it pairs with (acp/driver_muse/).
 muse-code-sdk = "=1.4.25"

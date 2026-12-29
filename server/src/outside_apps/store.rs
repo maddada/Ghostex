@@ -376,8 +376,11 @@ impl OutsideApps {
         }
     }
 
-    /// Lets an app in and gives it its first tokens. `None` when there are too many.
+    /// Lets an app in and gives it its first tokens; connected again, it takes its own old place,
+    /// with what the user picked now. `None` when there are too many.
     pub(crate) fn add(&mut self, mut app: OutsideApp, now_ms: i64) -> Option<NewTokens> {
+        self.entries
+            .retain(|entry| !matches!(entry, Entry::App(old) if old.client_id == app.client_id));
         if self.signing_key.is_empty() || self.entries.len() >= APPS_MAX {
             return None;
         }
@@ -400,6 +403,16 @@ impl OutsideApps {
                     .access
                     .iter()
                     .any(|access| access.is(&hash) && access.expires_at_ms > now_ms)
+        })
+    }
+
+    /// The app that holds this token now, access or refresh: it asked to be signed out.
+    pub(crate) fn holder_of(&self, token: &str) -> Option<&OutsideApp> {
+        let hash = token_hash(token);
+        self.apps().find(|app| {
+            let tokens = &app.tokens;
+            tokens.access.iter().any(|kept| kept.is(&hash))
+                || tokens.unused.iter().any(|kept| kept.is(&hash))
         })
     }
 

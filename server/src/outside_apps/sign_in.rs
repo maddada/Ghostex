@@ -322,6 +322,14 @@ impl SignIns {
         }
     }
 
+    /// Whether a page with this secret is waiting or has its answer lying here.
+    pub(crate) fn knows_page(&self, page_secret: &str) -> bool {
+        let hash = token_hash(page_secret);
+        let is = |kept: &str| bool::from(kept.as_bytes().ct_eq(hash.as_bytes()));
+        let waits = |window: &Window| window.waiting.iter().any(|w| is(&w.page_hash));
+        self.window.as_ref().is_some_and(waits) || self.ended.iter().any(|e| is(&e.page_hash))
+    }
+
     /// The app trades its code for tokens. A code is spent by its first try, right or wrong. The
     /// redirect address may be missing (OAuth 2.1 dropped it here); sent, it has to be the same.
     pub(crate) fn redeem(

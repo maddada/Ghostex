@@ -1,0 +1,652 @@
+//! The door: the one listener apps outside Ghostex reach, on 127.0.0.1, behind the tunnel or the
+//! user's own proxy. It runs only while "Let other apps in" is on.
+//!
+//! It answers MCP and the sign-in, 404 for everything else, and never passes anything on to
+//! gxserver's own port. Behind the tunnel every visitor looks like 127.0.0.1, so nothing here goes
+//! by who is calling: what is open to all is counted together, and an app with a good token has a
+//! count of its own that strangers can't use up.
+
+use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::{to_bytes, Body};
+use axum::http::{header, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio::sync::{watch, Semaphore};
+use tokio::time::timeout;
+
+use super::oauth::{self, Params, Refusal, SignInError};
+use super::page::{self, Page};
+use super::sign_in::{NotBegun, PageAnswer, Redeemed, SignIns};
+use super::store::{Closing, NewTokens, OutsideApp, Refreshed, Store, Tokens, ACCESS_MS};
+
+const CONNECTIONS_MAX: usize = 128;
+const HEADERS_WITHIN: Duration = Duration::from_secs(10);
+const BODY_WITHIN: Duration = Duration::from_secs(20);
+const CONNECTION_LIVES: Duration = Duration::from_secs(15 * 60);
+const OAUTH_BODY_MAX: usize = 32 * 1024;
+const MCP_BODY_MAX: usize = 256 * 1024;
+
+/// What is counted, and how often a minute it may happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Counted {
+    /// Metadata, the sign-in page and anything unknown.
+    Open,
+    Register,
+    /// Codes and refresh tokens that were no good. Good ones are never held up by strangers.
+    BadToken,
+    /// Calls to `/mcp` without a good token.
+    NotSignedIn,
+    /// Status calls with a secret no page has.
+    UnknownPage,
+}
+
+impl Counted {
+    fn a_minute(self) -> usize {
+        match self {
+            Self::Open | Self::NotSignedIn => 240,
+            Self::Register => 30,
+            Self::BadToken | Self::UnknownPage => 120,
+        }
+    }
+}
+
+/// Calls a minute an app with a good token may make.
+const APP_CALLS_A_MINUTE: usize = 240;
+
+#[derive(Default)]
+struct Counts {
+    kinds: HashMap<Counted, VecDeque<i64>>,
+    apps: HashMap<String, VecDeque<i64>>,
+}
+
+/// Notes one more at `now_ms`; false when the last minute already had `max`.
+fn one_more(times: &mut VecDeque<i64>, max: usize, now_ms: i64) -> bool {
+    while times.front().is_some_and(|at| at + 60_000 <= now_ms) {
+        times.pop_front();
+    }
+    if times.len() >= max {
+        return false;
+    }
+    times.push_back(now_ms);
+    true
+}
+
+/// What the door tells the rest of gxserver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Note {
+    Connected {
+        app_id: String,
+        name: String,
+    },
+    /// An old copy of its sign-in was used: the user has to know.
+    CopyUsed {
+        app_id: String,
+        name: String,
+    },
+    /// The app signed itself out.
+    SignedOut {
+        app_id: String,
+        name: String,
+    },
+}
+
+/// The connected apps, the sign-ins waiting for them and what was counted.
+pub(crate) struct Runtime {
+    pub(crate) store: Store,
+    sign_ins: Mutex<SignIns>,
+    counts: Mutex<Counts>,
+    tell: Box<dyn Fn(Note) + Send + Sync>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl Runtime {
+    pub(crate) fn new(store: Store, tell: Box<dyn Fn(Note) + Send + Sync>) -> Self {
+        Self {
+            store,
+            sign_ins: Mutex::new(SignIns::default()),
+            counts: Mutex::new(Counts::default()),
+            tell,
+        }
+    }
+
+    pub(crate) fn sign_ins<T>(&self, with: impl FnOnce(&mut SignIns) -> T) -> T {
+        with(&mut locked(&self.sign_ins))
+    }
+
+    fn may(&self, counted: Counted, now_ms: i64) -> bool {
+        let mut counts = locked(&self.counts);
+        let times = counts.kinds.entry(counted).or_default();
+        one_more(times, counted.a_minute(), now_ms)
+    }
+
+    fn app_may(&self, app_id: &str, now_ms: i64) -> bool {
+        let mut counts = locked(&self.counts);
+        let times = counts.apps.entry(app_id.to_string()).or_default();
+        one_more(times, APP_CALLS_A_MINUTE, now_ms)
+    }
+}
+
+/// The running listener; dropping it closes every connection.
+pub(crate) struct Door {
+    pub(crate) address: SocketAddr,
+    pub(crate) origin: String,
+    _open: watch::Sender<()>,
+}
+
+/// Opens the door for `origin`, the public `https://host[:port]` it is reached by.
+pub(crate) async fn open(runtime: Arc<Runtime>, origin: String, port: u16) -> Result<Door, String> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|error| format!("Couldn't open port {port} for other apps: {error}"))?;
+    let address = listener.local_addr().map_err(|error| error.to_string())?;
+    let (sender, closed) = watch::channel(());
+    let served: Arc<str> = origin.as_str().into();
+    tokio::spawn(async move {
+        let places = Arc::new(Semaphore::new(CONNECTIONS_MAX));
+        let mut ends = closed.clone();
+        loop {
+            let Ok(place) = places.clone().acquire_owned().await else {
+                return;
+            };
+            let stream = tokio::select! {
+                _ = ends.changed() => return,
+                accepted = listener.accept() => match accepted {
+                    Ok((stream, _)) => stream,
+                    Err(_) => {
+                        // Out of file handles, say: not a loop that keeps a core busy.
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        continue;
+                    }
+                },
+            };
+            let _ = stream.set_nodelay(true);
+            let (runtime, origin, mut ends) = (runtime.clone(), served.clone(), closed.clone());
+            tokio::spawn(async move {
+                let _place = place;
+                let service = service_fn(move |request: Request<hyper::body::Incoming>| {
+                    let (runtime, origin) = (runtime.clone(), origin.clone());
+                    async move {
+                        let request = request.map(Body::new);
+                        Ok::<_, std::convert::Infallible>(answer(runtime, origin, request).await)
+                    }
+                });
+                let connection = hyper::server::conn::http1::Builder::new()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(HEADERS_WITHIN)
+                    .serve_connection(TokioIo::new(stream), service);
+                tokio::select! {
+                    _ = ends.changed() => {}
+                    _ = timeout(CONNECTION_LIVES, connection) => {}
+                }
+            });
+        }
+    });
+    Ok(Door {
+        address,
+        origin,
+        _open: sender,
+    })
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
+}
+
+/// The request as the routes read it.
+struct Asked {
+    method: Method,
+    path: String,
+    query: String,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+async fn answer(runtime: Arc<Runtime>, origin: Arc<str>, request: Request<Body>) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    if !is_for(&origin, &parts.headers, parts.uri.host()) {
+        return plain(StatusCode::MISDIRECTED_REQUEST, "Not here.");
+    }
+    if !runtime.store.read(|apps| apps.on) {
+        return plain(StatusCode::NOT_FOUND, "Not here.");
+    }
+    let path = parts.uri.path().to_string();
+    let max = if path == oauth::MCP_PATH {
+        MCP_BODY_MAX
+    } else {
+        OAUTH_BODY_MAX
+    };
+    // Nobody without a good token gets a large body read.
+    let app = if path == oauth::MCP_PATH && parts.method == Method::POST {
+        match signed_in(&runtime, &origin, &parts.headers) {
+            Ok(app) => Some(app),
+            Err(refused) => return *refused,
+        }
+    } else {
+        None
+    };
+    let body = match timeout(BODY_WITHIN, to_bytes(body, max)).await {
+        Ok(Ok(bytes)) => bytes.to_vec(),
+        Ok(Err(_)) => return plain(StatusCode::PAYLOAD_TOO_LARGE, "Too long."),
+        Err(_) => return plain(StatusCode::REQUEST_TIMEOUT, "Too slow."),
+    };
+    let asked = Asked {
+        method: parts.method,
+        path,
+        query: parts.uri.query().unwrap_or_default().to_string(),
+        headers: parts.headers,
+        body,
+    };
+    if let Some(app) = app {
+        return mcp(&app, &asked);
+    }
+    // Everything else is short, but may wait for the disk.
+    tokio::task::spawn_blocking(move || route(&runtime, &origin, &asked))
+        .await
+        .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Try again."))
+}
+
+/// Whether the request names this door's public host. A page in a browser on this computer (also
+/// one that rebinds its own name to 127.0.0.1) names another, or none.
+fn is_for(origin: &str, headers: &HeaderMap, in_line: Option<&str>) -> bool {
+    let own = origin.strip_prefix("https://").unwrap_or(origin);
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let (Some(host), None) = (hosts.next(), hosts.next()) else {
+        return false;
+    };
+    let Ok(host) = host.to_str() else {
+        return false;
+    };
+    in_line.is_none()
+        && host
+            .strip_suffix(":443")
+            .unwrap_or(host)
+            .eq_ignore_ascii_case(own)
+}
+
+/// Whether a browser sent this from another site.
+fn from_another_site(origin: &str, headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ORIGIN)
+        .is_some_and(|sent| sent.as_bytes() != origin.as_bytes())
+}
+
+/// The app whose access token this is; its level, projects and on/off are read again by each tool.
+fn signed_in(
+    runtime: &Runtime,
+    origin: &str,
+    headers: &HeaderMap,
+) -> Result<OutsideApp, Box<Response<Body>>> {
+    let now = now_ms();
+    if from_another_site(origin, headers) {
+        return Err(Box::new(plain(
+            StatusCode::FORBIDDEN,
+            "Not from a web page.",
+        )));
+    }
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token.trim());
+    let app = token.and_then(|token| {
+        runtime
+            .store
+            .read(|apps| apps.by_access_token(token, now).cloned())
+    });
+    let Some(app) = app else {
+        if !runtime.may(Counted::NotSignedIn, now) {
+            return Err(Box::new(too_many()));
+        }
+        let error = if token.is_some() {
+            "error=\"invalid_token\", "
+        } else {
+            ""
+        };
+        let mut response = json_answer(
+            StatusCode::UNAUTHORIZED,
+            &json!({ "error": "invalid_token", "error_description": "Sign in to Ghostex first." }),
+        );
+        let ask = format!(
+            "Bearer {error}resource_metadata=\"{origin}/.well-known/oauth-protected-resource{}\"",
+            oauth::MCP_PATH
+        );
+        set(&mut response, "www-authenticate", &ask);
+        return Err(Box::new(response));
+    };
+    if !runtime.app_may(&app.id, now) {
+        return Err(Box::new(too_many()));
+    }
+    Ok(app)
+}
+
+/// The tools come with the next commit; until then a connected app gets a plain "none yet".
+fn mcp(_app: &OutsideApp, asked: &Asked) -> Response<Body> {
+    let id = serde_json::from_slice::<Value>(&asked.body)
+        .ok()
+        .and_then(|call| call.get("id").cloned())
+        .unwrap_or(Value::Null);
+    let error = json!({ "code": -32601, "message": "Ghostex has no tools here yet." });
+    json_answer(
+        StatusCode::NOT_FOUND,
+        &json!({ "jsonrpc": "2.0", "id": id, "error": error }),
+    )
+}
+
+fn route(runtime: &Runtime, origin: &str, asked: &Asked) -> Response<Body> {
+    let now = now_ms();
+    let get = asked.method == Method::GET;
+    let post = asked.method == Method::POST;
+    let known = [
+        oauth::MCP_PATH,
+        oauth::AUTHORIZE_PATH,
+        oauth::TOKEN_PATH,
+        oauth::REGISTER_PATH,
+        oauth::REVOKE_PATH,
+        page::STATUS_PATH,
+    ];
+    match asked.path.as_str() {
+        page::STATUS_PATH if post => status(runtime, origin, asked, now),
+        oauth::TOKEN_PATH if post => token(runtime, origin, asked, now),
+        oauth::REGISTER_PATH if post => {
+            if !runtime.may(Counted::Register, now) {
+                return too_many();
+            }
+            register(runtime, asked, now)
+        }
+        path => {
+            if !runtime.may(Counted::Open, now) {
+                return too_many();
+            }
+            match path {
+                "/.well-known/oauth-protected-resource"
+                | "/.well-known/oauth-protected-resource/mcp"
+                    if get =>
+                {
+                    json_answer(StatusCode::OK, &oauth::protected_resource(origin))
+                }
+                "/.well-known/oauth-authorization-server" if get => {
+                    json_answer(StatusCode::OK, &oauth::authorization_server(origin))
+                }
+                oauth::AUTHORIZE_PATH if get => authorize(runtime, origin, asked, now),
+                oauth::REVOKE_PATH if post => revoke(runtime, asked),
+                path if known.contains(&path) => {
+                    let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Not this way.");
+                    let allow = if path == oauth::AUTHORIZE_PATH {
+                        "GET"
+                    } else {
+                        "POST"
+                    };
+                    set(&mut response, "allow", allow);
+                    response
+                }
+                _ => plain(StatusCode::NOT_FOUND, "Not here."),
+            }
+        }
+    }
+}
+
+fn register(runtime: &Runtime, asked: &Asked, now: i64) -> Response<Body> {
+    let Ok(body) = serde_json::from_slice::<Value>(&asked.body) else {
+        return refused(&oauth::refusal("invalid_client_metadata", "Send JSON."));
+    };
+    let key = runtime.store.read(|apps| apps.signing_key.clone());
+    match oauth::register(&key, &body) {
+        Ok(client) => json_answer(
+            StatusCode::CREATED,
+            &json!({
+                "client_id": client.id,
+                "client_id_issued_at": now / 1000,
+                "client_name": client.name,
+                "redirect_uris": client.redirects,
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": "none",
+            }),
+        ),
+        Err(refusal) => refused(&refusal),
+    }
+}
+
+fn authorize(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Response<Body> {
+    // Before anything is read or sent back: anybody can register, and nobody but the user opens
+    // the window.
+    if !runtime.sign_ins(|all| all.is_open(now)) {
+        return html(page::window_closed());
+    }
+    let Some(params) = Params::parse(&asked.query) else {
+        return html(page::message(
+            "This sign-in can't be read",
+            "Start it again in the app.",
+        ));
+    };
+    let key = runtime.store.read(|apps| apps.signing_key.clone());
+    let sign_in = match oauth::check_sign_in(&key, origin, &params) {
+        Ok(sign_in) => sign_in,
+        Err(SignInError::Page(text)) => {
+            return html(page::message("This sign-in won't work", &text))
+        }
+        Err(SignInError::Back { location }) => {
+            let mut response = plain(StatusCode::FOUND, "");
+            set(&mut response, "location", &location);
+            set(&mut response, "referrer-policy", "no-referrer");
+            return response;
+        }
+    };
+    match runtime.sign_ins(|all| all.begin(sign_in, now)) {
+        Ok(begun) => html(page::waiting(&begun.code, &begun.page_secret)),
+        Err(NotBegun::Closed) => html(page::window_closed()),
+        Err(NotBegun::TooMany) => html(page::message(
+            "Too many sign-ins at once",
+            "Wait a minute, then start it again in the app.",
+        )),
+    }
+}
+
+fn status(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Response<Body> {
+    if from_another_site(origin, &asked.headers) {
+        return plain(StatusCode::FORBIDDEN, "Not from another page.");
+    }
+    let body: Value = serde_json::from_slice(&asked.body).unwrap_or_default();
+    let secret = body["secret"].as_str().unwrap_or_default();
+    // Open pages are few and ask often, so only secrets nobody has are counted.
+    if !runtime.sign_ins(|all| all.knows_page(secret)) && !runtime.may(Counted::UnknownPage, now) {
+        return too_many();
+    }
+    let answer = match runtime.sign_ins(|all| all.page(secret, now)) {
+        PageAnswer::Waiting => json!({ "state": "waiting" }),
+        PageAnswer::Go(location) => json!({ "state": "go", "location": location }),
+        PageAnswer::Over => json!({ "state": "over" }),
+    };
+    json_answer(StatusCode::OK, &answer)
+}
+
+fn token(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Response<Body> {
+    let given = trade(runtime, origin, asked, now);
+    match given {
+        Ok(tokens) => json_answer(
+            StatusCode::OK,
+            &json!({
+                "access_token": tokens.access,
+                "token_type": "Bearer",
+                "expires_in": ACCESS_MS / 1000,
+                "refresh_token": tokens.refresh,
+            }),
+        ),
+        Err(refusal) if refusal.error == LATER => {
+            let mut response =
+                json_answer(StatusCode::SERVICE_UNAVAILABLE, &refusal_body(&refusal));
+            set(&mut response, "retry-after", "5");
+            response
+        }
+        Err(refusal) => {
+            if runtime.may(Counted::BadToken, now) {
+                refused(&refusal)
+            } else {
+                too_many()
+            }
+        }
+    }
+}
+
+const LATER: &str = "temporarily_unavailable";
+
+fn trade(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Result<NewTokens, Refusal> {
+    let body = std::str::from_utf8(&asked.body).unwrap_or_default();
+    let params = Params::parse(body)
+        .ok_or_else(|| oauth::refusal("invalid_request", "A value was sent twice."))?;
+    let get = |name: &str| params.get(name).unwrap_or_default();
+    if !oauth::resource_matches(origin, params.get("resource")) {
+        return Err(oauth::refusal(
+            "invalid_target",
+            "Not this computer's address.",
+        ));
+    }
+    let no_good = || oauth::refusal("invalid_grant", "Sign in again.");
+    let later = || oauth::refusal(LATER, "Try again in a moment.");
+    match get("grant_type") {
+        "authorization_code" => runtime.sign_ins(|all| {
+            // One lock from reading the code to noting its app: a second use can't slip between.
+            let (code, client_id) = (get("code"), get("client_id"));
+            let redirect = params.get("redirect_uri");
+            match all.redeem(code, client_id, redirect, get("code_verifier"), now) {
+                Redeemed::Good { sign_in, picked } => {
+                    let id: String = oauth::random_token().chars().take(12).collect();
+                    let app = OutsideApp {
+                        id: id.clone(),
+                        name: sign_in.client.name.clone(),
+                        kind: picked.kind,
+                        return_host: oauth::return_host(&sign_in.redirect),
+                        client_id: sign_in.client.id,
+                        level: picked.level,
+                        projects: picked.projects,
+                        enabled: true,
+                        connected_at_ms: now,
+                        last_used_at_ms: None,
+                        tokens: Tokens::default(),
+                        later: serde_json::Map::new(),
+                    };
+                    let name = app.name.clone();
+                    let added = runtime.store.change(|apps| apps.add(app, now));
+                    let tokens = added.map_err(|_| later())?.ok_or_else(no_good)?;
+                    all.spent(code, &id);
+                    (runtime.tell)(Note::Connected { app_id: id, name });
+                    Ok(tokens)
+                }
+                Redeemed::Again { app_id } => {
+                    copy_used(runtime, app_id, None);
+                    Err(no_good())
+                }
+                Redeemed::Invalid => Err(no_good()),
+            }
+        }),
+        "refresh_token" => {
+            let (refresh, client_id) = (get("refresh_token"), get("client_id"));
+            match runtime.store.refresh(refresh, client_id, now) {
+                Refreshed::New(tokens) => Ok(tokens),
+                Refreshed::Later => Err(later()),
+                Refreshed::Unknown => Err(no_good()),
+                Refreshed::SignedOut { app_id, name } => {
+                    copy_used(runtime, app_id, Some(name));
+                    Err(no_good())
+                }
+            }
+        }
+        _ => Err(oauth::refusal(
+            "unsupported_grant_type",
+            "Use authorization_code or refresh_token.",
+        )),
+    }
+}
+
+/// Signs the app out (again, if the store already did) and tells the user.
+fn copy_used(runtime: &Runtime, app_id: String, name: Option<String>) {
+    let name = name.or_else(|| {
+        runtime
+            .store
+            .read(|apps| apps.app(&app_id).map(|app| app.name.clone()))
+    });
+    let _ = runtime.store.close(Closing::SignOut(app_id.clone()));
+    if let Some(name) = name {
+        (runtime.tell)(Note::CopyUsed { app_id, name });
+    }
+}
+
+/// An app that signs itself out. The answer is the same for a token nobody has.
+fn revoke(runtime: &Runtime, asked: &Asked) -> Response<Body> {
+    let body = std::str::from_utf8(&asked.body).unwrap_or_default();
+    let holder = Params::parse(body).and_then(|params| {
+        let token = params.get("token")?.to_string();
+        runtime.store.read(|apps| {
+            let app = apps.holder_of(&token)?;
+            Some((app.id.clone(), app.name.clone()))
+        })
+    });
+    if let Some((app_id, name)) = holder {
+        let _ = runtime.store.close(Closing::SignOut(app_id.clone()));
+        (runtime.tell)(Note::SignedOut { app_id, name });
+    }
+    json_answer(StatusCode::OK, &json!({}))
+}
+
+fn set(response: &mut Response<Body>, name: &'static str, value: &str) {
+    if let Ok(value) = HeaderValue::from_str(value) {
+        response.headers_mut().insert(name, value);
+    }
+}
+
+fn with(status: StatusCode, kind: &str, body: String) -> Response<Body> {
+    let mut response = Response::new(Body::from(body));
+    *response.status_mut() = status;
+    set(&mut response, "content-type", kind);
+    set(&mut response, "cache-control", "no-store");
+    set(&mut response, "x-content-type-options", "nosniff");
+    response
+}
+
+fn plain(status: StatusCode, text: &str) -> Response<Body> {
+    with(status, "text/plain; charset=utf-8", text.to_string())
+}
+
+fn json_answer(status: StatusCode, body: &Value) -> Response<Body> {
+    with(status, "application/json", body.to_string())
+}
+
+fn refusal_body(refusal: &Refusal) -> Value {
+    json!({ "error": refusal.error, "error_description": refusal.description })
+}
+
+fn refused(refusal: &Refusal) -> Response<Body> {
+    json_answer(StatusCode::BAD_REQUEST, &refusal_body(refusal))
+}
+
+fn too_many() -> Response<Body> {
+    let mut response = plain(StatusCode::TOO_MANY_REQUESTS, "Too many requests.");
+    set(&mut response, "retry-after", "60");
+    response
+}
+
+fn html(page: Page) -> Response<Body> {
+    let mut response = Response::new(Body::from(page.html));
+    for (name, value) in page.headers {
+        set(&mut response, name, &value);
+    }
+    response
+}
+
+#[cfg(test)]
+#[path = "door_tests.rs"]
+mod tests;
