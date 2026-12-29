@@ -308,7 +308,7 @@ pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_
 pub(crate) use session_remove::remove_session_row;
 pub(crate) use session_repair_gate::{
     all_snapshot_sessions_fresh, has_fresh_full_repair, has_fresh_full_repair_at_revision,
-    run_due_full_repair_passes, run_due_repair_passes,
+    repair_all_sometimes, run_due_full_repair_passes, run_due_repair_passes,
 };
 pub(crate) use session_state_sync::*;
 pub(crate) use side_chat_http::{after_side_chat_start, handle_side_chat_http};

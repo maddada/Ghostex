@@ -154,7 +154,7 @@ pub fn pick_computer<'a>(
     match matches.as_slice() {
         [one] => Ok(Some(one)),
         [] => Err(CliError::Other(if computers.is_empty() {
-            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect one and open it in the sidebar.".to_string()
+            "No computer is connected to this one. Open Settings > Devices (`ghostex settings open --tab remote`) so the user can connect one and open it in the sidebar.".to_string()
         } else {
             format!(
                 "No connected computer is called \"{wanted}\". Connected: {}.",
@@ -202,12 +202,12 @@ fn require_agent_access(computer: &ConnectedComputer) -> CliResult<()> {
     }
     if super::server_links_cli::is_server_link(&computer.server_id) {
         return Err(CliError::Other(format!(
-            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or from its ••• menu in Settings > Devices > Pairing & access.",
+            "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on, on the computer that turned it off, with ghostex computers access {name} on there, or from its ⋯ menu under Paired computers in Settings > Devices.",
             name = computer.name
         )));
     }
     Err(CliError::Other(format!(
-        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on from {name}'s ••• menu in Settings > Devices > Saved computers on the computer that connected to the other.",
+        "Agent access between this computer and {name} is off, so agents can't use its sessions. It is turned back on in Settings > Devices: click {name} and turn on Agents can use it on the computer that connected to the other.",
         name = computer.name
     )))
 }

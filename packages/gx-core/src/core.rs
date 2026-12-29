@@ -52,6 +52,13 @@ pub enum Intent {
         machine: MachineId,
         update: Box<SideStateUpdate>,
     },
+    /// Show project groups or Spaces changed on another computer until it publishes them; `ends`
+    /// when that failed or had its time.
+    EditDocument {
+        machine: MachineId,
+        document: Box<SideStateUpdate>,
+        ends: bool,
+    },
     /// The host reports the exact set of sessions that own a pane.
     SetVisibleSessions {
         sessions: Vec<SessionKey>,
@@ -930,6 +937,13 @@ impl Core {
                 output.changes = self
                     .presentation
                     .apply_side_state(&machine, "", None, *update);
+            }
+            Intent::EditDocument {
+                machine,
+                document,
+                ends,
+            } => {
+                output.changes = self.presentation.edit_document(&machine, *document, ends);
             }
             Intent::SetVisibleSessions { sessions } => {
                 let focus = self.focus.set_visible_sessions(sessions, now_ms);

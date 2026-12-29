@@ -527,7 +527,10 @@ fn said_since(state: &AppState, key: &Key, session: &Value, since_ms: i64) -> Re
     let Some((agent, path)) = crate::joined_chat::current_transcript(session) else {
         return Ok(Vec::new());
     };
-    let mut rows = crate::joined_chat::rows(agent, &path, true).map_err(internal)?;
+    // Only the words are used; a picture still leaves its place.
+    let skip = crate::session_chat::DecodePictures::Skip;
+    let mut rows =
+        crate::joined_chat::rows_with_pictures(agent, &path, true, skip).map_err(internal)?;
     let first = rows
         .iter()
         .position(|row| row.timestamp.is_some_and(|time| time >= since_ms));

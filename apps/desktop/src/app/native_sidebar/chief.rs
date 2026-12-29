@@ -60,6 +60,7 @@ pub(crate) fn native_home(
         machine_label: view.machine_label.clone(),
         machine_short_label: view.machine_short_label.clone(),
         chief: view.chief.as_ref().map(native_chief),
+        elsewhere_dot: view.elsewhere_dot,
     }
 }
 
@@ -433,6 +434,10 @@ impl GhostexGpuiApp {
                         .text_size(px(12.0 * scale))
                         .text_color(appearance.muted)
                         .child(ghostex_i18n::tr("Ask anything")),
+                )
+                .children(
+                    home.elsewhere_dot
+                        .map(|status| super::status::elsewhere_indicator(status, scale)),
                 )
                 .on_click(cx.listener(move |app, _, window, cx| {
                     cx.stop_propagation();
@@ -970,7 +975,11 @@ impl GhostexGpuiApp {
     /// `machine`, then the other connected computers, each with its name: whose past chats Earlier
     /// Chats lists.
     fn chief_computers(&self, machine: &str) -> Vec<(String, String)> {
-        let mut computers = crate::app::gx_chat::session_directory::ghostex_ai_computers();
+        let mut computers: Vec<(String, String)> =
+            crate::app::gx_chat::session_directory::ghostex_ai_computers()
+                .into_iter()
+                .map(|computer| (computer.machine_id, computer.name))
+                .collect();
         // `machine` leads, and is alone while no other computer has a Ghostex AI.
         match computers.iter().position(|(id, _)| id == machine) {
             Some(at) => computers[..=at].rotate_right(1),

@@ -542,6 +542,7 @@ pub(crate) fn remove_worktree_project_row(
     crate::session_chat_queue::forget_session_chat_queue(&db, project_id, None)?;
     crate::chat_message_numbers::forget(&db, project_id, None);
     crate::chat_compactions::forget(&db, project_id, None);
+    crate::connectors::remove_project_connector_answers(&state.paths, project_id);
     crate::session_chat_queue_attachments::sweep(&state.paths, &db);
     Ok(project)
 }

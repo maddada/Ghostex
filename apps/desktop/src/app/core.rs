@@ -698,10 +698,6 @@ pub struct GhostexGpuiApp {
     pub(crate) pending_session_chat_draft_handoffs: HashSet<TerminalSessionId>,
     pub(crate) session_chat_draft_capture_in_flight: HashSet<TerminalSessionId>,
     pub(crate) pending_session_chat_received_drafts: HashMap<TerminalSessionId, serde_json::Value>,
-    pub(crate) pending_session_chat_image_saves: HashMap<
-        (TerminalSessionId, String),
-        crate::app::session_chat_image_save::GpuiPendingSessionChatImageSave,
-    >,
     pub(crate) local_workspace_lifecycle_requests: HashMap<u64, GpuiLocalWorkspaceLifecycleRequest>,
     pub(crate) next_local_workspace_lifecycle_request_id: u64,
     /*

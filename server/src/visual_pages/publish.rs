@@ -417,6 +417,7 @@ fn publish_page_detailed(
         source,
     )
     .map_err(PublishError::Io)?;
+    super::videos::prepare_copies(&final_html);
     if awaits_seen {
         let _ = note_awaits_seen(&state.paths.root_dir, &id);
         if shows_pictures(html) {

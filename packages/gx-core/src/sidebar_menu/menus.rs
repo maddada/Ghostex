@@ -69,6 +69,10 @@ pub struct SidebarMenus<'a> {
     filter_catalog: TagCatalog,
     spaces: Option<SpacesState>,
     collections: CollectionsState,
+    /// The project groups of the other computers that have any: the one list draws projects of all of
+    /// them, and a project's group is on its own computer. One without groups is left out, so that
+    /// its connecting alone changes no menu.
+    collections_of: std::collections::BTreeMap<MachineId, CollectionsState>,
     /// This computer's workspaces, while this computer's section is drawn and its daemon has them.
     workspaces: Option<ghostex_gx_protocol::SidebarWorkspacesState>,
     /// The workspace each of this computer's projects is in (worktrees follow their parent).
@@ -286,6 +290,15 @@ impl<'a> SidebarMenus<'a> {
                     .map(CollectionsState::from_local_json)
                     .unwrap_or_default(),
             },
+            collections_of: store
+                .machines()
+                .filter(|(machine, _)| matches!(machine, MachineId::Remote(_)))
+                .filter_map(|(machine, entry)| {
+                    let state = entry.side_state().project_collections.as_ref()?;
+                    let groups = CollectionsState::from_wire(state);
+                    (groups != CollectionsState::default()).then(|| (machine.clone(), groups))
+                })
+                .collect(),
             server_id: store
                 .loaded(&machine)
                 .map(|loaded| loaded.server_id.clone())
@@ -364,6 +377,7 @@ impl<'a> SidebarMenus<'a> {
         self.filter_catalog.hash(&mut hasher);
         self.spaces.hash(&mut hasher);
         self.collections.hash(&mut hasher);
+        self.collections_of.hash(&mut hasher);
         self.workspaces.hash(&mut hasher);
         self.project_workspaces.hash(&mut hasher);
         self.remote_workspaces.hash(&mut hasher);
@@ -731,6 +745,7 @@ impl<'a> SidebarMenus<'a> {
         );
         let (sleeps_nothing, closes_nothing) =
             self.group_takes_nothing(group.core.group_id.as_str());
+        let no_groups = CollectionsState::default();
         project::project_menu(&project::ProjectMenuInput {
             sleeps_nothing,
             closes_nothing,
@@ -743,7 +758,13 @@ impl<'a> SidebarMenus<'a> {
             group: &menu_group,
             sessions: &group.core.sessions,
             collection_id: group.collection_id.as_deref(),
-            collections: &self.collections,
+            collections: match &group.core.remote_machine {
+                Some(remote) => {
+                    let machine = MachineId::Remote(remote.machine_id.clone());
+                    self.collections_of.get(&machine).unwrap_or(&no_groups)
+                }
+                None => &self.collections,
+            },
             spaces: project_spaces.as_deref(),
             hidden_group: self
                 .inputs

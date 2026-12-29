@@ -1127,7 +1127,8 @@ impl Places<'_, '_> {
                     && !group.is_stale
                     && !row.is_draft
                     && row.activity != "working"
-                    && row.activity != "attention" =>
+                    && row.activity != "attention"
+                    && !row.finished_turn_held =>
             {
                 vec![layout_row(
                     "markUnread",

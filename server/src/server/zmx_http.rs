@@ -1018,6 +1018,14 @@ pub(crate) async fn save_settings_patch(
     timeout_ms: u64,
 ) -> Result<Value, SettingsSaveError> {
     clear_broadcast_auto_marker(&mut payload);
+    // An API call may name New chats open in's choices in words; saved as an older Ghostex reads them.
+    use ghostex_settings_catalog::new_chats_open_in;
+    if let Some(view) = payload
+        .get_mut("patch")
+        .and_then(|patch| patch.get_mut(new_chats_open_in::SETTING_KEY))
+    {
+        *view = new_chats_open_in::as_saved(new_chats_open_in::SETTING_KEY, view.take());
+    }
     let settings_patch = payload.get("patch").and_then(Value::as_object).cloned();
     let patch_source = payload
         .get("source")

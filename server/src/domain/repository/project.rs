@@ -484,6 +484,16 @@ impl<'a> DomainRepository<'a> {
         Ok(super::ListProjectsResult::Read(projects))
     }
 
+    /// `list_projects_slim_result` for the one project `id` names.
+    pub(crate) fn project_slim_result(&self, id: &str) -> DomainResult<super::ListProjectsResult> {
+        Ok(super::ListProjectsResult::Read(
+            self.get_project_without_session_history(id)?
+                .iter()
+                .map(super::project_cache::slim_project)
+                .collect(),
+        ))
+    }
+
     /// Opt-in slim `/api/listProjects` result that also swaps `identityIcon.iconDataUrl` for
     /// `identityIcon.iconRef`, cached per `projectsRevision`.
     pub(crate) fn list_projects_slim_chosen_icon_refs_result(
@@ -641,6 +651,7 @@ impl<'a> DomainRepository<'a> {
         self.db
             .execute("DELETE FROM projects WHERE projectId = ?1", [project_id])
             .map_err(sql_error)?;
+        crate::agents::lead_links::forget_project(self.db, project_id)?;
         Ok(current)
     }
 

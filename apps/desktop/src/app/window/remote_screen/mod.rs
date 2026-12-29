@@ -6,6 +6,8 @@ mod files_panel;
 pub(crate) mod key_map;
 pub(crate) mod keys_dialog;
 mod local_clipboard;
+#[cfg(target_os = "macos")]
+pub(crate) use local_clipboard::run_mac_helper_instead_of_app;
 #[cfg(target_os = "linux")]
 mod native_keys;
 #[cfg(target_os = "linux")]
