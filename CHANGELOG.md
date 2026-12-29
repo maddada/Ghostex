@@ -57,9 +57,9 @@
 - **Old pages stay read.** Live pages you opened weeks ago no longer come back into Review as new.
 - **Undo on every answer you send.** An answer, a reply or an approval from the Inbox, Catch up or a Live page now waits as long as Unsend in Settings > Chat before your agent gets it. Undo brings back the card with your words and picks. On the phone too.
 - **Suggestions are sorted by how much they count.** The agent rates each one P0 to P3 when it makes it, and the list starts with P0, on your computer and on your phone. Change a rating with Rating in the row's three dots; your choice stays. Suggestions from before are rated once, by themselves.
-- **Comment + queue on every suggestion.** Write a few words of your own, and the suggestion and your words go to the agent together as one message. The button is beside Queue it everywhere, also in the full Inbox.
+- **Comment + queue for suggestions.** Write a few words of your own, and the suggestion and your words go to the agent together as one message. On the computer, the button is beside Queue it everywhere, also in the full Inbox.
 - **Always how long ago.** Suggestions and statuses above the chat box say "30m" or "1h" now, never a time like "12:01 AM".
-- **Every suggestion you queue is a message of its own.** They wait one by one at the chat box and go to the agent one after the other, no longer all in one message after a minute. Edit, Pause, Send now and Take back work on every one of them, on your computer and on your phone. The ones you had queued before the update are split up.
+- **Every suggestion you queue is a message of its own.** They wait one by one at the chat box and go to the agent one after the other, no longer all in one message after a minute. Your own queued messages and the suggestions go out in the order you queued them. Edit, Pause, Send now and Take back work on every one of them, on your computer and on your phone. The ones you had queued before the update are split up.
 - **Go from an Inbox item to the agent that sent it.** Its menu (the three dots, a right-click, or a long press on the phone) starts with Go to and the agent's name, and opens that chat at the right message. Back to Inbox item takes you back.
 - **Replies from the Inbox show in the chat the moment you press Send,** also on a slow connection. A reply you send without a connection is no longer lost when you close the app: it goes out when you open the chat again. Wake and Reload in the sidebar say so at once.
 - **Ghostex asks once if you want to keep Unsend.** After you send a message, a small card at the bottom of the sidebar asks whether to keep it on or turn it off. One answer counts on all your computers. New users start with Unsend off: turn it on in Settings > Chat, and messages wait 5 seconds. Answers from the Inbox, Catch up and Live pages can be undone for 5 seconds even with Unsend off.
@@ -71,10 +71,9 @@
 - **A star marks the recommended answer,** and answers side by side are equally high.
 - **Collapse All folds every section of the full Inbox.** Expand Previous opens the ones that were open before.
 - **Make a chat's Catch up fill the window.** It has the Live page's size button beside its ×, and a double click on its top edge does the same. Press it again to center it. The next Catch up opens the way you left it.
-- **Catch up gives a Live page all the room.** The page fills everything between one row on top and one row below. Press F for Full page: the page gets the whole window, and the next ones open that way too.
+- **Catch up gives a Live page all the room.** The page fills everything between one row on top and one row below. Press F for Full page: the page gets the whole window, and the next ones open that way too. Undo stands at the bottom of the list on the left.
 - **Live pages no longer get stuck in In progress** after they were replaced under a new title, answered, or left behind after Ask for changes. Rows that are stuck already clear themselves after the update. Pages a coordinator held for a day without activity leave your Inbox and remind the coordinator instead.
 - **What you open near the bottom scrolls into view,** in the Inbox and in the sidebar.
-- **Catch up has no empty strip over its buttons any more.** The card fills it, and Undo stands at the bottom of the list on the left.
 - **You can type in a Live page in the Inbox's Catch up again.** With Windowless web views on, the text box lost the keyboard as soon as you clicked it. The first Esc in a text box now only leaves the box there too.
 - **Esc closes Catch up after you click in its Live page.** It did nothing until you clicked beside the page. While you type in the page, the first Esc only leaves the text box.
 - **The open Inbox above a chat box stays inside its pane,** so you can always fold it again.
@@ -83,11 +82,11 @@
 
 - **MP4 videos play** in the Browser, in Files and in Live pages, on Mac, Windows and Linux.
 - **Open a page that runs on another computer in your own browser.** It goes through Ghostex's connection to that computer, and keeps working while Ghostex is open and connected. If nothing answers, a notice says so.
-- **Download a video from another computer.** Right-click a video or another file that a chat on another computer names and choose Download: it lands in this computer's Downloads folder, and goes on where it stopped if the connection drops. Copy Path now says which computer the path is on, such as "Copy Path on Studio PC".
+- **Download a video from another computer.** Right-click a video or another file that a chat on another computer names and choose Download: it lands in this computer's Downloads folder, and goes on where it stopped if the connection drops. Copy Path now says which computer the path is on, such as "Copy Path on Studio PC". On the phone too.
 - **Links open in your default browser when you chose that,** also from another computer's chats.
 - **A Live page says which chat sent it,** at the top of its window. Click the name to open that chat where the page was sent.
 - **Find any Live page again.** Cmd+K (Ctrl+K on Windows and Linux) now looks through the words on your Live pages, the answers you typed on them and their videos. Live pages in the rail's ⋯ menu lists them all, with filters for project, answered, starred and video. On the phone too.
-- **Find in page.** Look for words in an open Live page, on the computer and on the phone, under More in the page's menu or with Ctrl+F (Cmd+F on a Mac). It also finds words in folded parts, tabs and tables.
+- **Find in page.** Look for words in an open Live page, on the computer and on the phone, under More in the page's menu or with Cmd+F (Ctrl+F on Windows and Linux). It also finds words in folded parts, tabs and tables.
 - **Answers to a page you shared show at once.** When someone answers, the open page shows it and keeps what you were typing. A notice at the bottom of the sidebar says who answered and stays until you have seen it.
 - **Create share link copies the new link by itself** and keeps the menu open, so you see that it's live. Create link in a chat's own Share menu does the same and says "Link copied"; the code is never copied by itself. On the phone too.
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider and taller. Drag or resize a page and that is what the next one takes.
@@ -113,13 +112,13 @@
 
 - **Agent Permissions is easier to read.** Settings > Agent Permissions now goes from what agents may do, through what they did, to what always asks you. Each level says with a ✓ or a ? what runs and what asks, and its switches are behind one row, Fine-tune this level. Exceptions lists only the projects, GBots and agents with a level of their own: Add exception gives a project or GBot its own level, and the first choice in its menu takes it off again. An agent's own mode is still changed in Settings > Agents. Nothing about your permissions changes.
 - **Five more Settings pages are clearer:** Cloud Boxes, Accounts, Media Gen, Agents and Projects. They are ordered by what you come to do, with broken items and spending limits right at the top, and the phone's pages match.
-- **Media Gen makes sounds now:** a voice from your text, sound effects and music, with Codex in your plan or ElevenLabs and Google through your OpenRouter, fal.ai or Google AI Studio key. You see the price first, your spending limits hold for sounds too, and the gallery plays them.
+- **Media Gen makes sounds now:** a voice from your text, sound effects and music, with Codex in your plan or ElevenLabs and Google through your OpenRouter, fal.ai or Google AI Studio key. The price shows first, your spending limits hold for sounds too, and the gallery plays them.
 - **Sign in to Claude once a year, on every computer.** Settings > Accounts takes you through it: pick accounts and computers, and approve each account once in the browser. You can go back at any time, and take the sign-in off a computer you lost.
 - **Settings can follow your main computer.** Turn on Everything else in Settings > Sync. It first lists what would change, and Go back restores a computer's own settings. What agents may do on a computer never travels.
 - **Every Settings page says which computer it changes.** Pick another one right in the title.
 - **Slack for each workspace.** Settings > Connectors signs the workspace's Claude accounts in to Slack, and a chat gets only its own workspace's Slack.
 - **Resources shows your connectors,** with how many copies run, how much memory they take and which chats use them.
-- **Connectors that start only when used.** A new switch in Settings > Extensions > Connectors, off at first: each connector starts when an agent first needs it, so open chats take much less memory. You can keep single connectors starting with every chat. On the phone too.
+- **Connectors that start only when used.** A new switch in Settings > Connectors, off at first. In Claude and Codex chats, a connector that runs on your computer then starts when the agent first uses it, so open chats take much less memory. You can keep single connectors starting with every chat. On the phone too.
 - **Background Claude chats use the connectors and approval cards** of the Ghostex chat they are open in.
 - **General is the start page of Settings again.** Language, text and size, and what starts with your computer are there, and the pages that were nearly empty are gone.
 - **Agents Hub is easier to get around.** Icons on its left switch between its parts, and you can read the skills built into your agents.
@@ -131,6 +130,7 @@
 - **Installing Ghostex on Windows no longer resets your other computers.** A new Windows app that used a WSL where Ghostex was already set up sent its fresh settings to all your computers. Now their settings stay as they are.
 - **Computers reconnect again when several are connected.** On computers with fewer CPU cores, or with several Ghostex windows open, connecting as many computers as CPU cores left notices stuck on screen and stopped dropped computers from reconnecting.
 - **A computer that is both saved and linked shows once in the sidebar.** Its chats keep working over the link while its own connection is down, and messages you write while a computer is away also go out once it is back over its link.
+- **Screen control turns on by itself on the computers you connect to.** If you turned it off on a computer, it stays off, and phones still ask before their first look.
 - **A project on several of your computers is dimmed only while none of them can be reached.** If the computer you last used for it is away, a new chat starts on one that can be reached, and the chat box names it.
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
 - **Choose how long pop-ups stay.** Type the seconds, from 1 to 60, in **Pop-ups stay for**, the last row under Power User Flags in Settings > Interface. They stay 8 seconds until you change it. Pop-ups with Undo keep their own time.
@@ -169,7 +169,9 @@
 - **Ghostex is a smaller download on every computer:** 80 MB instead of 104 on a Mac, 74 instead of 122 on Windows, and 86 instead of 118 on Linux (.deb). It takes up less space once it is installed, too.
 - **Some parts load the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. You only see a small spinner. If a part doesn't load, a red i says why when you point at it, and a click tries again.
 - **Many open chats take far less memory.** Ghostex's own tools for 30 chats took 300 MB and now take 10.
-- **Idle chats give their memory back sooner.** A Native chat without work stops its agent after 2 minutes instead of 10, and starts it again while you type.
+- **Idle chats give their memory back sooner.** A Native chat without work that isn't open in front of you stops its agent after 2 minutes instead of 10. It starts again while you type.
+- **Linux: every open Native chat takes less memory.** There is nothing to turn on.
+- **Linux: when memory runs out, the chat says so.** Linux now picks an agent before other programs where it can. Claude, Codex and OpenCode chats carry on by themselves, others with your next message. If it happens again within 10 minutes, the chat waits for you.
 - **Terminals handle a lot of output faster,** for example long builds and logs, and use less processor time while they do. Programs that redraw their whole screen, such as coding agents, run at the same speed as before.
 - **Long lists and files scroll smoothly:** the Inbox with a thousand rows, long documents, Changes, the Work board, Hotkeys and long chats with code. Dragging in the sidebar is smooth with thousands of chats.
 - **Ghostex does less in the background** while your agents work or wait.
@@ -184,10 +186,9 @@
 - **Windows: unsent text comes along into a new chat in Classic.**
 - **Windows: Restart server starts the server again.** It often only stopped it, from the tray and with `ghostex server restart`.
 - **Windows: Remote screen works where the graphics card can't be read,** such as in many virtual machines.
+- **Windows: checking a Live page no longer counts as a failed Windows sign-in.** Many checks in a row could lock your account for ten minutes.
 - **Windows: a crash report no longer opens terminal windows.**
 - **Linux: copy and paste no longer freeze Ghostex** while another app is slow to answer.
-- **Linux: when memory runs out, the chat says so.** Linux now picks an agent before other programs where it can, and the chat carries on by itself. If it happens again within 10 minutes, it waits for you.
-- **Linux: each open Native chat takes less memory** by itself.
 - **Linux: one Codex for all Native chats, as an early try.** A new switch in Settings > Agents > Codex, off at first. With it on, open Codex chats share one program and take much less memory; when that program stops, all of them stop and come back together.
 - **Linux: closing or resizing a small window no longer freezes Ghostex** on NVIDIA cards.
 - **Linux: diagrams show their labels on every computer.** Where the system's standard font isn't installed, as on a plain Ubuntu, the boxes stayed empty. The same goes for text you put on a screenshot, and for tables copied as a picture.
