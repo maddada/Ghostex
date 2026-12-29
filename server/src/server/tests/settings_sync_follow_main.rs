@@ -774,6 +774,8 @@ async fn a_reset_just_after_a_switch_went_on_elsewhere_sends_no_defaults() {
     follow(&mut main, &mut laptop).await;
     // The laptop hears that Everything else is on for everyone, but its file doesn't say so yet.
     turn_on_everything_else(&main).await;
+    // An open app saves right away. This test says nothing about an app that takes long to answer:
+    // saved after the laptop's reset, that switch counts as a new edit and turns on again.
     main.app_saves().await;
     let from_main = exchange(&main, &laptop, json!([])).await;
     exchange(&laptop, &main, from_main).await;
