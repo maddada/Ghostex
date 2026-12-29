@@ -361,12 +361,6 @@ impl GhostexGpuiApp {
                 })
             };
             rows.retain(not_on_rail);
-            // Not while the row at the sidebar's bottom says the same (check_out_flow.rs).
-            #[cfg(not(ghostex_web))]
-            rows.retain(|row| {
-                row["command"]["action"] != ghostex_gx_core::CHECK_OUT_FLOW_ACTION
-                    || (self.may_check_out_flow() && super::check_out_flow::hidden())
-            });
             let offered = |row: &Value| {
                 let message = &row["command"]["message"];
                 not_on_rail(row)

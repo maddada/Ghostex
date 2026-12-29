@@ -94,10 +94,6 @@ fn power_hold() -> Option<&'static PowerHold> {
     static POWER: OnceLock<Option<PowerHold>> = OnceLock::new();
     POWER
         .get_or_init(|| {
-            // A test copy never keeps the computer of whoever runs it awake.
-            if ghostex_owner_keys::opted_in_to_file_store() {
-                return None;
-            }
             #[cfg(target_os = "linux")]
             let wayland_display = crate::linux_inherited_wayland_display().map(str::to_string);
             #[cfg(not(target_os = "linux"))]

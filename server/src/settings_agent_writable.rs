@@ -98,13 +98,6 @@ pub(crate) fn refused_keys_for_caller(
                 || key == TRUST_PROJECT_FOLDERS_SETTING
                 || key == TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING)
     };
-    // CDXC:Permissions 2026-12-29 WHY: Ask for everything clears the time folder trust was confirmed. That key is not
-    // agent-writable, so its empty value got the whole request refused, and a phone added with SSH details or another
-    // computer's Settings could not make this computer stricter. Only clearing passes; a time still needs a paired phone.
-    let clears_trust_time = |key: &str, value: &Value| {
-        key == TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING
-            && value.as_str().is_some_and(|at| at.trim().is_empty())
-    };
     let current = std::cell::OnceCell::new();
     let current = || {
         current.get_or_init(|| {
@@ -124,8 +117,7 @@ pub(crate) fn refused_keys_for_caller(
             let key_allowed = allowed.contains(key.as_str())
                 || (caller_is_owner_device && OWNER_DEVICE_ONLY_API_KEYS.contains(&key.as_str()))
                 || never_stop_key
-                || phone_level_key
-                || clears_trust_time(key, value);
+                || phone_level_key;
             // The legacy switch migrates to a confirmed Skip on a fresh headless
             // file. Treat it like the level, even when the caller holds a CLI token.
             !key_allowed
@@ -278,36 +270,4 @@ fn refused_words(keys: &[String]) -> String {
         )),
     }
     sentences.join(" ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ghostex_settings_catalog::folder_trust::{
-        TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING, TRUST_PROJECT_FOLDERS_SETTING,
-    };
-    use serde_json::json;
-
-    fn refused(key: &str, value: Value, paired_phone: bool) -> bool {
-        let patch = Map::from_iter([(key.to_string(), value)]);
-        !refused_keys_for_caller(&patch, true, paired_phone).is_empty()
-    }
-
-    #[test]
-    fn folder_trust_is_cleared_from_anywhere_but_confirmed_only_by_a_paired_phone() {
-        let time = TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING;
-        assert!(!refused(time, json!(""), false));
-        assert!(!refused(TRUST_PROJECT_FOLDERS_SETTING, json!(false), false));
-        for value in [
-            json!("2026-12-29T06:00:00Z"),
-            json!(true),
-            json!(1),
-            Value::Null,
-        ] {
-            assert!(refused(time, value.clone(), false), "{value}");
-        }
-        assert!(refused(TRUST_PROJECT_FOLDERS_SETTING, json!(true), false));
-        assert!(!refused(time, json!("2026-12-29T06:00:00Z"), true));
-        assert!(!refused(TRUST_PROJECT_FOLDERS_SETTING, json!(true), true));
-    }
 }
