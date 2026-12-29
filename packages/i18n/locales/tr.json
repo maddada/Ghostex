@@ -2261,6 +2261,7 @@
  "One-year sign-in": "Bir yıllık oturum",
  "Online": "Çevrimiçi",
  "Online computers cut it off right away. One that’s offline still trusts it until it’s back. Its SSH login and saved connection stay.": "Çevrimiçi bilgisayarlar erişimini hemen keser. Çevrimdışı olan biri, geri gelene kadar ona güvenmeye devam eder. SSH girişi ve kayıtlı bağlantısı kalır.",
+ "Online · blocked by “{entry}” in Saved computers": "Çevrimiçi · Kayıtlı bilgisayarlar’daki “{entry}” engelliyor",
  "Online · off in its connection settings": "Çevrimiçi · bağlantı ayarlarında kapalı",
  "Only a signed-in owner": "Yalnızca oturum açmış bir sahip",
  "Only agents that work in this project have these. Add skill can put one here.": "Bunlar yalnızca bu projede çalışan ajanlarda vardır. Beceri ekle ile buraya bir tane koyabilirsiniz.",

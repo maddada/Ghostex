@@ -5742,6 +5742,7 @@
  "Onenord Light",
  "Online",
  "Online computers cut it off right away. One that’s offline still trusts it until it’s back. Its SSH login and saved connection stay.",
+ "Online · blocked by “{entry}” in Saved computers",
  "Online · off in its connection settings",
  "Only Claude Code and Codex use them.",
  "Only Claude can shut a computer out for good. Ghostex takes you there and then sets up the others again.",

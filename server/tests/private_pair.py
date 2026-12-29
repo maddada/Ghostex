@@ -13,6 +13,8 @@ import shlex
 import subprocess
 import time
 
+RETRY_SECONDS = 15
+
 
 class Participant:
     def __init__(self, server, executable, remote=None):
@@ -59,13 +61,19 @@ class Participant:
 def exercise(a, b, hub):
     def check(phase, route=None, blocked=False, statuses=(403,)):
         for source, target, direction in [(a, b, "A -> B"), (b, a, "B -> A")]:
+            began = time.monotonic()
             result = source.call("probe", target=target.server, blocked=blocked)
+            # After a failure, background questions rest for a few seconds (reachability.rs).
+            while route and result["status"] == 502 and time.monotonic() - began < RETRY_SECONDS:
+                time.sleep(0.5)
+                result = source.call("probe", target=target.server, blocked=blocked)
+            waited = time.monotonic() - began
             if route:
                 passed = result["status"] == 200 and result["ok"] is True and result["route"] == route
             else:
                 passed = result["status"] in statuses
             print(f'{"PASS" if passed else "FAIL"}   {phase:31} {direction}    '
-                  f'{result["status"]}   {result["route"]}', flush=True)
+                  f'{result["status"]}   {result["route"]:6}   {waited:.1f}s', flush=True)
             if not passed:
                 raise RuntimeError(result.get("message") or "Wrong route or status")
 

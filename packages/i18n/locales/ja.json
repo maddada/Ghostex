@@ -2247,6 +2247,7 @@
  "Separate setups for work and personal projects, each with its colour, Claude and Codex accounts and keys.": "仕事用と個人用のプロジェクトのために、それぞれ独自の色、Claude と Codex のアカウント、キーを持つ別々のセットアップを用意します。",
  "This reply came from {model}, because a safety check flagged your message.": "安全チェックがメッセージに反応したため、この返信は {model} が書きました。",
  "This reply came from {model}.": "この返信は {model} が書きました。",
+ "Online · blocked by “{entry}” in Saved computers": "オンライン · 保存済みコンピューターの「{entry}」がブロック中",
  "Online · off in its connection settings": "オンライン · 接続設定でオフ",
  "Only a signed-in owner": "サインイン中の所有者のみ",
  "Only agents that work in this project have these. Add skill can put one here.": "このプロジェクトで作業するエージェントだけが使えます。「スキルを追加」でここに追加できます。",
