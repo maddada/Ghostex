@@ -108,6 +108,7 @@ impl GhostexGpuiApp {
                 if !matches!(open, Ok(true)) {
                     return;
                 }
+                Self::read_waiting_asks(&this, cx).await;
                 cx.background_executor().timer(READ_AGAIN_AFTER).await;
             }
         })

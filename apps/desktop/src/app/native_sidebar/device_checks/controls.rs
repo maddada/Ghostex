@@ -243,7 +243,7 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if let Some(view) = self.native_sidebar.checks.controls.view.clone() {
             let known = self.for_devices_view(cx);
-            view.update(cx, |view, _| view.from_app(known));
+            view.update(cx, |view, cx| view.take_from_app(known, cx));
         }
         let c = &self.native_sidebar.checks.controls;
         let view = c.view.clone()?;

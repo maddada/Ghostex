@@ -483,8 +483,12 @@ impl GhostexGpuiApp {
     /// What a computer's window and Ways to connect need to know and can't ask the settings store.
     pub(super) fn for_devices_view(&self, cx: &mut Context<Self>) -> FromApp {
         let c = &self.native_sidebar.checks;
+        let connected = self.remote_gxserver_connections.keys().cloned().collect();
         let Some(shown) = c.mesh.shown.as_ref().filter(|shown| shown.mesh.is_some()) else {
-            return FromApp::default();
+            return FromApp {
+                connected,
+                ..Default::default()
+            };
         };
         let may_change = shown.may_change();
         let me = shown.me().map(|me| me.id.clone());
@@ -527,6 +531,7 @@ impl GhostexGpuiApp {
         });
         let (for_agents, for_easy) = (cx.weak_entity(), cx.weak_entity());
         FromApp {
+            connected,
             agents,
             set_agents: Some(std::rc::Rc::new(move |machine, on, cx| {
                 let _ = for_agents.update(cx, |app, cx| {
@@ -1187,6 +1192,7 @@ fn held_back_line(why: HeldBack) -> &'static str {
         HeldBack::TooMany => "Takes no more requests for now",
         HeldBack::Denied => "Your request was denied",
         HeldBack::Lapsed => "Nobody pressed Approve there",
+        HeldBack::NotAsked => "Press Connect to finish",
     }
 }
 

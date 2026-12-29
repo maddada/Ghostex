@@ -19,7 +19,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Whether agents may use a computer, as the user's group of computers has it.
@@ -47,6 +47,8 @@ type SetFallback = Rc<dyn Fn(bool, &mut App)>;
 /// What only the app knows of the computers, handed in before each drawing.
 #[derive(Clone, Default)]
 pub(crate) struct FromApp {
+    /// The saved computers connected now.
+    pub(crate) connected: HashSet<String>,
     /// By saved computer, this one under its own id.
     pub(crate) agents: HashMap<String, AgentsSwitch>,
     pub(crate) set_agents: Option<SetAgents>,
@@ -81,7 +83,14 @@ pub(crate) struct LetIn {
 }
 
 impl RemoteTab {
-    pub(crate) fn from_app(&mut self, from_app: FromApp) {
+    pub(crate) fn take_from_app(&mut self, from_app: FromApp, cx: &mut Context<Self>) {
+        // One that connected while the page is open: its name and icon can be changed from now on.
+        if self.was_active && from_app.connected != self.from_app.connected {
+            self.request_computer_icons(cx);
+        }
+        self.computer_icons
+            .connected
+            .clone_from(&from_app.connected);
         self.from_app = from_app;
     }
 
@@ -146,8 +155,6 @@ impl RemoteTab {
             .into_iter()
             .find(|machine| machine["id"].as_str() == Some(id));
         if let Some(machine) = saved {
-            // It may have connected since the page opened.
-            self.request_computer_icons(cx);
             self.open_machine_dialog(Some(&machine), window, cx);
         }
     }

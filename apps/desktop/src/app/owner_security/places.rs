@@ -6,6 +6,8 @@ use super::{
     offered_unlock_title, re_added, rpc, text, this_computer_name, with_session,
 };
 #[cfg(not(ghostex_web))]
+use super::{RequestState, request_state};
+#[cfg(not(ghostex_web))]
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use serde_json::{Value, json};
 
@@ -21,6 +23,29 @@ pub(crate) enum HeldBack {
     Denied,
     /// Nobody answered the ask there in time.
     Lapsed,
+    /// It is there and hasn't let this app in. Only a click asks.
+    NotAsked,
+}
+
+/// Reads whether this app's ask on `target`'s computer got a no, for [`held_back`]. Whether that is
+/// news. It asks nothing, and what the app itself does next stays as it was.
+#[cfg(not(ghostex_web))]
+pub(crate) fn read_own_ask(target: &GpuiRemoteGxserverRequestTarget) -> bool {
+    let transport = Transport::Remote(target.clone());
+    let key = transport.key();
+    let Some(id) = with_session(&key, |session| session.waiting_approval.clone()) else {
+        return false;
+    };
+    let no = match request_state(&transport, &id) {
+        RequestState::Declined => Some((id, HeldBack::Denied)),
+        RequestState::Lapsed => Some((id, HeldBack::Lapsed)),
+        _ => None,
+    };
+    with_session(&key, |session| {
+        let news = session.refused_ask != no;
+        session.refused_ask = no;
+        news
+    })
 }
 
 /// How this app's ask on `target`'s computer stands. Only for the words on a page: reading it asks
@@ -30,8 +55,9 @@ pub(crate) fn held_back(target: &GpuiRemoteGxserverRequestTarget) -> Option<Held
     with_session(&Transport::Remote(target.clone()).key(), |session| {
         if session.token.is_some() {
             None
-        } else if session.waiting_approval.is_some() {
-            Some(HeldBack::Waiting)
+        } else if let Some(id) = &session.waiting_approval {
+            let no = session.refused_ask.as_ref().filter(|(of, _)| of == id);
+            Some(no.map_or(HeldBack::Waiting, |(_, no)| *no))
         } else if session.flooded.is_some() {
             Some(HeldBack::TooMany)
         } else if session.gave_up {
@@ -41,7 +67,8 @@ pub(crate) fn held_back(target: &GpuiRemoteGxserverRequestTarget) -> Option<Held
                 HeldBack::Denied
             })
         } else {
-            None
+            let not_yet = session.quiet_refused_at.is_some();
+            not_yet.then_some(HeldBack::NotAsked)
         }
     })
 }

@@ -18,8 +18,9 @@ use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
     owner_security::{
+        HeldBack, held_back,
         mesh_sign::{MeshNote, Wanted, change_mesh_note, mesh_note},
-        re_added,
+        own_ask_words, re_added, read_own_ask,
     },
     window::EasyPick,
 };
@@ -156,6 +157,8 @@ impl GhostexGpuiApp {
             });
             let note = note.await.unwrap_or_default();
             let mut joined: Vec<Joined> = vec![];
+            // What the page said of one that gave no answer, and that is there now.
+            let mut outdated: Vec<String> = vec![];
             let mut others: Option<Others> = None;
             let mut soon = false;
             // While Connect a computer is open its switch can still be turned back.
@@ -245,6 +248,12 @@ impl GhostexGpuiApp {
                         want = kept;
                     }
                 };
+                let there = |target: &GpuiRemoteGxserverRequestTarget| {
+                    held_back(target) == Some(HeldBack::NotAsked)
+                };
+                if background && new.target.as_ref().is_some_and(there) {
+                    outdated.push(comes_back(&new.name));
+                }
                 // The group it is taken into has to hear of the off right after.
                 soon |= matches!(done, Ok(Came::TheyDo)) && note.easy == Some(false);
                 if let Err(error) = &done {
@@ -304,7 +313,12 @@ impl GhostexGpuiApp {
                 match errors.next() {
                     // Not signed in yet, here or there: the next round, or a click, does it.
                     Some(error)
-                        if background && (error == quiet || error.starts_with(NOT_OWNER)) => {}
+                        if background && (error == quiet || error.starts_with(NOT_OWNER)) =>
+                    {
+                        if outdated.contains(&panel.notice) {
+                            panel.notice.clear();
+                        }
+                    }
                     Some(error) => panel.notice = error.clone(),
                     None if !joined.is_empty() => panel.notice.clear(),
                     None => {}
@@ -337,6 +351,31 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// Reads the asks that wait on other computers, so a row says when one got a no.
+    pub(super) async fn read_waiting_asks(this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp) {
+        let waits =
+            |target: &GpuiRemoteGxserverRequestTarget| held_back(target) == Some(HeldBack::Waiting);
+        let targets = this.update(cx, |app, _| app.collect_pair_remote_targets());
+        let targets = targets.unwrap_or_default().into_iter();
+        for (_, target) in targets.filter(|(_, target)| waits(target)) {
+            let asked = target.clone();
+            let read = cx
+                .background_executor()
+                .spawn(async move { read_own_ask(&asked) });
+            if !read.await {
+                continue;
+            }
+            let _ = this.update(cx, |app, cx| {
+                // It still asks for that Approve.
+                let notice = &mut app.native_sidebar.checks.mesh.notice;
+                if own_ask_words(&target).is_some_and(|pin| notice.ends_with(&pin)) {
+                    notice.clear();
+                }
+                cx.notify();
+            });
+        }
     }
 
     /// Easy Connect is being set up on one of them, which takes a moment.

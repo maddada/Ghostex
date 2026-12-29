@@ -574,7 +574,7 @@ fn capture_row(
             "failed" => status.enabled,
             _ => true,
         };
-        return shown.then(|| helper_part_row(tab, t, download, cx));
+        return shown.then(|| helper_part_row(t, download, cx));
     }
     if !status.helper_installed {
         return Some(editor_row(
@@ -639,7 +639,6 @@ fn capture_row(
 /// The part of Ghostex that shares the screen, while it is on its way or didn't come (it loads on
 /// first use: CDXC:FirstUseParts 2026-12-26 in packages/first-use/src/lib.rs).
 fn helper_part_row(
-    tab: &RemoteTab,
     t: &RemoteTokens,
     download: &ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload,
     cx: &mut Context<RemoteTab>,

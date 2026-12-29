@@ -883,7 +883,7 @@ fn drop_saved(c: &mut Checks, id: &str) {
     if let Some(i) = c.sources.iter().position(|v| v.as_deref() == Some(id)) {
         c.sources.remove(i);
         if i < c.reports.len() {
-            c.reports.remove(i);
+            drop(c.reports.remove(i));
         }
     }
     if let Some((_, Ok(data))) = c.reports.first_mut()

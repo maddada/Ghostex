@@ -6480,6 +6480,7 @@
  "Press Allow, so the microphone button can hear you.",
  "Press Approve on {name} if it shows this PIN.",
  "Press Approve on {name}. PIN: {pin}",
+ "Press Connect to finish",
  "Press Continue on the usage limit card to send this.",
  "Press Enter later using the selected trigger.",
  "Press Enter to clone this repository.",

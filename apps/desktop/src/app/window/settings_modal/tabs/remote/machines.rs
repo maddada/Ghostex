@@ -718,6 +718,7 @@ fn status_dot(t: &RemoteTokens) -> AnyElement {
 }
 
 /// A row that opens its computer's window.
+#[allow(clippy::too_many_arguments)]
 fn computer_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
