@@ -893,12 +893,14 @@ mod tests {
                 <gx-choice value="change">B. Change something first</gx-choice>
               </gx-question>
             </gx-questions>"#,
-            r#"JSON.stringify({kit:window.__ghostexKit,picks:document.querySelectorAll(".gx-pick").length,cardStars:document.querySelectorAll("section[data-question] .gx-star").length,pickedCard:document.querySelectorAll("section.gx-picked").length})"#,
+            r#"JSON.stringify({kit:window.__ghostexKit,picks:document.querySelectorAll(".gx-pick").length,cardStars:document.querySelectorAll("section[data-question] .gx-star").length,pickedCard:document.querySelectorAll("section.gx-picked").length,solo:document.querySelector("section[data-question]").hasAttribute("data-gx-solo"),border:getComputedStyle(document.querySelector("section[data-question]")).borderTopWidth})"#,
         )
         .expect("eval single tie verdict");
         assert_eq!(single_tie_verdict["picks"], 0, "{single_tie_verdict}");
         assert_eq!(single_tie_verdict["cardStars"], 0, "{single_tie_verdict}");
         assert_eq!(single_tie_verdict["pickedCard"], 0, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["solo"], true, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["border"], "0px", "{single_tie_verdict}");
         assert_eq!(single_tie_verdict["kit"]["tied"], 0, "{single_tie_verdict}");
         assert!(
             pick_findings(&json!({ "kit": single_tie_verdict["kit"] })).is_empty(),

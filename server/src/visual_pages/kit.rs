@@ -1123,7 +1123,7 @@ function bindOptions(questions,orphans){
   var multi=byQ.filter(function(x){return x.choices.length>=2;}).map(function(x){return x.q;});
   var found=[];
   matched.forEach(function(m){
-    if(multi.indexOf(m.q)<0)return;
+    if(multi.indexOf(m.q)<0){m.node.setAttribute("data-gx-solo","");return;}
     found.push(attachPick(m.node,cardHeading(m.node),m.c,m.q));
   });
   return found;
