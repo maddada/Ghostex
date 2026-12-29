@@ -152,8 +152,7 @@ pub(crate) fn plan(
     let acp_child_pid = crate::acp::session_is_acp(session)
         .then(|| crate::acp::channel::channel_state(project_id, session_id))
         .flatten()
-        .and_then(|snap| snap.get("childPid").and_then(Value::as_i64))
-        .filter(|&pid| pid > 0);
+        .and_then(|snap| crate::acp::shared_codex_processes::agent_run(&snap));
     let previous_process_id = acp_child_pid.or_else(|| current_process.and_then(|i| i.process_id));
     let background = if agent == "claude" {
         previous_process_id.and_then(|pid| {

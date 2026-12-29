@@ -293,13 +293,13 @@ pub use foreground::*;
 use http_dispatch::*;
 pub(crate) use http_endpoints::*;
 pub(crate) use http_infra::*;
-pub(crate) use memory_guard_runtime::resume_after_memory_stop;
+pub(crate) use memory_guard_runtime::{agent_ended_by_kernel, resume_after_memory_stop};
 pub(crate) use presentation_delta::*;
 pub(crate) use project_paths::*;
 pub(crate) use project_picker::{
     add_entry_details, enclosing_repository_root, folder_details,
     handle_project_picker_places_http, invalidate_places_cache, is_network_filesystem,
-    note_recent_location, registered_project_paths,
+    note_recent_location, registered_project_paths, visible_project_paths,
 };
 use route_http::*;
 pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
