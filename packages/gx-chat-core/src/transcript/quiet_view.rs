@@ -989,7 +989,11 @@ impl Inputs {
 /// and under Agent work Quiet, which draws no turn rows a line could stand for.
 fn agents_until(state: &ChatState, summary_until: Option<usize>) -> Option<usize> {
     let view = &state.transcript_view;
-    summary_until.filter(|_| view.summary_mode && !view.quiet_view_on && !view.hidden_work())
+    summary_until.filter(|_| {
+        crate::transcript::view_level::is_summary(view)
+            && !view.quiet_view_on
+            && !view.hidden_work()
+    })
 }
 
 pub(crate) fn open_approval_anchors(approvals: &Value) -> BTreeSet<String> {

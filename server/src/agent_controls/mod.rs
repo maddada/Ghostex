@@ -229,8 +229,8 @@ pub(crate) async fn settings_before(
 }
 
 /// "on", "14", "midnight"; `None` for a value too long or too deep to read in a line.
-fn plain_value(value: &Value) -> Option<String> {
-    match value {
+fn plain_value(key: &str, value: &Value) -> Option<String> {
+    match &ghostex_settings_catalog::new_chats_open_in::named(key, value.clone()) {
         Value::Bool(true) => Some("on".to_string()),
         Value::Bool(false) => Some("off".to_string()),
         Value::Number(number) => Some(number.to_string()),
@@ -280,7 +280,7 @@ impl SettingsBefore {
             if was == now {
                 continue;
             }
-            let detail = match (plain_value(was), plain_value(now)) {
+            let detail = match (plain_value(&key, was), plain_value(&key, now)) {
                 (Some(was), Some(now)) => format!("From {was} to {now}"),
                 (None, Some(now)) => format!("To {now}"),
                 _ => format!("In Settings > {}", entry.tab_title),

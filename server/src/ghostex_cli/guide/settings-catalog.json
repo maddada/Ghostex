@@ -1078,13 +1078,27 @@
     {
       "key": "sessionChatDetailedView",
       "title": "New chats open in",
-      "subtitle": "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.",
+      "subtitle": "Summary shuts older replies to one line each. Normal shows every reply. Detailed also shows all the work between replies. More actions > View in a chat picks the view for that chat.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",
       "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": false,
+      "type": "enum",
+      "default": "normal",
+      "options": [
+        {
+          "label": "Summary",
+          "value": "summary"
+        },
+        {
+          "label": "Normal",
+          "value": "normal"
+        },
+        {
+          "label": "Detailed",
+          "value": "detailed"
+        }
+      ],
       "agentWritable": true
     },
     {

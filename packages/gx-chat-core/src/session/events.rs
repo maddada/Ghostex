@@ -196,8 +196,8 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(enabled) = settings.tool_cards {
                 crate::transcript::tool_card::set_enabled(&mut state.transcript_view, enabled);
             }
-            if let Some(detailed) = settings.detailed_default {
-                state.transcript_view.detailed_default = detailed;
+            if let Some(level) = crate::transcript::view_level::default_from(settings) {
+                state.transcript_view.default_level = level;
             }
             if let Some(look) = &settings.chat_look {
                 crate::transcript::chat_look::apply_from_host(&mut state.transcript_view, look);
@@ -382,8 +382,8 @@ pub fn boot_read(
         if let Some(enabled) = settings.tool_cards {
             crate::transcript::tool_card::set_enabled(&mut state.transcript_view, enabled);
         }
-        if let Some(detailed) = settings.detailed_default {
-            state.transcript_view.detailed_default = detailed;
+        if let Some(level) = crate::transcript::view_level::default_from(settings) {
+            state.transcript_view.default_level = level;
         }
         if let Some(look) = &settings.chat_look {
             crate::transcript::chat_look::apply_from_host(&mut state.transcript_view, look);

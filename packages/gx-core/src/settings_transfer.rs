@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 
 use ghostex_settings_catalog::availability::{default_value_on, platform_defaults};
 use ghostex_settings_catalog::help::{api_may_write, catalog, ValueType};
-use ghostex_settings_catalog::swipe_keys;
+use ghostex_settings_catalog::{new_chats_open_in, swipe_keys};
 use ghostex_settings_catalog::{Platform, ToJson};
 use serde_json::{json, Map, Value};
 
@@ -260,6 +260,9 @@ fn value_fits(setting: &TransferSetting, value: &Value) -> bool {
     if !settings_patch_value_allowed(&setting.key, value) {
         return false;
     }
+    if setting.key == new_chats_open_in::SETTING_KEY {
+        return new_chats_open_in::choice(value).is_some();
+    }
     match setting.value_type {
         ValueType::Boolean => value.is_boolean(),
         ValueType::String => value.is_string(),
@@ -456,6 +459,8 @@ impl ImportPlan {
 
 /// Setting `key`'s value as the confirm lists it: a choice by its label in Settings.
 pub fn describe_transfer_value(key: &str, value: Option<&Value>) -> String {
+    let value = value.map(|value| new_chats_open_in::named(key, value.clone()));
+    let value = value.as_ref();
     let label = value.and_then(Value::as_str).and_then(|text| {
         transfer_setting(key)?
             .options
