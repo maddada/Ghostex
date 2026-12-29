@@ -320,8 +320,9 @@ const PANE: &str = "pane";
 /// The session a page or view was opened from.
 const OPENER: &str = "openedFrom";
 
-/// A new chat that was still unused when Ghostex quit (`gx_store_unused_draft_came_back`).
-const UNUSED: &str = "unused";
+/// Marks a new chat that was still unused when Ghostex quit, with the id gxserver knew the window by
+/// (`gx_store_unused_draft_came_back`).
+const UNUSED: &str = "unusedHeldAs";
 
 fn mode_from_slug(slug: &str) -> Option<TitlebarMode> {
     TitlebarMode::from_slug(slug).or_else(|| ExtensionId::new(slug).map(TitlebarMode::Extension))
@@ -486,21 +487,21 @@ fn each_pane(saved: &mut Value, mut each: impl FnMut(&mut Value)) {
 }
 
 /// Names these in the strip as it is saved at the quit.
-pub(super) fn name_unused(saved: &mut Value, unused: &[SessionKey]) {
+pub(super) fn name_unused(saved: &mut Value, unused: &[SessionKey], held_as: &str) {
     each_pane(saved, |pane| {
         if session(Some(pane)).is_some_and(|session| unused.contains(&session)) {
-            pane[UNUSED] = true.into();
+            pane[UNUSED] = held_as.into();
         }
     });
 }
 
 /// Those that were named. Their names go, so a crash doesn't bring them back later.
-pub(super) fn take_unused(saved: &mut Value) -> Vec<SessionKey> {
+pub(super) fn take_unused(saved: &mut Value) -> Vec<(SessionKey, String)> {
     let mut unused = Vec::new();
     each_pane(saved, |pane| {
         let named = pane.as_object_mut().and_then(|pane| pane.remove(UNUSED));
-        if named == Some(Value::Bool(true)) {
-            unused.extend(session(Some(pane)));
+        if let Some(Value::String(held_as)) = named {
+            unused.extend(session(Some(pane)).map(|session| (session, held_as)));
         }
     });
     unused
@@ -742,8 +743,8 @@ mod tests {
         let mut saved = json!({ "on": true, "lanes": [lane] });
         let before = saved.clone();
 
-        name_unused(&mut saved, &[empty.clone(), chat("G3")]);
-        assert_eq!(take_unused(&mut saved), [empty]);
+        name_unused(&mut saved, &[empty.clone(), chat("G3")], "desktop-1");
+        assert_eq!(take_unused(&mut saved), [(empty, "desktop-1".to_string())]);
         assert_eq!(saved, before);
         assert!(take_unused(&mut saved).is_empty());
     }

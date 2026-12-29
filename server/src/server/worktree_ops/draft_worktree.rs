@@ -497,16 +497,32 @@ async fn source_branch(context: &ProjectWorktreeOperationContext) -> Option<Stri
         .and_then(normalize_branch_name)
 }
 
-fn draft_is_unused(
+/// Whether the empty new chat a client left (`unused`) is empty still. `shownBy`: the keep-awake ids
+/// of that client, now and before its last start. `cameBack`: the chat was open at that start, so
+/// its agent has long been up, and words may wait in its terminal that no hook and no draft tells
+/// of. A chat made just now is not read: its agent often still starts, and it would never close.
+async fn left_draft_is_unused(
     state: &AppState,
+    params: &Map<String, Value>,
     project_id: &str,
     session_id: &str,
 ) -> std::result::Result<bool, DomainStateError> {
+    if params.get("cameBack").and_then(Value::as_bool) == Some(true) {
+        let (_, session) = read_draft(state, project_id, session_id)?;
+        if !empty_session_cleanup_runtime::agent_input_is_empty(&session).await {
+            return Ok(false);
+        }
+    }
+    let shown_by = params.get("shownBy").and_then(Value::as_array);
+    let shown_by = shown_by.into_iter().flatten().filter_map(Value::as_str);
     let db = open_repository(state)?;
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let unused =
-        crate::empty_session_cleanup::draft_is_unused(&db, &repository, project_id, session_id);
-    Ok(unused)
+    Ok(crate::empty_session_cleanup::draft_is_unused(
+        &db,
+        &DomainRepository::new(&db, state.metadata.server_id.as_str()),
+        project_id,
+        session_id,
+        &shown_by.collect::<Vec<_>>(),
+    ))
 }
 
 /// `/api/draftWorktree {projectId, sessionId, targetProjectId?, light?, remember?, start?, finish?, folderBranch?}`.
@@ -539,7 +555,7 @@ pub(crate) async fn draft_worktree(
         let moved = params.get("moved").and_then(Value::as_bool) == Some(true);
         // `unused`: a client closes an empty new chat that was left, and nothing replaces it.
         if params.get("unused").and_then(Value::as_bool) == Some(true)
-            && !draft_is_unused(state, &project_id, &session_id)?
+            && !left_draft_is_unused(state, params, &project_id, &session_id).await?
         {
             return Ok(json!({ "closed": false, "ownChat": false }));
         }

@@ -31,9 +31,9 @@ struct TrackedUntouchedDraft {
     /// True once this draft has become the selected session at least once, or in Flow a pane.
     has_been_focused: bool,
     /// It was unused when Ghostex quit, and is one of Flow's panes again. What happened to it since
-    /// has to be asked (`gx_store_draft_is_still_unused`).
-    #[cfg(not(ghostex_web))]
-    came_back: bool,
+    /// has to be asked (`gx_store_draft_is_still_unused`). This is the id gxserver knew the window
+    /// by before the quit, under which it may still hold the chat for a few minutes.
+    came_back: Option<String>,
 }
 
 /// One tracker per sidebar: each reads its own list, and the one not drawn is reset so switching
@@ -95,8 +95,7 @@ impl GhostexGpuiApp {
             session,
             opened_from,
             has_been_focused,
-            #[cfg(not(ghostex_web))]
-            came_back: false,
+            came_back: None,
         });
     }
 
@@ -105,14 +104,14 @@ impl GhostexGpuiApp {
     /// CDXC:Drafts 2026-12-29 WHY:
     /// The list is only in memory, so after a restart no empty new chat closed any more and they piled up under Drafts. One that merely looks empty is no proof: an agent, a coordinator or the command line may have made it and it waits for its task, and a changed model or worktree shows nowhere. So the window's saved layout names those that were on this list and unused at the quit, and a crash names none.
     #[cfg(not(ghostex_web))]
-    pub(crate) fn gx_store_unused_draft_came_back(&mut self, session: SessionKey) {
+    pub(crate) fn gx_store_unused_draft_came_back(&mut self, session: SessionKey, held_as: String) {
         let list = &mut self.gx_store.draft_arrivals.untouched_drafts;
         if list.iter().all(|entry| entry.session != session) {
             list.push(TrackedUntouchedDraft {
                 session,
                 opened_from: None,
                 has_been_focused: false,
-                came_back: true,
+                came_back: Some(held_as),
             });
         }
     }
@@ -131,14 +130,18 @@ impl GhostexGpuiApp {
     /// Whether nothing is in this new chat, by its computer and by its message box; `None` while
     /// one of them has not said. The computer's rows from the last run say nothing: text may have
     /// come from the phone since. Neither does its answer alone: text that looks like a key never
-    /// leaves the computer it was typed on, so it is only in the message box.
+    /// leaves the computer it was typed on, so it is only in the message box. An older gxserver
+    /// closes without a look of its own, so there it stays.
     #[cfg(not(ghostex_web))]
     fn gx_store_draft_is_still_unused(&self, session: &SessionKey, cx: &gpui::App) -> Option<bool> {
         let store = self.gx_store.core.presentation();
-        let row = store
-            .loaded_live(&session.machine)?
-            .server_session(&session.project_id, &session.session_id)?;
-        if !presentation_draft_is_untouched(row) || self.island_text_waits_for_box(session) {
+        let computer = store.loaded_live(&session.machine)?;
+        let row = computer.server_session(&session.project_id, &session.session_id)?;
+        let capabilities = computer.capabilities.as_ref();
+        if !capabilities.is_some_and(|can| can.unused_drafts)
+            || !presentation_draft_is_untouched(row)
+            || self.island_text_waits_for_box(session)
+        {
             return Some(false);
         }
         let machine_id = match &session.machine {
@@ -379,14 +382,14 @@ impl GhostexGpuiApp {
             }
             #[cfg(not(ghostex_web))]
             {
-                if entry.came_back {
+                if entry.came_back.is_some() {
                     // Not left before it was there, and not judged before it is known.
                     let unused = match entry.has_been_focused {
                         true => self.gx_store_draft_is_still_unused(&entry.session, cx),
                         false => None,
                     };
                     match unused {
-                        Some(true) => to_remove.push(entry.session),
+                        Some(true) => to_remove.push(entry),
                         Some(false) => {}
                         None => keep.push(entry),
                     }
@@ -416,7 +419,7 @@ impl GhostexGpuiApp {
                 .is_none_or(presentation_draft_is_untouched);
             let view_untouched = self.gx_store_draft_chat_view_untouched(&entry.session, cx);
             if row_untouched && view_untouched {
-                to_remove.push(entry.session);
+                to_remove.push(entry);
             }
             // Touched drafts are dropped from `untouched_drafts` and kept forever.
         }
@@ -426,7 +429,10 @@ impl GhostexGpuiApp {
         }
         let now = now_ms();
         let mut sidebar_changed = false;
-        for session in to_remove {
+        for entry in to_remove {
+            let TrackedUntouchedDraft {
+                session, came_back, ..
+            } = entry;
             self.gx_store_close_untouched_draft_surface(&session, cx);
             let output = self.gx_store.core.handle(
                 Event::Intent(Intent::HideSession {
@@ -438,7 +444,7 @@ impl GhostexGpuiApp {
                 sidebar_changed = true;
                 self.gx_store.sidebar_list.note_changes(&output.changes);
             }
-            self.gx_store_close_untouched_draft_on_server(session, cx);
+            self.gx_store_close_untouched_draft_on_server(session, came_back, cx);
         }
         if sidebar_changed {
             self.gx_store_sidebar_state_changed(cx);
@@ -451,15 +457,23 @@ impl GhostexGpuiApp {
     fn gx_store_close_untouched_draft_on_server(
         &mut self,
         session: SessionKey,
+        came_back: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        let held_as = self.gx_store.shown_sessions.holder_id.clone();
+        #[cfg(ghostex_web)]
+        let held_as = self.shown_sessions.holder_id.clone();
         let params = json!({
             "projectId": session.project_id,
             "sessionId": session.session_id,
             "finish": true,
             "moved": true,
-            // gxserver looks once more: what was just typed on the phone may not be here yet.
+            // gxserver looks once more: another device may show the chat, and what is typed there
+            // may not be here yet. This client's own holds don't count.
             "unused": true,
+            "cameBack": came_back.is_some(),
+            "shownBy": [held_as, came_back],
         });
         let unhide = |this: &mut Self, session: SessionKey, cx: &mut gpui::Context<Self>| {
             let still_live = this

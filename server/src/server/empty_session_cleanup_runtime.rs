@@ -60,6 +60,22 @@ async fn read_candidates(
     .unwrap_or_default()
 }
 
+/// Whether no words wait in the input box of this session's agent. One that sleeps has none, but
+/// its row may say that of a terminal that is up.
+pub(super) async fn agent_input_is_empty(session: &Value) -> bool {
+    let Some(agent) = EmptySessionCandidate::of(session) else {
+        return false;
+    };
+    let state = session.get("lifecycleState").and_then(Value::as_str);
+    if matches!(state, Some("sleeping" | "stopped")) {
+        let screen = crate::session_chat_send::capture_session_terminal_text_vt(&agent.zmx_name);
+        if screen.await.is_none() {
+            return true;
+        }
+    }
+    input_box_is_empty(&agent).await
+}
+
 /// Only an input box the agent's screen grammar recognises as empty counts; a screen that cannot
 /// be read, or an agent mid-dialog, holds text as far as this rule knows.
 async fn input_box_is_empty(candidate: &EmptySessionCandidate) -> bool {

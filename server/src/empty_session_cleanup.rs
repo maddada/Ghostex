@@ -103,6 +103,18 @@ pub(crate) struct EmptySessionCandidate {
     pub is_acp: bool,
 }
 
+impl EmptySessionCandidate {
+    /// `None` when nothing says which agent it is, or where its terminal is.
+    pub(crate) fn of(session: &Value) -> Option<Self> {
+        Some(Self {
+            session_id: session.get("sessionId")?.as_str()?.to_string(),
+            zmx_name: crate::zmx::provider_zmx_session_name(session).ok()?,
+            agent_id: crate::session_chat_composer::session_chat_composer_agent_id(session)?,
+            is_acp: crate::acp::session_is_acp(session),
+        })
+    }
+}
+
 /// The new session's project siblings that are empty as far as gxserver's own state can tell.
 pub(crate) fn empty_session_candidates(
     db: &Connection,
@@ -140,18 +152,7 @@ pub(crate) fn empty_session_candidates(
         {
             continue;
         }
-        let (Ok(zmx_name), Some(agent_id)) = (
-            crate::zmx::provider_zmx_session_name(&session),
-            crate::session_chat_composer::session_chat_composer_agent_id(&session),
-        ) else {
-            continue;
-        };
-        candidates.push(EmptySessionCandidate {
-            session_id: session_id.to_string(),
-            zmx_name,
-            agent_id,
-            is_acp: crate::acp::session_is_acp(&session),
-        });
+        candidates.extend(EmptySessionCandidate::of(&session));
     }
     Ok(candidates)
 }
@@ -206,16 +207,27 @@ fn presentation_is_empty(session: &Value) -> bool {
 }
 
 /// Whether nothing of the user's is in this draft as far as gxserver knows, asked right before a
-/// client closes a new chat it holds for unused. What can't be read counts as used.
+/// client closes a new chat it holds for unused. What can't be read counts as used. `shown_by` are
+/// the keep-awake ids of that client.
 ///
 /// CDXC:Drafts 2026-12-29 WHY:
-/// The client judges by its own copy of the row, and what was typed on the phone a moment ago may not have reached it. Closing a draft takes its text along.
+/// The client judges by its own copy of the row and its own message box. Text on the phone or another computer reaches gxserver a second after typing pauses, and never while it looks like a key, is dictated or is a picture that uploads, so a chat that another device shows is in use. The client's own hold doesn't count: its release may arrive after this, and no empty chat would close.
+/// The draft mark can outlive a prompt typed in the terminal when the agent's hook never came (issue #204). `has_ever_been_active` is no proof of one here: a slow start sets it on an empty chat.
 pub(crate) fn draft_is_unused(
     db: &Connection,
     repository: &DomainRepository<'_>,
     project_id: &str,
     session_id: &str,
+    shown_by: &[&str],
 ) -> bool {
+    let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
+        return false;
+    };
+    if crate::session_keep_awake::is_held_by_another(project_id, session_id, shown_by)
+        || crate::agents::agent_recorded_a_prompt(&session)
+    {
+        return false;
+    }
     let row = crate::presentation::build_presentation_session_delta(
         db, repository, project_id, session_id,
     );

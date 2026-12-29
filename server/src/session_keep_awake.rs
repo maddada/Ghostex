@@ -129,6 +129,17 @@ pub fn is_held_awake(project_id: &str, session_id: &str) -> bool {
     expires_at_ms(project_id, session_id).is_some()
 }
 
+/// Whether a client other than the one with the ids `own` shows the session.
+pub(crate) fn is_held_by_another(project_id: &str, session_id: &str, own: &[&str]) -> bool {
+    let now = now_ms();
+    let table = leases().lock().expect("keep-awake lease table poisoned");
+    let holders = table.get(&lease_key(project_id, session_id));
+    holders.is_some_and(|holders| {
+        let mut holders = holders.iter().filter(|(_, expiry)| **expiry > now);
+        holders.any(|(holder, _)| !own.contains(&holder.as_str()))
+    })
+}
+
 /*
 Only an automatic sweep is declined. `sleepTrigger` is the explicit contract
 field; a request that omits it is a user action, which is also what every

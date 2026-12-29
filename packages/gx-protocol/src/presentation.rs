@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::de::{null_as_default, Rows};
+use crate::de::{Rows, null_as_default};
 use crate::side_state::{
     CustomSessionTagsState, SidebarProjectCollectionsState, SidebarSpacesState,
     SidebarWorkspacesState, WorkspaceSessionGroupsState,
@@ -121,6 +121,10 @@ pub struct PresentationCapabilities {
     /// reaches its Inbox alone, so the sidebar offers none for it.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub mutes: bool,
+    /// The daemon looks into a draft before it closes one that was left as unused
+    /// (`/api/draftWorktree`). An older one closes it at once.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub unused_drafts: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in
