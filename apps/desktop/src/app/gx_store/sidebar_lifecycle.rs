@@ -37,6 +37,7 @@ use crate::app::model::{
     GpuiLocalWorkspaceSessionKey, GpuiPreferredAgentInterface,
     GpuiSidebarWorkspaceTerminalFocusMessage,
 };
+use crate::app::remote_conn::sidebar_rpc::gpui_remote_sidebar_rpc_failure_reason;
 
 /// The same bound the app's other wake uses (`session_chat_fork_branches.rs`): a wake starts a
 /// provider and can take a while, and a call that times out must read as "no answer" rather than
@@ -187,6 +188,52 @@ impl GhostexGpuiApp {
             }
         };
         self.dispatch_gpui_app_modal_toast("error", title, description, cx);
+    }
+
+    /// Says that a Close did not happen, once its row is back: which computer did not do it and why.
+    /// `reached` is whether there was a connection to send it over.
+    ///
+    /// CDXC:Sessions 2026-12-30 WHY:
+    /// User, on a terminal of another computer: "i cant close this terminal keeps opening by itself". Its Close never got there. A Close from a tab or a Flow pane put the row back without a word, and the sidebar's said "Closed" with an Undo while the row stayed. Every Close that fails, on this computer or another, ends here now.
+    pub(super) fn gx_store_say_close_failed(
+        &mut self,
+        session: &SessionKey,
+        reached: bool,
+        error: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.sidebar_undo_drop_close(session, cx);
+        let Some(machine_id) = session.machine.remote_id() else {
+            self.gx_store_show_lifecycle_failure(FailedStep::Close, Some(session), cx);
+            return;
+        };
+        log_failed_call("/api/killSession", error);
+        let row = self.gx_store.core.presentation().session(session);
+        let title = if row.is_some_and(|row| row.kind == SessionKind::Terminal) {
+            ghostex_i18n::tr("Couldn't close the terminal")
+        } else {
+            ghostex_i18n::tr("Couldn't close the chat")
+        };
+        let tabs = self.gx_store.remote.tabs();
+        let computer = tabs
+            .iter()
+            .find(|tab| tab.machine_id == machine_id)
+            .map(|tab| tab.label.clone())
+            .unwrap_or_else(|| ghostex_i18n::tr("The other computer").to_string());
+        let why = if !reached {
+            ghostex_i18n::tr_args(
+                "{computer} isn't connected right now. Try again once it is.",
+                &[("computer", &computer)],
+            )
+        } else {
+            // Its own reason when it refused, else there was no answer.
+            let silent = ghostex_i18n::tr_args(
+                "{who} didn't answer. Try again in a moment.",
+                &[("who", &computer)],
+            );
+            gpui_remote_sidebar_rpc_failure_reason(error, &silent)
+        };
+        self.dispatch_gpui_app_modal_toast("error", title, &why, cx);
     }
 
     /// The same sleep or wake, as a task the caller can WAIT for, which resolves to the answer.
@@ -511,7 +558,7 @@ impl GhostexGpuiApp {
         self.gx_store_run_close_follow_ups(apply_close_answer(request, answer), cx);
         if answer != CloseAnswer::Accepted {
             // The row came back; without a word that looks like a click that did nothing.
-            self.gx_store_show_lifecycle_failure(FailedStep::Close, Some(&request.session), cx);
+            self.gx_store_say_close_failed(&request.session, true, "", cx);
         }
         self.gx_store.diagnostics.sidebar_close_ran(
             answer.as_str(),

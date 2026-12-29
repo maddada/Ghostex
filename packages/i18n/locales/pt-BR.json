@@ -9627,6 +9627,8 @@
  "This message is too long to send at once. Split it into smaller parts, or attach it as a file.": "Esta mensagem é longa demais para enviar de uma vez. Divida em partes menores ou anexe como arquivo.",
  "To sign in, press the sign-in button on the card above the chat box.": "Para entrar, pressione o botão de login no cartão acima da caixa de chat.",
  "Your message is typed in the agent's input box but wasn't sent. Send it from Terminal view.": "Sua mensagem está digitada na caixa de entrada do agente, mas não foi enviada. Envie pela visão do terminal.",
+ "{computer} isn't connected right now. Try again once it is.": "{computer} não está conectado agora. Tente de novo quando estiver.",
+ "The other computer": "O outro computador",
  "{computer} isn't connected": "{computer} não está conectado",
  "{computer} was offline for a day.": "{computer} ficou off-line por um dia.",
  "{cost} of ${limit}": "{cost} de ${limit}",

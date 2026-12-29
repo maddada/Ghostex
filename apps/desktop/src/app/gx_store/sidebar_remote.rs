@@ -202,6 +202,8 @@ impl GhostexGpuiApp {
             RemoteActionKind::Unsnooze => counters.unsnoozes += 1,
             RemoteActionKind::Reload => counters.reloads += 1,
         }
+        let is_close = plan.kind == RemoteActionKind::Close;
+        let reached = self.gpui_remote_gxserver_chat_target(&machine_id).is_some();
         let press = self.gx_store_show_session_press(message, cx);
         let work = match plan.kind {
             RemoteActionKind::Sleep => Some(RowWork::GoingToSleep),
@@ -220,12 +222,15 @@ impl GhostexGpuiApp {
             let started = Instant::now();
             let mut index = 0;
             let mut any_leg_failed = false;
+            let mut close_error = None;
             let outcome = loop {
                 let Some(leg) = plan.legs.get(index) else {
                     break RemoteStep::Done;
                 };
                 let mode = match leg.mode {
                     RemoteCallMode::Awaited => GpuiRemoteSidebarRpcMode::Awaited,
+                    // A failed Close says so itself, below.
+                    RemoteCallMode::FireAndForget if is_close => GpuiRemoteSidebarRpcMode::Awaited,
                     RemoteCallMode::FireAndForget => GpuiRemoteSidebarRpcMode::FireAndForget,
                 };
                 let sent = this.update(cx, |this, cx| {
@@ -253,6 +258,9 @@ impl GhostexGpuiApp {
                 let ok = result.is_ok();
                 if !ok {
                     any_leg_failed = true;
+                }
+                if let (true, Err(error)) = (is_close, &result) {
+                    close_error = Some(error.clone());
                 }
                 if this
                     .update(cx, |this, cx| {
@@ -318,6 +326,9 @@ impl GhostexGpuiApp {
                     }
                 } else if !any_leg_failed && restorable_close {
                     this.gx_store_record_closed_session(plan.session.clone());
+                }
+                if let Some(error) = &close_error {
+                    this.gx_store_say_close_failed(&plan.session, reached, error, cx);
                 }
                 this.gx_store_record_remote_action(
                     &plan,
