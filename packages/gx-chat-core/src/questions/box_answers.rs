@@ -673,7 +673,7 @@ pub fn sent(
 ) -> Vec<Effect> {
     // What came back and went out with this message needs no row any more.
     let went = |draft: &DraftVersion| version.is_some_and(|version| reaches(version, draft));
-    let mut effects = drop_returned(state, went);
+    let mut effects = drop_returned(state, |row| went(&row.draft));
     // So does a row gxserver took although its answer never arrived: its words stayed in the box,
     // above the answers.
     let own = answer_pills::pill_spans(text)
@@ -716,19 +716,21 @@ fn let_go(state: &mut ChatState) -> Vec<Effect> {
     else {
         return Vec::new();
     };
-    drop_returned(state, |draft| {
-        synced
-            .version
-            .iter()
-            .chain(synced.consumed_drafts.iter().flatten())
-            .any(|held| reaches(held, draft))
+    let own_text = state.composer.text.clone();
+    drop_returned(state, |row| {
+        let sent = synced.consumed_drafts.iter().flatten();
+        // The same draft can go on on another device, without these words.
+        let holds = synced.content.contains(row.text.trim())
+            || !own_text.trim().is_empty() && synced.content == own_text;
+        sent.chain(synced.version.iter().filter(|_| holds))
+            .any(|held| reaches(held, &row.draft))
     })
 }
 
-fn drop_returned(state: &mut ChatState, saved: impl Fn(&DraftVersion) -> bool) -> Vec<Effect> {
+fn drop_returned(state: &mut ChatState, saved: impl Fn(&Returned) -> bool) -> Vec<Effect> {
     let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut state.questions.box_answers.returned)
         .into_iter()
-        .partition(|row| saved(&row.draft));
+        .partition(|row| saved(row));
     state.questions.box_answers.returned = stay;
     let rows = kept_rows(state);
     gone.into_iter()
@@ -980,8 +982,8 @@ mod tests {
     }
 
     /// What gxserver says it holds of the chat box.
-    fn saved(state: &mut ChatState, revision: i64) -> Vec<Effect> {
-        let held = json!({ "content": "", "updatedAt": "", "originClientId": "c",
+    fn saved(state: &mut ChatState, revision: i64, content: &str) -> Vec<Effect> {
+        let held = json!({ "content": content, "updatedAt": "", "originClientId": "c",
             "version": { "draftId": "d1", "revision": revision } });
         state.session.synced_draft = Some(held.into());
         settle(state, &ChatContext::default())
@@ -1011,20 +1013,22 @@ mod tests {
         let mut state = came_back();
         // Nothing saved, an older revision, another draft: the row stays.
         assert!(settle(&mut state, &ChatContext::default()).is_empty());
-        assert!(saved(&mut state, 4).is_empty());
+        assert!(saved(&mut state, 4, "Half a thought").is_empty());
+        // Another device went on in the same draft without these words.
+        assert!(saved(&mut state, 7, "Other words").is_empty());
         assert_eq!(kept_rows(&state).len(), 1);
-        let gone = saved(&mut state, 5);
+        let gone = saved(&mut state, 5, "New words\n\nHalf a thought");
         let (_, method, params) = call(&gone);
         assert_eq!(*method, ChatRpcMethod::RemoveSessionChatQueuedPrompt);
         assert_eq!(params["promptId"], "p1");
-        assert!(saved(&mut state, 6).is_empty());
+        assert!(saved(&mut state, 6, "Half a thought").is_empty());
     }
 
     #[test]
     fn a_kept_text_changed_on_another_device_stays() {
         let mut state = came_back();
         state.session.queue_prompts = Some(vec![row("Half a thought, and more")]).into();
-        assert!(saved(&mut state, 5).is_empty());
+        assert!(saved(&mut state, 5, "Half a thought").is_empty());
     }
 
     #[test]
