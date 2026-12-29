@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 
 #[cfg(not(ghostex_web))]
 pub(crate) use places::{HeldBack, held_back};
-use places::{approver_places, owner_refusal};
+use places::{approver_places, owner_refusal, page_click_refusal};
 
 use crate::app::helpers::{
     gpui_gxserver_rpc_result_with_code, gpui_remote_gxserver_post_typed_operation,
@@ -228,6 +228,9 @@ pub(crate) fn is_computer_link_path(path: &str) -> bool {
 /// ask that has another computer connect back here: it goes with the owner session, which
 /// gxserver asks for these once the computer has an owner device.
 fn is_door_call(path: &str, params: &Value) -> bool {
+    if is_page_click(path, params) {
+        return true;
+    }
     match path {
         "/api/remotePairingCode" => params.get("openTunnel").and_then(Value::as_bool) == Some(true),
         // Settings > Cloud Boxes: the daily limit, which gxserver raises for the owner alone
@@ -287,6 +290,39 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         },
         _ => false,
     }
+}
+
+/// Share link's "Keep a copy online" and a page's Send to Claude, which gxserver takes from the
+/// user's own click only (`makes_owner_clicks` in server/src/security/policy.rs).
+///
+/// CDXC:Sharing 2026-12-29 FIX:
+/// 15.0.0 sent both with the token file, so with a phone paired the user's own click was refused: "Only you, from Ghostex on your computer or phone, can put a page online." They need the owner session here and their routes in gxserver's `DOOR_SESSION_ENDPOINTS`; with only one of the two they fail for everyone.
+fn is_page_click(path: &str, params: &Value) -> bool {
+    match path {
+        "/api/sharing" => {
+            params.get("op").and_then(Value::as_str) == Some("createPage")
+                && params.get("online") == Some(&Value::Bool(true))
+        }
+        "/api/sendPageToClaude" => true,
+        _ => false,
+    }
+}
+
+/// gxserver's answer in its place for a page click ([`is_page_click`]) while this app still waits
+/// to act as the owner on `transport`: where to approve that. `None` sends the call.
+pub(crate) fn page_click_needs_owner(
+    transport: &Transport,
+    path: &str,
+    params: &Value,
+) -> Option<(u16, String)> {
+    if !is_page_click(path, params) {
+        return None;
+    }
+    ask_again_after_lapse(transport);
+    ensure_owner_session(transport, true);
+    let message = page_click_refusal(transport)?;
+    let body = json!({ "ok": false, "error": OWNER_APPROVAL_NEEDED_ERROR, "message": message });
+    Some((403, body.to_string()))
 }
 
 /// A call that may start one of the user's cloud boxes for a chat: gxserver starts it at once for the
@@ -2591,4 +2627,23 @@ pub(crate) fn with_approval_id(params: &Value, approval_id: &str) -> Option<Valu
         .as_object_mut()?
         .insert("approvalId".to_string(), json!(approval_id));
     Some(params)
+}
+
+#[cfg(test)]
+mod door_call_tests {
+    use super::{is_door_call, json};
+
+    /// What gxserver takes from the user's own click only goes with the owner session; a plain
+    /// share link and reading the shares go as every other call.
+    #[test]
+    fn putting_a_page_online_or_sending_it_to_claude_goes_as_the_owner() {
+        let page = |online| json!({ "op": "createPage", "pageId": "p", "online": online });
+        assert!(is_door_call("/api/sharing", &page(true)));
+        assert!(is_door_call(
+            "/api/sendPageToClaude",
+            &json!({ "pageId": "p" })
+        ));
+        assert!(!is_door_call("/api/sharing", &page(false)));
+        assert!(!is_door_call("/api/sharing", &json!({ "op": "read" })));
+    }
 }
