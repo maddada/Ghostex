@@ -63,7 +63,7 @@ pub(crate) use runner::{command_runs, finish_elsewhere, handle_board_command_op}
 pub(crate) use store::NewItem;
 pub(crate) use store::{
     command_refusal, had_open_since as had_open_todo_since, has_any, is_snooze_active, open_count,
-    open_or_recent_todo_tags, paste_refusal, snooze_end_iso, snooze_ended,
+    open_or_recent_todo_tags, open_tags, paste_refusal, snooze_end_iso, snooze_ended,
     waiting_items as waiting_todos, write as write_record, write_lock, NeedsYouItem,
     NeedsYouRecord, StatusAction, StatusNote, REMINDER_KIND, RUNTIME_KEY,
 };

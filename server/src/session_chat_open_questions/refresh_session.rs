@@ -106,7 +106,10 @@ pub(super) fn refresh_with_session(
     let thread = crate::coordinators::read_thread(db, project_id, session_id)
         .ok()
         .flatten();
-    let is_active_thread = thread.as_ref().is_some_and(|t| !t.is_resolved());
+    // Autopilot's own chat asks nobody (`autopilot::never_asks`): like a running thread's, its
+    // questions are never the user's, and one recorded before is forgotten here.
+    let is_active_thread =
+        thread.as_ref().is_some_and(|t| !t.is_resolved()) || crate::autopilot::never_asks(session);
     let resolved_cutoff_ms = thread
         .as_ref()
         .filter(|t| t.is_resolved())

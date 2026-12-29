@@ -3,6 +3,7 @@
 //! server/src/server/autopilot_runtime.rs and its calls are server/src/server/autopilot_http.rs.
 
 mod allowed_folders;
+mod asked;
 pub mod card;
 mod config;
 pub(crate) mod held;
@@ -17,6 +18,9 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use serde_json::{json, Map, Value};
 
 pub use allowed_folders::{allowed_folder, MAX_ALLOWED_FOLDERS};
+pub use asked::{
+    asked_about, is_handed_question, keep as keep_asked, settle as settle_asked, Asked,
+};
 pub use config::{
     allowed_folders_now, apply_patch, read_config, update_config, AutopilotConfig, FlaggedRemovals,
     GhCommands, HardLimits, Membership, Scope, SupervisorPick, Tier, ANSWER_WAITS, CHECKUP_MINUTES,
@@ -25,10 +29,11 @@ pub(crate) use log::used_before;
 pub use log::{append as append_log, read_recent as read_log, summary, LogEntry, Outcome};
 pub use notes::{ensure_notes, next_wake_number, notes_dir, write_wake};
 pub use supervisor::{
-    is_supervisor_project, is_supervisor_session, is_supervisor_session_for_paths,
-    is_supervisor_session_in_project, keeps_ghostex_title, read_record as read_supervisor_record,
-    starts_without_asking, supervisor_session, write_record as write_supervisor_record,
-    SupervisorRecord, SUPERVISOR_LAUNCH_KEY, SUPERVISOR_TITLE,
+    is_supervisor_project, is_supervisor_project_id, is_supervisor_session,
+    is_supervisor_session_for_paths, is_supervisor_session_in_project, keeps_ghostex_title,
+    never_asks, read_record as read_supervisor_record, starts_without_asking, supervisor_session,
+    write_record as write_supervisor_record, LeftAtLimit, SupervisorRecord, NOBODY_READS_THIS_CHAT,
+    SUPERVISOR_LAUNCH_KEY, SUPERVISOR_TITLE,
 };
 
 /// The choices as last read or written; the paths of this gxserver once the runtime started.
@@ -129,6 +134,10 @@ pub fn insert_chat_autopilot(frame: &mut Map<String, Value>, project_id: &str, s
     );
     if let Some(Value::Object(autopilot)) = frame.get_mut("autopilot") {
         card::insert(autopilot, project_id, session_id);
+        // Autopilot's own chat: what looks like a question there is none (`never_asks`).
+        if is_supervisor_project_id(project_id) {
+            autopilot.insert("ownChat".to_string(), Value::Bool(true));
+        }
     }
     // The pill's "Open supervisor" row, once there is a supervisor and this chat is not it.
     if let Some((supervisor_project, supervisor_session)) = supervisor_session() {

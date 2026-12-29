@@ -612,6 +612,7 @@ pub(crate) fn create_agent_session_params_for_project(
                     ),
                     icon: agent_icon.clone(),
                     extra_folders: super::extra_folders::launch_extra_folders(db, project),
+                    without_notes: supervisor_launch,
                 },
                 coordinator,
                 workspace_note.as_ref(),
@@ -1061,12 +1062,16 @@ pub(crate) fn create_agent_session_params_for_project(
                                 acp_account_command.as_deref(),
                             );
                         let (append_system_prompt_file, developer_instructions) =
-                            super::acp_launch_note(
-                                fam,
-                                session_is_coordinator(&runtime_settings),
-                                thread_marked_handovers,
-                                workspace_note.as_ref(),
-                            );
+                            if supervisor_launch {
+                                (None, None)
+                            } else {
+                                super::acp_launch_note(
+                                    fam,
+                                    session_is_coordinator(&runtime_settings),
+                                    thread_marked_handovers,
+                                    workspace_note.as_ref(),
+                                )
+                            };
                         let hermes_profile = (fam == "hermes")
                             .then(|| {
                                 crate::acp::hermes::resolve_hermes_profile_for_launch(
@@ -1869,6 +1874,9 @@ pub(crate) struct AgentLaunchInput {
     pub(crate) icon: Option<String>,
     /// The project's extra folders (extra_folders.rs), behind the agent's own flag.
     pub(crate) extra_folders: Vec<String>,
+    /// Autopilot's supervisor: no Ghostex note, reply format or workspace instructions
+    /// (`with_launch_notes_for_workspace`), which tell a chat how to ask the user.
+    pub(crate) without_notes: bool,
 }
 
 /// Attach the workspace instructions to the launch command when available.
@@ -1891,6 +1899,7 @@ pub(crate) fn build_session_launch_plan_for_workspace(
         coordinator,
         workspace,
         &input.extra_folders,
+        input.without_notes,
     );
     let mut plan = Map::new();
     plan.insert("agentCommand".to_string(), Value::String(base_command));
@@ -2166,6 +2175,7 @@ pub(crate) fn resolve_session_launch_command(
         coordinator,
         None,
         &[],
+        false,
     )
 }
 
@@ -2180,6 +2190,7 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     coordinator: bool,
     workspace: Option<&WorkspaceNoteContext>,
     extra_folders: &[String],
+    without_notes: bool,
 ) -> String {
     // A preset entry (Neon Hub) takes every launch step of the CLI it runs.
     let agent_id =
@@ -2206,7 +2217,11 @@ pub(crate) fn resolve_session_launch_command_for_workspace(
     };
     let command = with_codex_no_daemon(agent_id, icon, &command);
     let command = super::extra_folders::with_extra_folders(agent_id, icon, &command, extra_folders);
-    let command = with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace);
+    let command = if without_notes {
+        command
+    } else {
+        with_launch_notes_for_workspace(agent_id, icon, &command, coordinator, workspace)
+    };
     // A coordinator starts without its agent's own question tool or native subagent tools where
     // the agent can turn them off (CDXC:Coordinators 2026-12-03 & 2026-12-09 in
     // coordinators/question_ping.rs). Worker threads keep their subagents.

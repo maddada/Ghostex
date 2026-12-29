@@ -112,6 +112,9 @@ pub(crate) fn insert_secret_requests(
 ) {
     frame.insert("canAttachSecret".into(), json!(owner_view));
     let mut views = store::list_for_session(project_id, session_id);
+    if crate::autopilot::is_supervisor_project_id(project_id) {
+        views.clear();
+    }
     if !owner_view {
         for view in &mut views {
             view.dismissible = false;
@@ -290,6 +293,11 @@ async fn create(
     let project_id = required(params, "projectId")?;
     let session_id = required(params, "sessionId")?;
     require_own_session(caller, &project_id, &session_id)?;
+    if crate::autopilot::is_supervisor_project_id(&project_id) {
+        return Err(DomainStateError::bad_request(
+            crate::autopilot::NOBODY_READS_THIS_CHAT,
+        ));
+    }
     let timeout = params
         .get("timeoutMs")
         .and_then(Value::as_u64)

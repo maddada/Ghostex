@@ -122,6 +122,10 @@ pub(crate) fn attention_state_alerts_for(
 
 /// Stamps `attention.alerts` on one presentation session, once its coordinator fields are in.
 pub(crate) fn insert_attention_alerts(session: &mut Value, is_background: bool) {
+    if crate::autopilot::never_asks(session) {
+        leave_out_every_ask(session);
+        return;
+    }
     if session.get("isFlowChat").and_then(Value::as_bool) == Some(true) {
         keep_quiet(session, "flow");
         return;
@@ -198,6 +202,41 @@ fn keep_quiet(session: &mut Value, by: &str) {
         .filter(|value| value.is_object())
     {
         attention["alerts"] = Value::Bool(false);
+    }
+}
+
+/// Autopilot's own chat shows no dot and alerts nowhere, whatever it stopped on: nobody reads it
+/// (`autopilot::never_asks`). A supervisor that can't work is in Autopilot's log.
+fn leave_out_every_ask(session: &mut Value) {
+    let Some(row) = session.as_object_mut() else {
+        return;
+    };
+    for state in [
+        "stuckSince",
+        "stuckHandledBy",
+        "blockedSince",
+        "blockedAlertedBy",
+        "blockedReason",
+    ] {
+        row.remove(state);
+    }
+    for (flag, off) in [
+        ("awaitingApproval", Value::Bool(false)),
+        ("awaitingAnswer", Value::Bool(false)),
+        ("pendingQuestionCount", Value::from(0)),
+    ] {
+        if row.contains_key(flag) {
+            row.insert(flag.to_string(), off);
+        }
+    }
+    if row.get("activity").and_then(Value::as_str) == Some("attention") {
+        row.insert("activity".to_string(), Value::from("idle"));
+    }
+    if let Some(attention) = row.get_mut("attention").and_then(Value::as_object_mut) {
+        attention.insert("kind".to_string(), Value::from("finished"));
+        attention.insert("acknowledged".to_string(), Value::Bool(true));
+        attention.insert("alerts".to_string(), Value::Bool(false));
+        attention.remove("handoverNeedsYou");
     }
 }
 

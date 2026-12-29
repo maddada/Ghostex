@@ -57,6 +57,13 @@ fn remember(project_id: &str, session_id: &str, record: &NeedsYouRecord) {
 /// frame or read result. Always present, so an empty list clears a row on every client; a client
 /// from before 2026-11-16 ignores the key.
 pub(crate) fn insert_needs_you(frame: &mut Map<String, Value>, project_id: &str, session_id: &str) {
+    if crate::autopilot::is_supervisor_project_id(project_id) {
+        frame.insert(
+            "needsYou".to_string(),
+            store::frame_value(&NeedsYouRecord::default()),
+        );
+        return;
+    }
     let key = frame_key(project_id, session_id);
     let cached = frames()
         .lock()
@@ -421,6 +428,11 @@ pub(crate) fn handle_needs_you_request_with_window(
     }
     require_writer(caller, &project_id, &session_id)?;
     let op = text(params, "op");
+    if matches!(op.as_str(), "add" | "status")
+        && crate::autopilot::is_supervisor_project_id(&project_id)
+    {
+        return Err(bad(crate::autopilot::NOBODY_READS_THIS_CHAT));
+    }
     let key = (project_id.clone(), session_id.clone());
     let thread = super::thread::coordinator_of(db, &key);
     match op.as_str() {
@@ -991,6 +1003,9 @@ pub(crate) fn handle_needs_you_request_with_window(
             if after_approval::is_card(db, &project_id, &session_id, &tag) {
                 return Err(bad(after_approval::ONLY_THE_USER));
             }
+            if crate::autopilot::is_handed_question(&state.paths, &project_id, &session_id, &tag) {
+                return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
+            }
             if crate::coordinators::main_import_confirm::is_pending_tag(
                 db,
                 &(project_id.clone(), session_id.clone()),
@@ -1149,6 +1164,10 @@ pub(crate) fn add_ghostex_question_item(
     };
     file_question_item(state, db, repository, project_id, session_id, new)
 }
+
+/// What an agent hears about a card Autopilot handed over (server/src/server/autopilot_ask.rs).
+const ONLY_THE_USER_ANSWERS_AUTOPILOT: &str =
+    "Autopilot asked the user this, so only they answer it or put it away.";
 
 /// A question Ghostex asks for itself and acts on the answer of (accounts/reset_asks/).
 pub(crate) struct GhostexQuestion {
@@ -1777,6 +1796,12 @@ pub(crate) fn route_board_answer(
             "Only the user can snooze this question about their limit resets.",
         ));
     }
+    if !owner_caller
+        && matches!(op.as_str(), "snooze" | "unsnooze" | "restore")
+        && crate::autopilot::is_handed_question(&state.paths, &project_id, &session_id, &tag)
+    {
+        return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
+    }
     match op.as_str() {
         "snooze" => {
             let length = match SnoozeFor::from_params(params) {
@@ -1916,6 +1941,11 @@ pub(crate) fn route_board_answer(
     }
     if !owner_caller && after_approval::is_card(db, &project_id, &session_id, &tag) {
         return Err(bad(after_approval::ONLY_THE_USER));
+    }
+    if !owner_caller
+        && crate::autopilot::is_handed_question(&state.paths, &project_id, &session_id, &tag)
+    {
+        return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
     }
     if !owner_caller
         && crate::coordinators::main_import_confirm::is_pending_tag(db, &coord_key, &tag)
@@ -2317,6 +2347,12 @@ pub(crate) fn withdraw_todos_with(
                 // Ghostex asked it, not this session: only the user takes it off their list.
                 !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
                     && !after_approval::is_card(db, project_id, session_id, &item.tag)
+                    && !crate::autopilot::is_handed_question(
+                        &state.paths,
+                        project_id,
+                        session_id,
+                        &item.tag,
+                    )
                     && !crate::coordinators::main_import_confirm::is_pending_tag(
                         db,
                         &(project_id.to_string(), session_id.to_string()),

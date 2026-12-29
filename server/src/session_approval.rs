@@ -164,9 +164,10 @@ pub fn session_agent_waits_on_user(session: &Value) -> bool {
 /// a connector or media card, or an agent that only said so. A finished turn's attention alone is
 /// not a wait.
 pub fn session_waits_on_user(session: &Value, generated_at: &str) -> bool {
-    session_awaits_approval(session, generated_at)
-        || session_agent_waits_on_user(session)
-        || crate::presentation::turn_end_waits_on_user(session, generated_at)
+    !crate::autopilot::never_asks(session)
+        && (session_awaits_approval(session, generated_at)
+            || session_agent_waits_on_user(session)
+            || crate::presentation::turn_end_waits_on_user(session, generated_at))
 }
 
 #[cfg(test)]

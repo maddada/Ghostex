@@ -630,6 +630,7 @@ fn resume_input_for(
                     session_is_coordinator(&runtime_settings),
                     workspace_note.as_ref(),
                     &extra_folders,
+                    crate::autopilot::never_asks(session),
                 )
             })
         })
@@ -801,12 +802,17 @@ fn resume_input_for(
                 .and_then(Value::as_bool)
                 == Some(true)
                 || super::is_lean_worker(Some(&runtime_settings));
-            let (append_system_prompt_file, developer_instructions) = super::acp_launch_note(
-                fam,
-                session_is_coordinator(&runtime_settings),
-                thread_marked_handovers,
-                workspace_note.as_ref(),
-            );
+            let (append_system_prompt_file, developer_instructions) =
+                if crate::autopilot::never_asks(session) {
+                    (None, None)
+                } else {
+                    super::acp_launch_note(
+                        fam,
+                        session_is_coordinator(&runtime_settings),
+                        thread_marked_handovers,
+                        workspace_note.as_ref(),
+                    )
+                };
             let session_pin = read_text_value(session, "projectId")
                 .or_else(|| read_text_value(project, "projectId"))
                 .zip(read_text_value(session, "sessionId"))

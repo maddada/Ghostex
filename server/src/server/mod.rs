@@ -120,6 +120,7 @@ pub mod agent_prompt_search_http;
 pub(crate) mod agentbox_http;
 mod app_state;
 mod autopilot_answers;
+mod autopilot_ask;
 mod autopilot_checkup;
 mod autopilot_command_phrases;
 mod autopilot_command_prose;

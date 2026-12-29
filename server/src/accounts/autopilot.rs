@@ -300,6 +300,159 @@ pub(crate) fn agent_has_room(
     provider_has_eligible_room_for_model(&registry, &snapshot, provider, model)
 }
 
+/// How full an account may be at most for the supervisor to come back to its agent: close to the
+/// limit it would only have to leave again.
+const ROOM_TO_COME_BACK_PERCENT: f64 = 90.0;
+
+/// What Ghostex knows about an agent's room for `model`, for the supervisor that already runs on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentRoom {
+    /// An account it may use has room ([`agent_has_room`]).
+    Room,
+    /// No account it may use has a current reading with room, but one of them could not be read
+    /// just now (its login is being renewed, its usage page did not answer) and was not full when
+    /// last read.
+    Unread,
+    /// Every account it may use is at its limit, signed out or gone.
+    Full,
+}
+
+/// Whether `account` is signed in and its last reading, however old, has no window that is still
+/// full: a full one whose reset has passed since counts as free again.
+fn unread_but_not_full(account: &DiscoveredAccount, model: Option<&str>, now_ms: i64) -> bool {
+    account.status == "ready"
+        && account.usage_error.is_some()
+        && account
+            .limits()
+            .filter(|window| window_applies_to_model(window, model))
+            .all(|window| {
+                window.used_percent < 100.0
+                    || window
+                        .resets_at
+                        .as_deref()
+                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                        .is_some_and(|at| at.timestamp_millis() <= now_ms)
+            })
+}
+
+fn provider_room_for_model(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    model: Option<&str>,
+    now_ms: i64,
+) -> AgentRoom {
+    if provider_has_eligible_room_for_model(registry, snapshot, provider, model) {
+        return AgentRoom::Room;
+    }
+    if eligible_accounts(registry, snapshot, provider)
+        .iter()
+        .any(|account| unread_but_not_full(account, model, now_ms))
+    {
+        AgentRoom::Unread
+    } else {
+        AgentRoom::Full
+    }
+}
+
+/// The accounts of `provider` Autopilot may use, as last read: the saved ones it may switch to, or
+/// every one found when none is saved.
+fn eligible_accounts<'a>(
+    registry: &Registry,
+    snapshot: &'a Snapshot,
+    provider: Provider,
+) -> Vec<&'a DiscoveredAccount> {
+    let saved: Vec<_> = registry
+        .accounts
+        .iter()
+        .filter(|account| account.provider == provider)
+        .collect();
+    snapshot
+        .accounts
+        .iter()
+        .filter(|account| account.provider == provider)
+        .filter(|account| {
+            saved.is_empty()
+                || saved.iter().any(|saved| {
+                    saved.auto_switchable() && super::endpoint::account_id(account) == saved.id
+                })
+        })
+        .collect()
+}
+
+fn provider_has_room_to_come_back(
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    model: Option<&str>,
+) -> bool {
+    // Nothing read yet says nothing about room.
+    if snapshot.fetched_at.is_none() {
+        return false;
+    }
+    let accounts = eligible_accounts(registry, snapshot, provider);
+    if accounts.is_empty() {
+        // The agent's plain login: Ghostex reads no usage for it.
+        return provider_has_eligible_room_for_model(registry, snapshot, provider, model);
+    }
+    accounts.iter().any(|account| {
+        account.status == "ready"
+            && (account.usage_error.is_none() || account.long_token && account.usage_stale)
+            && !account.usage.is_empty()
+            && account
+                .limits()
+                .filter(|window| window_applies_to_model(window, model))
+                .all(|window| window.used_percent <= ROOM_TO_COME_BACK_PERCENT)
+    })
+}
+
+/// What Ghostex knows about `agent`'s room on `model`.
+///
+/// CDXC:Autopilot 2026-12-30 WHY:
+/// The supervisor left Claude for Codex while two Claude accounts had most of their week left: an account whose usage could not be read for a moment counted like one at its limit. A supervisor that runs leaves its agent only when that agent is really out of room ([`AgentRoom::Full`]).
+pub(crate) fn agent_room(
+    paths: &crate::paths::GxserverPaths,
+    agent: &str,
+    model: Option<&str>,
+) -> AgentRoom {
+    if let (Some(provider), Some((registry, snapshot))) = (tracked_provider(agent), read_now(paths))
+    {
+        return provider_room_for_model(
+            &registry,
+            &snapshot,
+            provider,
+            model,
+            chrono::Utc::now().timestamp_millis(),
+        );
+    }
+    if agent_has_room(paths, agent, model) {
+        AgentRoom::Room
+    } else {
+        AgentRoom::Full
+    }
+}
+
+/// Whether `agent` has enough room on `model` for the supervisor to come back to it: an account it
+/// may use with a current reading and every window at most [`ROOM_TO_COME_BACK_PERCENT`] used.
+pub(crate) fn agent_has_room_to_come_back(
+    paths: &crate::paths::GxserverPaths,
+    agent: &str,
+    model: Option<&str>,
+) -> bool {
+    let Some(provider) = tracked_provider(agent) else {
+        return agent_has_room(paths, agent, model);
+    };
+    read_now(paths).is_some_and(|(registry, snapshot)| {
+        provider_has_room_to_come_back(&registry, &snapshot, provider, model)
+    })
+}
+
+fn read_now(paths: &crate::paths::GxserverPaths) -> Option<(Registry, Snapshot)> {
+    let snapshot = super::runtime::current_snapshot();
+    let db = crate::storage::open_gxserver_database(paths).ok()?;
+    Some((store::read(&db).ok()?, snapshot))
+}
+
 thread_local! {
     static SWITCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

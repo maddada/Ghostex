@@ -159,10 +159,11 @@ fn read(paths: &GxserverPaths) -> Option<Value> {
             running += 1;
             running_projects.insert(session["projectId"].as_str().unwrap_or_default());
         }
-        if crate::session_approval::session_awaits_approval(session, &now)
-            || crate::session_approval::session_awaits_answer(session)
-            || (live && waits_on_questions(session))
-            || activity == "attention"
+        if !crate::autopilot::never_asks(session)
+            && (crate::session_approval::session_awaits_approval(session, &now)
+                || crate::session_approval::session_awaits_answer(session)
+                || (live && waits_on_questions(session))
+                || activity == "attention")
         {
             needs_you += 1;
         }

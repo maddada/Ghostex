@@ -273,7 +273,7 @@ fn enqueue_row_alert(
     kind: AlertKind,
     route: PushRoute,
 ) {
-    if crate::flow_agent::is_flow_chat(session) {
+    if crate::flow_agent::is_flow_chat(session) || crate::autopilot::never_asks(session) {
         return;
     }
     let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();

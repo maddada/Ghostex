@@ -18,9 +18,18 @@ pub(crate) fn unanswered_at(state: &ChatState, now_ms: i64) -> Vec<&Asker> {
         .collect()
 }
 
+/// Whether this is Autopilot's own chat (gxserver's `autopilot.ownChat`, server/src/autopilot/mod.rs):
+/// nobody reads it, so nothing written there waits for an answer.
+pub(super) fn asks_nobody(state: &ChatState) -> bool {
+    crate::extras::autopilot::flag(state, "ownChat") == Some(true)
+}
+
 /// The forms and question pages no answer, withdrawal or later question has settled yet, For later
 /// ones included and removed ones left out, oldest first.
 pub fn waiting(state: &ChatState) -> Vec<&Asker> {
+    if asks_nobody(state) {
+        return Vec::new();
+    }
     let removed = crate::questions::later::removed_ids(state);
     // A question a work item asks waits on its card, not here (`extras::work_cards::card_tags`).
     let cards = crate::extras::work_cards::card_tags(state);
@@ -140,6 +149,9 @@ pub(crate) fn all_unanswered_at(state: &ChatState, now_ms: i64) -> Vec<Asker> {
 /// Every waiting form or question page across the whole conversation, including those put off For
 /// later or snoozed (older index entries plus loaded transcript rows), oldest first.
 pub(crate) fn all_waiting(state: &ChatState) -> Vec<Asker> {
+    if asks_nobody(state) {
+        return Vec::new();
+    }
     let later = crate::questions::later::later_ids(state);
     let removed = crate::questions::later::removed_ids(state);
     let cards = crate::extras::work_cards::card_tags(state);

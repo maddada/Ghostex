@@ -170,6 +170,9 @@ pub(crate) fn observe_program_error(state: &AppState, result: &Value) {
         .map(str::to_string);
     let outcome = open_repository(state).and_then(|(db, server_id)| {
         let repository = DomainRepository::new(&db, server_id);
+        if crate::autopilot::never_asks(session) {
+            return Ok(false);
+        }
         match worker_failure(&repository, session, false) {
             WorkerFailure::NoRow => {
                 crate::push::announce_worker_event(
@@ -226,7 +229,11 @@ pub(crate) fn store_failure_notice(
         .and_then(|recovery| recovery.get("trigger"))
         .and_then(Value::as_str)
         == Some("accountDisabled");
-    let route = worker_failure(repository, session, sign_in);
+    let route = if crate::autopilot::never_asks(session) {
+        WorkerFailure::NoRow
+    } else {
+        worker_failure(repository, session, sign_in)
+    };
     let sql = |error: rusqlite::Error| DomainStateError {
         code: "internalError",
         message: format!("SQLite gxserver state error: {error}"),

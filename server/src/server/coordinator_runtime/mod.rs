@@ -32,6 +32,7 @@ use super::{
     coordinator_remote_runtime, coordinator_upkeep, session_stall_runtime, side_chat_http,
 };
 
+mod autopilot_question;
 mod board_http;
 mod convert_http;
 mod deliver;
@@ -52,6 +53,7 @@ mod thread_note_http;
 mod tick;
 mod turn_reading;
 
+pub(in crate::server) use autopilot_question::ask_coordinator_about_thread;
 pub(crate) use board_http::*;
 pub(crate) use convert_http::*;
 use deliver::*;

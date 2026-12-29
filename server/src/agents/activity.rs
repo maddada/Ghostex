@@ -750,6 +750,11 @@ fn coordinator_session_start_context_for_key(
             && read_text(params, "eventName")
                 .is_some_and(|event| event.eq_ignore_ascii_case("agentSpawn")));
     let session_runtime = session.get("runtimeSettings").and_then(Value::as_object);
+    // Autopilot's supervisor works by its own playbook: the notes for chats tell it to put questions
+    // to the user where nobody reads them (`autopilot::never_asks`).
+    if crate::autopilot::never_asks(session) {
+        return Ok(None);
+    }
     // CDXC:MultiRepo 2026-11-27: an agent starting in a folder with several repos is told which
     // repos are there and to commit each one on its own (multi_repo/note.rs). A resume or fork
     // already holds it.

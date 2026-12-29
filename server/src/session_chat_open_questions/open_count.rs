@@ -11,12 +11,18 @@ pub(crate) const RUNTIME_KEY: &str = "sessionChatOpenQuestions";
 /// excluded even if the stored `sessionChatOpenQuestions` record has not been refreshed from the
 /// transcript yet, so snoozed asks never feed the pink dot until their snooze ends.
 pub(crate) fn open_question_count(session: &Value) -> usize {
+    if crate::autopilot::never_asks(session) {
+        return 0;
+    }
     recorded_count(session, "ids", "count", &read_ping_question_ids(session))
 }
 
 /// The forms and pages this session's Inbox lists as waiting, as last recorded: not the ones put
 /// off For later, removed or opened.
 pub(crate) fn open_question_ids(session: &Value) -> Vec<String> {
+    if crate::autopilot::never_asks(session) {
+        return Vec::new();
+    }
     let skipped: HashSet<String> = [
         later_ids(session),
         removed_ids(session),
@@ -42,6 +48,9 @@ pub(crate) fn open_question_ids(session: &Value) -> Vec<String> {
 ///
 /// CDXC:VoiceMode 2026-12-23 WHY: the voice agent announces a finished turn as waiting on a question only for the questions of that turn, the rule the notifications already follow ("Questions from earlier turns never notify again", the Notifications DECISION at the top of this file). What it lists counts every open question, as the pink dot does (`ForYou` in voice_agent/sessions.rs).
 pub(crate) fn latest_open_question_count(session: &Value) -> Option<usize> {
+    if crate::autopilot::never_asks(session) {
+        return Some(0);
+    }
     let Some(record) = session.pointer(&format!("/runtimeSettings/{RUNTIME_KEY}")) else {
         return Some(0);
     };

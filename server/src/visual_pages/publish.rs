@@ -299,6 +299,14 @@ fn publish_page_detailed(
             (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
             _ => None,
         });
+    if raw_publisher
+        .as_ref()
+        .is_some_and(|(project_id, _)| crate::autopilot::is_supervisor_project_id(project_id))
+    {
+        return Err(PublishError::Refused(
+            crate::autopilot::NOBODY_READS_THIS_CHAT.to_string(),
+        ));
+    }
     // Coordinators v2 and Leads: when an unresolved local worker thread or linked lead worker
     // publishes a validated page via `ghostex show`, publish it directly onto its parent
     // coordinator's Inbox or lead's chat (`sessionRef = target_ref`) with `fromThread` and

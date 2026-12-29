@@ -156,6 +156,11 @@ pub(crate) fn create_notification_endpoint(
                 "Session \"{session_id}\" was not found in project \"{project_id}\"."
             ))
         })?;
+    if crate::autopilot::never_asks(&session) {
+        return Err(DomainStateError::bad_request(
+            crate::autopilot::NOBODY_READS_THIS_CHAT,
+        ));
+    }
     let canonical_project_id = session
         .get("projectId")
         .and_then(Value::as_str)

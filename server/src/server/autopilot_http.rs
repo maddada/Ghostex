@@ -28,8 +28,9 @@
 //!   narrows what Autopilot does.
 //! - `op: "decide"`: the supervisor's decision for one session (`ghostex autopilot decide`):
 //!   `projectId`, `sessionId`, and `answers` (one pick per open question, in order), `message`
-//!   (sent to it as the user's), `reload: true` (reload it on its own conversation), `leave` (a
-//!   note: left for the user), or for a removal Claude flagged as dangerous that Autopilot handed
+//!   (sent to it as the user's), `reload: true` (reload it on its own conversation), `ask` (a
+//!   question only the user can decide, with its `choices` and the `recommended` one: it goes to the
+//!   chat it is about, autopilot_ask.rs), `leave` (a note: left as it is), or for a removal Claude flagged as dangerous that Autopilot handed
 //!   it, `approve: true` or `decline` (a note telling the agent what to do instead). Ghostex
 //!   applies it and logs it; the supervisor never answers a prompt or types into a session itself.
 //!
@@ -553,7 +554,7 @@ fn read_view(
         "summary": autopilot::summary(&state.paths, since_ms),
         "log": autopilot::read_log(&state.paths, limit),
         "watching": super::autopilot_runtime::autopilot_runtime_watching(),
-        "supervisor": supervisor_view(state),
+        "supervisor": supervisor_view(state, config),
         // The Supervisor model and When it's at its limit rows' buttons (logo, model, effort).
         "supervisorLabels": super::autopilot_supervisor_menu::labels(config),
         // The question waits this computer takes, Right away (0) among them; the phone offers Right
@@ -563,9 +564,13 @@ fn read_view(
 }
 
 /// The supervisor's session and wakes, with `label` naming the agent and model it runs on for the
-/// status line ("Antigravity, Orchestrator (Neon)").
-fn supervisor_view(state: &AppState) -> Value {
+/// status line ("Antigravity, Orchestrator (Neon)"), and `standIn`, the line that says why it runs on
+/// something else than the user's first choice, only while it does.
+fn supervisor_view(state: &AppState, config: &AutopilotConfig) -> Value {
     let mut view = super::autopilot_judge::supervisor_view(&state.paths);
+    if let Some(line) = super::autopilot_judge::stand_in_line(&state.paths, config) {
+        view["standIn"] = json!(line);
+    }
     if let Some(record) = autopilot::read_supervisor_record(&state.paths) {
         let label = super::autopilot_supervisor_menu::pick_label(&autopilot::SupervisorPick::new(
             &record.agent,
@@ -650,6 +655,7 @@ async fn decide(
         .unwrap_or_default();
     let message = text(params, "message");
     let leave = text(params, "leave");
+    let ask = super::autopilot_ask::Question::of(params)?;
     let reload = params.get("reload").and_then(Value::as_bool) == Some(true);
     let approve = params.get("approve").and_then(Value::as_bool) == Some(true);
     let decline = text(params, "decline");
@@ -657,6 +663,16 @@ async fn decide(
         return Err(DomainStateError::bad_request(
             "Give one answer: --approve or --decline, not both.",
         ));
+    }
+    if ask.is_some()
+        && (approve
+            || decline.is_some()
+            || reload
+            || !answers.is_empty()
+            || message.is_some()
+            || leave.is_some())
+    {
+        return Err(DomainStateError::bad_request("Give --ask on its own."));
     }
     if approve || decline.is_some() {
         return decide_flagged(state, caller, &key, text(params, "check"), approve, decline).await;
@@ -688,14 +704,14 @@ async fn decide(
     // Ghostex question form): the supervisor neither answers it nor acts on the session while it
     // waits. Blocking: a Native chat's host is asked which card it waits on.
     let taken = {
-        let (state, key) = (state.clone(), key.clone());
+        let (state, key, session) = (state.clone(), key.clone(), session.clone());
         tokio::task::spawn_blocking(move || {
             super::autopilot_answers::waiting_card_taken_back(&state, &session, &key)
         })
         .await
         .unwrap_or(false)
     };
-    if taken && (!answers.is_empty() || message.is_some() || reload) {
+    if taken && (!answers.is_empty() || message.is_some() || reload || ask.is_some()) {
         return Err(DomainStateError {
             code: "invalidState",
             message:
@@ -705,7 +721,7 @@ async fn decide(
     }
     // A bot's conversation is a chat, not a task: Autopilot types nothing into it (CDXC:Bots
     // 2026-11-08, bot_projects.rs).
-    if bot && (message.is_some() || !answers.is_empty() || reload) {
+    if bot && (message.is_some() || !answers.is_empty() || reload || ask.is_some()) {
         return Err(DomainStateError {
             code: "invalidState",
             message: "That is a bot's conversation: Autopilot never sends it anything.".to_string(),
@@ -715,7 +731,18 @@ async fn decide(
         code: "invalidState",
         message,
     };
-    let did = if !answers.is_empty() {
+    // A note about a session where nothing waits for the user stays a quiet line in the log.
+    let waits =
+        crate::session_approval::session_waits_on_user(&session, &crate::coordinators::now_iso());
+    let mut outcome = autopilot::Outcome::Done;
+    let did = if let Some(question) = &ask {
+        let handed =
+            super::autopilot_ask::hand_over(state, caller, &key, session, question).await?;
+        if handed == super::autopilot_ask::Handed::Card {
+            outcome = autopilot::Outcome::Parked;
+        }
+        handed.did(question)
+    } else if !answers.is_empty() {
         super::autopilot_runtime::answer_with_picks(state, &key, &answers)
             .await
             .map_err(failed)?
@@ -732,11 +759,17 @@ async fn decide(
         super::autopilot_runtime::reload(state, &key)
             .await
             .map_err(failed)?
-    } else if let Some(note) = leave.clone() {
-        format!("Left it for you: {note}")
+    } else if let Some(note) = &leave {
+        if waits {
+            outcome = autopilot::Outcome::Parked;
+            format!("Left it for you: {note}")
+        } else {
+            outcome = autopilot::Outcome::LeftAlone;
+            format!("Left it alone: {note}")
+        }
     } else {
         return Err(DomainStateError::bad_request(
-            "Give --answer (once per question), --message, --reload, --leave, or for a card handed to you to check --approve or --decline.",
+            "Give --answer (once per question), --message, --reload, --ask, --leave, or for a card handed to you to check --approve or --decline.",
         ));
     };
     autopilot::append_log(
@@ -751,11 +784,7 @@ async fn decide(
             did: did.clone(),
             rule: "supervisor".to_string(),
             why: String::new(),
-            outcome: if leave.is_some() && answers.is_empty() {
-                autopilot::Outcome::Parked
-            } else {
-                autopilot::Outcome::Done
-            },
+            outcome,
         },
     );
     if let Some(note) = leave.as_deref().filter(|_| answers.is_empty()) {

@@ -317,6 +317,7 @@ fn now_ms() -> i64 {
 pub(crate) fn start_autopilot_runtime(state: Arc<AppState>) {
     let _ = autopilot::read_config(&state.paths);
     super::autopilot_judge::restore_title_at_start(&state);
+    super::autopilot_judge::quiet_own_chat_at_start(&state);
     let memory = Arc::new(Mutex::new(Memory::default()));
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
@@ -603,6 +604,15 @@ fn checkup(
         let Some((why, detail)) = found else {
             continue;
         };
+        // Finished work and a question handed over that still waits need no second look.
+        let waiting = crate::session_needs_you::open_tags(session);
+        if work_is_closed(state, &key)
+            || autopilot::asked_about(&state.paths, &key.0, &key.1)
+                .iter()
+                .any(|asked| waiting.contains(&asked.tag))
+        {
+            continue;
+        }
         pilot.acted.push((Kind::Checkup, now));
         super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
             title: text_field(session, "title"),
@@ -1280,14 +1290,16 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             })
             .await;
             // What no rule could move gets a look from the supervisor: it may know what to tell it.
-            super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
-                key: key.clone(),
-                title: plan.title.clone(),
-                project: plan.project.clone(),
-                why: "Ghostex's rules couldn't keep it moving and left it for the user."
-                    .to_string(),
-                detail: format!("What Ghostex saw: {}", plan.saw),
-            });
+            if !work_is_closed(&state, &key) {
+                super::autopilot_judge::queue_judgment(super::autopilot_judge::JudgmentItem {
+                    key: key.clone(),
+                    title: plan.title.clone(),
+                    project: plan.project.clone(),
+                    why: "Ghostex's rules couldn't keep it moving and left it for the user."
+                        .to_string(),
+                    detail: format!("What Ghostex saw: {}", plan.saw),
+                });
+            }
             finish(&memory, &key, None, now, |_| {});
             return;
         }

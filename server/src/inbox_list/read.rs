@@ -188,6 +188,9 @@ fn print_of(
     coordinator: bool,
     key: &SessionKey,
 ) -> Option<u64> {
+    if crate::autopilot::never_asks(session) {
+        return None;
+    }
     let (project_id, session_id) = (key.0.as_str(), key.1.as_str());
     let runtime = &session["runtimeSettings"];
     let approval = crate::session_approval::session_awaits_approval(session, now);

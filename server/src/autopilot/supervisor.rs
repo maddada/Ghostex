@@ -37,6 +37,25 @@ pub struct SupervisorRecord {
     /// The model it started on; empty in a record from before any model could be picked.
     #[serde(default)]
     pub model: String,
+    /// When it last moved from one agent or model to another (Unix ms); 0 when it never did.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub moved_at_ms: i64,
+    /// The agent and model it left because they were at their usage limit, while it runs on a
+    /// stand-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_at_limit: Option<LeftAtLimit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftAtLimit {
+    pub agent: String,
+    #[serde(default)]
+    pub model: String,
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
 }
 
 impl SupervisorRecord {
@@ -52,6 +71,51 @@ pub fn starts_without_asking(session: &Value) -> bool {
         return false;
     };
     supervisor_session().is_some_and(|(p, s)| p == project_id && s == session_id)
+}
+
+/// Whether this is Autopilot's own chat, which nobody reads: nothing in it is ever an ask of the
+/// user. Takes a stored session or its presentation row; an earlier supervisor of the same Autopilot
+/// project counts too.
+///
+/// CDXC:Autopilot 2026-12-30 DECISION:
+/// User, on a question the supervisor had put to them in its own chat: "how to make autopilot not ask me here? instead we should show it in the session/coordinator inbox never in the autopilot session / user never opens autopilot session that's how it should be". So a question form, question tool, to-do, Live page, secret request, approval or closing question there is no ask: no card in the Inbox, dot, badge, bell row, sound or push, on any client. What only the user can decide goes to the chat it is about (`ghostex autopilot decide … --ask`, server/src/server/autopilot_ask.rs). Supersedes, for the supervisor alone, "if it ever needs the user, that stays an ask" of the 2026-12-06 decision (server/src/worker_alerts.rs).
+pub fn never_asks(session: &Value) -> bool {
+    session
+        .pointer(&format!("/runtimeSettings/{SUPERVISOR_LAUNCH_KEY}"))
+        .and_then(Value::as_bool)
+        == Some(true)
+        || session
+            .get("projectId")
+            .and_then(Value::as_str)
+            .is_some_and(is_supervisor_project_id)
+}
+
+/// What the supervisor hears when it tries to ask in its own chat, whatever it tried with.
+pub const NOBODY_READS_THIS_CHAT: &str = "Not shown to anyone: nobody reads Autopilot's own chat. When only the user can decide something, hand it to the chat it is about: ghostex autopilot decide <project-id> <session-id> --ask \"<question>\" --choice \"<answer>\" --choice \"<answer>\" --recommended \"<answer>\". Otherwise decide it yourself, or leave the session as it is.";
+
+/// Whether the project with this id is the one the supervisor runs in.
+#[cfg(not(test))]
+pub fn is_supervisor_project_id(project_id: &str) -> bool {
+    // Asked for every row of a presentation, so it reads the kept record without copying it.
+    let known = |record: &Option<SupervisorRecord>| {
+        record
+            .as_ref()
+            .is_some_and(|record| record.project_id == project_id)
+    };
+    if let Some(record) = cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return known(record);
+    }
+    known(&read_record(own_paths()))
+}
+
+/// Tests never read this computer's own supervisor.
+#[cfg(test)]
+pub fn is_supervisor_project_id(_project_id: &str) -> bool {
+    false
 }
 
 /// The record as last read or written by this process (`None` inside: there is none).
@@ -287,4 +351,41 @@ pub fn keeps_ghostex_title(session: &Value) -> bool {
         return false;
     };
     supervisor_session().is_some_and(|(p, s)| p == project_id && s == session_id)
+}
+
+#[cfg(test)]
+mod never_asks_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A to-do, an open form and a waiting question tool: in any chat the user is asked, in the
+    /// supervisor's nobody is. The question tool still counts as open for what sends messages, which
+    /// must not type into it.
+    #[test]
+    fn nothing_in_the_supervisors_chat_is_an_ask() {
+        let session = |supervisor: bool| {
+            let mut session = json!({
+                "projectId": "P1",
+                "sessionId": "G1",
+                "lifecycleState": "running",
+                "runtimeSettings": {
+                    "sessionNeedsYou": { "open": [{ "tag": "Q1", "title": "Keep it?" }] },
+                    "sessionChatOpenQuestions": { "ids": ["f1"], "count": 1 },
+                },
+            });
+            if supervisor {
+                session["runtimeSettings"][SUPERVISOR_LAUNCH_KEY] = json!(true);
+            }
+            session
+        };
+        let asks = |session: &Value| {
+            (
+                never_asks(session),
+                crate::session_needs_you::has_any(session),
+                crate::session_chat_open_questions::open_question_count(session) > 0,
+            )
+        };
+        assert_eq!(asks(&session(false)), (false, true, true));
+        assert_eq!(asks(&session(true)), (true, false, false));
+    }
 }

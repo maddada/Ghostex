@@ -391,6 +391,19 @@ pub(crate) fn notification_session_id(db: &Connection, id: &str) -> DomainResult
     .map_err(sql_error)
 }
 
+/// Marks every unread row of a project read, its questions too: nobody reads the chats of the
+/// project Autopilot's supervisor runs in (`autopilot::never_asks`).
+pub(crate) fn mark_every_project_notification_read(
+    db: &Connection,
+    project_id: &str,
+) -> DomainResult<usize> {
+    db.execute(
+        "UPDATE notification_feed SET readAt = ?1, seenAt = COALESCE(seenAt, ?1), deferredAt = NULL WHERE projectId = ?2 AND readAt IS NULL",
+        params![now_iso(), project_id],
+    )
+    .map_err(sql_error)
+}
+
 /// A project was unmuted (inbox_list/mutes.rs): its finished and failed turns are old news, so they
 /// are read. What still waits stays as it was: a question, a message that was not sent, a worker's
 /// question, and a row the user pushed back.
@@ -777,7 +790,8 @@ fn approval_waits(db: &Connection, project_id: &str, session_id: &str) -> Domain
     Ok(repository
         .get_session(project_id, session_id)?
         .is_some_and(|session| {
-            crate::session_approval::session_awaits_reported_approval(&session, &now_iso())
+            !crate::autopilot::never_asks(&session)
+                && crate::session_approval::session_awaits_reported_approval(&session, &now_iso())
         }))
 }
 

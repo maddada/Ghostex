@@ -508,7 +508,8 @@ pub(super) fn session_info(
             .then_some(VoiceState::WaitingOnApproval),
         attention: attention::attention(session, thread),
         turn_over: thread == ThreadState::Finished,
-        question_card: crate::session_approval::session_awaits_answer(session)
+        question_card: !crate::autopilot::never_asks(session)
+            && crate::session_approval::session_awaits_answer(session)
             && !crate::session_approval::session_holds_permission_card(session)
             && !crate::model_switch_question::writes_summary(session),
         muted: (projects.iter()).any(|project| project.project_id == project_id && project.muted),

@@ -502,6 +502,11 @@ impl AutopilotTab {
             .view
             .as_ref()
             .is_some_and(|view| view["supervisorLabels"].is_object());
+        let stand_in = self
+            .view
+            .as_ref()
+            .and_then(|view| view["supervisor"]["standIn"].as_str())
+            .map(str::to_owned);
         let mut rows = if pickers {
             let automatic = self
                 .view
@@ -511,9 +516,11 @@ impl AutopilotTab {
                 self.supervisor_pick_row(
                     p,
                     supervisor_picker::Slot::Supervisor,
+                    // The hint says what it uses instead of the pick, and why, only while it does; its
+                    // line keeps its height, so nothing moves when it comes or goes.
                     RowSpec::new("Supervisor model").description(
                         "The agent that wakes only for judgment calls. It runs commands without asking and starts on whichever of your accounts has room.",
-                    ),
+                    ).hint(stand_in.clone().unwrap_or_else(|| "\u{a0}".to_string())),
                     window,
                     cx,
                 ),
@@ -634,8 +641,14 @@ impl AutopilotTab {
                     .unwrap_or_else(|| {
                         if agent == "codex" { "Codex" } else { "Claude" }.to_string()
                     });
+                // The hint under Supervisor model already says what it runs on.
+                let runs_on = if stand_in.is_some() && pickers {
+                    String::new()
+                } else {
+                    format!("Runs on {label}. ")
+                };
                 format!(
-                    "Runs on {label}. Woken {} time{}{}{}.",
+                    "{runs_on}Woken {} time{}{}{}.",
                     wakes,
                     if wakes == 1 { "" } else { "s" },
                     supervisor["lastWakeAt"]

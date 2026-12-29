@@ -114,6 +114,9 @@ pub(super) fn indexed_waiting_at<'a>(
     entries: &'a [ResourceEntry],
     now_ms: i64,
 ) -> Vec<&'a ResourceEntry> {
+    if super::waiting::asks_nobody(state) {
+        return Vec::new();
+    }
     let later = crate::questions::later::later_ids_at(state, now_ms);
     let removed = crate::questions::later::removed_ids(state);
     let cards = crate::extras::work_cards::card_tags(state);

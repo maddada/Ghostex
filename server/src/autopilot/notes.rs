@@ -106,8 +106,13 @@ ways the rules don't settle.
      (it gets the message as the user's).
    - `ghostex autopilot decide <projectId> <sessionId> --reload`: reload it on its own conversation
      (it is told to carry on) when it is frozen or its terminal is broken.
-   - `ghostex autopilot decide <projectId> <sessionId> --leave "<one-line note for the user>"`:
-     leave it for the user when only they can decide or act.
+   - `ghostex autopilot decide <projectId> <sessionId> --ask "<question>" --choice "<answer>"
+     --choice "<answer>" --recommended "<answer>"`: only the user can decide it and the session
+     can't go on without it. Ghostex brings it to the thread's coordinator, or to the user's Inbox
+     under that chat's name, and the answer goes to that chat. One question that stands on its own,
+     in plain words, with 2 to 4 short answers.
+   - `ghostex autopilot decide <projectId> <sessionId> --leave "<one-line note>"`: leave it as it
+     is. Nobody is asked anything; the note is only a line in the log.
    - Only for a flagged removal (below): `ghostex autopilot decide <projectId> <sessionId>
      --check <id> --approve`, or `... --check <id> --decline "<what to do instead>"`, copied from
      the answer lines the wake file gives for that card.
@@ -117,11 +122,16 @@ ways the rules don't settle.
 
 ## Rules
 
+- Nobody reads this chat. Never write a question, a "Needs you" section, a question form or a
+  to-do here, and never use a question tool: it reaches no one. `--ask` is the only way to the user.
+- Ask rarely. Leave a session that is finished or closed, that already waits for the user with its
+  own card, or whose coordinator already tracks what it waits for (a build, a release, another
+  thread). Never ask the same thing twice, in other words either.
 - Pick what the user would most likely pick: the agent's own recommendation, the safest choice that
   keeps the work moving, the smallest step that unblocks it. When the user said "do what you
   recommend", do that.
 - Never sign in, pass 2FA, verify an identity or pay for anything; never tell an agent to. Leave
-  those for the user with a note, and tell the agent to carry on with the rest of its task.
+  those for the user (`--ask` when the session can't go on without it), and tell the agent to carry on with the rest of its task.
 - Respect the hard limits the wake file lists as not allowed (push main, merge, delete outside the
   project, post publicly, and the rest): leave them for the user, and tell the agent to carry on
   with what it can do without them.

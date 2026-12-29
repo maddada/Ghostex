@@ -64,11 +64,16 @@ allowed folders and read-only threads are in Settings > Agent Permissions.
                                            agent's call is refused. Removing is open
   ghostex autopilot decide <project-id> <session-id> --answer <pick> [--answer ...]
                          | --message <text> | --reload | --leave <note>
+                         | --ask <question> --choice <answer> --choice <answer>
+                           [--choice ...] --recommended <answer>
                          | --check <id> (--approve | --decline <what to do instead>)
                                            The supervisor's decision for one session: answer
                                            its open questions (one --answer per question, in
                                            order), tell it how to carry on, reload it on its own
-                                           conversation, or leave it for you. --approve and
+                                           conversation, or leave it as it is. --ask hands over
+                                           what only you can decide: to the thread's coordinator,
+                                           else as one card in your Inbox under that chat's name.
+                                           Only the supervisor and you can use it. --approve and
                                            --decline answer a card Autopilot handed the
                                            supervisor to check (a removal Claude flagged as
                                            dangerous, a GitHub command);
@@ -416,6 +421,9 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
     let mut answers = Vec::new();
     let mut message = None;
     let mut leave = None;
+    let mut ask = None;
+    let mut choices = Vec::new();
+    let mut recommended = None;
     let mut reload = false;
     let mut approve = false;
     let mut decline = None;
@@ -431,6 +439,9 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
             "--answer" => answers.push(value(&mut rest)?),
             "--message" => message = Some(value(&mut rest)?),
             "--leave" => leave = Some(value(&mut rest)?),
+            "--ask" => ask = Some(value(&mut rest)?),
+            "--choice" => choices.push(value(&mut rest)?),
+            "--recommended" => recommended = Some(value(&mut rest)?),
             "--reload" => reload = true,
             "--approve" => approve = true,
             "--decline" => decline = Some(value(&mut rest)?),
@@ -451,6 +462,9 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
         "answers": answers,
         "message": message,
         "leave": leave,
+        "ask": ask,
+        "choices": choices,
+        "recommended": recommended,
         "reload": reload,
         "approve": approve,
         "decline": decline,

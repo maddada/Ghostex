@@ -2,6 +2,47 @@
 
 use super::*;
 
+/// BLOCKING. The coordinator that hears about `thread` now: its own, or the one that took over when
+/// that one is closed or retired.
+pub(super) fn coordinator_to_tell(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    thread: &ThreadRecord,
+) -> std::result::Result<SessionKey, DomainStateError> {
+    let coordinator_key = thread.coordinator_key();
+    let session = repository.get_session(&coordinator_key.0, &coordinator_key.1)?;
+    let retired_or_closed = coordinators::is_session_retired_owner(db, &coordinator_key)
+        || session.as_ref().is_none_or(|session| {
+            !matches!(
+                effective_lifecycle_state(session).as_str(),
+                "running" | "sleeping"
+            )
+        });
+    if !retired_or_closed {
+        return Ok(coordinator_key);
+    }
+    if let Some(successor) = coordinators::resolve_verified_successor(
+        db,
+        repository,
+        state.metadata.server_id.as_str(),
+        &coordinator_key,
+    )
+    .filter(|successor| successor.same_server)
+    {
+        return Ok((successor.project_id, successor.session_id));
+    }
+    if session.is_none() {
+        return Err(DomainStateError::not_found(
+            "The coordinator session no longer exists.",
+        ));
+    }
+    Err(DomainStateError {
+        code: "targetRetired",
+        message: "This thread's coordinator is closed or retired with no active successor, so its note did not wake the closed copy.".to_string(),
+    })
+}
+
 /// `/api/sendCoordinatorThreadNote`: a thread sends its coordinator a short one-line note right
 /// after a push (`ghostex coordinator note "<commit> <one line>"`), recording it on the thread row
 /// (for `coordinator status`) and waking/delivering it to the coordinator immediately while
@@ -143,33 +184,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         let session = repository
             .get_session(&thread.project_id, &thread.session_id)?
             .ok_or_else(|| DomainStateError::not_found("The thread's session no longer exists."))?;
-        let mut coordinator_key = thread.coordinator_key();
-        let coord_session = repository.get_session(&coordinator_key.0, &coordinator_key.1)?;
-        let coord_retired_or_closed = coordinators::is_session_retired_owner(&db, &coordinator_key)
-            || coord_session.as_ref().is_none_or(|s| {
-                !matches!(effective_lifecycle_state(s).as_str(), "running" | "sleeping")
-            });
-        if coord_retired_or_closed {
-            if let Some(succ) = coordinators::resolve_verified_successor(
-                &db,
-                &repository,
-                db_state.metadata.server_id.as_str(),
-                &coordinator_key,
-            )
-            .filter(|s| s.same_server)
-            {
-                coordinator_key = (succ.project_id, succ.session_id);
-            } else if coord_session.is_none() {
-                return Err(DomainStateError::not_found(
-                    "The coordinator session no longer exists.",
-                ));
-            } else {
-                return Err(DomainStateError {
-                    code: "targetRetired",
-                    message: "This thread's coordinator is closed or retired with no active successor, so its note did not wake the closed copy.".to_string(),
-                });
-            }
-        }
+        let coordinator_key = coordinator_to_tell(&db_state, &db, &repository, &thread)?;
         let project = repository.get_project(&thread.project_id).ok().flatten();
         let names = agent_names(&repository);
         let sender = session_sender(&db_state, project.as_ref(), &session, &thread.key(), &names);

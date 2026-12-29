@@ -1037,6 +1037,9 @@ pub(crate) fn is_snooze_active(until: Option<&str>) -> bool {
 
 /// Whether the session has a to-do or a to-do style status the Inbox may list.
 pub(crate) fn has_any(session: &Value) -> bool {
+    if crate::autopilot::never_asks(session) {
+        return false;
+    }
     let record = NeedsYouRecord::of(session);
     !record.open.is_empty()
         || (record.statuses.iter()).any(|note| note.seen_at.is_empty() && !note.is_held())
@@ -1047,8 +1050,18 @@ pub(crate) fn open_count(session: &Value) -> usize {
     waiting_items(session).len()
 }
 
+/// The tags of a stored session's open to-dos, snoozed ones too.
+pub(crate) fn open_tags(session: &Value) -> Vec<String> {
+    (NeedsYouRecord::of(session).open.into_iter())
+        .map(|item| item.tag)
+        .collect()
+}
+
 /// The to-dos [`open_count`] counts, in the order they were asked.
 pub(crate) fn waiting_items(session: &Value) -> Vec<&Value> {
+    if crate::autopilot::never_asks(session) {
+        return Vec::new();
+    }
     // A to-do whose Inbox ping was marked read (`needs-you:<tag>`) leaves the pink dot's count too
     // (gx-chat-core extras/inbox_pings.rs, where the decision lives).
     let read: Vec<String> = crate::session_chat_open_questions::read_ping_keys(session)
