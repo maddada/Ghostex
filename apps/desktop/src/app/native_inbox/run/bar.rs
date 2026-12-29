@@ -701,7 +701,8 @@ impl InboxPage {
             window,
             |this: &mut Self, _, event: &InputEvent, _, cx| {
                 match event {
-                    InputEvent::PressEnter { .. } => this.send_run_reply(cx),
+                    // Shift+Enter starts a new line.
+                    InputEvent::PressEnter { shift: false, .. } => this.send_run_reply(cx),
                     // Its Send is dimmed while there is nothing to send.
                     InputEvent::Change => cx.notify(),
                     _ => {}
