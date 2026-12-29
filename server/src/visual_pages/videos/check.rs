@@ -53,13 +53,21 @@ const FAILED_FOR: Duration = Duration::from_secs(10 * 60);
 static MADE: LazyLock<Mutex<HashMap<String, (Instant, Option<String>)>>> =
     LazyLock::new(Mutex::default);
 
-fn made(video: &str) -> Option<Copy> {
+fn made(video: &str, reader: Reader) -> Option<Copy> {
     let made = MADE.lock().unwrap_or_else(PoisonError::into_inner);
     match made.get(video)? {
         (_, Some(link)) => files::resolve(link).map(|_| Copy::Ready(link.clone())),
-        (at, None) => (at.elapsed() < FAILED_FOR).then_some(Copy::None),
+        (at, None) => {
+            // Only the user's own Play tries a failed one again, never a visitor's.
+            let kept = matches!(reader, Reader::Visitor) || at.elapsed() < FAILED_FOR;
+            kept.then_some(Copy::None)
+        }
     }
 }
+
+/// The largest recording a visitor makes this computer convert. The conversion ends after five
+/// minutes (ffmpeg.rs `RUN_LIMIT`), but the file is read as a whole before that.
+const VISITOR_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Who waits for a copy. Each has a line of its own, so the user never waits behind a visitor of
 /// a shared page.
@@ -83,18 +91,23 @@ async fn playable_copy(video: String, reader: Reader) -> Copy {
         tokio::task::spawn_blocking(move || {
             // Held to the end of the conversion, also when the wait below gives up on it.
             let _turn = turn;
-            if let Some(copy) = made(&video) {
+            if let Some(copy) = made(&video, reader) {
                 return copy;
             }
             // Without the file or the converter nothing was tried, so nothing is remembered.
             let (Some(file), Some(converter)) = (files::resolve(&video), Converter::here()) else {
                 return Copy::None;
             };
+            let too_big =
+                || std::fs::metadata(&file).map_or(true, |found| found.len() > VISITOR_MAX_BYTES);
+            if matches!(reader, Reader::Visitor) && too_big() {
+                return Copy::None;
+            }
             let link =
                 normal_range_copy(&converter, &file).and_then(|copy| files::stream_link(&copy));
             // The other line may have made it meanwhile: a failure here never replaces that copy.
             if link.is_none() {
-                if let Some(copy @ Copy::Ready(_)) = made(&video) {
+                if let Some(copy @ Copy::Ready(_)) = made(&video, reader) {
                     return copy;
                 }
             }
@@ -115,7 +128,8 @@ async fn playable_copy(video: String, reader: Reader) -> Copy {
 /// `video`, one of the page's own: `None` when the file is gone. `address` is the share's name for
 /// it, and [`shared_copy`] what plays at `<address>/copy`; the visitor never sees the copy's own
 /// link. `failed_copy`: it is that copy the visitor can't play, so there is nothing better to offer
-/// while it is still there. A visitor makes this computer convert each recording once at most.
+/// while it is still there. Visitors together make this computer convert each
+/// recording once at most while the server runs.
 pub(crate) async fn check_shared_video(
     video: &str,
     address: &str,
@@ -140,7 +154,7 @@ pub(crate) async fn check_shared_video(
 /// The link of the copy made for the recording at `video`, never making one.
 pub(crate) async fn shared_copy(video: &str) -> Option<String> {
     let video = video.to_string();
-    match tokio::task::spawn_blocking(move || made(&video))
+    match tokio::task::spawn_blocking(move || made(&video, Reader::Visitor))
         .await
         .ok()??
     {
