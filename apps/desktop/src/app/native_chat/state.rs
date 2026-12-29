@@ -1323,7 +1323,7 @@ impl NativeChatView {
     }
 
     /// For who had the chat painted into a picture, which takes no input.
-    #[cfg_attr(any(ghostex_web, not(target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn set_composer_painted_focused(&self, focused: bool) {
         self.composer_painted_focused.set(focused);
     }

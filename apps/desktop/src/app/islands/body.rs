@@ -116,7 +116,6 @@ impl Body {
     }
 
     /// It fades in, which it tells nobody of, and a picture would keep the step it was taken in.
-    #[cfg(target_os = "macos")]
     pub(super) fn arrives(&self, cx: &App) -> bool {
         matches!(self, Self::Chat(chat) if chat.read(cx).transcript_arrives())
     }
@@ -135,7 +134,6 @@ impl Body {
     }
 
     /// For who had it painted into a picture, which takes no input.
-    #[cfg(target_os = "macos")]
     pub(super) fn set_painted_focused(&self, focused: bool, cx: &App) {
         match self {
             Self::Chat(chat) => chat.read(cx).set_composer_painted_focused(focused),

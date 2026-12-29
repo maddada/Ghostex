@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ghostex_islands_core::metrics::HEADER_H;
 use ghostex_islands_core::spring::Spring;
@@ -635,6 +635,25 @@ impl IslandsStage {
         if std::mem::take(&mut self.changed) {
             cx.emit(StageChanged);
         }
+    }
+}
+
+impl IslandsStage {
+    /// Draws the strip again after `wait` although nothing moves, for its pictures, unless it will
+    /// be sooner already.
+    pub(super) fn draw_again_in(&self, wait: Duration, cx: &mut Context<Self>) {
+        let mut pictures = self.pictures.borrow_mut();
+        if pictures.again.is_some() {
+            return;
+        }
+        let timer = cx.background_executor().timer(wait);
+        pictures.again = Some(cx.spawn(async move |stage, cx| {
+            timer.await;
+            let _ = stage.update(cx, |stage, cx| {
+                stage.pictures.borrow_mut().again = None;
+                cx.notify();
+            });
+        }));
     }
 }
 

@@ -1,6 +1,6 @@
 //! What an island of the overview says while there is nothing to see of its chat or terminal yet.
 //! A page that has not run since the start is not run for the overview: its card says which it is.
-//! Where the engine has no pictures (Linux, Windows) that is all an island of the overview shows.
+//! On Linux and Windows an island shows no more than its card until there is a picture of it.
 
 use ghostex_islands_core::Tile;
 use gpui::{
@@ -90,8 +90,8 @@ const BIG_ICON: f32 = 26.0;
 const WORDS: (f32, f32) = (32.0, 80.0);
 
 impl IslandsStage {
-    /// The whole of an island of the overview where there are no pictures: which chat, terminal or
-    /// page it is, how that is doing, and what is behind it. Nothing in its bar says it again.
+    /// The whole of an island of the overview there is no picture of: which chat, terminal or page
+    /// it is, how that is doing, and what is behind it. Nothing in its bar says it again.
     pub(super) fn whole_card(
         &self,
         tile: &Tile,

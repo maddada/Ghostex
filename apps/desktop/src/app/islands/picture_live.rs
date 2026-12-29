@@ -1,25 +1,47 @@
-//! `picture` where the engine has no pictures of views (Linux, Windows): the live view moves, and
-//! the overview shows the islands without it.
+//! `picture` on Linux and Windows: the live view moves, and the overview shows a picture of each
+//! chat, terminal and page.
+//!
+//! CDXC:Islands 2026-12-29 DECISION:
+//! User: "why on windows it doesn't show the actual panes in overview mode? unlike on mac where it works?" So the overview shows the real panes here too. Only the overview: while islands slide or are dragged the chats stay live, as the user wanted no pictures there (2026-12-28).
+//!
+//! A chat that was on screen as the overview opened is pictured off its last live frame, without
+//! laying anything out. The others are laid out once off screen, at their full size, one a frame,
+//! and only once the zoom is all but over, so opening takes no longer for them. Until then, and
+//! where a picture fails, an island has its card (card.rs). What a chat says in the overview shows
+//! in a new picture a moment later, so it costs nothing while all is quiet, and all pictures go with
+//! the first frame at full size.
 
-use std::time::Duration;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use ghostex_islands_core::{ContentId, TileId};
 use gpui::{
-    AnyElement, Bounds, Context, IntoElement as _, Pixels, Size, StyleRefinement, Styled as _,
-    Window, div,
+    AnyElement, App, Bounds, Context, EntityId, GroupPicture, IntoElement as _, Pixels, Size,
+    StyleRefinement, Styled as _, Subscription, Task, Window, canvas, div,
 };
 
 use super::bar::BarLook;
 use super::body::Body;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
+use crate::app::helpers::workspace_column_background;
 
-#[allow(dead_code)]
+/// How long a picture stands before what its chat said since is worth another.
+const FRESH: Duration = Duration::from_millis(250);
+/// How far out the zoom is when the chats that were not on screen get their pictures.
+const ALL_BUT_OUT: f32 = 0.97;
+
+/// One chat, terminal or page to draw.
 pub(super) struct Look<'a> {
     pub(super) id: ContentId,
     pub(super) body: &'a Body,
+    /// Where in the window it goes, at the size it is laid out for.
     pub(super) place: Bounds<Pixels>,
+    /// How much of that size it is drawn at, from its top left corner; 1 but for the overview.
     pub(super) scale: f32,
+    #[allow(dead_code)]
     pub(super) opacity: f32,
 }
 
@@ -31,21 +53,119 @@ pub(super) struct Coming {
     pub(super) keyboard: bool,
 }
 
-/// Whether the overview has pictures of what the islands show.
+/// Whether every island of the overview is a picture. Here one is only while `Pictures::has` it.
 pub(super) const PICTURED: bool = false;
 
-#[derive(Default)]
-pub(super) struct Pictures;
+struct Picture {
+    /// Empty until the frame it is recorded in has.
+    drawn: Rc<RefCell<Option<GroupPicture>>>,
+    /// The size its chat was laid out for.
+    size: Size<Pixels>,
+    taken: Instant,
+    /// The chat changed since.
+    stale: bool,
+    /// The last try to draw it failed.
+    failed: Rc<Cell<bool>>,
+}
 
-impl Pictures {
-    pub(super) fn begin(&mut self, _: bool, _: Option<ContentId>, _: &[Coming]) {}
-
-    pub(super) fn end(&mut self) -> Option<Duration> {
-        None
+impl Picture {
+    fn is_there(&self) -> bool {
+        let drawn = self.drawn.borrow();
+        drawn.as_ref().is_some_and(GroupPicture::is_current)
     }
 
-    pub(super) fn has(&self, _: ContentId) -> bool {
-        false
+    fn is_sharp_at(&self, scale: f32) -> bool {
+        let drawn = self.drawn.borrow();
+        drawn
+            .as_ref()
+            .is_some_and(|drawn| drawn.sharp_to() >= scale)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Pictures {
+    kept: HashMap<ContentId, Picture>,
+    /// What was drawn live in the last frame and in this one, and at what size.
+    live: HashMap<ContentId, Size<Pixels>>,
+    live_now: HashMap<ContentId, Size<Pixels>>,
+    /// What was on screen as the overview opened, but not whole, so it has to be laid out for its
+    /// picture. That does not wait for the zoom, which it is seen in.
+    owed: HashSet<ContentId>,
+    /// The islands that are pictures in this frame.
+    shown: HashSet<ContentId>,
+    /// The zoom is all but over and nothing is held.
+    still: bool,
+    /// This frame has laid out the one chat it may for the sake of its picture.
+    spent: bool,
+    /// The chats are drawn small.
+    small: bool,
+    /// When a picture wants to be taken or replaced.
+    due: Option<Duration>,
+    /// Draws the strip again although nothing moves (`draw_again_in`).
+    pub(super) again: Option<Task<()>>,
+    watched: HashMap<ContentId, (EntityId, Subscription)>,
+}
+
+fn same_size(a: Size<Pixels>, b: Size<Pixels>) -> bool {
+    let off = a - b;
+    off.width.as_f32().abs() < 0.5 && off.height.as_f32().abs() < 0.5
+}
+
+/// The view itself, as the strip has it at rest.
+fn live(body: &Body) -> AnyElement {
+    match body {
+        Body::Chat(chat) => GhostexGpuiApp::cached_native_chat(chat.clone()).into_any_element(),
+        body => body
+            .view()
+            .cached(StyleRefinement::default().size_full())
+            .into_any_element(),
+    }
+}
+
+/// Whether laying it out would show something. A terminal is laid out once before it is attached,
+/// as only that says how big it is to be.
+fn is_worth_drawing(body: &Body, cx: &App) -> bool {
+    match body {
+        Body::Terminal(pane) => {
+            let pane = pane.read(cx);
+            !pane.sleeps() && (!pane.waits() || pane.room().is_none())
+        }
+        body => !body.waits(cx),
+    }
+}
+
+fn is_worth_showing(body: &Body, cx: &App) -> bool {
+    !body.waits(cx) && !matches!(body, Body::Terminal(pane) if pane.read(cx).sleeps())
+}
+
+impl Pictures {
+    pub(super) fn begin(&mut self, _: bool, _: Option<ContentId>, _: &[Coming]) {
+        self.live = std::mem::take(&mut self.live_now);
+        self.shown.clear();
+        self.still = false;
+        self.spent = false;
+        self.small = false;
+        self.due = None;
+    }
+
+    /// How far out this frame is, and whether something is held or pinched in it.
+    pub(super) fn zoomed(&mut self, out: f32, held: bool) {
+        self.still = out >= ALL_BUT_OUT && !held;
+    }
+
+    /// Returns how soon another frame is due.
+    pub(super) fn end(&mut self) -> Option<Duration> {
+        if !self.small {
+            self.kept.clear();
+            self.watched.clear();
+            self.owed.clear();
+        }
+        self.due
+    }
+
+    /// Whether this frame has a picture of it.
+    pub(super) fn has(&self, id: ContentId) -> bool {
+        self.shown.contains(&id)
     }
 
     pub(super) fn bar(
@@ -59,25 +179,177 @@ impl Pictures {
         None
     }
 
+    fn due_in(&mut self, wait: Duration) {
+        self.due = Some(self.due.map_or(wait, |due| due.min(wait)));
+    }
+
     pub(super) fn draw(
         &mut self,
         look: Look,
-        _: &mut Window,
-        _: &mut Context<IslandsStage>,
+        window: &mut Window,
+        cx: &mut Context<IslandsStage>,
     ) -> AnyElement {
-        if look.scale != 1.0 {
-            return div().size_full().into_any_element();
+        if look.scale == 1.0 {
+            self.live_now.insert(look.id, look.place.size);
+            return live(look.body);
         }
-        match look.body {
-            Body::Chat(chat) => GhostexGpuiApp::cached_native_chat(chat.clone()).into_any_element(),
-            body => body
-                .view()
-                .cached(StyleRefinement::default().size_full())
-                .into_any_element(),
+        self.small = true;
+        self.watch(look.id, look.body, cx);
+        if look.body.arrives(cx)
+            && let Some(picture) = self.kept.get_mut(&look.id)
+        {
+            picture.stale = true;
         }
+        let record = self.wants_recording(&look, window, cx);
+        // Taken while the zoom is on its way, so it was on screen before.
+        let owed = record && !self.still;
+        let nothing = || div().size_full().into_any_element();
+        let Some(picture) = self.kept.get(&look.id) else {
+            return nothing();
+        };
+        let shows = picture.is_there() && !picture.failed.get() && is_worth_showing(look.body, cx);
+        if shows {
+            self.shown.insert(look.id);
+        } else if !record {
+            return nothing();
+        }
+        let (drawn, failed) = (picture.drawn.clone(), picture.failed.clone());
+        let (id, size, scale, still) = (look.id, look.place.size, look.scale, self.still);
+        let body = record.then(|| look.body.clone());
+        let shown = drawn.clone();
+        canvas(
+            move |bounds, window, cx| {
+                if let Some(body) = body {
+                    let whole = Bounds::new(bounds.origin, size);
+                    // Drawn into a picture, it takes no input.
+                    let typed_in = body.painted_focused(cx);
+                    let group = window.record_element(id.0, whole, live(&body), cx);
+                    body.set_painted_focused(typed_in, cx);
+                    match window.draw_group(&group, workspace_column_background()) {
+                        Ok(picture) => *drawn.borrow_mut() = Some(picture),
+                        Err(error) => {
+                            log::error!("no picture of an island for the overview: {error:#}");
+                            failed.set(true);
+                        }
+                    }
+                }
+                if still
+                    && let Some(picture) = drawn.borrow_mut().as_mut()
+                    && let Err(error) = picture.reduce_to(scale)
+                {
+                    log::warn!("a picture of an island stays as big as it is: {error:#}");
+                }
+            },
+            move |bounds, (), window, _| {
+                // The card is still over one that has just been taken, but for what was seen all along.
+                if (shows || owed)
+                    && let Some(picture) = shown.borrow().as_ref()
+                    && let Err(error) = window.paint_group_picture(picture, bounds.origin, scale)
+                {
+                    log::error!("a picture of an island was not shown: {error:#}");
+                }
+            },
+        )
+        .size_full()
+        .into_any_element()
     }
-}
 
-impl IslandsStage {
-    pub(super) fn draw_again_in(&self, _: Duration, _: &mut Context<Self>) {}
+    /// Whether this frame has to lay the chat out for a new picture. One of its last live frame is
+    /// taken at once.
+    fn wants_recording(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<IslandsStage>,
+    ) -> bool {
+        let (id, size) = (look.id, look.place.size);
+        if let Some(picture) = self.kept.get(&id) {
+            if picture.failed.get() {
+                return false;
+            }
+            // At rest it is as big as it is shown, which can be more than when it was taken.
+            let sharp = !self.still || picture.is_sharp_at(look.scale);
+            if picture.is_there() && same_size(picture.size, size) {
+                if !picture.stale && sharp {
+                    return false;
+                }
+                let wait = FRESH.saturating_sub(picture.taken.elapsed());
+                if !wait.is_zero() {
+                    self.due_in(wait);
+                    return false;
+                }
+            }
+        }
+        if !is_worth_drawing(look.body, cx) {
+            return false;
+        }
+        if self.live.contains_key(&id) {
+            self.owed.insert(id);
+        }
+        if self.live.get(&id).is_some_and(|had| same_size(*had, size))
+            && let Some(group) = window.capture_view(id.0, &look.body.view())
+        {
+            let drawn = window.draw_group(&group, workspace_column_background());
+            self.owed.remove(&id);
+            let picture = self.take(id, size);
+            match drawn {
+                Ok(drawn) => *picture.drawn.borrow_mut() = Some(drawn),
+                Err(error) => {
+                    log::error!("no picture of an island for the overview: {error:#}");
+                    picture.failed.set(true);
+                }
+            }
+            return false;
+        }
+        if !self.still && !self.owed.contains(&id) {
+            // The strip is drawn again anyway while it moves.
+            return false;
+        }
+        self.due_in(Duration::ZERO);
+        if std::mem::replace(&mut self.spent, true) {
+            return false;
+        }
+        self.owed.remove(&id);
+        self.take(id, size);
+        true
+    }
+
+    /// A picture of it is taken now. What it showed before stays until there is a new one.
+    fn take(&mut self, id: ContentId, size: Size<Pixels>) -> &Picture {
+        let drawn = self.kept.remove(&id).map(|picture| picture.drawn);
+        self.kept.entry(id).or_insert(Picture {
+            drawn: drawn.unwrap_or_default(),
+            size,
+            taken: Instant::now(),
+            stale: false,
+            failed: Rc::default(),
+        })
+    }
+
+    fn watch(&mut self, id: ContentId, body: &Body, cx: &mut Context<IslandsStage>) {
+        let view = body.id();
+        match self.watched.get(&id) {
+            Some((at, _)) if *at == view => return,
+            // The island shows its session's other view now.
+            Some(_) => {
+                self.kept.remove(&id);
+                self.live.remove(&id);
+            }
+            None => {}
+        }
+        let watch = body.watch(cx, move |stage, cx| {
+            let mut pictures = stage.pictures.borrow_mut();
+            let mut wait = Duration::ZERO;
+            if let Some(picture) = pictures.kept.get_mut(&id) {
+                picture.stale = true;
+                wait = FRESH.saturating_sub(picture.taken.elapsed());
+            }
+            let small = pictures.small;
+            drop(pictures);
+            if small {
+                stage.draw_again_in(wait, cx);
+            }
+        });
+        self.watched.insert(id, (view, watch));
+    }
 }

@@ -213,6 +213,11 @@ impl IslandsStage {
         let sliding = self.scene.sliding() || self.scene.resizing();
         let coming = self.coming(&frame, window, cx);
         self.pictures.borrow_mut().begin(sliding, focused, &coming);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let held = self.held.is_some() || self.scene.dragging();
+            self.pictures.borrow_mut().zoomed(frame.overview, held);
+        }
         for island in &frame.islands {
             strip = strip.children(self.island(island, &frame, window, cx));
         }
@@ -389,6 +394,8 @@ impl IslandsStage {
             .overflow_hidden()
             .child(at(place).child(view))
         });
+        // Where not every island is a picture, one without has a card with all it says.
+        let pictured = PICTURED || self.pictures.borrow().has(id);
         let small = self.face(id).filter(|_| PICTURED && scale != 1.0);
         let stand_in = small.and_then(|face| {
             let drawn = self.pictures.borrow().has(id);
@@ -455,7 +462,7 @@ impl IslandsStage {
                             true => at(place).overflow_hidden().child(bar).into_any_element(),
                             false => bar.into_any_element(),
                         })
-                    } else if !PICTURED {
+                    } else if !pictured {
                         // The bar goes as the card comes, which has all it says.
                         let out = smoothstep(0.0, 0.5, frame.overview);
                         let place = at(Rect::new(slid, -1.0, rect.w, rect.h));
