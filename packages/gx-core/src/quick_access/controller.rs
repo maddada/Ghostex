@@ -206,6 +206,17 @@ impl QuickAccessController {
         self.tab
     }
 
+    pub fn short_id_hits(&self) -> std::sync::Arc<BTreeSet<String>> {
+        self.search.id_hits.clone()
+    }
+
+    pub fn short_id_menu_target(&self) -> Option<String> {
+        self.search
+            .id_hits
+            .get(self.menu_row_key.as_ref()?)
+            .cloned()
+    }
+
     pub(crate) fn next_request_id(&mut self, kind: &str, clock: &dyn QuickAccessClock) -> String {
         self.request_counter += 1;
         format!("{kind}-{}-{}", clock.now_ms(), self.request_counter)
@@ -605,9 +616,40 @@ impl QuickAccessController {
         command: &Value,
         context: &mut QuickAccessContext<'_>,
     ) -> Vec<QuickAccessEffect> {
+        self.command_from_window(command, None, context)
+    }
+
+    /// CDXC:QuickAccess 2026-12-29 DECISION:
+    /// A later selection or menu must not redirect or cancel a valid action already issued for an ID hit.
+    pub fn command_from_window(
+        &mut self,
+        command: &Value,
+        origin: Option<String>,
+        context: &mut QuickAccessContext<'_>,
+    ) -> Vec<QuickAccessEffect> {
         let mut effects = Vec::new();
         let str_field = |key: &str| command[key].as_str().unwrap_or("").to_string();
-        match command["type"].as_str().unwrap_or("") {
+        let kind = command["type"].as_str().unwrap_or("");
+        let target = match kind {
+            "activate" | "actionHotkey" | "secondary" => command["key"].as_str(),
+            "menuItem" => origin.as_deref().or(self.menu_row_key.as_deref()),
+            "preview" => origin.as_deref().or(Some(self.selected_key.as_str())),
+            _ => None,
+        };
+        if target.is_some_and(|key| !self.current_hit(key, context)) {
+            if kind == "menuItem" && target == self.menu_row_key.as_deref() {
+                self.menu_row_key = None;
+            }
+            return effects;
+        }
+        let preview = kind == "preview" || command["id"] == "chat:preview";
+        if let Some(key) = origin.as_ref().filter(|_| preview) {
+            self.selected_key.clone_from(key);
+            self.row_chosen = true;
+            self.search.hold_order();
+            self.search.previewed.insert(key.clone());
+        }
+        match kind {
             "open" => {
                 let Some(tab) = command["tab"].as_str().and_then(QuickAccessTab::parse) else {
                     return effects;
@@ -619,6 +661,8 @@ impl QuickAccessController {
                 self.query_revision += 1;
                 self.selected_key.clear();
                 self.row_chosen = false;
+                self.menu_row_key
+                    .take_if(|key| self.search.id_hits.contains(key));
                 self.search.opened();
                 self.files = FilesTabState::default();
                 self.machine_id = None;
@@ -649,6 +693,8 @@ impl QuickAccessController {
                     return effects;
                 };
                 if self.tab != tab {
+                    self.menu_row_key
+                        .take_if(|key| self.search.id_hits.contains(key));
                     self.armed_command = None;
                     self.tab = tab;
                     self.selected_key.clear();
@@ -721,7 +767,7 @@ impl QuickAccessController {
             }
             "menuItem" => {
                 let id = str_field("id");
-                if let Some(key) = self.menu_prompt_key.take() {
+                if let Some(key) = self.menu_prompt_key.take_if(|_| origin.is_none()) {
                     if id == "tag:new" {
                         let prompt_id = prompts::find_prompt(&self.prompts, &key)
                             .and_then(|prompt| prompt["promptId"].as_str())
@@ -736,8 +782,8 @@ impl QuickAccessController {
                             self.set_prompt_tags(&prompt_id, next, context.clock, &mut effects);
                         }
                     }
-                } else {
-                    let key = self.menu_row_key.take().unwrap_or_default();
+                } else if let Some(key) = origin.or_else(|| self.menu_row_key.take()) {
+                    self.menu_row_key.take_if(|row| *row == key);
                     if self.run_row_action(&key, &id, context, &mut effects) {
                         return effects;
                     }

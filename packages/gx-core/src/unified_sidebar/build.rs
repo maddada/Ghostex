@@ -42,6 +42,7 @@ pub struct UnifiedSettings {
     /// Show Hidden: the Space filter offers hidden Spaces too (CDXC:Spaces 2026-11-21 in
     /// sidebar_view/spaces.rs `Space::shown`).
     pub show_hidden: bool,
+    pub show_short_session_ids: bool,
 }
 
 /// What the header's filter keeps. An empty set keeps everything of its kind; the kinds narrow
@@ -113,12 +114,11 @@ impl UnifiedFilter {
     }
 }
 
-/// Whether every word of the text search is in a row's title, project, branch or machine.
+/// Each word must match the title, project, branch, machine or an enabled short ID.
 ///
 /// CDXC:Sidebar 2026-10-31 DECISION:
 /// User (Q854; where you type it moved with Q880, see native_sidebar/unified/filter_bar.rs): searching looks in the list itself: the title, the project and the branch, for a reporter with a hundred projects who could not find one in the filter menu. Each word has to match somewhere, in any order and any case, so "acme fix" finds the acme session whose title says fix. The machine's name counts too, so "studio" narrows to that computer. Searching runs after the filter menu's picks and over every shelf, so a snoozed session is findable.
 fn query_matches(query: &str, row: &UnifiedRow) -> bool {
-    let words = query.split_whitespace().map(str::to_lowercase);
     let session = &row.session.row;
     let branch = session.menu_facts.branch.as_deref().unwrap_or_default();
     let machine = row.machine_label.as_deref().unwrap_or_default();
@@ -130,7 +130,14 @@ fn query_matches(query: &str, row: &UnifiedRow) -> bool {
     ]
     .join("\n")
     .to_lowercase();
-    words.into_iter().all(|word| haystack.contains(&word))
+    query.split_whitespace().all(|word| {
+        haystack.contains(&word.to_lowercase())
+            || (row.show_short_session_ids
+                && session
+                    .key
+                    .as_ref()
+                    .is_some_and(|key| key.matches_short_id_word(word)))
+    })
 }
 
 /// Where a row sits.
@@ -259,6 +266,8 @@ pub struct UnifiedRow {
     pub shown: bool,
     /// The row itself passes the filter and search.
     pub matched: bool,
+    /// A reveal tests the same row again after lifting unrelated filter picks.
+    pub show_short_session_ids: bool,
     /// A row under it, or itself, passes the filter and search.
     pub subtree_matched: bool,
     /// Set on a row with threads under it.
@@ -791,6 +800,7 @@ pub fn build_unified_sidebar_folded(
                     threads: Vec::new(),
                     shown: true,
                     matched: false,
+                    show_short_session_ids: settings.show_short_session_ids,
                     subtree_matched: false,
                     crew: None,
                     cleanup_in_banner: false,

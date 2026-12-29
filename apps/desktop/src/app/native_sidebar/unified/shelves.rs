@@ -12,7 +12,7 @@ use ghostex_gx_core::unified_sidebar::{
     UnifiedShelf, unified_shelf_key, unified_shelf_label as shelf_label, unified_shelf_open,
 };
 
-use super::cards::{mark_active, now_ms, repo_tile, show_last_active_time, show_project_icons};
+use super::cards::{card_age, mark_active, now_ms, repo_tile, show_project_icons};
 use super::model::{UnifiedCard, UnifiedShelfView};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_color;
@@ -148,6 +148,13 @@ impl GhostexGpuiApp {
         let action = hovered
             .then(|| self.render_unified_shelf_row_action(card, shelf, appearance, cx))
             .flatten();
+        let mut label = card.session.title().to_owned();
+        let short_id = self.sidebar_short_id(
+            &card.session.session_id,
+            card.session.is_chief || action.is_some(),
+            &mut label,
+            appearance,
+        );
         let trailing = match wake {
             Some(wake_at) => h_flex()
                 .flex_shrink_0()
@@ -161,23 +168,14 @@ impl GhostexGpuiApp {
                         .text_color(chrome_color(0x95d7f6, 0x2f8fd0)),
                 )
                 .child(wake_label(wake_at, now))
-                .into_any_element(),
-            None => div()
-                .flex_shrink_0()
-                .text_size(px(13.55 * scale))
-                .text_color(chrome_color(0xa6a6a6, 0x424242))
-                .child(
-                    card.row
-                        .last_interaction_label(now.max(0) as u64)
-                        .filter(|_| show_last_active_time(hud))
-                        .unwrap_or_default(),
-                )
-                .into_any_element(),
+                .into_any_element()
+                .into(),
+            None => card_age(card, hud, now, scale, short_id.is_some()),
         };
         let row = h_flex()
             .id(format!("native-unified-slim-{}", card.session.session_id))
             .role(gpui::Role::TreeItem)
-            .aria_label(card.session.title().to_owned())
+            .aria_label(label)
             .aria_selected(focused)
             .h(px(34.0 * scale))
             .px(px(8.0 * scale))
@@ -229,8 +227,9 @@ impl GhostexGpuiApp {
                 crate::app::screenshot_mode::masked_string(card.session.title()),
             ))
             .children(self.render_unified_crew_count(&card.session, appearance, cx))
+            .children(short_id)
             .children(super::threads::folded_slot(card, appearance).filter(|_| action.is_none()))
-            .child(action.unwrap_or(trailing))
+            .children(action.or(trailing))
             .when(focused, |row| {
                 mark_active(
                     row,

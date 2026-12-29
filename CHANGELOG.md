@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Find a chat by its short ID.** Turn on **Show short session IDs** in **Settings > Sidebar > Power User Flags** to see codes like `G4k2p` on chat rows and search for the full code. On the phone, turn it on separately in **Settings > Sessions > On this phone**.
+
 ## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.

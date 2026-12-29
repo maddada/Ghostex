@@ -133,8 +133,19 @@ impl GhostexGpuiApp {
             return;
         }
         crate::app::page_pictures::ask_through(cx.weak_entity());
-        let host = self.native_app_modal_host(cx, move |app, command: serde_json::Value, cx| {
-            app.handle_gpui_quick_access_command(&command, cx);
+        let host = self.native_app_modal_host(cx, |app, (origin, command), cx| {
+            if let Some((opening, key)) = origin {
+                if opening == app.quick_access.opening
+                    && app
+                        .native_app_modal_kind()
+                        .and_then(QuickAccessTabId::from_modal_kind)
+                        .is_some()
+                {
+                    app.quick_access_command(command, Some(key), cx);
+                }
+            } else {
+                app.handle_gpui_quick_access_command(&command, cx);
+            }
         });
         self.open_native_app_modal(
             kind,
@@ -166,17 +177,24 @@ impl GhostexGpuiApp {
                     modal.kind = snapshot.tab.modal_kind();
                 }
                 self.size_quick_access_window(snapshot.preview.is_some(), cx);
+                let opening = self.quick_access.opening;
+                let hits = self.quick_access.controller.short_id_hits();
                 self.update_native_app_modal::<GpuiQuickAccessWindow, ()>(
                     snapshot.tab.modal_kind(),
                     cx,
-                    move |view, window, cx| view.apply_snapshot(snapshot, window, cx),
+                    move |view, window, cx| {
+                        view.begin_opening(opening);
+                        view.id_hits = hits;
+                        view.apply_snapshot(snapshot, window, cx);
+                    },
                 );
             }
             QuickAccessUpdate::Menu { items } => {
+                let target = self.quick_access.controller.short_id_menu_target();
                 self.update_native_app_modal::<GpuiQuickAccessWindow, ()>(
                     kind,
                     cx,
-                    move |view, _window, cx| view.apply_menu(items, cx),
+                    move |view, _window, cx| view.apply_menu(items, target, cx),
                 );
             }
             QuickAccessUpdate::Close => {
@@ -235,6 +253,6 @@ impl GhostexGpuiApp {
         command: serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.quick_access_command(command, cx);
+        self.quick_access_command(command, None, cx);
     }
 }

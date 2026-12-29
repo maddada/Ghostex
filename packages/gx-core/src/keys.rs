@@ -139,6 +139,47 @@ impl ProjectKey {
 }
 
 impl SessionKey {
+    /// Only the ID issued by gxserver, never a stand-in or a shortened external key.
+    pub fn short_id(&self) -> Option<&str> {
+        let id = self.session_id.as_str();
+        let [b'G', b'0'..=b'9', a, b, c] = id.as_bytes() else {
+            return None;
+        };
+        [a, b, c]
+            .iter()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+            .then_some(id)
+    }
+
+    /// A copied message ID identifies its chat here, not a jump into the transcript.
+    pub fn short_id_word(word: &str) -> Option<&str> {
+        let (id, suffix) = word
+            .split_once('.')
+            .map_or((word, None), |(id, s)| (id, Some(s)));
+        let [b'G' | b'g', b'0'..=b'9', a, b, c] = id.as_bytes() else {
+            return None;
+        };
+        if let Some(suffix) = suffix {
+            let digits = suffix.strip_prefix(['M', 'm'])?;
+            if digits.len() > 9
+                || !digits.bytes().all(|ch| ch.is_ascii_digit())
+                || !digits.bytes().any(|ch| ch != b'0')
+            {
+                return None;
+            }
+        }
+        [a, b, c]
+            .iter()
+            .all(|ch| ch.is_ascii_alphanumeric())
+            .then_some(id)
+    }
+
+    pub fn matches_short_id_word(&self, word: &str) -> bool {
+        self.short_id()
+            .zip(Self::short_id_word(word))
+            .is_some_and(|(id, typed)| id.eq_ignore_ascii_case(typed))
+    }
+
     pub fn local(project_id: impl Into<String>, session_id: impl Into<String>) -> Self {
         Self {
             machine: MachineId::Local,

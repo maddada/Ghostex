@@ -452,11 +452,14 @@ impl GhostexGpuiApp {
         let row_id = chat.row_id.clone();
         let tooltip = title.clone();
         let time = chat.last_at_ms.map(time_label).unwrap_or_default();
+        let mut label = format!("{title}{}", dot_words(chat.dot));
+        let short_id = self.sidebar_short_id(&chat.row_id, false, &mut label, appearance);
+        let show_time = !coordinator && (short_id.is_none() || !time.is_empty());
         let row = h_flex()
             .id(format!("gx-air-chat-{}", chat.row_id))
             .on_prepaint(record_menu_owner(&owner))
             .role(gpui::Role::Button)
-            .aria_label(format!("{title}{}", dot_words(chat.dot)))
+            .aria_label(label)
             .aria_selected(selected)
             .w_full()
             .h(px(match coordinator {
@@ -483,8 +486,9 @@ impl GhostexGpuiApp {
                     })
                     .child(div().flex_1().min_w_0().truncate().child(title)),
             })
+            .children(short_id)
             .children(dot(chat.dot, scale))
-            .when(!coordinator, |row| {
+            .when(show_time, |row| {
                 row.child(
                     div()
                         .flex_shrink_0()

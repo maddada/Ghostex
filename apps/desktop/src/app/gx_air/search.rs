@@ -1,10 +1,10 @@
 //! The small search window: projects, chats and Live pages by name. It asks the computers for their
 //! pages with the same call Gx Max's search does, and opens what it finds the way the sidebar does.
 
+use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use ghostex_gx_air_core::{AirFound, AirList, AirSearch};
+use ghostex_gx_air_core::{AirFound, AirSearch};
 use ghostex_i18n::tr;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -58,7 +58,7 @@ pub(crate) struct GpuiAirSearchWindow {
     input: Entity<InputState>,
     query: String,
     found: [Vec<AirFound>; 3],
-    selected: usize,
+    selected: Option<usize>,
     /// How many computers have not answered with their pages yet.
     waiting: usize,
     was_active: bool,
@@ -69,7 +69,7 @@ pub(crate) struct GpuiAirSearchWindow {
 
 impl GpuiAirSearchWindow {
     fn new(
-        list: Arc<AirList>,
+        search: AirSearch,
         computers: usize,
         big: BigFace,
         palette: ModalPalette,
@@ -86,7 +86,7 @@ impl GpuiAirSearchWindow {
             |this: &mut Self, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.query = input.read(cx).value().to_string();
-                    this.selected = 0;
+                    this.selected = Some(0);
                     this.scroll.scroll_to_item(0);
                     this.find(cx);
                 }
@@ -101,7 +101,6 @@ impl GpuiAirSearchWindow {
         });
         let pressed = observe_main_window_press(window, cx, Self::close);
         input.update(cx, |input, cx| input.focus(window, cx));
-        let search = AirSearch::new(list);
         Self {
             found: search.find(""),
             search,
@@ -110,7 +109,7 @@ impl GpuiAirSearchWindow {
             big,
             input,
             query: String::new(),
-            selected: 0,
+            selected: Some(0),
             waiting: computers,
             was_active: false,
             scroll: ScrollHandle::new(),
@@ -128,12 +127,12 @@ impl GpuiAirSearchWindow {
     fn receive(&mut self, machine: Option<&str>, answer: &Value, cx: &mut Context<Self>) {
         self.waiting = self.waiting.saturating_sub(1);
         self.search.add_pages(machine, answer);
-        let chosen = self.rows().nth(self.selected);
+        let chosen = self.selected.and_then(|at| self.rows().nth(at));
         self.find(cx);
         // Another computer's newer pages moved the page that was chosen.
-        if self.rows().nth(self.selected) != chosen {
+        if self.selected.and_then(|at| self.rows().nth(at)) != chosen {
             let last = self.rows().count().saturating_sub(1);
-            self.selected = self.selected.min(last);
+            self.selected = self.selected.map(|at| at.min(last));
         }
     }
 
@@ -195,11 +194,20 @@ impl GpuiAirSearchWindow {
         let rows = self.rows().count();
         match event.keystroke.key.as_str() {
             "escape" => self.close(window, cx),
-            "enter" if !event.is_held => self.open(self.selected, window, cx),
+            "enter" if !event.is_held => {
+                if let Some(at) = self.selected {
+                    self.open(at, window, cx);
+                }
+            }
             key @ ("up" | "down") if rows > 0 => {
                 let step = if key == "down" { 1 } else { rows - 1 };
-                self.selected = (self.selected + step) % rows;
-                self.scroll.scroll_to_item(match self.selected {
+                let at = (self
+                    .selected
+                    .unwrap_or(if key == "down" { rows - 1 } else { 0 })
+                    + step)
+                    % rows;
+                self.selected = Some(at);
+                self.scroll.scroll_to_item(match at {
                     0 => 0,
                     row => self.child_of_row(row),
                 });
@@ -212,7 +220,7 @@ impl GpuiAirSearchWindow {
 
     fn render_row(&self, at: usize, found: AirFound, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.palette;
-        let selected = at == self.selected;
+        let selected = Some(at) == self.selected;
         let (face, name, side) = match found {
             AirFound::Project(at) => {
                 let project = self.search.project(at)?;
@@ -235,7 +243,7 @@ impl GpuiAirSearchWindow {
         let name = masked_string(name.clone());
         let side = side.map(|side| masked_string(side.clone()));
         let row = h_flex()
-            .id(("gx-air-search-row", at))
+            .id(format!("gx-air-search-row-{found:?}"))
             .role(gpui::Role::ListBoxOption)
             .aria_label(match &side {
                 Some(side) => format!("{name}, {side}"),
@@ -280,7 +288,11 @@ impl GpuiAirSearchWindow {
                     .text_color(hsla(p.muted))
                     .child(side)
             }))
-            .on_press(cx, move |this, window, cx| this.open(at, window, cx));
+            .on_press(cx, move |this, window, cx| {
+                if this.rows().nth(at) == Some(found) {
+                    this.open(at, window, cx);
+                }
+            });
         Some(row.into_any_element())
     }
 
@@ -358,7 +370,7 @@ impl Render for GpuiAirSearchWindow {
                     input.focus(window, cx);
                 });
                 this.query.clear();
-                this.selected = 0;
+                this.selected = Some(0);
                 this.find(cx);
             },
             cx,
@@ -394,6 +406,45 @@ impl ModalCornerClose for GpuiAirSearchWindow {
 }
 
 impl GhostexGpuiApp {
+    /// Air also lists coordinators led by other coordinators. Only the original rows know
+    /// which chats the user owns, even when their titles and the drawn list did not change.
+    fn air_short_id_targets(&self) -> HashSet<String> {
+        if !self
+            .gx_store
+            .sidebar_list
+            .last_inputs
+            .settings
+            .show_short_session_ids
+        {
+            return HashSet::new();
+        }
+        self.gx_store
+            .unified_sidebar
+            .machine_groups()
+            .flat_map(|(_, rows)| rows)
+            .filter(|row| row.is_users_own())
+            .map(|row| row.sidebar_session_id.clone())
+            .collect()
+    }
+
+    pub(super) fn refresh_air_search_ids(&mut self, cx: &mut Context<Self>) {
+        if self.native_app_modal_kind() != Some(GpuiAppModalKind::AirSearch) {
+            return;
+        }
+        let targets = self.air_short_id_targets();
+        self.update_native_app_modal(
+            GpuiAppModalKind::AirSearch,
+            cx,
+            |modal: &mut GpuiAirSearchWindow, _, cx| {
+                if modal.search.set_short_id_targets(targets) {
+                    let chosen = modal.selected.and_then(|at| modal.rows().nth(at));
+                    modal.find(cx);
+                    modal.selected = chosen.and_then(|key| modal.rows().position(|row| row == key));
+                }
+            },
+        );
+    }
+
     pub(crate) fn open_gx_air_search(&mut self, cx: &mut Context<Self>) {
         let host = self.native_app_modal_host(cx, |app, command, cx| {
             app.release_native_app_modal_window(GpuiAppModalKind::AirSearch, cx);
@@ -412,7 +463,8 @@ impl GhostexGpuiApp {
         });
         let asked = self.gx_air_search_computers();
         let computers = asked.len();
-        let list = self.gx_air.sidebar.list.clone();
+        let mut search = AirSearch::new(self.gx_air.sidebar.list.clone());
+        search.set_short_id_targets(self.air_short_id_targets());
         let palette = self.gpui_native_dialog_palette();
         let big = self.gx_air.big_face;
         self.open_native_app_modal(
@@ -421,7 +473,7 @@ impl GhostexGpuiApp {
             AIR_SEARCH_HEIGHT,
             move |window, cx| {
                 cx.new(|cx| {
-                    GpuiAirSearchWindow::new(list, computers, big, palette, host, window, cx)
+                    GpuiAirSearchWindow::new(search, computers, big, palette, host, window, cx)
                 })
             },
             cx,

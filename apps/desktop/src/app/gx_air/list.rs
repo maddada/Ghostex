@@ -111,6 +111,7 @@ impl GhostexGpuiApp {
                 let _ = app.update(cx, |app, cx| app.gx_air_list_changed(cx));
             })
         });
+        self.refresh_air_search_ids(cx);
         let sidebar = &mut self.gx_air.sidebar;
         if *sidebar.list != list || sidebar.ai_line != ai_line {
             sidebar.list = Arc::new(list);

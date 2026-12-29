@@ -11,13 +11,21 @@ const QUERY_MAX_CHARS: usize = 200;
 /// The words and quoted phrases a query looks for, lowercased, with smart quotes and apostrophes
 /// as iPhone keyboards type them folded. `"quoted words"` stay together as one phrase.
 pub fn terms(query: &str) -> Vec<String> {
+    raw_terms(query)
+        .into_iter()
+        .map(|term| term.to_lowercase())
+        .collect()
+}
+
+/// Keep identifier spelling intact before case and accent folding for ordinary words.
+pub fn raw_terms(query: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
     let mut pending_space = false;
     let flush = |out: &mut Vec<String>, current: &mut String| {
         if !current.is_empty() {
-            out.push(std::mem::take(current).to_lowercase());
+            out.push(std::mem::take(current));
         }
     };
     for c in query.chars().take(QUERY_MAX_CHARS) {

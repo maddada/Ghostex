@@ -382,6 +382,7 @@ fn expected_of(case: &Value) -> Value {
             case["settings"]["sessionOrder"].as_str(),
         ),
         show_hidden: false,
+        show_short_session_ids: false,
     };
     let set =
         |key: &str| -> BTreeSet<String> { strings(&case["filter"][key]).into_iter().collect() };

@@ -54,6 +54,7 @@ impl QuickAccessMenuRequest {
 }
 
 pub(crate) struct QuickAccessOpenMenu {
+    pub(super) target: Option<String>,
     request: QuickAccessMenuRequest,
     items: Vec<QuickAccessMenuItem>,
     query: String,
@@ -108,10 +109,16 @@ impl QuickAccessOpenMenu {
 
 impl GpuiQuickAccessWindow {
     /// The controller's answer to the last menu request. An empty list closes whatever is showing.
-    pub(crate) fn apply_menu(&mut self, items: Vec<QuickAccessMenuItem>, cx: &mut Context<Self>) {
+    pub(crate) fn apply_menu(
+        &mut self,
+        items: Vec<QuickAccessMenuItem>,
+        target: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.context_menu = match self.menu_request {
             Some(request) if !items.is_empty() => {
                 let mut menu = QuickAccessOpenMenu {
+                    target,
                     request,
                     items,
                     query: String::new(),
@@ -201,8 +208,8 @@ impl GpuiQuickAccessWindow {
         }
         // "New tag…" anchors the create-tag popover where the menu was.
         self.tag_composer_anchor = self.context_menu.as_ref().map(|menu| menu.request.position);
-        self.context_menu = None;
         self.post(json!({ "type": "menuItem", "id": id }), cx);
+        self.context_menu = None;
         cx.notify();
     }
 
@@ -311,6 +318,7 @@ impl GpuiQuickAccessWindow {
                         .into_any_element();
                 }
                 let id = item.id.clone();
+                let target = menu.target.clone();
                 let color = if item.danger {
                     p.destructive
                 } else {
@@ -336,7 +344,13 @@ impl GpuiQuickAccessWindow {
                         this.cursor_pointer()
                             .hover(move |this| this.bg(hsla(p.menu_hover)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.choose_menu_item(id.clone(), cx);
+                                if this
+                                    .context_menu
+                                    .as_ref()
+                                    .is_some_and(|m| m.target == target)
+                                {
+                                    this.choose_menu_item(id.clone(), cx);
+                                }
                             }))
                     })
                     .child(quick_access_icon(

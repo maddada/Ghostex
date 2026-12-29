@@ -103,6 +103,7 @@ const SETTINGS: UnifiedSettings = UnifiedSettings {
     pinned_session_order: crate::sidebar_view::PinnedSessionOrder::Manual,
     session_order: crate::sidebar_view::UnifiedSessionOrder::Recent,
     show_hidden: false,
+    show_short_session_ids: false,
 };
 
 fn studio() -> MachineId {

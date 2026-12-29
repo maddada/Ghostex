@@ -613,6 +613,7 @@ pub struct SidebarSettings {
     pub sidebar_space_follow_active_session: bool,
     /// A session card draws the relative time of its last interaction.
     pub show_last_active_time: bool,
+    pub show_short_session_ids: bool,
     pub debugging_mode: bool,
     /// The user's tag filter list, raw as it sits in settings; normalized where it is read.
     pub tag_list_items: Value,
@@ -719,6 +720,7 @@ impl Default for SidebarSettings {
             sidebar_spaces_enabled: true,
             sidebar_space_follow_active_session: true,
             show_last_active_time: true,
+            show_short_session_ids: false,
             debugging_mode: false,
             tag_list_items: Value::Null,
             sort_mode: SessionSortMode::LastActivity,
@@ -791,6 +793,7 @@ impl SidebarSettings {
                 defaults.sidebar_space_follow_active_session,
             ),
             show_last_active_time: !boolean("hideLastActiveTimeOnSessionCards", false),
+            show_short_session_ids: boolean("showShortSessionIds", false),
             debugging_mode: boolean("debuggingMode", defaults.debugging_mode),
             tag_list_items: settings
                 .get("sidebarSessionTagListItems")

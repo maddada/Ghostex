@@ -30,7 +30,7 @@ use crate::sidebar_menu::colored_agent_logo;
 use crate::sidebar_view::agents::agent_name_by_icon;
 use crate::sidebar_view::tags::{matches_tag_filters, TagCatalog};
 use crate::sidebar_view::text::js_trim;
-use crate::text_search::{fold_into, folded_terms, highlights, Folded, Scorer};
+use crate::text_search::{fold_into, folded_terms, highlights, raw_terms, Folded, Scorer};
 
 /// Starts the key of every row made here; the rest says what it is (`row_home` in found.rs).
 pub(crate) const FOUND: &str = "found:";
@@ -326,9 +326,29 @@ impl QuickAccessController {
         )
     }
 
+    /// CDXC:QuickAccess 2026-12-29 DECISION:
+    /// A previous ID hit must still match when acted on, even for Delete. Matching again by name counts.
+    pub(crate) fn current_hit(&self, key: &str, context: &QuickAccessContext<'_>) -> bool {
+        if !self.search.id_hits.contains(key) {
+            return true;
+        }
+        if !self.open || !self.searches_chats() || js_trim(&self.query).is_empty() {
+            return false;
+        }
+        let terms = folded_terms(&self.query);
+        let [chats, _] = self.chat_blocks(
+            &Matcher::new(&terms),
+            context.data,
+            context.clock.now_ms(),
+            &mut Vec::new(),
+            Some(key),
+        );
+        chats.rows.iter().any(|row| row.key() == key)
+    }
+
     /// The groups of a kind this module lists, each with how many rows it shows.
     pub(crate) fn found_groups(
-        &self,
+        &mut self,
         context: &QuickAccessContext<'_>,
         armed_command: Option<&str>,
     ) -> Vec<(QuickAccessGroup, usize)> {
@@ -339,7 +359,9 @@ impl QuickAccessController {
         let all = self.tab == QuickAccessTab::All;
         let mut blocks: Vec<Block> = Vec::new();
         if self.searches_chats() {
-            blocks.extend(self.chat_blocks(&matcher, data, now_ms));
+            let mut ids = Vec::new();
+            blocks.extend(self.chat_blocks(&matcher, data, now_ms, &mut ids, None));
+            self.search.exact = ids;
         }
         if self.searches_pages() {
             // Under the chats found by name, over the ones found by their messages.
@@ -443,11 +465,13 @@ impl QuickAccessController {
                 || matches_tag_filters(tag.as_deref(), &state.tag_filters))
     }
 
-    fn chat_blocks(
-        &self,
+    fn chat_blocks<'a>(
+        &'a self,
         matcher: &Matcher<'_>,
-        data: &QuickAccessData,
+        data: &'a QuickAccessData,
         now_ms: i64,
+        ids: &mut Vec<String>,
+        checking: Option<&str>,
     ) -> [Block; 2] {
         let mut open: Vec<(Option<SessionKey>, FoundChat<'_>)> = Vec::new();
         for group in &data.groups {
@@ -566,15 +590,109 @@ impl QuickAccessController {
             }
             row
         };
+        // CDXC:QuickAccess 2026-12-29 DECISION:
+        // Keep the original name scores for Best match and message suppression. Exact IDs
+        // lead only inside Chats, including titles normally omitted by the name index.
+        let best = named.first().map_or(0.0, |hit| hit.score);
+        let mut promoted = Vec::new();
+        let words = if data.settings()["showShortSessionIds"].as_bool() == Some(true) {
+            raw_terms(&self.query)
+        } else {
+            Vec::new()
+        };
+        let codes: Vec<_> = words
+            .iter()
+            .filter_map(|w| SessionKey::short_id_word(w))
+            .collect();
+        if !codes.is_empty() {
+            let mut exact = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut add = |key: &SessionKey, chat: FoundChat<'a>, project: &str| {
+                if !words.iter().any(|w| key.matches_short_id_word(w)) {
+                    return;
+                }
+                let rest: Vec<_> = words
+                    .iter()
+                    .filter(|w| !key.matches_short_id_word(w))
+                    .map(|w| Folded::new(&w.to_lowercase()).text)
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                let other = Matcher::new(&rest);
+                let title = chat.title();
+                if self.passes_filters(&chat, data)
+                    && (other.score_text(&title, project).is_some()
+                        || other.nearly(&Folded::new(&title).text))
+                {
+                    let target = chat.key();
+                    let id = format!("{FOUND}{target}");
+                    let prior = self.search.exact.iter().position(|k| k == &id);
+                    let name = named.iter().position(|hit| hit.item.key() == target);
+                    let rank = (prior.unwrap_or(usize::MAX), name.unwrap_or(usize::MAX));
+                    exact.push((rank, std::cmp::Reverse(chat.at()), chat, id));
+                }
+            };
+            for (key, chat) in &open {
+                if let (Some(key), FoundChat::Open { group, .. }) = (key, chat) {
+                    add(key, *chat, &group.title);
+                }
+            }
+            for (machine, names) in self.computers(data) {
+                for chat in names.chats.iter().filter(|chat| {
+                    codes
+                        .iter()
+                        .any(|id| id.eq_ignore_ascii_case(&chat.session_id))
+                }) {
+                    let key = session_key(machine, &chat.project_id, &chat.session_id);
+                    if names.chat(&chat.project_id, &chat.session_id).is_some()
+                        && !is_gone(machine, chat)
+                    {
+                        add(
+                            &key,
+                            FoundChat::Closed { machine, chat },
+                            &chat.project.text,
+                        );
+                    }
+                }
+            }
+            exact.sort_by_key(|(rank, time, ..)| (*rank, *time));
+            for (_, _, chat, id) in exact {
+                if seen.insert(chat.key()) {
+                    ids.push(id);
+                    promoted.push(chat);
+                }
+            }
+            if !seen.is_empty() {
+                named.retain(|hit| seen.insert(hit.item.key()));
+            }
+        }
+        // Check a bound action against all matches, not just the rows ready to draw.
+        // For display only the held previews need rows beyond the normal batch.
+        let total = named.len() + promoted.len();
+        let (ready, rest) = named.split_at(named.len().min(ROWS_READY));
+        let tail = if checking.is_none() && self.search.previewed.is_empty() {
+            &[][..]
+        } else {
+            rest
+        };
+        let extra = tail.iter().filter(|hit| {
+            let key = format!("{FOUND}{}", hit.item.key());
+            checking == Some(key.as_str()) || self.search.previewed.contains(&key)
+        });
+        let chats = Block {
+            key: "chats",
+            heading: "Chats",
+            tab: QuickAccessTab::RecentSessions,
+            cap: 4,
+            total,
+            best,
+            rows: promoted
+                .into_iter()
+                .chain(ready.iter().chain(extra).map(|hit| hit.item))
+                .map(|chat| with_time(row(chat, String::new(), matcher), chat.at(), now_ms))
+                .collect(),
+        };
         [
-            Block::new(
-                "chats",
-                "Chats",
-                QuickAccessTab::RecentSessions,
-                4,
-                named,
-                |chat| with_time(row(chat, String::new(), matcher), chat.at(), now_ms),
-            ),
+            chats,
             Block::new(
                 "messages",
                 "In messages",

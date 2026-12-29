@@ -175,6 +175,26 @@ pub(super) fn show_last_active_time(hud: &Value) -> bool {
     hud["settings"]["hideLastActiveTimeOnSessionCards"].as_bool() != Some(true)
 }
 
+/// Without an age the ID takes the end of the row, not a gap before an empty label.
+pub(super) fn card_age(
+    card: &UnifiedCard,
+    hud: &Value,
+    now: i64,
+    scale: f32,
+    has_id: bool,
+) -> Option<AnyElement> {
+    let age = card
+        .row
+        .last_interaction_label(now.max(0) as u64)
+        .filter(|_| show_last_active_time(hud))
+        .unwrap_or_default();
+    (!has_id || !age.is_empty()).then(|| {
+        crate::app::native_sidebar::sessions::session_time_label(age, false, scale)
+            .flex_shrink_0()
+            .into_any_element()
+    })
+}
+
 /*
 CDXC:Sidebar 2026-12-10 DECISION:
 Issue #1548 (W282): an opt-in One-line cards setting (`unifiedOneLineCards`, off by default) draws each Unified card as the Settings preview does: the agent icon, the title, then the computer icon, pull request and status or time on one line. The project and branch lines are left out (the card's tooltip still names both); the three-line card of CDXC:Sidebar 2026-11-05 stays the default.
@@ -462,28 +482,28 @@ impl GhostexGpuiApp {
         let strip = (hovered && work.is_none())
             .then(|| self.render_unified_card_strip(card, appearance, cx))
             .flatten();
-        let right: AnyElement = if let Some(work) = work {
-            crate::app::native_sidebar::sessions::session_time_label(work.label(), false, scale)
+        let mut label = session.title().to_owned();
+        let mut short_id = self.sidebar_short_id(
+            &session.session_id,
+            session.is_chief || strip.is_some(),
+            &mut label,
+            appearance,
+        );
+        let mut right = if let Some(work) = work {
+            Some(
+                crate::app::native_sidebar::sessions::session_time_label(
+                    work.label(),
+                    false,
+                    scale,
+                )
                 .flex_shrink_0()
-                .into_any_element()
-        } else if let Some(strip) = strip {
-            strip
+                .into_any_element(),
+            )
         } else {
-            super::threads::folded_slot(card, appearance)
+            strip
+                .or_else(|| super::threads::folded_slot(card, appearance))
                 .or_else(|| status_slot(card, appearance, now, cx))
-                .unwrap_or_else(|| {
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(13.55 * scale))
-                        .text_color(chrome_color(0xa6a6a6, 0x424242))
-                        .child(
-                            card.row
-                                .last_interaction_label(now.max(0) as u64)
-                                .filter(|_| show_last_active_time(hud))
-                                .unwrap_or_default(),
-                        )
-                        .into_any_element()
-                })
+                .or_else(|| card_age(card, hud, now, scale, short_id.is_some()))
         };
         let pull_request = card
             .row
@@ -601,7 +621,6 @@ impl GhostexGpuiApp {
         let tooltips = hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false)
             && self.native_sidebar.pointer_inside
             && self.native_sidebar.menu.is_none();
-        let mut right = Some(right);
         let pin = || {
             gpui::svg()
                 .path("titlebar/pin-filled.svg")
@@ -612,7 +631,7 @@ impl GhostexGpuiApp {
         let card_row = div()
             .id(format!("native-unified-card-{}", session.session_id))
             .role(gpui::Role::TreeItem)
-            .aria_label(session.title().to_owned())
+            .aria_label(label)
             .aria_selected(focused)
             .w_full()
             .flex()
@@ -647,6 +666,7 @@ impl GhostexGpuiApp {
                                 .text_color(appearance.muted)
                                 .child(project),
                         )
+                        .children(short_id.take())
                         .children(right.take()),
                 )
             })
@@ -708,6 +728,7 @@ impl GhostexGpuiApp {
                         line.children(computer_badge())
                             .children(pull_request_badge())
                     })
+                    .children(short_id.take())
                     .children(right.take()),
             )
             .when(!one_line, |column| {

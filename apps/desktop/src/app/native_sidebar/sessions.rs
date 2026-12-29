@@ -29,6 +29,50 @@ pub(crate) enum SessionRowPlace {
 }
 
 impl GhostexGpuiApp {
+    /// CDXC:Sessions 2026-12-29 DECISION:
+    /// The optional short ID belongs to the chat, not a function header. It precedes the whole time and status group and gives way only to visible actions.
+    /// Mask before spelling: separating the letters first would defeat Broadcast mode.
+    pub(crate) fn sidebar_short_id(
+        &self,
+        row_id: &str,
+        hidden: bool,
+        label: &mut String,
+        appearance: &SidebarAppearance,
+    ) -> Option<gpui::Div> {
+        let settings = &self.gx_store.sidebar_list.last_inputs.settings;
+        if hidden || !settings.show_short_session_ids {
+            return None;
+        }
+        let key = ghostex_gx_core::SessionKey::parse_sidebar_session_id(row_id)?;
+        let id = key.short_id()?;
+        let text = crate::app::screenshot_mode::mask_for_screen(id);
+        label.push(',');
+        if text == id {
+            for ch in text.chars() {
+                label.push(' ');
+                label.push(ch);
+            }
+        } else {
+            label.push(' ');
+            label.push_str(&text);
+        }
+        let scale = appearance.scale;
+        Some(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .h(px(17.0 * scale))
+                .px(px(4.0 * scale))
+                .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
+                .border_1()
+                .border_color(appearance.muted.opacity(0.35))
+                .text_size(px(11.0 * scale))
+                .text_color(appearance.muted)
+                .child(text.into_owned()),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render_native_sidebar_session(
         &self,
@@ -369,10 +413,16 @@ impl GhostexGpuiApp {
             Some((label, _)) => label.clone(),
             None => crate::app::screenshot_mode::masked_string(session.title()),
         };
-        let row_aria_label = match &machine_fold_child {
+        let mut row_aria_label = match &machine_fold_child {
             Some((label, _)) => format!("{} on {label}", session.title()),
             None => session.title().to_owned(),
         };
+        let short_id = self.sidebar_short_id(
+            &session.session_id,
+            session.is_chief || buttons_shown,
+            &mut row_aria_label,
+            appearance,
+        );
         let timer = session.details.get("timerLabel").and_then(Value::as_str);
         let show_time = hud
             .get("settings")
@@ -520,6 +570,7 @@ impl GhostexGpuiApp {
             && !failed
             && !quota_waiting
             && !worker_working_dot
+            && (short_id.is_none() || !time.is_empty())
             && (timer.is_some()
                 || (show_time
                     && session.activity != "working"
@@ -618,6 +669,7 @@ impl GhostexGpuiApp {
                 .when(!buttons_shown, |row| row.children(super::agentbox::agentbox_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .when(!buttons_shown, |row| row.children(super::cloud_box::cloud_box_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .children(machine_fold_chip)
+                .children(short_id)
                 .when(buttons_shown, |row| row.child(self.render_native_session_hover_strip(session, strip_expanded, strip_toggle, appearance, cx)))
                 .when(!trailing.is_empty() || has_computer_badge, |row| row.child(h_flex().flex_shrink_0().justify_end().gap(px(6.0 * scale)).when(has_computer_badge, |slot| slot.min_w(px(super::status::TRAILING_SLOT_WIDTH * scale))).children(trailing))))
                 .children(super::threads::worktree_branch_line(session, indent, appearance))
