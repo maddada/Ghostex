@@ -1,6 +1,7 @@
 //! Which of the two windows this one shows, and the switch between them.
 
 use std::collections::{BTreeSet, HashMap};
+use std::time::Instant;
 
 use ghostex_gx_core::sidebar_rail::{RAIL_CLASSIC_ITEM, RAIL_FLOW_ITEM, rail_kept, rail_layout};
 use ghostex_gx_core::{ProjectKey, SessionKey};
@@ -27,7 +28,6 @@ use super::stage::{
     AddTabAsked, CameToRest, CloseAsked, IslandsStage, KeyboardLeft, OtherViewAsked, Place,
     PopOutAsked, SlideEnded, StageChanged,
 };
-use super::start::ChatCommand;
 use super::terminals::IslandTerminal;
 use super::view_menu::ViewAsked;
 use super::view_pages::ViewPages;
@@ -41,6 +41,7 @@ use crate::app::model::{
 };
 use crate::app::native_inbox::InboxPage;
 use crate::app::native_sidebar::drag::SidebarDrag;
+use crate::app::session_popup::SessionPopupId;
 use crate::app::titlebar::open_targets_and_window_controls::built_in_extension_enabled;
 use crate::app::window::toast::{GpuiAppToast, GpuiAppToastLevel};
 use crate::cef;
@@ -71,8 +72,6 @@ pub(crate) struct Islands {
     pub(super) full_page: Option<crate::app::claude_web::TakeoverPage>,
     /// The last run of each terminal of Start.
     pub(super) starts: HashMap<ContentId, String>,
-    /// The commands of chats on their way to a terminal, and those of the last moment (start.rs).
-    pub(super) chat_commands: Vec<ChatCommand>,
     /// The chats and terminals that are in a popup instead of a lane.
     pub(super) popped: HashMap<ContentId, PoppedOut>,
     /// Pages agents opened, which run in no island until the user asks to see them.
@@ -91,6 +90,14 @@ pub(crate) struct Islands {
     pub(super) inbox_ground: crate::app::element::GroundCards,
     /// The focused session, as the rest of the app was last told.
     pub(super) focused: Option<ContentId>,
+    /// The session the user opened last (a click, a search, a new one), as its row in the sidebar;
+    /// one they only swiped to is not.
+    ///
+    /// CDXC:Islands 2026-12-28 DECISION:
+    /// User: "when i swipe around in flow mode we shouldn't expand/collapse based on me swiping to a particular project's lane please". Going along the strips (a swipe, the wheel, a key) opens and folds nothing in the sidebar: no project, session group or coordinator's threads. Only the highlight follows, on the folded header where the row isn't drawn; a project that the list would leave out (an old one with the Active projects star, a hidden empty one) comes in as that one line and goes again. What the user opens themselves still shows where it is.
+    pub(super) opened: Option<SessionKey>,
+    /// The project they unfolded or went to in the sidebar since, by its group id there.
+    pub(super) opened_group: Option<String>,
     /// A swipe is on its way to this chat, which is read once the strip stands there.
     pub(super) seen_at_rest: Option<SessionKey>,
     /// The last island that had the focus: it is nobody's while the overview has the keyboard.
@@ -101,6 +108,8 @@ pub(crate) struct Islands {
     pub(super) by_use: Vec<ContentId>,
     /// The panes that wait for what was picked in them.
     pub(super) picked: Vec<super::picked::Picked>,
+    /// The popped-out window New session was pressed in, and when (new_chat.rs).
+    pub(super) left_popup: Option<(SessionPopupId, Instant)>,
     /// The focus moves without the keyboard, which the user has somewhere else.
     pub(super) keys_stay: bool,
     /// The chat or terminal each lane had the focus on last, of those that count for its strip
@@ -132,7 +141,10 @@ impl Islands {
     pub(crate) fn restored(saved: Option<&Value>, opens_windows: bool) -> Self {
         let available = islands_available();
         let was_on = available && saved.map_or(opens_windows, saved::was_on);
-        let saved = saved.cloned().unwrap_or_default();
+        #[allow(unused_mut)]
+        let mut saved = saved.cloned().unwrap_or_default();
+        #[cfg(not(ghostex_web))]
+        crate::app::gx_store::linked_drafts::open_chats_on_saved_computers(&mut saved);
         let kept_out = was_on && cef::flow_pages_gave_up();
         Self {
             available,
@@ -149,7 +161,6 @@ impl Islands {
             view_pages: ViewPages::default(),
             full_page: None,
             starts: HashMap::new(),
-            chat_commands: Vec::new(),
             popped: HashMap::new(),
             unseen: BTreeSet::new(),
             terminal_osc_states: HashMap::new(),
@@ -158,11 +169,14 @@ impl Islands {
             inbox: None,
             inbox_ground: Default::default(),
             focused: None,
+            opened: None,
+            opened_group: None,
             last_focused: None,
             seen_at_rest: None,
             finishing: Default::default(),
             by_use: Vec::new(),
             picked: Vec::new(),
+            left_popup: None,
             keys_stay: false,
             last_chats: HashMap::new(),
             last_agents: HashMap::new(),
@@ -467,6 +481,9 @@ impl GhostexGpuiApp {
     /// no hotkey works (CDXC:FocusRouting 2026-10-10 in keyboard_owner.rs). Classic hands it to
     /// what it focuses, but that can be a page or chat that sleeps.
     pub(crate) fn islands_release_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.is_window_active() {
+            self.islands.left_popup = None;
+        }
         if !std::mem::take(&mut self.islands.keyboard_left_behind) {
             return;
         }
@@ -514,6 +531,17 @@ impl GhostexGpuiApp {
         .detach();
         cx.subscribe(&stage, |this, _, close: &CloseAsked, cx| {
             this.islands_close(close.0, "tabCloseButton", cx);
+        })
+        .detach();
+        // A chat's bar has a speaker while one of its sounds plays.
+        let sounds = crate::app::sound_player::SoundStage::global(cx);
+        let mut playing = None;
+        cx.observe(&sounds, move |_, sounds, cx| {
+            let now = sounds.read(cx).playing_key().cloned();
+            if now != playing {
+                playing = now;
+                cx.notify();
+            }
         })
         .detach();
         cx.subscribe(&stage, |this, _, asked: &PageAsked, cx| {
@@ -626,7 +654,7 @@ impl GhostexGpuiApp {
             || stage.read(cx).open_menu_trigger != open_menu_trigger
         {
             let news = self.islands_news(cx);
-            let faces = self.island_faces();
+            let faces = self.island_faces(cx);
             // What a project offers is asked for the strip's.
             let views = self.in_view_scope(Some(&Default::default()), |app| app.pinned_views());
             let chat_comes = self.islands_chat_comes();

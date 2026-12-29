@@ -7,7 +7,7 @@ use super::super::super::air::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow};
-use super::overview::overview_windows;
+use super::rows::overview_windows;
 use super::widgets::{account_logo, account_text, usage_bar};
 use super::{AccountsTab, MachineShown, Pane};
 use gpui::prelude::FluentBuilder as _;

@@ -590,7 +590,8 @@ pub fn tell_coordinator_reread(
 }
 
 /// The line a new coordinator starts its first reply with, once: `None` for a coordinator that
-/// already got it (or existed before it).
+/// already got it (or existed before it, already has threads or assistant replies, or woke on an
+/// internal message rather than a user message) (CDXC:Coordinators 2026-12-27 SAF-4).
 pub fn take_first_reply_line(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -599,6 +600,38 @@ pub fn take_first_reply_line(
     let id = format!("{}:{}", key.0, key.1);
     if read_json(db, HELLO_KEY)?.is_some_and(|shown| shown.get(&id).is_some()) {
         return Ok(None);
+    }
+    let mark_shown = || -> Result<(), DomainStateError> {
+        super::playbook::in_write_transaction(db, |db| {
+            let mut shown = read_json(db, HELLO_KEY)?.unwrap_or_else(|| json!({}));
+            if shown.get(&id).is_none() {
+                shown[id.as_str()] = json!(now_iso());
+                write_json(db, HELLO_KEY, &shown)?;
+            }
+            Ok(())
+        })
+    };
+    // An existing coordinator that already started threads must never emit a first-reply greeting.
+    if !super::records::list_threads_for(db, &key.0, &key.1)?.is_empty() {
+        mark_shown()?;
+        return Ok(None);
+    }
+    if let Some(session) = repository.get_session(&key.0, &key.1)? {
+        if let Some(messages) = super::drift::transcript_tail(&session) {
+            let has_assistant_reply = messages.iter().any(|message| {
+                message.role == crate::session_chat::SessionChatRole::Assistant
+                    && !super::drift::text_of(message).is_empty()
+            });
+            if has_assistant_reply {
+                mark_shown()?;
+                return Ok(None);
+            }
+            // Do not greet an internal wake / handover / background notification (leave HELLO_KEY
+            // untouched in case the coordinator has not received its first real human turn yet).
+            if super::drift::turn_prompt_is_internal_wake(&messages) {
+                return Ok(None);
+            }
+        }
     }
     let agents = agents_here(repository)?;
     let first = super::playbook::in_write_transaction(db, |db| {
@@ -726,7 +759,9 @@ fn migrate_in_transaction(db: &Connection, agents: &[Agent]) -> Result<(), Domai
             !text.starts_with(SETUP_NOTE_PREFIX) && !text.starts_with(SETUP_OFFERED_PREFIX)
         });
         if !own.is_empty() {
+            let new_id = super::records::allocate_memory_note_id(db, &record.key(), &record.memory);
             record.memory.push(CoordinatorMemoryNote {
+                id: new_id,
                 text: format!(
                     "This coordinator's own setup, kept from before Settings > Coordinators (the user's earlier choice; it outranks the shared setup until the user says otherwise, so pass these start-thread flags and keep to these limits): {}",
                     own.join("; ")

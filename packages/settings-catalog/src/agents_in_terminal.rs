@@ -74,7 +74,23 @@ pub const ROW_KEYS: &[&str] = &[
     "autoSleepAgentIdleMinutes",
     "autoSleepRequireAgentResumeCommand",
     "autoSleepFavoriteAgentSessions",
+    "chatStatusLineCommandEnabled",
+    "chatStatusLineCommand",
 ];
+
+/// What a Settings search says in place of a row in [`ROW_KEYS`] while it is hidden.
+///
+/// CDXC:Settings 2026-12-28 DECISION:
+/// The user's brief for the Agents page: "A setting that is hidden must not keep working against
+/// the user unseen", with what a search for it shows. The page they picked from said: "A search
+/// for one of them finds nothing today. I'd show one line that says why", drawn as the row's name,
+/// "Agents in the terminal are hidden. To use them, pick Daily in Settings > General." and Open
+/// General. The same page settled the values: saved choices are kept and not used, Read live
+/// status takes its helper out of Claude's settings until Daily
+/// (server/src/agent_hooks/statusline_setting.rs), and a terminal-only Default agent reads "Last
+/// one you picked" (apps/desktop settings_modal/tabs/agents/default_agent.rs).
+pub const SEARCH_LINE: &str =
+    "Agents in the terminal are hidden. To use them, pick Daily in Settings > General.";
 
 /// The hotkeys that only act on an agent's terminal.
 pub const HOTKEY_IDS: &[&str] = &["toggleAgentActions", "toggleChatView"];

@@ -104,7 +104,7 @@ impl NativeChatView {
         div()
             .absolute()
             .top_0()
-            .right_0()
+            .right(-self.glide.to_card_edge())
             .w(px(APP_SCROLLBAR_STRIP))
             .map(|column| {
                 if measured {

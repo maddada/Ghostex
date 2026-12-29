@@ -36,23 +36,23 @@ const MAX_ITEMS: usize = 12;
 const MAX_LABEL: usize = 400;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ItemKind {
+pub(crate) enum ItemKind {
     Text,
     Button,
     Primary,
 }
 
 #[derive(Clone, PartialEq)]
-struct SendBarItem {
-    id: String,
-    kind: ItemKind,
-    label: String,
-    short: String,
-    tone: String,
-    disabled: bool,
-    tip: String,
+pub(crate) struct SendBarItem {
+    pub(crate) id: String,
+    pub(crate) kind: ItemKind,
+    pub(crate) label: String,
+    pub(crate) short: String,
+    pub(crate) tone: String,
+    pub(crate) disabled: bool,
+    pub(crate) tip: String,
     keys: String,
-    focused: bool,
+    pub(crate) focused: bool,
     /// The page's own copy of the main button shows at the page's end: this one keeps its place,
     /// empty.
     away: bool,
@@ -60,7 +60,7 @@ struct SendBarItem {
 
 /// The bar as the page last handed it over.
 #[derive(Default)]
-pub(super) struct SendBar {
+pub(crate) struct SendBar {
     items: Vec<SendBarItem>,
     /// The page has a bar, whether or not it has anything to draw here.
     page_has_bar: bool,
@@ -74,7 +74,7 @@ pub(super) struct SendBar {
 }
 
 impl SendBar {
-    pub(super) fn read(&mut self, state: &Value) {
+    pub(crate) fn read(&mut self, state: &Value) {
         if state.is_null() && self.page_has_bar {
             self.last_page = true;
             return;
@@ -134,8 +134,14 @@ impl SendBar {
     }
 
     /// Whether the page has a send bar, which has Ask for changes too.
-    pub(super) fn page_has_bar(&self) -> bool {
+    pub(crate) fn page_has_bar(&self) -> bool {
         self.page_has_bar
+    }
+
+    /// What the page handed over under `id`, for a place that draws the bar's parts apart
+    /// (native_inbox/run/page_bar.rs).
+    pub(crate) fn item(&self, id: &str) -> Option<&SendBarItem> {
+        self.items.iter().find(|item| item.id == id)
     }
 
     /// Whether the ⋯ menu has to offer Ask for changes, which the row has no room for.

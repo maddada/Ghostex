@@ -5,20 +5,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
+use ghostex_gx_protocol::media_sound::SoundFacts;
 use gpui::{AppContext as _, Context, Entity, FocusHandle, Image, ImageFormat, WeakEntity, Window};
 use gpui_component::input::InputState;
 use serde_json::{Value, json};
 
+use super::sound::{SoundForm, sound_key};
 use crate::GhostexGpuiApp;
-use crate::app::gx_store::{gx_rpc, gx_rpc_with_timeout};
+use crate::app::gx_store::{GxRpcError, gx_rpc, gx_rpc_with_timeout};
 
-const GENERATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+pub(super) const GENERATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GenKind {
     Image,
     Edit,
     Video,
+    Audio,
 }
 
 impl GenKind {
@@ -27,6 +30,7 @@ impl GenKind {
             Self::Image => "image",
             Self::Edit => "edit",
             Self::Video => "video",
+            Self::Audio => "audio",
         }
     }
 
@@ -35,6 +39,7 @@ impl GenKind {
             Self::Image => "Image",
             Self::Edit => "Edit",
             Self::Video => "Video",
+            Self::Audio => "Audio",
         }
     }
 }
@@ -45,6 +50,7 @@ pub(super) enum GalleryFilter {
     Image,
     Edit,
     Video,
+    Audio,
 }
 
 impl GalleryFilter {
@@ -54,6 +60,7 @@ impl GalleryFilter {
             Self::Image => Some("image"),
             Self::Edit => Some("edit"),
             Self::Video => Some("video"),
+            Self::Audio => Some("audio"),
         }
     }
 }
@@ -69,6 +76,7 @@ pub(super) struct ModelOption {
     pub(super) est_cost_usd: Option<f64>,
     pub(super) est_cost_per_sec_usd: Option<f64>,
     pub(super) kinds: Vec<String>,
+    pub(super) sound: Option<SoundFacts>,
     pub(super) ready: bool,
 }
 
@@ -105,6 +113,8 @@ pub(super) struct GalleryItem {
     pub(super) height: Option<u32>,
     pub(super) duration_secs: Option<u32>,
     pub(super) resolution: Option<String>,
+    pub(super) sound_type: Option<String>,
+    pub(super) voice: Option<String>,
     pub(super) est_cost_usd: f64,
     pub(super) actual_cost_usd: Option<f64>,
     pub(super) included_in_plan: bool,
@@ -132,6 +142,8 @@ impl GalleryItem {
             height: v["height"].as_u64().map(|n| n as u32),
             duration_secs: v["durationSecs"].as_u64().map(|n| n as u32),
             resolution: v["resolution"].as_str().map(str::to_string),
+            sound_type: v["soundType"].as_str().map(str::to_string),
+            voice: v["voice"].as_str().map(str::to_string),
             est_cost_usd: v["estCostUsd"].as_f64().unwrap_or(0.0),
             actual_cost_usd: v["actualCostUsd"].as_f64(),
             included_in_plan: v["includedInPlan"].as_bool().unwrap_or(false),
@@ -167,6 +179,10 @@ pub(crate) struct MediaGenPage {
     pub(super) default_edit_secondary: Option<String>,
     pub(super) default_video_primary: Option<String>,
     pub(super) default_video_secondary: Option<String>,
+    pub(super) default_audio_primary: Option<String>,
+    pub(super) default_audio_secondary: Option<String>,
+    /// Off while the main computer runs a Ghostex from before sound.
+    pub(super) sound_ready: bool,
     pub(super) models: Vec<ModelOption>,
     pub(super) ready_provider_count: usize,
 
@@ -178,6 +194,7 @@ pub(crate) struct MediaGenPage {
     pub(super) selected_model: Option<String>,
     pub(super) video_duration: u32,
     pub(super) video_resolution: &'static str,
+    pub(super) sound: SoundForm,
     pub(super) generating: bool,
     pub(super) banner: Option<(bool, String)>,
 
@@ -189,7 +206,9 @@ pub(crate) struct MediaGenPage {
     pub(super) selected_id: Option<String>,
     pub(super) thumbs: HashMap<String, Arc<Image>>,
     pub(super) thumbs_loading: HashSet<String>,
-    pub(super) copied_note: Option<String>,
+    /// Whether it went well, and the words.
+    pub(super) copied_note: Option<(bool, String)>,
+    pub(super) downloading: bool,
 }
 
 impl MediaGenPage {
@@ -231,6 +250,9 @@ impl MediaGenPage {
             default_edit_secondary: None,
             default_video_primary: None,
             default_video_secondary: None,
+            default_audio_primary: None,
+            default_audio_secondary: None,
+            sound_ready: true,
             models: Vec::new(),
             ready_provider_count: 0,
             kind: GenKind::Image,
@@ -240,6 +262,7 @@ impl MediaGenPage {
             selected_model: None,
             video_duration: 5,
             video_resolution: "720p",
+            sound: SoundForm::new(window, cx),
             generating: false,
             banner: None,
             filter: GalleryFilter::All,
@@ -250,6 +273,7 @@ impl MediaGenPage {
             thumbs: HashMap::new(),
             thumbs_loading: HashSet::new(),
             copied_note: None,
+            downloading: false,
         }
     }
 
@@ -343,6 +367,9 @@ impl MediaGenPage {
         self.default_edit_secondary = read_spec("/config/edit/secondary");
         self.default_video_primary = read_spec("/config/video/primary");
         self.default_video_secondary = read_spec("/config/video/secondary");
+        self.default_audio_primary = read_spec("/config/audio/primary");
+        self.default_audio_secondary = read_spec("/config/audio/secondary");
+        self.sound_ready = state.pointer("/config/audio").is_some();
 
         let ready_set: HashSet<String> = state["providers"]
             .as_array()
@@ -375,6 +402,7 @@ impl MediaGenPage {
                         .flatten()
                         .filter_map(|v| v.as_str().map(str::to_string))
                         .collect(),
+                    sound: serde_json::from_value(m["sound"].clone()).ok(),
                     ready,
                 })
             })
@@ -383,16 +411,16 @@ impl MediaGenPage {
 
     pub(super) fn models_for_active_kind(&self) -> Vec<&ModelOption> {
         let k = self.kind.id();
-        let ready: Vec<&ModelOption> = self
-            .models
-            .iter()
-            .filter(|m| m.ready && m.kinds.iter().any(|mk| mk == k))
-            .collect();
+        let fits = |m: &&ModelOption| {
+            m.kinds.iter().any(|mk| mk == k)
+                && (self.kind != GenKind::Audio
+                    || m.sound
+                        .as_ref()
+                        .is_some_and(|facts| facts.can_make(self.sound.sound)))
+        };
+        let ready: Vec<&ModelOption> = self.models.iter().filter(|m| m.ready && fits(m)).collect();
         let pool: Vec<&ModelOption> = if ready.is_empty() {
-            self.models
-                .iter()
-                .filter(|m| m.kinds.iter().any(|mk| mk == k))
-                .collect()
+            self.models.iter().filter(fits).collect()
         } else {
             ready
         };
@@ -435,6 +463,7 @@ impl MediaGenPage {
             GenKind::Image => self.default_image_primary.as_deref(),
             GenKind::Edit => self.default_edit_primary.as_deref(),
             GenKind::Video => self.default_video_primary.as_deref(),
+            GenKind::Audio => self.default_audio_primary.as_deref(),
         }
     }
 
@@ -451,6 +480,9 @@ impl MediaGenPage {
     }
 
     pub(super) fn generate_now(&mut self, save_as_default: bool, cx: &mut Context<Self>) {
+        if self.kind == GenKind::Audio {
+            return self.generate_sound(save_as_default, false, cx);
+        }
         if self.generating {
             return;
         }
@@ -539,37 +571,47 @@ impl MediaGenPage {
             let res =
                 gx_rpc_with_timeout(None, "/api/generateMedia", params, GENERATE_TIMEOUT).await;
 
-            let _ = this.update(cx, |page, cx| {
-                page.generating = false;
-                match res {
-                    Ok(val) => {
-                        let new_id = val
-                            .pointer("/item/id")
-                            .and_then(Value::as_str)
-                            .map(str::to_string);
-                        let fb = val.pointer("/item/fallbackFrom").and_then(Value::as_str);
-                        page.banner = Some((
-                            true,
-                            match fb {
-                                Some(from) => format!(
-                                    "Generated using secondary fallback (primary failed: {from})."
-                                ),
-                                None => "Generated and saved to main computer gallery.".to_string(),
-                            },
-                        ));
-                        if let Some(id) = new_id {
-                            page.selected_id = Some(id);
-                        }
-                        page.reload(cx);
-                    }
-                    Err(err) => {
-                        page.banner = Some((false, err.to_string()));
-                        cx.notify();
-                    }
-                }
-            });
+            let _ = this.update(cx, |page, cx| page.generation_finished(res, cx));
         })
         .detach();
+    }
+
+    pub(super) fn generation_finished(
+        &mut self,
+        res: Result<Value, GxRpcError>,
+        cx: &mut Context<Self>,
+    ) {
+        let page = self;
+        page.generating = false;
+        match res {
+            Ok(val) => {
+                let new_id = val
+                    .pointer("/item/id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let fb = val.pointer("/item/fallbackFrom").and_then(Value::as_str);
+                page.banner = Some((
+                    true,
+                    match fb {
+                        Some(why) => match val.get("costNote").and_then(Value::as_str) {
+                            Some(note) => note.to_string(),
+                            None => format!(
+                                "The first model couldn't make it, so the second one did: {why}"
+                            ),
+                        },
+                        None => "Saved in your pictures, videos and sounds.".to_string(),
+                    },
+                ));
+                if let Some(id) = new_id {
+                    page.selected_id = Some(id);
+                }
+                page.reload(cx);
+            }
+            Err(err) => {
+                page.banner = Some((false, err.to_string()));
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn delete_item(&mut self, id: String, cx: &mut Context<Self>) {
@@ -581,6 +623,7 @@ impl MediaGenPage {
                         page.selected_id = None;
                     }
                     page.thumbs.remove(&id);
+                    crate::app::sound_player::stop_sound(&sound_key(&id), cx);
                     page.reload(cx);
                 }
                 Err(err) => {
@@ -614,7 +657,7 @@ impl MediaGenPage {
             .iter()
             .filter(|it| {
                 it.status == "completed"
-                    && it.kind != "video"
+                    && !matches!(it.kind.as_str(), "video" | "audio")
                     && !self.thumbs.contains_key(&it.id)
                     && !self.thumbs_loading.contains(&it.id)
             })

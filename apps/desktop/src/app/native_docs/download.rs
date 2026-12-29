@@ -1,28 +1,37 @@
-//! Download for a file of a project on another computer: the file goes to this computer's Downloads
-//! folder, with a toast that counts it in (Cancel) and then shows where it is (Show in Folder).
+//! Download for a file on another computer, from Files and from a chat: the file goes to this
+//! computer's Downloads folder, with a toast that counts it in (Cancel) and then shows where it is
+//! (Show in Folder).
 //! `download_transfer.rs` moves the bytes.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ghostex_i18n::{tr, tr_args};
 use gpui::{Context, WeakEntity};
 use serde_json::{Value, json};
 
-use super::download_transfer::{DownloadError, DownloadProgress, DownloadSource, download};
+pub(crate) use super::download_transfer::{DownloadError, DownloadProgress};
+use super::download_transfer::{DownloadSource, RemoteFile, download};
 use super::entry::is_review_path;
-use crate::GhostexGpuiApp;
+use crate::app::consts::GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::manage_docs::files_bridge::*;
 use crate::app::helpers::os_cli::open_target::*;
+use crate::app::helpers::remote::ide_open::*;
+use crate::app::helpers::remote::types::GpuiRemoteAttachSessionKey;
 use crate::app::helpers::remote::websocket_presentation::*;
+use crate::app::native_chat::file_actions::chat_file_can_download;
+use crate::app::session_chat_context_menu::{gpui_chat_file_url_path, gpui_remote_chat_file_place};
 use crate::app::window::toast::{
     GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
     GpuiChatUndoToast,
 };
+use crate::{GhostexGpuiApp, GpuiRemoteGxserverRequestTarget, TerminalSessionId};
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(300);
 const ASK_TIMEOUT: Duration = Duration::from_secs(60);
@@ -40,15 +49,96 @@ fn megabytes(bytes: u64) -> String {
     }
 }
 
-fn progress_line(progress: &DownloadProgress) -> String {
+fn progress_line(progress: &DownloadProgress, computer: &str) -> String {
+    if progress.waiting.load(Ordering::Relaxed) {
+        return tr_args("Waiting for {computer}…", &[("computer", computer)]);
+    }
     match progress.total.load(Ordering::Relaxed) {
-        0 => "Starting…".to_string(),
-        total => format!(
-            "{} of {}",
-            megabytes(progress.bytes.load(Ordering::Relaxed)),
-            megabytes(total)
+        0 => tr("Starting…").to_string(),
+        total => tr_args(
+            "{done} of {total}",
+            &[
+                ("done", &megabytes(progress.bytes.load(Ordering::Relaxed))),
+                ("total", &megabytes(total)),
+            ],
         ),
     }
+}
+
+/// One file to bring here.
+struct FileDownload {
+    /// Which download it is among the running ones.
+    key: String,
+    machine_id: String,
+    project_id: String,
+    place: DownloadPlace,
+}
+
+pub(crate) enum DownloadPlace {
+    /// A file of the project, as Files names it.
+    Files(String),
+    /// A file as the chat of `session_id` names it.
+    Chat { session_id: String, path: String },
+}
+
+fn chat_download_key(machine_id: &str, project_id: &str, path: &str) -> String {
+    format!("chat\n{machine_id}\n{project_id}\n{path}")
+}
+
+/// Whether a chat's file is on its way here now.
+pub(crate) fn is_downloading_chat_file(machine_id: &str, project_id: &str, path: &str) -> bool {
+    is_running(&chat_download_key(machine_id, project_id, path))
+}
+
+fn is_running(key: &str) -> bool {
+    RUNNING.with(|running| running.borrow().contains_key(key))
+}
+
+/// Cancels the download of `key` when one is running.
+fn cancel_running(key: &str) -> bool {
+    let running = RUNNING.with(|running| running.borrow_mut().remove(key));
+    if let Some(progress) = &running {
+        progress.cancelled.store(true, Ordering::Relaxed);
+    }
+    running.is_some()
+}
+
+/// Whether a chat's path starts at the root, a drive or a network share.
+fn is_whole_path(path: &str) -> bool {
+    path.starts_with(['/', '\\']) || path.get(1..2) == Some(":")
+}
+
+/// `path` as a whole path without `..`. A relative one is named from `folder`: the session's, or
+/// the home folder for `~/…`.
+fn whole_chat_path(path: &str, folder: &str) -> Option<String> {
+    let path = path.replace('\\', "/");
+    // A network share, which is refused on its text.
+    if path.starts_with("//") {
+        return Some(path);
+    }
+    let folder = folder.replace('\\', "/");
+    let (start, rest) = if path.starts_with('/') {
+        ("", path.as_str())
+    } else if is_whole_path(&path) {
+        path.split_at(2)
+    } else if folder.is_empty() {
+        return None;
+    } else {
+        (folder.trim_end_matches('/'), path.trim_start_matches("~/"))
+    };
+    let mut parts: Vec<&str> = start.split('/').collect();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            // Never above the root or the drive, the first part.
+            ".." if parts.len() > 1 => {
+                parts.pop();
+            }
+            ".." => return None,
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 fn toast(
@@ -101,7 +191,7 @@ impl GhostexGpuiApp {
     /// The Download row's words: it cancels while the file is on its way.
     pub(crate) fn native_docs_download_label(&self, path: &str) -> &'static str {
         let key = self.native_docs_download_key(path);
-        if RUNNING.with(|running| running.borrow().contains_key(&key)) {
+        if is_running(&key) {
             "Cancel Download"
         } else {
             "Download"
@@ -112,8 +202,7 @@ impl GhostexGpuiApp {
     /// first, so the copy has what the editor shows.
     pub(crate) fn native_docs_download(&mut self, path: &str, cx: &mut Context<Self>) {
         let key = self.native_docs_download_key(path);
-        if let Some(progress) = RUNNING.with(|running| running.borrow_mut().remove(&key)) {
-            progress.cancelled.store(true, Ordering::Relaxed);
+        if cancel_running(&key) {
             return;
         }
         let dirty = self
@@ -131,19 +220,142 @@ impl GhostexGpuiApp {
     }
 
     fn native_docs_start_download(&mut self, path: String, key: String, cx: &mut Context<Self>) {
-        let Some((reference, target)) = self.native_docs_remote_target() else {
+        let Some((reference, _)) = self.native_docs_remote_target() else {
             return;
         };
-        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-        let Some(target) = target else {
-            self.dispatch_gpui_workspace_action_toast(
-                "error",
-                "Couldn't download the file",
-                "Reconnect that computer, then try again.",
-                cx,
-            );
+        let file = FileDownload {
+            key,
+            machine_id: reference.remote_machine_id,
+            project_id: reference.project_id,
+            place: DownloadPlace::Files(path),
+        };
+        self.start_file_download(file, cx);
+    }
+
+    /// Download on a file of a chat on another computer (native_chat/file_actions.rs), or its
+    /// cancel while it runs.
+    pub(crate) fn download_session_chat_file(
+        &mut self,
+        session_id: TerminalSessionId,
+        path: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = self.remote_chat_file_key(session_id) {
+            self.download_chat_file(session, path, cx);
+        }
+    }
+
+    /// A click on a video or sound of another computer that Ghostex can't play: says so, with
+    /// Download when that computer hands the file out. `folder` is the project's.
+    pub(crate) fn offer_chat_file_download(
+        &mut self,
+        session: GpuiRemoteAttachSessionKey,
+        path: &str,
+        folder: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let offered = chat_file_can_download(path, folder);
+        let (line, button) = if offered {
+            let (app, path) = (cx.weak_entity(), path.to_string());
+            let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    app.download_chat_file(session.clone(), &path, cx)
+                });
+            });
+            let line = tr("Download it to play it on this computer.").to_string();
+            (line, Some((tr("Download"), run)))
+        } else {
+            let computer = self.download_computer_name(&session.remote_machine_id);
+            let line = tr_args("Open it on {computer}.", &[("computer", &computer)]);
+            (line, None)
+        };
+        self.upsert_gpui_app_toast(
+            toast(
+                "chat-file-not-playable",
+                GpuiAppToastLevel::Warning,
+                tr("Ghostex can't play this kind of file").to_string(),
+                line,
+                button,
+            ),
+            cx,
+        );
+    }
+
+    fn download_computer_name(&self, machine_id: &str) -> String {
+        self.coordinator_remote_computer_name(&ghostex_gx_core::MachineId::Remote(
+            machine_id.to_string(),
+        ))
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| tr("that computer").to_string())
+    }
+
+    fn download_chat_file(
+        &mut self,
+        session: GpuiRemoteAttachSessionKey,
+        path: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let path = path.trim();
+        if path.is_empty()
+            || path.contains('\0')
+            || path.chars().count() > GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS
+        {
+            return;
+        }
+        let key = chat_download_key(&session.remote_machine_id, &session.project_id, path);
+        if cancel_running(&key) || self.offer_link_access(&session.remote_machine_id, cx) {
+            return;
+        }
+        let path = match gpui_chat_file_url_path(path) {
+            Ok(path) => path,
+            Err(reason) => {
+                self.download_failed_toast(reason, cx);
+                return;
+            }
+        };
+        let file = FileDownload {
+            key,
+            machine_id: session.remote_machine_id,
+            project_id: session.project_id,
+            place: DownloadPlace::Chat {
+                session_id: session.session_id,
+                path,
+            },
+        };
+        self.start_file_download(file, cx);
+    }
+
+    fn download_failed_toast(&mut self, reason: &str, cx: &mut Context<Self>) {
+        self.dispatch_gpui_workspace_action_toast(
+            "error",
+            tr("Couldn't download the file"),
+            reason,
+            cx,
+        );
+    }
+
+    fn start_file_download(&mut self, file: FileDownload, cx: &mut Context<Self>) {
+        let FileDownload {
+            key,
+            machine_id,
+            project_id,
+            place,
+        } = file;
+        let named = match &place {
+            DownloadPlace::Files(path) | DownloadPlace::Chat { path, .. } => path,
+        };
+        let name = named
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(named)
+            .to_string();
+        let computer = self.download_computer_name(&machine_id);
+        let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
+            self.download_failed_toast(tr("Reconnect that computer, then try again."), cx);
             return;
         };
+        // Its address changes when the connection comes back, which only the app knows.
+        let target = Arc::new(Mutex::new(Some(target)));
         let additional_docs_folders =
             gpui_manage_additional_docs_folders_text(&self.sidebar_runtime_settings_snapshot);
         let toast_id = format!("files-download-{}", uuid::Uuid::new_v4());
@@ -157,16 +369,17 @@ impl GhostexGpuiApp {
                 forget_download(&key, &progress);
             })
         };
-        let title = format!("Downloading {name}");
+        let title = tr_args("Downloading {name}", &[("name", &name)]);
         let running_toast = {
             let (toast_id, progress) = (toast_id.clone(), progress.clone());
+            let computer = computer.clone();
             move || {
                 toast(
                     &toast_id,
                     GpuiAppToastLevel::Info,
                     title.clone(),
-                    progress_line(&progress),
-                    Some(("Cancel", cancel.clone())),
+                    progress_line(&progress, &computer),
+                    Some((tr("Cancel"), cancel.clone())),
                 )
             }
         };
@@ -174,40 +387,33 @@ impl GhostexGpuiApp {
         self.native_docs_notify(cx);
 
         let task = {
-            let progress = progress.clone();
+            let (progress, target) = (progress.clone(), target.clone());
             cx.background_executor().spawn(async move {
-                let ask = |mut params: Value| {
-                    params["additionalDocsFolders"] = json!(additional_docs_folders);
-                    params["projectId"] = json!(reference.project_id);
-                    params["requestId"] = json!(uuid::Uuid::new_v4().to_string());
-                    params["scope"] = json!("project");
-                    gpui_remote_gxserver_rpc_result(
-                        &target,
-                        "/api/runProjectDocsAction",
-                        &params,
-                        ASK_TIMEOUT,
-                    )
-                };
                 let home = gpui_home_dir();
                 let downloads = home.join("Downloads");
                 let folder = if downloads.is_dir() { downloads } else { home };
-                let source = DownloadSource {
-                    ask: &ask,
-                    origin: target.tunnel_origin(),
-                    path: &path,
-                };
-                download(&source, &folder, &progress)
+                bring_file(
+                    &place,
+                    &project_id,
+                    &target,
+                    &additional_docs_folders,
+                    &folder,
+                    &progress,
+                )
             })
         };
 
         // Counts the bytes in while the toast is up; one the person closed stays closed.
         let (counting_id, counting) = (toast_id.clone(), progress.clone());
         let counting_key = key.clone();
+        let counting_machine = machine_id.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(PROGRESS_EVERY).await;
                 let going = this.update(cx, |this, cx| {
                     let going = download_is_running(&counting_key, &counting);
+                    let reached = this.gpui_remote_gxserver_request_target(&counting_machine);
+                    *target.lock().unwrap_or_else(|error| error.into_inner()) = reached;
                     if going && this.app_toasts.iter().any(|toast| toast.id == counting_id) {
                         this.upsert_gpui_app_toast(running_toast(), cx);
                     }
@@ -230,8 +436,10 @@ impl GhostexGpuiApp {
                         let name = saved.file_name().unwrap_or_default().to_string_lossy();
                         let folder = saved.parent().and_then(|folder| folder.file_name());
                         let folder = folder.unwrap_or_default().to_string_lossy();
-                        let (title, saved_to) =
-                            (format!("Downloaded {name}"), format!("Saved to {folder}"));
+                        let (title, saved_to) = (
+                            tr_args("Downloaded {name}", &[("name", &name)]),
+                            tr_args("Saved to {folder}", &[("folder", &folder)]),
+                        );
                         let app = cx.weak_entity();
                         let show: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx| {
                             if let Err(error) = gpui_reveal_path_in_finder(&saved) {
@@ -250,18 +458,18 @@ impl GhostexGpuiApp {
                             GpuiAppToastLevel::Success,
                             title,
                             saved_to,
-                            Some(("Show in Folder", show)),
+                            Some((tr("Show in Folder"), show)),
                         )
                     }
                     Err(DownloadError::Cancelled) => {
                         this.remove_gpui_app_toast(&toast_id, cx);
                         return;
                     }
-                    Err(DownloadError::Failed(error)) => toast(
+                    Err(error) => toast(
                         &toast_id,
                         GpuiAppToastLevel::Error,
-                        format!("Couldn't download {name}"),
-                        error,
+                        tr_args("Couldn't download {name}", &[("name", &name)]),
+                        error.reason(&computer),
                         None,
                     ),
                 };
@@ -269,6 +477,103 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+}
+
+/// Saves the file at `place` on another computer in `folder`. Blocking. `target` is that computer
+/// as the app reaches it now, `None` while the connection is down.
+pub(crate) fn bring_file(
+    place: &DownloadPlace,
+    project_id: &str,
+    target: &Mutex<Option<GpuiRemoteGxserverRequestTarget>>,
+    additional_docs_folders: &str,
+    folder: &Path,
+    progress: &DownloadProgress,
+) -> Result<PathBuf, DownloadError> {
+    let now = || {
+        let target = target.lock().unwrap_or_else(|error| error.into_inner());
+        target.clone()
+    };
+    let session = match place {
+        DownloadPlace::Files(_) => None,
+        DownloadPlace::Chat { session_id, .. } => Some(session_id),
+    };
+    let ask = |mut params: Value| {
+        let target = now().ok_or("The computer is not connected.")?;
+        params["additionalDocsFolders"] = json!(additional_docs_folders);
+        params["projectId"] = json!(project_id);
+        params["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+        params["scope"] = json!("project");
+        if let Some(session) = session {
+            params["sessionId"] = json!(session);
+        }
+        gpui_remote_gxserver_rpc_result(&target, "/api/runProjectDocsAction", &params, ASK_TIMEOUT)
+    };
+    let origin = || now()?.tunnel_origin();
+    let from = |file: RemoteFile<'_>| {
+        let source = DownloadSource {
+            ask: &ask,
+            origin: &origin,
+            file,
+        };
+        download(&source, folder, progress)
+    };
+    match place {
+        DownloadPlace::Files(path) => from(RemoteFile::Project(path)),
+        DownloadPlace::Chat { path, .. } => {
+            // Where the file is can't be told without the project's folder.
+            let project = now()
+                .and_then(|target| {
+                    gpui_remote_gxserver_project_path_by_id(&target, project_id).ok()
+                })
+                .ok_or(DownloadError::Dropped)?;
+            let from_place = |path: &str| {
+                let (inside, outside) = gpui_remote_chat_file_place(path, &project);
+                // A share's path is refused on its text, as a click on it is
+                // (session_chat_context_menu/remote_files.rs).
+                if inside.starts_with("//") {
+                    return Err(tr("Copy it from the network share instead.").into());
+                }
+                if outside {
+                    return from(RemoteFile::Named(path));
+                }
+                // Any kind of file of the project comes the way Files brings it.
+                from(RemoteFile::Project(&inside))
+            };
+            // A link to one file takes a whole path, so `~/` is made one first, with
+            // the home folder Add Project's list there starts from. A relative path is
+            // the project's, or from the session's own folder.
+            let whole = || {
+                if is_whole_path(path) {
+                    return whole_chat_path(path, "");
+                }
+                let (endpoint, params, field) = if path.starts_with("~/") {
+                    let params = json!({ "partialPath": "~", "limit": 1 });
+                    ("/api/browseProjectDirectories", params, "parentPath")
+                } else {
+                    let params = json!({
+                        "projectId": project_id,
+                        "sessionId": session.as_deref()?,
+                    });
+                    ("/api/readSessionWhere", params, "folder")
+                };
+                let answer =
+                    gpui_remote_gxserver_rpc_result(&now()?, endpoint, &params, ASK_TIMEOUT);
+                whole_chat_path(path, answer.ok()?[field].as_str()?)
+            };
+            let climbs = path.split(['/', '\\']).any(|part| part == "..");
+            if !path.starts_with("~/") && !climbs {
+                let saved = from_place(path);
+                if is_whole_path(path) || !matches!(saved, Err(DownloadError::NotFound)) {
+                    return saved;
+                }
+            }
+            match whole().map(|path| from_place(&path)) {
+                // The other computer also finds a path a chat shortened (`.../x`).
+                None | Some(Err(DownloadError::NotFound)) => from(RemoteFile::Named(path)),
+                Some(saved) => saved,
+            }
+        }
     }
 }
 
@@ -285,5 +590,32 @@ fn download_is_running(key: &str, progress: &Arc<DownloadProgress>) -> bool {
 fn forget_download(key: &str, progress: &Arc<DownloadProgress>) {
     if download_is_running(key, progress) {
         RUNNING.with(|running| running.borrow_mut().remove(key));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole_chat_path;
+
+    /// A whole path is never joined to the session's folder, and a share's path stays one.
+    #[test]
+    fn a_chat_path_is_made_whole() {
+        for (path, folder, whole) in [
+            ("sub/../x.blend", "/home/a/proj", "/home/a/proj/x.blend"),
+            ("../x.mov", "/home/a/proj/", "/home/a/x.mov"),
+            ("~/Desktop/x.mov", "/home/a", "/home/a/Desktop/x.mov"),
+            (
+                "/home/a/proj/sub/../x.blend",
+                "/home/a/proj",
+                "/home/a/proj/x.blend",
+            ),
+            (r"C:\p\sub\..\x.blend", r"C:\p", "C:/p/x.blend"),
+            (r"sub\..\x.blend", r"C:\p", "C:/p/x.blend"),
+            (r"\\nas\share\..\x.mov", "/home/a", "//nas/share/../x.mov"),
+        ] {
+            assert_eq!(whole_chat_path(path, folder).as_deref(), Some(whole));
+        }
+        assert_eq!(whole_chat_path("../../x.mov", "/home"), None);
+        assert_eq!(whole_chat_path("x.mov", ""), None);
     }
 }

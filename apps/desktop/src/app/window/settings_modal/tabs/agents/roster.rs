@@ -1,104 +1,45 @@
-//! The Agents card: the summary line, one drag-to-reorder row per agent in the list (grip, icon,
-//! name with the Chat View and Custom badges, command or "Last used …", the row's problem if it
-//! has one, the on/off switch, disclosure), the step a row shows right after it was turned on,
-//! the expanded panel, "More agents", the one-time tidy-up offer and "Add custom agent" or its
-//! form.
+//! Your agents, the middle of Settings > Agents: one drag-to-reorder row per agent with its model,
+//! what it may do, its switch and an arrow to its own page (own_page.rs). Above it an agent that
+//! doesn't work waits under Needs you (status.rs), below it the ones that are off and were never
+//! used under Add an agent (chips.rs).
+//!
+//! CDXC:Settings 2026-12-28 DECISION:
+//! User, on the Agents page layouts ("agents: keeping in mind that for agents, if the user picks
+//! that they use the terminal, like agent CLI, rarely, then we can really simplify that page"):
+//! picked "A. One row per agent": the three things people come for are on the row (model, what it
+//! may do, on or off), so all agents compare at a glance; in a narrow window each row takes two
+//! lines. Agents that were never used are always in view under Add an agent instead of behind
+//! More agents, and Your own agent is the last tile there. What stays from 2026-10-06: agents that
+//! are off but were used before stay dimmed in their place, and custom agents sit among the others
+//! with a Custom tag.
 //!
 //! CDXC:AgentLauncher 2026-10-06 DECISION:
 //! User: "ok implement the plan", choosing A1, B2, C1 and D3 of the Agents page mockup (docs/2026-10-06/agents-settings/). A1: agents that are off but were used before stay dimmed in place in the list. B2: agents that are off and never used are a compact chip grid under "More agents"; a click turns one on. C1: custom agents sit in the same list with a Custom tag and are the only rows with Delete; "Add custom agent" is the last row. D3: a row speaks only when something is wrong, with one summary line and Fix all above the list. Every agent has a switch; built-in agents can only be turned off, never removed.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    card_inset, reorder_handle, reorder_order, reorder_row, reorder_scroll_container,
-    settings_icon, settings_section, switch_control, tooltip_text, wrapped_tooltip_text,
+    reorder_handle, reorder_order, reorder_row, reorder_scroll_container, settings_icon,
+    settings_section, switch_control, wrapped_tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use super::cli::{ghost_icon_button, spinning_icon};
+use super::cli::ghost_icon_button;
 use super::icons;
-use super::logos::{agent_icon_tile, muted_fill};
-use super::model::{
-    AgentButton, HookStatus, HookStatusItem, hook_agent_id, last_used_label, supports_chat_view,
-};
+use super::logos::agent_icon_tile;
+use super::model::{AgentButton, HookStatus, hook_agent_id, last_used_label, supports_accept_all};
+use super::row_controls::{ROW_CONTROL_GAP, ROW_MODEL_WIDTH, ROW_PERMISSION_WIDTH};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, px,
-    radians, rgb,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
 };
 use gpui_component::{h_flex, v_flex};
 
 pub(super) const LIST: &str = "settings-agents";
-
-/// The pill colours of a hook status (`getAgentHookStatusClassName` and the icon tints).
-fn pill_colors(
-    p: &SettingsPalette,
-    status: Option<&HookStatusItem>,
-    loading: bool,
-) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
-    let muted_pill = (muted_fill(p), p.muted, p.muted);
-    if loading {
-        return muted_pill;
-    }
-    let Some(status) = status else {
-        return muted_pill;
-    };
-    let emerald = (
-        css_fade(rgb(0x10b981), 0.1),
-        if p.light {
-            rgb(0x047857)
-        } else {
-            rgb(0x6ee7b7)
-        },
-        if p.light {
-            rgb(0x047857)
-        } else {
-            rgb(0x34d399)
-        },
-    );
-    let amber = (
-        css_fade(rgb(0xf59e0b), 0.1),
-        if p.light {
-            rgb(0x92400e)
-        } else {
-            rgb(0xfcd34d)
-        },
-        if p.light {
-            rgb(0x92400e)
-        } else {
-            rgb(0xfbbf24)
-        },
-    );
-    match status.status.as_str() {
-        "installed" => emerald,
-        "updateRequired" | "cliMissing" => amber,
-        "notRequired" => muted_pill,
-        _ => (css_fade(p.destructive, 0.1), p.destructive, p.destructive),
-    }
-}
-
-/// The icon of a hook's detail line (`AgentHookStatusIcon` in the row panel).
-pub(super) fn hook_detail_icon(
-    p: &SettingsPalette,
-    status: Option<&HookStatusItem>,
-    loading: bool,
-    id: &str,
-) -> AnyElement {
-    let (_, _, color) = pill_colors(p, status, loading);
-    if loading {
-        return spinning_icon(icons::REFRESH, 14.0, color, id);
-    }
-    let path = match status.map(|status| status.status.as_str()) {
-        None | Some("notRequired") => icons::INFO_CIRCLE,
-        Some("installed") => icons::CIRCLE_CHECK_FILLED,
-        Some("updateRequired") | Some("cliMissing") => icons::ALERT_TRIANGLE,
-        Some(_) => icons::CIRCLE_X,
-    };
-    settings_icon(path, 14.0, color)
-        .flex_shrink_0()
-        .into_any_element()
-}
+/// What a row holds right of the two dropdowns (gap, switch, gap, arrow, the row's side), so their
+/// column names sit over them.
+const COLUMNS_END: f32 = 96.0;
 
 /// The violet of the Custom tag.
 fn custom_tag_color(p: &SettingsPalette) -> gpui::Rgba {
@@ -109,16 +50,76 @@ fn custom_tag_color(p: &SettingsPalette) -> gpui::Rgba {
     }
 }
 
+/// Below this width of the list the two dropdowns take a line of their own.
+const WIDE_LIST: f32 = 760.0;
+/// The logo tile of a row and what is left of it, which the second line starts under.
+const NARROW_INDENT: f32 = 94.0;
+
+/// A phrase in the middle of a line; only its first letter, since German nouns keep theirs.
+fn lower_first(text: &str) -> String {
+    let mut letters = text.chars();
+    letters
+        .next()
+        .map(|first| first.to_lowercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 impl AgentsTab {
-    pub(super) fn toggle_expanded(&mut self, agent_id: &str, cx: &mut Context<Self>) {
-        if let Some(position) = self.expanded.iter().position(|id| id == agent_id) {
-            self.expanded.remove(position);
-            self.more_open.retain(|open| open != agent_id);
-            self.cli_unmount(super::cli::CliSlot::Panel, agent_id);
-        } else {
-            self.expanded.push(agent_id.to_string());
+    /// Opens an agent's own page (own_page.rs). It stays until its Back, another page, another
+    /// computer or another search.
+    pub(super) fn open_agent(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        self.leave_agent();
+        let query = self.store.read(cx).search_query().to_string();
+        self.open_agent = Some((agent_id.to_string(), query));
+        self.page_changed(cx);
+    }
+
+    pub(super) fn close_agent(&mut self, cx: &mut Context<Self>) {
+        if self.open_agent.is_some() {
+            self.leave_agent();
+            self.page_changed(cx);
         }
+    }
+
+    /// Forgets the open agent and what only its page showed.
+    pub(super) fn leave_agent(&mut self) {
+        if self.open_agent.take().is_some() {
+            self.cli_close_page();
+        }
+        self.program_details = false;
+        self.open_menu = None;
+    }
+
+    /// The page shows other blocks now: it starts at its top, or back where the list was.
+    fn page_changed(&mut self, cx: &mut Context<Self>) {
+        let opened = self.open_agent.is_some();
+        let list_scroll = &mut self.list_scroll;
+        self.store.update(cx, |store, _| {
+            store.blocks_changed();
+            let handle = store.scroll_handle(SettingsTabId::Agents);
+            if opened {
+                *list_scroll = handle.offset();
+                handle.set_offset(gpui::point(px(0.0), px(0.0)));
+            } else {
+                handle.set_offset(*list_scroll);
+            }
+        });
         cx.notify();
+    }
+
+    /// The agents of the list on this pass: every listed one but those under Needs you.
+    pub(super) fn listed_agents(&mut self, cx: &Context<Self>) -> Vec<AgentButton> {
+        let agents = self.ordered_agents(cx);
+        let status = self.local_hook_status(cx);
+        let broken: Vec<String> = self
+            .problems(&agents, status.as_ref(), self.hook_status_loading)
+            .into_iter()
+            .map(|(agent, _)| agent.agent_id)
+            .collect();
+        agents
+            .into_iter()
+            .filter(|agent| !broken.contains(&agent.agent_id))
+            .collect()
     }
 
     pub(super) fn render_roster(
@@ -126,32 +127,26 @@ impl AgentsTab {
         p: &SettingsPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        self.roster_follow_hud(cx);
-        self.ensure_skill_agents(cx);
+    ) -> Option<AnyElement> {
         let status = self.local_hook_status(cx);
         let loading = self.hook_status_loading;
         let all = self.all_agents(cx);
-        let agents = self.ordered_agents(cx);
+        let any_listed = !self.ordered_agents(cx).is_empty();
+        let agents = self.listed_agents(cx);
         let unlisted = self.unlisted_agents(cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         if let Some(tidy) = self.render_tidy_up(p, &all, cx) {
             rows.push(tidy);
         }
-        if let Some(line) =
-            self.render_missing_from_sync_line(p, &agents, status.as_ref(), loading, cx)
-        {
-            rows.push(card_inset(line));
-        }
-        if let Some(line) = self.render_summary_line(p, &agents, status.as_ref(), loading, cx) {
-            rows.push(card_inset(line));
-        }
-        // No agent on: a notice card above the list's card, whose buttons open More agents and
-        // the custom agent form (so the list's own Add custom agent row hides while it shows).
+        // No agent on: a notice card in the list's place.
         // A Settings search shows only matching rows, so the card waits until the search is cleared.
         let searching = self.store.read(cx).is_searching();
-        let notice = (agents.is_empty() && !searching)
+        let notice = (!any_listed && !searching)
             .then(|| self.render_no_agents_notice(p, !unlisted.is_empty(), cx));
+        let narrow = self
+            .list_width
+            .get()
+            .is_some_and(|width| f32::from(width) < WIDE_LIST);
         if !agents.is_empty() {
             let handle = self
                 .store
@@ -161,8 +156,16 @@ impl AgentsTab {
             let mut list = v_flex().w_full();
             for (slot, index) in order.iter().copied().enumerate() {
                 let agent = agents[index].clone();
-                let row =
-                    self.render_agent_row(p, &agent, index, status.as_ref(), loading, window, cx);
+                let row = self.render_agent_row(
+                    p,
+                    &agent,
+                    index,
+                    status.as_ref(),
+                    loading,
+                    narrow,
+                    window,
+                    cx,
+                );
                 let wrapped = reorder_row(
                     self,
                     LIST,
@@ -184,44 +187,55 @@ impl AgentsTab {
             }
             rows.push(list.into_any_element());
         }
-        if let Some(more) = self.render_more_agents(p, &unlisted, cx) {
-            rows.push(more);
+        // The dropdowns' column names, over them while they sit on the row.
+        let columns = (!narrow && agents.iter().any(|agent| agent.enabled)).then(|| {
+            let column = |label: &'static str, width: f32| {
+                div()
+                    .w(px(width))
+                    .pl(px(12.0))
+                    .text_size(px(13.0))
+                    .line_height(px(18.0))
+                    .text_color(hsla(p.muted))
+                    .child(ghostex_i18n::tr(label))
+            };
+            h_flex()
+                .gap(px(ROW_CONTROL_GAP))
+                .pr(px(COLUMNS_END))
+                .child(column("Model", ROW_MODEL_WIDTH))
+                .child(column("What it may do", ROW_PERMISSION_WIDTH))
+                .into_any_element()
+        });
+        let section = settings_section(p, "Your agents", None, columns, rows);
+        if section.is_none() && notice.is_none() {
+            return None;
         }
-        if self.editor.is_some() {
-            let form = self.render_editor(p, window, cx);
-            rows.push(
-                v_flex()
-                    .w_full()
-                    .child(
-                        div()
-                            .px(px(20.0))
-                            .pt(px(14.0))
-                            .text_size(px(14.0))
-                            .text_color(hsla(p.foreground))
-                            .child(ghostex_i18n::tr("New custom agent")),
-                    )
-                    .children(form)
-                    .into_any_element(),
-            );
-        } else if notice.is_none() {
-            rows.push(self.render_add_custom_row(p, cx));
-        }
-        // No heading (Q2607): it would repeat the page title (CDXC:Settings 2026-11-11 at fields/row.rs).
-        let section = settings_section(p, "", None, None, rows);
-        match notice {
-            Some(notice) => Some(
-                v_flex()
-                    .w_full()
-                    .gap(px(12.0))
-                    .child(notice)
-                    .children(section),
-            ),
-            None => section,
-        }
+        let width = self.list_width.clone();
+        let page = cx.weak_entity();
+        Some(
+            v_flex()
+                .w_full()
+                .gap(px(12.0))
+                .on_children_prepainted(move |bounds, _window, cx| {
+                    let Some(now) = bounds.first().map(|bounds| bounds.size.width) else {
+                        return;
+                    };
+                    let is_narrow = |width: gpui::Pixels| f32::from(width) < WIDE_LIST;
+                    let before = width.replace(Some(now));
+                    if before.is_some_and(is_narrow) != is_narrow(now) {
+                        let page = page.clone();
+                        cx.defer(move |cx| {
+                            let _ = page.update(cx, |_, cx| cx.notify());
+                        });
+                    }
+                })
+                .children(notice)
+                .children(section)
+                .into_any_element(),
+        )
     }
 
-    /// "No agents are on": Show more agents while More agents has some and is closed, and Add a
-    /// custom agent while its form is not open.
+    /// "No agents are on": the agents to turn on are right below it, and Add your own while its
+    /// form is not open.
     fn render_no_agents_notice(
         &mut self,
         p: &SettingsPalette,
@@ -229,66 +243,198 @@ impl AgentsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut card = NoticeCard::new("agents-none-on", "titlebar/robot.svg", "No agents are on")
-            .body("Turn one on under More agents, or add your own.");
-        let show_more = has_more && !self.more_agents_open;
-        if show_more {
-            card = card.action(NoticeAction::primary(
-                "Show more agents",
-                bind_press(cx, |page: &mut Self, _window, cx| {
-                    page.more_agents_open = true;
+            .body(if has_more {
+                "Turn one on under Add an agent, or add your own."
+            } else {
+                "Add your own to start a chat."
+            });
+        if self.editor.is_none() {
+            card = card.action(NoticeAction::secondary(
+                "Add your own agent",
+                bind_press(cx, |page: &mut Self, window, cx| {
+                    page.open_editor(None, window, cx);
                     cx.notify();
                 }),
             ));
         }
-        if self.editor.is_none() {
-            let add = bind_press(cx, |page: &mut Self, window, cx| {
-                page.open_editor(None, window, cx);
-                cx.notify();
-            });
-            card = card.action(if show_more {
-                NoticeAction::secondary("Add a custom agent", add)
-            } else {
-                NoticeAction::primary("Add a custom agent", add)
-            });
-        }
         card.render(&settings_notice_colors(p))
     }
 
-    fn render_add_custom_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let hover = p.raised_hover;
+    /// An agent's logo, name and second line, which open its page. `faded` while it is off.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn agent_row_name(
+        &mut self,
+        p: &SettingsPalette,
+        agent_id: &str,
+        name: &str,
+        icon: Option<&str>,
+        tag: Option<AnyElement>,
+        note: Option<String>,
+        faded: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = agent_id.to_string();
         h_flex()
-            .id("agents-add-custom")
+            .id(SharedString::from(format!("agent-row-open-{agent_id}")))
             .role(gpui::Role::Button)
-            .aria_label("Add custom agent")
-            .w_full()
-            .px(px(20.0))
-            .py(px(12.0))
-            .gap(px(10.0))
+            .aria_label(SharedString::from(ghostex_i18n::tr_args(
+                "{name} settings",
+                &[("name", name)],
+            )))
+            .flex_1()
+            .flex_basis(px(164.0))
+            .min_w_0()
+            .p(px(8.0))
+            .gap(px(12.0))
             .items_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
             .cursor_pointer()
-            .hover(move |this| this.bg(hsla(hover)))
-            .on_press(cx, |page, window, cx| {
-                page.open_editor(None, window, cx);
-                cx.notify();
-            })
-            .child(settings_icon(icons::PLUS, 15.0, p.muted).flex_shrink_0())
+            .when(faded, |this| this.opacity(0.55))
+            .on_press(cx, move |page, _window, cx| page.open_agent(&open, cx))
+            .child(agent_icon_tile(icon, p))
             .child(
-                div()
-                    .text_size(px(14.0))
-                    .text_color(hsla(p.foreground))
-                    .child(ghostex_i18n::tr("Add custom agent")),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
+                v_flex()
+                    .flex_1()
                     .min_w_0()
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr(
-                        "Your own command, or a variant of a built-in agent",
-                    )),
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(px(14.0))
+                                    .line_height(px(20.0))
+                                    .text_color(hsla(p.foreground))
+                                    .child(name.to_string()),
+                            )
+                            .children(tag),
+                    )
+                    .children(note.map(|note| {
+                        div()
+                            .id(SharedString::from(format!("agent-row-subtitle-{agent_id}")))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(13.0))
+                            .line_height(px(18.5714))
+                            .text_color(hsla(p.muted))
+                            .tooltip(wrapped_tooltip_text(note.clone()))
+                            .child(tr_text(note))
+                    })),
             )
             .into_any_element()
+    }
+
+    /// The arrow at the end of a row, to the agent's page.
+    pub(super) fn agent_row_arrow(
+        &mut self,
+        p: &SettingsPalette,
+        agent_id: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = agent_id.to_string();
+        ghost_icon_button(
+            p,
+            SharedString::from(format!("agent-row-chevron-{agent_id}")),
+            ghostex_i18n::tr_args("{name} settings", &[("name", name)]),
+            settings_icon(icons::CHEVRON_RIGHT, 16.0, p.muted).into_any_element(),
+            false,
+            false,
+            move |page: &mut Self, _window, cx| page.open_agent(&open, cx),
+            cx,
+        )
+    }
+
+    /// An agent's switch, on its row and on its page.
+    pub(super) fn agent_switch(
+        &mut self,
+        p: &SettingsPalette,
+        agent: &AgentButton,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let switch_agent = agent.clone();
+        switch_control(
+            p,
+            SharedString::from(format!("agent-enabled-{}", agent.agent_id)),
+            SharedString::from(agent.name.clone()),
+            agent.enabled,
+            false,
+            None,
+            move |page: &mut Self, on, _window, cx| {
+                if on {
+                    page.turn_on_agent(&switch_agent, cx);
+                } else {
+                    page.set_agents_enabled(vec![switch_agent.agent_id.clone()], false, cx);
+                }
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// The row's second line: what a custom agent is, or the version of a built-in one and the
+    /// newer one that is out.
+    fn row_note(
+        &mut self,
+        agent: &AgentButton,
+        cli_agent: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        if !agent.enabled {
+            return Some(match &agent.last_used_at {
+                Some(at) => format!(
+                    "{} · {}",
+                    ghostex_i18n::tr("Off"),
+                    lower_first(&last_used_label(at))
+                ),
+                None => "Off".to_string(),
+            });
+        }
+        if !agent.is_default {
+            if agent.terminal_only && !self.terminal_agents_shown(cx) {
+                return Some(
+                    "Runs only in a terminal, and Settings > General hides those".to_string(),
+                );
+            }
+            return Some(match agent.icon.as_deref() {
+                Some("acp") => "Any ACP agent".to_string(),
+                icon => match super::model::default_agent_by_icon(icon) {
+                    Some(default) => {
+                        ghostex_i18n::tr_args("Works like {name}", &[("name", &default.name)])
+                    }
+                    None => agent
+                        .command
+                        .clone()
+                        .filter(|command| !command.trim().is_empty())
+                        .unwrap_or_else(|| "No command yet".to_string()),
+                },
+            });
+        }
+        let mut note = self.cli_version_note(cli_agent);
+        if agent.terminal_only {
+            note = Some(match note {
+                Some(note) => format!("{note} · {}", ghostex_i18n::tr("Terminal only")),
+                None => "Terminal only".to_string(),
+            });
+        }
+        let memory_on = super::memory::memory_agent(&agent.agent_id).is_some_and(|memory_agent| {
+            self.ensure_memory_status(cx);
+            self.memory_warning(memory_agent)
+        });
+        if memory_on {
+            note = Some(match note {
+                Some(note) => format!("{note} · {}", ghostex_i18n::tr("Memory is on")),
+                None => "Memory is on".to_string(),
+            });
+        }
+        note
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -299,26 +445,11 @@ impl AgentsTab {
         index: usize,
         status: Option<&HookStatus>,
         loading: bool,
+        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agent_id = agent.agent_id.clone();
-        let hook_agent = hook_agent_id(agent);
-        let hook_status = hook_agent
-            .as_deref()
-            .and_then(|hook| status.and_then(|status| status.item(hook)));
-        let pending = loading && status.is_none();
-        let expanded = self.expanded.contains(&agent_id)
-            || (self.search_opens_claude
-                && agent.is_default
-                && agent_id == super::claude_context::CLAUDE_AGENT_ID)
-            || (self.search_opens_pi && super::pi_messages::is_pi_like(agent))
-            || (agent.is_default
-                && self
-                    .search_opens_idle_compaction
-                    .contains(&agent_id.as_str()))
-            || (self.search_opens_session_mode
-                && super::model::non_cli_mode_family(&agent_id, agent.icon.as_deref()).is_some());
         let cli_agent = self.cli_agent_id(agent);
         let name = agent.name.clone();
         let grip = reorder_handle(
@@ -339,205 +470,136 @@ impl AgentsTab {
                         css_fade(rgb(0x262626), 0.5)
                     }))
                 })
-                .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.foreground))
+                .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.muted))
                 .into_any_element(),
         );
-        let subtitle = if agent.enabled {
-            agent
-                .command
-                .as_deref()
-                .map(str::trim)
-                .filter(|command| !command.is_empty())
-                .unwrap_or("Not configured")
-                .to_string()
-        } else {
-            match &agent.last_used_at {
-                Some(at) => format!("Off · {}", last_used_label(at).to_lowercase()),
-                None => "Off".to_string(),
-            }
-        };
-        let chat_badge = supports_chat_view(&agent.agent_id, agent.icon.as_deref()).then(|| {
-            div()
-                .id(SharedString::from(format!("agent-chat-badge-{agent_id}")))
-                .flex_shrink_0()
-                .size(px(16.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .tooltip(tooltip_text("Supports Chat View"))
-                .child(settings_icon(
-                    icons::MESSAGE_CIRCLE,
-                    16.0,
-                    css_fade(p.muted, 0.7),
-                ))
-        });
-        let custom_tag = (!agent.is_default).then(|| {
-            let color = custom_tag_color(p);
-            div()
-                .flex_shrink_0()
-                .px(px(6.0))
-                .py(px(1.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(hsla(css_fade(color, 0.35)))
-                .text_size(px(11.0))
-                .line_height(px(15.0))
-                .text_color(hsla(color))
-                .child(ghostex_i18n::tr("Custom"))
-        });
-        let toggle_agent = agent_id.clone();
-        let main = h_flex()
-            .id(SharedString::from(format!("agent-row-open-{agent_id}")))
-            .role(gpui::Role::Button)
-            .aria_label(SharedString::from(format!("{name} options")))
-            .aria_expanded(expanded)
-            .flex_1()
-            .flex_basis(px(164.0))
-            .min_w_0()
-            .p(px(8.0))
-            .gap(px(12.0))
-            .items_center()
-            .rounded(px(MODAL_RADIUS_CONTROL))
-            .cursor_pointer()
-            .when(!agent.enabled, |this| this.opacity(0.55))
-            .on_press(cx, move |page, _window, cx| {
-                page.toggle_expanded(&toggle_agent, cx);
-            })
-            .child(agent_icon_tile(agent.icon.as_deref(), p))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(14.0))
-                                    .line_height(px(20.0))
-                                    .text_color(hsla(p.foreground))
-                                    .child(name.clone()),
-                            )
-                            .children(chat_badge)
-                            .children(custom_tag),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("agent-row-subtitle-{agent_id}")))
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(13.0))
-                            .line_height(px(18.5714))
-                            .text_color(hsla(p.muted))
-                            .when(agent.enabled, |this| this.font_family(MODAL_MONO_FONT))
-                            .tooltip(wrapped_tooltip_text(subtitle.clone()))
-                            .child(subtitle),
-                    ),
-            );
+        let note = self.row_note(agent, &cli_agent, cx);
+        let main = self.agent_row_name(
+            p,
+            &agent_id,
+            &name,
+            agent.icon.as_deref(),
+            custom_tag(p, agent),
+            note,
+            !agent.enabled,
+            cx,
+        );
         let row_status = self.render_row_status(p, agent, status, loading, cx);
-        let switch_agent = agent.clone();
-        let switch = switch_control(
-            p,
-            SharedString::from(format!("agent-enabled-{agent_id}")),
-            SharedString::from(name.clone()),
-            agent.enabled,
-            false,
-            None,
-            move |page: &mut Self, on, _window, cx| {
-                if on {
-                    page.turn_on_agent(&switch_agent, cx);
-                } else {
-                    page.set_agents_enabled(vec![switch_agent.agent_id.clone()], false, cx);
-                }
-            },
-            cx,
-        );
-        let chevron_agent = agent_id.clone();
-        let chevron_icon = settings_icon(icons::CHEVRON_DOWN, 16.0, p.foreground)
-            .when(expanded, |icon| {
-                icon.with_transformation(Transformation::rotate(radians(std::f32::consts::PI)))
+        let pickers = agent.enabled.then(|| {
+            // Side by side on a line of their own, else under their column names.
+            let slot = |width: f32, control: Option<AnyElement>| {
+                div()
+                    .min_w_0()
+                    .when(!narrow, |this| this.w(px(width)).flex_shrink_0())
+                    .children(control)
+            };
+            let model = match self.model_control(p, agent, ROW_MODEL_WIDTH, false, window, cx) {
+                Some(super::row_controls::ModelControl::Pick { control, .. }) => Some(control),
+                _ => None,
+            };
+            let permission = (agent.icon.as_deref() != Some("acp")
+                && supports_accept_all(&agent.agent_id, agent.icon.as_deref()))
+            .then(|| self.permission_control(p, agent, ROW_PERMISSION_WIDTH, window, cx));
+            let empty = model.is_none() && permission.is_none();
+            // With neither, the version line gets their room.
+            (!empty).then(|| {
+                h_flex()
+                    .gap(px(ROW_CONTROL_GAP))
+                    .when(narrow, |this| {
+                        this.w_full().flex_wrap().pl(px(NARROW_INDENT)).pb(px(12.0))
+                    })
+                    .when(!narrow, |this| this.flex_shrink_0())
+                    .child(slot(ROW_MODEL_WIDTH, model))
+                    .child(slot(ROW_PERMISSION_WIDTH, permission))
             })
-            .into_any_element();
-        let chevron = ghost_icon_button(
-            p,
-            SharedString::from(format!("agent-row-chevron-{agent_id}")),
-            format!("{name} options"),
-            chevron_icon,
-            false,
-            expanded,
-            move |page: &mut Self, _window, cx| page.toggle_expanded(&chevron_agent, cx),
-            cx,
-        );
+        });
+        let pickers = pickers.flatten();
+        let switch = self.agent_switch(p, agent, cx);
+        let arrow = self.agent_row_arrow(p, &agent_id, &name, cx);
         let hover = p.raised_hover;
+        let (beside, below) = if narrow {
+            (None, pickers)
+        } else {
+            (pickers, None)
+        };
         let header = h_flex()
             .id(SharedString::from(format!("agent-row-{agent_id}")))
             .mx(px(-16.0))
             .px(px(16.0))
             .py(px(6.0))
             .min_h(px(56.0))
-            .flex_wrap()
             .gap_x(px(10.0))
             .items_center()
-            .hover(move |this| this.bg(hsla(hover)))
             .child(grip)
             .child(main)
-            // Together, so they take a line of their own when the agent's name has no room.
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .max_w_full()
-                    .ml_auto()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(10.0))
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .max_w_full()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .children(row_status),
-                    )
-                    .child(switch)
-                    .child(chevron),
-            );
-        // CDXC:Agents 2026-12-27 DECISION:
-        // User, of an open agent's rows (Permission mode, Default model) under its header: "we need to please show somehow that those settings are related to codex". The open agent is one filled block from its name to its last row, and its rows start under its name (`PANEL_INDENT` in panel.rs), so none reads as a setting of the page.
-        let mut row = v_flex()
-            .w_full()
-            .when(expanded, |this| {
-                this.mx(px(-16.0))
-                    .px(px(16.0))
-                    .w_auto()
-                    .bg(hsla(css_fade(p.raised_hover, 0.6)))
-            })
-            .child(header);
-        if let Some(step) = self.render_turn_on_step(p, agent, expanded, window, cx) {
+            .children(row_status)
+            .children(beside)
+            .child(switch)
+            .child(arrow);
+        let mut row = v_flex().w_full().child(
+            v_flex()
+                .id(SharedString::from(format!("agent-row-lines-{agent_id}")))
+                .mx(px(-16.0))
+                .px(px(16.0))
+                .hover(move |this| this.bg(hsla(hover)))
+                .child(header)
+                .children(below),
+        );
+        if let Some(step) = self.render_turn_on_step(p, agent, window, cx) {
             row = row.child(step);
         }
-        if expanded {
-            row = row.child(self.render_agent_panel(
+        // A search shows the settings it found in place (groups.rs).
+        if self.search_opens(agent) {
+            let hook_agent = hook_agent_id(agent);
+            let hook_status = hook_agent
+                .as_deref()
+                .and_then(|hook| status.and_then(|status| status.item(hook)));
+            let groups = self.agent_groups(
                 p,
                 agent,
                 hook_agent.as_deref(),
                 hook_status,
-                pending,
+                loading && status.is_none(),
                 &cli_agent,
                 window,
                 cx,
-            ));
+            );
+            row = row.child(self.render_search_panel(p, groups));
         }
         row.into_any_element()
     }
+
+    /// The search on now found a setting that sits on this agent's page.
+    fn search_opens(&self, agent: &AgentButton) -> bool {
+        (self.search_opens_claude
+            && agent.is_default
+            && agent.agent_id == super::claude_context::CLAUDE_AGENT_ID)
+            || (self.search_opens_pi && super::pi_messages::is_pi_like(agent))
+            || (agent.is_default
+                && self
+                    .search_opens_idle_compaction
+                    .contains(&agent.agent_id.as_str()))
+            || (self.search_opens_session_mode
+                && super::model::non_cli_mode_family(&agent.agent_id, agent.icon.as_deref())
+                    .is_some())
+    }
+}
+
+/// The Custom tag of the user's own agents.
+pub(super) fn custom_tag(p: &SettingsPalette, agent: &AgentButton) -> Option<AnyElement> {
+    (!agent.is_default).then(|| {
+        let color = custom_tag_color(p);
+        div()
+            .flex_shrink_0()
+            .px(px(6.0))
+            .py(px(1.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(hsla(css_fade(color, 0.35)))
+            .text_size(px(11.0))
+            .line_height(px(15.0))
+            .text_color(hsla(color))
+            .child(ghostex_i18n::tr("Custom"))
+            .into_any_element()
+    })
 }

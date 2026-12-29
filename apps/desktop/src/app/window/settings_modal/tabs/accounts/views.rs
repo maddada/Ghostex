@@ -1,9 +1,10 @@
-//! Settings › Accounts' other tabs (Privacy, Tools, Hubs, Rules) and Install & sign in on Add
-//! account's second step. The Overview and the focused pane are in overview.rs (CDXC:Settings
-//! 2026-12-12 there).
+//! The pages behind Settings › Accounts' More rows (What Ghostex reads, Claude Swap and Codex Swap,
+//! Hubs, More rules) and Install & sign in on Add account's second step. Accounts itself and the
+//! focused pane are in overview.rs (CDXC:Settings 2026-12-28 there).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_section, settings_sized_button, tooltip_text,
+    ROW_PADDING_X, SizedButtonSize, SizedButtonVariant, settings_section, settings_sized_button,
+    tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -17,7 +18,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
 impl AccountsTab {
-    /// Privacy is independent of the selected computer’s account list.
+    /// What Ghostex reads is independent of the selected computer’s account list.
     pub(crate) fn render_privacy_view(
         &mut self,
         p: &SettingsPalette,
@@ -29,7 +30,7 @@ impl AccountsTab {
         }
         sections.push((
             "accounts-privacy-note".to_string(),
-            v_flex().w_full().rounded(px(MODAL_RADIUS_CONTROL)).border_1().border_color(hsla(p.hairline)).bg(hsla(p.raised)).p(px(16.0)).gap(px(7.))
+            v_flex().w_full().rounded(px(MODAL_RADIUS_CONTROL)).border_1().border_color(hsla(p.hairline)).bg(hsla(p.raised)).px(px(ROW_PADDING_X)).py(px(14.0)).gap(px(7.))
                 .child(div().text_size(px(14.)).text_color(hsla(p.foreground)).child("Each computer keeps its logins"))
                 .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(hsla(p.muted))
                     .child("Settings sync can carry names, numbers and preferences. A new computer still needs a sign-in.")).into_any_element(),
@@ -41,7 +42,7 @@ impl AccountsTab {
         sections
     }
 
-    /// Tools: Claude Swap and Codex Swap with their state and actions, and where the other
+    /// Claude Swap and Codex Swap with their state and actions, and where the other
     /// sign-ins live.
     pub(crate) fn render_tools_view(
         &mut self,
@@ -354,34 +355,31 @@ impl AccountsTab {
             },
             cx,
         );
-        let place = self.helper_place(cx);
         let pane = self.render_rules_pane(p, provider, data, window, cx);
-        vec![
-            (
-                "accounts-rules-agent".to_string(),
-                v_flex()
-                    .gap(px(4.0))
-                    .child(div().max_w(px(260.0)).child(picker))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(hsla(p.muted))
-                            .child(format!("Changes affect new chats on {place}. Chats already open keep their accounts.")),
-                    )
-                    .into_any_element(),
-            ),
-            (
-                format!("accounts-{provider}-rules"),
-                div()
-                    .w_full()
-                    .rounded(px(MODAL_RADIUS_SECTION))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.raised))
-                    .child(pane)
-                    .into_any_element(),
-            ),
-        ]
+        let label = provider_label(provider);
+        vec![(
+            format!("accounts-{provider}-rules"),
+            v_flex()
+                .w_full()
+                .gap(px(12.0))
+                .child(
+                    v_flex()
+                        .gap(px(8.0))
+                        .px(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .line_height(px(18.0))
+                                .text_color(hsla(p.muted))
+                                .child(format!(
+                                    "For every {label} account. Chats already open keep their accounts."
+                                )),
+                        )
+                        .child(div().max_w(px(260.0)).child(picker)),
+                )
+                .child(pane)
+                .into_any_element(),
+        )]
     }
 
     /// Add account's second step for an agent whose Claude Swap or Codex Swap is missing: one

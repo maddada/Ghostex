@@ -15,6 +15,7 @@ use super::{
     questions::page_questions,
     serve::{in_head, with_page_state},
     store::{read_page, read_record},
+    videos::inside::{films_inside, local_film, MAX_FILM_BYTES},
 };
 
 /// Content policy for a publicly shared Live page served from its isolated ephemeral share-proxy:
@@ -58,17 +59,7 @@ pub(crate) fn shared_page(gxserver_state_dir: &Path, id: &str) -> Option<SharedP
         SHARED_PAGE_CONTENT_SECURITY_POLICY,
     );
     let html = String::from_utf8(html).unwrap_or_default();
-    let marker = json!({
-        "page": id,
-        "title": title,
-        "answerable": answerable,
-    })
-    .to_string()
-    .replace('<', "\\u003c");
-    let html = in_head(
-        html,
-        &format!("<script>window.__gxShared={marker};</script>"),
-    );
+    let html = in_head(html, &shared_marker(id, &title, answerable));
     Some(SharedPage {
         id: id.to_string(),
         title,
@@ -76,6 +67,47 @@ pub(crate) fn shared_page(gxserver_state_dir: &Path, id: &str) -> Option<SharedP
         answerable,
         videos,
     })
+}
+
+/// The scripts a page needs inside the page that opens it on GitHub Pages.
+const ONLINE_PAGE_SCRIPT: &str = include_str!("online_page.js");
+
+/// A page as one file for the copy online (sharing/online): its videos inside, the reader's own
+/// state left out as in [`shared_page`].
+pub(crate) struct OnlinePage {
+    pub(crate) html: String,
+    pub(crate) films_left_out: usize,
+}
+
+pub(crate) fn online_page(gxserver_state_dir: &Path, page: &SharedPage) -> Option<OnlinePage> {
+    let stored = String::from_utf8(read_page(gxserver_state_dir, &page.id)?).ok()?;
+    let (html, films_left_out) = films_inside(stored, MAX_FILM_BYTES, &local_film);
+    let marker = shared_marker(&page.id, &page.title, page.answerable);
+    let html = with_page_state(
+        html.into_bytes(),
+        Some(json!({})),
+        false,
+        SHARED_PAGE_CONTENT_SECURITY_POLICY,
+    );
+    Some(OnlinePage {
+        html: in_head(
+            String::from_utf8(html).ok()?,
+            &format!("<script>{ONLINE_PAGE_SCRIPT}</script>{marker}"),
+        ),
+        films_left_out,
+    })
+}
+
+/// What turns a page's own scripts to answering for a visitor.
+fn shared_marker(id: &str, title: &str, answerable: bool) -> String {
+    let marker = json!({
+        "page": id,
+        "title": title,
+        "answerable": answerable,
+    })
+    .to_string()
+    .replace('<', "\\u003c");
+    format!("<script>window.__gxShared={marker};</script>")
 }
 
 /// Freeze the media allowlist with the page, before adding bootstrap scripts. Give the

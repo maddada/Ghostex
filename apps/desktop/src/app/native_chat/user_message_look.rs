@@ -127,6 +127,7 @@ impl NativeChatView {
                     .items_start()
                     .gap(px(4.0 * s))
                     .child(frame)
+                    .children(self.sound_players(message, false, p, cx))
                     // "Image is being uploaded" while it waits for its picture, on its own side.
                     .children(self.attaching_line(id, false, p))
                     .children(self.held_notes_line(id, message, false, p, cx))

@@ -203,9 +203,14 @@ impl GhostexGpuiApp {
             RemoteActionKind::Reload => counters.reloads += 1,
         }
         let press = self.gx_store_show_session_press(message, cx);
-        let sleeping = plan.kind == RemoteActionKind::Sleep;
-        if sleeping {
-            self.gx_store_say_row_work(&plan.session, Some(RowWork::GoingToSleep), cx);
+        let work = match plan.kind {
+            RemoteActionKind::Sleep => Some(RowWork::GoingToSleep),
+            RemoteActionKind::Wake => Some(RowWork::WakingUp),
+            RemoteActionKind::Reload => Some(RowWork::Reloading),
+            _ => None,
+        };
+        if work.is_some() {
+            self.gx_store_say_row_work(&plan.session, work, cx);
         }
         let mut copy = match plan.kind {
             RemoteActionKind::Fork => self.gx_store_show_copy_being_made(&plan.session, cx),
@@ -255,9 +260,6 @@ impl GhostexGpuiApp {
                         if let (0, false, Some(press)) = (index, ok, &press) {
                             this.gx_store_take_back_session_press(press, cx);
                         }
-                        if sleeping {
-                            this.gx_store_say_row_work(&plan.session, None, cx);
-                        }
                         if let Some(copy) = copy.take() {
                             let answer = result.as_ref().ok();
                             let made =
@@ -297,6 +299,9 @@ impl GhostexGpuiApp {
             };
             let stopped = matches!(outcome, RemoteStep::Stopped { .. });
             let _ = this.update(cx, |this, cx| {
+                if work.is_some() {
+                    this.gx_store_say_row_work(&plan.session, None, cx);
+                }
                 if stopped {
                     this.gx_store.sidebar_remote.counters.stopped += 1;
                 } else if any_leg_failed && hid_row_on_close {

@@ -55,6 +55,7 @@ mod keys;
 mod lanes;
 mod menu;
 mod middle_click;
+mod new_chat;
 mod new_pane_menu;
 mod open;
 mod overview;

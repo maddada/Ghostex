@@ -147,6 +147,16 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         action: J::Obj(&[("id", J::Str("inboxOpenLink")), ("kind", J::Str("chatAction"))]),
     },
     HotkeyDefinition {
+        id: "inboxOpenChat",
+        title: "Inbox: Open the Chat",
+        description: "While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent.",
+        default_key: "c",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("inboxOpenChat")), ("kind", J::Str("chatAction"))]),
+    },
+    HotkeyDefinition {
         id: "inboxMarkRead",
         title: "Inbox: Mark Seen",
         description: "While the Session Inbox has keyboard focus, mark the highlighted item seen.",
@@ -197,6 +207,18 @@ pub const HOTKEY_DEFINITIONS: &[HotkeyDefinition] = &[
         alternate_default_keys: &[],
         retired_default_keys: &[],
         action: J::Obj(&[("id", J::Str("catchUpOpenLink")), ("kind", J::Str("chatAction"))]),
+    },
+    // CDXC:Hotkeys 2026-12-28 DECISION:
+    // User, on the page "Catch up: more height for the page": "yes" to "Full page: ⤢ or F gives the page the whole window" (Q3485).
+    HotkeyDefinition {
+        id: "catchUpFullPage",
+        title: "Catch up: Full Page",
+        description: "While Catch up is open in the Inbox, give the current item's Live page the whole window, or go back.",
+        default_key: "f",
+        windows_linux_default_key: None,
+        alternate_default_keys: &[],
+        retired_default_keys: &[],
+        action: J::Obj(&[("id", J::Str("catchUpFullPage")), ("kind", J::Str("chatAction"))]),
     },
     HotkeyDefinition {
         id: "catchUpReply",

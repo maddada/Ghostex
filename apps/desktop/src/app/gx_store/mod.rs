@@ -103,6 +103,7 @@ mod indicators;
 pub(crate) mod language_files;
 mod layout_persist;
 pub(crate) mod linked;
+pub(crate) mod linked_drafts;
 mod live_snapshot;
 mod local_delayed_sends;
 mod local_focus;
@@ -218,6 +219,7 @@ pub(crate) use attention::{AlertSoundKind, attention_sound_choice, play_alert_so
 pub(crate) use capture_targets::CaptureTargetProject;
 pub(crate) use client_storage_init::initialize_client_storage_at_start;
 pub(crate) use cloud_boxes::{cloud_box_request_target, cloud_box_send_target};
+use computer_icons::saved_machine_shown;
 pub(crate) use computer_icons::{
     COMPUTER_ICON_SETTINGS_SOURCE, ComputerMark, computer_icon_facts, computer_picked_short_name,
     saved_machine_of_server,
@@ -232,7 +234,7 @@ pub(crate) use inbox::{
 pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, try_read_agent_choices, write_agent_choices,
 };
-pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
+pub(crate) use quick_access_search::{QUICK_ACCESS_SEARCH_TYPES, why_unanswered};
 pub(crate) use remote_clients::enabled_remote_machines;
 pub(crate) use remote_last_contact::remote_last_contact_ms;
 pub(crate) use remote_last_seen::remote_last_connected_ms;

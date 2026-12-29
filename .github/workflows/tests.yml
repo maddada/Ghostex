@@ -223,6 +223,7 @@ jobs:
             packages/gx-chat-wasm
             apps/history-cli
             apps/screen-helper
+            server/answer-box
             server/collab
             server/push-relay
             server/share-relay

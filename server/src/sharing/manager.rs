@@ -5,7 +5,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -13,17 +13,24 @@ use rand::TryRng;
 use serde_json::{json, Value};
 use tokio::sync::{watch, Mutex};
 
-use crate::{constants::GXSERVER_PROTOCOL_VERSION, server::AppState, visual_pages::shared_page};
+use crate::{
+    constants::GXSERVER_PROTOCOL_VERSION,
+    server::AppState,
+    visual_pages::{online_page, shared_page},
+};
 
 use super::{
+    answer_box::AnswerBoxes,
     blocklist::check_port_allowed,
     config::{
-        load_config, save_config, validate_relay_url, ShareExpiry, SharingConfig, DEFAULT_PROVIDER,
+        load_config, save_config, sharing_dir, validate_relay_url, ShareExpiry, SharingConfig,
+        DEFAULT_PROVIDER,
     },
     links::{LinkFiles, SavedShare, SavedTarget},
+    online::{NewCopy, OnlineCopies, SavedCopy},
     port_program::{port_problem, program_on, PortGuard},
     provider::{AddedRoute, OpenTunnelProvider, TunnelProvider},
-    proxy::{spawn_share_proxy, RunningShareProxy, ShareProxyTarget},
+    proxy::{spawn_share_proxy, AnswerKey, RunningShareProxy, ShareProxyTarget, ANSWERS_PATH},
 };
 
 /// How often expired links are ended and the tunnel is looked after.
@@ -60,6 +67,8 @@ pub(super) struct ActiveShare {
     pub(super) lost: Option<String>,
     /// The user was told so.
     pub(super) told_lost: bool,
+    /// The page's copy on GitHub Pages; its address is the link people get.
+    copy: Option<SavedCopy>,
 }
 
 impl ActiveShare {
@@ -92,6 +101,7 @@ impl ActiveShare {
             proxy,
             lost,
             told_lost: saved.told_lost,
+            copy: saved.copy.clone(),
         }
     }
 
@@ -100,6 +110,11 @@ impl ActiveShare {
             ShareKind::Page { page_id } => Some(page_id.clone()),
             ShareKind::Port { .. } => None,
         }
+    }
+
+    /// The page's copy online (online/mod.rs).
+    pub(super) fn copy_id(&self) -> Option<String> {
+        self.copy.as_ref().map(|copy| copy.id.clone())
     }
 
     fn close(&mut self) {
@@ -117,7 +132,7 @@ impl ActiveShare {
                 ShareKind::Port { .. } => "port",
             },
             "title": self.title,
-            "url": self.url,
+            "url": self.copy.as_ref().map_or(&self.url, |copy| &copy.url),
             "provider": self.provider,
             "createdAtMs": self.created_at_ms,
             "expiresAtMs": self.expires_at_ms,
@@ -151,6 +166,8 @@ pub(crate) struct ShareManager {
     pub(super) gxserver_port: u16,
     pub(super) inner: Mutex<ManagerInner>,
     pub(super) links: LinkFiles,
+    pub(super) online: Arc<OnlineCopies>,
+    pub(super) answer_boxes: Arc<AnswerBoxes>,
     /// False from the runtime's start until the links from before it are listed again.
     pub(super) restored: watch::Sender<bool>,
 }
@@ -165,6 +182,8 @@ impl ShareManager {
         ));
         Self {
             links: LinkFiles::new(&state_dir),
+            online: Arc::new(OnlineCopies::new(&sharing_dir(&state_dir))),
+            answer_boxes: Arc::new(AnswerBoxes::new(&sharing_dir(&state_dir))),
             restored: watch::Sender::new(true),
             state_dir,
             gxserver_port,
@@ -179,6 +198,18 @@ impl ShareManager {
 
     pub(crate) fn supported() -> bool {
         true
+    }
+
+    /// The pages the links here lead to, or `None` while a link is being made or stopped.
+    pub(crate) fn shared_page_ids(&self) -> Option<Vec<String>> {
+        let inner = self.inner.try_lock().ok()?;
+        Some(
+            inner
+                .shares
+                .values()
+                .filter_map(ActiveShare::page_id)
+                .collect(),
+        )
     }
 
     /// A call that comes before the links from before the start are listed waits for them, so it
@@ -202,6 +233,8 @@ impl ShareManager {
                         share.route_name.clone(),
                         share.kind.clone(),
                         share.lost.clone(),
+                        share.copy.clone(),
+                        self.answer_boxes.is_open(&share.share_id),
                     )
                 })
                 .collect();
@@ -213,13 +246,23 @@ impl ShareManager {
             (guard.config.clone(), guard.provider.clone(), listed)
         };
         let shares = futures_util::future::join_all(listed.into_iter().map(
-            |(mut share, route_name, kind, lost)| {
+            |(mut share, route_name, kind, lost, copy, has_box)| {
                 let provider = provider.clone();
+                let online = self.online.clone();
                 async move {
                     let reason = match lost {
                         Some(reason) => Some(reason),
                         None => offline_reason(provider.as_ref(), route_name, &kind).await,
                     };
+                    // A copy online opens without this computer; what is missing then is the way back
+                    // for answers, unless they can wait on the relay.
+                    if let Some(copy) = copy {
+                        share["online"] = online.state(&copy.id);
+                        share["online"]["answersWait"] = json!(reason.is_some() && !has_box);
+                        share["online"]["answersViaRelay"] = json!(has_box);
+                        share["offline"] = json!(false);
+                        return share;
+                    }
                     share["offline"] = json!(reason.is_some());
                     if let Some(reason) = reason {
                         share["offlineReason"] = json!(reason);
@@ -243,7 +286,15 @@ impl ShareManager {
                 }
             ],
             "shares": shares,
+            "copiesLeaving": self.online.leaving(),
         })
+    }
+
+    pub(crate) async fn online_account(&self) -> Value {
+        let online = self.online.clone();
+        tokio::task::spawn_blocking(move || online.account())
+            .await
+            .unwrap_or_else(|_| json!({ "available": false }))
     }
 
     pub(crate) async fn update_config(
@@ -321,6 +372,7 @@ impl ShareManager {
         page_id: &str,
         expiry_override: Option<ShareExpiry>,
         passcode_override: Option<bool>,
+        keep_online: bool,
         debug_expires_in_ms: Option<i64>,
     ) -> Result<Value, String> {
         self.wait_restored().await;
@@ -375,17 +427,35 @@ impl ShareManager {
         let route_name = random_hex(8);
 
         let title = page.title.clone();
+        let (page, to_copy) = if keep_online {
+            let state_dir = self.state_dir.clone();
+            let (page, copied) = tokio::task::spawn_blocking(move || {
+                let copied = online_page(&state_dir, &page);
+                (page, copied)
+            })
+            .await
+            .map_err(|_| "Could not read the page.".to_string())?;
+            let copied = copied.ok_or_else(|| "Could not read the page.".to_string())?;
+            (page, Some(copied))
+        } else {
+            (page, None)
+        };
+        let answerable = page.answerable;
         let target = SavedTarget::Page {
             page_id: page.id,
             html: page.html,
             videos: page.videos,
             answerable: page.answerable,
         };
+        let answer_key = to_copy
+            .is_some()
+            .then(|| Arc::new(OnceLock::<AnswerKey>::new()));
         let proxy = spawn_share_proxy(
             state.clone(),
             proxy_target(&target, &title, None),
             expires_at_ms,
             passcode.clone(),
+            answer_key.clone(),
         )
         .await?;
 
@@ -399,7 +469,7 @@ impl ShareManager {
             }
         };
         log_slow_link(&state, started, &added);
-        let saved = SavedShare {
+        let mut saved = SavedShare {
             share_id,
             route_name: added.route_name,
             hostname: added.hostname,
@@ -411,9 +481,69 @@ impl ShareManager {
             expiry,
             passcode,
             told_lost: false,
+            copy: None,
         };
-        self.list_new_share(&state, provider, saved, None, proxy)
-            .await
+        let mut films_left_out = 0;
+        if let Some(page) = to_copy {
+            films_left_out = page.films_left_out;
+            match self.add_copy(&saved, page.html, answerable).await {
+                Ok(copy) => saved.copy = Some(copy),
+                Err(error) => {
+                    self.answer_boxes.end(std::slice::from_ref(&saved.share_id));
+                    proxy.stop();
+                    let _ = provider.remove_route(saved.route_name).await;
+                    return Err(error);
+                }
+            }
+            if let (Some(cell), Some(key)) = (&answer_key, saved.answer_key()) {
+                let _ = cell.set(key);
+            }
+        }
+        let mut made = self
+            .list_new_share(&state, provider, saved, None, proxy)
+            .await?;
+        self.online.wake.notify_one();
+        self.answer_boxes.wake.notify_one();
+        if films_left_out > 0 {
+            made["filmsLeftOut"] = json!(films_left_out);
+        }
+        Ok(made)
+    }
+
+    /// Locks the page and hands it to the background work that puts it online (online/mod.rs).
+    async fn add_copy(
+        &self,
+        share: &SavedShare,
+        html: String,
+        answerable: bool,
+    ) -> Result<SavedCopy, String> {
+        let online = self.online.clone();
+        let boxes = self.answer_boxes.clone();
+        let share = share.clone();
+        tokio::task::spawn_blocking(move || {
+            let answer_key = random_hex(32);
+            let answers = match &share.target {
+                SavedTarget::Page { page_id, .. } if answerable => {
+                    let until = share.expires_at_ms;
+                    Some(json!({
+                        "url": format!("{}{ANSWERS_PATH}", share.url()),
+                        "box": boxes.make(&share.share_id, page_id, &answer_key, until)?,
+                    }))
+                }
+                _ => None,
+            };
+            online.add(&NewCopy {
+                share_id: &share.share_id,
+                title: &share.title,
+                html: &html,
+                until_ms: share.expires_at_ms,
+                passcode: share.passcode.as_deref(),
+                answer_key: &answer_key,
+                answers,
+            })
+        })
+        .await
+        .unwrap_or_else(|_| Err("The copy could not be made.".to_string()))
     }
 
     /// Keeps the new link on disk and lists it. A link that could not be kept is not made: it would
@@ -465,7 +595,12 @@ impl ShareManager {
             share.close();
         }
         let links = self.links.clone();
+        let online = self.online.clone();
+        let boxes = self.answer_boxes.clone();
         tokio::task::spawn_blocking(move || {
+            // Before the files: were Ghostex to end here, the next start finds the copies either way.
+            online.take_offline(&ids);
+            boxes.end(&ids);
             ids.iter()
                 .map(|id| links.remove(id))
                 .fold(Ok(()), |all, one| all.and(one))
@@ -557,6 +692,7 @@ impl ShareManager {
             proxy_target(&target, &label, Some(guard.clone())),
             expires_at_ms,
             passcode.clone(),
+            None,
         )
         .await?;
 
@@ -582,6 +718,7 @@ impl ShareManager {
             expiry,
             passcode,
             told_lost: false,
+            copy: None,
         };
         self.list_new_share(&state, provider, saved, Some(guard), proxy)
             .await

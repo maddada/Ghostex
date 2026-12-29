@@ -56,7 +56,7 @@ pub mod theme_roles;
 pub mod unsend;
 pub mod update_checks;
 pub mod windows_app;
-pub use search_keywords::{search_keywords, section_search_keywords};
+pub use search_keywords::{earlier_names, search_keywords, section_search_keywords};
 
 pub use data::{
     art_background_defaults, art_id_paints, artwork_by_id, artwork_file_name, clean_theme_fill,

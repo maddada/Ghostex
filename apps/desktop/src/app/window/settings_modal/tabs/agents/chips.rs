@@ -1,9 +1,10 @@
-//! The bottom of the Agents list: the "More agents" disclosure with its compact grid of agents
-//! that are off and were never used (a click turns one on), and the one-time offer to turn off
-//! agents that are on but were never used.
+//! Add an agent, below the list: a tile per agent that is off and was never used, with Your own
+//! agent and its form as the last one; and the one-time offer to turn off agents that are on but
+//! were never used.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, settings_button_sized, settings_icon, tooltip_text,
+    ButtonSize, ButtonVariant, settings_button_sized, settings_icon, settings_section,
+    settings_section_heading, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
@@ -14,7 +15,7 @@ use super::status::emerald;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Transformation, div, px, radians,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
@@ -25,94 +26,92 @@ const TIDY_UP_DISMISSED: &str = "agentsTidyUpOfferDismissed";
 const TIDY_UP_MIN: usize = 3;
 
 impl AgentsTab {
-    /// The "More agents" row and, while it is open, the grid.
-    pub(super) fn render_more_agents(
+    /// Add an agent: a tile per agent that is off and was never used (a click turns it on), and
+    /// Your own agent as the last one, which opens the form right below the tiles.
+    pub(super) fn render_add_agent(
         &mut self,
         p: &SettingsPalette,
-        agents: &[AgentButton],
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if agents.is_empty() {
-            return None;
-        }
-        let open = self.more_agents_open;
-        let muted = p.muted;
+    ) -> AnyElement {
+        let agents = self.unlisted_agents(cx);
+        let mut tiles: Vec<AnyElement> = agents
+            .iter()
+            .map(|agent| self.render_agent_chip(p, agent, cx))
+            .collect();
         let hover = p.raised_hover;
-        let chevron = settings_icon(icons::CHEVRON_DOWN, 15.0, muted)
-            .when(!open, |icon| {
-                icon.with_transformation(Transformation::rotate(radians(
-                    -std::f32::consts::FRAC_PI_2,
-                )))
-            })
-            .flex_shrink_0();
-        let peek = (!open).then(|| {
-            h_flex().gap(px(6.0)).items_center().opacity(0.75).children(
-                agents
-                    .iter()
-                    .take(6)
-                    .map(|agent| agent_icon(agent.icon.as_deref(), p)),
+        tiles.push(
+            self.add_tile(
+                p,
+                "agents-add-custom".into(),
+                "Add your own agent".into(),
+                "Your own command, or a built-in agent with other options".into(),
             )
-        });
-        let toggle = h_flex()
-            .id("agents-more-toggle")
-            .role(gpui::Role::Button)
-            .aria_label(SharedString::from(format!("More agents, {}", agents.len())))
-            .aria_expanded(open)
-            .w_full()
-            .px(px(20.0))
-            .py(px(12.0))
-            .gap(px(10.0))
-            .items_center()
-            .cursor_pointer()
+            .border_dashed()
             .hover(move |this| this.bg(hsla(hover)))
-            .on_press(cx, |page, _window, cx| {
-                page.more_agents_open = !page.more_agents_open;
+            .on_press(cx, |page, window, cx| {
+                page.open_editor(None, window, cx);
                 cx.notify();
             })
-            .child(chevron)
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .text_color(hsla(p.foreground))
-                    .child(ghostex_i18n::tr("More agents")),
+            .child(settings_icon("modals/settings/terminal-2.svg", 18.0, p.muted).flex_shrink_0())
+            .child(tile_name(p, ghostex_i18n::tr("Your own agent").to_string()))
+            .child(settings_icon(icons::PLUS, 14.0, p.muted).flex_shrink_0())
+            .into_any_element(),
+        );
+        let columns = match self.list_width.get().map(f32::from) {
+            Some(width) if width < 560.0 => 2,
+            Some(width) if width < 800.0 => 3,
+            _ => 4,
+        };
+        let form = self.editor.is_some().then(|| {
+            let form = self.render_editor(p, window, cx);
+            settings_section(
+                p,
+                "New agent of your own",
+                None,
+                None,
+                form.into_iter().collect(),
             )
+        });
+        v_flex()
+            .w_full()
+            .gap(px(12.0))
+            .child(settings_section_heading(p, "Add an agent", None, None))
             .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(muted))
-                    .child(agents.len().to_string()),
-            )
-            .children(peek)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(hsla(muted))
-                    .child(if open {
-                        "Click an agent to turn it on"
-                    } else {
-                        "Off and never used"
-                    }),
-            );
-        let mut block = v_flex().w_full().child(toggle);
-        if open {
-            let chips: Vec<AnyElement> = agents
-                .iter()
-                .map(|agent| self.render_agent_chip(p, agent, cx))
-                .collect();
-            block = block.child(
                 div()
                     .w_full()
-                    .px(px(16.0))
-                    .pb(px(16.0))
-                    .pt(px(2.0))
                     .grid()
-                    .grid_cols(4)
+                    .grid_cols(columns)
                     .gap(px(8.0))
-                    .children(chips),
-            );
-        }
-        Some(block.into_any_element())
+                    .children(tiles),
+            )
+            .children(form.flatten().map(|form| form.pt(px(12.0))))
+            .into_any_element()
+    }
+
+    /// The frame every tile of Add an agent shares.
+    fn add_tile(
+        &self,
+        p: &SettingsPalette,
+        id: SharedString,
+        label: SharedString,
+        tip: SharedString,
+    ) -> gpui::Stateful<gpui::Div> {
+        h_flex()
+            .id(id)
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .min_w_0()
+            .h(px(40.0))
+            .px(px(12.0))
+            .gap(px(10.0))
+            .items_center()
+            .rounded(px(MODAL_RADIUS_SECTION))
+            .border_1()
+            .border_color(hsla(p.hairline))
+            .bg(hsla(p.raised))
+            .cursor_pointer()
+            .tooltip(tooltip_text(tip))
     }
 
     fn render_agent_chip(
@@ -123,55 +122,41 @@ impl AgentsTab {
     ) -> AnyElement {
         let found = self.cli_found(&self.cli_agent_id(agent));
         let (_, dot) = emerald(p);
-        let fills = neutral_button_fills(p.light);
         let target = agent.clone();
-        h_flex()
-            .id(SharedString::from(format!("agent-chip-{}", agent.agent_id)))
-            .role(gpui::Role::Button)
-            .aria_label(SharedString::from(format!("Turn on {}", agent.name)))
-            .min_w_0()
-            .h(px(36.0))
-            .px(px(10.0))
-            .gap(px(8.0))
-            .items_center()
-            .rounded(px(9.0))
-            .border_1()
-            .border_color(transparent())
-            .bg(hsla(fills.rest))
-            .cursor_pointer()
-            .hover(move |this| this.bg(hsla(fills.hover)))
-            .active(move |this| this.bg(hsla(fills.pressed)))
-            .tooltip(tooltip_text(if found {
-                format!("Turn on {} (already on this computer)", agent.name)
-            } else {
-                format!("Turn on {}", agent.name)
-            }))
-            .on_press(cx, move |page, _window, cx| {
-                page.turn_on_agent(&target, cx);
-            })
-            .child(agent_icon(agent.icon.as_deref(), p))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(13.0))
-                    .text_color(hsla(p.foreground))
-                    .child(agent.name.clone()),
-            )
-            .when(found, |this| {
-                this.child(
-                    div()
-                        .flex_shrink_0()
-                        .size(px(6.0))
-                        .rounded_full()
-                        .bg(hsla(dot)),
+        let hover = p.raised_hover;
+        self.add_tile(
+            p,
+            SharedString::from(format!("agent-chip-{}", agent.agent_id)),
+            SharedString::from(ghostex_i18n::tr_args(
+                "Turn on {name}",
+                &[("name", &agent.name)],
+            )),
+            SharedString::from(if found {
+                ghostex_i18n::tr_args(
+                    "Turn on {name} (already on this computer)",
+                    &[("name", &agent.name)],
                 )
-            })
-            .child(settings_icon(icons::PLUS, 14.0, p.muted).flex_shrink_0())
-            .into_any_element()
+            } else {
+                ghostex_i18n::tr_args("Turn on {name}", &[("name", &agent.name)])
+            }),
+        )
+        .hover(move |this| this.bg(hsla(hover)))
+        .on_press(cx, move |page, _window, cx| {
+            page.turn_on_agent(&target, cx);
+        })
+        .child(agent_icon(agent.icon.as_deref(), p))
+        .child(tile_name(p, agent.name.clone()))
+        .when(found, |this| {
+            this.child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(6.0))
+                    .rounded_full()
+                    .bg(hsla(dot)),
+            )
+        })
+        .child(settings_icon(icons::PLUS, 14.0, p.muted).flex_shrink_0())
+        .into_any_element()
     }
 
     /// The one-time offer: shown when some agent was used here and at least a few built-in
@@ -188,7 +173,7 @@ impl AgentsTab {
         if !agents.iter().any(AgentButton::used_before) {
             return None;
         }
-        // The agents the Defaults card points at stay on.
+        // The agents Ghostex starts by itself stay on.
         let (default_agent, prompt_agent, title_agent) = {
             let values = self.store.read(cx).values();
             (
@@ -266,7 +251,7 @@ impl AgentsTab {
                             div()
                                 .text_size(px(12.5))
                                 .text_color(hsla(p.muted))
-                                .child(ghostex_i18n::tr("Turning them off keeps the New session menu short. They stay one click away under More agents.")),
+                                .child(ghostex_i18n::tr("Turning them off keeps the New session menu short. They stay one click away under Add an agent.")),
                         )
                         .child(
                             h_flex()
@@ -279,4 +264,17 @@ impl AgentsTab {
                 .into_any_element(),
         )
     }
+}
+
+fn tile_name(p: &SettingsPalette, name: String) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(p.foreground))
+        .child(name)
 }

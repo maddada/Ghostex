@@ -18,7 +18,7 @@ use super::artwork;
 use super::colours::{colourfulness_name, colourfulness_step_index, preset_label};
 use super::controls::{
     CARD_INSET_X, ICON_CHAT, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_COLOURFULNESS, ICON_MORE,
-    ICON_TRANSPARENCY,
+    ICON_TERMINAL, ICON_TRANSPARENCY, card_inset_x,
 };
 use super::{ThemeCx, ThemeTab};
 use ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING;
@@ -38,15 +38,18 @@ pub(super) enum Fold {
     Transparency,
     ChatColours,
     FineTune,
+    /// The pop-up's only: in Settings these rows are on Terminal.
+    Terminal,
 }
 
 /// How many groups there are.
-pub(super) const FOLD_COUNT: usize = 4;
+pub(super) const FOLD_COUNT: usize = 5;
 
 const FOLDS: [Fold; FOLD_COUNT] = [
     Fold::Colours,
     Fold::Transparency,
     Fold::ChatColours,
+    Fold::Terminal,
     Fold::FineTune,
 ];
 
@@ -57,6 +60,7 @@ impl Fold {
             Fold::Transparency => 1,
             Fold::ChatColours => 2,
             Fold::FineTune => 3,
+            Fold::Terminal => 4,
         }
     }
 
@@ -67,6 +71,7 @@ impl Fold {
             Fold::Transparency => "transparency",
             Fold::ChatColours => "chatColours",
             Fold::FineTune => "themeColours",
+            Fold::Terminal => "terminalColours",
         }
     }
 
@@ -76,6 +81,7 @@ impl Fold {
             Fold::Transparency => "Window transparency",
             Fold::ChatColours => "Chat colours",
             Fold::FineTune => "Fine-tune colours",
+            Fold::Terminal => "Terminal colours",
         }
     }
 
@@ -85,6 +91,7 @@ impl Fold {
             Fold::Transparency => ICON_TRANSPARENCY,
             Fold::ChatColours => ICON_CHAT,
             Fold::FineTune => ICON_MORE,
+            Fold::Terminal => ICON_TERMINAL,
         }
     }
 
@@ -149,6 +156,7 @@ impl ThemeTab {
             Fold::Transparency => self.transparency_section(t, window, cx),
             Fold::ChatColours => self.chat_colours_section(t, window, cx),
             Fold::FineTune => self.theme_colours_section(t, window, cx),
+            Fold::Terminal => GroupBody::of(None, self.terminal_colour_rows(t, window, cx)),
         }
     }
 
@@ -201,6 +209,10 @@ impl ThemeTab {
                 "SESSION_CHAT_THEME_OPTIONS",
                 "sessionChatTheme",
             )),
+            Fold::Terminal => follows_app(option_label(
+                "SESSION_CHAT_THEME_OPTIONS",
+                "terminalColorScheme",
+            )),
             Fold::FineTune => {
                 let roles = values.value(THEME_ROLES_SETTING);
                 let set = roles
@@ -231,6 +243,9 @@ impl ThemeTab {
         let p = t.p;
         let mut groups: Vec<(Fold, bool, Option<GroupBody>)> = Vec::new();
         for fold in FOLDS {
+            if fold == Fold::Terminal && self.pop_up.is_none() {
+                continue;
+            }
             // Fine-tune colours is one Power User Flag (`themeRoles`): while browsing it is drawn
             // in the page's flags fold instead (mod.rs), so its group leaves this card.
             if fold == Fold::FineTune && !t.searching && !t.visible(THEME_ROLES_SETTING) {
@@ -267,7 +282,7 @@ impl ThemeTab {
             let hairline = hsla(p.hairline);
             let body_rows: Vec<AnyElement> = body
                 .map(|body| {
-                    let note = body.note.map(|note| {
+                    let note = body.note.filter(|_| !p.narrow).map(|note| {
                         div()
                             .px(px(CARD_INSET_X))
                             .pb(px(10.0))
@@ -282,7 +297,7 @@ impl ThemeTab {
                         .chain(body.rows.into_iter().enumerate().map(|(row, element)| {
                             div()
                                 .w_full()
-                                .pl(px(BODY_INDENT))
+                                .when(!p.narrow, |this| this.pl(px(BODY_INDENT)))
                                 .when(row > 0 || has_note, |this| {
                                     this.border_t_1().border_color(hairline)
                                 })
@@ -344,8 +359,8 @@ fn fold_header(
         .aria_label(SharedString::from(fold.title()))
         .aria_expanded(open)
         .w_full()
-        .px(px(CARD_INSET_X))
-        .py(px(12.0))
+        .px(px(card_inset_x(p)))
+        .py(px(if p.narrow { 9.0 } else { 12.0 }))
         .gap(px(12.0))
         .items_center()
         .when(toggles, |this| {
@@ -355,7 +370,7 @@ fn fold_header(
                     page.set_fold_open(fold, !open, cx)
                 }))
         })
-        .child(icon_tile(p, fold.icon()))
+        .when(!p.narrow, |this| this.child(icon_tile(p, fold.icon())))
         .child(
             v_flex()
                 .flex_1()

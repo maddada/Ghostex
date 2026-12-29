@@ -89,11 +89,13 @@ pub const HOTKEY_SETTINGS_SECTIONS: J = J::Arr(&[
                 J::Str("inboxSnooze"),
                 J::Str("inboxReply"),
                 J::Str("inboxOpenLink"),
+                J::Str("inboxOpenChat"),
                 J::Str("inboxMarkRead"),
                 J::Str("openCatchUp"),
                 J::Str("catchUpLater"),
                 J::Str("catchUpRead"),
                 J::Str("catchUpOpenLink"),
+                J::Str("catchUpFullPage"),
                 J::Str("catchUpReply"),
                 J::Str("catchUpDetails"),
                 J::Str("catchUpUndo"),
@@ -420,7 +422,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "chat",
         &[
-            "preferredAgentInterface",
             "chatModelPickScope",
             "workItemTopics",
             "newChatTips",
@@ -1043,7 +1044,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "chat",
         &[
-            "preferredAgentInterface",
             "chatModelPickScope",
             "workItemTopics",
             "newChatTips",

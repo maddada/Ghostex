@@ -52,7 +52,7 @@ impl GhostexGpuiApp {
         let agent = canonical_staged_agent(icon, agent_id);
         let is_local = machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID;
         let remote = (!is_local)
-            .then(|| self.gpui_remote_gxserver_request_target(machine_id))
+            .then(|| self.gpui_remote_gxserver_chat_target(machine_id))
             .flatten();
         let model_catalog_value = crate::app::gx_chat::current_model_catalog_value();
         let parsed_catalog =

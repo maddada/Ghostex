@@ -22,9 +22,9 @@ impl GhostexGpuiApp {
     }
 
     /// Gives each project Settings > Projects lists (`hud.projectSettingsProjects`) the icon its
-    /// sidebar row draws (`iconDataUrl`), from the live store as above, so the Project dropdown
-    /// shows it without a gxserver read. A project the store does not hold keeps its letter tile.
-    pub(crate) fn with_project_settings_icons(
+    /// sidebar row draws (`iconDataUrl`), from the live store as above, so the list shows it
+    /// without a gxserver read, and marks Ghostex's own ones (`ghostexOwn`).
+    pub(crate) fn with_project_settings_details(
         &self,
         mut message: serde_json::Value,
     ) -> serde_json::Value {
@@ -42,6 +42,13 @@ impl GhostexGpuiApp {
             let Some(project_id) = project["projectId"].as_str().map(str::to_string) else {
                 continue;
             };
+            if machine
+                .loaded()
+                .and_then(|loaded| loaded.project(&project_id))
+                .is_some_and(ghostex_gx_core::is_ghostex_own_project)
+            {
+                project["ghostexOwn"] = serde_json::Value::Bool(true);
+            }
             if let Some(tile) = ghostex_gx_core::project_sidebar_icon_tile(machine, &project_id) {
                 project["iconTile"] = tile.to_icon();
             }

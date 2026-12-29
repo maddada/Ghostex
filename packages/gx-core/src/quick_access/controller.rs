@@ -43,6 +43,8 @@ pub enum QuickAccessTab {
     RecentSessions,
     RecentProjects,
     Files,
+    /// Live pages, by their words, answers and videos.
+    Pages,
     Inbox,
     Commands,
     Settings,
@@ -58,6 +60,7 @@ impl QuickAccessTab {
             Self::SavedPrompts => "savedPrompts",
             Self::Files => "files",
             Self::All => "all",
+            Self::Pages => "pages",
             Self::Inbox => "inbox",
             Self::Settings => "settings",
         }
@@ -71,6 +74,7 @@ impl QuickAccessTab {
             "savedPrompts" => Self::SavedPrompts,
             "files" => Self::Files,
             "all" => Self::All,
+            "pages" => Self::Pages,
             "inbox" => Self::Inbox,
             "settings" => Self::Settings,
             _ => return None,
@@ -89,6 +93,11 @@ pub enum QuickAccessEffect {
     OpenModal(Value),
     /// A modal-host `copySessionDetails` with this text.
     CopyText(String),
+    /// The same for a file's path, with the other computer it is on.
+    CopyPath {
+        path: String,
+        computer: Option<String>,
+    },
     /// Call [`QuickAccessController::flush_publish`] on the next frame.
     SchedulePublish,
     /// Call [`QuickAccessController::sessions_timer_fired`] with this token after the delay. A newer
@@ -500,7 +509,7 @@ impl QuickAccessController {
                 }
             }
             QuickAccessTab::Files => {}
-            QuickAccessTab::Commands | QuickAccessTab::Inbox => {
+            QuickAccessTab::Commands | QuickAccessTab::Inbox | QuickAccessTab::Pages => {
                 self.request_names(context, effects)
             }
             QuickAccessTab::Settings => {}
@@ -508,13 +517,15 @@ impl QuickAccessController {
         self.request_matches(context, effects);
     }
 
-    /// Asks for what the typed words match beyond the names held here: messages and files.
+    /// Asks for what the typed words match beyond the names held here: messages, Live pages and
+    /// files.
     fn request_matches(
         &mut self,
         context: &QuickAccessContext<'_>,
         effects: &mut Vec<QuickAccessEffect>,
     ) {
         self.request_messages(context, effects);
+        self.request_pages(context, effects);
         if self.shows_files() {
             self.request_project_files(context, effects);
         }
@@ -995,6 +1006,11 @@ impl QuickAccessController {
             }
             "chatSearchResult" => {
                 if !self.receive_messages(message, context, &mut effects) {
+                    return effects;
+                }
+            }
+            "pageSearchResult" => {
+                if !self.receive_pages(message, context, &mut effects) {
                     return effects;
                 }
             }

@@ -113,7 +113,10 @@ pub fn document_with_board(
     into.chat_extension_slots = crate::extras::chat_extensions::slots(state);
     into.chat_extension_busy = crate::extras::chat_extensions::busy(state);
     into.chat_extension_undo = crate::extras::chat_extensions::undo(state, context);
-    let side_chats_panel = side_chats::project(state.session.side_chats.as_ref());
+    let side_chats_panel = side_chats::project(
+        state.session.side_chats.as_ref(),
+        (state.extras.panels.side_chat_request.as_ref()).map(|(_, call)| call),
+    );
     if let Some(pill) = side_chats::pill(&side_chats_panel) {
         into.chat_pills.insert(0, pill);
     }

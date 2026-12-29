@@ -27,7 +27,7 @@ careful+='|tooling/(release|install|packaging|pick-test-jobs|check-|package-age|
 careful+='|server/src/(storage|settings_sync|team_sync|security|remote_access|connected_computers|accounts|sharing|secret_|updates/|app_update|project_folder_move)'
 careful+='|server/src/(auth|identity|vault|sealed_copy|session_approval|agent_sign_in|agent_message_deliveries|delayed_sends|coordinators/delivery|platform/owner_only)'
 careful+='|server/src/session_chat_(queue|send|draft|delivered|decode|history|rewind|fork)|server/src/server/(security_|session_state_sync)'
-careful+='|server/(collab|push-relay|share-relay)/|packages/(agent-sync|client-storage|client-storage-native|owner-keys|pair-route|team-sync)/'
+careful+='|server/(answer-box|collab|push-relay|share-relay)/|packages/(agent-sync|client-storage|client-storage-native|owner-keys|pair-route|team-sync)/'
 careful+='|packages/(gx-core/src/(settings_sync|doc_sync)|gx-chat-core/src/(composer|session)/|gx-protocol/src/pairing|shared/ghostex-remote-pairing)'
 careful+='|apps/desktop/src/app/(terminal_sync|owner_security|updates|gx_chat/outbox|gx_store/settings_sync)'
 careful+='|apps/desktop/(scripts/|src/(linux|windows)_updater|src/(bin/ghostex_)?windows_installer))'
@@ -173,5 +173,5 @@ needs() {
 }
 shared='^(\.cargo/|\.dependencies/markdown-rs/|\.github/workflows/tests\.yml$|tooling/pick-test-jobs\.sh$|packages/|package\.json$|apps/mobile/app$)'
 needs server "$shared|^(server/|skills/|agent-model-catalog\.json$)"
-needs crates "$shared|^(server/(collab|push-relay|share-relay|storage-scan)/|apps/(history-cli|screen-helper)/|tooling/xtask/|\.dependencies/disktree$)"
+needs crates "$shared|^(server/(answer-box|collab|push-relay|share-relay|storage-scan)/|apps/(history-cli|screen-helper)/|tooling/xtask/|\.dependencies/disktree$)"
 needs desktop "$shared|^(apps/(desktop|gpui-web)/|\.dependencies/)"

@@ -5,6 +5,9 @@
 //! Ghostex on the user's computer or paired phone (`Principal::is_owner_device()`). AI agent
 //! session tokens, Collab guests, extensions, connected-computer peers, and anonymous callers are
 //! refused with 403 Forbidden.
+//!
+//! CDXC:Sharing 2026-12-28 WHY:
+//! A copy online stays public without this computer, so `online` takes the stricter check: also an agent that reads the shared token file is refused (`SecurityState::makes_owner_clicks`).
 
 use std::sync::Arc;
 
@@ -119,6 +122,18 @@ pub(crate) async fn handle_sharing_http(
                 .get("requirePasscode")
                 .or_else(|| params.get("passcode"))
                 .and_then(Value::as_bool);
+            let keep_online = params.get("online").and_then(Value::as_bool) == Some(true);
+            if keep_online && !state.security.makes_owner_clicks(caller) {
+                return routed_json(
+                    Some(endpoint_path),
+                    StatusCode::FORBIDDEN,
+                    rpc_error(
+                        "forbidden",
+                        "Only you, from Ghostex on your computer or phone, can put a page online.",
+                        Some(request_id),
+                    ),
+                );
+            }
             #[cfg(debug_assertions)]
             let debug_expires_in_ms = params.get("debugExpiresInMs").and_then(Value::as_i64);
             #[cfg(not(debug_assertions))]
@@ -130,6 +145,7 @@ pub(crate) async fn handle_sharing_http(
                     page_id,
                     expiry,
                     require_passcode,
+                    keep_online,
                     debug_expires_in_ms,
                 )
                 .await
@@ -146,6 +162,13 @@ pub(crate) async fn handle_sharing_http(
                 ),
             }
         }
+        // Where a copy online would go; an older gxserver has no such operation, so a client that
+        // gets an error offers none.
+        "onlineAccount" => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, state.share_manager.online_account().await),
+        ),
         "createPort" => {
             let Some(port) = params
                 .get("port")

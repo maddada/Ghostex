@@ -9,10 +9,11 @@ use crate::document::{GroupedTurn, ProjectedMessage, TranscriptItem};
 use crate::transcript::quiet_view::{QuietStretch, QuietTail, QuietTurnTail};
 
 /// Everything an agent's row can draw besides its words.
-const DRAWN_LISTS: [&str; 8] = [
+const DRAWN_LISTS: [&str; 9] = [
     "tools",
     "files",
     "images",
+    "sounds",
     "questions",
     "sentMessages",
     "gbotCards",

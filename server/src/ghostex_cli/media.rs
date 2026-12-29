@@ -1,5 +1,5 @@
-//! `ghostex media`: generate images, edit images, and generate video from any agent or terminal
-//! using the main computer's configured providers (OpenRouter, Google AI Studio, fal.ai,
+//! `ghostex media`: generate images, edit images, and generate video and sound from any agent or
+//! terminal using the main computer's configured providers (OpenRouter, Google AI Studio, fal.ai,
 //! Antigravity worker, Codex worker).
 
 use std::env;
@@ -17,27 +17,31 @@ const USAGE: &str = "Usage:
   ghostex media image \"<prompt>\" [--model <provider:model>] [--provider <id>] [--size <WxH|aspect>] [--out <path>] [--ask] [--yes] [--json]
   ghostex media edit \"<prompt>\" --image <path> [--image <path2>...] [--model <provider:model>] [--provider <id>] [--size <WxH|aspect>] [--out <path>] [--ask] [--yes] [--json]
   ghostex media video \"<prompt>\" [--image <path>] [--model <provider:model>] [--provider <id>] [--duration <secs>] [--resolution <480p|720p|1080p>] [--aspect <16:9|9:16|1:1>] [--out <path>] [--ask] [--yes] [--json]
-  ghostex media models [--kind image|edit|video] [--provider <id>] [--ready] [--refresh] [--json]
+  ghostex media audio \"<text>\" [--type voice|effect|music] [--voice <name>] [--language <code>] [--duration <secs>] [--model <provider:model>] [--provider <id>] [--out <path>] [--ask] [--yes] [--json]
+  ghostex media models [--kind image|edit|video|audio] [--provider <id>] [--ready] [--refresh] [--json]
   ghostex media status [--json]
-  ghostex media history [--kind image|edit|video] [--search <text>] [--limit <n>] [--json]
+  ghostex media history [--kind image|edit|video|audio] [--search <text>] [--limit <n>] [--json]
   ghostex media defaults [--json]
-  ghostex media defaults set --kind image|edit|video --primary <provider:model> [--secondary <provider:model|none>] [--video-ask true|false] [--json]
+  ghostex media defaults set --kind image|edit|video|audio --primary <provider:model> [--secondary <provider:model|none>] [--video-ask true|false] [--json]
   ghostex media guide
 
 Notes:
-  - API keys, defaults, spending guardrails, and the gallery live on your main computer.
-  - If no default image/edit model is set yet, Ghostex asks the user in chat to pick Main + Secondary fallback (or write what they want) and saves them for next time.
-  - For video, Ghostex shows real model options & prices across OpenRouter, fal.ai, and Google AI Studio unless --model is explicitly passed (or user opted into a saved default).
-  - Paid calls above the per-call threshold ($0.25) or daily cap ($5.00) ask for confirmation.
-  - Subscription workers (Antigravity `agy` and OpenAI `codex`) are included in your plan ($0 direct API cost).";
+  - Keys, models, limits and everything made are kept on one computer, picked in Settings > Media Gen.
+  - If no image, edit or audio model is picked yet, Ghostex asks the user in chat which one comes first and which one if that fails, and remembers it.
+  - For video, Ghostex shows real model options & prices across OpenRouter, fal.ai, and Google AI Studio unless --model is explicitly passed (or the user picked a video model in Settings).
+  - For audio, the text is what a voice reads aloud, or what an effect or music should sound like. A voice takes as long as its text; --duration is for effects and music (Codex: up to 180 seconds).
+  - `ghostex media models --kind audio --json` lists each audio model with its voices, languages, lengths and price. Voices are the model's own; copying a real person's voice is not possible.
+  - Ghostex asks the user before one costs more than their limit ($0.25 at first), and before each paid one once the day's limit ($5 at first) is reached. The second model, which steps in when the first fails, is held to the same limits.
+  - Antigravity (`agy`) and Codex (`codex`) use the user's own plans and cost nothing extra.";
 
 const GUIDE: &str = "Ghostex Media Gen guide
 
-Any agent (Claude, Codex, Antigravity, OpenCode, etc.) can generate images, image edits, and video through `ghostex media`.
+Any agent (Claude, Codex, Antigravity, OpenCode, etc.) can generate images, image edits, video, and sound through `ghostex media`.
 
-1. Generate an image (uses the user's Main model, automatically falling back to Secondary if Main fails):
+1. Generate an image (uses the user's first model, and their second one if that fails):
    ghostex media image \"minimal dark app icon for a terminal\" --out ./icon.png --json
-   - If the user has not set Main/Secondary image models yet, Ghostex automatically shows a clickable card in the chat with their ready providers + custom input, saves their pick on the main computer, and generates the image.
+   - If the user hasn't picked image models yet, Ghostex shows a card in the chat with the ones that are ready, remembers their pick, and generates the image.
+   - If a paid second model stepped in, the answer says what it cost (`costNote` with --json). Tell the user.
 
 2. Edit an existing image:
    ghostex media edit \"make the background deep navy\" --image ./icon.png --out ./icon-navy.png --json
@@ -47,13 +51,22 @@ Any agent (Claude, Codex, Antigravity, OpenCode, etc.) can generate images, imag
    - Video pricing and quality vary widely across OpenRouter, fal.ai, and Google AI Studio. Omit `--model` (or pass `--ask`) so Ghostex shows the user a clickable model + price picker in chat before spending money.
    - To inspect available models and prices first: `ghostex media models --kind video --ready --json`
 
-4. Check setup, defaults, and gallery:
+4. Make sound: a voice reading a text (the default), a sound effect, or music:
+   ghostex media audio \"Your build is finished.\" --voice Sarah --out ./done.mp3 --json
+   ghostex media audio \"heavy rain on a tin roof, distant thunder\" --type effect --duration 8 --out ./rain.mp3 --json
+   ghostex media audio \"calm piano, slow, no drums\" --type music --duration 30 --out ./intro.mp3 --json
+   - The model decides between MP3 and WAV: read the saved file's real name from `path` in the answer.
+   - Not every model makes all three, and each has its own voices, languages, longest text and lengths: `ghostex media models --kind audio --ready --json` lists them under `sound`.
+   - Never ask for the voice of a real person.
+
+5. Check setup, defaults, and gallery:
    ghostex media status --json
    ghostex media history --limit 10 --json
 
 Notes:
-- Keys are sealed in Ghostex Vault / 1Password on the main computer and are never shown to agents.
-- Every generation from any computer is saved in the main computer's Media Gen gallery and also written to `--out` locally.
+- The user's limits apply to every paid picture, video and sound: Ghostex asks them in the chat when one is above. Never tell them to raise a limit.
+- Keys are kept encrypted, or in 1Password, and are never shown to agents.
+- Everything made from any computer is kept in Media Gen, and also written to `--out` on this computer.
 ";
 
 fn flag_str(parsed: &ParsedArgs, key: &str) -> Option<String> {
@@ -132,7 +145,7 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
     let as_json = parsed.flags.truthy("json");
 
     match sub {
-        "image" | "edit" | "video" => {
+        "image" | "edit" | "video" | "audio" => {
             let prompt = parsed.rest.join(" ").trim().to_string();
             let prompt = if prompt.is_empty() {
                 flag_str(&parsed, "prompt").unwrap_or_default()
@@ -154,6 +167,17 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
             }
             if let Some(p) = flag_str(&parsed, "provider") {
                 params.insert("provider".into(), json!(p));
+            }
+            if sub == "audio" {
+                for (flag, field) in [
+                    ("type", "soundType"),
+                    ("voice", "voice"),
+                    ("language", "language"),
+                ] {
+                    if let Some(value) = flag_str(&parsed, flag) {
+                        params.insert(field.into(), json!(value));
+                    }
+                }
             }
             if let Some(sz) = flag_str(&parsed, "size") {
                 params.insert("size".into(), json!(sz));
@@ -201,7 +225,20 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 crate::media::GENERATE_MEDIA_ENDPOINT,
                 &Value::Object(params),
                 &rpc_flags,
-            )?;
+            )
+            .map_err(|error| match error {
+                CliError::Rpc { message, response }
+                    if response["error"] == "spendApprovalRequired" =>
+                {
+                    CliError::Rpc {
+                        message: format!(
+                            "{message}\nTo go ahead, run it again with `--model <provider:model> --yes`. `ghostex media defaults` lists the models the user picked."
+                        ),
+                        response,
+                    }
+                }
+                other => other,
+            })?;
 
             if as_json {
                 print_json(&answer);
@@ -221,14 +258,17 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 .or_else(|| item["estCostUsd"].as_f64())
                 .unwrap_or(0.0);
             let cost_str = if included {
-                "included in plan".to_string()
+                "in the user's plan".to_string()
             } else {
-                format!("${cost:.3}")
+                crate::media::dollars(cost)
             };
             println!("Generated {sub}: {path}");
             println!("Model: {provider}:{model} ({cost_str})");
             if let Some(fb) = item["fallbackFrom"].as_str() {
-                println!("Used secondary fallback (primary failed: {fb})");
+                println!("The first model couldn't make it: {fb}");
+            }
+            if let Some(note) = answer["costNote"].as_str() {
+                println!("Tell the user what it cost: {note}");
             }
             Ok(())
         }
@@ -261,9 +301,12 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 .unwrap_or(0.25);
             println!("Media Gen (Main computer: {main_name} [{main_state}])");
             println!(
-                "Spend today: ${today:.2} / ${cap:.2} daily cap (confirm above ${confirm:.2})"
+                "Spent today: {} of {}. Asks the user before one above {}, and before each paid one after that.",
+                crate::media::dollars(today),
+                crate::media::dollars(cap),
+                crate::media::dollars(confirm)
             );
-            println!("\nProviders:");
+            println!("\nServices:");
             if let Some(providers) = answer["providers"].as_array() {
                 for p in providers {
                     let label = p["label"].as_str().unwrap_or("");
@@ -277,18 +320,18 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                     println!("  - {label}: {ready} ({badge}) — {detail}");
                 }
             }
-            println!("\nDefaults:");
-            for kind in ["image", "edit", "video"] {
+            println!("\nModels:");
+            for kind in ["image", "edit", "video", "audio"] {
                 let prim = format_model_ref(answer.pointer(&format!("/config/{kind}/primary")));
                 let sec = format_model_ref(answer.pointer(&format!("/config/{kind}/secondary")));
-                println!("  - {kind}: main={prim}, secondary={sec}");
+                println!("  - {kind}: first={prim}, if that fails={sec}");
             }
             if answer
                 .pointer("/config/videoAskBeforePick")
                 .and_then(Value::as_bool)
                 != Some(false)
             {
-                println!("  - video prompt: asks with OpenRouter / fal.ai / Google AI Studio options each time");
+                println!("  - video: asks the user each time, with prices");
             }
             Ok(())
         }
@@ -400,7 +443,7 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 if as_json {
                     print_json(&answer);
                 } else {
-                    println!("Saved Media Gen defaults on the main computer.");
+                    println!("Saved.");
                 }
                 return Ok(());
             }
@@ -413,10 +456,10 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
                 print_json(&json!({ "config": answer["config"] }));
                 return Ok(());
             }
-            for kind in ["image", "edit", "video"] {
+            for kind in ["image", "edit", "video", "audio"] {
                 let prim = format_model_ref(answer.pointer(&format!("/config/{kind}/primary")));
                 let sec = format_model_ref(answer.pointer(&format!("/config/{kind}/secondary")));
-                println!("{kind}: main={prim}, secondary={sec}");
+                println!("{kind}: first={prim}, if that fails={sec}");
             }
             Ok(())
         }
@@ -428,12 +471,12 @@ pub fn media_command(args: &[String]) -> CliResult<()> {
 
 fn format_model_ref(val: Option<&Value>) -> String {
     let Some(obj) = val.and_then(Value::as_object) else {
-        return "(unset — asks on first use)".to_string();
+        return "not picked, asks the user".to_string();
     };
     let prov = obj.get("provider").and_then(Value::as_str).unwrap_or("");
     let model = obj.get("model").and_then(Value::as_str).unwrap_or("");
     if prov.is_empty() || model.is_empty() {
-        "(unset — asks on first use)".to_string()
+        "not picked, asks the user".to_string()
     } else {
         format!("{prov}:{model}")
     }

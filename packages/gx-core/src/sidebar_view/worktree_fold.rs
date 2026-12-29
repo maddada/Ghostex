@@ -116,10 +116,10 @@ pub(super) fn mark_row(
     previous: &mut MarkedRows,
     marked: &mut MarkedRows,
 ) -> RowRef {
-    if let Some(kept) = previous
-        .remove(&row.id)
-        .filter(|kept| kept.row.worktree.as_ref() == Some(worktree))
-    {
+    if let Some(kept) = previous.remove(&row.id).filter(|kept| {
+        kept.row.worktree.as_ref() == Some(worktree)
+            && kept.row.is_out_of_reach == row.row.is_out_of_reach
+    }) {
         marked.insert(row.id, kept.clone());
         return kept;
     }

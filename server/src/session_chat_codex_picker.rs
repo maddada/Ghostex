@@ -585,9 +585,31 @@ struct CodexPickerPlan {
     agent_working: bool,
 }
 
+/// What Codex did when applying a `/model` pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodexPickOutcome {
+    /// Applied with the scope the caller asked for.
+    Applied,
+    /// Caller asked for `default`, but Codex applied it to this chat only and kept its default
+    /// (for example Ultra on 0.177.3+, any same-model effort change after a turn on 0.178+, or a
+    /// non-default provider).
+    AppliedSessionOnly,
+}
+
+/// Plain-words chat and API notice when Codex applied a Default pick to this chat only.
+pub(crate) fn codex_default_kept_notice(effort: &str) -> String {
+    match effort_row_label(effort) {
+        Some(label) => {
+            format!("Effort changed to {label} for this chat. Codex kept its default.")
+        }
+        None => "Changed for this chat. Codex kept its default.".to_string(),
+    }
+}
+
 struct CodexPickerJob {
     plan: CodexPickerPlan,
     outcome: Option<Result<(), DomainStateError>>,
+    default_kept: bool,
 }
 
 static PICKER_JOBS: OnceLock<Mutex<HashMap<u64, CodexPickerJob>>> = OnceLock::new();
@@ -605,18 +627,24 @@ fn register_job(plan: CodexPickerPlan) -> u64 {
             CodexPickerJob {
                 plan,
                 outcome: None,
+                default_kept: false,
             },
         );
     }
     job_id
 }
 
-fn take_job_outcome(job_id: u64) -> Option<Result<(), DomainStateError>> {
+fn take_job_result(job_id: u64) -> Option<(Result<(), DomainStateError>, bool)> {
     picker_jobs()
         .lock()
         .ok()
         .and_then(|mut jobs| jobs.remove(&job_id))
-        .and_then(|job| job.outcome)
+        .and_then(|job| Some((job.outcome?, job.default_kept)))
+}
+
+#[cfg(test)]
+fn take_job_outcome(job_id: u64) -> Option<Result<(), DomainStateError>> {
+    take_job_result(job_id).map(|(outcome, _)| outcome)
 }
 
 static PICKS_IN_FLIGHT: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
@@ -1307,12 +1335,15 @@ pub(crate) async fn run_codex_model_picker_job(
     let started = std::time::Instant::now();
     let outcome = async {
         driver.wait_for_codex_turn_end(&plan).await?;
-        if !plan.model.is_empty() {
-            driver.run(&plan).await?;
-        }
+        let applied = if !plan.model.is_empty() {
+            driver.run(&plan).await?
+        } else {
+            CodexPickOutcome::Applied
+        };
         driver
             .drive_options(&plan, SessionChatOptionAgent::Codex)
-            .await
+            .await?;
+        Ok::<_, DomainStateError>(applied)
     }
     .await;
     if let Err(error) = outcome.as_ref() {
@@ -1343,8 +1374,11 @@ pub(crate) async fn run_codex_model_picker_job(
             Some(error.message.clone()),
         );
     }
+    let default_kept = matches!(outcome, Ok(CodexPickOutcome::AppliedSessionOnly));
+    let outcome = outcome.map(|_| ());
     if let Ok(mut jobs) = picker_jobs().lock() {
         if let Some(job) = jobs.get_mut(&job_id) {
+            job.default_kept = default_kept;
             job.outcome = Some(outcome);
         }
     }
@@ -1414,6 +1448,7 @@ fn persist_session_chat_model_resume(
     model: &str,
     effort: &str,
     session_only: bool,
+    default_kept: bool,
 ) -> Result<(), DomainStateError> {
     let agent = crate::acp::session_acp_family(&target.session)
         .or_else(|| crate::session_chat_follower::session_chat_agent_for_session(&target.session))
@@ -1435,6 +1470,7 @@ fn persist_session_chat_model_resume(
         &agent,
         &pin,
         session_only,
+        default_kept,
     );
     let Some(family) = crate::agent_model_pins::pin_family(&agent) else {
         return Ok(());

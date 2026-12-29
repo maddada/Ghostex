@@ -419,7 +419,7 @@ pub(super) fn store(
     }
 }
 
-/// `/api/readVisualPageThumbnail` `{pageId, withPicture?, theme?}`: the page's picture for its
+/// `/api/readVisualPageThumbnail` `{pageId, withPicture?, theme?, acceptWebp?, width?}`: the page's picture for its
 /// chat card, as `{pageId, png, capturedAt, stale, gone, backgroundPicture, theme, transparent}`.
 /// `png` is base64 or null (always null with `withPicture: false`, which the desktop uses to ask
 /// whether to take one); `stale` means the page has no picture or was answered since it, `gone`
@@ -450,8 +450,20 @@ pub(crate) fn handle_read_http(
     };
     let with_picture = params.get("withPicture").and_then(Value::as_bool) != Some(false);
     let accept_webp = params.get("acceptWebp").and_then(Value::as_bool) == Some(true);
+    let width = params
+        .get("width")
+        .and_then(Value::as_u64)
+        .filter(|width| ASKED_WIDTHS.contains(width))
+        .map(|width| width as u32);
     let theme = theme_param(&params);
-    let mut result = picture_state(&state.paths.root_dir, &id, with_picture, theme, accept_webp);
+    let mut result = picture_state(
+        &state.paths.root_dir,
+        &id,
+        with_picture,
+        theme,
+        accept_webp,
+        width,
+    );
     let wanted = result["backgroundPicture"] == json!(true) || result["outdated"] == json!(true);
     let mut asked = None;
     if broadcasting(state) {
@@ -493,6 +505,50 @@ fn broadcasting(state: &AppState) -> bool {
     crate::session_chat_notice::screenshot_mode_on_at(&state.paths)
 }
 
+/// The widths a client may ask a picture in. A list of pages draws dozens of them small, and the
+/// stored ones are 1600 pixels wide.
+const ASKED_WIDTHS: std::ops::RangeInclusive<u64> = 32..=800;
+
+/// The picture at `path` as base64, with its format: WebP for a client that takes it, `width`
+/// pixels wide when it asks for that, and PNG for the others.
+fn read_picture(
+    path: &Path,
+    accept_webp: bool,
+    width: Option<u32>,
+) -> (Option<String>, Option<&'static str>) {
+    let Ok(bytes) = fs::read(path) else {
+        return (None, None);
+    };
+    let encoded = |bytes: &[u8]| Some(base64::engine::general_purpose::STANDARD.encode(bytes));
+    if let Some(small) = width
+        .filter(|_| accept_webp)
+        .and_then(|width| shrunk_webp(&bytes, width))
+    {
+        return (encoded(&small), Some("webp"));
+    }
+    if !path.extension().is_some_and(|ext| ext == "webp") {
+        return (encoded(&bytes), Some("png"));
+    }
+    if accept_webp {
+        return (encoded(&bytes), Some("webp"));
+    }
+    match transcode_webp_to_png(&bytes) {
+        Some(png) => (encoded(&png), Some("png")),
+        None => (None, None),
+    }
+}
+
+/// `None` for a picture that is no wider, which goes out as it is stored.
+fn shrunk_webp(bytes: &[u8], width: u32) -> Option<Vec<u8>> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    if decoded.width() <= width {
+        return None;
+    }
+    let height = (decoded.height() * width / decoded.width()).max(1);
+    let small = decoded.resize_exact(width, height, image::imageops::FilterType::Triangle);
+    encode_stored_webp(&small, true)
+}
+
 /// The read's answer for page `id` (`handle_read_http`).
 fn picture_state(
     state_dir: &Path,
@@ -500,6 +556,7 @@ fn picture_state(
     with_picture: bool,
     theme: Option<&str>,
     accept_webp: bool,
+    width: Option<u32>,
 ) -> Value {
     match read_record(state_dir, id) {
         None => {
@@ -535,33 +592,7 @@ fn picture_state(
             let recorded_thumbnail_at = record.get("thumbnailAt").and_then(Value::as_str);
             let captured_at = recorded_thumbnail_at.filter(|_| chosen_path.is_some());
             let (png, format) = match (captured_at.filter(|_| with_picture), chosen_path.as_ref()) {
-                (Some(_), Some(path)) => match fs::read(path) {
-                    Ok(bytes) => {
-                        let is_webp = path.extension().is_some_and(|ext| ext == "webp");
-                        if is_webp && accept_webp {
-                            (
-                                Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
-                                Some("webp"),
-                            )
-                        } else if is_webp {
-                            match transcode_webp_to_png(&bytes) {
-                                Some(png_bytes) => (
-                                    Some(
-                                        base64::engine::general_purpose::STANDARD.encode(png_bytes),
-                                    ),
-                                    Some("png"),
-                                ),
-                                None => (None, None),
-                            }
-                        } else {
-                            (
-                                Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
-                                Some("png"),
-                            )
-                        }
-                    }
-                    Err(_) => (None, None),
-                },
+                (Some(_), Some(path)) => read_picture(path, accept_webp, width),
                 _ => (None, None),
             };
             let needs_themed = missing_themed && captured_at.is_some();
@@ -625,7 +656,7 @@ mod tests {
         let id =
             super::super::store::write_page(dir.path(), "Page", "<p>page</p>", None, None).unwrap();
         assert_eq!(
-            picture_state(dir.path(), &id, false, None, false)["backgroundPicture"],
+            picture_state(dir.path(), &id, false, None, false, None)["backgroundPicture"],
             true
         );
         // A page published before carries no mark.
@@ -637,7 +668,7 @@ mod tests {
             .remove("pictureInBackground");
         fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         assert_eq!(
-            picture_state(dir.path(), &id, false, None, false)["backgroundPicture"],
+            picture_state(dir.path(), &id, false, None, false, None)["backgroundPicture"],
             false
         );
         // Gone.
@@ -647,7 +678,8 @@ mod tests {
                 "0123456789abcdef0123456789abcdef",
                 false,
                 None,
-                false
+                false,
+                None
             )["backgroundPicture"],
             false
         );
@@ -664,7 +696,7 @@ mod tests {
         record["thumbnailAt"] = json!("2026-11-02T00:00:00.000Z");
         fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         assert_eq!(
-            picture_state(dir.path(), &id, false, None, false)["backgroundPicture"],
+            picture_state(dir.path(), &id, false, None, false, None)["backgroundPicture"],
             false
         );
     }

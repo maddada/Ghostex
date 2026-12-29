@@ -711,3 +711,151 @@ fn copies_on_other_computers_are_found_without_the_merged_list() {
     }
     assert_eq!(copies(&core, key(&MachineId::Local, "TR")), vec![]);
 }
+
+const SHOP: &str = "git@github.com:me/shop.git";
+
+/// `machine` has the project SHOP with one chat, whose id is the computer's own.
+fn give_shop(core: &mut Core, machine: &str) {
+    let sessions = [machine];
+    let shop = [Project {
+        id: "SHOP",
+        path: "/home/me/shop",
+        root: "/home/me/shop",
+        sessions: &sessions,
+    }];
+    core.handle_raw_frame(
+        MachineId::Remote(machine.to_string()),
+        &frame(&format!("S-{machine}"), SHOP, &shop),
+        NOW_MS,
+    )
+    .expect("the frame parses");
+}
+
+/// The one SHOP entry: its id, whether its header is faded, each chat with whether it is, and the
+/// computer a new chat goes to.
+fn shop(
+    core: &Core,
+    inputs: &SidebarInputs,
+    view: &SidebarView,
+) -> (String, bool, Vec<(String, bool)>, MachineId) {
+    let mut entries = view
+        .groups
+        .iter()
+        .filter(|group| group.core.title == "SHOP");
+    let group = entries.next().expect("the project");
+    assert!(entries.next().is_none(), "one entry");
+    let core_of = &group.core;
+    let mut chats: Vec<(String, bool)> = core_of
+        .sessions
+        .iter()
+        .filter_map(|session| {
+            let key = session.row.key.as_ref()?;
+            let faded = session.row.is_out_of_reach.unwrap_or(core_of.is_stale);
+            Some((key.session_id.clone(), faded))
+        })
+        .collect();
+    chats.sort();
+    let host = ghostex_gx_core::MenuHost::default();
+    let menus = ghostex_gx_core::SidebarMenus::new(core, view, inputs, &host, NOW_MS);
+    let target = menus.action_menu_group(group);
+    let new_chat = ghostex_gx_core::ProjectKey::parse_sidebar_group_id(target.group_id)
+        .expect("a project")
+        .machine;
+    (core_of.group_id.clone(), core_of.is_stale, chats, new_chat)
+}
+
+/// A project of several computers is faded only while none of them can be reached, whichever of
+/// them comes first in the list, each chat only while its own can't, and a new chat goes to one
+/// that can (CDXC:RemoteMachines 2026-12-28 in sidebar_view/merged.rs).
+#[test]
+fn a_shared_project_is_faded_only_while_none_of_its_computers_can_be_reached() {
+    let computers = ["remote-a", "remote-b", "remote-c"];
+    // Every state from every other one, one computer at a time.
+    let presses = [0, 1, 0, 2, 0, 1, 0, 2, 1, 0, 2, 0, 1, 2, 0];
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let mut core = one_computer();
+        for index in order {
+            give_shop(&mut core, computers[index]);
+        }
+        let tabs: Vec<&str> = std::iter::once("local")
+            .chain(order.map(|index| computers[index]))
+            .collect();
+        let cfg = inputs(&tabs, None);
+        let mut model = SidebarViewModel::default();
+        model.update(
+            &core,
+            &cfg,
+            &ghostex_gx_core::ChangeSummary::default(),
+            NOW_MS,
+        );
+        let (first_id, ..) = shop(&core, &cfg, model.view());
+        let mut away = [false; 3];
+        for index in presses {
+            away[index] = !away[index];
+            let updates = if away[index] {
+                // Trying again is still away: no flicker between the two.
+                vec![
+                    ConnectionUpdate::Lost { error: None },
+                    ConnectionUpdate::Connecting { attempt: 1 },
+                ]
+            } else {
+                vec![ConnectionUpdate::Live]
+            };
+            for update in updates {
+                let output = core.handle(
+                    Event::Connection {
+                        machine: MachineId::Remote(computers[index].to_string()),
+                        update,
+                    },
+                    NOW_MS,
+                );
+                model.update(&core, &cfg, &output.changes, NOW_MS);
+                let (id, faded, chats, new_chat) = shop(&core, &cfg, model.view());
+                let state = format!("order {order:?}, away {away:?}");
+                assert_eq!(id, first_id, "{state}");
+                assert_eq!(faded, away == [true; 3], "{state}");
+                let expected: Vec<(String, bool)> = (0..3)
+                    .map(|index| (computers[index].to_string(), away[index]))
+                    .collect();
+                assert_eq!(chats, expected, "{state}");
+                let takes_it = (0..3).any(|index| {
+                    new_chat == MachineId::Remote(computers[index].to_string()) && !away[index]
+                });
+                assert!(takes_it || faded, "{state}: a new chat on {new_chat:?}");
+                let fresh = SidebarViewModel::build_from_scratch(&core, &cfg, NOW_MS);
+                assert_eq!(shop(&core, &cfg, &fresh).2, chats, "{state}");
+            }
+        }
+    }
+}
+
+/// This computer's copy is never faded, and a new chat stays here while the other one is away.
+#[test]
+fn a_project_this_computer_has_too_is_never_faded() {
+    let mut core = Core::new();
+    let here = [Project {
+        id: "SHOP",
+        path: "/Users/me/shop",
+        root: "/Users/me/shop",
+        sessions: &["here"],
+    }];
+    core.handle_raw_frame(MachineId::Local, &frame("S9l", SHOP, &here), NOW_MS)
+        .expect("the local frame parses");
+    give_shop(&mut core, REMOTE);
+    core.handle(
+        Event::Connection {
+            machine: MachineId::Remote(REMOTE.to_string()),
+            update: ConnectionUpdate::Lost { error: None },
+        },
+        NOW_MS,
+    );
+    let cfg = inputs(&["local", REMOTE], None);
+    let view = SidebarViewModel::build_from_scratch(&core, &cfg, NOW_MS);
+    let (_, faded, chats, new_chat) = shop(&core, &cfg, &view);
+    assert!(!faded);
+    assert_eq!(
+        chats,
+        vec![("here".to_string(), false), (REMOTE.to_string(), true)]
+    );
+    assert_eq!(new_chat, MachineId::Local);
+}

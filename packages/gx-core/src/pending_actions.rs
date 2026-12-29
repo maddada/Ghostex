@@ -233,9 +233,15 @@ pub fn pending_action_call_outcome(
 }
 
 /// How long one try of `action` waits: longer for a change request that brings pictures the page
-/// had not saved yet, which a slow link to another computer takes a while to carry.
+/// had not saved yet, which a slow link to another computer takes a while to carry, and for a share
+/// link, whose first tunnel and first copy online each take half a minute. Asked again before it is
+/// there, a second link would be made in its place.
 pub fn pending_action_try_timeout_ms(action: &PendingAction) -> u64 {
-    PENDING_ACTION_TRY_TIMEOUT_MS + action.body.len() as u64 / 50
+    let base = match action.kind {
+        PendingActionKind::ShareLink => 4 * PENDING_ACTION_TRY_TIMEOUT_MS,
+        _ => PENDING_ACTION_TRY_TIMEOUT_MS,
+    };
+    base + action.body.len() as u64 / 50
 }
 
 /// The words of a change request, from its body.

@@ -84,14 +84,25 @@ pub fn handle_coordinator_playbook_endpoint(
                 }
                 _ => super::versions::latest_release(coord_version),
             };
-            Ok(json!({
+            let shared_project_context = (!changes_only)
+                .then(|| {
+                    project_id.and_then(|pid| {
+                        super::super::project_shared::shared_project_context_block(db, pid)
+                    })
+                })
+                .flatten();
+            let mut out = json!({
                 "guide": guide,
                 "version": version,
                 "coordinatorVersion": coord_version.as_str(),
                 "coordinatorRelease": release.to_string(),
                 "source": source.as_str(),
                 "changesOnly": changes_only,
-            }))
+            });
+            if let Some(shared_ctx) = shared_project_context {
+                out["sharedProjectContext"] = json!(shared_ctx);
+            }
+            Ok(out)
         }
         "/api/setCoordinatorPlaybook" => {
             if params.get("retireOldCopies").and_then(Value::as_bool) == Some(true) {

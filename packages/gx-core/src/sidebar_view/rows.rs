@@ -417,6 +417,7 @@ pub(crate) fn session_row(
         is_native_chat: session.non_cli_mode,
         is_pinned: session.is_pinned || session.is_chief,
         is_chief: session.is_chief,
+        is_earlier_chief: session.chief_earlier,
         is_autopilot_supervisor: false,
         muted: false,
         named_by_computer: false,
@@ -468,11 +469,10 @@ pub(crate) fn session_row(
         is_generating_first_prompt_title: session.is_generating_first_prompt_title,
         rename_failed_title: session.rename_failed_title.clone(),
         rename_failed_at: session.rename_failed_at.clone(),
-        // A row that sleeps says so itself, a moment before the call that put it to sleep answers.
         work_in_progress: context
             .store
             .row_work(&key)
-            .filter(|work| *work != crate::RowWork::GoingToSleep || lifecycle_state != "sleeping"),
+            .filter(|work| !work.is_done(lifecycle_state)),
         menu_facts: SessionMenuFacts {
             agent_name: session
                 .agent_name

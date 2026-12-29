@@ -201,8 +201,10 @@ impl GhostexGpuiApp {
             gpui_remote_machine_name_from_settings(machine)
                 .unwrap_or_else(|| "The other computer".to_string())
         });
-        let connected =
-            machine.is_none_or(|id| self.gpui_remote_gxserver_request_target(id).is_some());
+        let connected = machine.is_none_or(|id| match start.what {
+            StartWhat::Agent { .. } => self.gpui_remote_gxserver_chat_target(id).is_some(),
+            StartWhat::Terminal { .. } => self.gpui_remote_gxserver_request_target(id).is_some(),
+        });
         let project = self.gx_store.core.presentation().project(&start.project);
         // The home of chats without a project has no name anybody gave it.
         let project = project.filter(|project| !project.is_home && !project.is_no_project);

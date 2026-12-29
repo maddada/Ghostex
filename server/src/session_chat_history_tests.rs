@@ -55,7 +55,7 @@ fn transcript_file(records: &[Value]) -> std::path::PathBuf {
 
 /// The records of `rows` (id, what it is), each the child of the one before, a second apart:
 /// `user`, `reply`, `reasoning`, `call` (a `read` call), `result` (the result of `c<n>`'s call
-/// for `t<n>`), `failed-result`, `write` and `write-result`, `two-calls` (`c2` and `c3` in one
+/// for `t<n>`), `sound` (the same, with a sound file), `failed-result`, `write` and `write-result`, `two-calls` (`c2` and `c3` in one
 /// row), `mixed` (reply text and a call in one message), `ask` (a question), `send` (a message
 /// to another agent), `bash` (a shell command's output, which names no call), `irc` (an OMP IRC
 /// message), `async` (an OMP background result the chat draws as a collapsed marker),
@@ -73,6 +73,7 @@ fn records(rows: &[(&str, &str)]) -> Vec<Value> {
                 "reply" => json!({"role": "assistant", "content": [{"type": "text", "text": format!("{id} reply")}]}),
                 "call" => json!({"role": "assistant", "content": [{"type": "toolCall", "id": format!("{id}-call"), "name": "read", "arguments": {"path": format!("{id}.txt")}}]}),
                 "result" => json!({"role": "toolResult", "toolCallId": format!("c{}-call", &id[1..]), "toolName": "read", "content": [{"type": "text", "text": format!("{id} contents")}], "isError": false}),
+                "sound" => json!({"role": "toolResult", "toolCallId": format!("c{}-call", &id[1..]), "toolName": "read", "content": [{"type": "text", "text": "Saved the sound"}, {"type": "resource_link", "uri": format!("file:///sounds/{id}.wav")}], "isError": false}),
                 "write" => json!({"role": "assistant", "content": [{"type": "toolCall", "id": format!("{id}-call"), "name": "write", "arguments": {"path": format!("{id}.txt"), "content": "updated text"}}]}),
                 "write-result" => json!({"role": "toolResult", "toolCallId": format!("c{}-call", &id[1..]), "toolName": "write", "content": [{"type": "text", "text": "Successfully wrote the file"}], "isError": false}),
                 "failed-result" => json!({"role": "toolResult", "toolCallId": format!("c{}-call", &id[1..]), "toolName": "read", "content": [{"type": "text", "text": "error: failed to read file"}], "isError": true}),
@@ -1024,4 +1025,61 @@ fn a_row_without_an_offset_after_a_wake_up_turn_draws_the_same_from_a_retained_p
     }
     println!("retained {:?}\nfresh {:?}", shape(&retained), shape(&fresh));
     assert_eq!(retained, fresh);
+}
+
+/// gxserver splits a tool's sound off its row for the folded turn only. A turn that ended with it
+/// was folded up to the split-off row, which no transcript has: opening it failed for good, and
+/// work without a prompt was missing from the page.
+#[test]
+fn work_that_ends_in_a_sound_opens_again() {
+    let reopened = reopen(
+        &[
+            ("u1", "user"),
+            ("c1", "call"),
+            ("t1", "result"),
+            ("c2", "call"),
+            ("s2", "sound"),
+            ("u2", "user"),
+            ("a2", "reply"),
+        ],
+        |_| true,
+    );
+    assert_eq!(
+        ranges(&reopened.snapshot),
+        [("u1".to_string(), "u1".to_string(), "s2".to_string())]
+    );
+    // A turn with no last reply is folded only by gxserver, so the shapes differ; what it holds
+    // must not.
+    assert_eq!(calls(&reopened.expanded), calls(&reopened.full));
+    let fold = reopened
+        .expanded
+        .iter()
+        .find(|item| item["kind"] == "completed-work" && item["id"] == "u1")
+        .expect("the folded turn");
+    assert_eq!(ids(fold["artifacts"].as_array().unwrap()), ["s2:sounds"]);
+
+    let path = transcript_file(&records(&[
+        ("c1", "call"),
+        ("t1", "result"),
+        ("c2", "call"),
+        ("s2", "sound"),
+        ("u2", "user"),
+        ("a2", "reply"),
+    ]));
+    let SessionChatTailPage::Page { messages, .. } =
+        read_session_chat_tail_page_stitched(SessionChatTranscriptAgent::Pi, &path, 200, None)
+            .expect("tail")
+            .page
+    else {
+        panic!("a transcript page");
+    };
+    let u2 = messages.iter().find(|message| message.id == "u2").unwrap();
+    let before = encode_stitched_cursor(0, u2.byte_offset.unwrap());
+    let agent = SessionChatTranscriptAgent::Pi;
+    let page = read_history(agent, &path, before, 200, false, false, "p", "s").expect("a page");
+    let _ = std::fs::remove_file(path);
+    assert_eq!(
+        ids(page["messages"].as_array().unwrap()),
+        ["c1", "t1", "c2", "s2"]
+    );
 }

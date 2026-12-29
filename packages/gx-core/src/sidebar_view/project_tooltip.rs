@@ -84,6 +84,13 @@ pub(super) fn project_title_tooltip(
     muted_waiting: usize,
     home_folder: Option<&str>,
 ) -> ProjectTooltip {
+    // Chats is no folder the user knows (CDXC:Projects 2026-12-28 in selectors.rs `CHATS_NAME`).
+    if project.is_no_project {
+        return ProjectTooltip {
+            title: crate::CHATS_TOOLTIP.to_string(),
+            ..ProjectTooltip::default()
+        };
+    }
     let home_folder = home_folder.filter(|_| plan.remote_machine.is_none());
     let folder = ProjectTooltipRow {
         label: "Folder".to_string(),

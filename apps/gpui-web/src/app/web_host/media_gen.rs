@@ -25,6 +25,8 @@ impl GhostexGpuiApp {
             self.storage_takeover = None;
             self.achievements_open = false;
             self.achievements_takeover = None;
+            self.live_pages_open = false;
+            self.live_pages_takeover = None;
         } else {
             self.media_gen_takeover = None;
         }
