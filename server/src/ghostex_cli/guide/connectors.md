@@ -102,6 +102,21 @@ breaks. The same goes for a server in any agent's own settings. To add a service
 to your other Claude logins, open the app in Settings › Connectors and choose Add
 on claude.ai.
 
+## When connectors take a lot of memory
+
+Many connectors are programs on this computer, and every chat starts its own copy
+(Resources lists them with the memory they take). **Settings > Connectors > Start
+connectors only when used** (`connectorsStartWhenUsed`, off by default) starts each
+one the first time an agent uses it and stops it after 10 minutes without use. The
+agents still see all their tools from the start. It is for Claude and Codex chats on
+this computer, from the next time each chat starts. Set a connector to **With every
+chat** there when it has to be ready before it is used, or keeps something open that
+nobody uses for a while, such as a browser window. The first chat in a folder starts
+each connector once to learn its tools. GBot chats start them as before, and so do a
+project's connectors that are not approved or whose folder is not trusted yet, a
+connector an installed Claude plugin has too, an agent whose command chooses its own
+settings or connectors, and an agent whose connectors an administrator manages.
+
 ## Several computers
 
 With more than one computer, one of them holds every connector sign-in (the

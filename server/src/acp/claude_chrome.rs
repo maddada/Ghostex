@@ -257,7 +257,7 @@ fn flag_for(on: bool, flags: ChromeFlags) -> Option<&'static str> {
 
 /// Resolves the `.claude.json` file that Claude Code itself will read for this session's
 /// account/home (read-only).
-fn resolve_claude_config_json_path(
+pub(crate) fn resolve_claude_config_json_path(
     profile: &AcpLaunchProfile,
     acp_envs: &[(String, String)],
 ) -> Option<PathBuf> {

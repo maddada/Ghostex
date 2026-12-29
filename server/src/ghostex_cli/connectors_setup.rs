@@ -27,6 +27,7 @@ const POLL_EVERY: Duration = Duration::from_secs(3);
 const SECTIONS: &[(&str, &str)] = &[
     ("map", "connectorsMap"),
     ("services", "connectorsConnectService"),
+    ("start", "connectorsStartWhenUsed"),
     ("composio", "composioSignIn"),
     ("sources", "composioSignIn"),
     ("executor", "executorCli"),

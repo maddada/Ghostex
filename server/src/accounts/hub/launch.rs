@@ -53,7 +53,7 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
 /// Writes `body` to `path` readable by this user only, through a rename. Each write has a temp
 /// name of its own, so two launches preparing the same profile folder at once never write into or
 /// rename away each other's file.
-fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path

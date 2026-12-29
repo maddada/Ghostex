@@ -276,7 +276,8 @@ impl GhostexGpuiApp {
         }
         cx.spawn(async move |this, cx| {
             let read = "/api/readConnectorsMap";
-            let answer = gx_rpc_with_timeout(None, read, json!({}), APPS_TIMEOUT).await;
+            let answer =
+                gx_rpc_with_timeout(None, read, json!({ "programs": false }), APPS_TIMEOUT).await;
             let _ = this.update(cx, |this, cx| {
                 let apps = answer
                     .map(|map| flow_connected_apps(&map))

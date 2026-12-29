@@ -267,6 +267,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Extensions 2026-10-19 DECISION: Connectors, OS Integration and Debugging are on by default; their old gates still apply (official_extensions.rs).
     // Off by default since Experimental features became one switch each (2026-11-09).
     ("connectorsHidden", J::Bool(true)),
+    // CDXC:Connectors 2026-12-28 DECISION: User (Q3443, "build"): Start connectors only when used is off by default (server/src/connectors/agent/when_used.rs). The list names the ones that start with every chat all the same.
+    ("connectorsStartWhenUsed", J::Bool(false)),
+    ("connectorsStartWithEveryChat", J::Arr(&[])),
     ("osIntegrationHidden", J::Bool(true)),
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user sees it in Settings > Power & Sleep and the sidebar menu; `keepAwakeEnabled` is retired and ignored.
     ("allAutomationsEnabled", J::Bool(false)),

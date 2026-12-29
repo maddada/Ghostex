@@ -21,7 +21,7 @@ impl View {
     pub(super) fn shows_section(&self, section: &str) -> bool {
         matches!(
             (self, section),
-            (View::Home, "map" | "services")
+            (View::Home, "map" | "services" | "start")
                 | (View::SignIns, "composio" | "executor" | "cli")
                 | (View::Rules, "rules")
         )

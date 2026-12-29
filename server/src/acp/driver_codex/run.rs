@@ -101,6 +101,13 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         );
     }
     argv.extend(crate::connectors::native_connector_tool_args("codex"));
+    argv.extend(crate::connectors::when_used_args(
+        "codex",
+        &parsed.profile,
+        &acp_envs,
+        &argv,
+        &cwd_path,
+    ));
     // A GBot chat opened through its API gets none: strangers write its messages.
     if !parsed.profile.gbot_api_chat {
         argv.extend(crate::ghostex_tools::native_tool_args("codex"));
