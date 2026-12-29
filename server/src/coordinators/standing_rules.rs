@@ -402,13 +402,42 @@ pub(super) fn sanitize_attribution_title(raw: &str) -> String {
         .join(" ")
 }
 
-/// Strips a leading `[From ...] ` attribution prefix (both full `[From "<title>" (<ref>)] ` and
-/// short `[From <sessionId>] `) so deduplication compares the underlying text cleanly.
+/// Returns `true` when `token` looks like a Ghostex session ID (e.g. `G1abc`, `G7y7e`,
+/// `sess-...`, or a global ref `S...:P...:G...`) rather than an arbitrary human name like `Bob`.
+fn is_attribution_session_id(token: &str) -> bool {
+    if token.is_empty() || token.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if token.starts_with('G')
+        && token.len() >= 4
+        && token.bytes().all(|b| b.is_ascii_alphanumeric())
+        && token.bytes().any(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
+    if token.starts_with("sess") && token.len() >= 5 {
+        return true;
+    }
+    // Global ref `S<server>:P<proj>:G<sess>`
+    token.starts_with('S') && token.matches(':').count() == 2
+}
+
+/// Strips ONLY our two own attribution prefixes (`[From "<title>" (<ref>)] ` and
+/// `[From <sessionId>] `) so deduplication compares the underlying text without ever conflating
+/// user notes like `[From Bob] call back` vs `[From Ann] call back`.
 pub(super) fn strip_from_attribution(raw: &str) -> &str {
     let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("[From ") {
+    if let Some(rest) = trimmed.strip_prefix("[From \"") {
+        if let Some(end) = rest.find(")] ") {
+            if rest[..end].contains("\" (") {
+                return rest[end + 3..].trim();
+            }
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("[From ") {
         if let Some(end) = rest.find("] ") {
-            return rest[end + 2..].trim();
+            if is_attribution_session_id(&rest[..end]) {
+                return rest[end + 2..].trim();
+            }
         }
     }
     trimmed
@@ -496,6 +525,9 @@ pub(super) fn merge_standing_rules_per_rule(
             r.when == rule.when && strip_from_attribution(&r.text).eq_ignore_ascii_case(base_body)
         });
         if already_recorded || already_in_target {
+            if !already_recorded && !dry_run {
+                newly_recorded.push((fp, dest_ref.to_string()));
+            }
             outcome.already_owned.push((rule.id.clone(), preview));
             continue;
         }
@@ -522,8 +554,10 @@ pub(super) fn merge_standing_rules_per_rule(
         outcome.added.push((src_id, preview));
         newly_recorded.push((fp, dest_ref.to_string()));
     }
-    if !outcome.added.is_empty() && !dry_run && from != to {
-        write_store(db, to, &target)?;
+    if !dry_run && from != to {
+        if !outcome.added.is_empty() {
+            write_store(db, to, &target)?;
+        }
         for (fp, target_ref) in newly_recorded {
             super::handoff::record_imported_item(
                 db,

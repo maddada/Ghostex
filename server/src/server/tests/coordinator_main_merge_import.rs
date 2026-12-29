@@ -873,3 +873,315 @@ async fn non_main_cross_project_and_v1_sources_never_merge_notes_or_rules() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn peer_merge_import_requires_relayed_management_header() {
+    let _serial = crate::connected_computers::tests::serial();
+    let f = MainMergeFixture::new();
+    let peer_server_id = "S9m19";
+    let grant_req = rpc_request(
+        "/api/issueComputerGrant",
+        &f.state.auth_token,
+        json!({
+            "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+            "params": {
+                "serverId": peer_server_id,
+                "name": "PeerLaptop",
+                "agentAccess": true,
+                "rotate": true,
+            }
+        }),
+    );
+    let grant_resp = handle_http_request(f.state.clone(), grant_req)
+        .await
+        .expect("grant response");
+    assert_eq!(grant_resp.status(), StatusCode::OK);
+    let grant_body = response_json(grant_resp).await;
+    let peer_token = grant_body["result"]["peerToken"]
+        .as_str()
+        .expect("peerToken")
+        .to_string();
+
+    // 1. Peer WITHOUT RELAYED_MANAGEMENT_HEADER (even with a spoofed body flag!) gets the
+    //    confirmation card and moves NOTHING.
+    let no_hdr_req = rpc_request(
+        crate::coordinators::IMPORT_COORDINATOR_WORK_ENDPOINT,
+        &peer_token,
+        json!({
+            "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+            "params": {
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "_relayedImportOwner": true,
+                "noPage": true,
+                "noNote": true,
+            }
+        }),
+    );
+    let no_hdr_resp = handle_http_request(f.state.clone(), no_hdr_req)
+        .await
+        .expect("peer without header");
+    assert_eq!(no_hdr_resp.status(), StatusCode::OK);
+    let no_hdr_body = response_json(no_hdr_resp).await;
+    assert_eq!(
+        no_hdr_body["result"]["pendingApproval"], true,
+        "peer without RELAYED_MANAGEMENT_HEADER must get confirmation card: {no_hdr_body}"
+    );
+    {
+        let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+        assert!(
+            list_work_items(&db, &(f.project.clone(), f.main_coord.clone()))
+                .expect("items")
+                .is_empty(),
+            "nothing may move for peer without RELAYED_MANAGEMENT_HEADER"
+        );
+    }
+
+    // 2. Peer WITH owner_issued + RELAYED_MANAGEMENT_HEADER=1 runs the takeover at once.
+    let mut with_hdr_req = rpc_request(
+        crate::coordinators::IMPORT_COORDINATOR_WORK_ENDPOINT,
+        &peer_token,
+        json!({
+            "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+            "params": {
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "noPage": true,
+                "noNote": true,
+            }
+        }),
+    );
+    with_hdr_req.headers_mut().insert(
+        crate::coordinators::RELAYED_MANAGEMENT_HEADER,
+        axum::http::HeaderValue::from_static("1"),
+    );
+    let with_hdr_resp = handle_http_request(f.state.clone(), with_hdr_req)
+        .await
+        .expect("peer with header");
+    assert_eq!(with_hdr_resp.status(), StatusCode::OK);
+    let with_hdr_body = response_json(with_hdr_resp).await;
+    assert_eq!(
+        with_hdr_body["result"]["mergedFromV2"]["goalAdded"], true,
+        "owner-relayed peer with RELAYED_MANAGEMENT_HEADER=1 should execute merge: {with_hdr_body}"
+    );
+    {
+        let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+        assert_eq!(
+            list_work_items(&db, &(f.project.clone(), f.main_coord.clone()))
+                .expect("items")
+                .len(),
+            1
+        );
+    }
+    crate::connected_computers::revoke_grant(peer_server_id, false, std::time::Duration::ZERO);
+}
+
+#[tokio::test]
+async fn chat_reply_leaves_pending_takeover_card_open_and_dismiss_undo_restores_it() {
+    let f = MainMergeFixture::new();
+    let main_token = f.state.security.session_tokens.mint_session(
+        &f.project,
+        &f.main_coord,
+        SessionRole::Coordinator,
+    );
+    let owner_token = f.state.auth_token.clone();
+
+    let (st, pending) = f
+        .call_import(
+            &main_token,
+            json!({
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "noPage": true,
+                "noNote": true,
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{pending}");
+    let tag = pending["result"]["confirmTag"]
+        .as_str()
+        .expect("confirmTag")
+        .to_string();
+
+    // 1. Typing "answering:Q<n> Take over" in chat MUST leave the card open and move nothing.
+    {
+        let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+        let settled = crate::session_needs_you::settle_chat_answers(
+            &f.state,
+            &db,
+            &f.project,
+            &f.main_coord,
+            &format!("[answering:{tag}] Take over"),
+            0,
+        )
+        .expect("settle_chat_answers");
+        assert!(
+            !settled,
+            "chat reply must NOT settle a pending takeover confirmation card"
+        );
+        let repo = DomainRepository::new(&db, f.state.metadata.server_id.as_str());
+        let sess = repo
+            .get_session(&f.project, &f.main_coord)
+            .expect("sess")
+            .expect("exists");
+        assert!(
+            crate::session_needs_you::NeedsYouRecord::of(&sess)
+                .open
+                .iter()
+                .any(|it| it.tag.eq_ignore_ascii_case(&tag)),
+            "takeover card must remain open after chat reply"
+        );
+        assert!(
+            list_work_items(&db, &(f.project.clone(), f.main_coord.clone()))
+                .expect("items")
+                .is_empty()
+        );
+    }
+
+    // 2. Agent CANNOT clear the card with `needs-you done` / `drop`.
+    for op in ["done", "drop"] {
+        let req = rpc_request(
+            "/api/sessionNeedsYou",
+            &main_token,
+            json!({
+                "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+                "params": {
+                    "op": op,
+                    "projectId": f.project,
+                    "sessionId": f.main_coord,
+                    "tag": tag,
+                }
+            }),
+        );
+        let resp = handle_http_request(f.state.clone(), req)
+            .await
+            .expect("needs-you response");
+        assert_ne!(
+            resp.status(),
+            StatusCode::OK,
+            "agent must not be able to {op} pending takeover card"
+        );
+    }
+
+    // 3. Owner Dismiss -> Undo restores both the card AND its pending entry, so Take over works!
+    let (st_dismiss, _) = f
+        .call_board(
+            &owner_token,
+            json!({
+                "op": "cancel",
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "item": tag,
+            }),
+        )
+        .await;
+    assert_eq!(st_dismiss, StatusCode::OK);
+
+    let (st_undo, _) = f
+        .call_board(
+            &owner_token,
+            json!({
+                "op": "restore",
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "item": tag,
+            }),
+        )
+        .await;
+    assert_eq!(st_undo, StatusCode::OK);
+
+    let (st_take, take_body) = f
+        .call_board(
+            &owner_token,
+            json!({
+                "op": "answer",
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "item": tag,
+                "answer": "Take over",
+            }),
+        )
+        .await;
+    assert_eq!(st_take, StatusCode::OK, "{take_body}");
+    assert_eq!(take_body["result"]["coordinatorImportExecuted"], true);
+    let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+    assert_eq!(
+        list_work_items(&db, &(f.project.clone(), f.main_coord.clone()))
+            .expect("items")
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn distinct_user_from_notes_are_not_conflated_by_deduplication() {
+    let f = MainMergeFixture::new();
+    let owner_token = f.state.auth_token.clone();
+    let now = now_iso();
+    {
+        let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+        let mut main_rec = read_coordinator(&db, &f.project, &f.main_coord)
+            .expect("read")
+            .expect("exists");
+        main_rec.memory.push(CoordinatorMemoryNote {
+            id: "M9".to_string(),
+            text: "[From Bob] call back".to_string(),
+            created_at: now.clone(),
+            until: None,
+            for_release: None,
+        });
+        write_coordinator(&db, &main_rec).expect("write main");
+
+        let mut sub_rec = read_coordinator(&db, &f.project, &f.sub_v2)
+            .expect("read")
+            .expect("exists");
+        sub_rec.memory.push(CoordinatorMemoryNote {
+            id: "M9".to_string(),
+            text: "[From Ann] call back".to_string(),
+            created_at: now,
+            until: None,
+            for_release: None,
+        });
+        write_coordinator(&db, &sub_rec).expect("write sub");
+    }
+
+    let (st, body) = f
+        .call_import(
+            &owner_token,
+            json!({
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "noPage": true,
+                "noNote": true,
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+    let main_rec = read_coordinator(&db, &f.project, &f.main_coord)
+        .expect("read")
+        .expect("exists");
+    assert!(
+        main_rec
+            .memory
+            .iter()
+            .any(|m| m.text.contains("[From Bob] call back")),
+        "Bob note must remain"
+    );
+    assert!(
+        main_rec
+            .memory
+            .iter()
+            .any(|m| m.text.contains("[From Ann] call back")),
+        "Ann note must NOT be conflated with Bob note: {:?}",
+        main_rec.memory
+    );
+}

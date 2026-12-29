@@ -1,11 +1,12 @@
 //! One-click user confirmation for agent-initiated main-coordinator merge-imports (row 19, #1604).
 //!
 //! CDXC:Coordinators 2026-12-29 DECISION (Choice B):
-//! When the user initiates a same-project v2 -> main coordinator import from their own device, it
-//! runs immediately. When any agent session starts it, Ghostex posts one short confirmation card
+//! When the user initiates a same-project v2 -> main coordinator import from their own device (or
+//! via a verified owner-relayed management header from a paired computer), it runs immediately.
+//! When any agent session or non-owner peer starts it, Ghostex posts one short confirmation card
 //! naming both coordinators and what would move, with one click ("Take over") to agree, and moves
-//! nothing beforehand. Only an owner device may approve the card (`owner_caller == true`), and
-//! the source coordinator's records stay kept intact so nothing is lost.
+//! nothing beforehand. Only an owner device may approve or cancel the card (`owner_caller == true`),
+//! and the source coordinator's records stay kept intact so nothing is lost.
 
 use std::sync::Arc;
 
@@ -13,15 +14,54 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::import::{deliver_old_coordinator_note, run_coordinator_import, ImportOptions};
-use super::playbook::{read_metadata, write_metadata};
+use super::import::{
+    deliver_old_coordinator_note, run_coordinator_import, ImportOptions,
+    IMPORT_COORDINATOR_WORK_ENDPOINT,
+};
+use super::playbook::{in_write_transaction, read_metadata, write_metadata};
 use super::records::{now_iso, SessionKey};
+use super::standing_rules::sanitize_attribution_title;
 use super::v2_rollout::is_coordinator_v2;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 use crate::session_needs_you::NeedsYouRecord;
 
 const PENDING_MAIN_IMPORT_PREFIX: &str = "coordinatorPendingMainImport/v1";
+
+/// Internal param stamped exclusively by `route_http/dispatch.rs` when a paired peer computer
+/// (`owner_issued`) relays `/api/importCoordinatorWork` with `RELAYED_MANAGEMENT_HEADER: 1`.
+/// Stripped from every incoming request body before checking headers so callers can never spoof it.
+pub(crate) const RELAYED_IMPORT_OWNER_PARAM: &str = "_relayedImportOwner";
+
+/// Verifies relayed owner authority for `/api/importCoordinatorWork` strictly from the verified
+/// peer identity and HTTP header, never from the JSON body.
+pub(crate) fn mark_relayed_import_authority(
+    caller: &crate::security::Principal,
+    endpoint_path: &str,
+    headers: &axum::http::HeaderMap,
+    body: &mut Value,
+) {
+    if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
+        params.remove(RELAYED_IMPORT_OWNER_PARAM);
+    }
+    if endpoint_path != IMPORT_COORDINATOR_WORK_ENDPOINT {
+        return;
+    }
+    let crate::security::Principal::Peer { server_id, .. } = caller else {
+        return;
+    };
+    if !crate::connected_computers::owner_issued(server_id) {
+        return;
+    }
+    if headers
+        .get(super::RELAYED_MANAGEMENT_HEADER)
+        .is_some_and(|v| v.as_bytes() == b"1")
+    {
+        if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
+            params.insert(RELAYED_IMPORT_OWNER_PARAM.to_string(), json!(true));
+        }
+    }
+}
 
 fn storage_key(dest: &SessionKey) -> String {
     format!("{PENDING_MAIN_IMPORT_PREFIX}/{}/{}", dest.0, dest.1)
@@ -39,6 +79,8 @@ pub struct PendingMainImport {
     pub no_page: bool,
     pub no_note: bool,
     pub created_at: String,
+    #[serde(default)]
+    pub dismissed: bool,
 }
 
 fn read_pending(db: &Connection, dest: &SessionKey) -> Vec<PendingMainImport> {
@@ -61,7 +103,8 @@ fn write_pending(
     write_metadata(db, &storage_key(dest), &json!({ "pending": list }))
 }
 
-/// Returns `true` when `tag` belongs to a pending main-coordinator takeover confirmation card.
+/// Returns `true` when `tag` belongs to an active (non-dismissed) pending main-coordinator
+/// takeover confirmation card.
 pub fn is_pending_tag(db: &Connection, dest: &SessionKey, tag: &str) -> bool {
     let upper = tag.trim().to_ascii_uppercase();
     if upper.is_empty() {
@@ -69,7 +112,47 @@ pub fn is_pending_tag(db: &Connection, dest: &SessionKey, tag: &str) -> bool {
     }
     read_pending(db, dest)
         .iter()
-        .any(|p| p.tag.eq_ignore_ascii_case(&upper))
+        .any(|p| !p.dismissed && p.tag.eq_ignore_ascii_case(&upper))
+}
+
+/// Restores a dismissed pending takeover record when the user clicks Undo on the Inbox toast.
+pub fn restore_dismissed(db: &Connection, dest: &SessionKey, tag: &str) {
+    let upper = tag.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return;
+    }
+    let _ = in_write_transaction(db, |tx| {
+        let mut list = read_pending(tx, dest);
+        let mut changed = false;
+        for entry in &mut list {
+            if entry.tag.eq_ignore_ascii_case(&upper) && entry.dismissed {
+                entry.dismissed = false;
+                changed = true;
+            }
+        }
+        if changed {
+            write_pending(tx, dest, &list)?;
+        }
+        Ok(())
+    });
+}
+
+/// Drops a pending takeover entry when its card is left behind during an import/handoff of
+/// `source_key` (so a dead confirmation card never moves to another chat).
+pub fn drop_pending_tag(db: &Connection, dest: &SessionKey, tag: &str) {
+    let upper = tag.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return;
+    }
+    let _ = in_write_transaction(db, |tx| {
+        let mut list = read_pending(tx, dest);
+        let before = list.len();
+        list.retain(|p| !p.tag.eq_ignore_ascii_case(&upper));
+        if list.len() != before {
+            write_pending(tx, dest, &list)?;
+        }
+        Ok(())
+    });
 }
 
 fn preview_summary_parts(preview: &Value) -> Vec<String> {
@@ -139,46 +222,89 @@ pub(crate) fn request_confirmation(
     options: &ImportOptions,
     preview: Value,
 ) -> Result<Value, DomainStateError> {
-    let source_title = preview
+    let raw_source_title = preview
         .pointer("/from/title")
         .and_then(Value::as_str)
-        .unwrap_or(&source_key.1)
-        .to_string();
+        .unwrap_or(&source_key.1);
+    let source_title = {
+        let clean = sanitize_attribution_title(raw_source_title);
+        if clean.is_empty() {
+            source_key.1.clone()
+        } else {
+            clean
+        }
+    };
     let source_ref = preview
         .pointer("/from/globalRef")
         .and_then(Value::as_str)
         .unwrap_or(&source_key.1)
         .to_string();
-    let dest_title = preview
+    let raw_dest_title = preview
         .pointer("/to/title")
         .and_then(Value::as_str)
-        .unwrap_or(&dest_key.1)
-        .to_string();
+        .unwrap_or(&dest_key.1);
+    let dest_title = {
+        let clean = sanitize_attribution_title(raw_dest_title);
+        if clean.is_empty() {
+            dest_key.1.clone()
+        } else {
+            clean
+        }
+    };
     let dest_ref = preview
         .pointer("/to/globalRef")
         .and_then(Value::as_str)
         .unwrap_or(&dest_key.1)
         .to_string();
 
-    let mut list = read_pending(db, dest_key);
-    let open_tags: std::collections::HashSet<String> = repository
-        .get_session(&dest_key.0, &dest_key.1)?
-        .map(|s| {
-            NeedsYouRecord::of(&s)
-                .open
-                .into_iter()
-                .map(|it| it.tag.to_ascii_uppercase())
-                .collect()
-        })
-        .unwrap_or_default();
-    // Prune stale pending records whose card is no longer open.
-    list.retain(|p| open_tags.contains(&p.tag.to_ascii_uppercase()));
+    // Check atomically whether an open card for `(source_key, dest_key)` already exists.
+    let existing_tag = in_write_transaction(db, |tx| {
+        let mut list = read_pending(tx, dest_key);
+        let session = repository.get_session(&dest_key.0, &dest_key.1)?;
+        let open_tags: std::collections::HashSet<String> = session
+            .as_ref()
+            .map(|s| {
+                NeedsYouRecord::of(s)
+                    .open
+                    .into_iter()
+                    .map(|it| it.tag.to_ascii_uppercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let settled_tags: std::collections::HashSet<String> = session
+            .as_ref()
+            .map(|s| {
+                NeedsYouRecord::of(s)
+                    .settled
+                    .into_iter()
+                    .map(|it| it.tag.to_ascii_uppercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let before = list.len();
+        // Keep active open entries and recently-dismissed entries (for Inbox Undo); prune gone ones.
+        list.retain(|p| {
+            let up = p.tag.to_ascii_uppercase();
+            if p.dismissed {
+                settled_tags.contains(&up)
+            } else {
+                open_tags.contains(&up)
+            }
+        });
+        if list.len() != before {
+            write_pending(tx, dest_key, &list)?;
+        }
+        Ok(list
+            .iter()
+            .find(|p| {
+                !p.dismissed
+                    && p.source_project_id == source_key.0
+                    && p.source_session_id == source_key.1
+            })
+            .map(|p| p.tag.clone()))
+    })?;
 
-    if let Some(existing) = list
-        .iter()
-        .find(|p| p.source_project_id == source_key.0 && p.source_session_id == source_key.1)
-    {
-        let tag = existing.tag.clone();
+    if let Some(tag) = existing_tag {
         return Ok(json!({
             "status": "awaitingConfirmation",
             "pendingApproval": true,
@@ -214,7 +340,7 @@ pub(crate) fn request_confirmation(
         &["Take over", "Cancel"],
         "Take over",
     )?;
-    list.push(PendingMainImport {
+    let new_entry = PendingMainImport {
         tag: tag.clone(),
         source_project_id: source_key.0.clone(),
         source_session_id: source_key.1.clone(),
@@ -224,8 +350,13 @@ pub(crate) fn request_confirmation(
         no_page: options.no_page,
         no_note: options.no_note,
         created_at: now_iso(),
-    });
-    write_pending(db, dest_key, &list)?;
+        dismissed: false,
+    };
+    in_write_transaction(db, |tx| {
+        let mut list = read_pending(tx, dest_key);
+        list.push(new_entry.clone());
+        write_pending(tx, dest_key, &list)
+    })?;
 
     Ok(json!({
         "status": "awaitingConfirmation",
@@ -242,7 +373,11 @@ pub(crate) fn request_confirmation(
 }
 
 /// Handles a 1-click Take over / Cancel / Dismiss answer on a pending takeover confirmation card.
-/// Strictly requires `owner_caller == true` to execute the takeover.
+/// - Strictly requires `owner_caller == true`.
+/// - On Dismiss (`outcome == "dismissed"`), marks `dismissed = true` instead of deleting so Inbox
+///   Undo can restore the card and its pending takeover cleanly.
+/// - On Take over, keeps the pending entry until `run_coordinator_import` succeeds; if the import
+///   fails, restores the settled card back onto `dest_key` so the user can retry or cancel.
 pub(crate) fn handle_confirm_answer(
     state: &Arc<AppState>,
     db: &Connection,
@@ -257,8 +392,10 @@ pub(crate) fn handle_confirm_answer(
     if upper.is_empty() {
         return Ok(None);
     }
-    let mut list = read_pending(db, dest_key);
-    let Some(idx) = list.iter().position(|p| p.tag.eq_ignore_ascii_case(&upper)) else {
+    let pending_opt = read_pending(db, dest_key)
+        .into_iter()
+        .find(|p| !p.dismissed && p.tag.eq_ignore_ascii_case(&upper));
+    let Some(pending) = pending_opt else {
         return Ok(None);
     };
     if !owner_caller {
@@ -267,11 +404,28 @@ pub(crate) fn handle_confirm_answer(
             message: "Only the user can approve taking over another coordinator.".to_string(),
         });
     }
-    let pending = list.remove(idx);
-    write_pending(db, dest_key, &list)?;
+
+    if outcome == "dismissed" {
+        in_write_transaction(db, |tx| {
+            let mut list = read_pending(tx, dest_key);
+            for entry in &mut list {
+                if entry.tag.eq_ignore_ascii_case(&upper) {
+                    entry.dismissed = true;
+                }
+            }
+            write_pending(tx, dest_key, &list)
+        })?;
+        return Ok(Some(json!({
+            "item": upper,
+            "answered": answer,
+            "settled": true,
+            "coordinatorImportExecuted": false,
+        })));
+    }
 
     let approved = outcome == "answered" && answer.trim().eq_ignore_ascii_case("Take over");
     if !approved {
+        drop_pending_tag(db, dest_key, &upper);
         return Ok(Some(json!({
             "item": upper,
             "answered": answer,
@@ -281,27 +435,58 @@ pub(crate) fn handle_confirm_answer(
     }
 
     let source_key = (pending.source_project_id, pending.source_session_id);
-    if source_key.0 != dest_key.0
-        || !is_coordinator_v2(db, &source_key)
-        || !is_coordinator_v2(db, dest_key)
-    {
-        return Err(DomainStateError::bad_request(
-            "Takeover requires two Coordinator v2 chats in the same project.",
-        ));
-    }
-    let opts = ImportOptions {
-        dry_run: false,
-        include_sleeping: pending.include_sleeping,
-        skip_sleeping: pending.skip_sleeping,
-        no_page: pending.no_page,
-        no_note: pending.no_note,
-        include_parked: pending.include_parked,
-        transfer_pending: true,
-        merge_into_main: true,
-        ..ImportOptions::default()
+    let import_attempt = (|| -> Result<(Value, Option<super::OldCoordinatorNote>, Vec<super::MovedRemoteThread>), DomainStateError> {
+        if source_key.0 != dest_key.0
+            || !is_coordinator_v2(db, &source_key)
+            || !is_coordinator_v2(db, dest_key)
+        {
+            return Err(DomainStateError::bad_request(
+                "Takeover requires two Coordinator v2 chats in the same project.",
+            ));
+        }
+        let opts = ImportOptions {
+            dry_run: false,
+            include_sleeping: pending.include_sleeping,
+            skip_sleeping: pending.skip_sleeping,
+            no_page: pending.no_page,
+            no_note: pending.no_note,
+            include_parked: pending.include_parked,
+            transfer_pending: true,
+            merge_into_main: true,
+            ..ImportOptions::default()
+        };
+        run_coordinator_import(state, db, repository, &source_key, dest_key, &opts)
+    })();
+
+    let (result, old_note, moved_remote) = match import_attempt {
+        Ok(ok) => ok,
+        Err(err) => {
+            // Keep the pending entry and restore the confirmation card so the user sees the
+            // failure and can retry or cancel instead of losing the card silently.
+            let _lock = crate::session_needs_you::write_lock();
+            if let Ok(Some(session)) = repository.get_session(&dest_key.0, &dest_key.1) {
+                let mut record = NeedsYouRecord::of(&session);
+                if record.restore(&upper) {
+                    if crate::session_needs_you::write_record(db, &dest_key.0, &dest_key.1, &record)
+                        .is_ok()
+                    {
+                        crate::session_needs_you::notify_changed_without_delta(
+                            state,
+                            db,
+                            &dest_key.0,
+                            &dest_key.1,
+                            &record,
+                        );
+                    }
+                }
+            }
+            drop(_lock);
+            return Err(err);
+        }
     };
-    let (result, old_note, moved_remote) =
-        run_coordinator_import(state, db, repository, &source_key, dest_key, &opts)?;
+
+    // Only delete the pending entry once the import transaction has committed.
+    drop_pending_tag(db, dest_key, &upper);
 
     if (!moved_remote.is_empty() || old_note.is_some())
         && tokio::runtime::Handle::try_current().is_ok()

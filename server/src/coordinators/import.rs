@@ -1601,13 +1601,24 @@ pub(crate) fn run_coordinator_import_in_transaction(
             }
             let base_text = super::standing_rules::strip_from_attribution(trimmed);
             let fp = handoff_item_fingerprint(&["main_merge_note", base_text]);
-            let already_on_dest =
-                find_imported_item(db, source_key, dest_key, "main_merge_note", &fp).is_some()
-                    || dest_coord.memory.iter().any(|existing| {
-                        super::standing_rules::strip_from_attribution(&existing.text)
-                            .eq_ignore_ascii_case(base_text)
-                    });
-            if already_on_dest {
+            let already_recorded =
+                find_imported_item(db, source_key, dest_key, "main_merge_note", &fp).is_some();
+            let already_in_dest = dest_coord.memory.iter().any(|existing| {
+                super::standing_rules::strip_from_attribution(&existing.text)
+                    .eq_ignore_ascii_case(base_text)
+            });
+            if already_recorded || already_in_dest {
+                if !already_recorded && !options.dry_run {
+                    record_imported_item(
+                        db,
+                        source_key,
+                        dest_key,
+                        "main_merge_note",
+                        &fp,
+                        &dest_ref,
+                        hid,
+                    )?;
+                }
                 receipt.already_owned.push(ReceiptEntry {
                     kind: "memoryNote".to_string(),
                     id: format!("memory:{}", idx + 1),
@@ -2129,6 +2140,17 @@ pub(crate) fn run_coordinator_import_in_transaction(
         // Open to-dos (`NeedsYouItem`)
         for mut item in src_ny.open.clone() {
             let old_tag = item.tag.trim().to_ascii_uppercase();
+            // Never carry a pending main-import confirmation card to another chat (its button
+            // is bound to `source_key`); leave it out and drop its pending entry.
+            if !old_tag.is_empty()
+                && super::main_import_confirm::is_pending_tag(db, source_key, &old_tag)
+            {
+                if !options.dry_run {
+                    super::main_import_confirm::drop_pending_tag(db, source_key, &old_tag);
+                }
+                src_dirty = true;
+                continue;
+            }
             let new_tag = if old_tag.is_empty() {
                 tag_state.fresh()
             } else {
