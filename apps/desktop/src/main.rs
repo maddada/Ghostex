@@ -263,6 +263,9 @@ fn main() {
     // Ghostex asking itself what macOS allows now (app/mac_permissions/read.rs): prints and ends.
     #[cfg(target_os = "macos")]
     crate::app::mac_permissions::answer_permission_probe_instead_of_app();
+    // Ghostex watching the Mac's clipboard for a remote screen (window/remote_screen/local_clipboard/mac.rs).
+    #[cfg(target_os = "macos")]
+    crate::app::window::remote_screen::run_mac_helper_instead_of_app();
     cap_malloc_arenas();
     support_logs::note_launch();
     #[cfg(unix)]

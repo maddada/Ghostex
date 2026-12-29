@@ -58,33 +58,41 @@ impl ClipboardHandle {
         if !self.to_server {
             return;
         }
-        let pb = NSPasteboard::generalPasteboard();
-        let mut st = self.state.lock();
-        pb.clearContents();
-        match content {
-            ClipContent::Text(t) => {
-                unsafe { pb.setString_forType(&NSString::from_str(&t), NSPasteboardTypeString) };
-            }
-            ClipContent::Rich { text, html } => {
-                unsafe {
-                    pb.setString_forType(&NSString::from_str(&text), NSPasteboardTypeString);
-                    // Without this a Mac app takes the bytes for Latin-1.
-                    let html = format!("<meta charset=\"utf-8\">{html}");
-                    pb.setString_forType(&NSString::from_str(&html), NSPasteboardTypeHTML);
+        // Ghostex: `NSPasteboard.generalPasteboard` is not thread-safe; keep every read and write
+        // serialized on the main queue (`dispatch_main` in lib.rs) inside an autorelease pool.
+        let state = &self.state;
+        dispatch2::run_on_main(|_| {
+            objc2::rc::autoreleasepool(|_| {
+                let pb = NSPasteboard::generalPasteboard();
+                pb.clearContents();
+                match &content {
+                    ClipContent::Text(t) => {
+                        unsafe {
+                            pb.setString_forType(&NSString::from_str(t), NSPasteboardTypeString)
+                        };
+                    }
+                    ClipContent::Rich { text, html } => {
+                        unsafe {
+                            pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString);
+                            // Without this a Mac app takes the bytes for Latin-1.
+                            let html = format!("<meta charset=\"utf-8\">{html}");
+                            pb.setString_forType(&NSString::from_str(&html), NSPasteboardTypeHTML);
+                        }
+                    }
+                    ClipContent::Image(png) => {
+                        let data = NSData::with_bytes(png);
+                        unsafe { pb.setData_forType(Some(&data), NSPasteboardTypePNG) };
+                        // Many Mac apps only read TIFF images from the pasteboard.
+                        if let Some(tiff) = NSBitmapImageRep::imageRepWithData(&data)
+                            .and_then(|rep| rep.TIFFRepresentation())
+                        {
+                            unsafe { pb.setData_forType(Some(&tiff), NSPasteboardTypeTIFF) };
+                        }
+                    }
                 }
-            }
-            ClipContent::Image(png) => {
-                let data = NSData::with_bytes(&png);
-                unsafe { pb.setData_forType(Some(&data), NSPasteboardTypePNG) };
-                // Many Mac apps only read TIFF images from the pasteboard.
-                if let Some(tiff) = NSBitmapImageRep::imageRepWithData(&data)
-                    .and_then(|rep| rep.TIFFRepresentation())
-                {
-                    unsafe { pb.setData_forType(Some(&tiff), NSPasteboardTypeTIFF) };
-                }
-            }
-        }
-        st.own_change = pb.changeCount();
+                state.lock().own_change = pb.changeCount();
+            });
+        });
         self.hub.viewer_copied();
     }
 }
@@ -130,24 +138,31 @@ pub fn cursor_readable() -> bool {
 }
 
 /// Ghostex: a password manager asked other programs to leave its copy alone (nspasteboard.org).
-fn hidden(pb: &NSPasteboard) -> bool {
-    pb.types().is_some_and(|types| {
-        types.iter().any(|kind| {
-            matches!(
-                kind.to_string().as_str(),
-                "org.nspasteboard.ConcealedType"
-                    | "org.nspasteboard.TransientType"
-                    | "com.agilebits.onepassword"
-            )
-        })
+fn has_type(types: &objc2_foundation::NSArray<NSString>, wanted: &NSString) -> bool {
+    types.containsObject(wanted)
+}
+
+fn hidden_types(types: &objc2_foundation::NSArray<NSString>) -> bool {
+    types.iter().any(|kind| {
+        matches!(
+            kind.to_string().as_str(),
+            "org.nspasteboard.ConcealedType"
+                | "org.nspasteboard.TransientType"
+                | "com.agilebits.onepassword"
+        )
     })
 }
 
 /// Ghostex: the copied text's formatting as HTML. TextEdit, Pages and other Mac apps offer only
 /// RTF, which no other system's apps take.
-fn formatted(pb: &NSPasteboard) -> Option<String> {
-    if let Some(html) = pb.stringForType(unsafe { NSPasteboardTypeHTML }) {
-        return Some(html.to_string());
+fn formatted(pb: &NSPasteboard, types: &objc2_foundation::NSArray<NSString>) -> Option<String> {
+    if has_type(types, unsafe { NSPasteboardTypeHTML }) {
+        if let Some(html) = pb.stringForType(unsafe { NSPasteboardTypeHTML }) {
+            return Some(html.to_string());
+        }
+    }
+    if !has_type(types, unsafe { NSPasteboardTypeRTF }) {
+        return None;
     }
     let rtf = pb.dataForType(unsafe { NSPasteboardTypeRTF })?;
     unsafe {
@@ -165,50 +180,70 @@ fn formatted(pb: &NSPasteboard) -> Option<String> {
     }
 }
 
-fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
-    let pb = NSPasteboard::generalPasteboard();
-    let mut seen = pb.changeCount();
-    loop {
-        std::thread::sleep(Duration::from_millis(250));
-        let n = pb.changeCount();
-        if n == seen {
-            continue;
-        }
-        seen = n;
-        if state.lock().own_change == n {
-            continue;
-        }
+enum ReadClipboard {
+    Text { text: String, html: Option<String> },
+    Picture(Vec<u8>),
+}
+
+fn read_clipboard_on_main(seen: &mut isize, state: &Mutex<ClipState>) -> Option<ReadClipboard> {
+    dispatch2::run_on_main(|_| {
         objc2::rc::autoreleasepool(|_| unsafe {
-            if hidden(&pb) {
-                return;
+            let pb = NSPasteboard::generalPasteboard();
+            let n = pb.changeCount();
+            if n == *seen {
+                return None;
             }
-            if let Some(s) = pb.stringForType(NSPasteboardTypeString) {
+            *seen = n;
+            if state.lock().own_change == n {
+                return None;
+            }
+            let types = pb.types()?;
+            if hidden_types(&types) {
+                return None;
+            }
+            if has_type(&types, NSPasteboardTypeString) {
+                let s = pb.stringForType(NSPasteboardTypeString)?;
                 let text = s.to_string();
                 if text.is_empty() {
-                    return;
+                    return None;
                 }
-                let html = formatted(&pb);
+                let html = formatted(&pb, &types);
                 // Something else was copied meanwhile, a password maybe: the next look takes it.
-                if pb.changeCount() == n {
-                    hub.send_copied_text(&text, html.as_deref());
-                }
-                return;
+                return (pb.changeCount() == n).then_some(ReadClipboard::Text { text, html });
             }
-            let png = pb.dataForType(NSPasteboardTypePNG).or_else(|| {
-                let tiff = pb.dataForType(NSPasteboardTypeTIFF)?;
-                NSBitmapImageRep::imageRepWithData(&tiff)?.representationUsingType_properties(
-                    NSBitmapImageFileType::PNG,
-                    &NSDictionary::new(),
-                )
-            });
-            let Some(png) = png else {
-                return;
-            };
+            let png = if has_type(&types, NSPasteboardTypePNG) {
+                pb.dataForType(NSPasteboardTypePNG)
+            } else if has_type(&types, NSPasteboardTypeTIFF) {
+                pb.dataForType(NSPasteboardTypeTIFF).and_then(|tiff| {
+                    NSBitmapImageRep::imageRepWithData(&tiff)?.representationUsingType_properties(
+                        NSBitmapImageFileType::PNG,
+                        &NSDictionary::new(),
+                    )
+                })
+            } else {
+                None
+            }?;
             let data = png.to_vec();
-            if pb.changeCount() == n {
+            (pb.changeCount() == n).then_some(ReadClipboard::Picture(data))
+        })
+    })
+}
+
+fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
+    let mut seen = dispatch2::run_on_main(|_| {
+        objc2::rc::autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount())
+    });
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        match read_clipboard_on_main(&mut seen, &state) {
+            Some(ReadClipboard::Text { text, html }) => {
+                hub.send_copied_text(&text, html.as_deref());
+            }
+            Some(ReadClipboard::Picture(data)) => {
                 hub.send_copied_picture(&data);
             }
-        });
+            None => {}
+        }
     }
 }
 
