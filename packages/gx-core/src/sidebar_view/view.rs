@@ -1043,11 +1043,21 @@ impl SessionRow {
     }
 
     /// The dot the row draws in place of its own: what the Ghostex AI of another computer wants,
-    /// while that is more urgent than anything on this row.
-    pub fn elsewhere_dot(&self) -> Option<TileStatus> {
+    /// while that is more urgent than anything this row draws by itself. `team` is what its workers
+    /// need (`RowNesting::team_status`), whose red dot is not in the row's own status.
+    pub fn elsewhere_dot(&self, team: FoldedStatus) -> Option<TileStatus> {
         let most = *self.elsewhere().first()?;
+        let team = if team.approval {
+            Some(TileStatus::Approval)
+        } else if team.question {
+            Some(TileStatus::Question)
+        } else {
+            team.attention.then_some(TileStatus::Attention)
+        };
         self.tile_status()
-            .is_none_or(|own| most < own)
+            .into_iter()
+            .chain(team)
+            .all(|own| most < own)
             .then_some(most)
     }
 

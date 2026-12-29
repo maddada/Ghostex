@@ -364,7 +364,7 @@ fn other_wants(flags: Value) -> Core {
 fn row_dot(view: &SidebarView) -> Option<TileStatus> {
     let mut rows = view.groups.iter().flat_map(|group| &group.core.sessions);
     let row = rows.find(|row| row.row.is_chief).expect("Ghostex AI");
-    row.row.elsewhere_dot()
+    row.row.elsewhere_dot(row.nesting.team_status)
 }
 
 #[test]
@@ -389,6 +389,34 @@ fn the_row_shows_what_another_computers_ghostex_ai_wants() {
         let view = build(&other_wants(flags.clone()), &connected);
         assert_eq!(listed(&view, "Ghostex AI"), ["AI1"]);
         assert_eq!(row_dot(&view), dot, "{flags}");
+    }
+}
+
+/// A worker nobody but the user can help is red on the row, although the row's own chat is idle: a
+/// finished chat or a question on the other computer does not take that dot's place.
+#[test]
+fn a_dot_from_elsewhere_never_hides_the_red_one_of_a_worker() {
+    let connected = inputs(Some(MACHINE_STATE_CONNECTED));
+    for (theirs, over_idle) in [
+        (json!({ "activity": "attention" }), TileStatus::Attention),
+        (json!({ "pendingQuestionCount": 1 }), TileStatus::Question),
+    ] {
+        for stuck in [false, true] {
+            let mut core = other_wants(theirs.clone());
+            let (projects, mut sessions) = computer("1", Some("S1"), false);
+            let mut worker =
+                json!({ "coordinatorProjectId": "HOME1", "coordinatorSessionId": "AI1" });
+            if stuck {
+                worker["stuckSince"] = json!("2026-12-28T00:00:00.000Z");
+            }
+            sessions.push(session("P1", "WORKER1", "running", worker));
+            feed(&mut core, MachineId::Local, "S1", (projects, sessions));
+            let view = build(&core, &connected);
+            let mut rows = view.groups.iter().flat_map(|group| &group.core.sessions);
+            let row = rows.find(|row| row.row.is_chief).expect("Ghostex AI");
+            assert_eq!(row.nesting.team_status.approval, stuck, "{theirs}");
+            assert_eq!(row_dot(&view), (!stuck).then_some(over_idle), "{theirs}");
+        }
     }
 }
 
