@@ -158,15 +158,17 @@ function placeMention(target){
     }
   }
   mentionMenu.style.maxHeight="";
-  var w=mentionMenu.offsetWidth||300,h=mentionMenu.offsetHeight||180,vw=document.documentElement.clientWidth||innerWidth,vh=innerHeight,m=8,gap=6,least=m;
+  var w=mentionMenu.offsetWidth||300,h=mentionMenu.offsetHeight||180,vw=document.documentElement.clientWidth||innerWidth,vh=innerHeight,m=8,gap=6,least=m,off=0;
   /* A phone's send bar sits on the keyboard (send_bar.js): the menu keeps to what shows above it. */
-  if(document.documentElement.getAttribute("data-gx-bar")==="bottom"){var sb=document.querySelector("body>.gx-send").getBoundingClientRect();if(sb.height)vh=sb.top;if(window.visualViewport)least+=visualViewport.offsetTop;
+  if(document.documentElement.getAttribute("data-gx-bar")==="bottom"){var sb=document.querySelector("body>.gx-send").getBoundingClientRect();if(sb.height)vh=sb.top;least+=viewTop();
+    /* What stands still on the page (this menu) starts that much above the measured places on such an iPhone. */
+    if(window.visualViewport)off=visualViewport.offsetTop-viewTop();
     if(h>vh-least-m){h=Math.max(40,vh-least-m);mentionMenu.style.maxHeight=h+"px";}}
   var x=Math.min(Math.max(r.left,m),Math.max(m,vw-w-m));
   var y=r.bottom+gap;
   if(y+h>vh-m&&r.top-gap-h>=least)y=r.top-gap-h;
   else if(y+h>vh-m)y=Math.max(least,vh-h-m);
-  mentionMenu.style.left=Math.round(x)+"px";mentionMenu.style.top=Math.round(y)+"px";
+  mentionMenu.style.left=Math.round(x)+"px";mentionMenu.style.top=Math.round(y+off)+"px";
 }
 function renderMention(){
   if(!mentionState){hideMention();return;}
