@@ -158,7 +158,7 @@ impl AgentsTab {
                     DropdownOption::plain(
                         agent.agent_id.clone(),
                         if agent.agent_id == default_agent {
-                            format!("Default ({name})")
+                            ghostex_i18n::tr_args("Default ({name})", &[("name", &name)])
                         } else {
                             name
                         },
@@ -185,13 +185,13 @@ impl AgentsTab {
                     raw.trim().to_string()
                 };
                 let mut options = prompt_options;
-                // CDXC:AgentProviders 2026-06-19-08:58 (agents.tsx): a saved default the launcher registry does not know yet shows as unavailable instead of silently reading as Codex.
+                // CDXC:AgentProviders 2026-06-19-08:58 (agents.tsx): a saved default the launcher registry does not know yet shows as unavailable instead of silently reading as Codex. One that is off or hidden says so by its name.
                 if !options.iter().any(|option| option.value == selected) {
                     options.insert(
                         0,
                         DropdownOption::plain(
                             selected.clone(),
-                            format!("Unavailable ({selected})"),
+                            self.unlisted_agent_label(&selected, cx),
                         ),
                     );
                 }
@@ -236,16 +236,20 @@ impl AgentsTab {
                         cx,
                     )
                 };
+                let mut spec = RowSpec::new(PROMPT_AGENT_LABEL)
+                    .description(description)
+                    .modified(if default_agent.is_empty() {
+                        raw != default
+                    } else {
+                        raw != default_agent
+                    });
+                if self.terminal_agent_hidden(&selected, cx) {
+                    spec = spec.hint("Runs only in a terminal, and Settings > General hides those");
+                }
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
-                    RowSpec::new(PROMPT_AGENT_LABEL)
-                        .description(description)
-                        .modified(if default_agent.is_empty() {
-                            raw != default
-                        } else {
-                            raw != default_agent
-                        }),
+                    spec,
                     Some(Rc::new(move |page: &mut Self, _window, cx| {
                         let reset = if default_agent.is_empty() {
                             default_text(DEFAULT_PROMPT_AGENT)
