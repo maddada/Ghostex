@@ -424,7 +424,7 @@ pub(crate) fn answer_card(
         return Some(false);
     };
     // Words beside Start that are no yes themselves tie it to something, so nothing starts.
-    if coordinators::approval_with_note("", "Yes", note) != Approval::Yes {
+    if !coordinators::note_agrees(note) {
         return Some(false);
     }
     let mut card = cards.cards.remove(at);

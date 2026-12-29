@@ -245,6 +245,12 @@ pub(crate) fn approval_with_note(asked: &str, answer: &str, note: &str) -> Appro
     together(&[answer, note], true)
 }
 
+/// Whether the user's `note` beside a yes leaves that yes standing: none, or a yes itself. Any other
+/// ("not before Friday") ties it to something, so what the yes would start waits.
+pub(crate) fn note_agrees(note: &str) -> bool {
+    approval_with_note("", "Yes", note) == Approval::Yes
+}
+
 /// What several answers say as one. A yes that is not all of them is one with a condition.
 fn together(said: &[Approval], all_answered: bool) -> Approval {
     if said.contains(&Approval::HeldBack) {

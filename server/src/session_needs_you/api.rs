@@ -9,6 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use ghostex_gx_protocol::{
     answer_with_note,
     snooze::{SnoozeFor, MAX_HOURS},
+    split_note,
 };
 use serde_json::{json, Map, Value};
 
@@ -1935,6 +1936,7 @@ pub(crate) fn route_board_answer(
         &session_id,
         &tag,
         &words,
+        &note,
         owner_caller,
     ) {
         let mut reply = json!({ "item": tag, "answered": words, "settled": true });
@@ -1957,6 +1959,7 @@ pub(crate) fn route_board_answer(
         &tag,
         outcome,
         &words,
+        &note,
         owner_caller,
     ) {
         return Ok(Some(json!({
@@ -2219,14 +2222,16 @@ pub(crate) fn settle_chat_answers(
         crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
         // Words in a message never spend a reset, whatever they say.
         let _ = crate::accounts::reset_asks::note_answered(
-            state, db, project_id, session_id, tag, words, false,
+            state, db, project_id, session_id, tag, words, "", false,
         );
+        let (answer, note) = split_note(words);
         let _ = crate::coordinators::standing_rules::handle_confirm_answer(
             db,
             &(project_id.to_string(), session_id.to_string()),
             tag,
             "answered",
-            words,
+            answer,
+            note,
             true,
         );
     }
