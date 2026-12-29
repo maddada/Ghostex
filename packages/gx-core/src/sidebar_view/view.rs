@@ -1193,6 +1193,8 @@ pub struct SessionRow {
     pub agent_icon: Option<String>,
     /// `terminal`, `browser`, or whatever else a newer daemon publishes.
     pub session_kind: Option<String>,
+    /// A terminal with no agent in it (`ordering.rs` `section_of`).
+    pub is_plain_terminal: bool,
     /// The sidebar's own lifecycle vocabulary: `running`, `sleeping`, `error`, `done`.
     pub lifecycle_state: String,
     /// A Native chat (gxserver's `nonCliMode`). Ghostex stops its idle agent by itself
@@ -1261,6 +1263,9 @@ pub struct SessionRow {
     /// `isMainCoordinator`): its row shows the quiet "Main" tag, and its menu offers no
     /// "Make main coordinator".
     pub is_main_coordinator: bool,
+    /// The main coordinator its own computer picked, also when the project it is drawn in has its
+    /// one main coordinator elsewhere: for a list that draws each computer's projects apart.
+    pub is_computers_main: bool,
     /// What this coordinator said last (`lastMessage`), and when if known; Gx Air's sidebar shows it.
     pub last_message: Option<(String, Option<i64>)>,
     /// The coordinator this session is a thread of: on the same machine, or (for a thread a

@@ -48,7 +48,7 @@ mod project_tooltip;
 pub(crate) mod projects;
 mod reveal;
 pub(crate) mod rows;
-mod same_project;
+pub(crate) mod same_project;
 mod sections;
 #[cfg(test)]
 mod session_notes_tests;

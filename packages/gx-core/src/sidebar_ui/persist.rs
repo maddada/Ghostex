@@ -441,7 +441,7 @@ fn flag_map(keys: &BTreeSet<String>) -> Value {
     )
 }
 
-/// `normalizeProjectSessionSectionCollapseState`: Pinned, Sessions and Autopilot (when
+/// `normalizeProjectSessionSectionCollapseState`: Pinned, Sessions, Terminals and Autopilot (when
 /// open) are stored; every other heading takes the default the sidebar starts with. Autopilot is
 /// collapsed unless stored open (Q5289, inputs.rs `SectionCollapse`).
 fn normalize_section_collapse(value: Option<&Value>) -> BTreeMap<String, SectionCollapse> {
@@ -459,6 +459,7 @@ fn normalize_section_collapse(value: Option<&Value>) -> BTreeMap<String, Section
                     pinned: flag("pinned"),
                     autopilot: state.get("autopilot") != Some(&Value::Bool(false)),
                     sessions: flag("sessions"),
+                    terminals: flag("terminals"),
                     ..SectionCollapse::default()
                 },
             ))
@@ -467,7 +468,7 @@ fn normalize_section_collapse(value: Option<&Value>) -> BTreeMap<String, Section
 }
 
 /// Persists one group's section collapse flags: `pinned` and `sessions` always, plus `autopilot`
-/// only when open (it starts collapsed), so envelopes of groups without one stay byte-identical.
+/// only when open (it starts collapsed) and `terminals` only when collapsed, so envelopes of groups without one stay byte-identical.
 pub(super) fn persisted_group_section_collapse(sections: &SectionCollapse) -> Value {
     let mut object = Map::new();
     object.insert("pinned".to_string(), Value::Bool(sections.pinned));
@@ -475,6 +476,9 @@ pub(super) fn persisted_group_section_collapse(sections: &SectionCollapse) -> Va
         object.insert("autopilot".to_string(), Value::Bool(false));
     }
     object.insert("sessions".to_string(), Value::Bool(sections.sessions));
+    if sections.terminals {
+        object.insert("terminals".to_string(), Value::Bool(true));
+    }
     Value::Object(object)
 }
 

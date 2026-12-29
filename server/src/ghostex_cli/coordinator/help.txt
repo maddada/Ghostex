@@ -242,14 +242,18 @@ PROMOTE
   connected to (`ghostex computers` lists them); that computer promotes it. A ref that already names its computer needs no flag.
 
 MAIN COORDINATOR
-  Each project has one main coordinator on each computer: the one to contact by
-  default when an agent (or Ghostex AI) wants something from that project.
+  Each project has one main coordinator, also when it is on several computers:
+  the one to contact by default when an agent (or Ghostex AI) wants something
+  from that project.
   The first coordinator created in a project gets it; make-main gives it to
-  another coordinator there (right-click > Coordinator > Make Main Coordinator
-  does the same).
-  Closing or deleting the main one passes it to the oldest coordinator left in
-  that project. list marks it with "main" (`isMainCoordinator` with --json).
-  To reach it without its session ref:
+  another one (right-click > Coordinator > Make Main Coordinator does the same).
+  The one you made main last leads, on whichever computer it is; without a pick
+  the oldest does. The other computers' coordinators keep their threads.
+  Closing or deleting the main one passes it on. list marks it with "main"
+  (`isMainCoordinator` with --json) and names it on a coordinator here whose
+  project has its main one on another computer (`mainCoordinator`).
+  To reach it without its session ref, on whichever computer it is (while that
+  one is away, the one here; --computer <name> means that computer's own):
     ghostex agents send --main-coordinator --project-id <id> [--computer <name>] "<text>"
   See ghostex agents --help for what happens when a project has none.
   What the project's checkout holds on each computer (uncommitted files,

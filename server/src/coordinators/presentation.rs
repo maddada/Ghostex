@@ -18,6 +18,7 @@ fn insert_fields(
     is_coordinator: bool,
     is_chief: bool,
     is_main: bool,
+    main_picked_at: Option<String>,
     thread: Option<(&ThreadRecord, Option<&Value>)>,
     generated_at: &str,
 ) {
@@ -31,6 +32,10 @@ fn insert_fields(
     // clients ignore it.
     if is_coordinator && is_main {
         object.insert("isMainCoordinator".to_string(), json!(true));
+        // Which one leads when the project is on several computers goes by it (joined_main.rs).
+        if let Some(at) = main_picked_at {
+            object.insert("mainCoordinatorPickedAt".to_string(), json!(at));
+        }
     }
     // CDXC:Chief 2026-11-08 DECISION: User (Q1734): Chief is "its own row but under spaces bar", so its session is flagged here for every client to lift it out of its project's list.
     if is_chief {
@@ -146,6 +151,9 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
                 is_coordinator,
                 chief_key.as_ref() == Some(&key),
                 is_main,
+                is_main
+                    .then(|| super::main_coordinator::picked_at(db, &key))
+                    .flatten(),
                 thread.as_ref().map(|thread| (thread, raw)),
                 &generated_at,
             );
@@ -243,6 +251,9 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
             is_coordinator,
             chief.as_ref() == Some(&key),
             is_main,
+            is_main
+                .then(|| super::main_coordinator::picked_at(db, &key))
+                .flatten(),
             thread.map(|thread| (thread, raw)),
             &generated_at,
         );
@@ -433,6 +444,12 @@ pub fn insert_coordinator_session_projection(
         is_coordinator,
         is_chief,
         is_main,
+        is_main
+            .then(|| {
+                let key = (project_id.clone(), session_id.clone());
+                super::main_coordinator::picked_at(db, &key)
+            })
+            .flatten(),
         thread.as_ref().map(|thread| (thread, Some(raw_session))),
         &now_iso(),
     );

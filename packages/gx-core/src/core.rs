@@ -11,6 +11,7 @@ use crate::change::{ChangeSummary, IgnoredReason};
 use crate::connection::ConnectionUpdate;
 use crate::focus::{ExternalFocusUpdate, FocusOutcome, FocusState};
 use crate::keys::{MachineId, ProjectKey, SessionKey};
+use crate::main_coordinators::ProjectJoining;
 use crate::overlay::SessionPatch;
 use crate::presentation_store::{PresentationStore, SideStateUpdate, SnapshotOrigin};
 use crate::selectors::{Loadable, TabDirection, TabSession};
@@ -368,8 +369,26 @@ impl Core {
             core.presentation
                 .apply_connection(&machine, ConnectionUpdate::Live, now_ms);
         }
+        core.presentation
+            .settle_main_coordinators(&mut ChangeSummary::default());
         core.focus.reconcile(&core.presentation);
         core
+    }
+
+    /// Says which of the computers of [`Core::reading`] are away now: their lists are the last seen.
+    pub fn mark_away(&mut self, away: &[MachineId]) {
+        for machine in away {
+            let lost = ConnectionUpdate::Lost { error: None };
+            self.presentation.apply_connection(machine, lost, 0);
+        }
+        self.presentation
+            .settle_main_coordinators(&mut ChangeSummary::default());
+    }
+
+    /// Sets which projects the lists draw as one, whenever Settings may have changed. Returns the
+    /// rows whose mark as main coordinator moved with it.
+    pub fn set_project_joining(&mut self, joining: ProjectJoining) -> ChangeSummary {
+        self.presentation.set_project_joining(joining)
     }
 
     pub fn presentation(&self) -> &PresentationStore {
@@ -559,6 +578,17 @@ impl Core {
     /// rather than two copies, because a seed that skipped either would leave focus naming a row
     /// nobody holds and a tab strip drawing a list that moved.
     fn settle_after_change(&mut self, output: &mut Output) {
+        let changes = &output.changes;
+        if !(changes.sessions_changed.is_empty()
+            && changes.sessions_removed.is_empty()
+            && changes.projects_changed.is_empty()
+            && changes.projects_removed.is_empty()
+            && changes.machines_reloaded.is_empty()
+            && changes.connection_changed.is_empty())
+        {
+            self.presentation
+                .settle_main_coordinators(&mut output.changes);
+        }
         if let Some(pending) = self.pending_focus.as_ref() {
             let still_pending = self
                 .presentation
