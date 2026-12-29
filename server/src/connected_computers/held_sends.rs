@@ -1184,6 +1184,7 @@ mod tests {
 
     #[test]
     fn a_message_held_under_the_apps_own_id_goes_once_when_both_ways_are_back() {
+        let _turn = super::super::tests::serial();
         const TOOK: &str =
             "HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}";
         let (_home, paths) =
