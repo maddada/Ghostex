@@ -179,22 +179,11 @@ impl RemoteTab {
         };
         let rpc = self.rpc_available(cx);
         let mut parts = YourDevices::default();
-        // What comes while the page is open stands at its end: at the top it would push the page.
-        let needed = self.waiting_parts(&t, rpc, cx);
-        if self.on_top.is_none() && self.knows_its_devices(cx) {
-            self.on_top = Some(needed.iter().map(|(what, _)| *what).collect());
-        }
-        let on_top = self.on_top.clone().unwrap_or_default();
-        let (above, late): (Vec<_>, Vec<_>) = needed
-            .into_iter()
-            .partition(|(what, _)| on_top.contains(what));
-        parts.above = above.into_iter().map(|(_, part)| part).collect();
+        let (above, rest) = self.what_needs_you(&t, rpc, cx);
+        parts.above = above;
         // The browser has no list of its own, and changes no saved computer.
         if cfg!(ghostex_web) {
             parts.below.push(machines::machines_section(self, &t, cx));
-            parts
-                .below
-                .extend(self.computers_let_in_section(&t, rpc, cx));
             parts.below.push(
                 detail(
                     &t,
@@ -204,8 +193,9 @@ impl RemoteTab {
                 .into_any_element(),
             );
         }
-        parts.below.extend(self.parts_below(&t, rpc, cx));
-        parts.below.extend(late.into_iter().map(|(_, part)| part));
+        parts
+            .below
+            .extend(self.parts_below(&t, rpc, rest, cfg!(ghostex_web), cx));
         parts.dialogs.extend(self.dialogs(&windows, window, cx));
         parts
     }
@@ -235,35 +225,67 @@ impl RemoteTab {
         rpc: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (above, rest) = self.what_needs_you(t, rpc, cx);
         v_flex()
             .w_full()
             .min_w_0()
             .gap(px(SECTION_GAP))
-            .children(
-                self.waiting_parts(t, rpc, cx)
-                    .into_iter()
-                    .map(|(_, part)| part),
-            )
+            .children(above)
             .child(machines::machines_section(self, t, cx))
-            .children(self.computers_let_in_section(t, rpc, cx))
-            .children(self.parts_below(t, rpc, cx))
+            .children(self.parts_below(t, rpc, rest, true, cx))
             .into_any_element()
     }
 
+    /// What needs the user: what stands on top of the page, and the rest with its names. Only what
+    /// was known at the first drawing is on top, because later it would push the page down.
+    fn what_needs_you(
+        &mut self,
+        t: &RemoteTokens,
+        rpc: bool,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Vec<(&'static str, AnyElement)>) {
+        let needed = self.waiting_parts(t, rpc, cx);
+        let knows = self.knows_its_devices(cx);
+        let names = || needed.iter().map(|(what, _)| *what).collect::<Vec<_>>();
+        if self.on_top.is_none() {
+            self.on_top = Some(if knows { names() } else { Vec::new() });
+        }
+        if self.under_the_phones.is_none() && (knows || self.request_error.is_some()) {
+            self.under_the_phones = Some(names());
+        }
+        let on_top = self.on_top.clone().unwrap_or_default();
+        let (above, rest): (Vec<_>, Vec<_>) = needed
+            .into_iter()
+            .partition(|(what, _)| on_top.contains(what));
+        (above.into_iter().map(|(_, part)| part).collect(), rest)
+    }
+
+    /// The phones and what follows them. `rest` is what needs the user and isn't on top;
+    /// `computers`: whether nothing above lists the computers that can open this one.
     fn parts_below(
         &mut self,
         t: &RemoteTokens,
         rpc: bool,
+        rest: Vec<(&'static str, AnyElement)>,
+        computers: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut parts = Vec::new();
         parts.extend(self.phones_section(t, rpc, cx));
         // How long the lists are is known only then, and what stands under one would move.
-        let failed = self.request_error.is_some();
-        if self.knows_its_devices(cx) || failed {
-            parts.extend(super::server_links::server_links_section(self, t, cx));
-            parts.extend(self.screen_section(t, cx));
+        let Some(known) = self.under_the_phones.clone() else {
+            return parts;
+        };
+        let (known, late): (Vec<_>, Vec<_>) =
+            rest.into_iter().partition(|(what, _)| known.contains(what));
+        parts.extend(known.into_iter().map(|(_, part)| part));
+        if computers {
+            parts.extend(self.computers_let_in_section(t, rpc, cx));
         }
+        parts.extend(super::server_links::server_links_section(self, t, cx));
+        parts.extend(self.screen_section(t, cx));
+        // What comes while the page is open stands at its end.
+        parts.extend(late.into_iter().map(|(_, part)| part));
         parts
     }
 
@@ -273,6 +295,15 @@ impl RemoteTab {
         !self.rpc_available(cx) || (self.paired_devices.is_some() && links)
     }
 
+    /// Whether `part` is as high as it stays, so what follows it can be drawn: later it would be
+    /// pushed. Once it was `known` it counts until the page closes.
+    pub(super) fn stands(&mut self, part: &'static str, known: bool) -> bool {
+        if known {
+            self.stood.insert(part);
+        }
+        self.stood.contains(part)
+    }
+
     /// The page opens with what it knew the last time, and reads it again.
     pub(super) fn start_with_the_last_answers(&mut self) {
         self.paired_devices = last_answer(PAGE, None, "paired");
@@ -280,6 +311,8 @@ impl RemoteTab {
         self.still_open = last_answer(PAGE, None, "still open").unwrap_or_default();
         self.pair_again_waiting = last_answer(PAGE, None, "pair again").unwrap_or_default();
         self.access = last_answer(PAGE, None, "access");
+        self.easy_before = last_answer(PAGE, None, "easy connect");
+        self.remote_screen.status = last_answer(PAGE, None, "screen");
         if let Some(rows) = last_answer(PAGE, None, "links") {
             let links = self.server_links.entry(String::new()).or_default();
             (links.rows, links.loaded) = (rows, true);
@@ -295,6 +328,12 @@ impl RemoteTab {
         }
         if let Some(access) = &self.access {
             keep_answer(PAGE, None, "access", access.clone());
+        }
+        if let Some(status) = &self.easy_connect {
+            keep_answer(PAGE, None, "easy connect", status.without_secrets());
+        }
+        if let Some(status) = &self.remote_screen.status {
+            keep_answer(PAGE, None, "screen", status.clone());
         }
         if let Some(links) = self.server_links.get("").filter(|links| links.loaded) {
             keep_answer(PAGE, None, "links", links.rows.clone());

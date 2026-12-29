@@ -48,6 +48,22 @@ pub(crate) struct TailcatStatus {
     pub(super) raw: Value,
 }
 
+impl TailcatStatus {
+    /// What a page may remember to draw: no tokens, no client keys and nothing raw.
+    pub(super) fn without_secrets(&self) -> Self {
+        Self {
+            token: None,
+            allowed_client_keys: Vec::new(),
+            relay: TailcatRelay {
+                token: None,
+                ..self.relay.clone()
+            },
+            raw: Value::Null,
+            ..self.clone()
+        }
+    }
+}
+
 /// `TailcatRelayStatus`: the relay choice and the second helper's state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TailcatRelay {

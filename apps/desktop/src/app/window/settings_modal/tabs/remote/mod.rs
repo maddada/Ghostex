@@ -228,6 +228,14 @@ pub(crate) struct RemoteTab {
     from_app: your_devices::FromApp,
     /// What needed the user when the page was first drawn: only that stands on top.
     on_top: Option<Vec<&'static str>>,
+    /// What else needed them once this computer had said what it knows: that stands under the
+    /// phones, drawn together with all that follows it.
+    under_the_phones: Option<Vec<&'static str>>,
+    /// The parts whose height is known since the page opened ([`Self::stands`]).
+    stood: std::collections::HashSet<&'static str>,
+    /// Easy Connect as the last opening knew it, only to draw it until it answers: without its
+    /// token and keys.
+    easy_before: Option<TailcatStatus>,
     /// The section and computer of a link followed since the page opened.
     followed: Option<(Option<String>, Option<String>)>,
     /// When a setup step's link last brought you to the SSH access row,
@@ -436,6 +444,9 @@ impl RemoteTab {
             this_computer_open: false,
             from_app: Default::default(),
             on_top: None,
+            under_the_phones: None,
+            stood: Default::default(),
+            easy_before: None,
             followed: None,
             ssh_highlight: None,
             ssh_highlight_task: None,
