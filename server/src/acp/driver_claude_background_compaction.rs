@@ -91,6 +91,9 @@ pub(super) struct BackgroundCompaction {
     /// Deferred copy deletions still running outside the session lock, so [`shut_down`] waits for
     /// them before exiting.
     pending_deletes: Arc<AtomicUsize>,
+    /// Set if Claude reported far fewer tokens on a shortened copy than the chat held, forcing
+    /// [`stream_rules::CopyScope::Full`] for this chat from then on.
+    short_copy_disabled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -146,6 +149,16 @@ impl BackgroundCompaction {
     /// Whether the running Claude takes a prepared summary over by itself.
     fn in_place_loaded(&self) -> bool {
         self.in_place.as_ref().is_some_and(InPlace::loaded)
+    }
+
+    /// How much of the transcript to copy: shortened from the last compaction only when the
+    /// in-place plugin is loaded and shortened copies have not been disabled for this chat.
+    fn copy_scope(&self) -> stream_rules::CopyScope {
+        if self.in_place_loaded() && !self.short_copy_disabled {
+            stream_rules::CopyScope::FromLastCompaction
+        } else {
+            stream_rules::CopyScope::Full
+        }
     }
 
     /// Whether a job that fills `used` tokens on `model` is worth a look: far enough along, or
@@ -626,6 +639,26 @@ fn finish_summary_locked(
             Some(s.background.schedule_delete(ready.path, ready.cut)),
         );
     }
+    // Guard against Claude Code failing to load the full active segment from a shortened copy:
+    // if pre_tokens is under half of the chat's size, discard it and fall back to full copies.
+    if ready.in_place_only {
+        if let Some(used) = start
+            .used
+            .filter(|&used| used > 0 && ready.tokens_at_cut < used / 2)
+        {
+            s.background.short_copy_disabled = true;
+            s.background.tried_cut = None;
+            let growth = s.background.threshold.unwrap_or(0) as f64 * RETRY_GROWTH;
+            s.background.retry_at = Some(used + growth as u64);
+            return (
+                Some(format!(
+                    "Quick Compact skipped: shortened copy loaded only {} of {} tokens; falling back to full copies",
+                    ready.tokens_at_cut, used
+                )),
+                Some(s.background.schedule_delete(ready.path, ready.cut)),
+            );
+        }
+    }
     let to_delete = hand_over(&s.background, &mut ready);
     // A shortened copy omits pre-compaction history so it must never be adopted on restart; and
     // the copy says background work was lost, which is only true of a chat that restarts.
@@ -695,12 +728,7 @@ fn prepare(
 ) -> Result<Option<PreparedCopy>, String> {
     let (cancelled, scope) = {
         let s = lock(&watcher.state);
-        let scope = if s.background.in_place_loaded() {
-            stream_rules::CopyScope::FromLastCompaction
-        } else {
-            stream_rules::CopyScope::Full
-        };
-        (s.background.cancelled.clone(), scope)
+        (s.background.cancelled.clone(), s.background.copy_scope())
     };
     if cancelled.load(Ordering::Acquire) {
         return Ok(None);

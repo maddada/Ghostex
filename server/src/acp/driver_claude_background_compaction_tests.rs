@@ -378,3 +378,44 @@ fn shortened_copy_is_never_kept_for_restart_adoption_if_plugin_is_unavailable() 
     );
     assert!(!path.exists(), "dropped shortened copy is cleaned up");
 }
+
+#[test]
+fn shortened_copy_with_much_smaller_pre_tokens_is_dropped_and_disables_shortening() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 70_000);
+    assert_eq!(
+        s.background.copy_scope(),
+        stream_rules::CopyScope::FromLastCompaction
+    );
+    let start = look(&mut s).expect("a summary is due");
+    s.background.tried_cut = Some("r1".to_string());
+
+    // Simulate Claude resuming a shortened copy but loading far fewer tokens than the chat held.
+    let mut done = copy(root.path(), &start);
+    done.in_place_only = true;
+    done.tokens_at_cut = 12_000;
+    let path = done.path.clone();
+
+    let line = finish(&mut s, &start, Ok(Some(done)), Duration::ZERO);
+    assert!(
+        line.as_deref()
+            .is_some_and(|text| text.contains("12000 of 70000") && text.contains("full copies")),
+        "expected skip line naming the token mismatch, got {line:?}"
+    );
+    assert!(
+        !offered(&s),
+        "incomplete shortened summary is never offered"
+    );
+    assert!(s.background.ready.is_none());
+    assert!(!path.exists(), "rejected shortened copy is deleted");
+    assert_eq!(
+        s.background.retry_at,
+        Some(70_000 + (POINT as f64 * RETRY_GROWTH) as u64)
+    );
+    assert!(s.background.tried_cut.is_none());
+    assert_eq!(
+        s.background.copy_scope(),
+        stream_rules::CopyScope::Full,
+        "this chat falls back to full copies from then on"
+    );
+}
