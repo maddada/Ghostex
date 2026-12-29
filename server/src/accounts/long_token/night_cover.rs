@@ -92,6 +92,38 @@ fn look_again_after(tries: u32) -> chrono::Duration {
     const MINUTES: [i64; 4] = [5, 15, 60, 240];
     chrono::Duration::minutes(MINUTES[(tries as usize).min(MINUTES.len() - 1)])
 }
+/// After a renewal check proved the sign-in still works (or ran against the default login), its
+/// wait grows (`look_again_after`: 5, 15, 60, 240 minutes) and resets after a quiet day.
+const RENEWAL_WAIT_RESET_HOURS: i64 = 24;
+
+fn next_renewal_wait(previous: Option<&Wait>, now: DateTime<Utc>, on_default_login: bool) -> Wait {
+    let tries = match previous {
+        Some(prev) if now - prev.until <= chrono::Duration::hours(RENEWAL_WAIT_RESET_HOURS) => {
+            prev.tries
+        }
+        _ => 0,
+    };
+    Wait {
+        until: now + look_again_after(tries),
+        tries: tries.saturating_add(1),
+        on_default_login,
+    }
+}
+
+fn should_begin_due(
+    selector_empty: bool,
+    marked: bool,
+    ended: bool,
+    found_status: Option<&str>,
+    on_default_login: bool,
+) -> bool {
+    marked
+        || ended
+        || match found_status {
+            Some(status) => status == "loginRequired",
+            None => selector_empty && !on_default_login,
+        }
+}
 /// How many earlier tokens of an account are remembered.
 const MAX_EARLIER: usize = 8;
 /// How many replaced sign-ins are remembered, of all accounts together.
@@ -212,6 +244,10 @@ struct Wait {
     until: DateTime<Utc>,
     /// How often its chats were put to sleep for nothing.
     tries: u32,
+    /// True when this renewal wait was recorded while `~/.claude` was still signed in as this
+    /// account: lifted immediately if `~/.claude` signs out or switches to another account.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    on_default_login: bool,
 }
 
 /// All by account id.
@@ -222,6 +258,10 @@ struct Saved {
     /// The day the token was made that stopped working here: it is not tried again.
     refused: BTreeMap<String, String>,
     not_before: BTreeMap<String, DateTime<Utc>>,
+    /// Persisted growing backoff for renewal checks per account so a check that finds the sign-in
+    /// still working (or runs against `~/.claude`) cannot loop across passes or server restarts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    renewal_waits: BTreeMap<String, Wait>,
     /// By SHA-256: earlier tokens of the account, which may still be in `~/.claude` or with a
     /// Claude outside Ghostex, and work until their year is over.
     earlier: BTreeMap<String, Vec<String>>,
@@ -425,7 +465,7 @@ fn next_look() -> Duration {
         Some(age) if age < 120 => CHECK_EVERY,
         Some(_) => CHECK_EVERY_LATER,
         // Chats that are still busy keep an account from going over to its other login.
-        None if change_over::any_due() || waits_for_chats(&saved) => CHECK_EVERY,
+        None if change_over::any_due(&saved) || waits_for_chats(&saved) => CHECK_EVERY,
         None => LOOK_EVERY,
     }
 }
@@ -511,8 +551,11 @@ pub(crate) fn begin(
         || !runs_here(session)
         || !crate::agent_data_access::sign_ins_allowed()
         || helpers::executable(&state.paths.home_dir, Provider::Claude.helper()).is_none()
-        || usable_token(state, &account.id).is_none()
     {
+        return false;
+    }
+    lift_stale_default_login_wait(&state.paths.home_dir, db, account);
+    if usable_token(state, &account.id).is_none() {
         return false;
     }
     let now = Utc::now();
@@ -639,9 +682,11 @@ pub(crate) fn note_login_error(db: &Connection, id: &str) {
 
 /// The user switched it on again: the next ended sign-in is checked at once.
 pub(super) fn lift_pause(state: &AppState, id: &str) {
+    change_over::forget_not_due(id);
     if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
         let _ = change(&db, |saved| {
             saved.not_before.remove(id);
+            saved.renewal_waits.remove(id);
             saved.waits.remove(id);
         });
     }
@@ -650,6 +695,7 @@ pub(super) fn lift_pause(state: &AppState, id: &str) {
 /// The account signed in through Ghostex: its slot holds the new sign-in now. Saving a token that
 /// another computer sent ends here too (receive.rs), and then the slot holds that.
 pub(crate) fn signed_in(state: &AppState, db: &Connection, id: &str) {
+    change_over::forget_not_due(id);
     forget_replaced(state, db, id);
     tokens::change_is_over(&state.paths, id);
     // Not here: the caller may hold the lock a look at the slot takes.
@@ -660,6 +706,7 @@ pub(crate) fn signed_in(state: &AppState, db: &Connection, id: &str) {
     let _ = change(db, |saved| {
         saved.refused.remove(id);
         saved.not_before.remove(id);
+        saved.renewal_waits.remove(id);
         saved.bells.remove(id);
         if let Some(cover) = saved.covers.get_mut(id) {
             left_token(id);
@@ -907,6 +954,13 @@ fn begin_due(state: &AppState, db: &Connection) {
         else {
             continue;
         };
+        lift_stale_default_login_wait(&state.paths.home_dir, db, account);
+        if held::find(&id).is_some()
+            || usable_token(state, &id).is_none()
+            || renewal_check_waits(&id)
+        {
+            continue;
+        }
         let found = snapshot
             .accounts
             .iter()
@@ -916,13 +970,21 @@ fn begin_due(state: &AppState, db: &Connection) {
             .and_then(|found| found.login_ends_at.as_deref())
             .and_then(parse)
             .filter(|at| *at <= now);
-        let over = marked.is_some()
-            || ended.is_some()
-            || match found {
-                Some(found) => found.status == "loginRequired",
-                None => account.selector.is_empty(),
-            };
-        if !over || held::find(&id).is_some() || usable_token(state, &id).is_none() {
+        // CDXC:AgentProviders 2026-12-29 WHY:
+        // An account synced from another computer with no local `cswap` slot (`selector.is_empty()`)
+        // can still be signed in as `~/.claude`. Checking `runs_on_default_login` here stops
+        // `begin_due` from treating a working default login as "never signed in" and looping (W1457).
+        let on_default = found.is_none()
+            && account.selector.is_empty()
+            && runs_on_default_login(&state.paths.home_dir, account);
+        let over = should_begin_due(
+            account.selector.is_empty(),
+            marked.is_some(),
+            ended.is_some(),
+            found.map(|found| found.status.as_str()),
+            on_default,
+        );
+        if !over {
             continue;
         }
         let _ = change(db, |saved| {
@@ -935,11 +997,95 @@ fn begin_due(state: &AppState, db: &Connection) {
     }
 }
 
+fn lift_stale_default_login_wait(home: &std::path::Path, db: &Connection, account: &SavedAccount) {
+    let has_default_wait = saved()
+        .as_ref()
+        .and_then(|saved| saved.renewal_waits.get(&account.id))
+        .is_some_and(|wait| wait.on_default_login);
+    if has_default_wait && !runs_on_default_login(home, account) {
+        let _ = change(db, |saved| {
+            saved.not_before.remove(&account.id);
+            saved.renewal_waits.remove(&account.id);
+        });
+    }
+}
+
+fn renewal_check_waits(id: &str) -> bool {
+    saved()
+        .as_ref()
+        .and_then(|saved| saved.renewal_waits.get(id))
+        .is_some_and(|wait| wait.until > Utc::now())
+}
+
+fn bump_renewal_wait(
+    db: &Connection,
+    id: &str,
+    on_default_login: bool,
+) -> Result<DateTime<Utc>, DomainStateError> {
+    let now = Utc::now();
+    change(db, |saved| {
+        let next = next_renewal_wait(saved.renewal_waits.get(id), now, on_default_login);
+        let until = next.until;
+        saved.renewal_waits.insert(id.to_string(), next);
+        until
+    })
+}
+
+type LockedIdleChats = (Vec<(Value, bool)>, Vec<tokio::sync::OwnedMutexGuard<()>>);
+
+/// Acquires every running chat's `session_switch_lock` in deterministic order before sleeping any
+/// chat, then re-reads `running_chats` under those locks so a turn started just before cannot be
+/// cut off and no first chat is put to sleep when a second chat's lock is busy.
+fn lock_idle_chats(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    registry: &Registry,
+    id: &str,
+) -> Result<Option<LockedIdleChats>, DomainStateError> {
+    let running = running_chats(state, repo, registry, id)?;
+    if running.iter().any(|(_, busy)| *busy) {
+        return Ok(None);
+    }
+    let mut keys: Vec<(String, String)> = running.iter().map(|(session, _)| key(session)).collect();
+    keys.sort();
+    keys.dedup();
+    let mut guards = Vec::with_capacity(keys.len());
+    for (project_id, session_id) in &keys {
+        let lock = crate::acp::channel::session_switch_lock(project_id, session_id);
+        let Ok(guard) = lock.try_lock_owned() else {
+            return Ok(None);
+        };
+        guards.push(guard);
+    }
+    let fresh = running_chats(state, repo, registry, id)?;
+    if fresh.iter().any(|(_, busy)| *busy)
+        || fresh
+            .iter()
+            .any(|(session, _)| !keys.contains(&key(session)))
+    {
+        return Ok(None);
+    }
+    Ok(Some((fresh, guards)))
+}
+
 fn account(db: &Connection, id: &str) -> Result<Option<SavedAccount>, DomainStateError> {
     Ok(store::read(db)?
         .accounts
         .into_iter()
         .find(|account| account.id == id))
+}
+
+fn session_is_busy(state: &AppState, session: &Value, now: &str) -> bool {
+    let (project_id, session_id) = key(session);
+    disabled::switch_in_progress(session)
+        || crate::presentation::presentation_activity(session, now) == "working"
+        || crate::session_approval::session_awaits_approval(session, now)
+        || crate::session_details::session_has_running_background_work(
+            state,
+            &project_id,
+            &session_id,
+            session,
+        )
 }
 
 /// The chats that run on the account here, and whether each is in the middle of something.
@@ -959,16 +1105,7 @@ fn running_chats(
             disabled::current_account(state, registry, session).as_deref() == Some(id)
         })
         .map(|session| {
-            let (project_id, session_id) = key(&session);
-            let busy = disabled::switch_in_progress(&session)
-                || crate::presentation::presentation_activity(&session, &now) == "working"
-                || crate::session_approval::session_awaits_approval(&session, &now)
-                || crate::session_details::session_has_running_background_work(
-                    state,
-                    &project_id,
-                    &session_id,
-                    &session,
-                );
+            let busy = session_is_busy(state, &session, &now);
             (session, busy)
         })
         .collect())
@@ -1028,8 +1165,45 @@ fn judge(
         None if !too_long => return Ok(()),
         _ => return give_up(state, db, id),
     }
+    // CDXC:AgentProviders 2026-12-29 WHY:
+    // While `~/.claude` names this account and is not signed out, `put_token` cannot take over
+    // anyway. Check whether `~/.claude` still renews BEFORE putting any chat to sleep so a working
+    // default login never disrupts running chats, and record a growing DB-persisted wait before
+    // calling Claude. If Claude signs `~/.claude` out on refusal, `lock_idle_chats` below re-reads
+    // running chats and busy state fresh under every chat's switch lock so a turn begun while
+    // `claude_renews` ran is never cut off; if `~/.claude` stays signed in (e.g. over usage limit
+    // or offline), drop the cover and back off until it expires or `~/.claude` actually signs out.
+    if runs_on_default_login(&state.paths.home_dir, &account) {
+        let wait_until = if !cover.asked_claude && !renewal_check_waits(id) {
+            let until = bump_renewal_wait(db, id, true)?;
+            change_cover(db, id, |cover| cover.asked_claude = true)?;
+            if default_login::claude_renews(&state.paths.home_dir) {
+                return renewed_with_wait(state, db, id, Some(until));
+            }
+            Some(until)
+        } else {
+            saved()
+                .as_ref()
+                .and_then(|saved| saved.renewal_waits.get(id))
+                .map(|wait| wait.until)
+        };
+        if runs_on_default_login(&state.paths.home_dir, &account) {
+            let until = wait_until
+                .filter(|until| *until > Utc::now())
+                .unwrap_or_else(|| Utc::now() + chrono::Duration::minutes(TRY_AGAIN_AFTER_MINUTES));
+            return defer_default_login(state, db, id, until);
+        }
+    }
+    let Some((running, switch_guards)) = lock_idle_chats(state, &repo, &registry, id)? else {
+        return if too_long {
+            give_up(state, db, id)
+        } else {
+            Ok(())
+        };
+    };
     let mut stopped = false;
     for (session, _) in &running {
+        let (project_id, session_id) = key(session);
         let continues = {
             let policy = launch::effective_policy(&registry, Provider::Claude, session);
             policy.enabled
@@ -1052,16 +1226,16 @@ fn judge(
                     stop
                 })
         })?;
-        stopped |= stop;
         if stop {
             endpoint::cycle(state, &repo, session, "/api/sleepSession")?;
+            stopped = true;
             forget_screen(state, session);
-            let (project_id, session_id) = key(session);
             if let Some(row) = repo.get_session(&project_id, &session_id)? {
                 recovery::save(state, &repo, &row, waiting())?;
             }
         }
     }
+    drop(switch_guards);
     if stopped {
         if let Some(row) = receive::swap_row(&state.paths.home_dir, &account.identity) {
             restore::wait_until_quiet(&state.paths.home_dir, &row.slot);
@@ -1087,12 +1261,6 @@ fn judge(
         .refresh_since(&state.paths.home_dir, Instant::now());
     if login_expired::proven_since(&account, since) {
         return renewed(state, db, id);
-    }
-    if !cover.asked_claude && runs_on_default_login(&state.paths.home_dir, &account) {
-        change_cover(db, id, |cover| cover.asked_claude = true)?;
-        if default_login::claude_renews(&state.paths.home_dir) {
-            return renewed(state, db, id);
-        }
     }
     match put_token(state, db, &account, &token)? {
         Some(fingerprint) => take_over(state, db, &account, &token, fingerprint),
@@ -1311,6 +1479,8 @@ fn take_over(
     let wanted = change(db, |saved| {
         saved.bells.remove(id);
         saved.waits.remove(id);
+        saved.not_before.remove(id);
+        saved.renewal_waits.remove(id);
         let cover = saved.covers.get_mut(id);
         // The user went back or signed in while the token was put there.
         let cover = cover.filter(|cover| matches!(cover.phase, Phase::Checking | Phase::Changing));
@@ -1413,11 +1583,59 @@ fn at(time: DateTime<Utc>) -> String {
 
 /// The sign-in could renew after all, or the user signed in meanwhile.
 fn renewed(state: &AppState, db: &Connection, id: &str) -> Result<(), DomainStateError> {
+    renewed_with_wait(state, db, id, None)
+}
+
+/// Like [`renewed`], recording a growing database-persisted wait (`not_before` + `renewal_waits`,
+/// `on_default_login = true`) when this account is `~/.claude`'s working default login so a stale
+/// `loginRequired` / expired slot reading cannot re-enter `Checking` in a loop across passes or
+/// restarts. Non-`~/.claude` slot accounts keep 15.0.0's immediate takeover behavior with no wait.
+fn renewed_with_wait(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    already_waited: Option<DateTime<Utc>>,
+) -> Result<(), DomainStateError> {
     change(db, |saved| saved.bells.remove(id))?;
     login_works(state, db, id)?;
     log(state, "nightCoverNotNeeded", id, None);
     start_chats(state, db, id, Start::OnSignIn)?;
-    change(db, |saved| saved.covers.remove(id))?;
+    let until = match already_waited {
+        Some(until) => Some(until),
+        None => {
+            let on_default = account(db, id)?
+                .is_some_and(|account| runs_on_default_login(&state.paths.home_dir, &account));
+            if on_default {
+                Some(bump_renewal_wait(db, id, true)?)
+            } else {
+                None
+            }
+        }
+    };
+    change(db, |saved| {
+        saved.covers.remove(id);
+        if let Some(until) = until {
+            saved.not_before.insert(id.to_string(), until);
+        }
+    })?;
+    Ok(())
+}
+
+/// `~/.claude` remained signed in as this account after a renewal check (for example over a usage
+/// limit or offline), so `put_token` cannot take over. Wake anything stopped (none when checked
+/// up front), drop the checking cover, and wait for the growing backoff (lifted immediately if
+/// `~/.claude` signs out).
+fn defer_default_login(
+    state: &AppState,
+    db: &Connection,
+    id: &str,
+    until: DateTime<Utc>,
+) -> Result<(), DomainStateError> {
+    start_chats(state, db, id, Start::OnSignIn)?;
+    change(db, |saved| {
+        saved.covers.remove(id);
+        saved.not_before.insert(id.to_string(), until);
+    })?;
     Ok(())
 }
 
@@ -1561,6 +1779,29 @@ fn start_chat(
     let row = endpoint::update_session_changes(repo, &row, &runtime, Map::new())?;
     if row["lifecycleState"] == "sleeping" && chat.stopped {
         endpoint::cycle(state, repo, &row, "/api/wakeSession")?;
+    } else if carries_on
+        && why != Start::SignedOut
+        && row["lifecycleState"] == "running"
+        && !chat.stopped
+    {
+        // CDXC:AgentProviders 2026-12-29 WHY:
+        // `claude_renews` runs before sleeping chats so healthy idle chats are never disrupted,
+        // leaving `chat.stopped == false`. A chat that actually hit "Login expired"
+        // (`carries_on == true`) may still hold its dead token in memory until its Claude process
+        // restarts, so cycle only that failed chat before carrying on with ".".
+        let switch_lock =
+            crate::acp::channel::session_switch_lock(&chat.project_id, &chat.session_id);
+        if let Ok(_switch_guard) = switch_lock.try_lock_owned() {
+            let fresh = repo
+                .get_session(&chat.project_id, &chat.session_id)?
+                .unwrap_or_else(|| row.clone());
+            if fresh["lifecycleState"] == "running"
+                && !session_is_busy(state, &fresh, &Utc::now().to_rfc3339())
+            {
+                endpoint::cycle(state, repo, &fresh, "/api/sleepSession")?;
+                endpoint::cycle(state, repo, &fresh, "/api/wakeSession")?;
+            }
+        }
     }
     forget_screen(state, &row);
     let row = repo
@@ -1778,10 +2019,28 @@ fn move_chats(
             Ok(())
         };
     }
+    let Some((running, switch_guards)) = lock_idle_chats(state, &repo, &registry, id)? else {
+        return if owed {
+            wait_again(state, db, id)
+        } else {
+            Ok(())
+        };
+    };
+    let outside = row
+        .as_ref()
+        .is_some_and(|row| restore::claudes_on_profile(home, &row.slot) > running.len());
+    if outside {
+        return if owed {
+            wait_again(state, db, id)
+        } else {
+            Ok(())
+        };
+    }
     for (session, _) in &running {
         change_cover(db, id, |cover| chat_mut(cover, session).stopped = true)?;
         endpoint::cycle(state, &repo, session, "/api/sleepSession")?;
     }
+    drop(switch_guards);
     let sha = &before.token_sha256;
     let settled = match &row {
         // Before the chats start: Claude Swap then deletes a sign-in only their profile has.
@@ -2327,5 +2586,89 @@ mod tests {
         let old = json!({ "phase": "on", "tokenSha256": "made-up" });
         let cover: Cover = serde_json::from_value(old).unwrap();
         assert_eq!((cover.phase, cover.moved), (Phase::On, false));
+    }
+
+    #[test]
+    fn no_slot_with_working_default_login_never_triggers_begin_due() {
+        // Case A: synced account with no cswap slot (selector="") that matches working ~/.claude.
+        assert!(!should_begin_due(true, false, false, None, true));
+        // When ~/.claude signs out or moves to another account, takeover still begins.
+        assert!(should_begin_due(true, false, false, None, false));
+        // If a chat explicitly reported login expired, checking still begins.
+        assert!(should_begin_due(true, true, false, None, true));
+        // Case B: a cswap slot with an ended / loginRequired copy still triggers one check.
+        assert!(should_begin_due(
+            false,
+            false,
+            false,
+            Some("loginRequired"),
+            true
+        ));
+        assert!(should_begin_due(false, false, true, Some("ready"), true));
+        // Healthy cswap slot does not trigger.
+        assert!(!should_begin_due(false, false, false, Some("ready"), true));
+    }
+
+    #[test]
+    fn renewal_wait_grows_and_persists_in_sqlite_across_restarts() {
+        let now = Utc::now();
+        let w1 = next_renewal_wait(None, now, true);
+        assert_eq!(w1.tries, 1);
+        assert!(w1.on_default_login);
+        assert_eq!((w1.until - now).num_minutes(), 5);
+
+        let w2 = next_renewal_wait(Some(&w1), w1.until, true);
+        assert_eq!(w2.tries, 2);
+        assert_eq!((w2.until - w1.until).num_minutes(), 15);
+
+        let w3 = next_renewal_wait(Some(&w2), w2.until, true);
+        assert_eq!(w3.tries, 3);
+        assert_eq!((w3.until - w2.until).num_minutes(), 60);
+
+        let w4 = next_renewal_wait(Some(&w3), w3.until, true);
+        assert_eq!(w4.tries, 4);
+        assert_eq!((w4.until - w3.until).num_minutes(), 240);
+
+        // After a quiet day (more than 24h past `until`), tries reset to 5 minutes.
+        let reset = next_renewal_wait(Some(&w4), w4.until + chrono::Duration::hours(25), false);
+        assert_eq!(reset.tries, 1);
+        assert!(!reset.on_default_login);
+        assert_eq!(
+            (reset.until - (w4.until + chrono::Duration::hours(25))).num_minutes(),
+            5
+        );
+
+        // Round-trip through SQLite `metadata` (simulating a gxserver restart).
+        let db = Connection::open_in_memory().unwrap();
+        db.execute(
+            "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL)",
+            [],
+        )
+        .unwrap();
+        let mut stored = Saved::default();
+        stored
+            .not_before
+            .insert("claude-madeup".to_string(), w2.until);
+        stored
+            .renewal_waits
+            .insert("claude-madeup".to_string(), w2.clone());
+        let raw = serde_json::to_string(&stored).unwrap();
+        db.execute(
+            "INSERT INTO metadata (key,value,updatedAt) VALUES (?1,?2,?3)",
+            rusqlite::params![KEY, raw, now.to_rfc3339()],
+        )
+        .unwrap();
+        let reloaded: Saved = serde_json::from_str(
+            &db.query_row("SELECT value FROM metadata WHERE key = ?1", [KEY], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reloaded.not_before.get("claude-madeup"), Some(&w2.until));
+        assert_eq!(reloaded.renewal_waits.get("claude-madeup"), Some(&w2));
+        // Older Saved JSON without `renewalWaits` still deserializes cleanly.
+        let legacy: Saved = serde_json::from_value(json!({ "covers": {} })).unwrap();
+        assert!(legacy.renewal_waits.is_empty());
     }
 }
