@@ -71,7 +71,7 @@ const NARROW_INDENT: f32 = 94.0;
 
 /// Where a row's two dropdowns stand and how wide they are, the same for every row.
 #[derive(Clone, Copy)]
-struct RowLayout {
+pub(super) struct RowLayout {
     list: Option<gpui::Pixels>,
     /// The room of the widest button.
     button: f32,
@@ -106,6 +106,11 @@ impl RowLayout {
         }
     }
 
+    /// The room of a row's words beside a button this wide and both dropdowns.
+    pub(super) fn least_words(list: Option<gpui::Pixels>, button: f32, permission: f32) -> f32 {
+        Self::new(list, button, permission).words(Some(button), true, true)
+    }
+
     /// The room of a row's words beside its button (`None` without one) and its dropdowns.
     fn words(self, button: Option<f32>, model: bool, menus: bool) -> f32 {
         let list = self.list.map_or(0.0, f32::from);
@@ -122,6 +127,8 @@ impl RowLayout {
 pub(super) struct RowNote {
     pub(super) line: String,
     pub(super) words: String,
+    /// What is left of `line` where all of it has no room.
+    pub(super) start: Option<String>,
     /// As many lines as the row has room for on this visit (still.rs); at most two without it.
     pub(super) lines: Option<usize>,
     /// The words are still being read: a quiet bar stands in for them.
@@ -152,6 +159,7 @@ impl RowNote {
             Some(note) => Self {
                 line: format!("{word} · {}", note.line),
                 words: format!("{word} · {}", note.words),
+                start: Some(word.to_string()),
                 ..Self::default()
             },
             None => word.to_string().into(),
@@ -264,7 +272,7 @@ impl AgentsTab {
         let button = if pending {
             update_button_width(window)
         } else {
-            self.held_button_room(&agents, status.as_ref(), loading, window)
+            self.held_button_room(&agents, status.as_ref(), loading, window, cx)
         };
         let layout = RowLayout::new(self.list_width.get(), button, permission_width);
         if pending {

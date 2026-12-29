@@ -9,9 +9,10 @@
 use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::fields::{last_answer, settings_text_width};
 use super::AgentsTab;
-use super::cli::{cli_definition, update_button_width};
+use super::cli::cli_definition;
 use super::model::{AgentButton, HookStatus};
 use super::roster::RowNote;
+use super::row_controls::ROW_PERMISSION_WIDTH;
 use gpui::{Context, FontWeight, Pixels, Window};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -64,6 +65,8 @@ struct HeldList {
     width: Option<Pixels>,
     /// The room of the widest button.
     button: f32,
+    /// The button that installs a hook has its long words.
+    long_hook: bool,
     /// How many lines each second line has.
     lines: HashMap<String, usize>,
 }
@@ -173,30 +176,38 @@ impl AgentsTab {
         status: Option<&HookStatus>,
         loading: bool,
         window: &Window,
+        cx: &Context<Self>,
     ) -> f32 {
         let width = self.list_width.get();
         if let Some(held) = self.held.list.as_ref().filter(|held| held.width == width) {
             return held.button;
         }
-        let button = self.row_button_width(agents, status, loading, window);
+        let permission = self.permission_width(
+            agents.iter().filter(|agent| agent.enabled),
+            ROW_PERMISSION_WIDTH,
+            window,
+            cx,
+        );
+        let (button, long_hook) =
+            self.row_button_width(agents, status, loading, permission, window);
         self.held.list = Some(HeldList {
             width,
             button,
+            long_hook,
             lines: HashMap::new(),
         });
         button
     }
 
-    /// Whether the rows have room for the button that installs a hook in its long words.
-    pub(super) fn hook_button_fits(&self, window: &Window) -> bool {
-        self.held
-            .list
-            .as_ref()
-            .is_some_and(|held| held.button > update_button_width(window))
+    /// Whether a row's button that installs a hook has its long words on this visit: not where it
+    /// was found off only after the row was drawn, nor where they leave too little room beside them.
+    pub(super) fn long_hook_button(&self) -> bool {
+        self.held.list.as_ref().is_some_and(|held| held.long_hook)
     }
 
     /// `note` with as many lines as `key` had when this visit drew it first, `room` being the
-    /// width it has. `None` where the row was drawn without a second line.
+    /// width it has: only its start where the rest would need another line. `None` where the row
+    /// was drawn without a second line.
     pub(super) fn hold_lines(
         &mut self,
         key: &str,
@@ -213,14 +224,19 @@ impl AgentsTab {
         else {
             return Some(note);
         };
-        let lines = *held.lines.entry(key.to_string()).or_insert_with(|| {
-            let words = tr_text(note.line.clone());
-            if settings_text_width(&words, 13.0, FontWeight::NORMAL, window) <= room {
-                1
-            } else {
-                2
-            }
-        });
+        let fits = |line: &String| {
+            let words = tr_text(line.clone());
+            settings_text_width(&words, 13.0, FontWeight::NORMAL, window) <= room
+        };
+        if !fits(&note.line)
+            && let Some(start) = note.start.take().filter(fits)
+        {
+            note.line = start;
+        }
+        let lines = *held
+            .lines
+            .entry(key.to_string())
+            .or_insert_with(|| if fits(&note.line) { 1 } else { 2 });
         note.lines = Some(lines);
         (lines > 0).then_some(note)
     }
