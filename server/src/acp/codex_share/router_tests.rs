@@ -382,6 +382,19 @@ fn only_a_codex_that_answers_nothing_is_taken_for_frozen() {
     }
     assert_eq!(talking.must_end(), Some(EndReason::Frozen));
 
+    // Busy, and late with everything, but a chat's request still got its answer.
+    let (late, codex) = router();
+    let waits = chat(&late, &codex, "a");
+    look(&late, 50);
+    late.from_host(
+        waits.host,
+        &json!({ "id": 2, "method": "turn/start", "params": { "threadId": "a" } }).to_string(),
+    );
+    let id = codex.wait_for("turn/start")["id"].clone();
+    late.from_codex(&json!({ "id": id, "result": {} }).to_string());
+    look(&late, 50);
+    assert_eq!(late.must_end(), None);
+
     let (slept, _codex) = router();
     look(&slept, 20);
     slept.look_whether_alive(Duration::from_secs(8 * 60 * 60));
