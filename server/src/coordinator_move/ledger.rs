@@ -1,4 +1,4 @@
-//! How far each move is, on both computers (`coordinator_moves`, migration 0120).
+//! How far each move is, on both computers (`coordinator_moves`, migration 0121).
 //!
 //! CDXC:Coordinators 2026-12-29 WHY:
 //! A coordinator may never run on two computers, whatever breaks. So one key decides, made for one

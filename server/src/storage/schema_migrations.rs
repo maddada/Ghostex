@@ -1529,7 +1529,7 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0119_achievement_notices.sql"),
     },
     Migration {
-        id: "0120_coordinator_moves",
-        sql: include_str!("migrations/0120_coordinator_moves.sql"),
+        id: "0121_coordinator_moves",
+        sql: include_str!("migrations/0121_coordinator_moves.sql"),
     },
 ];
