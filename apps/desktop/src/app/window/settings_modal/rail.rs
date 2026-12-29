@@ -963,11 +963,11 @@ pub(crate) fn render_no_matches(
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(p.muted))
-        .child(if others.is_empty() {
+        .child(ghostex_i18n::tr(if others.is_empty() {
             "No settings match your search."
         } else {
             "No settings on this page match your search."
-        })
+        }))
         .when(!others.is_empty(), |this| {
             this.child(
                 h_flex()

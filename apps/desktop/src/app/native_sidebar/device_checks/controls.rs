@@ -290,16 +290,20 @@ impl GhostexGpuiApp {
         }
         // A page draws its own title. What a search found stands under its page's, or as results.
         let head = searching.then(|| {
-            div()
+            let title = match only {
+                Some(page) => page_head(page, None),
+                None => head_line("Search results", None, None),
+            };
+            // In the same column as what stands under it (settings_modal/page.rs).
+            v_flex()
                 .w_full()
                 .flex_none()
+                .items_center()
                 .pt(px(16.))
+                .pb(px(12.))
                 .pl(px(CONTENT_GUTTER))
                 .pr(px(CONTENT_GUTTER + BODY_PADDING))
-                .child(match only {
-                    Some(page) => page_head(page, None),
-                    None => head_line("Search results", None, None),
-                })
+                .child(div().w_full().max_w(px(CONTENT_MAX_WIDTH)).child(title))
         });
         Some(
             v_flex()
