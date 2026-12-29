@@ -15,8 +15,9 @@
 //! CDXC:SessionChat 2026-12-29 WHY:
 //! What the reader was writing must never exist only in this process. So it is queued (already
 //! paused, in one step on gxserver) while the chat box still holds it, and the box changes only
-//! after gxserver has it; on the way back it is in the chat box, and saved there, before its row
-//! leaves the queue. A crash in between leaves it twice, never nowhere. The box changes only when
+//! after gxserver has it; on the way back its row leaves the queue only once gxserver says that it
+//! holds the chat box's draft with that text ([`let_go`]). A crash in between leaves it twice,
+//! never nowhere. Text that looks like a key is never saved as a draft, so it is not queued either. The box changes only when
 //! it still holds the text this read ([`Effect::SwapComposerText`]), so a key typed meanwhile is
 //! never written over. Where the text can't be queued (a full queue, no answer from gxserver), it
 //! stays and the answer goes under it.
@@ -29,6 +30,8 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
+use crate::composer::draft_sync::keeps_out_of_drafts;
+use crate::composer::queue::{DraftVersion, SyncedDraft};
 use crate::composer::references::renumber_image_references;
 use crate::composer::transcript_menu::append_draft_text;
 use crate::composer::upload_tokens::find_upload_tokens;
@@ -81,7 +84,16 @@ enum Step {
         kept: Option<Kept>,
     },
     /// The host puts what was kept back in the chat box.
-    Returning { rows: Vec<String> },
+    Returning { rows: Vec<(String, String)> },
+}
+
+/// A row whose words are in the chat box again, until gxserver holds the draft they are in.
+#[derive(Clone, Debug, PartialEq)]
+struct Returned {
+    prompt_id: String,
+    text: String,
+    /// The chat box's draft they came back in: any later revision is what the reader made of it.
+    draft: DraftVersion,
 }
 
 /// The queue row that holds what the reader was writing.
@@ -101,6 +113,10 @@ pub struct BoxAnswersState {
     step_at_ms: i64,
     /// The answers were sent: what was kept goes back once no tap is waiting.
     returns_due: bool,
+    /// It was a message of the reader's own that left: what was kept goes back only into an empty
+    /// chat box.
+    only_when_empty: bool,
+    returned: Vec<Returned>,
     uploads_tries: u32,
 }
 
@@ -329,6 +345,13 @@ fn with_box(state: &mut ChatState, context: &ChatContext, current: &str) -> Vec<
     if is_answers(current) || !can_keep(state) {
         return place(state, context, current, current, None);
     }
+    if keeps_out_of_drafts(current) {
+        let mut effects = place(state, context, current, current, None);
+        effects.push(stays_above(
+            "It looks like it holds a key, so it isn't kept in the queue.",
+        ));
+        return effects;
+    }
     let submissions = state.composer.submissions_received;
     // The queue has it already, from a start that ended before the chat box changed.
     if let Some((prompt_id, text)) = kept_rows(state)
@@ -363,6 +386,13 @@ fn with_box(state: &mut ChatState, context: &ChatContext, current: &str) -> Vec<
             "preserveDraft": true,
         })),
     }]
+}
+
+fn stays_above(why: &str) -> Effect {
+    Effect::Toast {
+        level: "warning".to_string(),
+        message: format!("Your message stays in the chat box, above the answer. {why}"),
+    }
 }
 
 fn can_keep(state: &ChatState) -> bool {
@@ -483,12 +513,18 @@ pub fn placed(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             if !done {
                 return bring_back(state, context, &current);
             }
-            let mut effects = Vec::new();
-            for row in rows {
-                effects.extend(crate::composer::actions::delete_waiting(state, &row));
+            // The host reported the box's new draft before this (`editDraft`). Without one nothing
+            // says when it is saved, and the rows stay.
+            if let Some(draft) = state.composer.version.clone() {
+                let returned = &mut state.questions.box_answers.returned;
+                returned.retain(|other| rows.iter().all(|(id, _)| *id != other.prompt_id));
+                returned.extend(rows.into_iter().map(|(prompt_id, text)| Returned {
+                    prompt_id,
+                    text,
+                    draft: draft.clone(),
+                }));
             }
-            effects.extend(leave(state, context));
-            effects
+            leave(state, context)
         }
         other => {
             state.questions.box_answers.step = other;
@@ -570,24 +606,38 @@ pub fn rpc_settled(
             with_box(state, context, &current)
         }
         // The chat box could not be read: the taps stay for the next one, nothing is lost.
-        (Step::Reading { .. }, RpcOutcome::Err { .. }) => Vec::new(),
+        (Step::Reading { .. }, RpcOutcome::Err { .. }) => {
+            if state.questions.box_answers.waiting.is_empty() {
+                return Some(Vec::new());
+            }
+            vec![Effect::Toast {
+                level: "warning".to_string(),
+                message: "The answer isn't in the chat box yet. Tap it once more.".to_string(),
+            }]
+        }
         (
             Step::Keeping {
                 text, submissions, ..
             },
             RpcOutcome::Ok { result },
         ) => {
-            let kept = result
-                .pointer("/prompt/id")
-                .and_then(Value::as_str)
-                .map(|id| Kept {
+            let id = result.pointer("/prompt/id").and_then(Value::as_str);
+            let waits = |key: &str| result["prompt"][key] == true;
+            if let (Some(id), true) = (id, waits("paused") && waits("comesBack")) {
+                let kept = Kept {
                     prompt_id: id.to_string(),
                     text: text.clone(),
                     submissions,
-                });
-            // Without a row that holds it, the text stays where it is.
-            let base = if kept.is_some() { "" } else { text.as_str() };
-            place(state, context, &text, base, kept)
+                };
+                return Some(place(state, context, &text, "", Some(kept)));
+            }
+            // An ordinary row would go to the agent half written: it leaves again, and the text
+            // stays where it is.
+            let mut effects = id
+                .map(|id| crate::composer::actions::delete_waiting(state, id))
+                .unwrap_or_default();
+            effects.extend(place(state, context, &text, &text, None));
+            effects
         }
         (Step::Updating { kept, text, .. }, RpcOutcome::Ok { .. }) => {
             let kept = Kept {
@@ -602,10 +652,7 @@ pub fn rpc_settled(
         ) => {
             state.core.claim_refusal();
             let mut effects = place(state, context, &text, &text, None);
-            effects.push(Effect::Toast {
-                level: "warning".to_string(),
-                message: format!("Your message stays in the chat box, above the answer. {message}"),
-            });
+            effects.push(stays_above(message));
             effects
         }
         (step @ (Step::Placing { .. } | Step::Returning { .. }), _) => {
@@ -615,16 +662,83 @@ pub fn rpc_settled(
     })
 }
 
-/// A message left the chat box for the agent: when it was the answers, what the reader was writing
-/// comes back.
-pub fn sent(state: &mut ChatState, context: &ChatContext, text: &str) -> Vec<Effect> {
+/// A message left the chat box for the agent, as the draft `version`: what the reader was writing
+/// before comes back. After the answers it goes under whatever the box holds by then, after a
+/// message of their own only into an empty box.
+pub fn sent(
+    state: &mut ChatState,
+    context: &ChatContext,
+    text: &str,
+    version: Option<&DraftVersion>,
+) -> Vec<Effect> {
+    // What came back and went out with this message needs no row any more.
+    let went = |draft: &DraftVersion| version.is_some_and(|version| reaches(version, draft));
+    let mut effects = drop_returned(state, went);
+    // So does a row gxserver took although its answer never arrived: its words stayed in the box,
+    // above the answers.
+    let own = answer_pills::pill_spans(text)
+        .first()
+        .map_or(text, |span| &text[..span.start])
+        .trim();
+    for (id, words) in kept_rows(state) {
+        if !own.is_empty() && words.trim() == own {
+            effects.extend(crate::composer::actions::delete_waiting(state, &id));
+        }
+    }
+    if kept_rows(state).is_empty() {
+        return effects;
+    }
     // A card's answers that went again after a failure go as the message its pill held.
     let answers = is_answers(text) || text.trim_start().starts_with("<ghostex-page-answers");
-    if !answers || kept_rows(state).is_empty() {
+    let work = &mut state.questions.box_answers;
+    work.only_when_empty = !answers && (work.only_when_empty || !work.returns_due);
+    work.returns_due = true;
+    effects.extend(advance(state, context));
+    effects
+}
+
+/// Whether `held` is the draft `wanted` or what became of it.
+fn reaches(held: &DraftVersion, wanted: &DraftVersion) -> bool {
+    held.draft_id == wanted.draft_id && held.revision >= wanted.revision
+}
+
+/// Takes the rows out of the queue whose words gxserver holds in the chat box's own draft now.
+/// While that draft isn't saved (no answer, a refusal, a chat whose drafts aren't saved) they stay.
+fn let_go(state: &mut ChatState) -> Vec<Effect> {
+    if state.questions.box_answers.returned.is_empty() {
         return Vec::new();
     }
-    state.questions.box_answers.returns_due = true;
-    advance(state, context)
+    let Some(synced) = state
+        .session
+        .synced_draft
+        .as_ref()
+        .and_then(|draft| serde_json::from_value::<SyncedDraft>((**draft).clone()).ok())
+    else {
+        return Vec::new();
+    };
+    drop_returned(state, |draft| {
+        synced
+            .version
+            .iter()
+            .chain(synced.consumed_drafts.iter().flatten())
+            .any(|held| reaches(held, draft))
+    })
+}
+
+fn drop_returned(state: &mut ChatState, saved: impl Fn(&DraftVersion) -> bool) -> Vec<Effect> {
+    let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut state.questions.box_answers.returned)
+        .into_iter()
+        .partition(|row| saved(&row.draft));
+    state.questions.box_answers.returned = stay;
+    let rows = kept_rows(state);
+    gone.into_iter()
+        // One changed on another device meanwhile holds words the chat box doesn't.
+        .filter(|gone| {
+            rows.iter()
+                .any(|(id, text)| *id == gone.prompt_id && *text == gone.text)
+        })
+        .flat_map(|gone| crate::composer::actions::delete_waiting(state, &gone.prompt_id))
+        .collect()
 }
 
 /// What waits in the queue to come back, oldest first: each row's id and words. One the reader
@@ -648,12 +762,13 @@ fn kept_rows(state: &ChatState) -> Vec<(String, String)> {
 fn bring_back(state: &mut ChatState, context: &ChatContext, current: &str) -> Vec<Effect> {
     // New answers are in the box already: under them the text would read as part of the last one.
     // It comes back when they are sent.
-    if is_answers(current) {
-        state.questions.box_answers.returns_due = false;
+    let work = &mut state.questions.box_answers;
+    work.returns_due = false;
+    let only_when_empty = std::mem::take(&mut work.only_when_empty);
+    if is_answers(current) || only_when_empty && !current.trim().is_empty() {
         return leave(state, context);
     }
     let rows = kept_rows(state);
-    state.questions.box_answers.returns_due = false;
     if rows.is_empty() {
         return leave(state, context);
     }
@@ -669,7 +784,6 @@ fn bring_back(state: &mut ChatState, context: &ChatContext, current: &str) -> Ve
         .fold(start, |text, (_, words)| {
             append_draft_text(&text, &renumber_image_references(&text, words))
         });
-    let rows = rows.into_iter().map(|(id, _)| id).collect();
     enter(state, context, Step::Returning { rows });
     vec![Effect::SwapComposerText {
         expected: current.to_string(),
@@ -683,6 +797,7 @@ pub fn settle(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if state.core.timer_fired(UPLOADS_TIMER) {
         effects.extend(advance(state, context));
     }
+    effects.extend(let_go(state));
     note_box(state);
     effects
 }
@@ -814,7 +929,7 @@ mod tests {
         assert_eq!(params["paused"], true);
         assert_eq!(params["comesBack"], true);
         assert_eq!(params["preserveDraft"], true);
-        let queued = json!({ "queue": [row(text)], "prompt": { "id": "p1" } });
+        let queued = json!({ "queue": [row(text)], "prompt": row(text) });
         let place = settled(&mut state, &keep, ok(queued));
         (state, place)
     }
@@ -857,26 +972,113 @@ mod tests {
         assert_eq!(swap(&place), ("Half a thought", &*format!("{PILL}Yes")));
     }
 
-    #[test]
-    fn what_was_kept_is_in_the_box_before_it_leaves_the_queue() {
+    fn draft(revision: i64) -> DraftVersion {
+        DraftVersion {
+            draft_id: "d1".to_string(),
+            revision,
+        }
+    }
+
+    /// What gxserver says it holds of the chat box.
+    fn saved(state: &mut ChatState, revision: i64) -> Vec<Effect> {
+        let held = json!({ "content": "", "updatedAt": "", "originClientId": "c",
+            "version": { "draftId": "d1", "revision": revision } });
+        state.session.synced_draft = Some(held.into());
+        settle(state, &ChatContext::default())
+    }
+
+    /// The answers left the chat box and "Half a thought" stands in it again, as revision 5.
+    fn came_back() -> ChatState {
         let (mut state, _) = kept("Half a thought");
         let answers = format!("{PILL}Yes");
         box_says(&mut state, true, &answers);
-        let context = ChatContext::default();
-        // A message of the reader's own brings nothing back.
-        assert!(sent(&mut state, &context, "Something else").is_empty());
-        let read = sent(&mut state, &context, &answers);
+        let read = sent(&mut state, &ChatContext::default(), &answers, None);
         let back = settled(&mut state, &read, ok(json!("")));
         assert_eq!(swap(&back), ("", "Half a thought"));
-        // Typed in between: the box is asked again, nothing leaves the queue yet.
+        // Typed in between: the box is asked again.
         let again = box_says(&mut state, false, "New words");
         let (expected, content) = swap(&again);
         assert_eq!(expected, "New words");
         assert!(content.starts_with("New words") && content.ends_with("Half a thought"));
-        let gone = box_says(&mut state, true, content);
+        state.composer.version = Some(draft(5));
+        let content = content.to_string();
+        assert!(box_says(&mut state, true, &content).is_empty());
+        state
+    }
+
+    #[test]
+    fn what_was_kept_leaves_the_queue_only_once_its_draft_is_saved() {
+        let mut state = came_back();
+        // Nothing saved, an older revision, another draft: the row stays.
+        assert!(settle(&mut state, &ChatContext::default()).is_empty());
+        assert!(saved(&mut state, 4).is_empty());
+        assert_eq!(kept_rows(&state).len(), 1);
+        let gone = saved(&mut state, 5);
         let (_, method, params) = call(&gone);
         assert_eq!(*method, ChatRpcMethod::RemoveSessionChatQueuedPrompt);
         assert_eq!(params["promptId"], "p1");
+        assert!(saved(&mut state, 6).is_empty());
+    }
+
+    #[test]
+    fn a_kept_text_changed_on_another_device_stays() {
+        let mut state = came_back();
+        state.session.queue_prompts = Some(vec![row("Half a thought, and more")]).into();
+        assert!(saved(&mut state, 5).is_empty());
+    }
+
+    #[test]
+    fn a_message_of_the_readers_own_brings_it_back_into_an_empty_box_only() {
+        for (left, comes) in [("", true), ("Next", false)] {
+            let (mut state, _) = kept("Half a thought");
+            box_says(&mut state, true, &format!("{PILL}Yes"));
+            let read = sent(&mut state, &ChatContext::default(), "Something else", None);
+            let back = settled(&mut state, &read, ok(json!(left)));
+            assert_eq!(!back.is_empty(), comes, "{left}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_went_out_after_all_leaves_the_queue() {
+        let (mut state, _) = kept("Half a thought");
+        let text = format!("Half a thought\n\n{PILL}Yes");
+        let gone = sent(&mut state, &ChatContext::default(), &text, None);
+        assert_eq!(call(&gone).1, &ChatRpcMethod::RemoveSessionChatQueuedPrompt);
+        // It came back, and was sent before its draft was saved.
+        let mut state = came_back();
+        let gone = sent(
+            &mut state,
+            &ChatContext::default(),
+            "Whole thought",
+            Some(&draft(6)),
+        );
+        assert_eq!(call(&gone).1, &ChatRpcMethod::RemoveSessionChatQueuedPrompt);
+    }
+
+    #[test]
+    fn a_row_that_is_not_paused_is_taken_out_and_the_text_stays() {
+        let (mut state, read) = tapped_yes();
+        let keep = settled(&mut state, &read, ok(json!("Half a thought")));
+        let ordinary = json!({ "id": "p1", "text": "Half a thought", "state": "queued" });
+        let place = settled(
+            &mut state,
+            &keep,
+            ok(json!({ "queue": [ordinary], "prompt": ordinary })),
+        );
+        assert_eq!(
+            call(&place[..1]).1,
+            &ChatRpcMethod::RemoveSessionChatQueuedPrompt
+        );
+        assert!(swap(&place[1..]).1.starts_with("Half a thought"));
+    }
+
+    #[test]
+    fn a_key_in_the_box_is_never_queued() {
+        let (mut state, read) = tapped_yes();
+        let key = format!("Use sk-ant-api03-{}", "aB3dE5fG7hJ9kL1m".repeat(4));
+        assert!(keeps_out_of_drafts(&key));
+        let place = settled(&mut state, &read, ok(json!(key)));
+        assert!(swap(&place).1.starts_with(&key));
     }
 
     #[test]

@@ -1,5 +1,27 @@
 use super::*;
 
+/// Why words that are to come back to this chat's box can't wait here: the chat went, or goes,
+/// somewhere else. Passed on like a message they would be one there, sent half written, so the box
+/// keeps them (gx-chat-core `questions/box_answers.rs`).
+fn not_kept_here(state: &AppState, params: &Map<String, Value>) -> Option<DomainStateError> {
+    let project = params.get("projectId")?.as_str()?;
+    let session = params.get("sessionId")?.as_str()?;
+    let why =
+        if let Some(to) = crate::joined_chat::moved_away::elsewhere_of(state, project, session) {
+            format!("This chat moved to {}.", to.computer)
+        } else if crate::joined_chat::computer::is_moving(project, session) {
+            "This chat is moving to another computer.".to_string()
+        } else if crate::server::draft_move_messages::takes_message(state, project, session) {
+            "This chat's worktree is being made.".to_string()
+        } else {
+            return None;
+        };
+    Some(DomainStateError {
+        code: "dependencyUnavailable",
+        message: why,
+    })
+}
+
 /*
 CDXC:SessionChat 2026-08-21:
 Dispatch-only glue for the Ghostex chat prompt queue. Storage, validation and
@@ -58,6 +80,11 @@ pub(crate) async fn handle_session_chat_queue_http(
     // A message queued to a new coordinator whose first message waits for Start starts it, so the
     // queued message goes behind it (session_chat_first_message.rs).
     if endpoint_path == "/api/queueSessionChatPrompt" {
+        // What the user was writing when a tapped answer took its place is kept, not sent.
+        let kept = params.get("comesBack").and_then(Value::as_bool) == Some(true);
+        if let Some(refused) = kept.then(|| not_kept_here(state, &params)).flatten() {
+            return domain_error_response(endpoint_path, request_id, refused);
+        }
         if let Some(passed) =
             crate::joined_chat::moved_away::pass_on(state, "/api/queueSessionChatPrompt", &params)
                 .await
@@ -70,13 +97,11 @@ pub(crate) async fn handle_session_chat_queue_http(
         {
             return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
         }
-        // What the user was writing when a tapped answer took its place is kept, not sent.
-        let sends = params.get("comesBack").and_then(Value::as_bool) != Some(true);
         if let Some((project_id, session_id)) = params
             .get("projectId")
             .and_then(Value::as_str)
             .zip(params.get("sessionId").and_then(Value::as_str))
-            .filter(|_| sends)
+            .filter(|_| !kept)
         {
             crate::session_chat_first_message::before_send(
                 state,

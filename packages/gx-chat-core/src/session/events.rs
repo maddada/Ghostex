@@ -1012,6 +1012,8 @@ fn apply_read_result(
     let before = FrameIdentity::capture(state);
     let moved = side_state_moves(state, read.lifecycle.as_ref(), true, &read.state)
         || carries_new_agents(read);
+    // The chat's gxserver can have gone back to an older version since the last read.
+    state.core.answer_tap_supported = read.answer_tap_in_chat.is_some();
     apply_draft_agent_carriage(state, read);
     let folded = fold_state(state.messages.snapshot.as_ref(), StateCarrier::Read(read));
     apply_authoritative(state, read, true, true, context);

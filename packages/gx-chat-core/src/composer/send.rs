@@ -568,10 +568,20 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         return Vec::new();
     };
     let Some(phase) = submission.phases.first().copied() else {
-        let sent = (!submission.handoff).then(|| submission.typed_text().to_string());
+        let sent = (!submission.handoff).then(|| {
+            (
+                submission.typed_text().to_string(),
+                submission.version.clone(),
+            )
+        });
         let mut effects = finish(state);
-        if let Some(sent) = sent {
-            effects.extend(crate::questions::box_answers::sent(state, context, &sent));
+        if let Some((text, version)) = sent {
+            effects.extend(crate::questions::box_answers::sent(
+                state,
+                context,
+                &text,
+                version.as_ref(),
+            ));
         }
         effects.extend(start_next(state, context));
         return effects;
