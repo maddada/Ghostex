@@ -181,7 +181,9 @@ pub fn activate(tag: &str, set_ghostex_home: bool) -> &'static Path {
 /// Atomically creates a short, brand-new directory under `temp_dir` (`gxt-<12 hex>`) using pid +
 /// wall-clock nanos + ASLR stack-address entropy so two isolated PID namespaces sharing `/tmp`
 /// never collide, while keeping Unix domain socket paths under `<GHOSTEX_HOME>/state/gxserver/runtime/...`
-/// well below macOS's 104-byte `sun_path` limit (`server/src/acp/codex_share/connect.rs`).
+/// under 104 bytes on `/tmp` (Linux shared Codex `connect.rs`; macOS `TMPDIR` under
+/// `/var/folders/.../T` is longer, though shared Codex is Linux-only and this root is still shorter
+/// than the previous `gxserver-lib-tests-<pid>` name).
 fn create_unique_root(temp_dir: &Path) -> io::Result<PathBuf> {
     let pid = std::process::id();
     let nanos = SystemTime::now()
