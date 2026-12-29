@@ -12,7 +12,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::bar::{ANSWERS_FOOT, NoticePlace, queue_icon, run_item_answers};
+use super::bar::{ANSWERS_FOOT, BAR_BUTTON, NoticePlace, queue_icon, run_item_answers};
 use super::deck::{GONE, deck_colors, gone_note};
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
@@ -405,7 +405,11 @@ impl InboxPage {
             })
             .collect();
         let mut lines = answer_lines(lines, per_line, at(ANSWERS_GAP));
-        if several.is_some() {
+        if several.is_some() && self.run_view.reply.is_some() {
+            // The box's own Send takes the ticks along. Its room stays, so no answer moves away
+            // from under the pointer when the box opens.
+            lines.push(div().h(at(BAR_BUTTON + 2.0)).into_any_element());
+        } else if several.is_some() {
             let ready = !self.run_view.ticks.is_empty();
             lines.push(
                 h_flex()

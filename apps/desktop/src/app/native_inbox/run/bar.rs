@@ -43,7 +43,7 @@ const BAR_EDGE: f32 = 11.0;
 /// The bar's buttons' distance from the item over them, and from the page's bottom.
 const BAR_TOP: f32 = 5.0;
 const BAR_FOOT: f32 = 6.0;
-const BAR_BUTTON: f32 = 30.0;
+pub(super) const BAR_BUTTON: f32 = 30.0;
 /// The bar with the line over it.
 pub(super) const BAR_HEIGHT: f32 = BAR_TOP + BAR_BUTTON + BAR_FOOT + 1.0;
 /// Seats narrower than this can't be read beside a page's own buttons, which then float over the
@@ -378,6 +378,11 @@ impl InboxPage {
         let (least, over) = (least * chat_scale(), over * chat_scale());
         let field =
             modal_text_area_skinned(p, &reply.input, skin, least, over, false, None, window, cx);
+        // Where several answers can be ticked, this is the only Send while the box is open.
+        let several = (self.run(cx).and_then(|run| self.run_item(&run)))
+            .is_some_and(|(_, row)| row["choices"].as_array().is_some_and(|all| !all.is_empty()));
+        let ready =
+            !several || !self.run_view.ticks.is_empty() || !self.run_reply_words(cx).is_empty();
         let row = h_flex()
             .w_full()
             .items_end()
@@ -401,7 +406,10 @@ impl InboxPage {
                 .key("\u{21b5}")
                 .look(Look::Primary)
                 .draw("inbox-run-reply-send", p)
-                .on_click(cx.listener(|this, _, _, cx| this.send_run_reply(cx))),
+                .when(!ready, |send| send.opacity(0.45))
+                .when(ready, |send| {
+                    send.on_click(cx.listener(|this, _, _, cx| this.send_run_reply(cx)))
+                }),
             );
         Some(row)
     }
@@ -692,8 +700,11 @@ impl InboxPage {
             &input,
             window,
             |this: &mut Self, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.send_run_reply(cx);
+                match event {
+                    InputEvent::PressEnter { .. } => this.send_run_reply(cx),
+                    // Its Send is dimmed while there is nothing to send.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 }
             },
         );
@@ -739,14 +750,10 @@ impl InboxPage {
             return;
         };
         let words = reply.input.read(cx).value().trim().to_string();
-        // Without words Comment + queue only queues, as in the chat's own box.
-        if words.is_empty() && reply.write != InboxWrite::Comment {
-            return;
-        }
-        if self.run_view.secret.is_some() {
-            self.reply_to_run_secret(words, cx);
-        } else {
+        if self.run_view.secret.is_none() {
             self.run_send_reply(cx);
+        } else if !words.is_empty() {
+            self.reply_to_run_secret(words, cx);
         }
     }
 }

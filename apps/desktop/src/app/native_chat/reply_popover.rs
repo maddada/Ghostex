@@ -1123,7 +1123,7 @@ impl NativeChatView {
                     return;
                 }
             }
-            if reply.is_empty() && question.send_label.is_none() {
+            if reply.is_empty() && picks.is_empty() && question.send_label.is_none() {
                 return;
             }
             // Its own command (a suggestion's Reply): the words as its `text`; Reply in chat box
