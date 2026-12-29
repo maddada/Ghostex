@@ -13,11 +13,12 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::claude_daemon::{self, DaemonResolution, SessionsDirStamp};
 use crate::link::{CallError, Link, ResolvedTarget};
 use crate::stdio::McpStdio;
 
@@ -30,8 +31,11 @@ const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(35 * 60);
 const TOOL_LIST_TIMEOUT: Duration = Duration::from_secs(120);
 /// Longer than the few minutes gxserver holds a wait for a change.
 const TOOL_WAIT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// How often a daemon-hosted Claude helper checks locally whether its attached Ghostex chat changed.
-const DAEMON_ATTACH_POLL: Duration = Duration::from_secs(1);
+/// Cheap local poll interval (known viewer liveness + `<config>/sessions` metadata only).
+const DAEMON_FAST_POLL: Duration = Duration::from_secs(1);
+/// Periodic full process-table scan interval for `claude attach` clients that write no session
+/// record; every `tools/list` and `tools/call` also resolves live before acting.
+const DAEMON_FULL_SCAN_INTERVAL: Duration = Duration::from_secs(10);
 
 type SessionKey = (String, String, String);
 
@@ -50,6 +54,9 @@ struct Server {
     watching_tools: AtomicBool,
     /// The resolved session and tool names the client was last given, to notice when either changes.
     listed: Mutex<Option<(Option<SessionKey>, Vec<String>)>>,
+    /// Cached daemon attachment state shared between the daemon watcher and the gxserver wait loop
+    /// so the wait loop sleeps on a condvar while unattached instead of scanning processes.
+    daemon_attached: (Mutex<Option<SessionKey>>, Condvar),
     /// gxserver's connectors revision at the last list, which the wait for a change starts from.
     revision: AtomicU64,
     /// The client is not Claude Code or Codex (from `initialize`'s `clientInfo`), so tool schemas
@@ -72,16 +79,41 @@ impl Server {
         self.stdio.send(message);
     }
 
+    fn set_daemon_attached(&self, key: Option<SessionKey>) {
+        let (lock, cvar) = &self.daemon_attached;
+        let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if *guard != key {
+            *guard = key;
+            cvar.notify_all();
+        }
+    }
+
+    fn wait_until_daemon_attached(&self) {
+        let (lock, cvar) = &self.daemon_attached;
+        let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        while guard.is_none() {
+            guard = cvar.wait(guard).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
     /// One tool list. A refusal from gxserver (Connectors is off, the session is gone, or a
     /// daemon-hosted background chat is not attached to one Ghostex chat) is an empty list: the
     /// session has no connector tools. Only an unreachable gxserver is an error.
     fn list_tools_once(&self) -> Result<(Option<SessionKey>, Value), String> {
         let target = match self.link.resolve_target() {
             Ok(target) => target,
-            Err(CallError::Refused(_)) => return Ok((None, json!({ "tools": [] }))),
+            Err(CallError::Refused(_)) => {
+                if self.link.is_claude_daemon() {
+                    self.set_daemon_attached(None);
+                }
+                return Ok((None, json!({ "tools": [] })));
+            }
             Err(error) => return Err(error.to_string()),
         };
         let key = target.session_key();
+        if self.link.is_claude_daemon() {
+            self.set_daemon_attached(key.clone());
+        }
         match self.link.post_target(
             &target,
             "/api/listConnectorAgentTools",
@@ -125,16 +157,49 @@ impl Server {
     fn watch_for_changes(self: &Arc<Self>) {
         if self.link.is_claude_daemon() {
             let server = self.clone();
-            std::thread::spawn(move || loop {
-                std::thread::sleep(DAEMON_ATTACH_POLL);
-                let listed_key = {
-                    let listed = server.listed.lock().unwrap_or_else(PoisonError::into_inner);
-                    listed.as_ref().map(|(key, _)| key.clone())
-                };
-                if let Some(listed_key) = listed_key {
-                    let current = server.link.current_session_key();
-                    if current != listed_key {
-                        server.relist_if_changed();
+            std::thread::spawn(move || {
+                let mut known_viewer: Option<(u32, Option<i64>)> = None;
+                let mut last_sessions_stamp: Option<Option<SessionsDirStamp>> = None;
+                let mut last_full_scan: Option<Instant> = None;
+
+                loop {
+                    std::thread::sleep(DAEMON_FAST_POLL);
+                    let viewer_dead = known_viewer
+                        .is_some_and(|(pid, start)| !claude_daemon::viewer_still_alive(pid, start));
+                    let current_stamp = server
+                        .link
+                        .claude_daemon_config_dir()
+                        .and_then(claude_daemon::sessions_dir_stamp);
+                    let sessions_changed = last_sessions_stamp
+                        .as_ref()
+                        .is_some_and(|prev| *prev != current_stamp);
+                    let periodic_due = last_full_scan
+                        .is_none_or(|last| last.elapsed() >= DAEMON_FULL_SCAN_INTERVAL);
+                    if !viewer_dead && !sessions_changed && !periodic_due {
+                        continue;
+                    }
+
+                    last_sessions_stamp = Some(current_stamp);
+                    last_full_scan = Some(Instant::now());
+
+                    let (current_key, next_viewer) = match server.link.resolve_daemon_session() {
+                        Some(DaemonResolution::Attached(attached)) => {
+                            let start = claude_daemon::process_started_at_ms(attached.viewer_pid);
+                            (Some(attached.key()), Some((attached.viewer_pid, start)))
+                        }
+                        _ => (None, None),
+                    };
+                    known_viewer = next_viewer;
+                    server.set_daemon_attached(current_key.clone());
+
+                    let listed_key = {
+                        let listed = server.listed.lock().unwrap_or_else(PoisonError::into_inner);
+                        listed.as_ref().map(|(key, _)| key.clone())
+                    };
+                    if let Some(listed_key) = listed_key {
+                        if current_key != listed_key {
+                            server.relist_if_changed();
+                        }
                     }
                 }
             });
@@ -143,11 +208,10 @@ impl Server {
         std::thread::spawn(move || {
             let mut pause = RETRY_FIRST;
             loop {
-                std::thread::sleep(WAIT_SPACING);
-                if server.link.is_claude_daemon() && server.link.current_session_key().is_none() {
-                    std::thread::sleep(DAEMON_ATTACH_POLL);
-                    continue;
+                if server.link.is_claude_daemon() {
+                    server.wait_until_daemon_attached();
                 }
+                std::thread::sleep(WAIT_SPACING);
                 let seen = server.revision.load(Ordering::SeqCst);
                 match server.link.post(
                     "/api/waitConnectorAgentTools",
@@ -163,6 +227,9 @@ impl Server {
                         if now != seen {
                             server.relist_if_changed();
                         }
+                    }
+                    Err(CallError::Refused(_)) if server.link.is_claude_daemon() => {
+                        server.set_daemon_attached(None);
                     }
                     Err(_) => {
                         std::thread::sleep(pause);
@@ -511,6 +578,7 @@ pub fn run() {
         calls: Mutex::new(HashMap::new()),
         watching_tools: AtomicBool::new(false),
         listed: Mutex::new(None),
+        daemon_attached: (Mutex::new(None), Condvar::new()),
         revision: AtomicU64::new(0),
         portable_schemas: AtomicBool::new(false),
     });

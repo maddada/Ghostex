@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde_json::Value;
 
@@ -163,17 +164,29 @@ pub(crate) fn parent_is_ghostex_tools_mcp_in(inspector: &dyn ProcessInspector) -
         && args.get(2).map(String::as_str) == Some("mcp")
 }
 
+/// Reads the current process environment without panicking when any variable is not valid UTF-8.
+fn own_environment() -> Vec<(String, String)> {
+    env::vars_os()
+        .map(|(key, value)| {
+            (
+                key.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect()
+}
+
 /// Detects whether this process runs inside Claude Code's background daemon.
 pub fn detect_hosted_context() -> HostedContext {
     let inspector = os::OsInspector::new();
-    let own_env: Vec<(String, String)> = env::vars().collect();
+    let own_env = own_environment();
     detect_hosted_context_in(&inspector, &own_env)
 }
 
 /// Resolves the current process's Claude daemon context and attached Ghostex chat.
 pub fn resolve_current_daemon_session() -> DaemonResolution {
     let inspector = os::OsInspector::new();
-    let own_env: Vec<(String, String)> = env::vars().collect();
+    let own_env = own_environment();
     let context = detect_hosted_context_in(&inspector, &own_env);
     resolve_context_in(&inspector, &context)
 }
@@ -193,10 +206,65 @@ pub fn resolve_context(context: &HostedContext) -> DaemonResolution {
     }
 }
 
-/// Resolves the attached Ghostex chat for a known `(config_dir, job)` pair.
+/// Resolves the attached Ghostex chat for a known `(config_dir, job)` pair (strict: refuses on
+/// multiple viewers or simultaneous outside-Ghostex viewers).
 pub fn resolve_job_session(config_dir: &Path, job: &str) -> DaemonResolution {
     let inspector = os::OsInspector::new();
     resolve_job_session_in(&inspector, config_dir, job)
+}
+
+/// Resolves the newest Ghostex chat attached to `(config_dir, job)` for status hooks.
+/// Unlike [`resolve_job_session`], multiple Ghostex viewers during a hand-over or an extra viewer
+/// outside Ghostex do not drop status events: the newest Ghostex pane wins.
+pub fn resolve_job_session_for_hook(config_dir: &Path, job: &str) -> Option<AttachedSession> {
+    let inspector = os::OsInspector::new();
+    resolve_job_session_for_hook_in(&inspector, config_dir, job)
+}
+
+/// Lightweight metadata fingerprint of `<config_dir>/sessions` (directory mtime plus each `.json`
+/// entry's name, byte length and mtime). Reads zero file contents and scans zero processes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionsDirStamp {
+    dir_modified: Option<SystemTime>,
+    entries: Vec<(String, u64, Option<SystemTime>)>,
+}
+
+/// Reads a lightweight metadata fingerprint of `<config_dir>/sessions` for cheap 1-second change
+/// detection without scanning the process table.
+pub fn sessions_dir_stamp(config_dir: &Path) -> Option<SessionsDirStamp> {
+    let dir = config_dir.join("sessions");
+    let dir_modified = fs::metadata(&dir)
+        .ok()
+        .and_then(|meta| meta.modified().ok());
+    let read = fs::read_dir(&dir).ok()?;
+    let mut entries = Vec::new();
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".json") {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified = meta.and_then(|m| m.modified().ok());
+        entries.push((name, len, modified));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(SessionsDirStamp {
+        dir_modified,
+        entries,
+    })
+}
+
+/// Checks whether a single previously resolved viewer PID is still alive (and has the same start
+/// time when known), without scanning the full process table.
+pub fn viewer_still_alive(pid: u32, expected_start_ms: Option<i64>) -> bool {
+    os::viewer_still_alive(pid, expected_start_ms)
+}
+
+/// Reads a single process's start time in milliseconds since the Unix epoch without scanning the
+/// full process table.
+pub fn process_started_at_ms(pid: u32) -> Option<i64> {
+    os::process_started_at_ms(pid)
 }
 
 /// Reads the current `gxs_` session token for `(project_id, session_id)` from the `security.json`
@@ -222,24 +290,35 @@ pub fn detect_hosted_context_in(
     inspector: &dyn ProcessInspector,
     own_env: &[(String, String)],
 ) -> HostedContext {
-    if let Some((config_dir, job)) = job_from_env(own_env) {
-        return HostedContext::DaemonJob { config_dir, job };
-    }
-    let kind_is_bg = env_value(own_env, "CLAUDE_CODE_SESSION_KIND")
-        .is_some_and(|value| value.eq_ignore_ascii_case("bg"));
-    let daemon_ancestor = find_claude_daemon_ancestor(inspector, inspector.current_pid());
-    if let Some(ancestor_pid) = daemon_ancestor {
-        if let Some(ancestor_env) = inspector.environment(ancestor_pid) {
-            if let Some((config_dir, job)) = job_from_env(&ancestor_env) {
+    match nearest_host_ancestor(inspector, inspector.current_pid()) {
+        // A Ghostex pane (`zmx run` / `wmx serve-encoded`) nearer than any Claude daemon ancestor
+        // (or with no daemon ancestor at all) proves this process belongs to that pane, even if
+        // `CLAUDE_JOB_DIR` or `CLAUDE_CODE_SESSION_KIND` leaked in from a server started inside a
+        // background Claude.
+        Some(NearestHost::GhostexPane) => HostedContext::NotDaemonHosted,
+        Some(NearestHost::ClaudeDaemon(ancestor_pid)) => {
+            if let Some((config_dir, job)) = job_from_env(own_env) {
                 return HostedContext::DaemonJob { config_dir, job };
             }
+            if let Some(ancestor_env) = inspector.environment(ancestor_pid) {
+                if let Some((config_dir, job)) = job_from_env(&ancestor_env) {
+                    return HostedContext::DaemonJob { config_dir, job };
+                }
+            }
+            HostedContext::DaemonUnknownJob
         }
-        return HostedContext::DaemonUnknownJob;
+        None => {
+            if let Some((config_dir, job)) = job_from_env(own_env) {
+                return HostedContext::DaemonJob { config_dir, job };
+            }
+            let kind_is_bg = env_value(own_env, "CLAUDE_CODE_SESSION_KIND")
+                .is_some_and(|value| value.eq_ignore_ascii_case("bg"));
+            if kind_is_bg {
+                return HostedContext::DaemonUnknownJob;
+            }
+            HostedContext::NotDaemonHosted
+        }
     }
-    if kind_is_bg {
-        return HostedContext::DaemonUnknownJob;
-    }
-    HostedContext::NotDaemonHosted
 }
 
 pub fn resolve_context_in(
@@ -258,24 +337,28 @@ pub fn resolve_context_in(
     }
 }
 
-pub fn resolve_job_session_in(
+struct JobViewer {
+    pid: u32,
+    recency_ms: i64,
+}
+
+struct CollectedViewers {
+    has_live_bg: bool,
+    is_spare: bool,
+    is_unwatched: bool,
+    viewers: Vec<JobViewer>,
+}
+
+fn collect_job_viewers(
     inspector: &dyn ProcessInspector,
     config_dir: &Path,
     job: &str,
-) -> DaemonResolution {
-    let job = job.trim();
-    if job.is_empty() || !is_safe_job_id(job) {
-        return DaemonResolution::Unattached {
-            job: None,
-            watched_unknown_viewer: false,
-        };
-    }
-
+) -> CollectedViewers {
     let mut has_live_bg = false;
     let mut is_spare = false;
     let mut is_unwatched = false;
     let mut live_bg_jobs = HashSet::new();
-    let mut viewers: Vec<u32> = Vec::new();
+    let mut viewers: Vec<JobViewer> = Vec::new();
     let mut seen_viewers: HashSet<u32> = HashSet::new();
 
     if let Ok(entries) = fs::read_dir(config_dir.join("sessions")) {
@@ -295,12 +378,9 @@ pub fn resolve_job_session_in(
             };
             let proc_start = record["procStart"].as_str();
             let started_at_ms = record["startedAt"].as_i64();
+            let proc_started_ms = inspector.process_started_at_ms(pid);
             if !inspector.is_alive(pid, proc_start)
-                || !record_matches_process_start(
-                    inspector.process_started_at_ms(pid),
-                    started_at_ms,
-                    proc_start,
-                )
+                || !record_matches_process_start(proc_started_ms, started_at_ms, proc_start)
             {
                 continue;
             }
@@ -326,7 +406,12 @@ pub fn resolve_job_session_in(
                         && is_claude_process(inspector, pid) =>
                 {
                     if seen_viewers.insert(pid) {
-                        viewers.push(pid);
+                        let recency_ms = record["updatedAt"]
+                            .as_i64()
+                            .or(started_at_ms)
+                            .or(proc_started_ms)
+                            .unwrap_or(0);
+                        viewers.push(JobViewer { pid, recency_ms });
                     }
                 }
                 _ => {}
@@ -334,45 +419,71 @@ pub fn resolve_job_session_in(
         }
     }
 
+    if !is_spare && !is_unwatched {
+        // Also include live `claude attach <target>` clients in the same CLAUDE_CONFIG_DIR: they
+        // write no `<config>/sessions/<pid>.json` record of their own.
+        for (pid, argv) in inspector.claude_attach_candidates() {
+            let exe = inspector.executable_path(pid);
+            let Some(target) = attach_target_with_exe(&argv, exe.as_deref()) else {
+                continue;
+            };
+            if !viewer_matches_config_dir(inspector, pid, config_dir) {
+                continue;
+            }
+            if !attach_target_matches_job(config_dir, &target, job, &live_bg_jobs) {
+                continue;
+            }
+            if seen_viewers.insert(pid) {
+                let recency_ms = inspector.process_started_at_ms(pid).unwrap_or(0);
+                viewers.push(JobViewer { pid, recency_ms });
+            }
+        }
+    }
+
+    CollectedViewers {
+        has_live_bg,
+        is_spare,
+        is_unwatched,
+        viewers,
+    }
+}
+
+pub fn resolve_job_session_in(
+    inspector: &dyn ProcessInspector,
+    config_dir: &Path,
+    job: &str,
+) -> DaemonResolution {
+    let job = job.trim();
+    if job.is_empty() || !is_safe_job_id(job) {
+        return DaemonResolution::Unattached {
+            job: None,
+            watched_unknown_viewer: false,
+        };
+    }
+
+    let collected = collect_job_viewers(inspector, config_dir, job);
+
     // A pre-warmed spare or unwatched background session has no active viewer, even if an
     // interactive Claude still keeps a stale `parkedJobId` while viewing another job in Agents View.
-    if is_spare || is_unwatched {
+    if collected.is_spare || collected.is_unwatched {
         return DaemonResolution::Unattached {
             job: Some(job.to_string()),
             watched_unknown_viewer: false,
         };
     }
 
-    // Also include live `claude attach <target>` clients in the same CLAUDE_CONFIG_DIR: they write
-    // no `<config>/sessions/<pid>.json` record of their own.
-    for (pid, argv) in inspector.claude_attach_candidates() {
-        let exe = inspector.executable_path(pid);
-        let Some(target) = attach_target_with_exe(&argv, exe.as_deref()) else {
-            continue;
-        };
-        if !viewer_matches_config_dir(inspector, pid, config_dir) {
-            continue;
-        }
-        if !attach_target_matches_job(config_dir, &target, job, &live_bg_jobs) {
-            continue;
-        }
-        if seen_viewers.insert(pid) {
-            viewers.push(pid);
-        }
-    }
-
-    if viewers.is_empty() {
+    if collected.viewers.is_empty() {
         return DaemonResolution::Unattached {
             job: Some(job.to_string()),
-            watched_unknown_viewer: has_live_bg,
+            watched_unknown_viewer: collected.has_live_bg,
         };
     }
 
     let mut sessions: BTreeMap<(String, String, String), u32> = BTreeMap::new();
     let mut outside_count = 0usize;
 
-    for pid in viewers {
-        match owning_ghostex_pane(inspector, pid)
+    for viewer in collected.viewers {
+        match owning_ghostex_pane(inspector, viewer.pid)
             .as_deref()
             .and_then(parse_ghostex_session_name)
         {
@@ -383,7 +494,7 @@ pub fn resolve_job_session_in(
                         project_id.to_string(),
                         session_id.to_string(),
                     ))
-                    .or_insert(pid);
+                    .or_insert(viewer.pid);
             }
             None => {
                 outside_count += 1;
@@ -408,6 +519,62 @@ pub fn resolve_job_session_in(
         read_viewer_session_env(inspector, viewer_pid, &server_id, &project_id, &session_id);
 
     DaemonResolution::Attached(AttachedSession {
+        server_id,
+        project_id,
+        session_id,
+        viewer_pid,
+        base_url,
+        auth_token_file,
+        ghostex_home,
+        dev_port,
+        session_token,
+    })
+}
+
+pub fn resolve_job_session_for_hook_in(
+    inspector: &dyn ProcessInspector,
+    config_dir: &Path,
+    job: &str,
+) -> Option<AttachedSession> {
+    let job = job.trim();
+    if job.is_empty() || !is_safe_job_id(job) {
+        return None;
+    }
+
+    let collected = collect_job_viewers(inspector, config_dir, job);
+    if collected.is_spare || collected.is_unwatched {
+        return None;
+    }
+
+    let mut best: Option<(i64, u32, String, String, String)> = None;
+    for viewer in collected.viewers {
+        let Some((server_id, project_id, session_id)) = owning_ghostex_pane(inspector, viewer.pid)
+            .as_deref()
+            .and_then(parse_ghostex_session_name)
+            .map(|(s, p, g)| (s.to_string(), p.to_string(), g.to_string()))
+        else {
+            continue;
+        };
+        let rank = (viewer.recency_ms, viewer.pid);
+        if best
+            .as_ref()
+            .is_none_or(|(best_ms, best_pid, ..)| rank > (*best_ms, *best_pid))
+        {
+            best = Some((
+                viewer.recency_ms,
+                viewer.pid,
+                server_id,
+                project_id,
+                session_id,
+            ));
+        }
+    }
+
+    let (_, viewer_pid, server_id, project_id, session_id) = best?;
+    let (base_url, auth_token_file, ghostex_home, dev_port, session_token) =
+        read_viewer_session_env(inspector, viewer_pid, &server_id, &project_id, &session_id);
+
+    Some(AttachedSession {
         server_id,
         project_id,
         session_id,
@@ -547,16 +714,49 @@ fn env_value(env: &[(String, String)], key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn find_claude_daemon_ancestor(inspector: &dyn ProcessInspector, start_pid: u32) -> Option<u32> {
+enum NearestHost {
+    ClaudeDaemon(u32),
+    GhostexPane,
+}
+
+fn nearest_host_ancestor(inspector: &dyn ProcessInspector, start_pid: u32) -> Option<NearestHost> {
     let mut current = start_pid;
     for _ in 0..64 {
         let parent = inspector.parent(current)?;
         if is_claude_daemon_process(inspector, parent) {
-            return Some(parent);
+            return Some(NearestHost::ClaudeDaemon(parent));
+        }
+        if is_ghostex_pane_host(inspector, parent) {
+            return Some(NearestHost::GhostexPane);
         }
         current = parent;
     }
     None
+}
+
+fn is_ghostex_pane_host(inspector: &dyn ProcessInspector, pid: u32) -> bool {
+    let Some(stem) = inspector.executable_stem(pid) else {
+        return false;
+    };
+    let stem = stem.trim_start_matches('-').to_ascii_lowercase();
+    let stem = stem.strip_suffix(".exe").unwrap_or(&stem);
+    if stem == "zmx" {
+        return inspector
+            .arguments(pid)
+            .and_then(|args| {
+                (args.get(1).map(String::as_str) == Some("run"))
+                    .then(|| args.get(2).cloned())
+                    .flatten()
+            })
+            .is_some_and(|name| parse_ghostex_session_name(&name).is_some());
+    }
+    if stem == "wmx" {
+        return inspector
+            .arguments(pid)
+            .and_then(|args| wmx_host_session_name_from_args(&args))
+            .is_some_and(|name| parse_ghostex_session_name(&name).is_some());
+    }
+    false
 }
 
 fn is_claude_daemon_process(inspector: &dyn ProcessInspector, pid: u32) -> bool {

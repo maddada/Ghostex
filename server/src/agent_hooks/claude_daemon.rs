@@ -1,12 +1,11 @@
 //! Claude hooks fired inside Claude Code's background daemon, routed to the Ghostex terminal
 //! attached to their conversation.
 
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-};
+use std::{env, fs, path::PathBuf};
 
-use ghostex_agent_tools::claude_daemon::{resolve_job_session, DaemonResolution};
+use ghostex_agent_tools::claude_daemon::{
+    detect_hosted_context, resolve_job_session_for_hook, HostedContext,
+};
 use serde_json::Value;
 
 use super::event_mapping::env_string;
@@ -35,28 +34,22 @@ pub(crate) fn route_claude_daemon_hook(agent_key: &str) -> ClaudeDaemonHook {
     {
         return ClaudeDaemonHook::NotDaemonHosted;
     }
-    let Some(job) = env_string("CLAUDE_JOB_DIR").and_then(|dir| {
-        Path::new(&dir)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-    }) else {
+    let HostedContext::DaemonJob { config_dir, job } = detect_hosted_context() else {
         return ClaudeDaemonHook::NotDaemonHosted;
     };
-    match resolve_job_session(&claude_config_dir(), &job) {
-        DaemonResolution::Attached(attached) => {
-            if !super::ancestor_session::adopt_zmx_session_routing(&attached.zmx_name()) {
-                return ClaudeDaemonHook::Unattached;
-            }
-            if let Some(base_url) = attached.base_url {
-                env::set_var("GHOSTEX_GXSERVER_BASE_URL", base_url);
-            }
-            if let Some(auth_file) = attached.auth_token_file {
-                env::set_var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", auth_file);
-            }
-            ClaudeDaemonHook::Attached
-        }
-        _ => ClaudeDaemonHook::Unattached,
+    let Some(attached) = resolve_job_session_for_hook(&config_dir, &job) else {
+        return ClaudeDaemonHook::Unattached;
+    };
+    if !super::ancestor_session::adopt_zmx_session_routing(&attached.zmx_name()) {
+        return ClaudeDaemonHook::Unattached;
     }
+    if let Some(base_url) = attached.base_url {
+        env::set_var("GHOSTEX_GXSERVER_BASE_URL", base_url);
+    }
+    if let Some(auth_file) = attached.auth_token_file {
+        env::set_var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", auth_file);
+    }
+    ClaudeDaemonHook::Attached
 }
 
 /// CDXC:SessionIdentity 2026-10-16 WHY:

@@ -8,7 +8,7 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -175,6 +175,22 @@ impl Link {
 
     pub fn is_claude_daemon(&self) -> bool {
         matches!(self.mode, LinkMode::ClaudeDaemon(_))
+    }
+
+    pub fn claude_daemon_config_dir(&self) -> Option<&Path> {
+        match &self.mode {
+            LinkMode::ClaudeDaemon(HostedContext::DaemonJob { config_dir, .. }) => {
+                Some(config_dir.as_path())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn resolve_daemon_session(&self) -> Option<DaemonResolution> {
+        match &self.mode {
+            LinkMode::ClaudeDaemon(hosted) => Some(claude_daemon::resolve_context(hosted)),
+            LinkMode::Static { .. } => None,
+        }
     }
 
     /// Current live `(server_id, project_id, session_id)` for a daemon-hosted session, or `None`

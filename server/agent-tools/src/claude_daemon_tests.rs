@@ -908,3 +908,333 @@ fn parent_is_ghostex_tools_mcp_matches_only_direct_tools_mcp_parent() {
     );
     assert!(!parent_is_ghostex_tools_mcp_in(&from_bash));
 }
+
+#[test]
+fn ghostex_pane_nearer_than_daemon_beats_leaked_claude_job_dir_and_bg_kind() {
+    // gxserver started from inside a background Claude leaks CLAUDE_JOB_DIR and
+    // CLAUDE_CODE_SESSION_KIND=bg into an already-open Ghostex pane: the nearer zmx pane must win
+    // over both the leaked env vars AND the older claude daemon ancestor above gxserver.
+    let mut inspector = FakeInspector::new(500);
+    inspector.add(
+        10,
+        FakeProc {
+            parent: None,
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into(), "--bg-pty-host".into()],
+            env: vec![("CLAUDE_JOB_DIR".into(), "/cfg/jobs/job_outer".into())],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.add(
+        20,
+        FakeProc {
+            parent: Some(10),
+            stem: "gxserver".into(),
+            path: None,
+            args: vec!["gxserver".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.add(
+        30,
+        FakeProc {
+            parent: Some(20),
+            stem: "zmx".into(),
+            path: None,
+            args: vec!["zmx".into(), "run".into(), "S9-P2-G2".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.add(
+        40,
+        FakeProc {
+            parent: Some(30),
+            stem: "codex".into(),
+            path: None,
+            args: vec!["codex".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.add(
+        500,
+        FakeProc {
+            parent: Some(40),
+            stem: "ghostex-mcp".into(),
+            path: None,
+            args: vec!["ghostex-mcp".into(), "connectors".into(), "mcp".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+
+    let leaked_env = vec![
+        ("CLAUDE_JOB_DIR".into(), "/cfg/jobs/job_outer".into()),
+        ("CLAUDE_CODE_SESSION_KIND".into(), "bg".into()),
+    ];
+    assert_eq!(
+        detect_hosted_context_in(&inspector, &leaked_env),
+        HostedContext::NotDaemonHosted
+    );
+
+    // Same for Windows wmx serve-encoded pane nearer than daemon.
+    let mut win_inspector = FakeInspector::new(600);
+    win_inspector.add(
+        10,
+        FakeProc {
+            parent: None,
+            stem: "claude.exe".into(),
+            path: None,
+            args: vec!["claude.exe".into(), "--bg-pty-host".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    // base64 of {"name":"S9-P2-G2"} = eyJuYW1lIjoiUzktUDItRzIifQ==
+    win_inspector.add(
+        30,
+        FakeProc {
+            parent: Some(10),
+            stem: "wmx.exe".into(),
+            path: None,
+            args: vec![
+                "wmx.exe".into(),
+                "serve-encoded".into(),
+                "eyJuYW1lIjoiUzktUDItRzIifQ==".into(),
+            ],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    win_inspector.add(
+        600,
+        FakeProc {
+            parent: Some(30),
+            stem: "ghostex.exe".into(),
+            path: None,
+            args: vec!["ghostex.exe".into(), "agents".into(), "whoami".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    assert_eq!(
+        detect_hosted_context_in(&win_inspector, &leaked_env),
+        HostedContext::NotDaemonHosted
+    );
+}
+
+#[test]
+fn daemon_nearer_than_starter_zmx_pane_still_detects_daemon_job() {
+    // When Chat 1 starts Claude's daemon from inside zmx run S1-P1-G1, the daemon's child
+    // sees claude --bg-pty-host nearer than Chat 1's zmx pane, so it IS detected as DaemonJob.
+    let mut inspector = FakeInspector::new(400);
+    add_zmx_pane(&mut inspector, 10, 11, "S1-P1-G1");
+    inspector.add(
+        20,
+        FakeProc {
+            parent: Some(11),
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into(), "daemon".into(), "run".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.add(
+        30,
+        FakeProc {
+            parent: Some(20),
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into(), "--bg-pty-host".into()],
+            env: vec![("CLAUDE_JOB_DIR".into(), "/cfg/jobs/job_real".into())],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.add(
+        400,
+        FakeProc {
+            parent: Some(30),
+            stem: "ghostex-mcp".into(),
+            path: None,
+            args: vec!["ghostex-mcp".into(), "connectors".into(), "mcp".into()],
+            env: vec![],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    assert_eq!(
+        detect_hosted_context_in(&inspector, &[]),
+        HostedContext::DaemonJob {
+            config_dir: PathBuf::from("/cfg"),
+            job: "job_real".into(),
+        }
+    );
+}
+
+#[test]
+fn hook_resolution_picks_newest_ghostex_pane_during_handover_and_with_outside_viewer() {
+    let cfg = temp_claude_dir("hook-handover");
+    fs::write(
+        cfg.join("sessions/100.json"),
+        json!({
+            "pid": 100,
+            "kind": "interactive",
+            "parkedJobId": "job1",
+            "updatedAt": 1_000_000
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        cfg.join("sessions/200.json"),
+        json!({
+            "pid": 200,
+            "kind": "interactive",
+            "parkedJobId": "job1",
+            "updatedAt": 2_000_000
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let mut inspector = FakeInspector::new(900);
+    add_zmx_pane(&mut inspector, 10, 11, "S1-P1-G1");
+    add_zmx_pane(&mut inspector, 20, 21, "S1-P2-G2");
+    inspector.add(
+        100,
+        FakeProc {
+            parent: Some(11),
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into()],
+            env: vec![("GHOSTEX_GLOBAL_SESSION_REF".into(), "S1:P1:G1".into())],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.add(
+        200,
+        FakeProc {
+            parent: Some(21),
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into()],
+            env: vec![
+                ("GHOSTEX_GLOBAL_SESSION_REF".into(), "S1:P2:G2".into()),
+                (
+                    "GHOSTEX_GXSERVER_BASE_URL".into(),
+                    "http://127.0.0.1:58999".into(),
+                ),
+            ],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    // Also attach an outside-Ghostex terminal with an even newer start time.
+    inspector.add(
+        300,
+        FakeProc {
+            parent: None,
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into(), "attach".into(), "job1".into()],
+            env: vec![("CLAUDE_CONFIG_DIR".into(), cfg.display().to_string())],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.set_started_at_ms(300, 9_000_000);
+
+    // Strict connector resolution refuses as Ambiguous (2 Ghostex chats + 1 outside terminal).
+    assert!(matches!(
+        resolve_job_session_in(&inspector, &cfg, "job1"),
+        DaemonResolution::Ambiguous {
+            viewer_count: 3,
+            ..
+        }
+    ));
+
+    // Hook resolution ignores outside terminals and picks the newest Ghostex pane (S1:P2:G2).
+    let hook_target = resolve_job_session_for_hook_in(&inspector, &cfg, "job1")
+        .expect("hook resolution should pick newest Ghostex pane");
+    assert_eq!(hook_target.global_ref(), "S1:P2:G2");
+    assert_eq!(
+        hook_target.base_url.as_deref(),
+        Some("http://127.0.0.1:58999")
+    );
+
+    // When a still-newer `claude attach` opens inside a third Ghostex pane, hooks pick it too.
+    add_zmx_pane(&mut inspector, 30, 31, "S1-P3-G3");
+    inspector.add(
+        350,
+        FakeProc {
+            parent: Some(31),
+            stem: "claude".into(),
+            path: None,
+            args: vec!["claude".into(), "attach".into(), "job1".into()],
+            env: vec![
+                ("CLAUDE_CONFIG_DIR".into(), cfg.display().to_string()),
+                ("GHOSTEX_GLOBAL_SESSION_REF".into(), "S1:P3:G3".into()),
+            ],
+            alive: true,
+            proc_start: None,
+        },
+    );
+    inspector.set_started_at_ms(350, 3_000_000);
+    let hook_target = resolve_job_session_for_hook_in(&inspector, &cfg, "job1")
+        .expect("hook resolution should pick newest attach client");
+    assert_eq!(hook_target.global_ref(), "S1:P3:G3");
+
+    fs::remove_dir_all(&cfg).unwrap();
+}
+
+#[test]
+fn sessions_dir_stamp_detects_added_changed_and_removed_session_files() {
+    let cfg = temp_claude_dir("stamp");
+    let s0 = sessions_dir_stamp(&cfg);
+    assert!(s0.is_some());
+
+    let p = cfg.join("sessions/42.json");
+    fs::write(&p, r#"{"pid":42,"kind":"bg","unwatched":true}"#).unwrap();
+    let s1 = sessions_dir_stamp(&cfg);
+    assert_ne!(s0, s1);
+
+    // Same contents unchanged -> same stamp.
+    assert_eq!(s1, sessions_dir_stamp(&cfg));
+
+    // Mutating file (e.g. removing "unwatched":true when a chat attaches) changes stamp.
+    fs::write(&p, r#"{"pid":42,"kind":"bg"}"#).unwrap();
+    let s2 = sessions_dir_stamp(&cfg);
+    assert_ne!(s1, s2);
+
+    fs::remove_file(&p).unwrap();
+    let s3 = sessions_dir_stamp(&cfg);
+    assert_ne!(s2, s3);
+
+    fs::remove_dir_all(&cfg).unwrap();
+}
+
+#[test]
+fn viewer_still_alive_tracks_current_process_and_rejects_mismatched_start() {
+    let pid = std::process::id();
+    let start = process_started_at_ms(pid);
+    assert!(viewer_still_alive(pid, start));
+    if let Some(ms) = start {
+        assert!(!viewer_still_alive(pid, Some(ms - 10_000)));
+    }
+    assert!(!viewer_still_alive(0, None));
+}

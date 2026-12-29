@@ -43,6 +43,39 @@ impl OsInspector {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn process_started_at_ms(pid: u32) -> Option<i64> {
+    let (state, _, ticks) = OsInspector::stat_state_ppid_and_starttime(pid)?;
+    if state == 'Z' {
+        return None;
+    }
+    let boot_secs = OsInspector::boot_time_secs()?;
+    let hz = OsInspector::clock_ticks_per_sec()?;
+    let seconds = boot_secs.checked_add(ticks / hz)?;
+    i64::try_from(seconds).ok()?.checked_mul(1_000)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn viewer_still_alive(pid: u32, expected_start_ms: Option<i64>) -> bool {
+    if pid <= 1 {
+        return false;
+    }
+    // SAFETY: signal 0 only checks whether `pid` exists and is reachable.
+    if unsafe { libc::kill(pid as libc::pid_t, 0) } != 0 {
+        return false;
+    }
+    let Some((state, _, _)) = OsInspector::stat_state_ppid_and_starttime(pid) else {
+        return false;
+    };
+    if state == 'Z' {
+        return false;
+    }
+    match expected_start_ms {
+        Some(expected) => process_started_at_ms(pid) == Some(expected),
+        None => true,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
 impl ProcessInspector for OsInspector {
     fn current_pid(&self) -> u32 {
         std::process::id()
@@ -102,14 +135,7 @@ impl ProcessInspector for OsInspector {
     }
 
     fn process_started_at_ms(&self, pid: u32) -> Option<i64> {
-        let (state, _, ticks) = Self::stat_state_ppid_and_starttime(pid)?;
-        if state == 'Z' {
-            return None;
-        }
-        let boot_secs = Self::boot_time_secs()?;
-        let hz = Self::clock_ticks_per_sec()?;
-        let seconds = boot_secs.checked_add(ticks / hz)?;
-        i64::try_from(seconds).ok()?.checked_mul(1_000)
+        process_started_at_ms(pid)
     }
 
     fn claude_attach_candidates(&self) -> Vec<(u32, Vec<String>)> {
@@ -255,6 +281,42 @@ impl OsInspector {
 }
 
 #[cfg(target_os = "macos")]
+pub(super) fn process_started_at_ms(pid: u32) -> Option<i64> {
+    const MACOS_SZOMB: u32 = 5;
+    if pid <= 1 {
+        return None;
+    }
+    let info = OsInspector::bsd_info(pid)?;
+    if info.pbi_status == MACOS_SZOMB {
+        return None;
+    }
+    i64::try_from(info.pbi_start_tvsec).ok()?.checked_mul(1_000)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn viewer_still_alive(pid: u32, expected_start_ms: Option<i64>) -> bool {
+    const MACOS_SZOMB: u32 = 5;
+    if pid <= 1 {
+        return false;
+    }
+    let Some(info) = OsInspector::bsd_info(pid) else {
+        return false;
+    };
+    if info.pbi_status == MACOS_SZOMB {
+        return false;
+    }
+    match expected_start_ms {
+        Some(expected) => {
+            i64::try_from(info.pbi_start_tvsec)
+                .ok()
+                .and_then(|s| s.checked_mul(1_000))
+                == Some(expected)
+        }
+        None => true,
+    }
+}
+
+#[cfg(target_os = "macos")]
 impl ProcessInspector for OsInspector {
     fn current_pid(&self) -> u32 {
         std::process::id()
@@ -318,15 +380,7 @@ impl ProcessInspector for OsInspector {
     }
 
     fn process_started_at_ms(&self, pid: u32) -> Option<i64> {
-        const MACOS_SZOMB: u32 = 5;
-        if pid <= 1 {
-            return None;
-        }
-        let info = Self::bsd_info(pid)?;
-        if info.pbi_status == MACOS_SZOMB {
-            return None;
-        }
-        i64::try_from(info.pbi_start_tvsec).ok()?.checked_mul(1_000)
+        process_started_at_ms(pid)
     }
 
     fn claude_attach_candidates(&self) -> Vec<(u32, Vec<String>)> {
@@ -471,6 +525,10 @@ impl OsInspector {
         Some(String::from_utf16_lossy(units))
     }
 
+    /// Reads the target process's environment block from its PEB. Windows 64-bit LLP64 (`x86_64`
+    /// and `aarch64`) share identical `PEB` (`+0x20` `ProcessParameters`) and
+    /// `RTL_USER_PROCESS_PARAMETERS` (`+0x80` `Environment`, `+0x3F0` `EnvironmentSize`) offsets,
+    /// matching `server/src/accounts/process_login.rs`.
     #[cfg(target_pointer_width = "64")]
     fn peb_environment(pid: u32) -> Option<Vec<u8>> {
         use std::ffi::c_void;
@@ -560,6 +618,35 @@ impl OsInspector {
 }
 
 #[cfg(windows)]
+pub(super) fn process_started_at_ms(pid: u32) -> Option<i64> {
+    const UNIX_EPOCH_AS_FILETIME_MS: i64 = 11_644_473_600_000;
+    let filetime = OsInspector::created_filetime(pid)?;
+    Some((filetime / 10_000) as i64 - UNIX_EPOCH_AS_FILETIME_MS)
+}
+
+#[cfg(windows)]
+pub(super) fn viewer_still_alive(pid: u32, expected_start_ms: Option<i64>) -> bool {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    const STILL_ACTIVE: u32 = 259;
+    let Some(handle) = OsInspector::open_handle(pid, PROCESS_QUERY_LIMITED_INFORMATION) else {
+        return false;
+    };
+    let mut code = 0u32;
+    let ok = unsafe { GetExitCodeProcess(handle, &mut code) } != 0;
+    unsafe { CloseHandle(handle) };
+    if !ok || code != STILL_ACTIVE {
+        return false;
+    }
+    match expected_start_ms {
+        Some(expected) => process_started_at_ms(pid) == Some(expected),
+        None => true,
+    }
+}
+
+#[cfg(windows)]
 impl ProcessInspector for OsInspector {
     fn current_pid(&self) -> u32 {
         std::process::id()
@@ -614,6 +701,10 @@ impl ProcessInspector for OsInspector {
         }
     }
 
+    fn process_started_at_ms(&self, pid: u32) -> Option<i64> {
+        process_started_at_ms(pid)
+    }
+
     fn claude_attach_candidates(&self) -> Vec<(u32, Vec<String>)> {
         let mut out = Vec::new();
         for (&pid, (_, exe)) in &self.rows {
@@ -631,6 +722,26 @@ impl ProcessInspector for OsInspector {
         }
         out
     }
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    windows
+)))]
+pub(super) fn process_started_at_ms(_pid: u32) -> Option<i64> {
+    None
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    windows
+)))]
+pub(super) fn viewer_still_alive(_pid: u32, _expected_start_ms: Option<i64>) -> bool {
+    false
 }
 
 #[cfg(not(any(

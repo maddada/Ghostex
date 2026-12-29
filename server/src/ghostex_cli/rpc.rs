@@ -527,9 +527,6 @@ fn with_agent_caller(pathname: &str, body: &Value) -> Option<Value> {
 /// The session this CLI runs in, from the variables Ghostex sets in every session, only when
 /// proven by a `gxs_` session token or by running inside a Ghostex session pane.
 pub fn caller_session_from_env() -> Option<String> {
-    if crate::agent_hooks::claude_daemon_cli_refusal().is_some() {
-        return None;
-    }
     let env_session = [
         "GHOSTEX_GLOBAL_SESSION_REF",
         "GHOSTEX_NATIVE_SESSION_ID",
@@ -972,9 +969,6 @@ pub fn local_gxserver_server_id() -> Option<String> {
 }
 
 pub fn resolve_gxserver_server_target(flags: &Flags, params: &Value) -> CliResult<Target> {
-    if let Some(reason) = crate::agent_hooks::claude_daemon_cli_refusal() {
-        return Err(CliError::Other(reason.to_string()));
-    }
     let server = flags
         .text("server")
         .or_else(|| std::env::var("GHOSTEX_GXSERVER_SERVER").ok())
@@ -1161,9 +1155,6 @@ Inside a Ghostex session the CLI speaks as that session, with the `gxs_` token g
 CDXC:Secrets 2026-11-18: a Codex whose environment policy hides `GHOSTEX_SESSION_TOKEN` from its commands still speaks as its session: the CLI reads the token, as it starts, from the `codex` process of the pane that owns its process tree, before this function runs (agent_hooks/ancestor_session.rs `adopt_ancestor_session_for_cli`).
 */
 pub fn read_local_gxserver_auth_token() -> CliResult<String> {
-    if let Some(reason) = crate::agent_hooks::claude_daemon_cli_refusal() {
-        return Err(CliError::Other(reason.to_string()));
-    }
     if let Some(token) = std::env::var(crate::security::SESSION_TOKEN_ENV)
         .ok()
         .map(|token| token.trim().to_string())
