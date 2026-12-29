@@ -181,7 +181,8 @@ pub(crate) fn set_later(
     let mut until = read_until(&db, project_id, session_id);
     let ends_at = snooze_end.filter(|_| later);
     if let Some(map) = until.as_object_mut() {
-        map.retain(|_, at| at.as_i64().is_some_and(|at| at > now_ms()));
+        // An end of another one that has passed stays until `refresh` brings that one back: without
+        // it, it would be put off For later with no end.
         match ends_at {
             Some(at) => {
                 map.insert(id.to_string(), json!(at));
