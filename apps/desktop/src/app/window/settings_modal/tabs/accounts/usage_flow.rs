@@ -76,6 +76,16 @@ fn job_active(job: &Value) -> bool {
 }
 
 impl AccountsTab {
+    /// Reconnect of an account Ghostex shows the usage of. Antigravity on a connected computer
+    /// signs in through its CLI there, in the second step of Add account.
+    pub(crate) fn reconnect_usage_account(&mut self, account: &Account, cx: &mut Context<Self>) {
+        if account.provider() == "antigravity" && self.shown_machine_name(cx).is_some() {
+            self.open_cli_login_step("antigravity", cx);
+        } else {
+            self.start_usage_sign_in(&account.provider(), Some(account.id()), cx);
+        }
+    }
+
     /// Starts signing in to `provider`, or signing `account_id` in again.
     pub(crate) fn start_usage_sign_in(
         &mut self,

@@ -478,6 +478,11 @@ impl AccountsTab {
         if operation != "cliLoginStatus" {
             step.error = None;
         }
+        // Cancel also ends a login that was running before this step opened: the "signed out" it
+        // answers with starts no new one.
+        if operation == "cliLoginCancel" {
+            step.started = true;
+        }
         let provider = step.provider;
         let (this, computer) = (cx.weak_entity(), self.shown_computer(cx));
         AccountsClient::call(

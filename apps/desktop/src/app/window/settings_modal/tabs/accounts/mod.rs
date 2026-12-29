@@ -385,15 +385,8 @@ impl AccountsTab {
         });
         self.pending_reconnect = None;
         match account {
-            Some(account)
-                if account.provider() == "antigravity" && self.shown_machine_name(cx).is_some() =>
-            {
-                self.open_cli_login_step("antigravity", cx)
-            }
             // A Cursor, Antigravity or Copilot account signs in through its own flow (its Sign in again).
-            Some(account) if account.usage_only() => {
-                self.start_usage_sign_in(&account.provider(), Some(account.id()), cx)
-            }
+            Some(account) if account.usage_only() => self.reconnect_usage_account(&account, cx),
             Some(account) => self.start_reconnect(&account, cx),
             None => {}
         }
