@@ -1576,6 +1576,7 @@
  "Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.": "На этом компьютере выполнен выход из Grok Build или срок входа истёк, поэтому Ghostex не может прочитать его использование.",
  "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here.": "Grok Build работает с одним аккаунтом на компьютер: с тем, в который он здесь вошёл. Ghostex показывает использование его тарифа на боковой панели и здесь.",
  "Group by tags": "Группировать по тегам",
+ "Group deleted": "Группа удалена",
  "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.": "Группируйте проекты по зонам и переключайтесь между ними с помощью ряда значков вверху боковой панели или смахиванием. На новых установках зоны выключены. При выключении ваши сохранённые зоны остаются.",
  "Guards & limits": "Защита и ограничения",
  "HTML, SVG and PDF": "HTML, SVG и PDF",

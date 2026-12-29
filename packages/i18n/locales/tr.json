@@ -1570,6 +1570,7 @@
  "Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.": "Bu bilgisayardaki Grok Build'in oturumu kapalı veya süresi dolmuş, bu yüzden Ghostex kullanımını okuyamıyor.",
  "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here.": "Grok Build, bilgisayar başına tek hesapla çalışır: burada oturum açtığı hesap. Ghostex plan kullanımını kenar çubuğunda ve burada gösterir.",
  "Group by tags": "Etiketlere göre grupla",
+ "Group deleted": "Grup silindi",
  "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.": "Projeleri Alanlar olarak gruplayın ve kenar çubuğunun üstündeki simge sırasından veya kaydırarak aralarında geçiş yapın. Yeni kurulumlarda Alanlar kapalı başlar. Kapatmak kayıtlı Alanlarınızı korur.",
  "Guards & limits": "Korumalar ve sınırlar",
  "HTML, SVG and PDF": "HTML, SVG ve PDF",

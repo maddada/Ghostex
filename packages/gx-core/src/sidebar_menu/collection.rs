@@ -161,11 +161,9 @@ pub fn collection_menu(input: &CollectionMenuInput<'_>) -> Vec<MenuItem> {
         "eye-off",
         "hide",
     ));
-    menu.push(
-        intent("Delete Group", "trash", "ungroup")
-            .with_danger()
-            .with_confirm(),
-    );
+    // CDXC:Projects 2026-12-29 DECISION:
+    // User, asked which small removals should go without "Are you sure?" like the rail's separator: "Link and project group". Both go on the first press and their notice has Undo. Deleting a group closes no chat.
+    menu.push(intent("Delete Group", "trash", "ungroup").with_danger());
     menu.push(MenuItem {
         label: Some("Close All Sessions".to_string()),
         icon: Some("x".to_string()),
