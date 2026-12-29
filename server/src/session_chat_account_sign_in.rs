@@ -31,12 +31,68 @@ const SIGN_IN_WAIT: Duration = Duration::from_secs(30 * 60);
 /// A Reconnect started from a session's card, by `projectId:sessionId`.
 struct SignIn {
     job_id: Option<String>,
+    account_id: String,
     /// The account as the card names it.
     label: String,
     error: Option<String>,
 }
 
 static SIGN_INS: LazyLock<Mutex<HashMap<String, SignIn>>> = LazyLock::new(Default::default);
+static RESTARTING_ACCOUNTS: LazyLock<Mutex<HashMap<String, usize>>> =
+    LazyLock::new(Default::default);
+
+struct AccountRestartGuard {
+    account_id: String,
+}
+
+impl AccountRestartGuard {
+    fn new(account_id: &str) -> Self {
+        if let Ok(mut map) = RESTARTING_ACCOUNTS.lock() {
+            *map.entry(account_id.to_string()).or_insert(0) += 1;
+        }
+        Self {
+            account_id: account_id.to_string(),
+        }
+    }
+}
+
+impl Drop for AccountRestartGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = RESTARTING_ACCOUNTS.lock() {
+            if let Some(count) = map.get_mut(&self.account_id) {
+                if *count <= 1 {
+                    map.remove(&self.account_id);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+}
+
+/// Whether a chat-card or Settings sign-in for `account_id` is currently running or restarting
+/// its sessions, so the recovery pass must leave running chats on that account to it.
+pub(crate) fn sign_in_in_progress(state: &AppState, account_id: &str, provider: Provider) -> bool {
+    if RESTARTING_ACCOUNTS
+        .lock()
+        .is_ok_and(|map| map.get(account_id).copied().unwrap_or(0) > 0)
+    {
+        return true;
+    }
+    if SIGN_INS.lock().is_ok_and(|sign_ins| {
+        sign_ins
+            .values()
+            .any(|sign_in| sign_in.job_id.is_some() && sign_in.account_id == account_id)
+    }) {
+        return true;
+    }
+    crate::accounts::setup::active_for_account(state, account_id, provider)
+}
+
+#[cfg(test)]
+pub(crate) fn hold_sign_in_for_test(account_id: &str) -> impl Drop {
+    AccountRestartGuard::new(account_id)
+}
 
 fn key(project_id: &str, session_id: &str) -> String {
     format!("{project_id}:{session_id}")
@@ -265,7 +321,19 @@ fn setup(state: &AppState, params: Value) -> Result<Vec<Value>, DomainStateError
 }
 
 #[crate::one_copy]
-async fn lifecycle(state: &AppState, project_id: &str, session_id: &str, path: &str) -> bool {
+pub(crate) async fn lifecycle(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    path: &str,
+) -> bool {
+    #[cfg(test)]
+    if let Some(ok) =
+        crate::accounts::login_expired::test_lifecycle::invoke(project_id, session_id, path)
+    {
+        crate::session_chat_options::forget_session_chat_options(state, project_id, session_id);
+        return ok;
+    }
     let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
     let ok = crate::server::handle_zmx_lifecycle_http(
         state,
@@ -308,6 +376,7 @@ pub(crate) async fn reconnect(
             session_key.clone(),
             SignIn {
                 job_id: Some(String::new()),
+                account_id: String::new(),
                 label: String::new(),
                 error: None,
             },
@@ -335,9 +404,12 @@ pub(crate) async fn reconnect(
             ),
             &[],
         );
+        let guard = AccountRestartGuard::new(&plan.account.id);
         let state = state.clone();
         tokio::spawn(async move {
-            restart_sessions(&state, &project_id, &session_id, &plan, false).await
+            restart_sessions(&state, &project_id, &session_id, &plan, false).await;
+            drop(guard);
+            state.accounts.recovery.wake_all();
         });
         return Ok(());
     }
@@ -356,6 +428,7 @@ pub(crate) async fn reconnect(
             session_key,
             SignIn {
                 job_id: Some(job_id.clone()),
+                account_id: plan.account.id.clone(),
                 label: account_label(&plan.account),
                 error: None,
             },
@@ -470,6 +543,9 @@ async fn finish(
             _ => {}
         }
     };
+    let restart_guard = outcome
+        .is_ok()
+        .then(|| AccountRestartGuard::new(&plan.account.id));
     let owned = state.clone();
     let params = json!({"operation": "setupAcknowledge", "owner": owner, "jobId": job_id});
     let _ = tokio::task::spawn_blocking(move || setup(&owned, params)).await;
@@ -481,9 +557,12 @@ async fn finish(
             }
             // Its chats ran on the long-lasting token: they all go over to the sign-in there.
             if crate::accounts::long_token::night_cover::moves_chats(&plan.account.id) {
+                drop(restart_guard);
                 return;
             }
             restart_sessions(state, project_id, session_id, &plan, slept).await;
+            drop(restart_guard);
+            state.accounts.recovery.wake_all();
         }
         Err(error) => {
             if slept {
@@ -494,6 +573,7 @@ async fn finish(
                     session_key,
                     SignIn {
                         job_id: None,
+                        account_id: plan.account.id.clone(),
                         label: account_label(&plan.account),
                         error: Some(error.clone()),
                     },
@@ -541,6 +621,7 @@ fn sessions_to_restart(
             .first()
             .is_some_and(|(project, id)| (pid, sid) == (project.as_str(), id.as_str()))
             || session["lifecycleState"].as_str() != Some("running")
+            || crate::accounts::login_expired::session_busy(&session)
             || crate::accounts::session_identity::display_account_id(
                 &registry,
                 account.provider,
@@ -590,6 +671,7 @@ pub(crate) fn signed_in_from_settings(state: &AppState, account_id: &str) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
+    let guard = AccountRestartGuard::new(account_id);
     let (state, account_id) = (state.clone(), account_id.to_string());
     runtime.spawn(async move {
         let owned = state.clone();
@@ -607,7 +689,25 @@ pub(crate) fn signed_in_from_settings(state: &AppState, account_id: &str) {
         if let Ok(Some((sessions, account))) = waiting {
             restart(&state, sessions, &account, false).await;
         }
+        drop(guard);
+        state.accounts.recovery.wake_all();
     });
+}
+
+#[cfg(test)]
+pub(crate) async fn restart_for_test(
+    state: &AppState,
+    clicked: Option<(String, String)>,
+    account: &SavedAccount,
+) {
+    let guard = AccountRestartGuard::new(&account.id);
+    let owned = state.clone();
+    let acc = account.clone();
+    let sessions = tokio::task::spawn_blocking(move || sessions_to_restart(&owned, clicked, &acc))
+        .await
+        .unwrap_or_default();
+    restart(state, sessions, account, false).await;
+    drop(guard);
 }
 
 /// Restarts `sessions` on their own conversations; `slept` when the first already sleeps.
@@ -623,9 +723,13 @@ async fn restart(
         if index == 0 && slept {
             continue;
         }
+        let switch_lock = crate::acp::channel::session_switch_lock(pid, sid);
+        let _switch_guard = switch_lock.lock().await;
         lifecycle(state, pid, sid, "/api/sleepSession").await;
     }
     for (pid, sid) in &sessions {
+        let switch_lock = crate::acp::channel::session_switch_lock(pid, sid);
+        let _switch_guard = switch_lock.lock().await;
         let owned = state.clone();
         let (p, s) = (pid.clone(), sid.clone());
         let cleared = tokio::task::spawn_blocking(move || {
