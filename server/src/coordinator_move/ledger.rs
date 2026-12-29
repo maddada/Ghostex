@@ -77,11 +77,6 @@ impl State {
     fn of(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|state| state.name() == name)
     }
-
-    /// The move isn't over on this computer: its chat, history and files must stay as they are.
-    pub(crate) fn is_open(self) -> bool {
-        matches!(self, Self::Packed | Self::Released | Self::Received)
-    }
 }
 
 /// The chat on the other computer.
@@ -338,7 +333,9 @@ impl Lineage {
     }
 
     /// This copy was made from `other`, so it is the later one. When neither of two follows from
-    /// the other, only the user can say which one goes on.
+    /// the other, only the user can say which one goes on. The app asks this of both computers'
+    /// answers (apps/desktop gx_store/coordinator_carry.rs).
+    #[cfg(test)]
     pub(crate) fn follows(&self, other: &Self) -> bool {
         self.line.contains(&other.id)
     }

@@ -58,8 +58,8 @@ pub(super) struct Parcel {
     pub(super) to_name: String,
     /// [`Contents`], zipped, in one string with its hash: whatever a computer on the way does with
     /// JSON, it comes as it was sent or not at all.
-    contents: String,
-    contents_hash: String,
+    pub(super) contents: String,
+    pub(super) contents_hash: String,
     /// The messages of its queue that are in it. One that comes later is sent after it
     /// (leaving.rs `late_messages`).
     pub(super) queued: Vec<String>,

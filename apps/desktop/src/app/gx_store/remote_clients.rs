@@ -232,6 +232,11 @@ impl RemoteClients {
         &self.tabs
     }
 
+    /// The computers this app is or was connected to in this run.
+    pub(super) fn machine_ids(&self) -> impl Iterator<Item = &String> {
+        self.clients.keys()
+    }
+
     pub(super) fn client(&self, machine_id: &str) -> Option<&GxClient> {
         self.clients
             .get(machine_id)

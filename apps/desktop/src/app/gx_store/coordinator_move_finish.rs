@@ -146,7 +146,7 @@ async fn tell_workers<R: Clone>(
 impl GhostexGpuiApp {
     /// This computer and those connected to it now.
     fn computers_for_moves(&self) -> Vec<Computer<Remote>> {
-        let others = self.gx_store.remote.clients.keys();
+        let others = self.gx_store.remote.machine_ids();
         let machines = others.map(|id| MachineId::Remote(id.clone()));
         std::iter::once(MachineId::Local)
             .chain(machines)
