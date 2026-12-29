@@ -1559,6 +1559,7 @@
  "Grok Build on this computer is signed out or its sign-in expired, so Ghostex can't read its usage.": "这台电脑上的 Grok Build 已退出登录或登录已过期，因此 Ghostex 无法读取其用量。",
  "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here.": "每台电脑上的 Grok Build 只能使用一个账户：即它在这里所登录的账户。Ghostex 会在侧边栏和这里显示其套餐用量。",
  "Group by tags": "按标签分组",
+ "Group deleted": "分组已删除",
  "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.": "将项目归入空间，并通过侧边栏顶部的一行图标或滑动在空间之间切换。新安装时空间默认关闭。关闭此项会保留你已保存的空间。",
  "Guards & limits": "防护与限制",
  "HTML, SVG and PDF": "HTML、SVG 和 PDF",
