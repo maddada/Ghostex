@@ -26,6 +26,10 @@ use super::{GpuiVisualPageModalWindow, frame};
 
 mod desktop;
 
+#[cfg(target_os = "linux")]
+pub(super) use desktop::stand_on_its_screen;
+#[cfg(target_os = "linux")]
+pub(crate) use desktop::stand_where_left;
 use desktop::{Desktop, Screen};
 
 /// The centered window's share of the main window's width and height.
@@ -328,12 +332,14 @@ impl GpuiVisualPageModalWindow {
             Some(kept) => self.hold_window_fit(kept, window, cx),
             None => {
                 self.follow_window_fit(window, cx);
+                #[cfg(target_os = "linux")]
+                stand_where_left(window, cx);
             }
         }
     }
 
     /// A page window that was put aside is back: centered over where the main window is now, or
-    /// filling the screen it filled while there is one.
+    /// filling the screen it filled while there is one. One placed by hand is where it was left.
     pub(crate) fn renew_window_fit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(placed) = &self.window_fit.placed {
             let kept = KeptFit {
@@ -341,6 +347,9 @@ impl GpuiVisualPageModalWindow {
                 ..placed.kept
             };
             self.hold_window_fit(kept, window, cx);
+        } else {
+            #[cfg(target_os = "linux")]
+            stand_where_left(window, cx);
         }
     }
 

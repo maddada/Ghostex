@@ -4,7 +4,10 @@
 //! untouched, and stops the program after a while without a call.
 //!
 //! CDXC:Connectors 2026-12-28 DECISION:
-//! User (Q3443, "build", in t3code's shape): "Start connectors only when used" is a switch, off by default, that puts this relay in the place of the connectors in an agent's own settings. Every chat keeps a program of its own; one is never shared between chats. A connector can be set to start with every chat instead.
+//! User (Q3443, "build", in t3code's shape): "Start connectors only when used" puts this relay in the place of the connectors in an agent's own settings. Every chat keeps a program of its own; one is never shared between chats. A connector can be set to start with every chat instead.
+//!
+//! CDXC:Connectors 2026-12-29 DECISION:
+//! User (Q3531, "default-on"): "Start connectors only when used" is on by default (supersedes Q3443's off-by-default).
 //!
 //! CDXC:Connectors 2026-12-28 WHY:
 //! The agent can't wait for the program at its start (that is the memory this saves), so what it asks then comes from the last time the program ran. The saved copy is per agent and protocol version, because a connector may answer Claude and Codex differently, and Codex refuses a version it did not ask for. `server/discover`, the newer protocol's first question, is refused like a connector that doesn't know it would: both Claude Code 2.1.358 and Codex 0.180.0 then ask the older `initialize`, which every connector answers.
