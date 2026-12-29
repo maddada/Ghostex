@@ -2264,6 +2264,7 @@
  "One-year sign-in": "Вход на год",
  "Online": "В сети",
  "Online computers cut it off right away. One that’s offline still trusts it until it’s back. Its SSH login and saved connection stay.": "Компьютеры в сети отключат его сразу. Те, что не в сети, будут доверять ему, пока не вернутся. Его вход SSH и сохранённое подключение останутся.",
+ "Online · blocked by “{entry}” in Saved computers": "В сети · заблокировано записью «{entry}» в разделе «Сохранённые компьютеры»",
  "Online · off in its connection settings": "В сети · выключено в его настройках подключения",
  "Only a signed-in owner": "Только вошедший владелец",
  "Only agents that work in this project have these. Add skill can put one here.": "Эти навыки есть только у агентов, которые работают в этом проекте. Кнопкой «Добавить навык» можно поместить сюда ещё один.",

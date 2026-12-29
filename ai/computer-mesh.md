@@ -52,6 +52,8 @@ The user's decision (2026-12-25): "The phone asks, a computer approves". `/api/m
 
 One switch per computer. Agents pass between two computers only while both are on, and every older veto still counts: Saved computers, server links, an approved pair that is off, a damaged settings or mesh file. Off covers older links to that computer too, in both directions, and stays when one of the two leaves the mesh. A switch nobody touched leaves older links as they were.
 
+A saved computer that is switched off speaks for its own computer only (the user's decision, 2026-12-29). When no server id is recorded for it, `connected_computers/saved_computers.rs` compares what is saved, without connecting: address, name, Easy Connect key. No match, no veto. Settings › Devices names the entry that blocks (`blockedBy`).
+
 - An off counts until an on that names it by its id, so an on signed without knowing about it can't undo it. The id hangs on a random number, so nobody can name an off before it was made.
 - A computer that turned itself off can only be turned on there.
 - `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with (on; the dialog that connects it from the list shows the switch). Connecting a computer shows no switch, so one that was removed or shut off before comes back with it off.

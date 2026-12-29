@@ -402,14 +402,31 @@ impl State {
         let member = named.next().ok_or(Closed::NotInMesh)?;
         self.allowed(member)?;
         let joined = self.saved.joined.as_ref().ok_or(Closed::NotInMesh)?;
-        if !pairs::saved_access_permits(&self.paths, server_id, joined.settings_recovery.as_deref())
-        {
+        let recovery = joined.settings_recovery.as_deref();
+        if pairs::saved_access_permits(&self.paths, &self.peer(member), recovery).is_err() {
             return Err(Closed::Vetoed);
         }
         if !self.checked_lately() {
             return Err(Closed::Checking);
         }
         Ok(member)
+    }
+
+    /// `member` as Saved computers may know it, its doors included.
+    fn peer<'a>(&self, member: &'a Listed) -> pairs::Peer<'a> {
+        let mut peer = pairs::Peer::from(&member.member.end);
+        if let Some(door) = self.easy.doors().get(&member.id) {
+            peer.also_at.push(door.address);
+            peer.also_at.extend(door.backup);
+            (peer.also_at).extend(door.tailscale.map(|at| at.ip().to_string()));
+        }
+        peer
+    }
+
+    /// The entry in Saved computers here that keeps agents off `member`, by its name.
+    fn blocked_by(&self, member: &Listed) -> Option<String> {
+        let recovery = self.saved.joined.as_ref()?.settings_recovery.as_deref();
+        pairs::saved_access_permits(&self.paths, &self.peer(member), recovery).err()?
     }
 
     /// Whether the mesh forbids agents between here and `server_id` on every link.

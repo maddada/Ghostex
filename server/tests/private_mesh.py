@@ -171,6 +171,19 @@ def exercise(a, b, c, d):
     c.change("access", server="SMc", on=True)
     until("On again", lambda: reaches(b, c) and reaches(c, a))
 
+    old = dict(id="remote-old", name="Old VM", sshHost="192.0.2.7", disabled=True)
+    b.ask("save", rows=[old])
+    until("A switched-off saved computer that is none of them blocks none of them",
+          lambda: reaches(b, c) and reaches(c, b) and reaches(b, a) and reaches(a, b), 5)
+    b.ask("save", rows=[dict(old, computerServerId="SMc")])
+    until("One that is C blocks C, both ways", lambda: refused(b, c) and refused(c, b))
+    assert reaches(b, a) and reaches(a, b)
+    about = b.members()
+    assert about["SMc"]["blockedBy"] == "Old VM" and about["SMa"]["blockedBy"] is None
+    passed("and only C, and B says which entry does it")
+    b.ask("save", rows=[])
+    until("Entry removed: C is back", lambda: reaches(b, c) and reaches(c, b))
+
     a.sleep()
     assert reaches(b, c, "Direct") and reaches(c, b, "Direct")
     passed("Hub asleep: B and C carry on directly")

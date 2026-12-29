@@ -2271,6 +2271,7 @@
  "One-year sign-in": "Inicio de sesión de un año",
  "Online": "En línea",
  "Online computers cut it off right away. One that’s offline still trusts it until it’s back. Its SSH login and saved connection stay.": "Los equipos en línea lo cortan de inmediato. Uno sin conexión sigue confiando en él hasta que vuelva. Su inicio de sesión SSH y su conexión guardada se conservan.",
+ "Online · blocked by “{entry}” in Saved computers": "En línea · bloqueado por «{entry}» en Equipos guardados",
  "Online · off in its connection settings": "En línea · desactivado en sus ajustes de conexión",
  "Only a signed-in owner": "Solo un propietario con la sesión iniciada",
  "Only agents that work in this project have these. Add skill can put one here.": "Solo los agentes que trabajan en este proyecto tienen estas. Con Añadir skill puedes poner una aquí.",

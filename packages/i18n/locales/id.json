@@ -2310,6 +2310,7 @@
  "One-year sign-in": "Login satu tahun",
  "Online": "Online",
  "Online computers cut it off right away. One that’s offline still trusts it until it’s back. Its SSH login and saved connection stay.": "Komputer yang online langsung memutusnya. Komputer yang offline masih memercayainya sampai online lagi. Login SSH dan koneksi tersimpannya tetap ada.",
+ "Online · blocked by “{entry}” in Saved computers": "Online · diblokir oleh “{entry}” di Komputer tersimpan",
  "Online · off in its connection settings": "Online · mati di pengaturan koneksinya",
  "Only a signed-in owner": "Hanya pemilik yang sudah masuk",
  "Only agents that work in this project have these. Add skill can put one here.": "Hanya agen yang bekerja di proyek ini yang punya skill ini. Tambah skill bisa menaruhnya di sini.",
