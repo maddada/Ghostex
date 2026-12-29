@@ -769,6 +769,17 @@ fn status_target(parsed: &ParsedArgs) -> CliResult<(Value, Flags, bool)> {
             }
         },
     };
+    // Of a project on several computers, the one that can be read now; `--computer` names one.
+    if flag_text(&parsed.flags, "computer").is_none() {
+        let joined = joined_mains(&base)
+            .into_iter()
+            .find(|project| project["projectId"] == json!(project_id));
+        if let Some(project) = joined {
+            let main = agents::text(&project["writeTo"], "globalRef");
+            let (session, flags) = resolve_session(main, &base)?;
+            return Ok((session, flags, false));
+        }
+    }
     let listed = call_gxserver_rpc(
         "/api/listCoordinators",
         &json!({ "projectId": project_id }),
