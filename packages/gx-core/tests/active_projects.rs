@@ -40,7 +40,7 @@ fn chat(project: &str, id: &str, extra: Value) -> Value {
         "lifecycleState": "running",
         "createdAt": DAYS_AGO,
         "updatedAt": AN_HOUR_AGO,
-        "lastInteractionAt": AN_HOUR_AGO,
+        "meaningfulActivityAt": AN_HOUR_AGO,
     });
     let object = chat.as_object_mut().expect("an object");
     object.extend(extra.as_object().expect("an object").clone());
@@ -202,7 +202,7 @@ fn as_reported() -> Core {
                 chat(
                     "release",
                     "sleeper",
-                    json!({ "lastInteractionAt": DAYS_AGO }),
+                    json!({ "meaningfulActivityAt": DAYS_AGO }),
                 ),
                 chat("shop-old", "start.sh", json!({ "kind": "terminal" })),
             ],
@@ -285,7 +285,7 @@ fn the_unified_sidebar_lists_the_same_and_keeps_the_threads_under_the_coordinato
 #[test]
 fn a_project_another_projects_coordinator_works_in_stays_only_while_the_thread_works() {
     let projects = [("shop", "/home/me/shop"), ("site", "/home/me/site")];
-    let own = chat("site", "own", json!({ "lastInteractionAt": DAYS_AGO }));
+    let own = chat("site", "own", json!({ "meaningfulActivityAt": DAYS_AGO }));
     let working = thread("site", "T", json!({ "activity": "working" }));
     let lead = lead(json!({}));
     let chats = [lead.clone(), working.clone(), own.clone()];
