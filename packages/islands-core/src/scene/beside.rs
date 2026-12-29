@@ -20,6 +20,8 @@ impl Scene {
             return;
         }
         self.drag_cancel();
+        // A held gap knows its two columns by their numbers, and a new one can come between them.
+        self.resize_drop();
         self.finish_swipe();
         let by = by.and_then(|id| self.lanes.place(id));
         let lane = by.map(|place| place.lane);
