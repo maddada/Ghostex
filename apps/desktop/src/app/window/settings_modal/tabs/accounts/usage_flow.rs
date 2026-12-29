@@ -880,8 +880,12 @@ impl AccountsTab {
         // A signed-out entry's error is its sign-in card's, not the usage box's: with nothing else
         // to show, no box is drawn (an empty one sat under the card).
         let shows_error = account.usage_error().is_some() && account.status() != "loginRequired";
-        if !account.user_disabled() && (!bars.is_empty() || !details.is_empty() || shows_error) {
+        let reading = account.status() == "loading" && bars.is_empty() && details.is_empty();
+        if !account.user_disabled()
+            && (!bars.is_empty() || !details.is_empty() || shows_error || reading)
+        {
             let mut rows = usage_rows(p, &bars, window);
+            rows.extend(reading.then(|| settings_note_row(p, "Checking…")));
             rows.extend(details.into_iter().map(|(label, value)| {
                 h_flex()
                     .w_full()

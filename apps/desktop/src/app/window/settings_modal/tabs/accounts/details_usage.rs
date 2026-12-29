@@ -48,14 +48,20 @@ impl AccountsTab {
         let own_reading = account.raw["longToken"].is_null();
         let note = if let Some(error) = account.usage_error() {
             Some(account_text(&error, self.hide_emails(cx)))
-        } else if rows.is_empty() {
-            Some("No usage reading yet".to_string())
         } else {
-            (own_reading && account.raw["usageStale"] == true)
-                .then(|| "Last known usage. Refresh for a new reading.".to_string())
+            // An older reading says so by its age beside Refresh.
+            rows.is_empty().then(|| "No usage reading yet".to_string())
         };
-        rows.extend(note.map(|note| settings_note_row(p, note)));
-        let refresh = own_reading.then(|| self.render_refresh(p, "accounts-detail-refresh", cx));
+        // Without a reading, the room of the two rows that come with one.
+        let room = if rows.is_empty() { 81.0 } else { 0.0 };
+        rows.extend(note.map(|note| {
+            div()
+                .min_h(px(room))
+                .child(settings_note_row(p, note))
+                .into_any_element()
+        }));
+        let refresh = own_reading
+            .then(|| self.render_refresh(p, "accounts-detail-refresh", Some(account), cx));
         let draft = self.editor_draft(account);
         if let Some(count) = account.reset_credits() {
             let id = account.id();

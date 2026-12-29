@@ -8,12 +8,14 @@
 //! SEE-ALSO: apps/desktop/src/app/window/account_usage/computers.rs (the pop-up's Computers card).
 use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_list_item, settings_sized_button,
+    SizedButtonSize, SizedButtonVariant, keep_answer, last_answer, settings_list_item,
+    settings_sized_button,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_host_message, store_machine_gxserver_rpc};
 use super::super::machine_picker::store_choices;
 use super::AccountsTab;
+use super::client::{LIST, PAGE};
 use super::data::{Account, AccountsState};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, SharedString, div};
 use serde_json::{Value, json};
@@ -198,6 +200,20 @@ impl AccountsTab {
             .collect()
     }
 
+    /// Whether every connected computer has said how its accounts stand, or didn't answer.
+    pub(super) fn computers_known(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = self.client.read(cx).machine().map(str::to_string);
+        let choices = store_choices(self.store.read(cx));
+        choices
+            .into_iter()
+            .filter(|choice| choice.unavailable.is_none() && choice.machine_id != shown)
+            .map(|choice| self.computer_read(choice.machine_id.as_deref(), cx))
+            // All of them are asked at once.
+            .fold(true, |known, read| {
+                known && !matches!(read, ComputerRead::Reading)
+            })
+    }
+
     /// `machine`'s accounts as last read, starting a read when there is none or it is old.
     fn computer_read(&mut self, machine: Option<&str>, cx: &mut Context<Self>) -> ComputerRead {
         let key = machine.unwrap_or("local").to_string();
@@ -209,7 +225,15 @@ impl AccountsTab {
             let previous = self.computer_reads.get(&key).map(|(read, _)| read.clone());
             self.computer_reads.insert(
                 key.clone(),
-                (previous.unwrap_or(ComputerRead::Reading), Instant::now()),
+                (
+                    previous
+                        .or_else(|| {
+                            let raw = last_answer(PAGE, machine, LIST)?;
+                            Some(ComputerRead::Read(AccountsState { raw }))
+                        })
+                        .unwrap_or(ComputerRead::Reading),
+                    Instant::now(),
+                ),
             );
             self.read_computer(
                 machine.map(str::to_string),
@@ -230,14 +254,17 @@ impl AccountsTab {
         let key = machine.clone().unwrap_or_else(|| "local".into());
         store_machine_gxserver_rpc(
             &self.store.clone(),
-            machine.as_deref(),
+            machine.clone().as_deref(),
             "/api/agentAccounts",
             params,
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     let read = match result {
-                        Ok(state) => ComputerRead::Read(AccountsState { raw: state }),
+                        Ok(state) => {
+                            keep_answer(PAGE, machine.as_deref(), LIST, state.clone());
+                            ComputerRead::Read(AccountsState { raw: state })
+                        }
                         Err(_) => ComputerRead::Failed,
                     };
                     page.computer_reads.insert(key, (read, Instant::now()));

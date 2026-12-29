@@ -425,8 +425,14 @@ impl AccountsTab {
         }
         blocks.extend(self.detail_usage(p, account, window, cx));
         blocks.extend(self.render_uses(p, account, busy, window, cx));
-        blocks.extend(self.render_sign_ins(p, account, cx));
-        blocks.extend(self.render_last_rows(p, account, accounts, &draft, busy, hide, window, cx));
+        if self.sign_ins_known(account, cx) {
+            blocks.extend(self.render_sign_ins(p, account, cx));
+            blocks.extend(
+                self.render_last_rows(p, account, accounts, &draft, busy, hide, window, cx),
+            );
+        } else {
+            blocks.extend(self.render_sign_ins_waiting(p));
+        }
         v_flex()
             .id(SharedString::from(format!("account-{id}-detail")))
             .w_full()

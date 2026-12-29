@@ -70,17 +70,18 @@ impl AccountsTab {
             ),
             None => "Gx works with the AI plans you already have.".to_string(),
         };
+        self.settle_page(cx);
         let page = page
             .child(air_intro(&p, intro))
             // Reading, a failure or a helper to install, as Gx Max says it.
-            .children(self.render_accounts_section(cx));
+            .children(self.render_accounts_section(true, cx));
         let Some(data) = data else {
             return page;
         };
         let accounts: Vec<Account> = PROVIDERS
             .iter()
             .chain(USAGE_PROVIDERS.iter())
-            .flat_map(|provider| data.listed(provider))
+            .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();
         let rows: Vec<_> = accounts
             .iter()
@@ -107,6 +108,7 @@ impl AccountsTab {
             .when(several, |page| {
                 page.child(air_card(&p, vec![self.air_go_on(&p, &data, cx)]))
             })
+            .children(self.render_accounts_section(false, cx))
     }
 
     fn air_go_on(

@@ -13,12 +13,14 @@
 //! tabs/cloud_boxes/cloud_logins.rs (the same token for boxes).
 use super::super::super::super::native_modal_kit::{hsla, tr_text};
 use super::super::super::fields::{
-    ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
-    settings_list_item, settings_open_row, settings_section, settings_sized_button, switch_control,
+    ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, keep_answer,
+    last_answer, setting_row, settings_list_item, settings_open_row, settings_section,
+    settings_sized_button, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::super::cloud_boxes::CLAUDE_TOKENS_URL;
+use super::client::PAGE;
 use super::data::Account;
 use super::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
 use super::widgets::account_text;
@@ -39,6 +41,7 @@ const DESCRIPTION: &str = "One approval a year. It can stand in when the sign-in
 const NIGHT_COVER_HINT: &str =
     "When no other account can take its chats, they carry on with it until you sign in again.";
 const TITLE: &str = "One-year sign-in";
+const TOKENS: &str = "tokens";
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 /// While an approval or a computer's answer is awaited.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
@@ -54,6 +57,8 @@ pub(crate) struct LongTokens {
     /// The computer whose accounts these are; `None` is this one.
     machine: Option<String>,
     tokens: Vec<LongToken>,
+    /// They are known, or gxserver said why they aren't.
+    known: bool,
     read_at: Option<Instant>,
     /// Newest request; an older one's answer is dropped.
     asked: u64,
@@ -133,9 +138,15 @@ impl AccountsTab {
                         cx.notify();
                         return;
                     }
+                    page.long_tokens.known = true;
                     match result {
                         Ok(value) => {
                             if let Ok(answer) = serde_json::from_value::<LongTokensResult>(value) {
+                                let mut kept = answer.long_tokens.clone();
+                                for token in &mut kept {
+                                    token.auth_url = None;
+                                }
+                                keep_answer(PAGE, machine.as_deref(), TOKENS, kept);
                                 page.long_tokens.tokens = answer.long_tokens;
                             }
                         }
@@ -247,6 +258,12 @@ impl AccountsTab {
                 ..LongTokens::default()
             };
         }
+        if !self.long_tokens.known
+            && let Some(tokens) = last_answer(PAGE, self.long_tokens.machine.as_deref(), TOKENS)
+        {
+            self.long_tokens.tokens = tokens;
+            self.long_tokens.known = true;
+        }
         if self
             .long_tokens
             .paste
@@ -268,6 +285,14 @@ impl AccountsTab {
             .iter()
             .find(|token| token.account_id == id)?;
         (!account.user_disabled() || token.state != LongTokenState::None).then(|| token.clone())
+    }
+
+    /// Whether its row in Sign-ins can be drawn as it stays.
+    pub(super) fn year_row_known(&mut self, account: &Account, cx: &mut Context<Self>) -> bool {
+        account.provider() != "claude" || {
+            self.long_token(account, cx);
+            self.long_tokens.known
+        }
     }
 
     /// The account's row in Sign-ins: how it stands, and the way to change it.

@@ -16,6 +16,19 @@ use gpui_component::h_flex;
 use serde_json::json;
 
 impl AccountsTab {
+    /// Whether every row of Sign-ins is known. What stands under them waits for that.
+    pub(super) fn sign_ins_known(&mut self, account: &Account, cx: &mut Context<Self>) -> bool {
+        let computers = self.computers_known(cx);
+        self.year_row_known(account, cx) && computers
+    }
+
+    /// Sign-ins until then.
+    pub(super) fn render_sign_ins_waiting(&self, p: &SettingsPalette) -> Option<AnyElement> {
+        let row = settings_list_item(p, None, None, "Checking…", None, None);
+        settings_section(p, "Sign-ins", None, None, vec![row])
+            .map(|section| section.into_any_element())
+    }
+
     pub(super) fn render_sign_ins(
         &mut self,
         p: &SettingsPalette,

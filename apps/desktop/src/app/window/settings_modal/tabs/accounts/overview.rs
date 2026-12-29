@@ -10,8 +10,8 @@
 //! SEE-ALSO: apps/mobile/app/src/accounts/AccountsScreen.tsx (the phone's Accounts screen).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    SizedButtonSize, SizedButtonVariant, settings_icon, settings_section, settings_sized_button,
-    settings_square_button,
+    RoomSide, SizedButtonSize, SizedButtonVariant, room_for, settings_icon, settings_section,
+    settings_sized_button, settings_square_button,
 };
 use super::super::super::page::TITLE_ROW_HEIGHT;
 use super::super::super::palette::SettingsPalette;
@@ -70,6 +70,7 @@ impl AccountsTab {
     pub(super) fn reset_navigation(&mut self, cx: &mut Context<Self>) {
         self.change_access = false;
         self.sign_ins_details = false;
+        self.settled.forget();
         self.open_menu = None;
         self.store.update(cx, |store, cx| {
             if store.is_searching() {
@@ -153,7 +154,7 @@ impl AccountsTab {
                 cx,
             ));
         } else if connected {
-            buttons.push(self.render_refresh(p, "accounts-overview-refresh", cx));
+            buttons.push(self.render_refresh(p, "accounts-overview-refresh", None, cx));
             if !self.sign_ins_denied(cx) {
                 buttons.push(settings_sized_button(
                     p,
@@ -184,43 +185,63 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    /// When usage was last read, and the button that reads it again.
+    /// When usage was last read, `of` one account or of any, and the button that reads it again.
     pub(super) fn render_refresh(
         &self,
         p: &SettingsPalette,
         id: &'static str,
+        of: Option<&Account>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (busy, refreshing, updated) = {
+        let (busy, refreshing, failed, updated) = {
             let client = self.client.read(cx);
             let updated = client
                 .data
                 .as_ref()
                 .into_iter()
                 .flat_map(AccountsState::accounts)
+                .filter(|account| of.is_none_or(|of| of.id() == account.id()))
                 .filter_map(|account| {
                     let at = account.raw["usageUpdatedAt"].as_str()?;
                     chrono::DateTime::parse_from_rfc3339(at).ok()
                 })
                 .max();
-            (client.busy, client.refreshing, updated)
+            let failed = client.data.is_some() && !client.error.is_empty();
+            (client.busy, client.refreshing, failed, updated)
         };
-        let words = if refreshing {
-            "Refreshing…".to_string()
+        const REFRESHING: &str = "Refreshing…";
+        // Where the reading's age stands; the reason is at the end of the page.
+        const FAILED: &str = "Couldn't read them";
+        let shown = if refreshing {
+            Some(REFRESHING.to_string())
+        } else if failed {
+            Some(FAILED.to_string())
         } else {
-            updated.map(updated_words).unwrap_or_default()
+            updated.map(updated_words)
         };
+        let words = |words: String| {
+            div()
+                .text_size(px(12.0))
+                .text_color(hsla(p.muted))
+                .whitespace_nowrap()
+                .child(tr_text(words))
+                .into_any_element()
+        };
+        let others = [
+            REFRESHING.to_string(),
+            FAILED.to_string(),
+            tr("Updated just now").to_string(),
+            tr_args("Updated {count} min ago", &[("count", "59")]),
+        ];
         h_flex()
             .flex_shrink_0()
             .gap(px(8.0))
             .items_center()
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(p.muted))
-                    .whitespace_nowrap()
-                    .child(tr_text(words)),
-            )
+            .child(room_for(
+                RoomSide::End,
+                shown.map(words),
+                others.map(words).into(),
+            ))
             .child(settings_square_button(
                 p,
                 id,
@@ -404,23 +425,6 @@ impl AccountsTab {
             },
             Pane::Rules(provider) => self.render_rules_pane(p, provider, data, window, cx),
         };
-        let body = if let Some((id, error)) = &self.client.read(cx).save_error
-            && matches!(&pane, Pane::Account(shown) | Pane::Added(shown) if shown == id)
-        {
-            v_flex()
-                .gap(px(8.0))
-                .w_full()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(hsla(p.destructive))
-                        .child(account_text(error, self.hide_emails(cx))),
-                )
-                .child(body)
-                .into_any_element()
-        } else {
-            body
-        };
         self.render_focused(p, back, body, cx)
     }
 
@@ -479,7 +483,7 @@ impl AccountsTab {
         let chats = self.sign_in_providers(cx);
         let usage: Vec<Account> = super::data::USAGE_PROVIDERS
             .iter()
-            .flat_map(|provider| data.listed(provider))
+            .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();
         let empty = usage.is_empty()
             && chats
@@ -506,7 +510,7 @@ impl AccountsTab {
             return sections;
         }
         for provider in chats.iter().copied() {
-            let accounts = data.listed(provider);
+            let accounts = self.settled.in_order(data.listed(provider));
             let year = (provider == "claude" && !accounts.is_empty())
                 .then(|| self.render_year_card(p, data, cx))
                 .flatten();
