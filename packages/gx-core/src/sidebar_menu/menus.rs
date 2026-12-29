@@ -895,9 +895,7 @@ impl<'a> SidebarMenus<'a> {
     }
 
     fn more_menu_over(&self, lanes: bool) -> Vec<MenuItem> {
-        let drawn = crate::sidebar_view::toggle_all_project_ids(
-            self.view.groups.iter().map(|group| &group.core.group_id),
-        );
+        let drawn = crate::sidebar_view::foldable_project_ids(self.view.groups.iter());
         navigation::more_menu(&navigation::MoreMenuInput {
             ui: &self.inputs.ui,
             settings: &self.inputs.settings,

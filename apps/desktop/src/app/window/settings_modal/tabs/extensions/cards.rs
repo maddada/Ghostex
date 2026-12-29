@@ -90,7 +90,10 @@ pub(crate) const EXTENSION_LIST_COLUMNS: usize = 1;
 
 pub(crate) fn page_column_width(window: &Window) -> f32 {
     let viewport = f32::from(window.viewport_size().width);
-    let area = viewport - 16.0 * 3.0 - super::super::super::rail::RAIL_WIDTH;
+    let area = viewport
+        - 16.0 * 3.0
+        - super::super::super::rail::RAIL_WIDTH
+        - super::super::super::rail::icon_rail_extra(window);
     (area - super::super::super::page::CONTENT_GUTTER * 2.0)
         .min(super::super::super::page::CONTENT_MAX_WIDTH)
         .max(0.0)

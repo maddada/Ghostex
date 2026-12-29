@@ -777,23 +777,16 @@ pub(crate) fn account_refusal(
 pub(crate) const ACCOUNT_UNAVAILABLE: &str = "accountUnavailable";
 /// xswap's data folder: `XSWAP_HOME`, else `codex-swap` in its platform data folder. Its saved Codex accounts are `accounts/<slot>` inside it.
 pub(crate) fn xswap_root(home: &Path) -> PathBuf {
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home.join(".local/share"));
+    let data_home = ghostex_paths::xdg_dir_for_home(home, "XDG_DATA_HOME", ".local/share");
     // CDXC:AgentProviders 2026-09-18 WHY:
     // xswap's registry is %LOCALAPPDATA%\codex-swap on Windows and $XDG_DATA_HOME/codex-swap elsewhere (its fsutil::default_data_dir).
     // Reading the POSIX location on Windows made every saved Codex account fail identity validation as changed or unavailable.
     let xswap_data_home = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or(data_home)
+        ghostex_paths::env_dir_for_home(home, "LOCALAPPDATA").unwrap_or(data_home)
     } else {
         data_home
     };
-    std::env::var_os("XSWAP_HOME")
-        .map(PathBuf::from)
+    ghostex_paths::env_dir_for_home(home, "XSWAP_HOME")
         .unwrap_or_else(|| xswap_data_home.join("codex-swap"))
 }
 

@@ -37,6 +37,8 @@ mod idle_compaction;
 mod idle_progress;
 mod idle_wait;
 mod import;
+pub(crate) mod joined_main;
+pub use joined_main::JOINED_MAIN_ENDPOINT;
 mod kept;
 mod last_line;
 mod later_hygiene;
@@ -120,9 +122,7 @@ pub use board::*;
 pub use brief::*;
 pub(crate) use card_wake::*;
 pub use card_words::*;
-pub(crate) use clear_yes::{
-    approval_in, approval_on_page, approval_with_note, note_agrees, Approval,
-};
+pub(crate) use clear_yes::{approval_on_page, approval_with_note, note_agrees, Approval};
 pub use close::*;
 pub use coming_pages::*;
 pub use compaction_policy::*;

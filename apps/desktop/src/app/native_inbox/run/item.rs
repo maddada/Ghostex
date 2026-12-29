@@ -25,7 +25,7 @@ use crate::app::native_chat::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{COMMAND_TEXT, ROW_TEXT, at, icon_at, icon_button};
-use crate::app::native_inbox::rows::text;
+use crate::app::native_inbox::rows::{row_rating, text};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
     MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
@@ -221,7 +221,7 @@ impl InboxPage {
                             .child(masked_string(run_title(&entry.row))),
                     )
                     .when(!from.is_empty(), |head| {
-                        head.child(small(masked_string(from), p))
+                        head.child(from_line(&entry.row, &entry.key, from, p))
                     })
                     .children(
                         (self.run(cx).and_then(|run| run.session(entry)))
@@ -595,6 +595,16 @@ pub(super) fn small(words: String, p: &ModalPalette) -> gpui::Div {
         .line_height(at(19.0))
         .text_color(hsla(p.muted))
         .child(words)
+}
+
+/// What the item is and who it is from, after its rating.
+pub(super) fn from_line(row: &Value, key: &str, from: &str, p: &ModalPalette) -> gpui::Div {
+    let words = crate::app::native_chat::without_rating(row, from);
+    h_flex()
+        .w_full()
+        .gap(at(8.0))
+        .children(row_rating("inbox-run-card-rating", key, row, p))
+        .child(small(masked_string(words), p).min_w_0())
 }
 
 /// An answer's words and what they mean, when that is more.

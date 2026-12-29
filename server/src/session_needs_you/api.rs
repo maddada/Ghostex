@@ -1094,7 +1094,7 @@ pub(crate) fn add_question_item(
     let free_text = answers.is_empty();
     let new = NewItem {
         title: title.to_string(),
-        detail: detail.to_string(),
+        detail: store::shortened_detail(detail),
         command: String::new(),
         answers,
         recommended: recommended.to_string(),
