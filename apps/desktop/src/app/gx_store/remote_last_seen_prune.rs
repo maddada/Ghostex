@@ -36,6 +36,9 @@ impl GhostexGpuiApp {
             |id| saved.contains(id) || super::linked::server(id).is_some(),
             cx,
         );
+        self.gx_store_retain_last_seen_machines(|machine_id| {
+            saved.contains(machine_id) || super::cloud_boxes::cloud_box_machine_known(machine_id)
+        });
         let now_ms = super::host::now_ms() as i64;
         let Ok(rows) = scan_record_raw(STORE, MACHINE_KEY_PREFIX, now_ms) else {
             return;
@@ -48,6 +51,7 @@ impl GhostexGpuiApp {
                 continue;
             };
             if !saved.contains(&machine_id) {
+                self.gx_store_forget_last_seen_machine(&machine_id);
                 let _ = remove_record(&key);
             }
         }

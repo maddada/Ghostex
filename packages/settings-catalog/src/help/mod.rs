@@ -293,6 +293,11 @@ fn number_range(key: &str) -> Option<NumberRange> {
             crate::data::MAX_POP_UP_SECONDS,
             1.0,
         ),
+        "chatComposerMinLines" => stepped(
+            crate::data::DEFAULT_CHAT_COMPOSER_MIN_LINES,
+            crate::data::MAX_CHAT_COMPOSER_MIN_LINES,
+            1.0,
+        ),
         "chatStatusLineFontSize" => stepped(
             crate::data::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
             crate::data::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,

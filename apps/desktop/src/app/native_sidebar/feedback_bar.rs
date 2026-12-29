@@ -81,12 +81,15 @@ impl GhostexGpuiApp {
             .map_or(1.0, |snapshot| {
                 super::appearance::SidebarAppearance::from_hud(&snapshot.hud, window).scale
             });
-        self.point_out_feedback_menu_row(press, scale, window, cx);
+        self.point_out_menu_row("feedback", MENU_NOTE, press, scale, window, cx);
     }
 
-    /// Opens the ☰ menu with its Send Bug / Feedback row pointed out, once, as the button goes.
-    fn point_out_feedback_menu_row(
+    /// Opens the ☰ menu with the row of `action` pointed out and `note` under it, as the button that
+    /// did the same goes.
+    pub(super) fn point_out_menu_row(
         &self,
+        action: &str,
+        note: &str,
         press: gpui::Point<gpui::Pixels>,
         scale: f32,
         window: &mut gpui::Window,
@@ -103,11 +106,11 @@ impl GhostexGpuiApp {
         );
         let Some(row) = items.as_array_mut().and_then(|rows| {
             rows.iter_mut()
-                .find(|row| row["command"]["action"] == "feedback")
+                .find(|row| row["command"]["action"] == action)
         }) else {
             return;
         };
-        row["detail"] = serde_json::Value::String(MENU_NOTE.to_string());
+        row["detail"] = serde_json::Value::String(note.to_string());
         row["callout"] = serde_json::Value::Bool(true);
         Self::toggle_native_sidebar_more_menu(
             &items,

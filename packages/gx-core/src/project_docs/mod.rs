@@ -19,8 +19,8 @@ pub use collection_edits::{
     create_collection, move_projects_to_collection, reorder_collection_projects,
 };
 pub use collection_menu::{
-    owns_collection_menu_command, plan_collection_menu_edit, COLLECTION_MENU_COMMAND_TYPE,
-    COLLECTION_MENU_DOCUMENT_ACTIONS,
+    owns_collection_menu_command, plan_collection_menu_edit, plan_ungroup_undo,
+    COLLECTION_MENU_COMMAND_TYPE, COLLECTION_MENU_DOCUMENT_ACTIONS,
 };
 pub use collections::{
     CollectionsDocument, COLLECTIONS_SYNC_DELAY_MS, COLLECTIONS_SYNC_RETRY_DELAY_MS,

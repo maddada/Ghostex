@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 15.0.1 - 2026-12-29
+
+**Ghostex 15.0.1 is out.** On Hyprland with more than one screen, Live pages and Settings open where you can see them again.
+
+### 🩹 Fixes
+
+- **On Hyprland with more than one screen, a Live page or the Settings window you left on another screen no longer opens out of sight.** It opens on the screen you left it on. If that isn't possible, for example because the screen is gone, it opens over the main window ([#3243](https://github.com/maddada/Ghostex/issues/3243)). A page larger than the screen is made to fit it.
+
+On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
+
 ## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.
@@ -167,7 +177,7 @@
 
 ### 🪶 Smaller and lighter
 
-- **Ghostex is a smaller download on every computer:** 80 MB instead of 104 on a Mac, 74 instead of 122 on Windows, and 86 instead of 118 on Linux (.deb). It takes up less space once it is installed, too.
+- **Ghostex is a smaller download on every computer:** 81 MB instead of 104 on a Mac, 76 instead of 122 on Windows, and 88 instead of 118 on Linux (.deb). It takes up less space once it is installed, too.
 - **Some parts load the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. You only see a small spinner. If a part doesn't load, a red i says why when you point at it, and a click tries again.
 - **Many open chats take far less memory.** Ghostex's own tools for 30 chats took 300 MB and now take 10.
 - **Idle chats give their memory back sooner.** A Native chat without work that isn't open in front of you stops its agent after 2 minutes instead of 10. It starts again while you type.
@@ -185,7 +195,7 @@
 - **Windows: Alt+F4 closes the window** also from a terminal or a web page.
 - **Windows: keys work in a Live page as soon as it opens.** Esc and Page Down did nothing until you clicked in the page, and Catch up's own keys stopped when it showed one.
 - **Windows: unsent text comes along into a new chat in Classic.**
-- **Windows: Restart server starts the server again.** It often only stopped it, from the tray and with `ghostex server restart`.
+- **Windows: Restart server starts the server again.** It often only stopped it, from the tray and with `ghostex server restart`. On a Mac, the command could do the same.
 - **Windows: Remote screen works where the graphics card can't be read,** such as in many virtual machines.
 - **Windows: checking a Live page no longer counts as a failed Windows sign-in.** Many checks in a row could lock your account for ten minutes.
 - **Windows: a crash report no longer opens terminal windows.**

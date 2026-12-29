@@ -163,6 +163,44 @@ fn short_label(window: &UsageWindow) -> String {
 /// How long `switchSession` waits for the in-place restart (and with `force`, the "." after it) to report success or failure.
 const SWITCH_WAIT: Duration = Duration::from_secs(90);
 
+fn email_of(snapshot: &Snapshot, account: &SavedAccount) -> String {
+    snapshot
+        .accounts
+        .iter()
+        .find(|found| endpoint::account_id(found) == account.id)
+        .map(|found| found.email.clone())
+        .filter(|email| !email.is_empty())
+        .unwrap_or_else(|| {
+            account
+                .identity
+                .split(':')
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        })
+}
+
+/// The saved `provider` account `wanted` names: its id, its number or its email.
+pub(crate) fn account_named<'a>(
+    registry: &'a Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    wanted: &str,
+) -> Option<&'a SavedAccount> {
+    let accounts = || {
+        registry
+            .accounts
+            .iter()
+            .filter(|account| account.provider == provider)
+    };
+    accounts()
+        .find(|account| account.id == wanted)
+        .or_else(|| accounts().find(|account| account.selector == wanted))
+        .or_else(|| {
+            accounts().find(|account| email_of(snapshot, account).eq_ignore_ascii_case(wanted))
+        })
+}
+
 /// CDXC:AgentProviders 2026-11-04 WHY:
 /// `switch-account` and `coordinator start-thread --account` name an account the same way (its number, email or id) and refuse the same ones (turned off, or not signed in on this computer), listing the accounts that would work, so the two never disagree about which account a session may use.
 /// CDXC:Coordinators 2026-11-22 DECISION:
@@ -185,19 +223,7 @@ pub(crate) fn resolve_ready_account<'a>(
             .iter()
             .find(|found| endpoint::account_id(found) == account.id)
     };
-    let email = |account: &SavedAccount| {
-        discovered(account)
-            .map(|found| found.email.clone())
-            .filter(|email| !email.is_empty())
-            .unwrap_or_else(|| {
-                account
-                    .identity
-                    .split(':')
-                    .next()
-                    .unwrap_or_default()
-                    .to_string()
-            })
-    };
+    let email = |account: &SavedAccount| email_of(snapshot, account);
     let ready = |account: &SavedAccount| {
         snapshot.accounts.iter().any(|found| {
             found.provider == provider
@@ -239,23 +265,13 @@ pub(crate) fn resolve_ready_account<'a>(
             format!("Accounts that would work: {}.", rows.join("; "))
         }
     };
-    let target = accounts
-        .iter()
-        .find(|account| account.id == wanted)
-        .or_else(|| accounts.iter().find(|account| account.selector == wanted))
-        .or_else(|| {
-            accounts
-                .iter()
-                .find(|account| email(account).eq_ignore_ascii_case(wanted))
-        })
-        .copied()
-        .ok_or_else(|| {
-            DomainStateError::bad_request(format!(
-                "No saved {} account matches \"{wanted}\". {}",
-                provider.id(),
-                working()
-            ))
-        })?;
+    let target = account_named(registry, snapshot, provider, wanted).ok_or_else(|| {
+        DomainStateError::bad_request(format!(
+            "No saved {} account matches \"{wanted}\". {}",
+            provider.id(),
+            working()
+        ))
+    })?;
     if target.user_disabled {
         return Err(DomainStateError::bad_request(format!(
             "Account {} ({}) is turned off in Settings > Accounts; turn it on there to use it. {}",

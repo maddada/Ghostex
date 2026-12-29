@@ -370,6 +370,7 @@ impl GhostexGpuiApp {
             app_lifecycle: true,
             menu_panels: true,
             gx_air_offered: self.gx_air_offered(),
+            flow_offered: true,
             agentbox_locations: self.gx_store.menu_host.agentbox_locations.clone(),
             // No Browser row while the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08
             // in app/workarea/view_visibility.rs).
