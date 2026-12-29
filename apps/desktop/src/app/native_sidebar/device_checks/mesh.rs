@@ -333,6 +333,8 @@ pub(super) const UNCONFIRMED: &str =
 pub(super) const NOT_OWNER: &str = "Only a signed-in owner";
 /// `owner_security::owner_refusal`, whose next sentence speaks of pairing codes.
 const ASK_EXPIRED: &str = "The approval request expired.";
+/// It again, while the ask waits there and this app knows no other device that could approve it.
+const ASK_WAITS: &str = "Only approve on another device that already manages ";
 /// Two more of it that are an answer: that computer is there, and takes no ask from here now
 /// (`OWNER_KEY_REQUESTS_PER_WINDOW` in server/src/security/policy.rs), or somebody said no there.
 const TOO_MANY_ASKS: &str = "Too many apps asked to ";
@@ -525,6 +527,8 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
                 too_old_there(name)
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
                 waiting(there.as_ref(), name).unwrap_or(approve)
+            } else if elsewhere && e.message.starts_with(ASK_WAITS) {
+                waiting(there.as_ref(), name).unwrap_or(e.message)
             } else if elsewhere && e.message.starts_with(TOO_MANY_ASKS) {
                 ghostex_i18n::tr_args(
                     "{name} takes no more requests for now. Try again in 15 minutes.",
