@@ -29,8 +29,10 @@ jobs:
           path: ${{ runner.temp }}/installer
           run-id: 52604905467
           github-token: ${{ github.token }}
-      - name: The permission check
+      - name: The permission check, with Chromium's own DNS client off (as in 3328)
         run: |
+          mkdir -p "$HOME/Library/Caches/Ghostex/cef"
+          echo '{"async_dns":{"enabled":false}}' >"$HOME/Library/Caches/Ghostex/cef/Local State"
           curl -fsSL --retry 4 -o "$RUNNER_TEMP/published.dmg" https://github.com/maddada/Ghostex/releases/download/v15.0.1/ghostex-15.0.1-arm64.dmg
           tooling/release-gpui/macos-installer-permission-check.sh "$RUNNER_TEMP/published.dmg" "$RUNNER_TEMP/installer/ghostex-15.0.2-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"
       - if: always()
