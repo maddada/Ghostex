@@ -75,6 +75,9 @@ mod windows_updater;
 #[cfg(any(target_os = "windows", test))]
 mod windows_url_scheme;
 
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("ghostex-gpui");
+
 /// What every file of the app may use without naming it. The app's own parts are not in here on purpose: see the note on narrow imports in ai/local-start-performance.md.
 #[allow(unused_imports)]
 mod prelude {

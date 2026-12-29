@@ -5,6 +5,8 @@
 //! `globalCommands`), and which records every request, so a test can tell that nothing was launched.
 #![cfg(unix)]
 
+ghostex_paths::isolate_test_process!("gxserver-int-quick-actions-cli");
+
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
