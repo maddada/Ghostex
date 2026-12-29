@@ -579,6 +579,7 @@ pub fn expired_message(request: &ApprovalRequest) -> String {
         SensitiveAction::PairingApproveDevice => "Ask again from the other computer.",
         SensitiveAction::CollabApproveGuestMessage => "The guest can send it again.",
         SensitiveAction::MeshChange => "Ask again from the phone.",
+        SensitiveAction::OutsideAppMessage => "The app can send it again.",
         _ => "The agent can ask again.",
     };
     format!("This request expired. {again}")

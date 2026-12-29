@@ -34,6 +34,7 @@ const SOURCES = [
   'packages/gx-chat-core/src/composer/delivery_card.rs',
   'packages/gx-chat-core/src/composer/delivery_words.rs',
   'packages/gx-chat-core/src/extras/page_menu.rs',
+  'packages/gx-core/src/outside_apps.rs',
   'packages/gx-core/src/sidebar_menu',
   'packages/gx-core/src/sidebar_rail.rs',
   'packages/gx-core/src/sidebar_rail_off.rs',

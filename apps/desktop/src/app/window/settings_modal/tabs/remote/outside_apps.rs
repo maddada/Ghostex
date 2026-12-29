@@ -99,13 +99,13 @@ fn projects_of(app: &Value) -> BTreeSet<String> {
 }
 
 fn ago(now: i64, at: i64) -> String {
+    use ghostex_i18n::tr_args;
     let minutes = (now - at).max(0) / 60_000;
-    let said = |line: &str, count: i64| ghostex_i18n::tr_args(line, &[("n", &count.to_string())]);
     match minutes {
         0 => ghostex_i18n::tr("Used just now").to_string(),
-        1..=59 => said("Used {n} min ago", minutes),
-        60..=1439 => said("Used {n} h ago", minutes / 60),
-        _ => said("Used {n} d ago", minutes / 1440),
+        1..=59 => tr_args("Used {n} min ago", &[("n", &minutes.to_string())]),
+        60..=1439 => tr_args("Used {n} h ago", &[("n", &(minutes / 60).to_string())]),
+        _ => tr_args("Used {n} d ago", &[("n", &(minutes / 1440).to_string())]),
     }
 }
 
