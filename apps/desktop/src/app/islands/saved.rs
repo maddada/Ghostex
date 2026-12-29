@@ -320,6 +320,10 @@ const PANE: &str = "pane";
 /// The session a page or view was opened from.
 const OPENER: &str = "openedFrom";
 
+/// Marks a new chat that was still unused when Ghostex quit, with the ids gxserver knew the window
+/// by since it made the chat (`gx_store_unused_draft_came_back`).
+const UNUSED: &str = "unusedHeldAs";
+
 fn mode_from_slug(slug: &str) -> Option<TitlebarMode> {
     TitlebarMode::from_slug(slug).or_else(|| ExtensionId::new(slug).map(TitlebarMode::Extension))
 }
@@ -465,6 +469,45 @@ pub(super) fn rename(saved: &mut Value, old: &SessionKey, new: &SessionKey) -> b
         }
         _ => false,
     }
+}
+
+fn list_mut<'a>(value: &'a mut Value, name: &str) -> &'a mut [Value] {
+    let list = value.get_mut(name).and_then(Value::as_array_mut);
+    list.map_or(&mut [], |list| list)
+}
+
+fn each_pane(saved: &mut Value, mut each: impl FnMut(&mut Value)) {
+    for lane in list_mut(saved, "lanes") {
+        for column in list_mut(lane, "columns") {
+            for island in list_mut(column, "islands") {
+                list_mut(island, "chats").iter_mut().for_each(&mut each);
+            }
+        }
+    }
+}
+
+/// Names these in the strip as it is saved at the quit.
+pub(super) fn name_unused(saved: &mut Value, unused: &[(SessionKey, Vec<String>)]) {
+    each_pane(saved, |pane| {
+        let session = session(Some(pane));
+        let unused = unused.iter().find(|(key, _)| Some(key) == session.as_ref());
+        if let Some((_, held_as)) = unused {
+            pane[UNUSED] = held_as.clone().into();
+        }
+    });
+}
+
+/// Those that were named. Their names go, so a crash doesn't bring them back later.
+pub(super) fn take_unused(saved: &mut Value) -> Vec<(SessionKey, Vec<String>)> {
+    let mut unused = Vec::new();
+    each_pane(saved, |pane| {
+        let named = pane.as_object_mut().and_then(|pane| pane.remove(UNUSED));
+        let held_as = named.and_then(|ids| serde_json::from_value::<Vec<String>>(ids).ok());
+        if let Some(held_as) = held_as.filter(|ids| !ids.is_empty()) {
+            unused.extend(session(Some(pane)).map(|session| (session, held_as)));
+        }
+    });
+    unused
 }
 
 /// The highest number a saved pane has, in any lane.
@@ -663,6 +706,8 @@ fn lane_to(lane: &Lane, now: &Strip) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use ghostex_gx_core::MachineId;
+
     use super::*;
 
     #[test]
@@ -683,5 +728,28 @@ mod tests {
         assert!(new > 2);
         assert_eq!(panes, [(1, files), (new, files), (2, None)]);
         assert_eq!(contents.view(opened).map(|view| view.id), Some(new + 1));
+    }
+
+    #[test]
+    fn unused_chats_are_named_once_and_no_other_pane_is() {
+        let chat = |id: &str| SessionKey {
+            machine: MachineId::Local,
+            project_id: "P1".into(),
+            session_id: id.into(),
+        };
+        let (empty, used) = (chat("G1"), chat("G2"));
+        let pane = |key: &SessionKey| serde_json::to_value(key).unwrap();
+        let mut page = json!({ "view": PAGE, "project": "P1", "tab": 1 });
+        page[OPENER] = pane(&empty);
+        let panes = json!([page, pane(&used), pane(&empty)]);
+        let lane = json!({ "id": 1, "columns": [{ "islands": [{ "chats": panes }] }] });
+        let mut saved = json!({ "on": true, "lanes": [lane] });
+        let before = saved.clone();
+
+        let ids = || vec!["desktop-1".to_string(), "desktop-2".to_string()];
+        name_unused(&mut saved, &[(chat("G3"), ids()), (empty.clone(), ids())]);
+        assert_eq!(take_unused(&mut saved), [(empty, ids())]);
+        assert_eq!(saved, before);
+        assert!(take_unused(&mut saved).is_empty());
     }
 }

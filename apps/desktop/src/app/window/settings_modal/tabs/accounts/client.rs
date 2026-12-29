@@ -33,7 +33,12 @@ fn for_machine(mut params: Value, machine: Option<&str>) -> Value {
     if params.get("owner").is_some() {
         params["owner"] = json!(REMOTE_ACCOUNT_SETUP_OWNER);
     }
-    if params["operation"] == "setupStart" {
+    // Antigravity's own sign-in too: a Switch Google account that runs there stays that computer's
+    // (server/src/accounts/usage_only/cli_login.rs).
+    let sign_in = params["operation"]
+        .as_str()
+        .is_some_and(|operation| operation == "setupStart" || operation.starts_with("cliLogin"));
+    if sign_in {
         params["fromAnotherDevice"] = json!(true);
     }
     params

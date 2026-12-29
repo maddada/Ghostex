@@ -411,6 +411,7 @@ impl GhostexGpuiApp {
             "gpui.host.willTerminate",
             serde_json::json!({ "pid": std::process::id() }),
         );
+        self.islands_name_unused_drafts(cx);
         self.flush_shell_layout_state();
         self.stop_gpui_keep_awake_runtime();
         self.source_code_server_runtime.stop();

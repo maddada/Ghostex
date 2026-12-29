@@ -140,13 +140,9 @@ impl GhostexGpuiApp {
             {
                 self.submit_panel_review(place, block_id, item_id, message, cx);
             }
-            PanelAction::MessageCoordinator(message) => self.message_native_panel_coordinator(
-                place,
-                &message.project,
-                &message.draft,
-                window,
-                cx,
-            ),
+            PanelAction::MessageCoordinator(message) => {
+                self.message_native_panel_coordinator(&message.project, &message.draft, window, cx)
+            }
             PanelAction::OpenUrl(url) => cx.open_url(url),
             PanelAction::OpenView(view) => self.open_native_panel_view(view, window, cx),
             PanelAction::Extension(target) => {
@@ -292,17 +288,34 @@ impl GhostexGpuiApp {
         self.focus_local_chat(session, window, cx);
     }
 
-    /// Opens a chat of this computer with `draft` after what its message box has, not sent.
-    pub(crate) fn open_local_chat_with_draft(
+    /// Opens a chat with `draft` after what its message box has, not sent.
+    pub(crate) fn open_chat_with_draft(
         &mut self,
-        project_id: &str,
-        session_id: &str,
+        session: &SessionKey,
         draft: &str,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.add_to_native_panel_coordinator_draft(project_id, session_id, draft, cx);
-        self.focus_local_chat(&format!("{project_id}:{session_id}"), window, cx);
+        self.add_to_native_panel_coordinator_draft(session, draft, cx);
+        self.focus_chat(session, window, cx);
+    }
+
+    /// The project's one main coordinator, on whichever computer it is
+    /// (gx-core main_coordinators.rs). A gxserver older than main coordinators marks none, so the
+    /// project's most recently active coordinator here stands in.
+    pub(crate) fn project_coordinator_to_write_to(&self, project_id: &str) -> Option<SessionKey> {
+        let presentation = self.gx_store.core.presentation();
+        let project = ProjectKey {
+            machine: MachineId::Local,
+            project_id: project_id.to_string(),
+        };
+        presentation
+            .main_coordinator_in_reach(&project)
+            .or_else(|| {
+                let loaded = presentation.loaded_live(&MachineId::Local)?;
+                let session_id = panel_project_coordinator(project_id, loaded.server_sessions())?;
+                Some(SessionKey::local(project_id, session_id))
+            })
     }
 
     fn focus_local_chat(
@@ -314,12 +327,16 @@ impl GhostexGpuiApp {
         let Some((project_id, session_id)) = session.split_once(':') else {
             return;
         };
-        let sidebar_session_id = SessionKey {
-            machine: MachineId::Local,
-            project_id: project_id.to_string(),
-            session_id: session_id.to_string(),
-        }
-        .to_sidebar_session_id();
+        self.focus_chat(&SessionKey::local(project_id, session_id), window, cx);
+    }
+
+    fn focus_chat(
+        &mut self,
+        session: &SessionKey,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let sidebar_session_id = session.to_sidebar_session_id();
         self.close_sidebar_extension_view(window, cx);
         self.dispatch_native_sidebar_ui(
             json!({"type": "selectSession", "sessionId": sidebar_session_id, "mode": "focus"}),
@@ -333,7 +350,6 @@ impl GhostexGpuiApp {
     /// box holds, unsent. Text for a chat box that is not open and ready yet waits for it.
     fn message_native_panel_coordinator(
         &mut self,
-        place: &PanelPlace,
         reference: &str,
         draft: &str,
         window: &mut Window,
@@ -343,13 +359,7 @@ impl GhostexGpuiApp {
             self.native_panel_missing_project(reference, cx);
             return;
         };
-        let coordinator = self
-            .gx_store
-            .core
-            .presentation()
-            .loaded_live(&MachineId::Local)
-            .and_then(|loaded| panel_project_coordinator(&project_id, loaded.server_sessions()));
-        let Some(session_id) = coordinator else {
+        let Some(coordinator) = self.project_coordinator_to_write_to(&project_id) else {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "No coordinator here",
@@ -358,42 +368,41 @@ impl GhostexGpuiApp {
             );
             return;
         };
-        self.add_to_native_panel_coordinator_draft(&project_id, &session_id, draft, cx);
-        self.focus_native_panel_session(place, &format!("{project_id}:{session_id}"), window, cx);
+        self.open_chat_with_draft(&coordinator, draft, window, cx);
     }
 
     #[cfg(not(ghostex_web))]
     fn add_to_native_panel_coordinator_draft(
         &mut self,
-        project_id: &str,
-        session_id: &str,
+        session: &SessionKey,
         draft: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        use crate::app::model::GpuiLocalWorkspaceSessionKey;
-        let key = GpuiLocalWorkspaceSessionKey {
-            project_id: project_id.to_string(),
-            session_id: session_id.to_string(),
+        use crate::app::helpers::GpuiWorkspaceTerminalSessionKey;
+        let key = crate::app::islands::workspace_key(session);
+        let open = match &key {
+            GpuiWorkspaceTerminalSessionKey::Local(key) => {
+                self.local_workspace_session_mappings.get(key).copied()
+            }
+            GpuiWorkspaceTerminalSessionKey::Remote(key) => {
+                self.remote_attach_sessions.get(key).copied()
+            }
         };
-        match self.local_workspace_session_mappings.get(&key).copied() {
+        // A tab's number names it only in the project on screen.
+        match open.and_then(|open| self.shell_session_if_still(open, &key)) {
             Some(shell_session) => self.append_to_session_chat_composer(shell_session, draft, cx),
-            None => self.hold_for_chat_composer_of(
-                crate::app::helpers::GpuiWorkspaceTerminalSessionKey::Local(key),
-                draft,
-            ),
+            None => self.hold_for_chat_composer_of(key, draft),
         }
     }
 
     #[cfg(ghostex_web)]
     fn add_to_native_panel_coordinator_draft(
         &mut self,
-        project_id: &str,
-        session_id: &str,
+        session: &SessionKey,
         draft: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let session = SessionKey::local(project_id, session_id);
-        self.ensure_native_chat(&session, cx)
+        self.ensure_native_chat(session, cx)
             .update(cx, |view, cx| view.append_prompt(draft, cx));
     }
 

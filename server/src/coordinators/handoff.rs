@@ -26,7 +26,7 @@ use super::import::{
     deliver_old_coordinator_note, run_coordinator_import, run_coordinator_import_in_transaction,
     ImportOptions, ImportPostCommit, OldCoordinatorNote,
 };
-use super::main_coordinator::{main_coordinator_of, set_main_coordinator};
+use super::main_coordinator::{hand_over_main_coordinator, main_coordinator_of};
 use super::panel::refresh_coordinator_panels;
 use super::records::{
     now_iso, read_coordinator, write_coordinator, CoordinatorRecord, SessionKey,

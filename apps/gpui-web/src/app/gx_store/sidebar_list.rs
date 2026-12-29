@@ -76,7 +76,7 @@ impl SidebarList {
 
     pub(crate) fn update(
         &mut self,
-        core: &Core,
+        core: &mut Core,
         ui: SidebarUiState,
         menu_host: &MenuHost,
         hud: &std::sync::Arc<Value>,
@@ -168,6 +168,8 @@ impl SidebarList {
         // the page has only this computer, so it merges the clones of one repository.
         self.last_inputs.host.merge_machines =
             ghostex_gx_core::project_list_merges_machines(&self.last_inputs);
+        let joining = ghostex_gx_core::ProjectJoining::of(&self.last_inputs.settings);
+        self.changes.merge(core.set_project_joining(joining));
         let changes = std::mem::take(&mut self.changes);
         self.model.update(core, &self.last_inputs, &changes, now_ms);
         self.last_changes = changes;

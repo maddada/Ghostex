@@ -582,7 +582,7 @@ impl AccountsTab {
             move |page: &mut Self, _window, cx| {
                 page.select_pane(Pane::Account(account.id()), cx);
                 if account.usage_only() {
-                    page.start_usage_sign_in(&account.provider(), Some(account.id()), cx);
+                    page.reconnect_usage_account(&account, cx);
                 } else {
                     page.start_reconnect(&account, cx);
                 }
