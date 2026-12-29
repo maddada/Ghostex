@@ -429,7 +429,10 @@ pub(crate) fn open_workspace_window(
                     // Keep the Resources popup open across brief OS focus shifts (such as Hyprland /
                     // macOS screenshot tools or inspecting a PID in a terminal); clicking back in
                     // the main Ghostex window or pressing Escape still closes it.
-                    if !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+                    let menus_stay = app.floating_reveal_took_focus_along();
+                    if !menus_stay
+                        && !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources)
+                    {
                         app.close_gpui_titlebar_popup(None, window, cx);
                     }
                     // A sidebar tooltip and the Main Hub card beside the sidebar go with the
@@ -465,7 +468,9 @@ pub(crate) fn open_workspace_window(
                         app.dispatch_gpui_sidebar_dismiss_context_menus(cx);
                     }
                     #[cfg(not(target_os = "macos"))]
-                    app.dismiss_native_sidebar_menu(cx);
+                    if !menus_stay {
+                        app.dismiss_native_sidebar_menu(cx);
+                    }
                 } else {
                     #[cfg(target_os = "macos")]
                     let source_focus = app.source_workarea_cef_menu_passthrough_active;

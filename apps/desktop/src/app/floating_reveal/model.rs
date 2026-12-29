@@ -144,6 +144,8 @@ pub(crate) struct FloatingRevealState {
     pub(crate) leaving: bool,
     /// The sidebar was closed, and nothing floats it back until the pointer has left its place.
     pub(crate) held: Option<super::pin::RevealHeld>,
+    /// When the panel's window was last taken away.
+    pub(crate) closed_at: Option<Instant>,
     /// The docked sidebar has the pointer, which keeps a panel open beside it.
     #[cfg(not(target_os = "macos"))]
     pub(crate) sidebar_hovered: bool,
@@ -169,6 +171,17 @@ fn window_controls_state(fullscreen: bool) -> (bool, bool) {
 }
 
 impl GhostexGpuiApp {
+    /// The window is inactive only because the panel's own window just went.
+    ///
+    /// CDXC:Sidebar 2026-12-29 WHY:
+    /// On Linux the main window loses the focus for a moment when the panel's window closes. A press on the rail while the sidebar floats closes the panel and opens a menu, and that moment closed the menu again: the rail's right-click menus and Flow's Updates list needed a second click. It only looks inactive then, so menus stay (workspace_windows/open.rs).
+    pub(crate) fn floating_reveal_took_focus_along(&self) -> bool {
+        const FOCUS_COMES_BACK: std::time::Duration = std::time::Duration::from_millis(400);
+        self.floating_reveal
+            .closed_at
+            .is_some_and(|at| at.elapsed() < FOCUS_COMES_BACK)
+    }
+
     /// The reveal exists while something is folded away: the collapsed sidebar, or the sessions
     /// column an expanded view has taken the workarea from.
     pub(crate) fn floating_reveal_eligible(&self) -> bool {

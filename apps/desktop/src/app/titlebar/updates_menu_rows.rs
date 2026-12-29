@@ -369,13 +369,13 @@ pub(crate) fn updates_menu_update_all_row(terminals: usize) -> AnyElement {
 pub(crate) const UPDATE_BUTTON_GROUP: &str = "ghostex-titlebar-update-button";
 
 /// The count beside the Update button's icon: grey at rest, full colour on hover.
-pub(crate) fn update_button_count(count: usize) -> impl IntoElement {
+pub(crate) fn update_button_count(count: usize, scale: f32) -> impl IntoElement {
     // Text colour is fixed when the text is laid out, so the group hover reaches it only through
     // the hover state GPUI keeps for an element with an id.
     div()
         .id("titlebar-update-button-count")
-        .text_size(px(11.0))
-        .line_height(px(14.0))
+        .text_size(px(11.0 * scale))
+        .line_height(px(14.0 * scale))
         .font_weight(FontWeight::MEDIUM)
         .text_color(titlebar_update_quiet_color())
         .group_hover(UPDATE_BUTTON_GROUP, |this| {
@@ -387,7 +387,12 @@ pub(crate) fn update_button_count(count: usize) -> impl IntoElement {
 /// The top bar button's face while Ghostex itself isn't downloading: the down arrow and count
 /// for agent and tool updates (grey at rest, full colour on hover; the Ghostex release's face is in
 /// titlebar_buttons_misc.rs), a spinner while anything updates, red while a failure stands.
-pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl IntoElement {
+pub(crate) fn update_button_face(
+    busy: bool,
+    failed: bool,
+    badge: usize,
+    scale: f32,
+) -> impl IntoElement {
     let resting = !busy && !failed;
     let color = if failed {
         titlebar_popup_menu_destructive()
@@ -398,14 +403,14 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
     };
     h_flex()
         .items_center()
-        .gap(px(3.0))
+        .gap(px(3.0 * scale))
         .map(|this| {
             if busy {
                 this.child(
                     div()
                         .flex()
-                        .size(px(TITLEBAR_UPDATE_ICON_SIZE + 1.0))
-                        .ml(px(1.0))
+                        .size(px((TITLEBAR_UPDATE_ICON_SIZE + 1.0) * scale))
+                        .ml(px(scale))
                         .items_center()
                         .justify_center()
                         .child(modal_spinner(color.to_rgb())),
@@ -413,9 +418,9 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
             } else {
                 this.child(
                     svg()
-                        .size(px(TITLEBAR_UPDATE_ICON_SIZE))
-                        .ml(px(1.0))
-                        .mt(px(0.5))
+                        .size(px(TITLEBAR_UPDATE_ICON_SIZE * scale))
+                        .ml(px(scale))
+                        .mt(px(0.5 * scale))
                         .path(if failed {
                             ICON_FAILED
                         } else {
@@ -432,12 +437,12 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
         })
         .when(badge > 0, |this| {
             if resting {
-                this.child(update_button_count(badge).into_any_element())
+                this.child(update_button_count(badge, scale).into_any_element())
             } else {
                 this.child(
                     div()
-                        .text_size(px(11.0))
-                        .line_height(px(14.0))
+                        .text_size(px(11.0 * scale))
+                        .line_height(px(14.0 * scale))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color)
                         .child(badge.to_string())
