@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 15.0.0 - 2026-12-28
+## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.
 
@@ -141,6 +141,7 @@
 - **Session links in the sidebar has a new choice, Badge while open.** The number goes away once everything is merged or closed.
 - **Cmd and + makes all of Ghostex bigger** (Ctrl on Windows and Linux): menus, dialogs, Settings and every title too. Cmd and - makes it smaller, Cmd and 0 is the normal size.
 - **Spaces are tabs at the top of the sidebar.** The open one has a line under it, and the others are quieter.
+- **Many Spaces are easier to handle.** The row keeps the ones you used last, in your own order. The three dots open a list of all of them: type to find one, press Enter to open the first match, or drag one to another place.
 - **Active projects leaves out old projects.** A chat that waits for you keeps its project there for 24 hours. After that the project comes back when a chat works in it or you use it. What waits is still in the Inbox and on the project itself.
 - **A click on a project opens its coordinator** when that is its only chat, in Ghostex Flow and Classic. The arrow still folds the project, and with the keyboard Left and Right do.
 - **A small blue dot instead of a number in a circle.** It is on a chat's icon while the agent doesn't have your message yet, like the dot of an unsent draft. Point at the row to see how many messages wait. The numbers of folders, links and extensions are plain too. In the light look the dot is darker, so you can see it. On the phone too.
