@@ -99,7 +99,7 @@ thread_local! {
 }
 
 /// A test begins like a fresh start of the app, also when it shares its thread with others.
-#[cfg(test)]
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
 pub(crate) fn forget_answers() {
     LAST_ANSWERS.with(|answers| answers.borrow_mut().clear());
 }
