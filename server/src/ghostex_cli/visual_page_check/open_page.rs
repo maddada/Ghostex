@@ -873,13 +873,11 @@ mod tests {
     /// A phone's bar was hidden while a box had the focus. With a stand-in for the part of the page a
     /// keyboard leaves showing (an iPhone's web view keeps the page's own height), the bar sits on the keyboard, the box
     /// ends above it, nothing moves when Submit takes the focus, and the bar goes back down with the keyboard.
-    /// Near a page's end an iPhone moves the page up by itself and measures from what shows: the bar stays on the keyboard there too, also once the page zoomed into the box.
     #[test]
     fn a_phones_bar_stays_above_the_keyboard_while_typing() {
         let body = format!(
             r#"<script>window.ReactNativeWebView={{postMessage:function(){{}}}};
               var fake=new EventTarget();fake.scale=1;fake.offsetTop=fake.offsetLeft=0;fake.width=innerWidth;fake.height=innerHeight;
-              Object.defineProperty(fake,"pageTop",{{get:function(){{return scrollY+(fake.fromShown?0:fake.offsetTop);}}}});
               Object.defineProperty(window,"visualViewport",{{value:fake}});
               window.shows=function(v){{Object.assign(fake,v);fake.dispatchEvent(new Event("resize"));}};</script>
               <textarea id="own" style="display:block;width:300px;height:700px;font:16px/20px monospace"></textarea>
@@ -897,10 +895,7 @@ mod tests {
               .then(function(){at("zoomed");shows({height:full/1.25,offsetLeft:0,offsetTop:0});return frame();})
               .then(function(){at("stayedZoomed");shows({scale:1,height:full,width:wide,offsetLeft:0,offsetTop:0});return frame();})
               .then(function(){at("closed");return [710,620,530,460].reduce(function(p,h){return p.then(function(){shows({height:h});return frame();});},Promise.resolve());})
-              .then(function(){at("inSteps");var up=full-310;bar.getBoundingClientRect=function(){var b=Element.prototype.getBoundingClientRect.call(bar);return new DOMRect(b.x,b.y-up,b.width,b.height);};
-                shows({fromShown:true,height:300,offsetTop:up});return frame();})
-              .then(function(){at("pageEnd");shows({scale:1.25,height:240});return frame();})
-              .then(function(){at("zoomedEnd");shows({scale:1});delete bar.getBoundingClientRect;shows({fromShown:false,offsetTop:0});var own=document.getElementById("own");shows({height:full});own.focus();own.value="x";own.setSelectionRange(1,1);shows({height:300});return frame();})
+              .then(function(){at("inSteps");var own=document.getElementById("own");shows({height:full});own.focus();own.value="x";own.setSelectionRange(1,1);shows({height:300});return frame();})
               .then(function(){var own=document.getElementById("own");out.shortText=own.getBoundingClientRect().top;own.value=Array(30).join("line\n")+"end";own.setSelectionRange(own.value.length,own.value.length);own.dispatchEvent(new Event("input",{bubbles:true}));return frame();})
               .then(function(){out.longText=document.getElementById("own").getBoundingClientRect().top+30*20;out.barTop=bar.getBoundingClientRect().top;out.full=full;out.wide=wide;done(JSON.stringify(out));});})"#;
         let Some(seen) = eval_in_page(&body, expression) else {
@@ -937,8 +932,6 @@ mod tests {
         );
         assert_eq!(seen["closed"]["bottom"], seen["full"], "{seen}");
         assert_eq!(seen["inSteps"]["bottom"], 460, "{seen}");
-        assert_eq!(seen["pageEnd"]["bottom"], 300, "{seen}");
-        assert_eq!(seen["zoomedEnd"]["bottom"], 240, "{seen}");
         let short_text = seen["shortText"].as_f64().unwrap();
         assert!((0.0..200.0).contains(&short_text), "{seen}");
         let (long_text, bar_top) = (

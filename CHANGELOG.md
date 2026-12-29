@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 15.0.2 - 2026-12-29
+
+**Ghostex 15.0.2 is out.** It stops a Claude sign-in check that could repeat over and over.
+
+### 🩹 Fixes
+
+- **The one-year Claude sign-in no longer checks itself over and over.** On a computer that was already signed in to the same Claude account, Ghostex could ask Claude every few seconds whether that sign-in still works. Each check used a little of your Claude usage, and an open chat on that account went to sleep and woke up again each time.
+
+On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
+
 ## 15.0.1 - 2026-12-29
 
 **Ghostex 15.0.1 is out.** On Hyprland with more than one screen, Live pages and Settings open where you can see them again.

@@ -170,7 +170,6 @@ pub(crate) fn only_prints_help(command: &str) -> bool {
     const PRINT_THEIR_OWN: &[&str] = &[
         "agents",
         "needs-you",
-        "question",
         "work",
         "coordinator",
         "settings",

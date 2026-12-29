@@ -423,10 +423,7 @@ fn load_wakes(db: &Connection) -> rusqlite::Result<()> {
                     .map(|at| at.timestamp_millis()),
                 _ => None,
             };
-            // A question's end that passed meanwhile is due at once: its session forgets it as the
-            // question comes back.
-            let question = sql.contains(crate::session_chat_open_questions::LATER_UNTIL_KEY);
-            if let Some(until) = until.filter(|until| question || *until > now) {
+            if let Some(until) = until.filter(|until| *until > now) {
                 wake_at(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, until);
             }
         }
@@ -464,13 +461,6 @@ pub(crate) fn start_wakes(state: Arc<AppState>) {
                     return;
                 };
                 for (project_id, session_id) in due {
-                    // The sweep that would count a question again looks at running sessions only.
-                    crate::session_chat_open_questions::refresh(
-                        &state,
-                        &project_id,
-                        &session_id,
-                        None,
-                    );
                     crate::session_chat_open_questions::emit_id_list_changed(
                         &state,
                         &db,

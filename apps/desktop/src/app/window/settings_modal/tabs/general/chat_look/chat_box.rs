@@ -34,24 +34,6 @@ fn rows(
             cx,
         ),
     ));
-    rows.push((
-        "chatComposerMinLines",
-        page.slider(
-            g,
-            s,
-            "chatComposerMinLines",
-            "Lines in the chat box",
-            "How many lines of text the chat box shows while it is empty. It still grows with a longer message, up to a third of the chat. The phone has its own in its Settings > Chat.",
-            (
-                ghostex_settings_catalog::DEFAULT_CHAT_COMPOSER_MIN_LINES,
-                ghostex_settings_catalog::MAX_CHAT_COMPOSER_MIN_LINES,
-                1.0,
-            ),
-            false,
-            window,
-            cx,
-        ),
-    ));
     // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): only while Transcript width is a
     // percentage, the only time it does anything. Transcript width is on Chat Transcript, so no ↳.
     if g.values.bool("sessionChatCustomTranscriptWidthEnabled") {
@@ -71,11 +53,7 @@ fn rows(
         ),
     ));
     rows.push(("sessionChatConfirmEscapeInterrupt", page.bool_choice(g, s, "sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.", [("One Escape", false), ("Two Escapes", true)], false, cx)));
-    rows.push(("chatTabIndents", page.toggle(g, s, "chatTabIndents", "Tab indents", "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.", false, cx)));
-    // Tab has one job: while it indents, the switch for queueing would change nothing.
-    if !g.values.bool("chatTabIndents") {
-        rows.push(("chatTabQueues", page.toggle(g, s, "chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.", false, cx)));
-    }
+    rows.push(("chatTabQueues", page.toggle(g, s, "chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.", false, cx)));
     rows.push(("chatAutoList", page.toggle(g, s, "chatAutoList", "Auto List", "On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same.", false, cx)));
     rows.push(("chatBranchChangedCard", page.toggle(g, s, "chatBranchChangedCard", "Branch changed card", "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.", false, cx)));
     // Hidden while the Chat Status Line extension is off (its `settingKeys`).
@@ -117,7 +95,6 @@ pub(in super::super) fn sections(
     let mac_keys = cfg!(target_os = "macos");
     let mod_key = if mac_keys { "Cmd+Enter" } else { "Ctrl+Enter" };
     let rows = rows(page, g, window, cx, mod_key);
-    let min_lines = g.values.f64("chatComposerMinLines") as usize;
     page_sections(
         page,
         g,
@@ -126,6 +103,6 @@ pub(in super::super) fn sections(
         SECTION,
         "Chat Box",
         rows,
-        |p, state| box_preview(p, state, mod_key, min_lines),
+        |p, state| box_preview(p, state, mod_key),
     )
 }

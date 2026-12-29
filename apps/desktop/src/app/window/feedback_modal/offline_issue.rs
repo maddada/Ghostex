@@ -24,10 +24,10 @@ pub(crate) struct FeedbackScrubContext {
     pub(crate) private_words: Vec<String>,
 }
 
-pub(crate) struct OfflineIssue {
-    pub(crate) url: String,
+pub(super) struct OfflineIssue {
+    pub(super) url: String,
     /// The whole report, when even the message alone was too long for a link.
-    pub(crate) clipboard: Option<String>,
+    pub(super) clipboard: Option<String>,
 }
 
 /// The new-issue link for `message` (and `title`, else the message's first line), with the
@@ -35,23 +35,6 @@ pub(crate) struct OfflineIssue {
 pub(super) fn offline_issue(
     title: &str,
     message: &str,
-    diagnostics: Option<&str>,
-    context: &FeedbackScrubContext,
-) -> OfflineIssue {
-    issue_with_note(
-        title,
-        message,
-        "Sent from Send Bug / Feedback in Ghostex while its background service (gxserver) was not answering.",
-        diagnostics,
-        context,
-    )
-}
-
-/// [`offline_issue`] for another sender: `note` says under the text where it comes from.
-pub(crate) fn issue_with_note(
-    title: &str,
-    message: &str,
-    note: &str,
     diagnostics: Option<&str>,
     context: &FeedbackScrubContext,
 ) -> OfflineIssue {
@@ -77,7 +60,7 @@ pub(crate) fn issue_with_note(
     let diagnostics = diagnostics
         .map(|text| scrub_personal_data(text.trim(), context))
         .unwrap_or_default();
-    let full_body = issue_body(&message, note, &diagnostics, 0);
+    let full_body = issue_body(&message, &diagnostics, 0);
     let url = issue_url(&title, &full_body);
     if url.len() <= MAX_URL_LENGTH {
         return OfflineIssue {
@@ -91,7 +74,7 @@ pub(crate) fn issue_with_note(
     while low < high {
         let middle = (low + high).div_ceil(2);
         let kept: String = characters[..middle].iter().collect();
-        let body = issue_body(&message, note, &kept, characters.len() - middle);
+        let body = issue_body(&message, &kept, characters.len() - middle);
         if issue_url(&title, &body).len() <= MAX_URL_LENGTH {
             low = middle;
         } else {
@@ -99,7 +82,7 @@ pub(crate) fn issue_with_note(
         }
     }
     let kept: String = characters[..low].iter().collect();
-    let body = issue_body(&message, note, &kept, characters.len() - low);
+    let body = issue_body(&message, &kept, characters.len() - low);
     let url = issue_url(&title, &body);
     if url.len() <= MAX_URL_LENGTH {
         return OfflineIssue {
@@ -116,9 +99,9 @@ pub(crate) fn issue_with_note(
     }
 }
 
-fn issue_body(message: &str, note: &str, diagnostics: &str, left_out: usize) -> String {
+fn issue_body(message: &str, diagnostics: &str, left_out: usize) -> String {
     let mut body = format!(
-        "{message}\n\n---\n{note} User names, home folders, computer names, addresses and tokens were removed before this page opened.\n"
+        "{message}\n\n---\nSent from Send Bug / Feedback in Ghostex while its background service (gxserver) was not answering. User names, home folders, computer names, addresses and tokens were removed before this page opened.\n"
     );
     if !diagnostics.is_empty() || left_out > 0 {
         body.push_str("\n<details><summary>Startup diagnostics</summary>\n\n");

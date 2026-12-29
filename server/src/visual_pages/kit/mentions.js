@@ -36,7 +36,7 @@ function editableState(target){
   if(target.classList&&target.classList.contains("gx-box")){
     var area=target.__gxArea,c=caretIn(target);
     if(!area||!c)return null;
-    return{text:boxText(target),start:c.start,end:c.end,box:target,area:area};
+    return{text:area.value,start:c.start,end:c.end,box:target,area:area};
   }
   var s=typeof target.selectionStart==="number"?target.selectionStart:target.value.length;
   var e=typeof target.selectionEnd==="number"?target.selectionEnd:s;
@@ -158,17 +158,15 @@ function placeMention(target){
     }
   }
   mentionMenu.style.maxHeight="";
-  var w=mentionMenu.offsetWidth||300,h=mentionMenu.offsetHeight||180,vw=document.documentElement.clientWidth||innerWidth,vh=innerHeight,m=8,gap=6,least=m,off=0;
+  var w=mentionMenu.offsetWidth||300,h=mentionMenu.offsetHeight||180,vw=document.documentElement.clientWidth||innerWidth,vh=innerHeight,m=8,gap=6,least=m;
   /* A phone's send bar sits on the keyboard (send_bar.js): the menu keeps to what shows above it. */
-  if(document.documentElement.getAttribute("data-gx-bar")==="bottom"){var sb=document.querySelector("body>.gx-send").getBoundingClientRect();if(sb.height)vh=sb.top;least+=viewTop();
-    /* What stands still on the page (this menu) starts that much above the measured places on such an iPhone. */
-    if(window.visualViewport)off=visualViewport.offsetTop-viewTop();
+  if(document.documentElement.getAttribute("data-gx-bar")==="bottom"){var sb=document.querySelector("body>.gx-send").getBoundingClientRect();if(sb.height)vh=sb.top;if(window.visualViewport)least+=visualViewport.offsetTop;
     if(h>vh-least-m){h=Math.max(40,vh-least-m);mentionMenu.style.maxHeight=h+"px";}}
   var x=Math.min(Math.max(r.left,m),Math.max(m,vw-w-m));
   var y=r.bottom+gap;
   if(y+h>vh-m&&r.top-gap-h>=least)y=r.top-gap-h;
   else if(y+h>vh-m)y=Math.max(least,vh-h-m);
-  mentionMenu.style.left=Math.round(x)+"px";mentionMenu.style.top=Math.round(y+off)+"px";
+  mentionMenu.style.left=Math.round(x)+"px";mentionMenu.style.top=Math.round(y)+"px";
 }
 function renderMention(){
   if(!mentionState){hideMention();return;}
@@ -206,8 +204,6 @@ function pickMention(index){
   if(!mentionState)return;
   var target=mentionState.target,pop=mentionState.popup,row=pop.rows[index];
   if(!row){hideMention();return;}
-  /* A phone keyboard keeps the letters after "@" as an open word. */
-  if(target.__gxArea)finishWord(target);
   var ed=editableState(target);
   if(!ed){hideMention();return;}
   var tr=pop.trigger,before=ed.text.slice(0,tr.start),after=ed.text.slice(tr.end);

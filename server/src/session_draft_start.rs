@@ -25,7 +25,7 @@ const TRY_AGAIN_AFTER_MS: i64 = 60_000;
 /// Edits older than this no longer hold a chat (the longest idle time is far below it).
 const FORGET_AFTER_MS: i64 = 60 * 60_000;
 /// How long a start keeps messages to the chat waiting. A send gives up after 5 seconds.
-pub(crate) const HOLD_SENDS: std::time::Duration = std::time::Duration::from_secs(4);
+const HOLD_SENDS: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[derive(Clone, Copy, Default)]
 struct Typing {

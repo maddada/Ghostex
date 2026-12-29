@@ -97,13 +97,6 @@ pub(crate) fn set_test_locked_override(locked: bool) -> TestLockOverrideGuard {
 /// Locks this computer's screen and waits up to [`LOCK_VERIFY_TIMEOUT`] for [`is_screen_locked`]
 /// to confirm that the screen actually locked. Blocking: run via `spawn_blocking`.
 pub(crate) fn lock_screen_and_verify() -> LockResult {
-    if crate::config::is_test_server() {
-        return LockResult {
-            status: RemoteScreenLockStatus::Failed,
-            locked: false,
-            error: Some("A test server never locks the screen of whoever runs it.".to_string()),
-        };
-    }
     // On Windows an administrator prompt or a screen saver also reads as locked, so the lock is
     // always asked for there and the reading only confirms it.
     #[cfg(windows)]

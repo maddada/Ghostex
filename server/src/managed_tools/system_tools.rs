@@ -84,7 +84,6 @@ pub(crate) fn sudo_command(packages: &[&str]) -> Option<String> {
 /// show, so their install runs in a terminal where `sudo` can ask.
 pub(crate) fn can_install_in_background() -> bool {
     platform::os() == Os::Linux
-        && !crate::config::is_test_server()
         && !platform::is_wsl()
         && ["/usr/bin/pkexec", "/bin/pkexec"]
             .iter()
