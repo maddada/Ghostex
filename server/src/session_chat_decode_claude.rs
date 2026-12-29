@@ -1207,7 +1207,7 @@ fn decode_claude_record_as_written(
     let content = message.and_then(|inner| inner.get("content"));
     let mut decoded_blocks = claude_content_blocks(content);
     attach_claude_tool_patch(&record, &mut decoded_blocks);
-    attach_claude_tool_pictures(&record, content, &mut decoded_blocks, pictures);
+    attach_claude_tool_pictures(record, content, &mut decoded_blocks, pictures);
     if role == "user" {
         decoded_blocks = decoded_blocks
             .into_iter()

@@ -278,17 +278,17 @@ fn all_extracted_pictures_exist(page: &SessionChatTailPage) -> bool {
             match block {
                 SessionChatBlock::ImageRef {
                     path: Some(path), ..
-                } if crate::session_chat_files::is_extracted_picture_path(path) => {
-                    if !Path::new(path).is_file() {
-                        return false;
-                    }
+                } if crate::session_chat_files::is_extracted_picture_path(path)
+                    && !Path::new(path).is_file() =>
+                {
+                    return false;
                 }
                 SessionChatBlock::Text { text }
-                    if message.role == SessionChatRole::User && text.contains("ghostex-paste-") =>
+                    if message.role == SessionChatRole::User
+                        && text.contains("ghostex-paste-")
+                        && !all_pasted_picture_markers_exist(text) =>
                 {
-                    if !all_pasted_picture_markers_exist(text) {
-                        return false;
-                    }
+                    return false;
                 }
                 _ => {}
             }
@@ -544,6 +544,7 @@ fn grow(
             entry.version.identity == version.identity
                 && entry.version.size < version.size
                 && entry.rewinds == rewinds
+                && entry.growth.is_some()
                 && can_satisfy_limit(agent, entry, limit)
                 && entry_satisfies_pictures(entry, pictures, picture_gen)
         };

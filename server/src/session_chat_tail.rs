@@ -1054,6 +1054,7 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file_with_pictures(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_session_chat_transcript_tail_file_for_agent(
     agent: SessionChatTranscriptAgent,
     file_path: &Path,

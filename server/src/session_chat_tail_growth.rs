@@ -56,6 +56,7 @@ impl TailGrowth {
 
 /// BLOCKING (a read of the added rows). `page`, which ended at `from`, as the newest `limit` rows
 /// of the file at `path` up to `to`; `None` when it has to be read from the file.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn grown_page(
     agent: SessionChatTranscriptAgent,
     path: &Path,
