@@ -143,12 +143,7 @@ pub(crate) async fn wake_missing_acp_session(
         };
     }
     if crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_none() {
-        let zmx_name = target.zmx_name.clone();
-        let host_running =
-            tokio::task::spawn_blocking(move || crate::acp::host_process_running(&zmx_name))
-                .await
-                .unwrap_or(true);
-        if !host_running {
+        if !host_runs_or_comes(&target.project_id, &target.session_id, &target.zmx_name).await {
             let (heal_state, project_id, session_id) = (
                 state.clone(),
                 target.project_id.clone(),
@@ -285,11 +280,56 @@ pub(crate) enum WakeOutcome {
 /// queued command never start the same session's daemon twice at once.
 static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
+/// Whether the host of a Native session that has no channel yet runs or is still to come: a wake is
+/// under way, or its terminal was told to run it moments ago and no start error came back.
+///
+/// CDXC:SessionSleep 2026-12-28 WHY:
+/// A chat's agent now starts while the user types, so the message often arrives while the login shell still reads its startup files. zsh, fish and PowerShell show no `acp-host` in any process until then; the send took that for a dead agent and started it a second time.
+pub(crate) async fn host_runs_or_comes(project_id: &str, session_id: &str, zmx_name: &str) -> bool {
+    let waking = WAKING
+        .lock()
+        .is_ok_and(|waking| waking.contains(&format!("{project_id}\u{1f}{session_id}")));
+    if waking {
+        return true;
+    }
+    let zmx_name = zmx_name.to_string();
+    let host_running =
+        tokio::task::spawn_blocking(move || crate::acp::host_process_running(&zmx_name))
+            .await
+            .unwrap_or(true);
+    let launched_ago = crate::acp::startup_error::launched_ago(project_id, session_id);
+    host_running
+        || launched_ago.is_some()
+            && !crate::acp::startup_error::host_is_gone(
+                false,
+                crate::acp::startup_error::get(project_id, session_id).is_some(),
+                launched_ago,
+            )
+}
+
 #[crate::one_copy]
 pub(crate) async fn wake_session(
     state: &AppState,
     project_id: &str,
     session_id: &str,
+) -> WakeOutcome {
+    wake(state, project_id, session_id, false).await
+}
+
+/// [`wake_session`] for a start nobody asked for: a chat closed by now stays closed.
+pub(crate) async fn wake_sleeping_session(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> WakeOutcome {
+    wake(state, project_id, session_id, true).await
+}
+
+async fn wake(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    unless_closed: bool,
 ) -> WakeOutcome {
     let key = format!("{project_id}\u{1f}{session_id}");
     if !WAKING
@@ -299,7 +339,10 @@ pub(crate) async fn wake_session(
     {
         return WakeOutcome::AlreadyWaking;
     }
-    let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
+    let mut body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
+    if unless_closed {
+        body["params"]["unlessClosed"] = json!(true);
+    }
     let routed = crate::server::handle_zmx_lifecycle_http(
         state,
         "/api/wakeSession".to_string(),

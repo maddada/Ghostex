@@ -5,8 +5,11 @@
 //! CDXC:SessionSleep 2026-11-27 DECISION:
 //! User: "I really want users to not worry about "sleeping" we should manage this fully intelligently for the user to minimize bg running stuff", and of the Auto Sleep setting: "this auto sleep setting is for terminal-based chats. native chats shouldn't care about what's configured here. it should sleep based on our intelligent rules to minimize bg running processes that aren't needed basically". So a Native chat is released on these rules whatever Auto Sleep says, Auto Sleep skips Native chats (`session_auto_sleep.rs`), and a released chat starts its agent again when a message is sent to it ("wake on send").
 //!
-//! CDXC:SessionSleep 2026-11-27 WHY:
-//! The idle times follow how dear a restart is. Another agent GUI releases an idle agent after 2 minutes, because its resume reconnects in-process; here a release ends the chat's daemon, host and agent, and the next message starts all three and reloads the conversation (Native Claude allows 90 s), so a quick back-and-forth must not pay that. 10 minutes covers the pauses of a conversation while still freeing the 200 to 500 MB an idle Native Claude holds. A chat some client shows waits 30 minutes, since the user is probably reading it and about to answer. Under memory pressure (the kernel's warning or critical level) both shorten to 2 and 10 minutes. Being stopped this way is not shown anywhere: a released Native chat looks like any idle chat.
+//! CDXC:SessionSleep 2026-12-28 DECISION:
+//! User, on the page "How t3code handles connectors and memory", about "Stopping idle chats after 2 minutes": "let's please do this i dont want this issue". That page said the other app stops an idle agent after 2 minutes, or 8 while the chat is looked at; the same two times apply here, instead of the 10 and 30 minutes from 2026-11-27. Being stopped is still not shown anywhere: a released Native chat looks like any idle chat.
+//!
+//! CDXC:SessionSleep 2026-12-28 WHY:
+//! The longer times covered a dear restart: a release ends the chat's daemon, host and agent, and the next message starts all three and reloads the conversation. That start now begins while the user still types (session_draft_start.rs), so it is over or well on its way when the message is sent, and an idle Native Claude's 200 to 500 MB are freed five times sooner. Unsent text changed within the idle time keeps the chat running. Under memory pressure (the kernel's warning or critical level) both times are shorter still, and nothing is started ahead.
 //! SEE-ALSO: server/src/session_auto_sleep.rs (the Terminal-based chats' Auto Sleep), server/src/zmx/endpoint.rs (the daemon's automatic-sleep declines, which `sleepTrigger: nativeIdle` also passes), server/src/session_chat_send_wake.rs (the wake on send).
 
 use chrono::DateTime;
@@ -15,12 +18,12 @@ use serde_json::Value;
 const MINUTE_MS: i64 = 60_000;
 
 /// Idle minutes before a Native chat nobody shows is released.
-const HIDDEN_IDLE_MINUTES: i64 = 10;
+const HIDDEN_IDLE_MINUTES: i64 = 2;
 /// Idle minutes before a Native chat a client shows is released.
-const SHOWN_IDLE_MINUTES: i64 = 30;
+const SHOWN_IDLE_MINUTES: i64 = 8;
 /// The same two under memory pressure.
-const HIDDEN_IDLE_MINUTES_UNDER_PRESSURE: i64 = 2;
-const SHOWN_IDLE_MINUTES_UNDER_PRESSURE: i64 = 10;
+const HIDDEN_IDLE_MINUTES_UNDER_PRESSURE: i64 = 1;
+const SHOWN_IDLE_MINUTES_UNDER_PRESSURE: i64 = 2;
 
 /// Hours an idle Native chat's background work (a background command, subagent or job, or a tool
 /// call still waiting for its result) keeps it running before it is released anyway.
@@ -110,18 +113,20 @@ pub fn row_allows_release(session: &Value) -> bool {
 }
 
 /// When the chat last did anything: the later of the last turn's start (`lastActiveAt`), the
-/// last change of its agent's activity (a turn's end, stored on the session row) and its
-/// threads' latest activity when it is a coordinator.
+/// last change of its agent's activity (a turn's end, stored on the session row), its threads'
+/// latest activity when it is a coordinator, and the last change of its unsent text.
 pub fn idle_since_ms(
     session: &Value,
     activity_changed_at: Option<&str>,
     last_thread_activity_ms: Option<i64>,
+    last_draft_edit_ms: Option<i64>,
 ) -> Option<i64> {
     let text = |key: &str| session.get(key).and_then(Value::as_str);
     [
         timestamp_ms(text("lastActiveAt").or_else(|| text("updatedAt"))),
         timestamp_ms(activity_changed_at),
         last_thread_activity_ms,
+        last_draft_edit_ms,
     ]
     .into_iter()
     .flatten()
