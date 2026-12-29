@@ -730,6 +730,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatComposerTerminalButton", J::Bool(true)),
     ("chatComposerContextRing", J::Bool(true)),
     ("chatComposerMaximize", J::Bool(true)),
+    (
+        "chatComposerMinLines",
+        J::Num(super::DEFAULT_CHAT_COMPOSER_MIN_LINES),
+    ),
     ("chatQuietViewCalm", J::Bool(false)),
     ("chatVariedWorkingWords", J::Bool(false)),
     // CDXC:Experience 2026-12-27 WHY: Chill, Regular and Advanced are gone and nothing here reads
@@ -739,6 +743,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionChatMutedThinking", J::Bool(true)),
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
     ("chatTabQueues", J::Bool(true)),
+    ("chatTabIndents", J::Bool(false)),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Auto List, off by default (the user's words are in packages/gx-chat-core/src/composer/auto_list.rs).
     ("chatAutoList", J::Bool(false)),
     // CDXC:Coordinators 2026-12-09 SEE-ALSO: Work item topics, off by default (the user's words are in apps/desktop/src/app/native_chat/work_topic.rs).

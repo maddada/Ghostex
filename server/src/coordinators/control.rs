@@ -920,20 +920,43 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
     if (!inherited || !text(p, "revision").is_empty()) && text(p, "revision") != rev {
         return Err(bad("Read ghostex coordinator panel show before starting work. Pass its --revision and --rule <number|default>."));
     }
-    let rule = if case == "default" || inherited {
-        &c.fallback
-    } else {
-        case.parse::<usize>()
-            .ok()
-            .and_then(|n| n.checked_sub(1))
-            .and_then(|i| c.rules.get(i))
-            .ok_or_else(|| bad("Choose the first matching case by number or --rule default."))?
-    };
+    let rule = matching_case(c, case)?;
     let model = if rule.agent.is_empty() {
         &c.fallback
     } else {
         rule
     };
+    // Any free computer: the CLI picks one from the readings and asks again with its id.
+    let Some(target) = picked_computer(c, rule, machines, p)? else {
+        return Ok(
+            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
+        );
+    };
+    Ok(
+        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":target,"local":target["id"]==machines["host"]}),
+    )
+}
+
+/// The case `--rule` names: its number, or `default` (also what no case at all means).
+fn matching_case<'a>(c: &'a Config, case: &str) -> Result<&'a Rule> {
+    if case == "default" || c.rules.is_empty() && case.is_empty() {
+        return Ok(&c.fallback);
+    }
+    case.parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| c.rules.get(i))
+        .ok_or_else(|| bad("Choose the first matching case by number or --rule default."))
+}
+
+/// The row of `machines` a thread starts on: `--computer`'s, else the case's; `None` for any free
+/// computer.
+fn picked_computer<'a>(
+    c: &Config,
+    rule: &Rule,
+    machines: &'a Value,
+    p: &Map<String, Value>,
+) -> Result<Option<&'a Value>> {
     let computer = if !text(p, "computer").is_empty() {
         text(p, "computer")
     } else if rule.computer.is_empty() {
@@ -941,11 +964,8 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
     } else {
         &rule.computer
     };
-    // Any free computer: the CLI picks one from the readings and asks again with its id.
     if computer == AUTO_COMPUTER {
-        return Ok(
-            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
-        );
+        return Ok(None);
     }
     let id = match computer {
         "" | "default" => machines["host"].as_str(),
@@ -991,7 +1011,24 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
             target["name"]
         )));
     }
-    Ok(
-        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":target,"local":target["id"]==machines["host"]}),
-    )
+    Ok(Some(target))
+}
+
+/// The computer a `start-thread` with this `--rule` and `--computer` (`params`' `rule` and
+/// `computer`) starts its thread on, as `{ id, name }` and whether it is this one. `None` for any
+/// free computer. What a permission card's Always allow is tied to (ghostex_tools/scope.rs).
+pub(crate) fn start_thread_computer(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    k: &SessionKey,
+    params: &Map<String, Value>,
+) -> Result<Option<(Value, bool)>> {
+    let db = repo.connection();
+    let agents = super::settings::agents_here(repo)?;
+    let (setup, _) = super::settings::shared_setup_as_saved(db, &agents)?;
+    let machines = computers(state, &setup.rules)?;
+    let config = config(db, k)?;
+    let rule = matching_case(&config, text(params, "rule"))?;
+    let target = picked_computer(&config, rule, &machines, params)?;
+    Ok(target.map(|target| (target.clone(), target["id"] == machines["host"])))
 }

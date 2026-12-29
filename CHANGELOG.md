@@ -6,6 +6,16 @@
 
 - **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
 
+## 15.0.1 - 2026-12-29
+
+**Ghostex 15.0.1 is out.** On Hyprland with more than one screen, Live pages and Settings open where you can see them again.
+
+### 🩹 Fixes
+
+- **On Hyprland with more than one screen, a Live page or the Settings window you left on another screen no longer opens out of sight.** It opens on the screen you left it on. If that isn't possible, for example because the screen is gone, it opens over the main window ([#3243](https://github.com/maddada/Ghostex/issues/3243)). A page larger than the screen is made to fit it.
+
+On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
+
 ## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.

@@ -46,6 +46,11 @@ pub const IMPORT_CHATS_ACTION: &str = "importChats";
 /// button.
 pub const ADD_PROJECT_ACTION: &str = "addProject";
 
+/// Opens "Say hello to Ghostex Flow" from Classic (`checkOutFlow`).
+pub const CHECK_OUT_FLOW_ACTION: &str = "checkOutFlow";
+/// What leads from Classic to Flow is called everywhere: the sidebar's row, this menu, the search.
+pub const CHECK_OUT_FLOW_LABEL: &str = "Check out Flow mode";
+
 /// The menu's Coordinator row, which opens a new draft with Coordinator mode enabled.
 pub const NEW_COORDINATOR_ACTION: &str = "newCoordinator";
 /// "AI Adds a Project": Add Project, open on Ask an agent.
@@ -412,6 +417,15 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             "Switch to Gx Air",
             "switch-horizontal",
             MenuCommand::command(message::switch_gx_air(true)),
+        ));
+    }
+    // Only in Classic, and only while the row at the sidebar's bottom is hidden: the host takes it
+    // out until then (CDXC:Islands 2026-12-29 in native_sidebar/check_out_flow.rs).
+    if input.host.flow_offered && !lanes {
+        more.push(intent(
+            CHECK_OUT_FLOW_LABEL,
+            "islands",
+            CHECK_OUT_FLOW_ACTION,
         ));
     }
     // CDXC:Sidebar 2026-11-11 DECISION: User (sidebar bottom page, Q2530 A and Q2531): the row of buttons under the usage meters goes away, and Commands, its lightning button, becomes a row of this menu, above Agents Hub, with its hotkey as the hint. Settings, the gear of that row, is already this menu's last row.
