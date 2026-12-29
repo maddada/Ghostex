@@ -1,0 +1,42 @@
+name: Mac installer check trial
+
+# Only on this throwaway branch: the repaired permission check, with the installer that run 52604905467 already built.
+# No secret is used and nothing is published.
+on:
+  push:
+    branches: [mac-installer-trial/15.0.2]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  permission:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ghostex-15.0.2-mac-installer
+          path: ${{ runner.temp }}/installer
+          run-id: 52604905467
+          github-token: ${{ github.token }}
+      - name: The permission check
+        run: |
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/published.dmg" https://github.com/maddada/Ghostex/releases/download/v15.0.1/ghostex-15.0.1-arm64.dmg
+          tooling/release-gpui/macos-installer-permission-check.sh "$RUNNER_TEMP/published.dmg" "$RUNNER_TEMP/installer/ghostex-15.0.2-arm64-installer.dmg" "$RUNNER_TEMP/installer-report"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-${{ matrix.runner }}
+          path: ${{ runner.temp }}/installer-report
+          if-no-files-found: ignore
+          retention-days: 7
