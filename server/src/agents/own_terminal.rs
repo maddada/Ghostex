@@ -278,15 +278,19 @@ fn logged_program(command: &str) -> Option<&str> {
     };
     for word in command.split_whitespace() {
         if is_variable(word) {
-            // A quoted or computed value may go on in the next word.
-            if word.contains(['"', '\'', '\\', '$', '`', '(']) {
+            // A quoted or computed value may go on in the next word, and after a `;` or `&&` the
+            // next word may be an argument.
+            if word.contains(['"', '\'', '\\', '$', '`', '(', ';', '&', '|', '<', '>']) {
                 return None;
             }
             continue;
         }
+        // The whole word has to read as a path, not only its last part: a link or an odd variable
+        // may end in a password.
+        let plain =
+            |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | '/' | '~');
         let name = word.rsplit('/').next()?;
-        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+');
-        return (!name.is_empty() && name.len() <= 40 && name.chars().all(plain)).then_some(name);
+        return (!name.is_empty() && name.len() <= 40 && word.chars().all(plain)).then_some(name);
     }
     None
 }
@@ -325,6 +329,15 @@ mod tests {
             ("TOKEN=$(echo hunter2 x) bun run dev", None),
             ("TOKEN=hunter2", None),
             ("me:hunter2@host", None),
+            ("PORT=3000;login hunter2", None),
+            ("A=1&&login hunter2", None),
+            ("A=1|login hunter2", None),
+            ("https://host/hunter2 x", None),
+            ("A+=x/hunter2 bun", None),
+            ("TOKEN-X=ab/hunter2 bun", None),
+            ("~/bin/dev", Some("dev")),
+            ("node_modules/.bin/vite", Some("vite")),
+            ("cd app && bun dev", Some("cd")),
         ] {
             assert_eq!(logged_program(command), program, "{command}");
         }
