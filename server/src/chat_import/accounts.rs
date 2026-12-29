@@ -46,15 +46,14 @@ pub(super) fn claude_account_folders() -> Vec<PathBuf> {
 /// Every Codex Swap account's Codex folder (`CODEX_HOME`) for `home`: under `$XDG_DATA_HOME` (else
 /// `~/.local/share`) on macOS and Linux, `%LOCALAPPDATA%` on Windows, as codex-swap keeps them.
 pub(super) fn codex_account_folders(home: &Path) -> Vec<PathBuf> {
-    let absolute = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
     let root = if cfg!(windows) {
-        absolute("LOCALAPPDATA")
+        ghostex_paths::env_dir_for_home(home, "LOCALAPPDATA")
     } else {
-        Some(absolute("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share")))
+        Some(ghostex_paths::xdg_dir_for_home(
+            home,
+            "XDG_DATA_HOME",
+            ".local/share",
+        ))
     };
     root.map(|root| subfolders(&root.join("codex-swap").join("accounts")))
         .unwrap_or_default()

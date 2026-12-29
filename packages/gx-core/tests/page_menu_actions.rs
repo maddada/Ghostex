@@ -56,3 +56,38 @@ fn a_page_menu_choice_is_tried_again_and_says_when_it_failed() {
         assert_eq!(row.subject, "Pick a logo");
     }
 }
+
+/// After a restart a share link waits for a new press, and Dismiss and Snooze go again only as
+/// their menu sends them.
+#[test]
+fn a_kept_call_goes_again_only_as_its_menu_sends_it() {
+    let dropped = |kind, url: &str, body: &str| {
+        let kept = PendingAction {
+            url: url.into(),
+            body: body.into(),
+            ..action(kind, None)
+        };
+        kept.needs_a_new_click()
+    };
+    let (link, dismiss, snooze) = (
+        PendingActionKind::ShareLink,
+        PendingActionKind::PageDismiss,
+        PendingActionKind::PageSnooze,
+    );
+    let menu = "/api/answerSessionChatPrompt";
+    let removed = r#"{"kind":"questionRemove","dismissed":true,"questionId":"q"}"#;
+    let later = r#"{"kind":"questionForLater","later":true,"questionId":"q"}"#;
+    assert!(!dropped(dismiss, menu, removed));
+    assert!(!dropped(snooze, menu, later));
+    for body in ["{}", "", r#"{"kind":"approval"}"#] {
+        assert!(dropped(dismiss, menu, body) && dropped(snooze, menu, body));
+    }
+    assert!(dropped(dismiss, menu, later) && dropped(snooze, menu, removed));
+    assert!(dropped(dismiss, "/api/sharing", removed));
+    for body in [
+        r#"{"op":"createPage"}"#,
+        r#"{"op":"createPage","online":true}"#,
+    ] {
+        assert!(dropped(link, "/api/sharing", body));
+    }
+}

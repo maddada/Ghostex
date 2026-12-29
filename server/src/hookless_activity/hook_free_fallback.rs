@@ -429,6 +429,31 @@ fn log_fallback(
     };
 }
 
+/// Clears in-memory "hooks turned on" notices and asked flags for an agent whose hooks were
+/// uninstalled, leaving unanswered "Turn on hooks?" questions on other chats intact. Returns the
+/// panes whose notice was removed so the caller can publish their cleared notice.
+pub(crate) fn forget_fallback_agent_state(
+    agent_id: &str,
+    sessions: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut cleared = Vec::new();
+    lock(&FALLBACK_CARDS).retain(|pane, (agent, _)| {
+        if agent == agent_id {
+            cleared.push(pane.clone());
+            false
+        } else {
+            true
+        }
+    });
+    if !sessions.is_empty() || !cleared.is_empty() {
+        let mut asked = lock(&ASKED);
+        for pane in sessions.iter().chain(cleared.iter()) {
+            asked.remove(pane);
+        }
+    }
+    cleared
+}
+
 /// The card that asks whether to turn the agent's hook on, until it is answered or dismissed; then
 /// the card that says a session went back to its agent's hook, until it is dismissed or the agent
 /// is restarted from it (once: it is not raised again after a gxserver restart).
@@ -446,7 +471,11 @@ pub(crate) fn fallback_notice(
 
 fn ask_card(agent: &str, why: Unseen) -> SessionChatTerminalNotice {
     let name = crate::agent_hooks::api::hook_free_agent_name(agent);
-    let noun = hook_noun(agent);
+    let (noun, pronoun) = if agent == "opencode" {
+        ("plugin", "it")
+    } else {
+        ("hooks", "them")
+    };
     SessionChatTerminalNotice::new(
         ASK_NOTICE_KIND,
         SessionChatTerminalNoticeSeverity::Info,
@@ -454,7 +483,7 @@ fn ask_card(agent: &str, why: Unseen) -> SessionChatTerminalNotice {
         format!("Turn on {name}'s {noun}?"),
     )
     .with_detail(format!(
-        "Ghostex can't follow {name} in this session because {}, so this chat may not show when it works, finishes or asks. Turning on its {noun} adds them to {name}'s settings for this computer.",
+        "Ghostex can't follow {name} here because {}, so this chat may not show when it works, finishes or asks. Ghostex adds its {noun} to {name}'s settings, so all {name} chats run {pronoun} until every chat that asked is closed and Ghostex restarts.",
         why.because()
     ))
     .with_actions(vec![SessionChatTerminalNoticeAction {
@@ -503,10 +532,10 @@ pub(crate) async fn answer_ask_notice(
 
 fn fallback_card(agent: &str, why: Unseen) -> SessionChatTerminalNotice {
     let name = crate::agent_hooks::api::hook_free_agent_name(agent);
-    let (noun, verb) = if agent == "opencode" {
-        ("plugin", "It takes")
+    let (noun, pronoun, verb) = if agent == "opencode" {
+        ("plugin", "it", "It takes")
     } else {
-        ("hooks", "They take")
+        ("hooks", "them", "They take")
     };
     SessionChatTerminalNotice::new(
         FALLBACK_NOTICE_KIND,
@@ -515,7 +544,7 @@ fn fallback_card(agent: &str, why: Unseen) -> SessionChatTerminalNotice {
         format!("{name}'s {noun} turned on"),
     )
     .with_detail(format!(
-        "Ghostex is using {name}'s {noun} for this session because {}. {verb} over the next time {name} starts here.",
+        "Ghostex added its {noun} to {name}'s settings because {}, so all {name} chats run {pronoun} until every chat that asked is closed and Ghostex restarts. {verb} over the next time {name} starts here.",
         why.because()
     ))
     .with_actions(vec![
@@ -655,6 +684,36 @@ fn ask_agents_ahead(starting: bool) {
     }
 }
 
+/// Drops closed and deleted sessions from `hook-fallbacks.json` before startup cleanup so an
+/// agent whose fallback chats are all gone has its Ghostex hooks removed. When the database cannot
+/// be read, drops nothing.
+fn prune_closed_fallback_sessions(state: &AppState) {
+    if !hook_free::has_fallback_sessions(&state.paths) {
+        return;
+    }
+    let open = crate::storage::open_gxserver_database(&state.paths)
+        .map_err(|_| ())
+        .and_then(|db| {
+            let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
+            repository.list_open_session_keys().map_err(|_| ())
+        });
+    prune_closed_fallback_sessions_with(&state.paths, open);
+}
+
+fn prune_closed_fallback_sessions_with<E>(
+    paths: &crate::paths::GxserverPaths,
+    open_sessions: Result<Vec<(String, String)>, E>,
+) {
+    let Ok(open) = open_sessions else {
+        return;
+    };
+    let open_keys: HashSet<String> = open
+        .into_iter()
+        .map(|(project_id, session_id)| hook_free::session_key(&project_id, &session_id))
+        .collect();
+    hook_free::prune_closed_fallbacks(paths, &open_keys);
+}
+
 /// One upkeep pass; returns the setting it saw.
 fn upkeep(state: &AppState, previous: Option<bool>) -> bool {
     let home = state.paths.agent_config_home_dir().to_path_buf();
@@ -693,6 +752,7 @@ fn upkeep(state: &AppState, previous: Option<bool>) -> bool {
     let (event, details) = match (previous, use_hooks) {
         (Some(false), false) | (Some(true), true) | (None, true) => return use_hooks,
         (_, false) => {
+            prune_closed_fallback_sessions(state);
             let cleanup = crate::agent_hooks::remove_hook_free_agent_hooks(&state.paths);
             if cleanup.removed_paths.is_empty() && cleanup.errors.is_empty() {
                 return use_hooks;
@@ -834,13 +894,20 @@ mod tests {
         let card = fallback_card("claude", Unseen::NoSessionRecord);
         assert_eq!(card.kind, FALLBACK_NOTICE_KIND);
         assert_eq!(card.title, "Claude's hooks turned on");
-        assert!(card
+        let detail = card.detail.as_deref().unwrap_or_default();
+        assert!(
+            detail
+                .starts_with("Ghostex added its hooks to Claude's settings because it can't read"),
+            "{detail}"
+        );
+        assert!(detail.contains("all Claude chats run them"), "{detail}");
+        let opencode = fallback_card("opencode", Unseen::ServiceUnreachable);
+        assert_eq!(opencode.title, "OpenCode's plugin turned on");
+        assert!(opencode
             .detail
             .as_deref()
             .unwrap_or_default()
-            .starts_with("Ghostex is using Claude's hooks for this session because it can't read"));
-        let opencode = fallback_card("opencode", Unseen::ServiceUnreachable);
-        assert_eq!(opencode.title, "OpenCode's plugin turned on");
+            .contains("all OpenCode chats run it"));
         assert!(fallback_notice("Py", "Gy").is_none());
     }
 
@@ -849,11 +916,12 @@ mod tests {
         let card = ask_card("claude", Unseen::NoSessionRecord);
         assert_eq!(card.kind, ASK_NOTICE_KIND);
         assert_eq!(card.title, "Turn on Claude's hooks?");
-        assert!(card
-            .detail
-            .as_deref()
-            .unwrap_or_default()
-            .starts_with("Ghostex can't follow Claude in this session because it can't read"));
+        let detail = card.detail.as_deref().unwrap_or_default();
+        assert!(
+            detail.starts_with("Ghostex can't follow Claude here because it can't read"),
+            "{detail}"
+        );
+        assert!(detail.contains("all Claude chats run them"), "{detail}");
         assert_eq!(card.actions.len(), 1);
         assert_eq!(card.actions[0].id, ACTION_TURN_ON_HOOK);
         assert_eq!(card.actions[0].label, "Turn on hooks");
@@ -870,6 +938,143 @@ mod tests {
         );
         lock(&ASK_CARDS).remove(&pane);
         assert!(fallback_notice("Pa", "Ga").is_none());
+    }
+
+    #[test]
+    fn startup_pruning_keeps_running_and_sleeping_chats_and_drops_stopped_or_deleted_ones() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        std::fs::create_dir_all(paths.config_file.parent().expect("config dir")).expect("dir");
+        let state = crate::server::tests::helpers::test_app_state(paths.clone());
+        let (project_id, running, sleeping, stopped) = {
+            let db = crate::storage::open_gxserver_database(&paths).expect("db");
+            let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
+            let project = repository
+                .create_project(
+                    json!({ "name": "Hooks", "path": temp.path() })
+                        .as_object()
+                        .expect("params"),
+                )
+                .expect("project");
+            let project_id = project["projectId"].as_str().expect("id").to_string();
+            let make_session = |title: &str, lifecycle: &str| -> String {
+                let session = repository
+                    .create_session(
+                        json!({
+                            "agentId": "claude",
+                            "kind": "agent",
+                            "projectId": project_id,
+                            "title": title,
+                        })
+                        .as_object()
+                        .expect("params"),
+                        true,
+                    )
+                    .expect("session");
+                let session_id = session["sessionId"].as_str().expect("id").to_string();
+                db.execute(
+                    "UPDATE sessions SET lifecycleState = ?1 WHERE sessionId = ?2",
+                    [lifecycle, session_id.as_str()],
+                )
+                .expect("lifecycle");
+                session_id
+            };
+            let running = make_session("running", "running");
+            let sleeping = make_session("sleeping", "sleeping");
+            let stopped = make_session("stopped", "stopped");
+            (project_id, running, sleeping, stopped)
+        };
+        let deleted = "Gdel".to_string();
+
+        hook_free::record_fallback(&paths, "claude", &project_id, &running, "test");
+        hook_free::record_fallback(&paths, "claude", &project_id, &sleeping, "test");
+        hook_free::record_fallback(&paths, "claude", &project_id, &stopped, "test");
+        hook_free::record_fallback(&paths, "claude", &project_id, &deleted, "test");
+
+        // Running + sleeping stay; stopped + deleted go; claude stays in agents.
+        prune_closed_fallback_sessions(&state);
+        assert!(hook_free::session_fell_back(&paths, &project_id, &running));
+        assert!(hook_free::session_fell_back(&paths, &project_id, &sleeping));
+        assert!(!hook_free::session_fell_back(&paths, &project_id, &stopped));
+        assert!(!hook_free::session_fell_back(&paths, &project_id, &deleted));
+        assert!(hook_free::fallback_agents(&paths).contains("claude"));
+
+        // Close running, keep sleeping: sleeping counts as open, so claude still stays.
+        let db = crate::storage::open_gxserver_database(&paths).expect("db");
+        db.execute(
+            "UPDATE sessions SET lifecycleState = 'stopped' WHERE sessionId = ?1",
+            [&running],
+        )
+        .expect("stop running");
+        drop(db);
+        prune_closed_fallback_sessions(&state);
+        assert!(!hook_free::session_fell_back(&paths, &project_id, &running));
+        assert!(hook_free::session_fell_back(&paths, &project_id, &sleeping));
+        assert!(hook_free::fallback_agents(&paths).contains("claude"));
+
+        // Close sleeping too: no open chat left, so claude is dropped and cleanup can remove hooks.
+        let db = crate::storage::open_gxserver_database(&paths).expect("db");
+        db.execute(
+            "UPDATE sessions SET lifecycleState = 'stopped' WHERE sessionId = ?1",
+            [&sleeping],
+        )
+        .expect("stop sleeping");
+        drop(db);
+        prune_closed_fallback_sessions(&state);
+        assert!(!hook_free::session_fell_back(
+            &paths,
+            &project_id,
+            &sleeping
+        ));
+        assert!(hook_free::fallback_agents(&paths).is_empty());
+    }
+
+    #[test]
+    fn startup_pruning_drops_nothing_when_the_database_cannot_be_read() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        hook_free::record_fallback(&paths, "claude", "P1", "G1", "test");
+
+        prune_closed_fallback_sessions_with(&paths, Err("db unavailable"));
+        assert!(hook_free::session_fell_back(&paths, "P1", "G1"));
+        assert!(hook_free::fallback_agents(&paths).contains("claude"));
+    }
+
+    #[test]
+    fn forgetting_an_uninstalled_agent_clears_its_cards_and_keeps_open_questions() {
+        let pane = ("Pforget".to_string(), "Gforget".to_string());
+        let open_question = ("Pforget".to_string(), "Gask".to_string());
+        let other = ("Pforget".to_string(), "Gother".to_string());
+        lock(&ASKED).insert(pane.clone());
+        lock(&ASKED).insert(open_question.clone());
+        lock(&ASKED).insert(other.clone());
+        lock(&FALLBACK_CARDS).insert(pane.clone(), ("claude".into(), Unseen::NoSessionRecord));
+        lock(&ASK_CARDS).insert(
+            open_question.clone(),
+            ("claude".into(), Unseen::NoSessionRecord),
+        );
+        lock(&FALLBACK_CARDS).insert(other.clone(), ("codex".into(), Unseen::NoRollout));
+
+        let cleared = forget_fallback_agent_state("claude", std::slice::from_ref(&pane));
+        assert_eq!(cleared, vec![pane.clone()]);
+        assert!(!lock(&ASKED).contains(&pane));
+        assert!(fallback_notice("Pforget", "Gforget").is_none());
+        // A second chat with an unanswered "Turn on hooks?" question keeps its question and ASKED entry.
+        assert!(lock(&ASKED).contains(&open_question));
+        assert_eq!(
+            fallback_notice("Pforget", "Gask")
+                .expect("open question")
+                .kind,
+            ASK_NOTICE_KIND
+        );
+        // Other agents are untouched.
+        assert!(lock(&ASKED).contains(&other));
+        assert!(fallback_notice("Pforget", "Gother").is_some());
+
+        lock(&ASKED).remove(&open_question);
+        lock(&ASK_CARDS).remove(&open_question);
+        lock(&ASKED).remove(&other);
+        lock(&FALLBACK_CARDS).remove(&other);
     }
 
     #[test]

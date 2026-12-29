@@ -453,3 +453,54 @@ async fn for_later_on_an_opened_page_stays_and_follows_its_new_version() {
     assert_ne!(refused.response.status(), StatusCode::OK);
     assert!(later().is_empty());
 }
+
+/// Nobody sees a question that never comes back: a snooze that ended before anything read the chat
+/// again (a sleeping one, after a restart) must survive the next question put off there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_whose_snooze_ended_comes_back_when_another_is_put_off() {
+    use crate::session_chat_open_questions as questions;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let db = open_gxserver_database(&state.paths).expect("db");
+    let server_id = state.metadata.server_id.clone();
+    let repository = DomainRepository::new(&db, server_id.as_str());
+    let session = chat_session(&repository, temp.path());
+    let project_id = session["projectId"].as_str().expect("projectId");
+    let session_id = session["sessionId"].as_str().expect("sessionId");
+    crate::coordinators::insert_coordinator(&db, project_id, session_id, "", "").expect("lead");
+    let key = (project_id.to_string(), session_id.to_string());
+    crate::coordinators::mark_coordinator_v2(&db, &key).expect("v2");
+    for html in [PAGE, OWN_SCRIPT] {
+        let params = json!({
+            "title": "Ask", "html": html,
+            "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
+        });
+        let published = call(&state, "/api/publishVisualPage", params).await;
+        assert_eq!(published.response.status(), StatusCode::OK);
+    }
+    let pages = questions::read_published_page_ids(&db, project_id, session_id);
+    let now = chrono::Utc::now().timestamp_millis();
+    db.execute(
+        "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson,
+            '$.sessionChatQuestionsForLater', json(?2), '$.sessionChatQuestionsForLaterUntil', json(?3))
+        WHERE sessionId = ?1",
+        rusqlite::params![
+            session_id,
+            json!([pages[0]]).to_string(),
+            json!({ pages[0].as_str(): now - 1_000 }).to_string()
+        ],
+    )
+    .expect("a snooze that ended");
+
+    let end = Some(now + 86_400_000);
+    questions::set_later(&state, project_id, session_id, &pages[1], true, end).expect("snooze");
+
+    let put_off = questions::read_later_ids(&db, project_id, session_id);
+    assert_eq!(
+        put_off,
+        [pages[1].as_str()],
+        "only the other one is put off"
+    );
+    let back = questions::read_reminded_ids(&db, project_id, session_id);
+    assert_eq!(back, [pages[0].as_str()], "the ended one is a reminder");
+}

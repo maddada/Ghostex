@@ -390,6 +390,26 @@ impl GhostexGpuiApp {
         // Toggling back to the terminal must always work, even if eligibility
         // inputs (agent icon, session mapping) changed while chat was showing.
         if self.agents_chat_mode_sessions.remove(&session_id) {
+            // What is typed in a terminal no message box knows of: this chat never closes by itself.
+            if let Some(key) = self.workspace_terminal_key_for_shell_session(session_id) {
+                let (machine, project_id, session_id) = match key {
+                    GpuiWorkspaceTerminalSessionKey::Local(key) => (
+                        ghostex_gx_core::MachineId::Local,
+                        key.project_id,
+                        key.session_id,
+                    ),
+                    GpuiWorkspaceTerminalSessionKey::Remote(key) => (
+                        ghostex_gx_core::MachineId::Remote(key.remote_machine_id),
+                        key.project_id,
+                        key.session_id,
+                    ),
+                };
+                self.gx_store_untrack_untouched_draft(&ghostex_gx_core::SessionKey {
+                    machine,
+                    project_id,
+                    session_id,
+                });
+            }
             self.pending_session_chat_typed_keys.remove(&session_id);
             // Chat's CEF child owns keyboard focus while visible. Queue the
             // canonical terminal focus handoff for the exact shell-focused

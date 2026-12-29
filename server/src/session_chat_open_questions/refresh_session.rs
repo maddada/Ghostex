@@ -252,6 +252,10 @@ pub(super) fn refresh_with_session(
     }
     let (open, newly) = leave_out_removed(open, newly, &still_opened);
     let until_value = session.pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"));
+    // Read before `later`, which leaves out what has ended: only an end that is in here is forgotten
+    // below. One that passes meanwhile keeps it until its own refresh, or its question would be put
+    // off with no end.
+    let ended = expired(until_value);
     let later = later_ids(session);
     // CDXC:SessionChat 2026-12-27 WHY:
     // For later on a page the reader had opened, or on a coordinator's thread's page, switched back by itself seconds after the click: opened pages were already out of `open` here and thread pages never are in it, so the mark read as settled and was forgotten. What keeps a mark is that its page still waits (`waiting_ids`, `keep_opened`), not that it is counted. A page just published waits too, before this reading (`deferred_by_grace`) or its thread's index lists it.
@@ -347,7 +351,6 @@ pub(super) fn refresh_with_session(
         // Prune expired snooze timestamps and clear their expired ids from LATER_KEY, even when
         // gxserver restarted after set_later spawned its in-memory timer, so connected clients get
         // a prompt-state frame as soon as the snooze ends.
-        let ended = expired(until_value);
         // A form or page whose snooze just ended is back as a reminder (`REMINDED_KEY`); one no
         // longer waiting, or put off again, stops being one.
         let reminded = session
@@ -407,13 +410,11 @@ pub(super) fn refresh_with_session(
         }
         let expired_until = !ended.is_empty();
         if expired_until {
-            let _guard = lock_later();
-            let mut next_until = read_until(db, project_id, session_id);
             let now = now_ms();
-            if let Some(map) = next_until.as_object_mut() {
-                map.retain(|_, at| at.as_i64().is_some_and(|at| at > now));
-            }
-            if write_until(db, project_id, session_id, &next_until).is_ok() {
+            let pruned = change_later(state, db, project_id, session_id, |_, ends| {
+                ends.retain(|id, at| !ended.contains(id) || at.as_i64().is_some_and(|at| at > now));
+            });
+            if pruned.is_ok() {
                 wrote_session = true;
             } else {
                 retry_needed = true;
@@ -429,7 +430,7 @@ pub(super) fn refresh_with_session(
             .map(str::to_string)
             .collect();
         if !dropped.is_empty() {
-            if forget_later(state, db, project_id, session_id, &dropped).is_ok() {
+            if forget_later(state, db, project_id, session_id, &dropped, false).is_ok() {
                 wrote_session = true;
             } else {
                 retry_needed = true;
