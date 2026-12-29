@@ -838,6 +838,7 @@ pub async fn run_gxserver_foreground(
     crate::program_status::init_program_status_logger(state.logger.clone(), &metadata.server_id);
     sync_zmx_title_observers_for_all_sessions(&state, "server-start");
     sync_session_chat_followers_for_all_sessions(&state, "server-start");
+    tokio::spawn(crate::coordinator_move::hold_again(state.clone()));
     // After the wire cycle and the restart scan above: daemons those ended are never "seen alive".
     session_self_heal_runtime::start_session_self_heal_runtime(state.clone());
     memory_guard_runtime::start_memory_guard_runtime(state.clone());

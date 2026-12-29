@@ -648,6 +648,9 @@ pub(crate) fn sweep(
     threads: &[(SessionKey, SessionKey)],
     now_ms: i64,
 ) -> Vec<QuestionAnswerDelivery> {
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return Vec::new();
+    };
     let mut guard = store().lock().unwrap_or_else(PoisonError::into_inner);
     load(&state.paths, &mut guard);
     let store = &mut *guard;
@@ -660,6 +663,11 @@ pub(crate) fn sweep(
     let mut unread: HashSet<String> = HashSet::new();
     for (thread, coordinator) in threads {
         let id = thread_id(thread);
+        // What its coordinator keeps is packed for another computer and doesn't change here.
+        if on_their_way.contains(coordinator) {
+            unread.insert(id);
+            continue;
+        }
         // A worker whose session is gone (closed) ends its card; one that failed to read keeps it.
         let session = match sessions.get_with_hash(thread) {
             super::SessionLookup::Present {

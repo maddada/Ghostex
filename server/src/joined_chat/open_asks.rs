@@ -58,8 +58,17 @@ fn page_ids(db: &rusqlite::Connection, key: &Key) -> Vec<String> {
     ids
 }
 
+/// The Live pages that wait for an answer in the chat.
+pub(crate) fn open_page_ids(state: &AppState, db: &rusqlite::Connection, key: &Key) -> Vec<String> {
+    let chat_ref = format!("{}:{}:{}", state.metadata.server_id, key.0, key.1);
+    moved::open_pages(&state.paths.root_dir, &page_ids(db, key), &chat_ref)
+        .into_iter()
+        .map(|page| page.id)
+        .collect()
+}
+
 /// Why the chat can't leave yet, asked before its agent is stopped.
-pub(super) fn refusal(
+pub(crate) fn refusal(
     state: &AppState,
     db: &rusqlite::Connection,
     key: &Key,
@@ -128,6 +137,10 @@ impl OpenAsks {
                 .is_some_and(|record| !record.open.is_empty())
     }
 
+    pub(crate) fn reminders(&self) -> usize {
+        self.reminders.len()
+    }
+
     pub(super) fn bytes(&self) -> usize {
         self.pages.iter().map(CarriedPage::bytes).sum()
     }
@@ -141,18 +154,48 @@ impl OpenAsks {
 
     /// Stores the pages and reminders for the chat's new row.
     pub(crate) fn place(
-        self,
+        mut self,
         state: &AppState,
         db: &rusqlite::Connection,
         repository: &crate::domain::DomainRepository<'_>,
         key: &Key,
     ) -> Result<(), DomainStateError> {
+        let pages = self.place_pages(state, key)?;
+        self.note(state, db, repository, key, &pages)
+    }
+
+    pub(crate) fn page_ids(&self) -> Vec<String> {
+        self.pages.iter().map(|page| page.id.clone()).collect()
+    }
+
+    /// Writes the pages' files, which show nowhere before [`note`](Self::note) names them on the
+    /// chat's row. Answers their ids.
+    pub(crate) fn place_pages(
+        &mut self,
+        state: &AppState,
+        key: &Key,
+    ) -> Result<Vec<String>, DomainStateError> {
         let chat_ref = format!("{}:{}:{}", state.metadata.server_id, key.0, key.1);
-        for page in self.pages {
-            let id = page.id.clone();
+        let mut ids = Vec::new();
+        for page in std::mem::take(&mut self.pages) {
+            ids.push(page.id.clone());
             moved::place(&state.paths.root_dir, page, &chat_ref)
                 .map_err(|error| refuse(format!("Its Live page could not be moved: {error}")))?;
-            crate::session_chat_open_questions::note_moved_in_page(state, db, key, &id);
+        }
+        Ok(ids)
+    }
+
+    /// Gives the chat's row its pages and reminders.
+    pub(crate) fn note(
+        &self,
+        state: &AppState,
+        db: &rusqlite::Connection,
+        repository: &crate::domain::DomainRepository<'_>,
+        key: &Key,
+        pages: &[String],
+    ) -> Result<(), DomainStateError> {
+        for id in pages {
+            crate::session_chat_open_questions::note_moved_in_page(state, db, key, id);
         }
         for reminder in &self.reminders {
             crate::automations::add_moved_reminder(

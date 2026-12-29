@@ -2434,6 +2434,18 @@ fn reorder_queue(
     })
 }
 
+/// Puts the unsent text of a chat that came from another computer into its box, in the caller's
+/// transaction.
+pub(crate) fn put_moved_draft(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    content: &str,
+) -> Result<(), DomainStateError> {
+    let client_id = crate::session_chat_draft_versions::MOVED_DRAFT_CLIENT_ID;
+    set_draft(db, project_id, session_id, content, client_id).map(|_| ())
+}
+
 fn set_draft(
     db: &Connection,
     project_id: &str,

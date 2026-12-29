@@ -48,6 +48,14 @@ fn coordinator_of(on: &Computer, server_id: &str, worker: &Key) -> Option<String
     crate::coordinators::remote_coordinator_of_session(&session)
 }
 
+fn says(words: &str) -> Shown {
+    Shown {
+        title: "Worker".into(),
+        reply: Some((Some("m7".into()), words.into())),
+        activity_ms: Some(70),
+    }
+}
+
 fn count(db: &Connection, table: &str) -> i64 {
     db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
         row.get(0)
@@ -66,7 +74,8 @@ fn workers_stay_and_report_to_the_coordinator_there() {
     }
     old.db
         .execute(
-            "UPDATE coordinator_threads SET reportedAt = 'then', observedWorking = (sessionId = ?1)",
+            "UPDATE coordinator_threads SET reportedAt = 'then', lastReport = 'The door  is in', \
+             observedWorking = (sessionId = ?1)",
             [&busy.1],
         )
         .expect("reported");
@@ -80,14 +89,9 @@ fn workers_stay_and_report_to_the_coordinator_there() {
         )
         .expect("linked");
     }
-    let shown = [&quiet, &busy].into_iter().map(|its| {
-        let shown = Shown {
-            title: "Worker".into(),
-            reply_id: Some("m7".into()),
-            activity_ms: Some(70),
-        };
-        (its.clone(), shown)
-    });
+    let shown = [&quiet, &busy]
+        .into_iter()
+        .map(|its| (its.clone(), says("The door is in")));
     let workers = read(&old.db, "S1a", &chief, &shown.collect()).expect("read");
     assert_eq!(workers.len(), 4);
 
@@ -129,7 +133,8 @@ fn workers_stay_and_report_to_the_coordinator_there() {
 
     // And home again: the marks are gone, the links are its own.
     let back = read(&new.db, "S2b", &there, &HashMap::new()).expect("read");
-    link_here(&old.db, "S1a", &chief, &back).expect("linked");
+    let home: Key = (old.project.clone(), "G2".into());
+    assert_eq!(link_here(&old.db, "S1a", &home, &back).expect("linked"), 4);
     assert_eq!(count(&old.db, "coordinator_threads"), 2);
     assert_eq!(coordinator_of(&old, "S1a", &quiet), None);
 }
@@ -148,4 +153,29 @@ fn a_worker_on_a_third_computer_follows_only_from_its_own_coordinator() {
         coordinator_of(&third, "S3c", &its).as_deref(),
         Some("S2b:P9:G9")
     );
+}
+
+#[test]
+fn a_turn_that_ended_while_nobody_looked_is_reported_there() {
+    let old = computer("S1a");
+    let chief: Key = (old.project.clone(), "G1".into());
+    let its = worker(&old, "S1a");
+    link_thread(&old.db, &its.0, &its.1, &chief.0, &chief.1, "Fix it").expect("linked");
+    let packed = |words: &str| {
+        let shown = HashMap::from([(its.clone(), says(words))]);
+        read(&old.db, "S1a", &chief, &shown)
+            .expect("read")
+            .remove(0)
+    };
+    // Never reported: the first reply is news there without any mark.
+    assert_eq!(packed("Done").reported_message_id, None);
+    assert!(!packed("Done").observed_working);
+    old.db
+        .execute(
+            "UPDATE coordinator_threads SET reportedAt = 'then', lastReport = 'Done'",
+            [],
+        )
+        .expect("reported");
+    assert_eq!(packed("Done").reported_message_id.as_deref(), Some("m7"));
+    assert!(packed("Done, and the window too").observed_working);
 }

@@ -5,12 +5,23 @@
 //! does an ordinary chat (joined_chat/computer.rs). ledger.rs says how far a move is and holds the
 //! one rule about the key; durable.rs makes the writes behind it survive a power cut.
 
+mod arriving;
 mod durable;
+mod http;
+mod leaving;
 mod ledger;
+mod limits;
+mod look;
+mod parcel;
 mod records;
 mod workers;
 
 use rusqlite::Connection;
+
+pub(crate) use http::{handle, ENDPOINT};
+pub(crate) use leaving::hold_again;
+pub(crate) use limits::{on_their_way, refused, still_takes_messages};
+pub(crate) use workers::Shown;
 
 use crate::domain::DomainStateError;
 
@@ -54,7 +65,8 @@ pub(crate) fn on_its_way(db: &Connection, key: &Key) -> Option<String> {
 /// read only for a row whose provider is gone (joined_chat/moved_away.rs).
 /// A move that nothing holds any more can't give its key away, so the start ends it and goes on.
 pub(crate) fn start_refusal(db: &Connection, key: &Key) -> Result<Option<String>> {
-    if let Some(found) = ledger::open_move(db, key)? {
+    // Again after ending one: the chat may have been packed anew in between.
+    while let Some(found) = ledger::open_move(db, key)? {
         if !found.is_over(now_ms()) {
             return Ok(Some(match found.state {
                 ledger::State::Received => "This coordinator hasn't arrived here yet.".to_string(),
@@ -105,3 +117,7 @@ pub(crate) fn check_removal(
 pub(crate) fn settle_at_start(db: &Connection) -> Result<usize> {
     durable::write(db, ledger::end_of_earlier_runs)
 }
+
+#[cfg(test)]
+#[path = "steps_tests.rs"]
+mod steps_tests;

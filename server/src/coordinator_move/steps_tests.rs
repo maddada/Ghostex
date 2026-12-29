@@ -1,0 +1,355 @@
+//! A coordinator goes from one computer to another and back, with the connection cut after each
+//! step. There is always exactly one of it that may start, and nothing it keeps is missing.
+//! No agent runs here: what starts and stops one is around these steps, not in them.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::*;
+use crate::coordinators::{self, handle_coordinator_endpoint, insert_coordinator, link_thread};
+use crate::domain::DomainRepository;
+use crate::joined_chat::record::JoinedChat;
+use crate::joined_chat::{dividers, history, switch};
+use crate::server::AppState;
+use crate::storage::GxserverDatabase;
+use ledger::{Place, State};
+use parcel::Parcel;
+use serde_json::{json, Map, Value};
+
+struct Computer {
+    state: Arc<AppState>,
+    project: String,
+    _folder: tempfile::TempDir,
+}
+
+fn params(value: Value) -> Map<String, Value> {
+    value.as_object().expect("params").clone()
+}
+
+impl Computer {
+    fn new(server_id: &str) -> Self {
+        let folder = tempfile::tempdir().expect("folder");
+        let paths = crate::paths::get_gxserver_paths(Some(folder.path().to_path_buf()));
+        let state = crate::server::tests::helpers::test_app_state_for(paths, server_id);
+        let db = switch::open(&state).expect("db");
+        let project = DomainRepository::new(&db, server_id)
+            .create_project(&params(json!({ "name": "Shop", "path": folder.path() })))
+            .expect("project");
+        let project = project["projectId"].as_str().expect("id").to_string();
+        Self {
+            state,
+            project,
+            _folder: folder,
+        }
+    }
+
+    fn id(&self) -> &str {
+        &self.state.metadata.server_id
+    }
+
+    fn db(&self) -> GxserverDatabase {
+        switch::open(&self.state).expect("db")
+    }
+
+    fn chat(&self, title: &str, runtime: Value) -> Key {
+        let session = DomainRepository::new(&self.db(), self.id())
+            .create_session(
+                &params(json!({
+                    "projectId": self.project, "kind": "agent", "agentId": "claude",
+                    "title": title, "runtimeSettings": runtime,
+                })),
+                false,
+            )
+            .expect("session");
+        let id = session["sessionId"].as_str().expect("id").to_string();
+        (self.project.clone(), id)
+    }
+
+    fn work(&self, key: &Key, mut request: Value) -> Value {
+        request["projectId"] = json!(key.0);
+        request["sessionId"] = json!(key.1);
+        let db = self.db();
+        let repository = DomainRepository::new(&db, self.id());
+        handle_coordinator_endpoint("/api/coordinatorWork", &db, &repository, &params(request))
+            .expect("work")
+            .result
+    }
+
+    /// A coordinator that said something, with an item, a message in its queue and one worker.
+    fn with_coordinator(&self) -> Key {
+        let key = self.chat("Shop lead", json!({ "agentName": "claude" }));
+        let folder = history::folder(&self.state.paths.app_data_dir, &key.0, &key.1);
+        let said = dividers::moved("yesterday", "today", false, 1_000);
+        let written = history::append(&folder, None, &[said]).expect("history");
+        let joined = JoinedChat {
+            history: written.path.to_string_lossy().into_owned(),
+            history_bytes: written.bytes,
+            turns: 1,
+            last_agent_id: "claude".into(),
+            ..JoinedChat::default()
+        };
+        let mut runtime = params(json!({ "agentName": "claude" }));
+        joined.write_to(&mut runtime);
+        let db = self.db();
+        DomainRepository::new(&db, self.id())
+            .update_session(&params(json!({
+                "projectId": key.0, "sessionId": key.1, "runtimeSettings": runtime,
+            })))
+            .expect("runtime");
+        insert_coordinator(&db, &key.0, &key.1, "Open the shop", "Be kind").expect("coordinator");
+        self.work(&key, json!({ "op": "add", "title": "Paint the door" }));
+        self.queue(&key, "What about the door?");
+        let worker = self.chat("Painter", json!({ "agentName": "claude" }));
+        link_thread(&db, &worker.0, &worker.1, &key.0, &key.1, "Paint the door").expect("worker");
+        key
+    }
+
+    fn queue(&self, key: &Key, text: &str) {
+        let db = self.db();
+        crate::session_chat_queue::append_prompt(
+            None,
+            &db,
+            &key.0,
+            &key.1,
+            text,
+            false,
+            &[],
+            None,
+            None,
+        )
+        .expect("queued");
+    }
+
+    fn queued(&self, key: &Key) -> Vec<String> {
+        let queue = crate::session_chat_queue::read_snapshot(&self.db(), &key.0, &key.1);
+        let queue = queue.expect("queue").queue;
+        queue.into_iter().map(|prompt| prompt.text).collect()
+    }
+
+    /// Step 1, as far as the database is concerned.
+    fn pack(&self, key: &Key, to: &Self) -> Parcel {
+        let db = self.db();
+        let found = durable::write(&db, |step| {
+            ledger::pack(step, self.id(), key, to.id(), now_ms(), now_ms() + 60_000)
+        })
+        .expect("packed");
+        let names = (self.id().to_string(), to.id().to_string());
+        leaving::wrap_with(&self.state, &db, &found, names, &HashMap::new()).expect("wrapped")
+    }
+
+    fn receive(&self, parcel: &Parcel) -> Result<Value> {
+        arriving::receive(&self.state, json!(parcel), &self.project)
+    }
+
+    fn let_go(&self, parcel: &Parcel, to: &Place) -> Result<String> {
+        let (db, id) = (self.db(), &parcel.move_id);
+        leaving::let_go(&self.state, &db, id, to, &parcel.seal, |_| true)
+    }
+
+    fn open(&self, parcel: &Parcel, secret: &str) -> Result<ledger::Move> {
+        arriving::open_here(&self.state, &parcel.move_id, Some(secret)).map(|(row, _)| row)
+    }
+
+    fn close(&self, parcel: &Parcel, there: &Place, mail: &[String]) -> Result<()> {
+        let (db, id) = (self.db(), &parcel.move_id);
+        let left = leaving::leave(&self.state, &db, id, there, &parcel.counts, mail)?;
+        left.map_or(Ok(()), |row| leaving::closed(&self.state, &db, &row))
+    }
+
+    fn may_start(&self, key: &Key) -> bool {
+        start_refusal(&self.db(), key).expect("read").is_none()
+    }
+
+    fn has(&self, key: &Key) -> bool {
+        let db = self.db();
+        coordinators::read_coordinator(&db, &key.0, &key.1)
+            .expect("read")
+            .is_some()
+    }
+}
+
+fn place(answer: &Value) -> Place {
+    Place {
+        computer: "The new one".into(),
+        ..Place::of(answer)
+    }
+}
+
+fn key(place: &Place) -> Key {
+    (place.project_id.clone(), place.session_id.clone())
+}
+
+#[test]
+fn everything_goes_along_and_only_one_may_start_after_each_step() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+
+    let parcel = old.pack(&here, &new);
+    assert!(!old.may_start(&here), "packed, it waits");
+    let there = place(&new.receive(&parcel).expect("received"));
+    // Cut off, and asked again: the same chat.
+    assert_eq!(place(&new.receive(&parcel).expect("again")), there);
+    assert!(!new.has(&key(&there)), "nothing shows there yet");
+    assert!(!new.may_start(&key(&there)));
+
+    assert!(new.open(&parcel, "not the key").is_err());
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    assert_eq!(old.let_go(&parcel, &there).expect("again"), secret);
+    assert!(!old.may_start(&here));
+
+    new.open(&parcel, &secret).expect("open");
+    new.open(&parcel, &secret).expect("open twice");
+    assert!(new.may_start(&key(&there)) && !old.may_start(&here));
+
+    old.close(&parcel, &there, &[]).expect("closed");
+    old.close(&parcel, &there, &[]).expect("closed twice");
+    assert!(!old.may_start(&here));
+    assert_eq!(new.queued(&key(&there)), ["What about the door?"]);
+    assert!(old.queued(&here).is_empty());
+    let items = new.work(&key(&there), json!({ "op": "list" }));
+    assert_eq!(items["items"][0]["title"], "Paint the door");
+    let led = coordinators::list_remote_threads(&new.db()).expect("workers");
+    assert_eq!(led.len(), 1);
+    assert_eq!(led[0].server_id, "S1a");
+    assert!(coordinators::list_open_threads(&old.db())
+        .expect("workers")
+        .is_empty());
+}
+
+#[test]
+fn it_goes_back_and_the_later_copy_is_known() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    old.close(&parcel, &there, &[]).expect("closed");
+
+    let parcel = new.pack(&key(&there), &old);
+    let back = place(&old.receive(&parcel).expect("received"));
+    let secret = new.let_go(&parcel, &back).expect("the key");
+    old.open(&parcel, &secret).expect("open");
+    new.close(&parcel, &back, &[]).expect("closed");
+    assert!(old.may_start(&key(&back)));
+    assert!(!old.may_start(&here) && !new.may_start(&key(&there)));
+    // Its worker is this computer's own again.
+    let led = coordinators::list_open_threads(&old.db()).expect("workers");
+    assert_eq!(led.len(), 1);
+    assert_eq!(led[0].coordinator_key(), key(&back));
+}
+
+#[test]
+fn a_message_that_comes_on_the_way_follows_once() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &new);
+    old.queue(&here, "The door is dry");
+    let there = place(&new.receive(&parcel).expect("received"));
+    // It doesn't hold the move up.
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+
+    let error = old.close(&parcel, &there, &[]).expect_err("it waits");
+    assert_eq!(error.code, leaving::MAIL_WAITS_CODE);
+    let mail = leaving::mail(&old.state, &old.db(), &parcel.move_id).expect("mail");
+    let message = &mail["messages"][0];
+    assert_eq!(message["text"], "The door is dry");
+    for _ in 0..2 {
+        arriving::deliver(&new.state, &new.db(), &parcel.move_id, message).expect("delivered");
+    }
+    let id = message["id"].as_str().expect("id").to_string();
+    old.close(&parcel, &there, &[id]).expect("closed");
+    assert_eq!(
+        new.queued(&key(&there)),
+        ["What about the door?", "The door is dry"]
+    );
+}
+
+#[test]
+fn a_change_after_it_was_packed_keeps_the_key_here() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    old.work(&here, json!({ "op": "add", "title": "Wash the window" }));
+    assert!(old.let_go(&parcel, &there).is_err());
+
+    durable::write(&old.db(), |step| ledger::end(step, &parcel.move_id)).expect("ended");
+    assert!(old.may_start(&here), "it goes on where it was");
+    // Too late for that move, whoever asks.
+    assert!(old.let_go(&parcel, &there).is_err());
+}
+
+#[test]
+fn a_running_agent_keeps_the_key_here() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let (db, id) = (old.db(), &parcel.move_id);
+    assert!(leaving::let_go(&old.state, &db, id, &there, &parcel.seal, |_| false).is_err());
+    let row = ledger::known(&db, id).expect("the move");
+    assert_eq!(row.state, State::Packed);
+}
+
+#[test]
+fn a_dropped_move_never_opens_and_leaves_nothing() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    let dropped = arriving::drop_it(&new.state, &new.db(), &parcel.move_id).expect("dropped");
+    assert_eq!(dropped["refused"], true);
+    assert!(new.open(&parcel, &secret).is_err());
+    let there = key(&there);
+    let folder = history::folder(&new.state.paths.app_data_dir, &there.0, &there.1);
+    assert!(!folder.exists() && !new.has(&there));
+
+    durable::write(&old.db(), |step| ledger::take_back(step, &parcel.move_id)).expect("back");
+    assert!(old.may_start(&here));
+}
+
+#[test]
+fn a_file_that_got_lost_is_sent_again() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    let file = parcel::file(&new.state, &parcel.move_id).expect("file");
+    std::fs::remove_file(file).expect("lost");
+    let error = new.open(&parcel, &secret).expect_err("it isn't whole");
+    assert_eq!(error.code, ledger::NOT_KNOWN_CODE);
+
+    let again = leaving::pack_again(&old.state, &old.db(), &parcel.move_id).expect("again");
+    let again: Parcel = serde_json::from_value(again["pack"].clone()).expect("parcel");
+    assert_eq!(place(&new.receive(&again).expect("received")), there);
+    new.open(&parcel, &secret).expect("open");
+    assert!(new.has(&key(&there)));
+}
+
+#[test]
+fn what_would_change_it_is_refused_until_it_is_there() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let ask = |op: &str| json!({ "params": { "projectId": here.0, "sessionId": here.1, "op": op }});
+    let refused = |path: &str, op: &str| limits::refused(&old.state, path, &ask(op)).is_some();
+    assert!(!refused("/api/coordinatorWork", "done"));
+    let parcel = old.pack(&here, &new);
+    assert!(refused("/api/coordinatorWork", "done"));
+    assert!(refused("/api/killSession", ""));
+    assert!(!refused("/api/coordinatorWork", "list"));
+    // A worker's word changes its coordinator too.
+    let worker = coordinators::list_open_threads(&old.db()).expect("workers")[0].key();
+    let its = json!({ "params": { "projectId": worker.0, "sessionId": worker.1, "op": "now" }});
+    assert!(limits::refused(&old.state, "/api/coordinatorWork", &its).is_some());
+
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    old.close(&parcel, &there, &[]).expect("closed");
+    // The closed row can't bring a second one back.
+    assert!(refused("/api/restorePreviousSession", ""));
+}

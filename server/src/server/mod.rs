@@ -152,6 +152,7 @@ pub mod commit_message_generation;
 mod coordinator_active_sends;
 mod coordinator_close;
 mod coordinator_compaction;
+pub(crate) use coordinator_compaction::compaction_holds;
 mod coordinator_copy;
 mod coordinator_held_cards;
 mod coordinator_open_http;
@@ -163,7 +164,7 @@ mod sent_agent_messages;
 mod title_agent_menu;
 pub(crate) use coordinator_remote_runtime::{
     deliver_remote_page_answers, remote_rpc, send_to_moved_chat, send_to_other_computer,
-    sync_moved_remote_thread_peer,
+    shown_elsewhere, sync_moved_remote_thread_peer,
 };
 mod coordinator_report_retry;
 mod coordinator_resolve;
@@ -287,8 +288,8 @@ pub(crate) use coordinator_report_retry::request_report_retry;
 pub(crate) use coordinator_runtime::queue_session_chat_prompt;
 pub(crate) use coordinator_runtime::republish_session_chat;
 pub(crate) use coordinator_runtime::{
-    note_thread_resumed_after_limit, prepare_coordinator_create_params, send_to_coordinator,
-    start_orchestrator_role,
+    note_thread_resumed_after_limit, pick_start_model, prepare_coordinator_create_params,
+    send_to_coordinator, start_orchestrator_role,
 };
 pub use foreground::*;
 use http_dispatch::*;

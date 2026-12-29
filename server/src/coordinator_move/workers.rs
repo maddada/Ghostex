@@ -47,11 +47,12 @@ pub(super) struct Worker {
 
 /// What a worker on this computer shows to one that watches it from elsewhere.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Shown {
-    pub(super) title: String,
-    /// Its last reply, when it isn't in the middle of a turn.
-    pub(super) reply_id: Option<String>,
-    pub(super) activity_ms: Option<i64>,
+pub(crate) struct Shown {
+    pub(crate) title: String,
+    /// The id and words of its last reply.
+    pub(crate) reply: Option<(Option<String>, String)>,
+    /// When it last did something, by this computer's clock.
+    pub(crate) activity_ms: Option<i64>,
 }
 
 impl Worker {
@@ -99,10 +100,19 @@ pub(super) fn read(
             let its = (worker.project_id.clone(), worker.session_id.clone());
             let seen = shown.get(&its).cloned().unwrap_or_default();
             worker.title = seen.title;
-            // A turn that isn't reported yet has to be, there.
-            if worker.reported_at.is_some() && !worker.observed_working {
-                worker.reported_message_id = seen.reply_id;
-                worker.checked_activity_ms = seen.activity_ms;
+            if worker.reported_at.is_none() || worker.observed_working {
+                return worker;
+            }
+            match seen.reply {
+                // A turn that ended since the last look here. Marked as working, it is one that
+                // has to be reported there (server/coordinator_remote_runtime.rs `finished_reply`).
+                Some((_, words)) if !said_already(worker.last_report.as_deref(), &words) => {
+                    worker.observed_working = true;
+                }
+                reply => {
+                    worker.reported_message_id = reply.and_then(|(id, _)| id);
+                    worker.checked_activity_ms = seen.activity_ms;
+                }
             }
             worker
         })
@@ -141,6 +151,17 @@ pub(super) fn read(
     Ok(workers)
 }
 
+/// Whether the last report, of which only the start is kept, was this reply. A worker linked while
+/// it had nothing to do was never reported, and its earlier words are no news.
+fn said_already(last_report: Option<&str>, reply: &str) -> bool {
+    const ENOUGH: usize = 200;
+    let start = |text: &str| -> String {
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        words.chars().take(ENOUGH).collect()
+    };
+    last_report.is_none_or(|report| start(report) == start(reply))
+}
+
 /// Adds which workers there are, and which are done, to `seal`. How far one is changes all the
 /// time and is read anew where the coordinator goes.
 pub(super) fn seal(workers: &[Worker], seal: &mut sha2::Sha256) {
@@ -156,8 +177,8 @@ pub(super) fn seal(workers: &[Worker], seal: &mut sha2::Sha256) {
     }
 }
 
-/// Links them to the coordinator that opens here in the chat `key`, in that same transaction.
-/// Answers how many it has now.
+/// Links them to the coordinator that opens here in the chat `key`, in that same transaction. One
+/// that another coordinator here has already stays with it. Answers how many of them have one.
 pub(super) fn link_here(
     db: &Connection,
     server_id: &str,
@@ -169,7 +190,6 @@ pub(super) fn link_here(
     let repository = DomainRepository::new(db, server_id);
     let now = now_iso();
     for worker in workers {
-        // One that another coordinator here has taken over meanwhile stays with it.
         if worker.server_id == server_id {
             db.execute(
                 "INSERT INTO coordinator_threads (projectId, sessionId, coordinatorProjectId, \
@@ -229,16 +249,28 @@ pub(super) fn link_here(
         )
         .map_err(internal)?;
     }
-    db.query_row(
-        "SELECT (SELECT COUNT(*) FROM coordinator_threads \
-         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2) + \
-         (SELECT COUNT(*) FROM coordinator_remote_threads \
-         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2)",
-        params![key.0, key.1],
-        |row| row.get::<_, i64>(0),
-    )
-    .map(|count| usize::try_from(count).unwrap_or_default())
-    .map_err(internal)
+    Ok(workers
+        .iter()
+        .filter(|worker| led(db, server_id, worker))
+        .count())
+}
+
+fn led(db: &Connection, server_id: &str, worker: &Worker) -> bool {
+    let found: rusqlite::Result<bool> = if worker.server_id == server_id {
+        db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM coordinator_threads WHERE projectId = ?1 AND sessionId = ?2)",
+            params![worker.project_id, worker.session_id],
+            |row| row.get(0),
+        )
+    } else {
+        db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM coordinator_remote_threads \
+             WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3)",
+            params![worker.server_id, worker.project_id, worker.session_id],
+            |row| row.get(0),
+        )
+    };
+    found.unwrap_or(false)
 }
 
 /// The old computer lets its links go, once the coordinator is open at `to`: the workers here say

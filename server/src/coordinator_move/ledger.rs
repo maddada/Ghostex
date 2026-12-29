@@ -247,6 +247,32 @@ pub(crate) fn open_moves(db: &Connection) -> Result<Vec<Move>> {
     rows.collect::<rusqlite::Result<_>>().map_err(internal)
 }
 
+/// The moves that ended with the coordinator open here, newest first: the old computer may still
+/// have to close its row.
+pub(super) fn arrived(db: &Connection) -> Result<Vec<Move>> {
+    let mut statement = db
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM coordinator_moves WHERE side = 'new' \
+             AND state IN ('opened', 'forced') ORDER BY rowid DESC LIMIT 100"
+        ))
+        .map_err(internal)?;
+    let rows = statement.query_map([], read).map_err(internal)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(internal)
+}
+
+/// The chats of this computer whose coordinator is a copy a move made or left.
+pub(super) fn copies(db: &Connection) -> Result<Vec<Key>> {
+    let mut statement = db
+        .prepare_cached(
+            "SELECT DISTINCT projectId, sessionId FROM coordinator_moves WHERE projectId <> ''",
+        )
+        .map_err(internal)?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(internal)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(internal)
+}
+
 /// This run of gxserver. A hold is only as good as the locks in memory behind it, so a move packed
 /// by an earlier run is over.
 fn this_run() -> &'static str {
@@ -585,6 +611,18 @@ pub(super) fn receive(
         return Err(internal("the move came without its key's mark"));
     }
     let key = new_chat(db)?;
+    // One that comes home gets a new chat too: the one it left stays shut ([`not_here`]).
+    let taken: bool = db
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM coordinator_moves WHERE projectId = ?1 AND sessionId = ?2) \
+             OR EXISTS (SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2)",
+            params![key.0, key.1],
+            |row| row.get(0),
+        )
+        .map_err(internal)?;
+    if taken {
+        return Err(internal("the new chat's id was given out before"));
+    }
     let now = now_iso();
     db.execute(
         "INSERT INTO coordinator_moves (moveId, side, state, projectId, sessionId, otherJson, \

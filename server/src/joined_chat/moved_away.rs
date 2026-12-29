@@ -108,6 +108,10 @@ pub(crate) async fn pass_on(
     );
     let to = elsewhere_of(state, &project, &session)?;
     let refused = |why: String| {
+        // One that isn't open there yet still takes messages here; they follow it.
+        if crate::coordinator_move::still_takes_messages(state, &project, &session) {
+            return None;
+        }
         Some(Err(DomainStateError {
             code: "dependencyUnavailable",
             message: format!("This chat moved to {}{why}", to.computer),
