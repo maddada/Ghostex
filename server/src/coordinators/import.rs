@@ -115,6 +115,12 @@ pub struct ImportOptions {
     /// Internal: reverse item-number map (`dest_num -> orig_num`) supplied during `handoff cancel`
     /// so returning unseen status cards remap their `W<n>` item reference back to source's number.
     pub cancel_item_number_map: HashMap<i64, i64>,
+    /// When true (set server-side only when the project's main v2 coordinator imports another v2
+    /// coordinator of the same project), keep the main coordinator's own goal and Control panel
+    /// settings while merging the other coordinator's goal, instructions, memory notes, standing
+    /// rules (each attributed with where it came from, unconfirmed staying unconfirmed), and item
+    /// targets/"done when" criteria in the same transaction.
+    pub merge_into_main: bool,
 }
 
 /// Optional short handover note delivered asynchronously to the old coordinator after DB writes.
@@ -755,6 +761,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
     let source_is_v2 = is_coordinator_v2(db, source_key);
     let source_version = if source_is_v2 { "v2" } else { "v1" };
     let carry_v2 = options.carry_v2_state && source_is_v2;
+    let merge_main =
+        !carry_v2 && options.merge_into_main && source_is_v2 && source_key.0 == dest_key.0;
     let preserve_numbers = options.preserve_work_numbers && source_is_v2;
     let automations_move_on_commit = options.automations_move_on_commit && source_is_v2;
     let now = now_iso();
@@ -862,7 +870,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
             &mut tag_state,
             &now,
             preserve_numbers,
-            carry_v2,
+            carry_v2 || merge_main,
         )?
     };
     let finished_active_left = source_all_items
@@ -996,14 +1004,24 @@ pub(crate) fn run_coordinator_import_in_transaction(
     receipt.moved.extend(moved_requests);
 
     // 4. For v2 -> v2 handoff (`carry_v2`), copy goal, instructions, memory notes, standing rules,
-    //    and Control panel settings while keeping the source intact until commit. For v1 -> v2 or
-    //    ordinary imports, only plan reminder-type memory notes (never rules/instructions).
+    //    and Control panel settings while keeping the source intact until commit.
+    //    For a project's main v2 coordinator importing another v2 coordinator of the same project
+    //    (`merge_main`; CDXC:Coordinators 2026-12-29 DECISION), keep the main coordinator's own
+    //    goal and Control panel settings while adding the other's goal, instructions, memory notes,
+    //    and standing rules, each attributed with where it came from and deduplicated.
+    //    For v1 -> v2 or non-main imports, only plan reminder-type memory notes (never rules/instructions).
     let mut v2_goal_moved = false;
     let mut v2_instructions_moved = false;
     let mut v2_memory_notes_moved = 0usize;
     let mut v2_standing_rules_moved = 0usize;
     let mut v2_control_settings_moved = false;
     let mut v2_state_moved_entries = 0usize;
+    let mut merged_goal_added = false;
+    let mut merged_instructions_added = false;
+    let mut merged_memory_notes_added = 0usize;
+    let mut merged_standing_rules_added = 0usize;
+    let mut merged_state_entries = 0usize;
+    let mut extra_left_behind_lines: Vec<String> = Vec::new();
     let (reminder_plans, memory_rules_skipped) = if carry_v2 {
         let mut dest_coord = _dest_coord.clone();
         let mut dest_dirty = false;
@@ -1276,6 +1294,524 @@ pub(crate) fn run_coordinator_import_in_transaction(
         }
 
         (Vec::new(), 0)
+    } else if merge_main {
+        let mut dest_coord = _dest_coord.clone();
+        let mut dest_dirty = false;
+        let hid = options.handoff_id.as_deref();
+        let clean_title = super::standing_rules::sanitize_attribution_title(&source_title);
+        let title_label = if clean_title.is_empty() {
+            source_key.1.as_str()
+        } else {
+            clean_title.as_str()
+        };
+        let full_attr = format!("From \"{title_label}\" ({source_ref})");
+        let short_attr = format!("From {}", source_key.1);
+
+        // Source's goal is added whole with attribution (main keeps its own goal untouched).
+        // Never shortened: tries full prefix, then short prefix; leaves behind whole if neither fits.
+        if !source_coord.goal.trim().is_empty() {
+            let trimmed_goal = source_coord.goal.trim();
+            let fp = handoff_item_fingerprint(&["main_merge_goal", &source_ref, trimmed_goal]);
+            let full_goal_prefix = format!("[{full_attr} — Goal] ");
+            let short_goal_prefix = format!("[{short_attr} — Goal] ");
+            let already_present =
+                find_imported_item(db, source_key, dest_key, "main_merge_goal", &fp).is_some()
+                    || dest_coord
+                        .instructions
+                        .contains(&format!("{full_goal_prefix}{trimmed_goal}"))
+                    || dest_coord
+                        .instructions
+                        .contains(&format!("{short_goal_prefix}{trimmed_goal}"))
+                    || dest_coord.memory.iter().any(|m| {
+                        m.text
+                            .contains(&format!("{full_goal_prefix}{trimmed_goal}"))
+                            || m.text
+                                .contains(&format!("{short_goal_prefix}{trimmed_goal}"))
+                    });
+            if already_present {
+                merged_goal_added = true;
+                receipt.already_owned.push(ReceiptEntry {
+                    kind: "goal".to_string(),
+                    id: "coordinatorGoal".to_string(),
+                    title: format!("Goal from {source_title}"),
+                    state: Some("merged".to_string()),
+                    reason: "alreadyTransferred".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: false,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            } else {
+                let instr_chars = dest_coord.instructions.chars().count();
+                let sep_len = if dest_coord.instructions.trim().is_empty() {
+                    0
+                } else {
+                    2
+                };
+                let instr_avail = super::records::COORDINATOR_INSTRUCTIONS_MAX_CHARS
+                    .saturating_sub(instr_chars + sep_len);
+                if let Some(goal_line) = super::standing_rules::fit_with_attribution(
+                    &full_goal_prefix,
+                    &short_goal_prefix,
+                    trimmed_goal,
+                    instr_avail,
+                ) {
+                    merged_goal_added = true;
+                    merged_state_entries += 1;
+                    if !dest_coord.instructions.trim().is_empty() {
+                        dest_coord.instructions.push_str("\n\n");
+                    }
+                    dest_coord.instructions.push_str(&goal_line);
+                    dest_dirty = true;
+                    if !options.dry_run {
+                        record_imported_item(
+                            db,
+                            source_key,
+                            dest_key,
+                            "main_merge_goal",
+                            &fp,
+                            &dest_ref,
+                            hid,
+                        )?;
+                    }
+                    receipt.moved.push(ReceiptEntry {
+                        kind: "goal".to_string(),
+                        id: "coordinatorGoal".to_string(),
+                        title: format!("Goal from {source_title}"),
+                        state: Some("merged".to_string()),
+                        reason: "mainCoordinatorMerge".to_string(),
+                        owner: dest_ref.clone(),
+                        recoverable: true,
+                        target_ref: Some(dest_ref.clone()),
+                    });
+                } else if dest_coord.memory.len() < super::records::COORDINATOR_MEMORY_MAX_NOTES {
+                    if let Some(note_text) = super::standing_rules::fit_with_attribution(
+                        &full_goal_prefix,
+                        &short_goal_prefix,
+                        trimmed_goal,
+                        super::records::COORDINATOR_MEMORY_NOTE_MAX_CHARS,
+                    ) {
+                        merged_goal_added = true;
+                        merged_state_entries += 1;
+                        let new_id = if options.dry_run {
+                            format!("M{}", dest_coord.memory.len() + 1)
+                        } else {
+                            super::records::allocate_memory_note_id(
+                                db,
+                                dest_key,
+                                &dest_coord.memory,
+                            )
+                        };
+                        dest_coord
+                            .memory
+                            .push(super::records::CoordinatorMemoryNote {
+                                id: new_id,
+                                text: note_text,
+                                created_at: now.clone(),
+                                until: None,
+                                for_release: None,
+                            });
+                        dest_dirty = true;
+                        if !options.dry_run {
+                            record_imported_item(
+                                db,
+                                source_key,
+                                dest_key,
+                                "main_merge_goal",
+                                &fp,
+                                &dest_ref,
+                                hid,
+                            )?;
+                        }
+                        receipt.moved.push(ReceiptEntry {
+                            kind: "goal".to_string(),
+                            id: "coordinatorGoal".to_string(),
+                            title: format!("Goal from {source_title} (added as memory note)"),
+                            state: Some("merged".to_string()),
+                            reason: "mainCoordinatorMerge".to_string(),
+                            owner: dest_ref.clone(),
+                            recoverable: true,
+                            target_ref: Some(dest_ref.clone()),
+                        });
+                    } else {
+                        let msg = format!(
+                            "Goal from \"{source_title}\" stayed behind whole (did not fit within instructions or memory note limits without cutting text)."
+                        );
+                        extra_left_behind_lines.push(msg.clone());
+                        warnings.push(msg);
+                        receipt.skipped.push(ReceiptEntry {
+                            kind: "goal".to_string(),
+                            id: "coordinatorGoal".to_string(),
+                            title: format!("Goal from {source_title} (too long with attribution)"),
+                            state: Some("skipped".to_string()),
+                            reason: "goalTooLongWithAttribution".to_string(),
+                            owner: source_ref.clone(),
+                            recoverable: true,
+                            target_ref: None,
+                        });
+                    }
+                } else {
+                    let msg = format!(
+                        "Goal from \"{source_title}\" stayed behind whole (instructions and memory limits are full)."
+                    );
+                    extra_left_behind_lines.push(msg.clone());
+                    warnings.push(msg);
+                    receipt.skipped.push(ReceiptEntry {
+                        kind: "goal".to_string(),
+                        id: "coordinatorGoal".to_string(),
+                        title: format!("Goal from {source_title} (limits full)"),
+                        state: Some("skipped".to_string()),
+                        reason: "goalLimitReached".to_string(),
+                        owner: source_ref.clone(),
+                        recoverable: true,
+                        target_ref: None,
+                    });
+                }
+            }
+        }
+
+        // Source's standing instructions are appended whole with attribution (never cut).
+        if !source_coord.instructions.trim().is_empty() {
+            let trimmed_instr = source_coord.instructions.trim();
+            let fp =
+                handoff_item_fingerprint(&["main_merge_instructions", &source_ref, trimmed_instr]);
+            let full_header = format!("[{full_attr} — Instructions]\n");
+            let short_header = format!("[{short_attr} — Instructions]\n");
+            let exact_already =
+                find_imported_item(db, source_key, dest_key, "main_merge_instructions", &fp)
+                    .is_some()
+                    || dest_coord
+                        .instructions
+                        .contains(&format!("{full_header}{trimmed_instr}"))
+                    || dest_coord
+                        .instructions
+                        .contains(&format!("{short_header}{trimmed_instr}"));
+            let earlier_header_present = dest_coord.instructions.contains(&full_header)
+                || dest_coord.instructions.contains(&short_header);
+            if exact_already {
+                merged_instructions_added = true;
+                receipt.already_owned.push(ReceiptEntry {
+                    kind: "instructions".to_string(),
+                    id: "standingInstructions".to_string(),
+                    title: format!(
+                        "Standing instructions from {source_title} ({} chars)",
+                        trimmed_instr.chars().count()
+                    ),
+                    state: Some("merged".to_string()),
+                    reason: "alreadyTransferred".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: false,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            } else if earlier_header_present {
+                // Source's instructions changed after an earlier import: do not silently pretend
+                // they are already transferred, and do not overwrite/duplicate — report clearly.
+                let msg = format!(
+                    "Standing instructions from \"{source_title}\" changed since an earlier import and stayed behind (not overwritten)."
+                );
+                extra_left_behind_lines.push(msg.clone());
+                warnings.push(msg);
+                receipt.skipped.push(ReceiptEntry {
+                    kind: "instructions".to_string(),
+                    id: "standingInstructions".to_string(),
+                    title: format!(
+                        "Standing instructions from {source_title} changed since earlier import"
+                    ),
+                    state: Some("skipped".to_string()),
+                    reason: "sourceInstructionsChangedAfterEarlierImport".to_string(),
+                    owner: source_ref.clone(),
+                    recoverable: true,
+                    target_ref: None,
+                });
+            } else {
+                let current_len = dest_coord.instructions.chars().count();
+                let sep_len = if dest_coord.instructions.trim().is_empty() {
+                    0
+                } else {
+                    2
+                };
+                let avail = super::records::COORDINATOR_INSTRUCTIONS_MAX_CHARS
+                    .saturating_sub(current_len + sep_len);
+                if let Some(to_append) = super::standing_rules::fit_with_attribution(
+                    &full_header,
+                    &short_header,
+                    trimmed_instr,
+                    avail,
+                ) {
+                    merged_instructions_added = true;
+                    merged_state_entries += 1;
+                    if !dest_coord.instructions.trim().is_empty() {
+                        dest_coord.instructions.push_str("\n\n");
+                    }
+                    dest_coord.instructions.push_str(&to_append);
+                    dest_dirty = true;
+                    if !options.dry_run {
+                        record_imported_item(
+                            db,
+                            source_key,
+                            dest_key,
+                            "main_merge_instructions",
+                            &fp,
+                            &dest_ref,
+                            hid,
+                        )?;
+                    }
+                    receipt.moved.push(ReceiptEntry {
+                        kind: "instructions".to_string(),
+                        id: "standingInstructions".to_string(),
+                        title: format!(
+                            "Standing instructions from {source_title} ({} chars)",
+                            trimmed_instr.chars().count()
+                        ),
+                        state: Some("merged".to_string()),
+                        reason: "mainCoordinatorMerge".to_string(),
+                        owner: dest_ref.clone(),
+                        recoverable: true,
+                        target_ref: Some(dest_ref.clone()),
+                    });
+                } else {
+                    let msg = format!(
+                        "Standing instructions from \"{source_title}\" ({} chars) stayed behind whole because they did not fit within the {} char instructions limit.",
+                        trimmed_instr.chars().count(),
+                        super::records::COORDINATOR_INSTRUCTIONS_MAX_CHARS
+                    );
+                    extra_left_behind_lines.push(msg.clone());
+                    warnings.push(msg);
+                    receipt.skipped.push(ReceiptEntry {
+                        kind: "instructions".to_string(),
+                        id: "standingInstructions".to_string(),
+                        title: format!(
+                            "Standing instructions from {source_title} did not fit whole"
+                        ),
+                        state: Some("skipped".to_string()),
+                        reason: "instructionsTooLong".to_string(),
+                        owner: source_ref.clone(),
+                        recoverable: true,
+                        target_ref: None,
+                    });
+                }
+            }
+        }
+
+        // Source's memory notes are added whole with attribution (never cut) and deduplicated so
+        // the same note is never added twice. In-memory `dest_coord` is updated during dry_run too
+        // so cap checks match the real run.
+        let full_note_prefix = format!("[{full_attr}] ");
+        let short_note_prefix = format!("[{short_attr}] ");
+        let mut memory_notes_skipped_cap = 0usize;
+        let mut memory_notes_skipped_long = 0usize;
+        for (idx, note) in source_coord.memory.iter().enumerate() {
+            let trimmed = note.text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let base_text = super::standing_rules::strip_from_attribution(trimmed);
+            let fp = handoff_item_fingerprint(&["main_merge_note", base_text]);
+            let already_recorded =
+                find_imported_item(db, source_key, dest_key, "main_merge_note", &fp).is_some();
+            let already_in_dest = dest_coord.memory.iter().any(|existing| {
+                super::standing_rules::strip_from_attribution(&existing.text)
+                    .eq_ignore_ascii_case(base_text)
+            });
+            if already_recorded || already_in_dest {
+                if !already_recorded && !options.dry_run {
+                    record_imported_item(
+                        db,
+                        source_key,
+                        dest_key,
+                        "main_merge_note",
+                        &fp,
+                        &dest_ref,
+                        hid,
+                    )?;
+                }
+                receipt.already_owned.push(ReceiptEntry {
+                    kind: "memoryNote".to_string(),
+                    id: format!("memory:{}", idx + 1),
+                    title: base_text.chars().take(90).collect(),
+                    state: Some("merged".to_string()),
+                    reason: "alreadyPresentOnDestination".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: false,
+                    target_ref: Some(dest_ref.clone()),
+                });
+                continue;
+            }
+            if dest_coord.memory.len() >= super::records::COORDINATOR_MEMORY_MAX_NOTES {
+                memory_notes_skipped_cap += 1;
+                receipt.skipped.push(ReceiptEntry {
+                    kind: "memoryNote".to_string(),
+                    id: format!("memory:{}", idx + 1),
+                    title: base_text.chars().take(90).collect(),
+                    state: Some("skipped".to_string()),
+                    reason: "memoryLimitReached".to_string(),
+                    owner: source_ref.clone(),
+                    recoverable: true,
+                    target_ref: None,
+                });
+                continue;
+            }
+            let Some(attributed_text) = super::standing_rules::fit_with_attribution(
+                &full_note_prefix,
+                &short_note_prefix,
+                trimmed,
+                super::records::COORDINATOR_MEMORY_NOTE_MAX_CHARS,
+            ) else {
+                memory_notes_skipped_long += 1;
+                receipt.skipped.push(ReceiptEntry {
+                    kind: "memoryNote".to_string(),
+                    id: format!("memory:{}", idx + 1),
+                    title: base_text.chars().take(90).collect(),
+                    state: Some("skipped".to_string()),
+                    reason: "noteTooLongWithAttribution".to_string(),
+                    owner: source_ref.clone(),
+                    recoverable: true,
+                    target_ref: None,
+                });
+                continue;
+            };
+            merged_memory_notes_added += 1;
+            merged_state_entries += 1;
+            let new_id = if options.dry_run {
+                format!("M{}", dest_coord.memory.len() + 1)
+            } else {
+                super::records::allocate_memory_note_id(db, dest_key, &dest_coord.memory)
+            };
+            dest_coord
+                .memory
+                .push(super::records::CoordinatorMemoryNote {
+                    id: new_id,
+                    text: attributed_text,
+                    created_at: note.created_at.clone(),
+                    until: note.until.clone(),
+                    for_release: note.for_release.clone(),
+                });
+            dest_dirty = true;
+            if !options.dry_run {
+                record_imported_item(
+                    db,
+                    source_key,
+                    dest_key,
+                    "main_merge_note",
+                    &fp,
+                    &dest_ref,
+                    hid,
+                )?;
+            }
+            receipt.moved.push(ReceiptEntry {
+                kind: "memoryNote".to_string(),
+                id: format!("memory:{}", idx + 1),
+                title: base_text.chars().take(90).collect(),
+                state: Some("merged".to_string()),
+                reason: "mainCoordinatorMerge".to_string(),
+                owner: dest_ref.clone(),
+                recoverable: true,
+                target_ref: Some(dest_ref.clone()),
+            });
+        }
+        if memory_notes_skipped_cap > 0 {
+            let msg = format!(
+                "{} memory note(s) from \"{source_title}\" stayed behind because the main coordinator reached the {} note limit.",
+                memory_notes_skipped_cap,
+                super::records::COORDINATOR_MEMORY_MAX_NOTES
+            );
+            extra_left_behind_lines.push(msg.clone());
+            warnings.push(msg);
+        }
+        if memory_notes_skipped_long > 0 {
+            let msg = format!(
+                "{} memory note(s) from \"{source_title}\" stayed behind whole (did not fit within the {} char note limit with attribution).",
+                memory_notes_skipped_long,
+                super::records::COORDINATOR_MEMORY_NOTE_MAX_CHARS
+            );
+            extra_left_behind_lines.push(msg.clone());
+            warnings.push(msg);
+        }
+        if dest_dirty && !options.dry_run {
+            write_coordinator(db, &dest_coord)?;
+        }
+
+        // Source's standing rules are merged per rule: checked in `handoff_imported_items` first
+        // so deleted rules never come back, never cut if too long, unconfirmed stays unconfirmed.
+        let rule_merge = super::standing_rules::merge_standing_rules_per_rule(
+            db,
+            source_key,
+            dest_key,
+            &dest_ref,
+            &full_note_prefix,
+            &short_note_prefix,
+            hid,
+            options.dry_run,
+        )?;
+        merged_standing_rules_added = rule_merge.added.len();
+        merged_state_entries += rule_merge.added.len();
+        for (rule_id, preview) in &rule_merge.added {
+            receipt.moved.push(ReceiptEntry {
+                kind: "standingRule".to_string(),
+                id: rule_id.clone(),
+                title: preview.clone(),
+                state: Some("merged".to_string()),
+                reason: "mainCoordinatorMerge".to_string(),
+                owner: dest_ref.clone(),
+                recoverable: true,
+                target_ref: Some(dest_ref.clone()),
+            });
+        }
+        for (rule_id, preview) in &rule_merge.already_owned {
+            receipt.already_owned.push(ReceiptEntry {
+                kind: "standingRule".to_string(),
+                id: rule_id.clone(),
+                title: preview.clone(),
+                state: Some("merged".to_string()),
+                reason: "alreadyTransferred".to_string(),
+                owner: dest_ref.clone(),
+                recoverable: false,
+                target_ref: Some(dest_ref.clone()),
+            });
+        }
+        for (rule_id, preview) in &rule_merge.skipped_too_long {
+            receipt.skipped.push(ReceiptEntry {
+                kind: "standingRule".to_string(),
+                id: rule_id.clone(),
+                title: preview.clone(),
+                state: Some("skipped".to_string()),
+                reason: "ruleTooLongWithAttribution".to_string(),
+                owner: source_ref.clone(),
+                recoverable: true,
+                target_ref: None,
+            });
+        }
+        if !rule_merge.skipped_too_long.is_empty() {
+            let msg = format!(
+                "{} standing rule(s) from \"{source_title}\" stayed behind whole (did not fit within the {} char standing rule limit with attribution).",
+                rule_merge.skipped_too_long.len(),
+                super::standing_rules::MAX_STANDING_RULE_CHARS
+            );
+            extra_left_behind_lines.push(msg.clone());
+            warnings.push(msg);
+        }
+        for (rule_id, preview) in &rule_merge.skipped_cap {
+            receipt.skipped.push(ReceiptEntry {
+                kind: "standingRule".to_string(),
+                id: rule_id.clone(),
+                title: preview.clone(),
+                state: Some("skipped".to_string()),
+                reason: "standingRulesLimitReached".to_string(),
+                owner: source_ref.clone(),
+                recoverable: true,
+                target_ref: None,
+            });
+        }
+        if !rule_merge.skipped_cap.is_empty() {
+            let msg = format!(
+                "{} standing rule(s) from \"{source_title}\" stayed behind because the main coordinator reached the {} standing rule limit.",
+                rule_merge.skipped_cap.len(),
+                super::standing_rules::MAX_STANDING_RULES
+            );
+            extra_left_behind_lines.push(msg.clone());
+            warnings.push(msg);
+        }
+
+        (Vec::new(), 0)
     } else {
         classify_coordinator_memories(&source_coord)
     };
@@ -1292,9 +1828,10 @@ pub(crate) fn run_coordinator_import_in_transaction(
             source: &source_coord,
             source_key,
             memory_rules_skipped,
-            goal_moved: carry_v2 && v2_goal_moved,
-            instructions_moved: carry_v2 && v2_instructions_moved,
-            standing_rules_moved: carry_v2,
+            goal_moved: (carry_v2 && v2_goal_moved) || (merge_main && merged_goal_added),
+            instructions_moved: (carry_v2 && v2_instructions_moved)
+                || (merge_main && merged_instructions_added),
+            standing_rules_moved: carry_v2 || merge_main,
             control_settings_moved: carry_v2 && v2_control_settings_moved,
             item_outcomes_skipped,
             work_numbers_reset,
@@ -1303,7 +1840,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
             automations_move_on_commit,
             model_fallback: options.model_fallback.as_ref(),
             approval_not_raised: options.approval_not_raised.as_deref(),
-            v2_full_handoff: carry_v2,
+            v2_full_handoff: carry_v2 || merge_main,
+            extra_left_behind_lines: &extra_left_behind_lines,
         },
     );
     let v2_state_moved = carry_v2.then(|| {
@@ -1315,6 +1853,18 @@ pub(crate) fn run_coordinator_import_in_transaction(
             "controlSettings": v2_control_settings_moved,
             "itemOutcomes": item_outcomes_moved,
             "numbersPreserved": numbers_preserved,
+        })
+    });
+    let merged_from_v2 = merge_main.then(|| {
+        json!({
+            "sourceTitle": source_title,
+            "sourceRef": source_ref,
+            "goalAdded": merged_goal_added,
+            "instructionsAdded": merged_instructions_added,
+            "memoryNotesAdded": merged_memory_notes_added,
+            "standingRulesAdded": merged_standing_rules_added,
+            "itemOutcomesMoved": item_outcomes_moved,
+            "keptOwnGoalAndControlSettings": true,
         })
     });
 
@@ -1595,6 +2145,17 @@ pub(crate) fn run_coordinator_import_in_transaction(
         // Open to-dos (`NeedsYouItem`)
         for mut item in src_ny.open.clone() {
             let old_tag = item.tag.trim().to_ascii_uppercase();
+            // Never carry a pending main-import confirmation card to another chat (its button
+            // is bound to `source_key`); leave it out and drop its pending entry.
+            if !old_tag.is_empty()
+                && super::main_import_confirm::is_pending_tag(db, source_key, &old_tag)
+            {
+                if !options.dry_run {
+                    super::main_import_confirm::drop_pending_tag(db, source_key, &old_tag);
+                }
+                src_dirty = true;
+                continue;
+            }
             let new_tag = if old_tag.is_empty() {
                 tag_state.fresh()
             } else {
@@ -1835,6 +2396,17 @@ pub(crate) fn run_coordinator_import_in_transaction(
         receipt
             .already_owned
             .extend(scheduled.receipt_entries.already_owned);
+        // When `carry_v2` or `merge_main` already copied/merged all memory notes, clear
+        // `carry_notes` / `carry_notes_ref` here so `transfer_supplementary_handoff_state` does
+        // not append duplicate unattributed copies.
+        let extra_opts = if carry_v2 || merge_main {
+            let mut stripped = options.clone();
+            stripped.carry_notes.clear();
+            stripped.carry_notes_ref = false;
+            std::borrow::Cow::Owned(stripped)
+        } else {
+            std::borrow::Cow::Borrowed(options)
+        };
         let extra = transfer_supplementary_handoff_state(
             db,
             &source_coord,
@@ -1842,7 +2414,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
             dest_key,
             &source_ref,
             &dest_ref,
-            options,
+            &extra_opts,
         )?;
         (scheduled.moved_rows, Vec::new(), extra)
     } else {
@@ -2159,7 +2731,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
         + extra.unlinked_pages_moved
         + extra.held_with_next_moved
         + extra.selected_notes_moved
-        + v2_state_moved_entries;
+        + v2_state_moved_entries
+        + merged_state_entries;
 
     let counts = json!({
         "workItems": moved_items.len(),
@@ -2264,6 +2837,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
                             left_resolved_or_closed_count,
                             &skipped_policy,
                             v2_state_moved.as_ref(),
+                            merged_from_v2.as_ref(),
                             &warnings,
                         );
                         raw_html.push('\n');
@@ -2359,6 +2933,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
         };
         let policy_tail = if carry_v2 {
             "Finished work stays here as history."
+        } else if merge_main {
+            "Your goal, instructions, memory notes, and standing rules were added to the main coordinator with attribution; Control panel settings and finished work stay here."
         } else {
             "Standing instructions, memory rules and playbook overrides were not copied."
         };
@@ -2418,6 +2994,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
         "skippedAlreadyShippedLater": skipped_shipped_later,
         "skippedPolicy": skipped_policy,
         "v2StateMoved": v2_state_moved,
+        "mergedFromV2": merged_from_v2,
         "itemNumberMap": Value::Object(item_number_map),
         "tagRemaps": tag_state.remap,
         "summaryPage": summary_page,

@@ -502,6 +502,7 @@ pub(super) struct SkippedPolicyContext<'a> {
     pub(super) model_fallback: Option<&'a super::super::v2_rollout::ModelFallbackInfo>,
     pub(super) approval_not_raised: Option<&'a str>,
     pub(super) v2_full_handoff: bool,
+    pub(super) extra_left_behind_lines: &'a [String],
 }
 
 pub(super) fn build_skipped_policy(db: &Connection, ctx: &SkippedPolicyContext<'_>) -> Value {
@@ -647,6 +648,11 @@ pub(super) fn build_skipped_policy(db: &Connection, ctx: &SkippedPolicyContext<'
     }
     if let Some(notice) = ctx.approval_not_raised {
         lines.push(notice.to_string());
+    }
+    for extra in ctx.extra_left_behind_lines {
+        if !extra.trim().is_empty() {
+            lines.push(extra.clone());
+        }
     }
 
     let mut out = json!({
@@ -883,6 +889,7 @@ pub(super) fn render_import_summary_html(
     left_resolved_or_closed: usize,
     skipped_policy: &Value,
     v2_state_moved: Option<&Value>,
+    merged_from_v2: Option<&Value>,
     warnings: &[String],
 ) -> String {
     let mut chips = Vec::new();
@@ -916,6 +923,8 @@ pub(super) fn render_import_summary_html(
     }
     if v2_state_moved.is_some() {
         chips.push("v2 settings moved".to_string());
+    } else if merged_from_v2.is_some() {
+        chips.push("merged into main".to_string());
     } else {
         chips.push("0 rules copied".to_string());
     }
@@ -968,6 +977,49 @@ pub(super) fn render_import_summary_html(
             sections.push_str(
                 "  <section class=\"imp-sec\">\n    <h2>Coordinator state moved</h2>\n    <ul class=\"imp-list\">\n",
             );
+            for line in &items {
+                sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
+            }
+            sections.push_str("    </ul>\n  </section>\n");
+        }
+    }
+
+    if let Some(merged) = merged_from_v2 {
+        let mut items = Vec::new();
+        if merged["goalAdded"] == true {
+            items.push(format!("Goal from {source_title} (added with attribution)"));
+        }
+        if merged["instructionsAdded"] == true {
+            items.push(format!(
+                "Standing instructions from {source_title} (added with attribution)"
+            ));
+        }
+        let notes = merged["memoryNotesAdded"].as_u64().unwrap_or(0) as usize;
+        if notes > 0 {
+            items.push(format!(
+                "Memory notes from {source_title} ({}, each attributed)",
+                plural(notes, "note")
+            ));
+        }
+        let rules = merged["standingRulesAdded"].as_u64().unwrap_or(0) as usize;
+        if rules > 0 {
+            items.push(format!(
+                "Standing rules from {source_title} ({}, unconfirmed stay unconfirmed)",
+                plural(rules, "rule")
+            ));
+        }
+        let outcomes = merged["itemOutcomesMoved"].as_u64().unwrap_or(0) as usize;
+        if outcomes > 0 {
+            items.push(format!(
+                "Item targets and \"done when\" criteria ({})",
+                plural(outcomes, "item")
+            ));
+        }
+        if !items.is_empty() {
+            sections.push_str(&format!(
+                "  <section class=\"imp-sec\">\n    <h2>Merged from {}</h2>\n    <ul class=\"imp-list\">\n",
+                esc_html(source_title)
+            ));
             for line in &items {
                 sections.push_str(&format!("      <li>{}</li>\n", esc_html(line)));
             }
@@ -1287,6 +1339,10 @@ pub(super) fn render_import_summary_html(
     let lede = if v2_state_moved.is_some() {
         format!(
             "Moved coordinator settings and open work from {source_title} ({source_ref}, Coordinator {source_version}). Finished work stays in the old chat."
+        )
+    } else if merged_from_v2.is_some() {
+        format!(
+            "Merged open work, goal, instructions, memory notes, and standing rules from {source_title} ({source_ref}, Coordinator {source_version}) into the main coordinator (which kept its own goal and Control panel settings)."
         )
     } else {
         format!(

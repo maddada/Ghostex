@@ -987,6 +987,15 @@ pub(crate) fn handle_needs_you_request_with_window(
             if after_approval::is_card(db, &project_id, &session_id, &tag) {
                 return Err(bad(after_approval::ONLY_THE_USER));
             }
+            if crate::coordinators::main_import_confirm::is_pending_tag(
+                db,
+                &(project_id.clone(), session_id.clone()),
+                &tag,
+            ) {
+                return Err(bad(
+                    "Only the user can approve or cancel taking over another coordinator.",
+                ));
+            }
             {
                 let _lock = store::write_lock();
                 let session = session_of(repository, &project_id, &session_id)?;
@@ -1816,6 +1825,17 @@ pub(crate) fn route_board_answer(
                 ));
             }
             if !owner_caller
+                && crate::coordinators::main_import_confirm::has_any_pending_tag(
+                    db,
+                    &(project_id.clone(), session_id.clone()),
+                    &tag,
+                )
+            {
+                return Err(bad(
+                    "Only the user can restore a takeover confirmation card.",
+                ));
+            }
+            if !owner_caller
                 && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
             {
                 return Err(bad(
@@ -1857,6 +1877,11 @@ pub(crate) fn route_board_answer(
                     &tag,
                 );
                 crate::accounts::reset_asks::note_restored(db, &project_id, &session_id, &tag);
+                crate::coordinators::main_import_confirm::restore_dismissed(
+                    db,
+                    &(project_id.clone(), session_id.clone()),
+                    &tag,
+                );
             }
             return Ok(Some(json!({ "item": tag, "restored": true })));
         }
@@ -1887,6 +1912,13 @@ pub(crate) fn route_board_answer(
     }
     if !owner_caller && after_approval::is_card(db, &project_id, &session_id, &tag) {
         return Err(bad(after_approval::ONLY_THE_USER));
+    }
+    if !owner_caller
+        && crate::coordinators::main_import_confirm::is_pending_tag(db, &coord_key, &tag)
+    {
+        return Err(bad(
+            "Only the user can approve taking over another coordinator. Tell them the confirmation card is waiting in chat and Inbox.",
+        ));
     }
     let open_title = record
         .open
@@ -1961,6 +1993,18 @@ pub(crate) fn route_board_answer(
             "standingRuleId": rule_id,
             "standingRuleActivated": activated,
         })));
+    }
+    if let Some(reply) = crate::coordinators::main_import_confirm::handle_confirm_answer(
+        state,
+        db,
+        repository,
+        &coord_key,
+        &tag,
+        outcome,
+        &words,
+        owner_caller,
+    )? {
+        return Ok(Some(reply));
     }
     let mut reply = json!({ "item": tag, "answered": words, "settled": true });
     if outcome != "answered" || !owner_caller {
@@ -2192,6 +2236,15 @@ pub(crate) fn settle_chat_answers(
         let now = crate::coordinators::now_iso();
         let mut settled_tags: Vec<(String, String)> = Vec::new();
         for (tag, words) in answers {
+            // A pending main-coordinator takeover card can only be decided by clicking its
+            // buttons (never silently closed by a chat reply that does not run the takeover).
+            if crate::coordinators::main_import_confirm::is_pending_tag(
+                db,
+                &(project_id.to_string(), session_id.to_string()),
+                &tag,
+            ) {
+                continue;
+            }
             let answer = if !words.is_empty() {
                 words
             } else if pictures > 0 {
@@ -2253,6 +2306,11 @@ pub(crate) fn withdraw_todos_with(
                 // Ghostex asked it, not this session: only the user takes it off their list.
                 !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
                     && !after_approval::is_card(db, project_id, session_id, &item.tag)
+                    && !crate::coordinators::main_import_confirm::is_pending_tag(
+                        db,
+                        &(project_id.to_string(), session_id.to_string()),
+                        &item.tag,
+                    )
             })
             .filter(|item| {
                 let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())

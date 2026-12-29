@@ -97,6 +97,15 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         return Ok(());
     }
 
+    if result["pendingApproval"] == true {
+        let msg = result
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Waiting for user confirmation before taking over. Nothing has moved yet.");
+        println!("{msg}");
+        return Ok(());
+    }
+
     let from_title = agents::text(&result["from"], "title");
     let from_global = agents::text(&result["from"], "globalRef");
     let from_ver = agents::text(&result["from"], "version");
@@ -250,6 +259,43 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
                 agents::text(row, "kind"),
                 agents::text(row, "title"),
                 agents::text(row, "reason"),
+            );
+        }
+    }
+
+    if let Some(merged) = result.get("mergedFromV2").filter(|v| v.is_object()) {
+        let mut parts = Vec::new();
+        if merged["goalAdded"] == true {
+            parts.push("goal".to_string());
+        }
+        if merged["instructionsAdded"] == true {
+            parts.push("instructions".to_string());
+        }
+        let notes = merged["memoryNotesAdded"].as_u64().unwrap_or(0);
+        if notes > 0 {
+            parts.push(format!(
+                "{notes} memory note{}",
+                if notes == 1 { "" } else { "s" }
+            ));
+        }
+        let rules = merged["standingRulesAdded"].as_u64().unwrap_or(0);
+        if rules > 0 {
+            parts.push(format!(
+                "{rules} standing rule{}",
+                if rules == 1 { "" } else { "s" }
+            ));
+        }
+        let outcomes = merged["itemOutcomesMoved"].as_u64().unwrap_or(0);
+        if outcomes > 0 {
+            parts.push(format!(
+                "{outcomes} item target{}",
+                if outcomes == 1 { "" } else { "s" }
+            ));
+        }
+        if !parts.is_empty() {
+            println!(
+                "Merged into main coordinator (kept own goal and Control panel settings): {} (each attributed to \"{from_title}\").",
+                parts.join(", ")
             );
         }
     }

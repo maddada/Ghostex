@@ -92,6 +92,7 @@ fn handoff_import_options(
         cancel_restore: false,
         fill_only_empty_v2_state: !fresh_successor,
         cancel_item_number_map: std::collections::HashMap::new(),
+        merge_into_main: false,
     }
 }
 
@@ -1292,6 +1293,7 @@ pub(crate) async fn handle_role_handoff_http(
                                 cancel_restore: true,
                                 fill_only_empty_v2_state: false,
                                 cancel_item_number_map: dest_to_src.clone(),
+                                merge_into_main: false,
                             };
                             let (rev_val, _, rev_remote, rev_post) =
                                 run_coordinator_import_in_transaction(
