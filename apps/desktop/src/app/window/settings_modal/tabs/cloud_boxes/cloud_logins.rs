@@ -9,7 +9,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::super::accounts::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
-use super::rows::{Line, Row, RowIcon, failed_row, plain_title, row_info};
+use super::rows::{Line, Row, RowIcon, failed_row, plain_title, row_info, stale_note};
 use super::{CloudBoxesTab, info_row};
 use ghostex_gx_protocol::cloud_box::{AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState};
 use gpui::{
@@ -115,17 +115,32 @@ impl CloudBoxesTab {
             return None;
         }
         let mut rows: Vec<AnyElement> = Vec::new();
-        match (self.cloud.logins.clone(), self.cloud.logins_error.clone()) {
-            (_, Some(error)) => rows.push(failed_row(
-                p,
-                "cloud-logins-error",
-                ICON_KEY,
-                "Accounts",
-                ghostex_i18n::tr_args(
-                    "Ghostex could not read your accounts: {error}",
-                    &[("error", &error)],
-                ),
-            )),
+        let mut stale = None;
+        let failed = self.cloud.logins_error.as_ref().map(|error| {
+            ghostex_i18n::tr_args(
+                "Ghostex could not read your accounts: {error}",
+                &[("error", error)],
+            )
+        });
+        match (self.cloud.logins.clone(), failed) {
+            (None, Some(error)) => {
+                let retry = settings_button(
+                    p,
+                    "cloud-logins-retry",
+                    "Try Again",
+                    None,
+                    ButtonVariant::Outline,
+                    self.cloud.loading.contains("agentLogins"),
+                    None,
+                    |page: &mut Self, _window, cx| {
+                        page.load_cloud_logins(cx);
+                        cx.notify();
+                    },
+                    cx,
+                );
+                let id = "cloud-logins-error";
+                rows.push(failed_row(p, id, ICON_KEY, "Accounts", error, Some(retry)));
+            }
             (None, None) => rows.push(info_row(
                 p,
                 "cloud-logins-loading",
@@ -136,7 +151,8 @@ impl CloudBoxesTab {
                 Some("Reading your accounts…".to_string()),
                 Vec::new(),
             )),
-            (Some(logins), None) => {
+            (Some(logins), failed) => {
+                stale = failed.map(|why| stale_note(p, "cloud-logins-stale", why));
                 let logins: Vec<CloudAgentLogin> = logins
                     .into_iter()
                     .filter(|login| match login.agent.as_str() {
@@ -162,7 +178,7 @@ impl CloudBoxesTab {
                 }
             }
         }
-        settings_section(p, "Accounts your boxes may use", None, None, rows)
+        settings_section(p, "Accounts your boxes may use", None, stale, rows)
             .map(IntoElement::into_any_element)
     }
 

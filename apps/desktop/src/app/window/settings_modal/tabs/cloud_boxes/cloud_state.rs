@@ -75,6 +75,16 @@ pub(super) struct CloudState {
     pub(super) more_menu: Option<OpenMenu>,
     /// Reads in flight, by action.
     pub(super) loading: HashSet<&'static str>,
+    /// The first reads that haven't answered: until then the page isn't drawn (last_answers.rs).
+    pub(super) unanswered: HashSet<&'static str>,
+    /// A deep link's section, kept until the page is drawn.
+    pub(super) linked: Option<String>,
+    /// What the first draw showed stays for the visit: whether it is a first visit
+    /// (service_groups.rs), and the notices at the top, by id (notices.rs).
+    pub(super) first_visit: Option<bool>,
+    pub(super) top_notices: Option<Vec<String>>,
+    /// The user connected, disconnected or set something up: the next draw sorts the services anew.
+    pub(super) regroup: bool,
     /// Provider ids, box ids and account ids with an action in flight.
     pub(super) busy: HashSet<String>,
     /// The last action that failed: the row it was pressed on and what to say there. The app's own
@@ -203,6 +213,7 @@ impl CloudBoxesTab {
             move |result, cx: &mut App| {
                 let _ = this.update(cx, |page, cx| {
                     reply(page, result, cx);
+                    page.remember_answers();
                     page.cloud_watch(cx);
                     cx.notify();
                 });
@@ -227,6 +238,7 @@ impl CloudBoxesTab {
             READ_TIMEOUT,
             move |page, result, _cx| {
                 page.cloud.loading.remove(action);
+                page.cloud.unanswered.remove(action);
                 apply(&mut page.cloud, parse(result));
             },
             cx,

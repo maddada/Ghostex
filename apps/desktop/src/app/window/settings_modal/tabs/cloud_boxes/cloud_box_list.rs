@@ -272,13 +272,12 @@ impl CloudBoxesTab {
             cx,
         );
         let mut rows: Vec<AnyElement> = Vec::new();
-        if let Some(error) = &self.cloud.boxes_error {
-            let error = ghostex_i18n::tr_args(
+        let failed = self.cloud.boxes_error.as_ref().map(|error| {
+            ghostex_i18n::tr_args(
                 "Ghostex could not read your boxes: {error}",
                 &[("error", error)],
-            );
-            rows.push(failed_row(p, "cloud-boxes-error", ICON_BOX, "Boxes", error));
-        }
+            )
+        });
         let read = self.cloud.boxes.is_some();
         let mut boxes: Vec<AnyBox> = (self.cloud.boxes.iter().flatten().cloned())
             .map(|row| AnyBox::Chat(Box::new(row)))
@@ -286,8 +285,19 @@ impl CloudBoxesTab {
             .collect();
         // The awake ones keep their order, so a row stays where it is from one read to the next.
         boxes.sort_by_key(|row| (!row.awake(), if row.awake() { 0 } else { -row.last_used() }));
-        let description = (!boxes.is_empty()).then(|| SharedString::from(awake_words(&boxes)));
-        if boxes.is_empty() && self.cloud.boxes_error.is_none() {
+        // Why the rows are old stands in the line over them; without rows it stands in their place.
+        let description = (!boxes.is_empty())
+            .then(|| SharedString::from(failed.clone().unwrap_or_else(|| awake_words(&boxes))));
+        if let Some(error) = failed.filter(|_| boxes.is_empty()) {
+            rows.push(failed_row(
+                p,
+                "cloud-boxes-error",
+                ICON_BOX,
+                "Boxes",
+                error,
+                None,
+            ));
+        } else if boxes.is_empty() {
             rows.push(settings_note_row(
                 p,
                 if read {

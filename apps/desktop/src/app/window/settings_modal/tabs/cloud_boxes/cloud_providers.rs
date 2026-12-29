@@ -106,17 +106,38 @@ impl CloudBoxesTab {
         // A search for prices shows what each service asks for.
         let prices = show("cloudBoxesPrices");
         let mut rows = Vec::new();
-        if let Some(error) = &self.cloud.providers_error {
-            let error = ghostex_i18n::tr_args(
+        let mut failed = self.cloud.providers_error.as_ref().map(|error| {
+            ghostex_i18n::tr_args(
                 "Ghostex could not read the services: {error}",
                 &[("error", error)],
+            )
+        });
+        // In the place of the rows that are missing. With rows from before, the line over them says it.
+        if self.cloud.providers.is_none()
+            && let Some(error) = failed.take()
+        {
+            let retry = settings_button(
+                p,
+                "cloud-providers-retry",
+                "Try Again",
+                None,
+                ButtonVariant::Outline,
+                self.cloud.loading.contains("providers"),
+                None,
+                |page: &mut Self, _window, cx| {
+                    page.cloud.regroup = true;
+                    page.load_cloud_providers(cx);
+                },
+                cx,
             );
+            let id = "cloud-providers-error";
             rows.push(failed_row(
                 p,
-                "cloud-providers-error",
+                id,
                 ICON_CLOUD,
                 "Services",
                 error,
+                Some(retry),
             ));
         }
         let mut rest = Vec::new();
@@ -170,7 +191,8 @@ impl CloudBoxesTab {
             )
         };
         let actions = self.prices_button(p, cx);
-        settings_section(p, title, Some(description.into()), actions, rows)
+        let description = failed.map_or_else(|| description.into(), SharedString::from);
+        settings_section(p, title, Some(description), actions, rows)
             .map(IntoElement::into_any_element)
     }
 
@@ -273,6 +295,7 @@ impl CloudBoxesTab {
                     },
                     facts,
                     strong: None,
+                    awaited: None,
                 }
             }
             // The notice at the top of the page says what that means (notices.rs).
@@ -475,6 +498,7 @@ impl CloudBoxesTab {
             Ok(answer) if answer.state == CloudProviderConnectionState::Connected => {
                 self.close_connect_form(cx);
                 self.air_picking = false;
+                self.cloud.regroup = true;
                 self.toast("success", &format!("{} connected", label_of(id)), "", cx);
                 self.load_cloud_providers(cx);
                 self.load_cloud_spend(true, cx);
@@ -563,7 +587,10 @@ impl CloudBoxesTab {
                     serde_json::from_value::<ProvidersResult>(value)
                         .map_err(|error| format!("Unexpected answer: {error}"))
                 }) {
-                    Ok(answer) => page.cloud.providers = Some(answer.providers),
+                    Ok(answer) => {
+                        page.cloud.providers = Some(answer.providers);
+                        page.cloud.regroup = true;
+                    }
                     Err(error) => {
                         let title = ghostex_i18n::tr_args(
                             "Couldn't disconnect {service}",

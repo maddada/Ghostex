@@ -47,24 +47,34 @@ impl CloudBoxesTab {
     }
 
     /// Whether nothing is set up and there is no box: the page then says what boxes are for and
-    /// lets the user pick a service. What the last visit saw stands in until the server answers.
+    /// lets the user pick a service. What the last visit saw stands in for AgentBox until it
+    /// answers. The page keeps the shape it was first drawn in until the user changes a service.
     pub(super) fn first_visit(&self, cx: &Context<Self>) -> bool {
-        let last = self.store.read(cx).cloud_services_on();
-        let any_on = (self.listed_services().iter()).any(|(id, _)| {
-            self.service_on(id)
-                .unwrap_or_else(|| last.is_some_and(|last| last.iter().any(|known| known == id)))
-        });
         let has_box = self
             .cloud
             .boxes
             .as_ref()
             .is_some_and(|rows| !rows.is_empty())
             || (self.cloud.run_boxes.as_ref()).is_some_and(|rows| !rows.is_empty());
-        !any_on && !has_box
+        if has_box {
+            return false;
+        }
+        if let Some(drawn) = self.cloud.first_visit.filter(|_| !self.cloud.regroup) {
+            return drawn;
+        }
+        !(self.listed_services().iter())
+            .any(|(id, _)| self.service_on(id).unwrap_or_else(|| self.was_on(id, cx)))
+    }
+
+    /// Whether the last visit found the service set up.
+    pub(super) fn was_on(&self, id: &str, cx: &Context<Self>) -> bool {
+        (self.store.read(cx).cloud_services_on())
+            .is_some_and(|last| last.iter().any(|known| known == id))
     }
 
     /// The groups of `ids`. What the last visit saw stands in for a service that hasn't answered,
-    /// so the page opens in the shape it will have.
+    /// so the page opens in the shape it will have. A row never moves by itself: one that turns out
+    /// to belong in the other group goes there the next time the page opens.
     pub(super) fn service_groups(
         &mut self,
         ids: &[&'static str],
@@ -79,32 +89,28 @@ impl CloudBoxesTab {
         };
         let states: Vec<Option<bool>> = ids.iter().map(|id| self.service_on(id)).collect();
         let settled = states.iter().all(Option::is_some);
-        let on: Vec<&'static str> = (ids.iter().zip(&states))
-            .filter(|(id, state)| {
-                state.unwrap_or_else(|| {
-                    (last.as_ref()).is_none_or(|last| last.iter().any(|known| known == *id))
-                })
-            })
+        let mut on: Vec<&'static str> = (ids.iter().zip(&states))
+            .filter(|(id, state)| state.unwrap_or_else(|| self.was_on(id, cx)))
             .map(|(id, _)| *id)
             .collect();
-        if settled {
-            if let Some(before) = &self.cloud.shown_on {
+        if settled && last.is_none_or(|last| last != on) {
+            let (store, on) = (self.store.clone(), on.clone());
+            cx.defer(move |cx| store.update(cx, |store, cx| store.set_cloud_services_on(&on, cx)));
+        }
+        match &self.cloud.shown_on {
+            Some(before) if self.cloud.regroup => {
                 let moved = on.iter().filter(|id| !before.contains(id)).copied();
                 self.cloud.moved.extend(moved);
             }
-            self.cloud.moved.retain(|id| on.contains(id));
-            self.cloud.shown_on = Some(on.clone());
-            if last.is_none_or(|last| last != on) {
-                let (store, on) = (self.store.clone(), on.clone());
-                cx.defer(move |cx| {
-                    store.update(cx, |store, cx| store.set_cloud_services_on(&on, cx))
-                });
-            }
-            // Kept for the visit: connecting the first service must not fold the rows away under
-            // the pointer.
-            self.cloud.rest_open.get_or_insert(on.is_empty());
+            Some(before) => on = before.clone(),
+            None => {}
         }
-        let rest_open = chosen.or(self.cloud.rest_open).unwrap_or(on.is_empty());
+        self.cloud.moved.retain(|id| on.contains(id));
+        self.cloud.shown_on = Some(on.clone());
+        // Kept for the visit: connecting the first service must not fold the rows away under the
+        // pointer.
+        let rest_open = *self.cloud.rest_open.get_or_insert(on.is_empty());
+        let rest_open = chosen.unwrap_or(rest_open);
         ServiceGroups { on, rest_open }
     }
 

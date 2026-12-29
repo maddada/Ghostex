@@ -9,7 +9,8 @@ use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use super::cloud_spend::{CAP_KEY, usd, whole};
-use super::rows::{plain_title, row_info};
+use super::notices::DAY_REACHED;
+use super::rows::{in_room_of, plain_title, row_info};
 use crate::app::window::hsla;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
@@ -65,13 +66,15 @@ pub(super) fn amount(usd: f64) -> String {
     }
 }
 
-/// A row of "What it costs": its name, a line that may wrap, and what stands at the right.
+/// A row of "What it costs": its name, a line that may wrap, and what stands at the right. `before`
+/// is what the line said until something came up during the visit; its room stays.
 pub(super) fn cost_row(
     p: &SettingsPalette,
     id: &str,
     title: &'static str,
     info: &'static str,
     line: String,
+    before: Option<String>,
     controls: AnyElement,
 ) -> AnyElement {
     let title = h_flex()
@@ -87,7 +90,7 @@ pub(super) fn cost_row(
         .child(settings_list_item_wrapped(
             p,
             title,
-            div().whitespace_normal().child(line).into_any_element(),
+            in_room_of(line, before),
             Some(controls),
         ))
         .into_any_element()
@@ -320,6 +323,11 @@ impl CloudBoxesTab {
                     .child(ghostex_i18n::tr("Reading…")),
             );
         }
+        let reached = self.cloud.limit.as_ref().is_some_and(DailyLimit::reached);
+        let before = (reached && self.came_late(DAY_REACHED)).then(|| {
+            let reached = ghostex_i18n::tr("Today's limit is reached").to_string();
+            std::mem::replace(&mut line, reached)
+        });
         if let Some(failed) = self.failure_of(BUSY) {
             line = failed.to_string();
         }
@@ -329,6 +337,7 @@ impl CloudBoxesTab {
             "Today",
             "What the boxes agents run commands on and the chat boxes agents start may cost together in a day. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
             line,
+            before,
             controls.into_any_element(),
         )
     }

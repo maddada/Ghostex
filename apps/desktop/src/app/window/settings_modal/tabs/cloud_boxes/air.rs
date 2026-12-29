@@ -65,7 +65,7 @@ impl CloudBoxesTab {
         if !self.rpc_available(cx) {
             return page.child(air_intro(&p, "Gx can't reach its server on this computer."));
         }
-        if self.cloud.providers.is_none() {
+        if self.waits_for_answers(cx) || self.cloud.providers.is_none() {
             let words = match &self.cloud.providers_error {
                 Some(error) => error.clone(),
                 None => "Looking for your cloud boxes…".to_string(),
