@@ -150,7 +150,8 @@ impl MediaGenTab {
             ..service.clone()
         };
         let other = self.plan_row_as_said(p, media, plan, &other, cx);
-        room_for(RoomSide::End, Some(row), vec![other])
+        // From the top, so the name stays when one of the two needs a line less.
+        room_for(RoomSide::Start, Some(row), vec![other])
             .w_full()
             .into_any_element()
     }
