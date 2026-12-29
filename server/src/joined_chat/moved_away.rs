@@ -61,7 +61,7 @@ pub(crate) fn wake_refusal(session: &Value) -> Option<String> {
 }
 
 /// A chat that left is back as `here`: the closed rows it left on this computer lead to it.
-pub(super) fn came_back(
+pub(crate) fn came_back(
     repository: &crate::domain::DomainRepository<'_>,
     refs: &[String],
     here: &Elsewhere,

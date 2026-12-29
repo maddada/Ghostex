@@ -27,6 +27,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
+use super::durable::Step;
 use super::{internal, refuse, Key, Result};
 use crate::coordinators::{is_unique_constraint_error, now_iso};
 

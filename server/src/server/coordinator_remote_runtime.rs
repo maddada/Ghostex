@@ -28,7 +28,7 @@ const CARD_TICK: Duration = Duration::from_secs(1);
 /// the thread stayed out of work this long.
 const FINISH_STABILITY_MS: i64 = 4_000;
 /// How many of a thread's last rows a report is read from.
-const REPORTED_CHAT_ROWS: usize = 30;
+const REPORTED_CHAT_ROWS: u64 = 30;
 const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// The longest message id a report's send id carries as it is; a longer one is hashed.
 const MESSAGE_ID_IN_SEND_ID_MAX: usize = 64;

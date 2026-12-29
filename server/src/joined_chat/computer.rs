@@ -1030,7 +1030,11 @@ async fn finish(
         computer: place::text_of(&to, "computer").unwrap_or_else(|| "another computer".to_string()),
     };
     let (worker, wanted) = (state.clone(), key.clone());
-    blocking(move || leave_row(&worker, &open(&worker)?, &wanted, &move_id, &to)).await?;
+    blocking(move || {
+        let db = open(&worker)?;
+        leave_row(&worker, &db, &wanted, &move_id, &to)
+    })
+    .await?;
     let closed = switch::lifecycle(state, "/api/killSession", &key.0, &key.1).await;
     drop(held);
     closed.map_err(|error| refuse(format!("The chat moved, but its old row stayed: {error}")))?;
@@ -1070,7 +1074,8 @@ pub(crate) fn leave_row(
     );
     open_asks::let_go(state, db, key, to);
     // They went along; nothing here may still send them.
-    crate::session_chat_queue::forget_session_chat_queue(db, &key.0, Some(&key.1))
+    crate::session_chat_queue::forget_session_chat_queue(db, &key.0, Some(&key.1))?;
+    Ok(())
 }
 
 async fn cancel(
