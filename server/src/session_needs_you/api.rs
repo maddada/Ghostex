@@ -1995,7 +1995,7 @@ pub(crate) fn route_board_answer(
         })));
     }
     if let Some(reply) = crate::coordinators::main_import_confirm::handle_confirm_answer(
-        state,
+        &std::sync::Arc::new(state.clone()),
         db,
         repository,
         &coord_key,
