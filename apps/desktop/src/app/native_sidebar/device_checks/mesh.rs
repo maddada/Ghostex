@@ -99,7 +99,7 @@ impl Panel {
     }
 
     /// The notice, when it wasn't said yet.
-    pub(super) fn to_say(&mut self) -> Option<String> {
+    pub(super) fn take_new_notice(&mut self) -> Option<String> {
         let new = !self.notice.is_empty() && !self.told.contains(&self.notice);
         new.then(|| {
             self.told.push(self.notice.clone());

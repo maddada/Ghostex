@@ -298,7 +298,7 @@ impl GhostexGpuiApp {
             let asking = self.mesh_question().is_some();
             let checks = &mut self.native_sidebar.checks;
             let asking = asking || checks.removal.is_some();
-            (!asking).then(|| checks.mesh.to_say()).flatten()
+            (!asking).then(|| checks.mesh.take_new_notice()).flatten()
         };
         #[cfg(ghostex_web)]
         let group: Option<String> = None;
