@@ -12,6 +12,7 @@
 
 ### 🩹 Fixes
 
+- **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you write in a chat in it.
 - **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
 
 ## 15.0.2 - 2026-12-29

@@ -931,6 +931,8 @@ impl SidebarViewModel {
         // A worktree's sessions under its parent project (`worktree_fold.rs`); the Unified
         // sidebar groups them by repository itself.
         let mut drawn_focus = state.focus.clone();
+        // The groups no longer drawn, with the one that lists their sessions.
+        let mut listed_in: BTreeMap<String, String> = BTreeMap::new();
         if effective.settings.worktree_sessions_in_project && !effective.settings.unified_sidebar {
             let mut previous_marked = previous
                 .as_mut()
@@ -951,6 +953,7 @@ impl SidebarViewModel {
             {
                 drawn_focus.active_group_id = Some(parent.clone());
             }
+            listed_in = folded_into;
         }
 
         // Chief of Staff's row, Ask Ghostex AI's chats, and Autopilot's supervisor sessions join
@@ -991,6 +994,7 @@ impl SidebarViewModel {
             }) {
                 drawn_focus.active_group_id = Some(to.clone());
             }
+            listed_in.extend(outcome.merged_into);
             project_copies = outcome.copies;
             merged_project_rows = outcome.rows;
         }
@@ -1214,6 +1218,7 @@ impl SidebarViewModel {
             tag_filter_labels,
             plans: &plans,
             placed: &placed,
+            listed_in: &listed_in,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,
