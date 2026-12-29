@@ -5,25 +5,21 @@ on:
     branches: ['test/w14-real-update']
 permissions:
   contents: read
+  actions: read
 jobs:
   try:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 1 }
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 2 }
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 3 }
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 4 }
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 5 }
-          - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: mac, n: 1 }
-          - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: mac, n: 2 }
-          - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: own, n: 1 }
+          - { part: built, os: macos-26, from: 15.0.2, to: 15.0.2, mode: built, n: 1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with: { submodules: false, persist-credentials: false }
+      - uses: actions/download-artifact@v7
+        with: { name: w14-mac-programs, path: '${{ runner.temp }}/programs', run-id: 52622859171, github-token: '${{ github.token }}' }
       - run: /bin/bash tooling/w14-real/${{ matrix.part }}.sh
         env: { FROM: '${{ matrix.from }}', TO: '${{ matrix.to }}', MODE: '${{ matrix.mode }}' }
       - if: ${{ always() }}
