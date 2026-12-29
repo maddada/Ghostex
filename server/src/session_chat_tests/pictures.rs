@@ -472,7 +472,7 @@ fn is_extracted_picture_path_only_matches_inside_data_image_dir() {
 }
 
 #[test]
-fn tail_cache_skip_or_existing_grow_preserves_save_entry_and_ignores_missing_external_paste() {
+fn tail_cache_non_save_grow_caches_idle_reads_and_reopen_saves_new_picture() {
     let first_b64 = unique_png_base64("grow-preserve-first-2871");
     let second_b64 = unique_png_base64("grow-preserve-second-2871");
     let first_path = expected_kept_path("tool", &first_b64);
@@ -537,7 +537,7 @@ fn tail_cache_skip_or_existing_grow_preserves_save_entry_and_ignores_missing_ext
     ))));
 
     // 3. Append a second screenshot, then read with ExistingOnly and Skip:
-    //    neither writes second_path, AND neither displaces the cached Save entry!
+    //    neither writes second_path, and the grown page is cached so repeated idle reads hit cache.
     let t2 = json!({
         "type": "user",
         "uuid": "t-preserve-2",
@@ -572,13 +572,13 @@ fn tail_cache_skip_or_existing_grow_preserves_save_entry_and_ignores_missing_ext
         None,
         DecodePictures::Skip,
     )
-    .expect("skip grow");
+    .expect("skip hit");
     assert!(
         !second_path.exists(),
         "ExistingOnly/Skip grow must not write second screenshot"
     );
 
-    // 4. Subsequent Save read grows from the intact Save entry and writes second_path, bumping
+    // 4. Subsequent Save read upgrades the cached non-Save entry and writes second_path, bumping
     //    saved_picture_generation() so the next ExistingOnly read sees both pictures.
     let gen_before = crate::session_chat_files::saved_picture_generation();
     let saved2 = read_session_chat_tail_page_with_pictures(
@@ -588,7 +588,7 @@ fn tail_cache_skip_or_existing_grow_preserves_save_entry_and_ignores_missing_ext
         None,
         DecodePictures::Save,
     )
-    .expect("save grow");
+    .expect("save upgrade");
     assert!(second_path.is_file());
     assert!(
         crate::session_chat_files::saved_picture_generation() > gen_before,
@@ -617,6 +617,8 @@ fn tail_cache_skip_or_existing_grow_preserves_save_entry_and_ignores_missing_ext
         b,
         SessionChatBlock::ImageRef { path: Some(p), .. } if p == &second_path.to_string_lossy()
     ))));
+    let _ = fs::remove_file(&first_path);
+    let _ = fs::remove_file(&second_path);
 }
 
 #[test]
