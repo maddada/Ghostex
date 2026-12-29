@@ -817,13 +817,27 @@ pub(crate) async fn send_to_moved_chat(
     path: &'static str,
     params: Value,
 ) -> Option<(ureq::http::StatusCode, Value)> {
+    send_to_other_computer(server_id, path, params, false).await
+}
+
+/// A message to a chat on the computer `server_id`; `as_user` when one of the user's own devices
+/// sent it. `None` when it can't be reached from here, or doesn't let this computer's agents in.
+pub(crate) async fn send_to_other_computer(
+    server_id: &str,
+    path: &'static str,
+    mut params: Value,
+    as_user: bool,
+) -> Option<(ureq::http::StatusCode, Value)> {
+    if as_user {
+        params[crate::session_chat_send::sender_mark::RELAYED_USER_SEND] = json!(true);
+    }
     // A send answers once the agent took it, which a busy one may do minutes later: giving up
     // earlier would call a message that did arrive "not sent".
     const SEND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
     let computer = crate::connected_computers::find(server_id)
         .filter(|computer| computer.agent_access && computer.waiting.is_none())?;
     tokio::task::spawn_blocking(move || {
-        let response = send_remote_rpc_within(&computer, path, params, false, SEND_TIMEOUT)?;
+        let response = send_remote_rpc_within(&computer, path, params, as_user, SEND_TIMEOUT)?;
         let status = response.status();
         Some((status, crate::http_agent::read_json(response).ok()?))
     })

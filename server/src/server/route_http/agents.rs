@@ -501,7 +501,7 @@ pub(super) async fn route_agents_http(
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
         }
-        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it") and Q216 ("On the phone"): the code an agent's sign-in page shows is pasted into the sign-in card (or setup) and goes into that agent's running login here. Only callers the server counts as the user's own send it (`is_users_own_caller`): this computer's app, the token file outside a Ghostex pane, the owner's paired phones, and the owner's other desktop over an SSH tunnel (which hides the box itself). Agent sessions, connected computers' agents, extensions and Collab guests are refused. Antigravity's private profile takes it only from the user on this computer, as `/api/agentSignIn` does. The check and the write run on the request task; the security log gets the agent and the outcome, never the code (agent_sign_in.rs `send_code`).
+        // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it") and Q216 ("On the phone"): the code an agent's sign-in page shows is pasted into the sign-in card (or setup) and goes into that agent's running login here. Only callers the server counts as the user's own send it (`is_users_own_caller`): this computer's app, the token file outside a Ghostex pane, the owner's paired phones, and the owner's other desktop over an SSH tunnel (a chat there hides the box itself; its Settings › Accounts shows it for Antigravity, GitHub #2960). Agent sessions, connected computers' agents, extensions and Collab guests are refused. Antigravity's private profile takes it only from the user on this computer, as `/api/agentSignIn` does. The check and the write run on the request task; the security log gets the agent and the outcome, never the code (agent_sign_in.rs `send_code`).
         "/api/agentSignInCode" => {
             let params = match read_domain_rpc_params(&body_json) {
                 Ok(params) => params,
@@ -619,6 +619,24 @@ pub(super) async fn route_agents_http(
                 }
             }
             let mut body_json = body_json;
+            // `ghostex attach`.
+            if body_json.pointer("/params/showsTerminal") == Some(&Value::Bool(true)) {
+                let id = |name: &str| {
+                    let id = body_json["params"][name].as_str();
+                    id.unwrap_or_default().to_string()
+                };
+                let (state, chat) = (state.clone(), (id("projectId"), id("sessionId")));
+                crate::server::blocking_section(move || {
+                    crate::new_chat_openers::note_in(
+                        &state.paths,
+                        &state.metadata.server_id,
+                        &chat.0,
+                        &chat.1,
+                        crate::new_chat_openers::TERMINAL,
+                    );
+                })
+                .await;
+            }
             if matches!(
                 endpoint.path.as_str(),
                 "/api/killSession" | "/api/transitionSession"

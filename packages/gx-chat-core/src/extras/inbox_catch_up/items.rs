@@ -33,7 +33,7 @@ use crate::state::{ChatContext, ChatState};
 
 use super::{answers, ask_rows, caught_up_statuses, note_status_id, status_id, text, why};
 
-/// What a client sends with the reader's own words (`text`) or ticks (`picks`) in it;
+/// What a client sends with the reader's own words (`text`), ticks (`picks`) or both in it;
 /// [`reply_command`] turns it into the row's own command.
 pub const REPLY: &str = "inboxReply";
 
@@ -339,6 +339,8 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "page": page,
         "answers": if is_approval { answers::with_roles(found.list) } else { found.list },
         "multiple": row["multiple"] == true,
+        // Ticks and words go together (`reply_command`); a Ghostex that doesn't say so drops the words.
+        "takesNote": row["multiple"] == true,
         "asksMerge": asks_merge(row),
         "choices": choices,
         "urgent": urgent,
@@ -417,7 +419,7 @@ fn secret_of(state: &ChatState, row: &Value) -> Value {
     })
 }
 
-/// The row's own command for the words (`text`) or ticks (`picks`) a client sent with [`REPLY`],
+/// The row's own command for the words (`text`), ticks (`picks`) or both a client sent with [`REPLY`],
 /// as the chat's Reply box and Choices menu send them (apps/desktop/src/app/native_chat/
 /// reply_popover.rs `apply_reply`, work_actions.rs `send_ask_picks`). `None` when its row is gone.
 pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> Option<Value> {
@@ -453,6 +455,9 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
             return None;
         }
         command["picks"] = json!(picks);
+        if !words.is_empty() {
+            command["note"] = json!(words);
+        }
         return Some(command);
     }
     let reply = if comment {
@@ -502,6 +507,18 @@ pub fn reply_command(state: &ChatState, context: &ChatContext, sent: &Value) -> 
     (!tag.is_empty()).then(
         || json!({ "type": "inlineAnswerText", "form": reply["form"], "tag": tag, "text": words }),
     )
+}
+
+/// An answer's command with the reader's `note` where it takes it: an agent's question card takes
+/// words beside its option (server/src/session_chat_send/ask_answer_keys.rs), the others the note as it is.
+pub fn with_note(command: &Value) -> Value {
+    let mut command = command.clone();
+    if command["type"] == "answer" {
+        if let Some(note) = command.as_object_mut().and_then(|own| own.remove("note")) {
+            command["answer"]["selections"][0]["other"] = note;
+        }
+    }
+    command
 }
 
 /// The question card's id and its prompt, while the agent waits on one.
@@ -561,6 +578,7 @@ fn question_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
     let title = card_title(&prompt)?;
     let (title, rest) = title_and_rest(&title);
     let only = one_question(&prompt);
+    let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let answers = only.map_or(Value::Null, |question| {
         answers::numbered(question.options.iter().enumerate().map(|(index, option)| {
             json!({
@@ -571,13 +589,13 @@ fn question_card(state: &ChatState, context: &ChatContext) -> Option<Value> {
                     "type": "answer",
                     "answer": { "kind": "question", "selections": [{ "indices": [index] }] },
                 },
+                "takesNote": words,
             })
         }))
     });
     if let Some(question) = only.filter(|_| prompt.is_permission_card()) {
         return Some(permission_card(state, context, &id, question, answers));
     }
-    let words = only.is_some_and(|question| question.allow_custom != Some(false));
     let detail = match prompt.questions().len() {
         0 | 1 => cut(rest),
         count => format!("{count} questions"),
@@ -792,7 +810,7 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "id": id,
         "kind": "suggestion",
         "suggestionType": row["suggestionType"],
-        // "3 times +1", when other agents came across it too.
+        // "x3 +1", when other agents came across it too.
         "count": row["count"],
         // Its rating ("p1", or empty), and the choices of its menu: `updateInbox` `op: "rate"`.
         "priority": row["priority"],

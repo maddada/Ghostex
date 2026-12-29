@@ -23,7 +23,6 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a failed `tools/list` waits before a read tries again on its own.
 const LIST_RETRY_AFTER: Duration = Duration::from_secs(60);
-const OUTPUT_LIMIT: usize = 30_000;
 const SEARCH_LIMIT: usize = 20;
 
 /// Lists connection `id`'s tools again (every page).
@@ -370,7 +369,7 @@ fn result_text(result: &Value) -> (String, bool) {
         text
     };
     let is_error = result.get("isError").and_then(Value::as_bool) == Some(true);
-    (clip(&text, OUTPUT_LIMIT), is_error)
+    (text, is_error)
 }
 
 /// Why a call has no answer.

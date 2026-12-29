@@ -126,6 +126,8 @@ pub(crate) struct Islands {
     pub(super) new_pane_menu: Option<Option<TileId>>,
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
+    /// The new chats that were still unused when Ghostex quit, until the strip is there.
+    unused_at_quit: Vec<(SessionKey, Vec<String>)>,
 }
 
 /// Off on every system it isn't ready on (`READY_ON` in packages/settings-catalog/src/flow.rs).
@@ -141,14 +143,15 @@ impl Islands {
     pub(crate) fn restored(saved: Option<&Value>, opens_windows: bool) -> Self {
         let available = islands_available();
         let was_on = available && saved.map_or(opens_windows, saved::was_on);
-        #[allow(unused_mut)]
         let mut saved = saved.cloned().unwrap_or_default();
         #[cfg(not(ghostex_web))]
         crate::app::gx_store::linked_drafts::open_chats_on_saved_computers(&mut saved);
         let kept_out = was_on && cef::flow_pages_gave_up();
+        let on = was_on && !kept_out;
+        let unused = saved::take_unused(&mut saved);
         Self {
             available,
-            on: was_on && !kept_out,
+            on,
             kept_out,
             saved,
             stage: None,
@@ -185,6 +188,8 @@ impl Islands {
             asked_slot: None,
             new_pane_menu: None,
             keyboard_left_behind: false,
+            // While Classic shows nothing watches them, and Flow may be opened weeks later.
+            unused_at_quit: if on { unused } else { Vec::new() },
         }
     }
 
@@ -214,6 +219,14 @@ impl GhostexGpuiApp {
         match &self.islands.saved {
             Value::Null if self.islands.on => serde_json::json!({ "on": true }),
             saved => saved.clone(),
+        }
+    }
+
+    /// Ghostex quits, and what is saved now is the strip of the next start.
+    pub(crate) fn islands_name_unused_drafts(&mut self, cx: &App) {
+        if self.islands_on() {
+            let unused = self.gx_store_unused_drafts(cx);
+            saved::name_unused(&mut self.islands.saved, &unused);
         }
     }
 
@@ -573,6 +586,9 @@ impl GhostexGpuiApp {
         })
         .detach();
         self.islands.stage = Some(stage.clone());
+        for (draft, held_as) in std::mem::take(&mut self.islands.unused_at_quit) {
+            self.gx_store_unused_draft_came_back(draft, held_as);
+        }
         // The lanes may have changed since the window was saved.
         self.islands_follow_lanes(cx);
         stage

@@ -140,7 +140,7 @@ impl Model {
             ghostex_i18n::tr("In your plan").to_string()
         } else if kind == "video" {
             five_seconds(self.est_cost_per_sec_usd)
-                .map(|usd| format!("{} for 5 s", dollars(usd)))
+                .map(|usd| price_for(usd, 5))
                 .unwrap_or_default()
         } else if let Some(facts) = &self.sound {
             let Some(sound) = facts.makes.first().copied() else {
@@ -155,11 +155,18 @@ impl Model {
                 let seconds = facts.seconds_for(sound, None).unwrap_or_default();
                 (facts.estimate_usd(sound, "", None), seconds)
             };
-            format!("{} for {seconds} s", dollars(usd))
+            price_for(usd, seconds)
         } else {
             self.est_cost_usd.map(dollars).unwrap_or_default()
         }
     }
+}
+
+fn price_for(usd: f64, seconds: u32) -> String {
+    ghostex_i18n::tr_args(
+        "{price} for {seconds} s",
+        &[("price", &dollars(usd)), ("seconds", &seconds.to_string())],
+    )
 }
 
 /// The characters `spoken_seconds` counts as a minute.

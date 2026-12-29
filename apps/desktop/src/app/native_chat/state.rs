@@ -684,6 +684,8 @@ pub(crate) struct NativeChatView {
     /// The message the send gate holds, as it was when the hold began (send_watch.rs).
     pub(super) held_log: Option<super::send_watch::HeldLog>,
     pub(crate) composer_ready: bool,
+    /// The store has text for this box that it opened without, because it is parked or was submitted.
+    holds_unshown_text: bool,
     /// What the box opened with from the store.
     stored_draft: ghostex_gx_chat_core::composer::view_drafts::StoredDraft,
     pub(crate) expanded: FoldKeys,
@@ -1257,6 +1259,7 @@ impl NativeChatView {
             last_send_at: None,
             held_log: None,
             composer_ready: false,
+            holds_unshown_text: false,
             stored_draft: Default::default(),
             expanded: FoldKeys::default(),
             retired_answer_cards: Default::default(),
@@ -1751,6 +1754,7 @@ impl NativeChatView {
             && self.pending_draft_target.is_none()
             && !self.pending_target_move_in_flight
             && self.draft.trim().is_empty()
+            && !self.holds_unshown_text
             && self.items.is_empty()
             && self.sent_rows_listed == 0
             && !self.pending_send
@@ -2432,6 +2436,7 @@ impl NativeChatView {
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
+                    self.holds_unshown_text = restored.is_empty() && !entry["text"].as_str().unwrap_or_default().trim().is_empty();
                     self.stored_draft = ghostex_gx_chat_core::composer::view_drafts::StoredDraft::new(
                         &restored,
                         entry["updatedAt"].as_f64(),

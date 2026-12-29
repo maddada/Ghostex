@@ -446,13 +446,35 @@ fn removal_refusal(reason: &str) -> String {
     )
 }
 
+/// Whether a Glob pattern tries to escape the base directory via an absolute path, home tilde,
+/// Windows drive prefix, parent-directory `..` segment, or brace-expanded escape.
+pub(super) fn glob_pattern_escapes_base(pat: &str) -> bool {
+    if pat != pat.trim()
+        || Path::new(pat).is_absolute()
+        || pat.starts_with(['/', '\\', '~'])
+        || pat.as_bytes().get(1) == Some(&b':')
+    {
+        return true;
+    }
+    if pat
+        .split(['{', '}', ','])
+        .any(|branch| branch.starts_with(['/', '\\', '~']) || Path::new(branch).is_absolute())
+    {
+        return true;
+    }
+    pat.split(['/', '\\', '{', '}', ','])
+        .any(|seg| seg == ".." || seg.starts_with('~') || seg.as_bytes().get(1) == Some(&b':'))
+}
+
 /// True when every file this read names is one of `files` or inside one of `folders`, with
 /// symlinks resolved on both sides. A read that names no file is not.
 ///
-/// The folders are Ghostex's own attachment folders, and what this chat's coordinator handed it
+/// The folders are Ghostex's own attachment folders, this chat's own saved connector-answers folder
+/// (connectors/agent/long_answer.rs), and what this chat's coordinator handed it
 /// (coordinators/read_grants.rs): the file its brief came from and that file's folder. Only a
 /// read is ever let through this way, and only one Claude flagged for being outside the project.
 pub(super) fn read_stays_inside(
+    tool_name: &str,
     input: &Value,
     cwd: &Path,
     folders: &[PathBuf],
@@ -461,16 +483,25 @@ pub(super) fn read_stays_inside(
     if folders.is_empty() && files.is_empty() {
         return false;
     }
+    if tool_name == "Glob" {
+        if let Some(pat) = input.get("pattern").and_then(Value::as_str) {
+            if !pat.is_empty() && glob_pattern_escapes_base(pat) {
+                return false;
+            }
+        }
+    }
     let mut named = 0;
     for key in ["file_path", "path", "notebook_path"] {
         let Some(raw) = input
             .get(key)
             .and_then(Value::as_str)
-            .map(str::trim)
             .filter(|s| !s.is_empty())
         else {
             continue;
         };
+        if raw != raw.trim() {
+            return false;
+        }
         named += 1;
         let Some(resolved) = resolve_path_with_symlinks(Path::new(raw), cwd) else {
             return false;
@@ -481,4 +512,104 @@ pub(super) fn read_stays_inside(
         }
     }
     named > 0
+}
+
+#[cfg(test)]
+mod read_stays_inside_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn chat_can_read_only_its_own_connector_answers_folder() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cwd = tmp.path().join("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+
+        let paths = crate::paths::get_gxserver_paths(Some(tmp.path().to_path_buf()));
+        let body = "x".repeat(30_005);
+
+        let out_a = crate::connectors::save_long_answer_for_test(
+            &paths,
+            "proj-1",
+            "sess-a",
+            json!({ "content": [{ "type": "text", "text": body }], "isError": false }),
+        );
+        let out_b = crate::connectors::save_long_answer_for_test(
+            &paths,
+            "proj-1",
+            "sess-b",
+            json!({ "content": [{ "type": "text", "text": body }], "isError": false }),
+        );
+
+        let dir_a = crate::connectors::connector_answers_dir_if_present(&paths, "proj-1", "sess-a")
+            .expect("dir a");
+        let dir_b = crate::connectors::connector_answers_dir_if_present(&paths, "proj-1", "sess-b")
+            .expect("dir b");
+        let file_a = std::fs::read_dir(&dir_a)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let file_b = std::fs::read_dir(&dir_b)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(out_a["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&file_a.display().to_string()));
+        assert!(out_b["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&file_b.display().to_string()));
+
+        // Chat A may read and glob its own folder.
+        assert!(read_stays_inside(
+            "Read",
+            &json!({ "file_path": file_a.to_string_lossy() }),
+            &cwd,
+            std::slice::from_ref(&dir_a),
+            &[],
+        ));
+        assert!(read_stays_inside(
+            "Glob",
+            &json!({ "path": dir_a.to_string_lossy(), "pattern": "*.txt" }),
+            &cwd,
+            std::slice::from_ref(&dir_a),
+            &[],
+        ));
+
+        // Chat B may NOT read Chat A's file, nor traverse out of its own folder with Glob.
+        assert!(!read_stays_inside(
+            "Read",
+            &json!({ "file_path": file_a.to_string_lossy() }),
+            &cwd,
+            std::slice::from_ref(&dir_b),
+            &[],
+        ));
+        assert!(!read_stays_inside(
+            "Glob",
+            &json!({ "path": dir_b.to_string_lossy(), "pattern": "../*/*" }),
+            &cwd,
+            std::slice::from_ref(&dir_b),
+            &[],
+        ));
+
+        // A symlink inside Chat B's folder pointing at Chat A's file is refused.
+        #[cfg(unix)]
+        {
+            let link = dir_b.join("escape.txt");
+            std::os::unix::fs::symlink(&file_a, &link).unwrap();
+            assert!(!read_stays_inside(
+                "Read",
+                &json!({ "file_path": link.to_string_lossy() }),
+                &cwd,
+                std::slice::from_ref(&dir_b),
+                &[],
+            ));
+        }
+    }
 }
