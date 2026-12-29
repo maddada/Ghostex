@@ -1158,10 +1158,6 @@ impl NativeChatView {
             .child(measurement);
         // The lines and the tray attached to the box, which stay on it.
         let mut attached: Vec<AnyElement> = Vec::new();
-        // The saved copy's "Updating" line (saved_copy_line.rs).
-        if !maximized && let Some(line) = self.render_saved_copy_line(p, cx) {
-            attached.push(line);
-        }
         if !maximized && let Some(run_location) = self.render_run_location(p, cx) {
             attached.push(run_location.into_any_element());
         }
@@ -1172,6 +1168,19 @@ impl NativeChatView {
         // A typed `/clear` waiting for the next message sits in the same place (clear_armed.rs).
         if !maximized && let Some(line) = self.render_clear_armed(p, cx) {
             attached.push(line);
+        }
+        // The saved copy's "Updating" line (saved_copy_line.rs): in the room right above the box, or
+        // under what stands there.
+        let nothing_above = waiting.is_empty()
+            && attached.is_empty()
+            && !card_above_box
+            && !dock_shown
+            && !has_errors;
+        let mut saved_copy_line = (!maximized)
+            .then(|| self.render_saved_copy_line(nothing_above, p, cx))
+            .flatten();
+        if !nothing_above && let Some(line) = saved_copy_line.take() {
+            attached.insert(0, line);
         }
         // The box's own lead-in on top of the stack's 8px gap.
         let has_waiting = !waiting.is_empty() || !attached.is_empty();
@@ -1263,6 +1272,7 @@ impl NativeChatView {
                 })
                 .bg(p.composer_background)
                 .when(maximized, |this| this.flex_1().min_h_0())
+                .children(saved_copy_line)
                 .children(pills_strip)
                 .child(
                     div()
