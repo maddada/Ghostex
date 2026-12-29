@@ -12,7 +12,6 @@ use crate::paths::GxserverPaths;
 
 use super::argv::Command;
 use super::card::command_line;
-use super::decide::Ask;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Allowed {
@@ -89,10 +88,9 @@ fn changing() -> MutexGuard<'static, ()> {
 pub(super) fn allow(
     paths: &GxserverPaths,
     project_id: &str,
-    ask: &Ask,
+    rule: &str,
     command: &Command,
 ) -> Result<(), String> {
-    let rule = ask.rule.as_str();
     let _changing = changing();
     let mut allowed = load(paths, project_id);
     if allowed.iter().any(|known| known.rule == rule) {
@@ -100,8 +98,8 @@ pub(super) fn allow(
     }
     allowed.push(Allowed {
         rule: rule.to_string(),
-        command: match &ask.family {
-            Some(family) => family.clone(),
+        command: match rule.strip_prefix("command:") {
+            Some(words) => format!("ghostex {words} …"),
             None if rule.starts_with("png:") => format!(
                 "{} (any new PNG name in this folder)",
                 command_line(command)

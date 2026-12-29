@@ -10,9 +10,6 @@ pub const MIN_POP_UP_SECONDS: f64 = 1.0;
 pub const MAX_POP_UP_SECONDS: f64 = 60.0;
 
 /// The Chat Status Line's text size in pixels before Chat zoom; the row's height follows it.
-/// Lines in the chat box (`chatComposerMinLines`): one is the fewest and the default.
-pub const DEFAULT_CHAT_COMPOSER_MIN_LINES: f64 = 1.0;
-pub const MAX_CHAT_COMPOSER_MIN_LINES: f64 = 6.0;
 pub const DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX: f64 = 11.0;
 pub const MIN_CHAT_STATUS_LINE_FONT_SIZE_PX: f64 = 9.0;
 pub const MAX_CHAT_STATUS_LINE_FONT_SIZE_PX: f64 = 20.0;

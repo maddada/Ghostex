@@ -65,9 +65,6 @@ pub(crate) fn gpui_spawn_keep_awake_caffeinate(
     CDXC:KeepAwake 2026-06-24-13:16:
     GPUI Keep Awake must start macOS caffeinate directly with fixed argv and suppressed stdio. Use `-dis` for normal display+idle sleep prevention, `-is` when Settings allows display sleep, and add bounded `-t` seconds only for the 2-hour and 5-hour shared durations.
     */
-    if ghostex_owner_keys::opted_in_to_file_store() {
-        return Err("a test copy never keeps the computer awake".to_string());
-    }
     let mut command = std::process::Command::new("/usr/bin/caffeinate");
     command.arg(if allow_display_sleep { "-is" } else { "-dis" });
     if duration_minutes.minutes() > 0 {

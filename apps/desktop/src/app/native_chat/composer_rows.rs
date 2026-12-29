@@ -5,7 +5,7 @@
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use ghostex_gx_chat_core::composer::layout::{
-    EXPAND_SHOWS_FROM_LINES, INBOX_FOLDS_PAST_LINES, composer_max_lines, composer_min_lines,
+    EXPAND_SHOWS_FROM_LINES, INBOX_FOLDS_PAST_LINES, composer_max_lines,
 };
 use gpui::{Context, Window, px};
 
@@ -50,8 +50,6 @@ const MAX_COUNTED_LINES: usize = EXPAND_SHOWS_FROM_LINES;
 pub(super) struct ComposerRows {
     /// The text's lines at the box's full width, counted no further than `MAX_COUNTED_LINES`.
     pub(super) lines: usize,
-    /// How many lines the box shows however short its text.
-    pub(super) min_lines: usize,
     /// How many lines the box shows before its text scrolls.
     pub(super) max_lines: usize,
 }
@@ -60,7 +58,6 @@ impl Default for ComposerRows {
     fn default() -> Self {
         Self {
             lines: 1,
-            min_lines: 1,
             max_lines: 7,
         }
     }
@@ -100,26 +97,14 @@ impl NativeChatView {
             (pane / s) as f64,
             super::composer_animation::METRICS.line_height_px as f64,
         );
-        // A Live page's "Ask for changes" box and Gx Air's small one keep their own size.
-        let min_lines = if self.is_page_box() || self.in_gx_air {
-            1
-        } else {
-            composer_min_lines(min_lines_setting(), max_lines)
-        };
         // The field scrolls past its own row count, so the cap has to be the field's too: held to
         // the box's height alone, a longer text spilled out over the strip and the buttons.
-        if (min_lines, max_lines) != (self.composer_rows.min_lines, self.composer_rows.max_lines)
+        if max_lines != self.composer_rows.max_lines
             && let Some(input) = self.input.clone()
         {
-            input.update(cx, |input, cx| {
-                input.set_auto_grow(min_lines, max_lines, cx)
-            });
+            input.update(cx, |input, cx| input.set_auto_grow(1, max_lines, cx));
         }
-        self.composer_rows = ComposerRows {
-            lines,
-            min_lines,
-            max_lines,
-        };
+        self.composer_rows = ComposerRows { lines, max_lines };
     }
 
     /// Whether the box shows the button that fills the chat with it: beside a long text, unless
@@ -172,19 +157,6 @@ impl NativeChatView {
         push(&mut text, draft.get(from..).unwrap_or_default());
         text
     }
-}
-
-/// Settings > Chat Box > Lines in the chat box (`chatComposerMinLines`).
-fn min_lines_setting() -> f64 {
-    crate::shared_settings::shared_sidebar_settings_snapshot()
-        .object()
-        .get("chatComposerMinLines")
-        .and_then(serde_json::Value::as_f64)
-        .unwrap_or(ghostex_settings_catalog::DEFAULT_CHAT_COMPOSER_MIN_LINES)
-        .clamp(
-            ghostex_settings_catalog::DEFAULT_CHAT_COMPOSER_MIN_LINES,
-            ghostex_settings_catalog::MAX_CHAT_COMPOSER_MIN_LINES,
-        )
 }
 
 fn text_run(text: &str, p: &ChatAppearance, window: &Window) -> gpui::TextRun {

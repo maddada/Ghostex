@@ -8,17 +8,13 @@
 (() => {
   if (window.top !== window || window.__gxFind) return;
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT', 'SELECT', 'IFRAME', 'OBJECT', 'AUDIO', 'VIDEO', 'CANVAS']);
-  // The page's own row of buttons and what opens from it, none of its words (as kit/print.css leaves them out).
-  const ROW = '.gx-send,.gx-float,.gx-bar-panels,.gx-bar-line,.gx-window-keys,.gx-change-drawer';
-  // What a page changes to show a part or hide it.
-  const SHOWS = ['hidden', 'class', 'style', 'open'];
   const ALL = 'gx-find', HERE = 'gx-find-here';
   const drawn = !!(window.CSS && CSS.highlights && window.Highlight && document.adoptedStyleSheets);
   // An iPhone draws no highlight in a button, such as a question's choice: those get the layer's box.
   const iphone = !!(window.CSS && CSS.supports && CSS.supports('-webkit-touch-callout', 'none'));
   const boxed = (hit) => !drawn || (iphone && !!hit.startContainer.parentElement?.closest('button'));
   let covers = false;
-  let query = '', needle = '', hits = [], here = -1, open = false, stale = false, timer = 0, tall = 0, sheet = null, layer = null, frame = 0, waiting = null;
+  let query = '', needle = '', hits = [], here = -1, open = false, stale = false, timer = 0, tall = 0, sheet = null, layer = null, frame = 0;
 
   // The part of the page that shows, as places in the page are measured. An iPhone's keyboard covers the page without
   // making the window smaller, and there places count from the top of what shows, whatever its offset says.
@@ -32,14 +28,14 @@
   // Its height as if the page were not zoomed: a pinch is no keyboard.
   const tallness = () => (window.visualViewport ? visualViewport.height * visualViewport.scale : innerHeight);
 
-  // As it is compared: no capitals, no accents, straight quotes, a Greek word's last sigma as any other.
+  // As it is compared: no capitals, no accents, straight quotes.
   const folded = (ch) => {
     if (ch < '\u0080') return ch.toLowerCase();
     if (ch === '\u00ad' || ch === '\u200b' || ch === '\u2060') return '';
     if (ch === '\u2018' || ch === '\u2019') return "'";
     if (ch === '\u201c' || ch === '\u201d') return '"';
     if (ch === '\u2011') return '-';
-    return ch.normalize('NFD').replace(/[\u0300-\u036f\u064b-\u0652]/g, '').normalize('NFC').toLowerCase().replace('\u03c2', '\u03c3');
+    return ch.normalize('NFD').replace(/[\u0300-\u036f\u064b-\u0652]/g, '').normalize('NFC').toLowerCase();
   };
   // What the page hides behind a tab, Show more or a card's line, which a press brings back (visual_pages/kit.rs, kit/send_one.js).
   const foldedAway = (el) =>
@@ -60,7 +56,7 @@
       }
     };
     const visit = (el) => {
-      if (SKIP.has(el.nodeName.toUpperCase()) || el.matches(ROW)) return;
+      if (SKIP.has(el.nodeName.toUpperCase())) return;
       const look = getComputedStyle(el);
       if (look.display === 'none' && !foldedAway(el)) return;
       // Words for screen readers only.
@@ -98,8 +94,7 @@
     if (!drawn) return;
     if (!sheet) {
       sheet = new CSSStyleSheet();
-      // Never on paper: Export as PDF prints the page while the bar is open.
-      sheet.replaceSync('@media screen{::highlight(' + ALL + '){background-color:#ffe169;color:#1a1a1a}::highlight(' + HERE + '){background-color:#ff9632;color:#000}}');
+      sheet.replaceSync('::highlight(' + ALL + '){background-color:#ffe169;color:#1a1a1a}::highlight(' + HERE + '){background-color:#ff9632;color:#000}');
     }
     if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     const all = new Highlight();
@@ -114,9 +109,7 @@
       host.setAttribute('aria-hidden', 'true');
       // It hangs on the page, not on the window: an iPhone moves the window a moment after a scroll, unannounced.
       host.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647';
-      const paper = document.createElement('style');
-      paper.textContent = '@media print{i{display:none}}';
-      layer = { host, paper, root: host.attachShadow({ mode: 'closed' }) };
+      layer = { host, root: host.attachShadow({ mode: 'closed' }) };
     }
     if (!layer.host.isConnected) document.documentElement.appendChild(layer.host);
     const boxes = [], low = Math.max(innerHeight, seen().bottom), wide = document.documentElement.clientWidth;
@@ -124,15 +117,14 @@
     hits.forEach((hit, index) => {
       if (!boxed(hit)) return;
       for (const r of hit.getClientRects()) {
-        // Only its part inside the page and the screen, or the page would grow.
-        const left = Math.max(r.left, 0), right = Math.min(r.right, wide), bottom = Math.min(r.bottom, low);
-        if (r.bottom < 0 || bottom <= r.top || right <= left) continue;
+        // Nothing beside the page either, or it would grow wider.
+        if (r.bottom < 0 || r.top > low || !r.width || r.left < 0 || r.right > wide) continue;
         const box = document.createElement('i');
-        box.style.cssText = 'position:absolute;border-radius:2px;left:' + (left - from.left) + 'px;top:' + (r.top - from.top) + 'px;width:' + (right - left) + 'px;height:' + (bottom - r.top) + 'px;background:' + (index === here ? 'rgba(255,130,20,.6)' : 'rgba(255,214,0,.38)');
+        box.style.cssText = 'position:absolute;border-radius:2px;left:' + (r.left - from.left) + 'px;top:' + (r.top - from.top) + 'px;width:' + r.width + 'px;height:' + r.height + 'px;background:' + (index === here ? 'rgba(255,130,20,.6)' : 'rgba(255,214,0,.38)');
         boxes.push(box);
       }
     });
-    layer.root.replaceChildren(layer.paper, ...boxes);
+    layer.root.replaceChildren(...boxes);
   };
   const moved = () => {
     if (!covers || !open || frame) return;
@@ -218,14 +210,6 @@
     return hits.length ? Math.max(0, index) : -1;
   };
 
-  const count = () => JSON.stringify([query, hits.length, here + 1]);
-  // Answers `changed`, once the count is another than the one the bar shows.
-  const tell = () => {
-    if (!waiting || waiting.known === count()) return;
-    waiting.answer(count());
-    waiting = null;
-  };
-
   // The page changed under the bar: the same words again, without moving the reader.
   const again = () => {
     timer = 0;
@@ -235,7 +219,6 @@
     search();
     here = !hits.length ? -1 : from && from.startContainer.isConnected ? nearest(from) : Math.max(0, Math.min(at, hits.length - 1));
     paint();
-    tell();
   };
   const changes = new MutationObserver(() => {
     stale = true;
@@ -255,19 +238,14 @@
     /** The words it looks for, how many places have them and which one is current. */
     found() {
       if (stale) again();
-      return count();
-    },
-    /** The next count other than `known`; nothing once the bar asks again, finds or closes. */
-    changed(known) {
-      if (waiting) waiting.answer('');
-      return new Promise((answer) => { waiting = { known, answer }; tell(); });
+      return JSON.stringify([query, hits.length, here + 1]);
     },
     look(words) {
       const wanted = words.trim().split(/\s+/).join(' ');
       if (!open) {
         open = true;
         tall = tallness();
-        changes.observe(document.documentElement, { childList: true, characterData: true, subtree: true, attributeFilter: SHOWS });
+        changes.observe(document.documentElement, { childList: true, characterData: true, subtree: true });
         addEventListener('resize', resized);
         if (window.visualViewport) visualViewport.addEventListener('resize', resized);
         document.addEventListener('scroll', moved, { capture: true, passive: true });
@@ -287,8 +265,6 @@
       if (hits.length) show((here + by + hits.length) % hits.length);
     },
     close() {
-      if (waiting) waiting.answer('');
-      waiting = null;
       open = false;
       clearTimeout(timer);
       timer = 0;

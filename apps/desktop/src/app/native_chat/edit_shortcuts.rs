@@ -79,15 +79,7 @@ pub(super) enum ComposerLineCommand {
     CopyDown,
     Delete,
     ExpandSelection,
-    /// Tab while Tab indents (`tab_indents` in keyboard.rs): spaces at the caret, or the selected
-    /// lines or the caret's list item moved in as a whole.
-    Indent,
-    /// Shift+Tab: one indent off every selected line. No edit when none has one.
-    Outdent,
 }
-
-/// One indent of the chat box.
-const INDENT: &str = "  ";
 
 /// The terminal editing chords the composer answers itself, as the command
 /// `composer_terminal_edit` takes: Ctrl+U, Ctrl+Y and Ctrl+K, which is Ctrl+Shift+K on Windows and
@@ -218,57 +210,6 @@ fn line_edit(
             Some(LineEdit {
                 replace: None,
                 select: start..next_end,
-            })
-        }
-        ComposerLineCommand::Indent
-            if selection.is_empty()
-                && !ghostex_gx_chat_core::composer::auto_list::caret_in_list_item(
-                    text, sel_start,
-                ) =>
-        {
-            Some(LineEdit {
-                replace: Some((sel_start..sel_start, INDENT.to_owned())),
-                select: shifted(INDENT.len() as isize),
-            })
-        }
-        ComposerLineCommand::Indent | ComposerLineCommand::Outdent => {
-            let mut changed = String::new();
-            let mut select = selection.clone();
-            let mut at = start;
-            for (index, line) in lines.split('\n').enumerate() {
-                if index > 0 {
-                    changed.push('\n');
-                }
-                // The selection's ends move with the text they stand in.
-                if command == ComposerLineCommand::Indent {
-                    if !line.is_empty() {
-                        changed.push_str(INDENT);
-                        for (end, was) in
-                            [(&mut select.start, sel_start), (&mut select.end, sel_end)]
-                        {
-                            if was >= at {
-                                *end += INDENT.len();
-                            }
-                        }
-                    }
-                    changed.push_str(line);
-                } else {
-                    let indent = if line.starts_with('\t') {
-                        1
-                    } else {
-                        line.len() - line.trim_start_matches(' ').len()
-                    };
-                    let removed = indent.min(INDENT.len());
-                    for (end, was) in [(&mut select.start, sel_start), (&mut select.end, sel_end)] {
-                        *end -= was.saturating_sub(at).min(removed);
-                    }
-                    changed.push_str(&line[removed..]);
-                }
-                at += line.len() + 1;
-            }
-            (changed != lines).then(|| LineEdit {
-                replace: Some((start..end, changed)),
-                select,
             })
         }
     }
@@ -448,9 +389,9 @@ impl NativeChatView {
         command: ComposerLineCommand,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         let Some(input) = self.input.clone() else {
-            return false;
+            return;
         };
         let (text, selection) = {
             let input = input.read(cx);
@@ -460,10 +401,10 @@ impl NativeChatView {
             || !text.is_char_boundary(selection.start)
             || !text.is_char_boundary(selection.end)
         {
-            return false;
+            return;
         }
         let Some(edit) = line_edit(&text, selection, command) else {
-            return false;
+            return;
         };
         input.update(cx, |input, cx| {
             if let Some((range, insert)) = &edit.replace {
@@ -477,7 +418,6 @@ impl NativeChatView {
             }
             input.set_selected_range(edit.select, cx);
         });
-        true
     }
 
     /// The chords of `composer_terminal_chord` in the composer. Returns whether the draft changed.
