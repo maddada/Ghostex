@@ -347,9 +347,10 @@ fn extension_view_toast(
             let says =
                 |chat: &str| tr_args("{chat} opened {view}", &[("view", view), ("chat", chat)]);
             let over = says(&chat).chars().count().saturating_sub(BESIDE_BUTTON);
-            if has_button && over > 0 {
+            let letters = chat.chars().count();
+            let keep = letters.saturating_sub(over + 1).max(8);
+            if has_button && over > 0 && keep < letters {
                 // The end of the line is what opened, so a long chat title gives way.
-                let keep = chat.chars().count().saturating_sub(over + 1).max(8);
                 let short: String = chat.chars().take(keep).collect();
                 says(&format!("{}…", short.trim_end()))
             } else {
