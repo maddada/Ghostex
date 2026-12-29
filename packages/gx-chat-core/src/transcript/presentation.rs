@@ -450,6 +450,13 @@ fn project_message_quoting(
     if !sounds.is_empty() {
         projected.insert("sounds".to_string(), Value::Array(sounds));
     }
+    // Cards for the films, PDFs and documents it links (`media_files.rs`).
+    if is_user || message.role == ChatRole::Assistant {
+        let files = crate::transcript::media_files::message_media_files(&references);
+        if !files.is_empty() {
+            projected.insert("mediaFiles".to_string(), Value::Array(files));
+        }
+    }
     projected.insert("markdownReferences".to_string(), Value::Array(references));
     projected.insert(
         "collapsedReferences".to_string(),
