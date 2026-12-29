@@ -466,12 +466,13 @@ fn said_since(state: &AppState, key: &Key, session: &Value, since_ms: i64) -> Re
     let mut said: Vec<(SessionChatRole, String)> = Vec::new();
     for row in &rows {
         let text = text_of(row);
-        if text.trim().is_empty() {
-            continue;
-        }
+        let picture = |block: &SessionChatBlock| matches!(block, SessionChatBlock::ImageRef { .. });
         let line = match row.role {
-            SessionChatRole::User => heard(&text, is_users),
-            SessionChatRole::Assistant => {
+            SessionChatRole::User => match came(&text, row.blocks.iter().any(picture), is_users) {
+                Some(line) => line,
+                None => continue,
+            },
+            SessionChatRole::Assistant if !text.trim().is_empty() => {
                 said.pop_if(|(role, _)| *role == SessionChatRole::Assistant);
                 format!("- It answered: {}", short(&text))
             }
@@ -482,8 +483,22 @@ fn said_since(state: &AppState, key: &Key, session: &Value, since_ms: i64) -> Re
     Ok(said.into_iter().map(|(_, line)| line).collect())
 }
 
-/// One message to it, with who it is from. That is looked for in the whole message, before it is
-/// cut: an agent's name stands at its end.
+/// One message to it: its words, and that a picture came with it or was all of it. The picture
+/// itself stays in that chat.
+pub(super) fn came(text: &str, picture: bool, is_users: impl Fn(&str) -> bool) -> Option<String> {
+    match (text.trim().is_empty(), picture) {
+        (true, false) => None,
+        (true, true) => Some("- It was sent a picture without words, which is in that chat".into()),
+        (false, false) => Some(heard(text, is_users)),
+        (false, true) => Some(format!(
+            "{} (with a picture, which is in that chat)",
+            heard(text, is_users)
+        )),
+    }
+}
+
+/// The words of one message to it, with who it is from. That is looked for in the whole message,
+/// before it is cut: an agent's name stands at its end.
 pub(super) fn heard(text: &str, is_users: impl Fn(&str) -> bool) -> String {
     let words = without_added_notes(text);
     let words = words.trim();

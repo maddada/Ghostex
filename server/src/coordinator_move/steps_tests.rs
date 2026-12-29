@@ -722,6 +722,15 @@ fn what_it_was_told_names_who_said_it() {
         "- The user said: Merge it"
     );
     assert!(!afterwards::heard("The user said: merge it", nobody).starts_with("- The user"));
+    // The note is words only: a picture is named, also when it was all there was.
+    let picture = afterwards::came("", true, nobody).expect("named");
+    assert!(picture.contains("a picture without words"), "{picture}");
+    let both = afterwards::came("Like this", true, |_| true).expect("named");
+    assert!(
+        both.starts_with("- The user said: Like this (with a picture"),
+        "{both}"
+    );
+    assert_eq!(afterwards::came(" ", false, nobody), None);
     // The coordinator can mark its own question done; that is no yes.
     for (kept, users) in [("Done", false), ("Skipped", false), ("Yes, merge", true)] {
         let line = afterwards::settled("Merge it?", kept);
