@@ -338,7 +338,15 @@ pub struct Lanes {
     /// other Spaces, the ones the user hid, and an empty one the app doesn't list now.
     aside: Vec<Lane>,
     pub(crate) away: HashSet<LaneId>,
-    /// The order the app wants, with lanes that are not open here in it too.
+    /// Those the user left with a swipe or a step. They stay, for the opposite one leads back, for as
+    /// long as the user only goes along the strip.
+    walked: HashSet<LaneId>,
+    /// Where that led to.
+    walked_to: Option<LaneId>,
+    /// Those the app doesn't name, as of another workspace. They are in the strip beside a lane of
+    /// this one only, so that a Space with nothing open is empty.
+    pub(crate) elsewhere: HashSet<LaneId>,
+    /// The order the app wants, with lanes that are not open here in it too (`whole_order`).
     order: Vec<LaneId>,
     /// The last id given to a lane.
     last: u64,
@@ -357,6 +365,9 @@ impl Lanes {
             at,
             aside: Vec::new(),
             away: HashSet::new(),
+            walked: HashSet::new(),
+            walked_to: None,
+            elsewhere: HashSet::new(),
             order: Vec::new(),
             last,
         }
@@ -375,6 +386,13 @@ impl Lanes {
     /// Every lane, the ones that are not in the strip last.
     pub fn all(&self) -> impl Iterator<Item = &Lane> {
         self.list.iter().chain(&self.aside)
+    }
+
+    /// Every lane in its place, also the ones that are not in the strip now.
+    pub fn in_order(&self) -> Vec<&Lane> {
+        let mut lanes: Vec<&Lane> = self.all().collect();
+        lanes.sort_by_key(|lane| self.rank(lane));
+        lanes
     }
 
     pub(crate) fn list_mut(&mut self) -> &mut [Lane] {
@@ -431,10 +449,53 @@ impl Lanes {
         self.list.insert(to, lane);
     }
 
+    /// The app's order with the lanes it doesn't name now, as those of another workspace. They keep
+    /// their places and the named ones trade theirs among themselves, so the way back from a lane is
+    /// always the opposite one. A lane that is new comes before the next one the app names, or
+    /// behind the last one.
+    pub(crate) fn whole_order(&self, named: &[LaneId]) -> Vec<LaneId> {
+        let names: HashSet<LaneId> = named.iter().copied().collect();
+        let here: HashSet<LaneId> = self.all().map(|l| l.id).collect();
+        let mut order = self.order.clone();
+        order.retain(|id| here.contains(id));
+        let mut known: HashSet<LaneId> = order.iter().copied().collect();
+        for lane in self.all().map(|l| l.id) {
+            if (self.order.is_empty() || !names.contains(&lane)) && known.insert(lane) {
+                order.push(lane);
+            }
+        }
+        let mut new_before: HashMap<LaneId, Vec<LaneId>> = HashMap::new();
+        let mut new = Vec::new();
+        let mut last = None;
+        for lane in named {
+            if known.contains(lane) {
+                new_before.insert(*lane, std::mem::take(&mut new));
+                last = Some(*lane);
+            } else {
+                new.push(*lane);
+            }
+        }
+        let mut next = named.iter().filter(|id| known.contains(id));
+        let mut whole = Vec::with_capacity(order.len() + named.len());
+        for place in order {
+            let lane = match names.contains(&place) {
+                true => next.next().copied().unwrap_or(place),
+                false => place,
+            };
+            whole.extend(new_before.remove(&lane).into_iter().flatten());
+            whole.push(lane);
+            if last == Some(lane) {
+                whole.append(&mut new);
+            }
+        }
+        whole.append(&mut new);
+        whole
+    }
+
     /// Sorts the lanes. The one in view stays in view.
-    pub(crate) fn arrange(&mut self, order: Vec<LaneId>) {
+    pub(crate) fn arrange(&mut self, order: &[LaneId]) {
         let in_view = self.current().map(|l| l.id);
-        self.order = order;
+        self.order = self.whole_order(order);
         let ranks: HashMap<LaneId, _> = self.list.iter().map(|l| (l.id, self.rank(l))).collect();
         self.list.sort_by_key(|l| ranks[&l.id]);
         self.go(in_view.and_then(|id| self.index(id)).unwrap_or(0));
@@ -447,11 +508,25 @@ impl Lanes {
             self.aside.retain(|l| l.id != id);
             return;
         };
+        let in_view = index == self.at;
         self.list.remove(index);
         if index < self.at {
             self.at -= 1;
         }
         self.go(self.at);
+        // Not to a lane of another workspace, where nobody went.
+        let foreign = |l: &Lane| self.elsewhere.contains(&l.id);
+        if in_view && self.current().is_some_and(foreign) {
+            let own = self.list.iter().enumerate().filter(|(_, l)| !foreign(l));
+            // The one below took the place of the one that is gone.
+            let far = |at: usize| match at < index {
+                true => index - at,
+                false => at - index,
+            };
+            let near = own.min_by_key(|(at, _)| far(*at)).map(|(_, l)| l.id);
+            self.go(near.and_then(|id| self.index(id)).unwrap_or(0));
+            self.part(near);
+        }
     }
 
     /// Brings lanes back into the strip. The one in view stays in view.
@@ -466,19 +541,63 @@ impl Lanes {
         any
     }
 
-    /// Takes the lanes out of the strip that don't belong in it, except `keep`.
+    /// Takes the lanes out of the strip that don't belong in it, except `keep` and the way back.
     pub(crate) fn part(&mut self, keep: Option<LaneId>) -> bool {
-        let goes = |l: &Lane| self.away.contains(&l.id) && Some(l.id) != keep;
-        if !self.list.iter().any(goes) {
-            return false;
+        let left = |l: &Lane| {
+            self.away.contains(&l.id) && Some(l.id) != keep && !self.walked.contains(&l.id)
+        };
+        let own = |l: &&Lane| !left(l) && !self.elsewhere.contains(&l.id);
+        let in_view = keep.or_else(|| Some(self.list.iter().find(own)?.id));
+        let goes = |l: &Lane| in_view.is_none() || left(l);
+        let any = self.list.iter().any(goes);
+        if any {
+            let (aside, list) = std::mem::take(&mut self.list)
+                .into_iter()
+                .partition::<Vec<_>, _>(goes);
+            self.list = list;
+            self.aside.extend(aside);
         }
-        let in_view = self.current().map(|l| l.id);
-        let list = std::mem::take(&mut self.list);
-        let (aside, list) = list.into_iter().partition::<Vec<_>, _>(goes);
-        self.list = list;
-        self.aside.extend(aside);
         self.go(in_view.and_then(|id| self.index(id)).unwrap_or(0));
-        true
+        any
+    }
+
+    /// The user went from this lane to the one in view.
+    pub(crate) fn walk_from(&mut self, lane: LaneId) {
+        self.walked.insert(lane);
+        self.walked_to = self.current().map(|l| l.id);
+    }
+
+    pub(crate) fn walked_here(&self) -> bool {
+        self.walked_to.is_some() && self.walked_to == self.current().map(|l| l.id)
+    }
+
+    /// The user is somewhere else now than where they walked to, so nothing of this workspace stays
+    /// for the way back. Those of another one have no other way to be in the strip.
+    pub(crate) fn end_walk(&mut self) {
+        let elsewhere = &self.elsewhere;
+        self.walked.retain(|lane| elsewhere.contains(lane));
+        self.walked_to = None;
+    }
+
+    /// Whether a lane is not in the strip now, and whether it is there for the way back.
+    pub fn stands(&self, lane: LaneId) -> (bool, bool) {
+        let aside = self.aside.iter().any(|l| l.id == lane);
+        (aside, self.walked.contains(&lane))
+    }
+
+    /// Puts the lanes back as they stood when they were saved, in their order.
+    pub fn stood(&mut self, aside: Vec<LaneId>, walked: Vec<LaneId>) {
+        self.order = self.list.iter().map(|l| l.id).collect();
+        self.away.extend(aside);
+        let in_view = self.current().map(|l| l.id);
+        self.part(in_view.filter(|id| !self.away.contains(id)));
+        self.walked.extend(walked);
+        self.walked_to = self.current().map(|l| l.id);
+    }
+
+    /// Whether the app doesn't name a lane, as one of another workspace.
+    pub fn is_elsewhere(&self, lane: LaneId) -> bool {
+        self.elsewhere.contains(&lane)
     }
 
     /// Changes something in a lane that is not in the strip.

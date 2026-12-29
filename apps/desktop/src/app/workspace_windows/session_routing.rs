@@ -11,7 +11,9 @@
 
 use ghostex_gx_core::{ProjectKey, SessionKey};
 
+use super::window_workspace::remembered_workspace_place;
 use crate::app::core::*;
+use crate::app::gx_store::WorkspacePlace;
 
 /// Where a project's session or group opens.
 pub(crate) enum ProjectWindowRoute {
@@ -89,6 +91,36 @@ impl GhostexGpuiApp {
         };
         self.enter_window_workspace(&workspace_id, cx);
         true
+    }
+
+    /// The same for any project, also one of another computer.
+    pub(crate) fn foreign_workspace_of_project(&self, project: &ProjectKey) -> Option<String> {
+        match project.machine.is_local() {
+            true => self.foreign_workspace_of_local_project(&project.project_id),
+            false => self.gx_store_foreign_workspace_of_remote_project(project),
+        }
+    }
+
+    /// Switches this window to `workspace_id`, where it went within Ghostex Flow's strip, also when
+    /// another window shows that one, and returns to the Space it had there. `project` and `chat` are
+    /// what it was in before.
+    pub(crate) fn window_workspace_goes_along(
+        &mut self,
+        workspace_id: &str,
+        project: Option<&ProjectKey>,
+        chat: Option<&SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let place = WorkspacePlace {
+            group_id: project
+                .filter(|project| project.machine.is_local())
+                .map(ProjectKey::to_sidebar_group_id),
+            sidebar_session_id: chat.map(SessionKey::to_sidebar_session_id),
+            ..self.gx_store_window_workspace_place()
+        };
+        self.leave_window_workspace_for(workspace_id, place, cx);
+        let (space, _) = remembered_workspace_place(self.workspace_window_slot, workspace_id);
+        self.gx_store_return_to_workspace_space(space.as_deref(), cx);
     }
 
     /// After a switch-routed open has shown what it was asked for: the views of projects outside

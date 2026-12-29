@@ -74,8 +74,8 @@ impl Scene {
                 self.relayout(true);
                 true
             }
-            LaneNext => self.go_lane(self.lanes.at() as i32 + 1),
-            LanePrev => self.go_lane(self.lanes.at() as i32 - 1),
+            LaneNext => self.walk_to_lane(self.lanes.at() as i32 + 1),
+            LanePrev => self.walk_to_lane(self.lanes.at() as i32 - 1),
             Lane(i) => self.go_lane(i as i32),
             LaneById(id) => {
                 self.recall(|l| l.id == id);
@@ -96,6 +96,17 @@ impl Scene {
     pub(crate) fn leave_overview(&mut self) {
         self.pinching = false;
         self.overview.to(0.0);
+    }
+
+    /// To the lane beside this one, which the opposite step finds again (`Lanes::walked`). Returns
+    /// whether it is another lane than before.
+    pub(crate) fn walk_to_lane(&mut self, to: i32) -> bool {
+        let from = self.lanes.current().map(|lane| lane.id);
+        let went = self.go_lane(to);
+        if let Some(from) = from.filter(|_| went) {
+            self.lanes.walk_from(from);
+        }
+        went
     }
 
     /// Returns whether it is another lane than before.
@@ -171,7 +182,7 @@ impl Scene {
         if self.in_overview() {
             return self.step_row(dir);
         }
-        self.go_lane(self.lanes.at() as i32 + dir)
+        self.walk_to_lane(self.lanes.at() as i32 + dir)
     }
 
     /// Goes to it where it is open. Otherwise it opens in `row`: right of the island that has the

@@ -29,7 +29,7 @@ const BOX_DELAY: Duration = Duration::from_millis(300);
 pub(super) struct LaneBook {
     flow: HashMap<LaneId, String>,
     ids: HashMap<String, LaneId>,
-    /// The projects of the empty lanes, as the sidebar last had them (empty_project.rs).
+    /// The projects of the lanes, as the sidebar last had them (empty_project.rs).
     pub(super) of: HashMap<LaneId, Vec<ProjectKey>>,
     /// The lanes gone to, the last one last.
     visited: Vec<LaneId>,
@@ -128,7 +128,7 @@ impl GhostexGpuiApp {
     /// CDXC:Islands 2026-12-25 WHY:
     /// Hiding a project or its Group takes it off the sidebar's list only. The strips were made from that list, so a hidden project had none: its open strip lost Start, Open, Commit, Files and Changes, and a chat of it opened later stood in a strip without a name. Classic keeps the tabs of a hidden project, so the strip of one stays too for as long as something in it is open (gx-core `FlowView`).
     ///
-    /// CDXC:Islands 2026-12-24 DECISION: User: "my lanes inside the shortpoint profile" (2026-12-23). The strip has the projects of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it. Chats without a project are in the strip at Home only, as the page they approved with Home said ("In other Spaces you no longer swipe into loose chats"); until then they were in every Space.
+    /// CDXC:Islands 2026-12-24 DECISION: User: "my lanes inside the shortpoint profile" (2026-12-23). The strip has the projects of the picked Space, in the sidebar's order, so up and down, the overview and the lane keys stay in it. Chats without a project are in the strip at Home only, as the page they approved with Home said ("In other Spaces you no longer swipe into loose chats"); until then they were in every Space. Narrowed on 2026-12-28 (workspace.rs): what is open here of another workspace is in the strip too, and what the user came from stays while they only go along the strip.
     fn islands_rows(
         &mut self,
         stage: &Entity<IslandsStage>,
@@ -159,10 +159,25 @@ impl GhostexGpuiApp {
             (GHOSTEX_AI_STRIP, "Ghostex AI", ai_everywhere),
             (NO_PROJECT_STRIP, ghostex_gx_core::CHATS_NAME, false),
         ];
+        // The chats without a project are those of one workspace too, and in another one their strip
+        // stands where it stood, like a project's.
+        let no_project = self.gx_store_no_project();
+        let elsewhere = |id: &str| {
+            let chats = open.get(id).into_iter().flatten();
+            let chats = chats.filter_map(|id| self.islands.contents.key(*id));
+            let mut projects: Vec<ProjectKey> = chats.map(SessionKey::project_key).collect();
+            if projects.is_empty() {
+                projects.extend(no_project.clone().filter(|_| id == NO_PROJECT_STRIP));
+            }
+            let away = |project: &ProjectKey| self.foreign_workspace_of_project(project).is_some();
+            !projects.is_empty() && projects.iter().all(away)
+        };
+        let home = home.into_iter().filter(|(id, ..)| !elsewhere(id));
         let home = home.map(|(id, name, everywhere)| {
             let name = ghostex_i18n::tr(name).to_string();
             (id, name, everywhere || scope.has_home())
         });
+        let home = home.collect::<Vec<_>>();
         let projects = list.lanes().map(|lane| {
             (
                 lane.id.as_str(),
@@ -462,12 +477,17 @@ impl GhostexGpuiApp {
         let to = to.or_else(|| current.filter(|id| there.iter().any(|row| row.lane == *id)));
         let to = to.or_else(|| Some(there.first()?.lane));
         if to.is_some() && to == current {
-            stage.update(cx, |stage, cx| stage.follow(&rows, false, cx));
+            stage.update(cx, |stage, cx| {
+                stage.scene.end_walk();
+                stage.follow(&rows, false, cx);
+            });
+            self.islands_strip_is_here(cx);
             return;
         }
         // Not a new chat for every Space that is only passed on the way to another.
         self.islands.lanes.boxed = true;
         stage.update(cx, |stage, cx| stage.show_space(&rows, to, cx));
+        self.islands_strip_is_here(cx);
         self.islands_reconcile(cx);
         cx.spawn(async move |app, cx| {
             cx.background_executor().timer(BOX_DELAY).await;
@@ -494,6 +514,7 @@ impl GhostexGpuiApp {
             self.islands.lanes.boxed = false;
         } else if !self.islands.lanes.boxed
             && self.gx_store_flow_chat_can_start()
+            && self.gx_store_newest_start().is_none()
             && !self.in_first_setup()
         {
             self.islands.lanes.boxed = true;
@@ -501,7 +522,12 @@ impl GhostexGpuiApp {
             // straight there.
             let scope = self.gx_store_flow_scope();
             let list = self.gx_store_flow_list();
-            if scope.has_home() || list.is_some_and(|list| !scope.is_empty(&list)) {
+            let any = scope.has_home() || list.is_some_and(|list| !scope.is_empty(&list));
+            // Nor does it take the window to another workspace, whose chats without a project it
+            // would be among.
+            let project = self.gx_store_flow_project_to_start_in();
+            let here = |project: &ProjectKey| self.foreign_workspace_of_project(project).is_none();
+            if any && project.as_ref().is_none_or(here) {
                 self.gx_store_start_flow_chat_for(false, cx);
             }
         }

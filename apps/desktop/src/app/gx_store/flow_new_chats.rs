@@ -240,7 +240,7 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn gx_store_flow_project_to_start_in(&self) -> Option<ProjectKey> {
+    pub(crate) fn gx_store_flow_project_to_start_in(&self) -> Option<ProjectKey> {
         let classics = self
             .gx_store_new_session_default_group_id()
             .and_then(|group| ProjectKey::parse_sidebar_group_id(&group));
@@ -261,10 +261,22 @@ impl GhostexGpuiApp {
             let lane = lanes.max_by_key(|lane| lane.last_used_ms)?;
             self.gx_store_flow_lane_project(lane)
         };
+        // A chat in another workspace's project would take the window there.
+        let here = |project: &ProjectKey| self.foreign_workspace_of_project(project).is_none();
         // Any other project would take the window out of Home.
         let no_project = || self.gx_store_no_project().filter(|_| scope.has_home());
-        let shown = classics.clone().filter(shows);
-        shown.or_else(last).or_else(no_project).or(classics)
+        let no_project = || no_project().filter(here);
+        let shown = classics.clone().filter(shows).filter(here);
+        // The star has only what is in use, and none of it may be this workspace's.
+        let unused = || {
+            let lanes = list.lanes().filter(|lane| scope.holds(&list, &lane.id));
+            self.gx_store_flow_lane_project(lanes.max_by_key(|lane| lane.last_used_ms)?)
+        };
+        shown
+            .or_else(last)
+            .or_else(no_project)
+            .or_else(unused)
+            .or(classics)
     }
 
     /// Whether New session has what it needs: the strips, the agents and a project to start in,
