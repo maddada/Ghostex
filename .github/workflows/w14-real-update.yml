@@ -11,14 +11,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 1 }
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 2 }
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 3 }
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 4 }
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: pref, n: 5 }
           - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: mac, n: 1 }
           - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: mac, n: 2 }
           - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: own, n: 1 }
-          - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: mac, n: 3 }
-          - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: mac, n: 4 }
-          - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: own, n: 2 }
-          - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: mac, n: 5 }
-          - { part: dns, os: macos-26, from: 15.0.1, to: 15.0.2, mode: mac, n: 6 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
