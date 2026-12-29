@@ -8966,6 +8966,7 @@
  "This file isn't on {computer}.",
  "This folder is empty.",
  "This goes on by itself.",
+ "This goes past today's limit of {limit}.",
  "This is a file outside a Git repository. Choose a project folder.",
  "This is a repository. Clone it into a folder you pick on the left.",
  "This is all there is to read: the skill has no text besides its description.",

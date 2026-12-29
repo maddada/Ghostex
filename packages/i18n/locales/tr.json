@@ -10928,5 +10928,6 @@
   "Path: {path}": "Yol: {path}",
   "Reuse prompt": "Metni yeniden kullan",
   "Saved in your pictures, videos and sounds.": "Resimlerinize, videolarınıza ve seslerinize kaydedildi.",
-  "{price} / 1,000 letters": "{price} / 1.000 harf"
+  "{price} / 1,000 letters": "{price} / 1.000 harf",
+  "This goes past today's limit of {limit}.": "Bu, bugünün {limit} sınırını aşar."
 }

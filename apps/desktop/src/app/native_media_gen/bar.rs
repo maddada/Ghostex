@@ -274,6 +274,33 @@ impl MediaGenPage {
         })
     }
 
+    /// Whether what would be made now takes today's spending past the user's limit. Their own press is
+    /// never held to it, so the page says it before.
+    ///
+    /// CDXC:MediaGen 2026-12-30 DECISION: User, asked whether Media Gen should warn before their own press passes today's spending limit: "Show the line".
+    fn passes_today(&self, cx: &App) -> bool {
+        let Some(spec) = self.first_spec() else {
+            return false;
+        };
+        let model = self.model_of(&spec);
+        if model.is_some_and(|model| model.included_in_plan) {
+            return false;
+        }
+        let known = model.filter(|model| !model.price_is_a_guess);
+        let usd = known.and_then(|model| match self.kind {
+            GenKind::Video => Some(model.est_for_video(self.video_duration, self.video_resolution)),
+            GenKind::Audio => self.sound_usd(model, cx),
+            GenKind::Image | GenKind::Edit => model
+                .est_cost_usd
+                .map(|usd| usd * f64::from(self.count_now())),
+        });
+        match usd {
+            Some(usd) => usd > 0.0 && self.today_spend_usd + usd > self.daily_cap_usd + 1e-6,
+            // Not known, but it costs something.
+            None => self.today_spend_usd >= self.daily_cap_usd,
+        }
+    }
+
     pub(super) fn toggle_menu(
         &mut self,
         menu: BarMenu,
@@ -666,6 +693,7 @@ impl MediaGenPage {
     /// What went wrong, what waits, and the question about a price above the limits.
     pub(super) fn bar_notes(&self, p: &ModalPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut notes = Vec::new();
+        let mut question = None;
         if self.kind == GenKind::Audio {
             if !self.sound_ready {
                 notes.push(
@@ -679,8 +707,24 @@ impl MediaGenPage {
                         .into_any_element(),
                 );
             }
-            notes.extend(self.render_price_question(p, cx));
+            question = self.render_price_question(p, cx);
         }
+        // The question says it too.
+        if question.is_none() && !self.generating && self.passes_today(cx) {
+            let limit = format!("${:.2}", self.daily_cap_usd);
+            notes.push(
+                div()
+                    .px(px(4.0))
+                    .text_size(px(12.5))
+                    .text_color(hsla(p.destructive))
+                    .child(tr_args(
+                        "This goes past today's limit of {limit}.",
+                        &[("limit", &limit)],
+                    ))
+                    .into_any_element(),
+            );
+        }
+        notes.extend(question);
         if let Some((ok, words)) = self.banner.clone() {
             notes.push(
                 div()

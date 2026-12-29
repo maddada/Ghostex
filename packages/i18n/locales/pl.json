@@ -10928,5 +10928,6 @@
   "Path: {path}": "Ścieżka: {path}",
   "Reuse prompt": "Użyj tekstu ponownie",
   "Saved in your pictures, videos and sounds.": "Zapisano w Twoich obrazach, wideo i dźwiękach.",
-  "{price} / 1,000 letters": "{price} / 1000 znaków"
+  "{price} / 1,000 letters": "{price} / 1000 znaków",
+  "This goes past today's limit of {limit}.": "To przekroczy dzisiejszy limit {limit}."
 }

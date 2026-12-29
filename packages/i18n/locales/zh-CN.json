@@ -10933,5 +10933,6 @@
   "Path: {path}": "路径：{path}",
   "Reuse prompt": "再次使用文本",
   "Saved in your pictures, videos and sounds.": "已保存到你的图片、视频和声音中。",
-  "{price} / 1,000 letters": "{price} / 1,000 字符"
+  "{price} / 1,000 letters": "{price} / 1,000 字符",
+  "This goes past today's limit of {limit}.": "这会超过今日上限 {limit}。"
 }

@@ -223,6 +223,17 @@ impl MediaGenPage {
             .collect()
     }
 
+    /// What a sound of `model` costs in dollars: 0 in a plan, `None` while there is no text to price.
+    pub(super) fn sound_usd(&self, model: &ModelOption, cx: &App) -> Option<f64> {
+        let facts = model.sound.as_ref()?;
+        if facts.price.is_none() {
+            return Some(0.0);
+        }
+        let text = self.sound.text.read(cx).value();
+        let usd = facts.estimate_usd(self.sound.sound, text.trim(), self.sound.seconds);
+        (usd > 0.0).then_some(usd)
+    }
+
     /// What a sound of `model` costs with what is asked for now.
     pub(super) fn sound_price_text(&self, model: &ModelOption, cx: &App) -> String {
         let Some(facts) = &model.sound else {

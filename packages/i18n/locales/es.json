@@ -10928,5 +10928,6 @@
   "Path: {path}": "Ruta: {path}",
   "Reuse prompt": "Reutilizar el texto",
   "Saved in your pictures, videos and sounds.": "Guardado en tus imágenes, vídeos y sonidos.",
-  "{price} / 1,000 letters": "{price} / 1000 letras"
+  "{price} / 1,000 letters": "{price} / 1000 letras",
+  "This goes past today's limit of {limit}.": "Esto supera el límite de hoy de {limit}."
 }

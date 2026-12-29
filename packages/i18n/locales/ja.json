@@ -10931,5 +10931,6 @@
   "Path: {path}": "パス: {path}",
   "Reuse prompt": "テキストを再利用",
   "Saved in your pictures, videos and sounds.": "画像、動画、サウンドに保存しました。",
-  "{price} / 1,000 letters": "{price} / 1,000文字"
+  "{price} / 1,000 letters": "{price} / 1,000文字",
+  "This goes past today's limit of {limit}.": "今日の上限 {limit} を超えます。"
 }

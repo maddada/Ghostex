@@ -10930,5 +10930,6 @@
   "Path: {path}": "Путь: {path}",
   "Reuse prompt": "Использовать текст снова",
   "Saved in your pictures, videos and sounds.": "Сохранено в ваших картинках, видео и звуках.",
-  "{price} / 1,000 letters": "{price} / 1000 знаков"
+  "{price} / 1,000 letters": "{price} / 1000 знаков",
+  "This goes past today's limit of {limit}.": "Это превысит сегодняшний лимит {limit}."
 }
