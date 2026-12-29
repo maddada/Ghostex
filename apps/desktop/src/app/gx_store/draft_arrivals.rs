@@ -142,28 +142,22 @@ impl GhostexGpuiApp {
             .collect()
     }
 
-    /// Whether nothing is in this new chat, by its computer and by its message box; `None` while
-    /// one of them has not said. The computer's rows from the last run say nothing: text may have
-    /// come from the phone since. Neither does its answer alone: text that looks like a key never
-    /// leaves the computer it was typed on, so it is only in the message box. An older gxserver
-    /// closes without a look of its own, so there it stays.
+    /// Whether nothing is in this new chat, by its message box and by its computer; `None` while
+    /// one of them has not said and the other knows of nothing. This window is asked first: a model
+    /// picked here while the computer is away is known nowhere else, and so is text that looks like
+    /// a key, which never leaves the computer it was typed on. The computer's rows from the last
+    /// run say nothing: text may have come from the phone since. An older gxserver closes without a
+    /// look of its own, so there it stays.
     #[cfg(not(ghostex_web))]
     fn gx_store_draft_is_still_unused(&self, session: &SessionKey, cx: &gpui::App) -> Option<bool> {
-        let store = self.gx_store.core.presentation();
-        let computer = store.loaded_live(&session.machine)?;
-        let row = computer.server_session(&session.project_id, &session.session_id)?;
-        let capabilities = computer.capabilities.as_ref();
-        if !capabilities.is_some_and(|can| can.unused_drafts)
-            || !presentation_draft_is_untouched(row)
-            || self.island_text_waits_for_box(session)
-        {
+        if self.island_text_waits_for_box(session) {
             return Some(false);
         }
         let machine_id = match &session.machine {
             MachineId::Local => LOCAL_MACHINE_ID,
             MachineId::Remote(id) => id.as_str(),
         };
-        let mut said = None;
+        let (mut shown, mut loaded) = (false, true);
         let views = self.native_chat_views.values();
         for view in views.chain(self.island_chat_views()) {
             let chat = view.read(cx);
@@ -176,12 +170,19 @@ impl GhostexGpuiApp {
             if !chat.is_unused_draft(cx) {
                 return Some(false);
             }
-            if !chat.composer_ready {
-                return None;
-            }
-            said = Some(true);
+            shown = true;
+            loaded &= chat.composer_ready;
         }
-        said
+        let store = self.gx_store.core.presentation();
+        let computer = store.loaded_live(&session.machine)?;
+        let row = computer.server_session(&session.project_id, &session.session_id)?;
+        let capabilities = computer.capabilities.as_ref();
+        if !capabilities.is_some_and(|can| can.unused_drafts)
+            || !presentation_draft_is_untouched(row)
+        {
+            return Some(false);
+        }
+        (shown && loaded).then_some(true)
     }
 
     /// Stops tracking `session` as an untouched draft (e.g. when the user explicitly closes it),
