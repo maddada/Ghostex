@@ -296,7 +296,7 @@ pub(super) async fn finish(state: &Arc<AppState>, id: String, mail: Vec<String>)
     let (all, to_close) = switch::blocking(move || {
         let db = switch::open(&worker)?;
         let server_id = worker.metadata.server_id.as_str();
-        if !told(&db, server_id, &wanted, &mail)? {
+        if !told(&worker, &db, &wanted, &mail)? {
             return Ok((false, None));
         }
         Ok((
@@ -328,8 +328,10 @@ pub(super) fn note_closed(db: &Connection, id: &str) -> Result<()> {
     })
 }
 
-/// Whether the messages `mail` are all of it: a message or a worker may have come since.
-pub(super) fn told(db: &Connection, server_id: &str, id: &str, mail: &[String]) -> Result<bool> {
+/// Whether the messages `mail` are all of it: a message or a worker may have come since. When they
+/// are, its row lets go of everything (`leaving::gone`).
+pub(super) fn told(state: &AppState, db: &Connection, id: &str, mail: &[String]) -> Result<bool> {
+    let server_id = state.metadata.server_id.as_str();
     durable::write(db, |step| {
         let Some(mut left) = of(step, id)? else {
             return Ok(true);
@@ -340,7 +342,16 @@ pub(super) fn told(db: &Connection, server_id: &str, id: &str, mail: &[String]) 
             }
         }
         left.write(step, id)?;
-        Ok(!has_more(step, server_id, id, &left)?)
+        if has_more(step, server_id, id, &left)? {
+            return Ok(false);
+        }
+        let key = left.key();
+        if let Some(row) = ledger::not_here(step, &key)? {
+            if is_there(step, server_id, &left)? {
+                leaving::gone(state, step, &key, &row.id, &row.other)?;
+            }
+        }
+        Ok(true)
     })
 }
 
@@ -536,14 +547,14 @@ fn said_since(state: &AppState, key: &Key, session: &Value, since_ms: i64) -> Re
 }
 
 /// One message to it: its words, and that a picture came with it or was all of it. The picture
-/// itself stays in that chat.
+/// doesn't come along, and nobody can open that chat again to see it.
 pub(super) fn came(text: &str, picture: bool, is_users: impl Fn(&str) -> bool) -> Option<String> {
     match (text.trim().is_empty(), picture) {
         (true, false) => None,
-        (true, true) => Some("- It was sent a picture without words, which is in that chat".into()),
+        (true, true) => Some("- It was sent a picture without words. It didn't come along: ask for it if you need it".into()),
         (false, false) => Some(heard(text, is_users)),
         (false, true) => Some(format!(
-            "{} (with a picture, which is in that chat)",
+            "{} (with a picture that didn't come along: ask for it if you need it)",
             heard(text, is_users)
         )),
     }

@@ -79,7 +79,7 @@ pub(crate) fn start_refusal(db: &Connection, key: &Key) -> Result<Option<String>
 
 fn whereabouts(found: &ledger::Move) -> String {
     use ledger::State;
-    let computer = &found.other.computer;
+    let computer = parcel::elsewhere(&found.other).computer;
     match found.state {
         State::Received => "This coordinator hasn't arrived here yet.".to_string(),
         State::Refused => "This coordinator didn't come to this computer.".to_string(),

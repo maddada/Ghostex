@@ -603,32 +603,44 @@ pub(super) fn leave(
     if row.counts != *counts {
         return Err(internal("something of it didn't arrive"));
     }
-    let server_id = state.metadata.server_id.as_str();
     durable::write(db, |step| {
         all_carried(state, step, &row, mail)?;
-        let to = parcel::elsewhere(&row.other);
-        computer::leave_row(state, step, &row.key, &row.id, &to)?;
-        // What was typed here is there now.
-        let (project_id, session_id) = (&row.key.0, &row.key.1);
-        let typed = crate::session_chat_queue::read_session_chat_draft_content(
-            step, project_id, session_id,
-        )?;
-        if typed.is_some() {
-            crate::session_chat_queue::put_moved_draft(step, project_id, session_id, "")?;
-        }
-        coordinators::main_import_confirm::forget_pending(step, &row.key)?;
-        workers::let_go(step, server_id, &row.key, &row.other)?;
-        coordinators::repoint_roles_for_handoff(
-            step,
-            server_id,
-            &row.key,
-            &row.other.server_id,
-            &(row.other.project_id.clone(), row.other.session_id.clone()),
-            Some(&row.id),
-            None,
-        )
+        gone(state, step, &row.key, &row.id, &row.other)
     })?;
     Ok(Some(row))
+}
+
+/// The coordinator of the chat `key` goes on at `other`, which has all of it: what its row here
+/// still holds or shows ends, and what is addressed to it goes there. In the same write that finds
+/// nothing more to bring: what comes later waits in its queue again and is brought too. A message
+/// that is still in the queue when the row closes counts as not sent, and an agent that sent it is
+/// told so and sends it again.
+pub(super) fn gone(
+    state: &AppState,
+    step: &Step<'_>,
+    key: &Key,
+    move_id: &str,
+    other: &Place,
+) -> Result<()> {
+    let server_id = state.metadata.server_id.as_str();
+    computer::leave_row(state, step, key, move_id, &parcel::elsewhere(other))?;
+    // What was typed here is there now.
+    let typed = crate::session_chat_queue::read_session_chat_draft_content(step, &key.0, &key.1)?;
+    if typed.is_some() {
+        crate::session_chat_queue::put_moved_draft(step, &key.0, &key.1, "")?;
+    }
+    coordinators::main_import_confirm::forget_pending(step, key)?;
+    workers::let_go(step, server_id, key, other)?;
+    coordinators::repoint_roles_for_handoff(
+        step,
+        server_id,
+        key,
+        &other.server_id,
+        &(other.project_id.clone(), other.session_id.clone()),
+        Some(move_id),
+        None,
+    )?;
+    Ok(())
 }
 
 /// The row is closed, so the move is. Not while a message is here that came since.

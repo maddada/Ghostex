@@ -475,6 +475,7 @@ where
         }
         let mut to = later.clone();
         to["serverId"] = there["serverId"].clone();
+        to["computer"] = there["computer"].clone();
         let step = json!({
             "action": "overrule",
             "projectId": earlier["projectId"], "sessionId": earlier["sessionId"],

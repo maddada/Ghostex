@@ -244,6 +244,7 @@ fn list(db: &Connection, server_id: &str) -> Result<Value> {
     }
     Ok(json!({
         "serverId": server_id,
+        "computer": crate::connected_computers::this_computer_name(),
         "unfinished": unfinished,
         "copies": copies,
         "arrived": arrived,

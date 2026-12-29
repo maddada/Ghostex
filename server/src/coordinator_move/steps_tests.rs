@@ -633,8 +633,9 @@ fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
     }
 
     // One more came in between: it isn't over.
-    let told =
-        |ids: &[String]| afterwards::told(&new.db(), new.id(), &parcel.move_id, ids).expect("told");
+    let told = |ids: &[String]| {
+        afterwards::told(&new.state, &new.db(), &parcel.move_id, ids).expect("told")
+    };
     let (ids, _) = bring(&new, &old, &parcel.move_id).expect("brought");
     new.queue(&there, "And one is missing");
     assert!(!told(&ids));
@@ -649,6 +650,82 @@ fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
     // And a worker later still.
     helper(&new, "Late", &there);
     assert_eq!(unsent(&new), 1);
+}
+
+#[test]
+fn a_message_the_other_copy_has_does_not_count_as_not_sent_when_this_one_closes() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let (here, there, parcel) = on_both(&old, &new);
+    let worker = helper(&new, "Hinges", &there);
+    let sender = coordinators::MessageSender {
+        agent_name: "claude".into(),
+        title: "Hinges".into(),
+        session_id: worker.1.clone(),
+        global_ref: crate::ids::create_global_session_ref(new.id(), &worker.0, &worker.1),
+        ..Default::default()
+    };
+    // Held until the agent of that chat has started.
+    let hold = |to: &Key| {
+        let text = coordinators::agent_message(&sender, "The hinges are on");
+        let db = new.db();
+        crate::session_chat_queue::append_prompt(
+            None,
+            &db,
+            &to.0,
+            &to.1,
+            &text,
+            true,
+            &[],
+            None,
+            None,
+        )
+        .expect("held");
+    };
+    let close = |key: &Key| {
+        crate::session_chat_send_wake::retire_held_messages_of_closed_session(
+            &new.state, &key.0, &key.1,
+        );
+    };
+    // From any other chat that closes, the worker hears that it wasn't sent.
+    let other = new.chat("Another one", json!({ "agentName": "claude" }));
+    hold(&other);
+    close(&other);
+    assert_eq!(new.queued(&worker).len(), 1);
+
+    hold(&there);
+    crate::session_chat_queue::put_moved_draft(&new.db(), &there.0, &there.1, "And the")
+        .expect("typed");
+    coordinators::ensure_default_coordinator_role_address(&new.db(), new.id(), &there, "Shop lead")
+        .expect("address");
+    sleeps(&new, &there, &old, &here);
+    let (ids, _) = bring(&new, &old, &parcel.move_id).expect("brought");
+    let brought = old.queued(&here);
+    assert!(brought
+        .iter()
+        .any(|text| text.starts_with("The hinges are on")));
+    let told = |ids: &[String]| {
+        afterwards::told(&new.state, &new.db(), &parcel.move_id, ids).expect("told")
+    };
+    assert!(!told(&ids[..1]), "one is still to come");
+    assert!(!new.queued(&there).is_empty());
+    assert!(told(&ids));
+    close(&there);
+    assert!(new.queued(&there).is_empty());
+    assert_eq!(new.queued(&worker).len(), 1, "it would send it again");
+    let typed =
+        crate::session_chat_queue::read_session_chat_draft_content(&new.db(), &there.0, &there.1);
+    assert_eq!(typed.expect("read"), None);
+    // What is addressed to it by its role reaches the other one, not a closed chat.
+    let roles = coordinators::list_role_addresses(&new.db(), None, None, None).expect("roles");
+    let to: Vec<_> = roles.iter().map(|role| &role.target_session_id).collect();
+    assert_eq!(to, [&here.1]);
+
+    // What comes a moment later isn't lost either.
+    new.queue(&there, "One more");
+    assert_eq!(unsent(&new), 1);
+    let (ids, _) = bring(&new, &old, &parcel.move_id).expect("brought");
+    assert_eq!(ids.len(), 1);
+    assert!(told(&ids) && new.queued(&there).is_empty());
 }
 
 #[test]
