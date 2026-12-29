@@ -9,16 +9,14 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{SizedButtonSize, SizedButtonVariant, settings_sized_button};
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::{post_store_message, store_gxserver_rpc};
+use super::super::super::store::post_store_message;
 use super::ThemeTab;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, IntoElement, ObjectFit, ParentElement as _, Styled as _, StyledImage as _,
     Window, div, img, px,
 };
 use gpui_component::{h_flex, v_flex};
-use serde_json::{Value, json};
-use std::time::Duration;
+use serde_json::json;
 
 const TITLE: &str = "Design any theme with AI";
 const COPY: &str = "Tell Ghostex AI the mood, colours and artwork you want. It paints the artwork, sets the colours and applies them. Like it? Share it with everyone under Community themes.";
@@ -30,40 +28,11 @@ const PICTURE_HEIGHT: f32 = 94.0;
 const PICTURE_STEP_X: f32 = 34.0;
 const PICTURE_STEP_Y: f32 = 12.0;
 
-/// What the card knows: gxserver's line about who draws the artwork (`None` while reading).
-#[derive(Default)]
-pub(super) struct AiCard {
-    note: Option<String>,
-}
+/// Who draws the artwork: the words of gxserver's `ARTIST_NOTE` (server/src/chief/theme_design.rs),
+/// said here so the line is there from the first frame.
+const ARTIST_NOTE: &str = "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.";
 
 impl ThemeTab {
-    /// Asks gxserver who would draw a designed theme's artwork (`/api/chief` `themeArtist`).
-    pub(super) fn load_theme_artist(&mut self, cx: &mut Context<Self>) {
-        if !self.store.read(cx).request().gxserver_rpc_available {
-            return;
-        }
-        let this = cx.weak_entity();
-        store_gxserver_rpc(
-            &self.store,
-            "/api/chief",
-            json!({ "op": "themeArtist" }),
-            Duration::from_secs(15),
-            move |result, cx| {
-                let note = result.ok().and_then(|answer| {
-                    answer
-                        .get("note")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                });
-                let _ = this.update(cx, |page, cx| {
-                    page.ai_card.note = note;
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-    }
-
     /// Design a theme: Ask Ghostex AI opens with the request, and Settings closes so the chat
     /// shows (the window is removed here, as the shell's own close does).
     fn design_theme_with_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -158,18 +127,16 @@ impl ThemeTab {
                             .items_center()
                             .flex_wrap()
                             .child(button)
-                            .when_some(self.ai_card.note.clone(), |this, note| {
-                                this.child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .flex_basis(px(160.0))
-                                        .text_size(px(12.0))
-                                        .line_height(px(17.0))
-                                        .text_color(hsla(p.muted))
-                                        .child(note),
-                                )
-                            }),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .flex_basis(px(160.0))
+                                    .text_size(px(12.0))
+                                    .line_height(px(17.0))
+                                    .text_color(hsla(p.muted))
+                                    .child(ghostex_i18n::tr(ARTIST_NOTE)),
+                            ),
                     ),
             )
             .into_any_element()

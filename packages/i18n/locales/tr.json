@@ -1,4 +1,5 @@
 {
+ "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "Görsel, elinizde zaten olanla çizilir: bir Codex hesabı, Antigravity üzerinden Gemini veya kod.",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Bu sohbetlerin oluşturduğu dosyaları bir arada tutar. Klasör henüz yoksa oluşturulur. Klasör seçilmediyse ana klasörünüzde başlarlar. Var olan sohbetler klasörlerini korur.",
  "{count} folders outside the project it may change and clean up": "Proje dışında değiştirip temizleyebileceği {count} klasör",
  "(Empty)": "(Boş)",
