@@ -134,7 +134,14 @@ impl HasMoreMenu for CloudBoxesTab {
 
 impl CloudBoxesTab {
     fn new(store: Entity<SettingsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |page: &mut Self, store, cx| {
+            // A link's section that still waits for the first answers ends when the user leaves.
+            if store.read(cx).active_tab() != SettingsTabId::CloudBoxes {
+                page.cloud.linked = None;
+            }
+            cx.notify();
+        })
+        .detach();
         // The card that raises the daily limit is answered in another window.
         cx.observe_window_activation(window, |page: &mut Self, window, cx| {
             if window.is_window_active() {

@@ -179,3 +179,27 @@ fn what_an_earlier_visit_knew_waits_for_a_read_that_works(cx: &mut TestAppContex
     requests.answer(read, Err("no answer".to_string()), cx);
     assert_eq!(held(cx), (Some(40.0), None));
 }
+
+#[gpui::test]
+fn a_link_that_waits_for_the_page_ends_when_the_user_leaves(cx: &mut TestAppContext) {
+    let (store, _host) = settings(cx);
+    let cx = cx.add_empty_window();
+    store.update(cx, |store, cx| {
+        store.update_setting("cloudBoxesEnabled", json!(true), cx)
+    });
+    let go = |tab: SettingsTabId, cx: &mut VisualTestContext| {
+        store.update(cx, |store, cx| store.set_active_tab(tab, cx));
+        cx.run_until_parked();
+    };
+    go(SettingsTabId::CloudBoxes, cx);
+    let page = open(&store, cx);
+    page.update(cx, |page, _| {
+        page.cloud.linked = Some("cloudLifetime".to_string())
+    });
+    store.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(page.read_with(cx, |page, _| page.cloud.linked.is_some()));
+
+    go(SettingsTabId::Sync, cx);
+    assert!(page.read_with(cx, |page, _| page.cloud.linked.is_none()));
+}
