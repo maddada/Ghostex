@@ -160,6 +160,12 @@ async fn open_todo_allows_idle_compaction_and_native_release_while_keeping_pink_
         json!(false),
         "manual compact-command must keep refusing on open to-do: {compact_answer}"
     );
+    assert!(
+        compact_answer["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("waiting on the user")),
+        "manual compact-command must name the open to-do wait: {compact_answer}"
+    );
 
     // 3. Adding a real question (form/page), question card, approval, queued message or
     //    background work alongside the to-do still holds both idle gates.

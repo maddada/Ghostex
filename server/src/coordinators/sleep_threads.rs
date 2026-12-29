@@ -100,8 +100,8 @@ fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
             .filter(|thread| is_thread_of(thread, &opener) || is_subworker_of(thread, &opener))
         {
             let questions = thread.get("pendingQuestionCount").and_then(Value::as_u64);
-            // Of the sleeping rows only a coordinator's still counts what waits on the user, and any
-            // still shows what only the user may allow.
+            // Sleeping coordinators keep their open asks/questions/to-dos, sleeping Native chats
+            // keep their open to-dos, and any sleeping row still shows what only the user may allow.
             if ghostex_gx_protocol::session_has_question(
                 questions.unwrap_or(0),
                 flag(thread, "awaitingAnswer"),
