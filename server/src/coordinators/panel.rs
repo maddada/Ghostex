@@ -131,13 +131,34 @@ pub fn cached_thread_rows(key: &SessionKey) -> Vec<Value> {
 }
 
 /// What of a coordinator's panel its Inbox is made of, as a digest that a thread's own progress
-/// does not move (inbox_list/read.rs); 0 when the session has no panel.
+/// does not move (inbox_list/read.rs); 0 when the session has no panel. A card that ended since the
+/// panel was built moves it too ([`with_ended_cards`]).
 pub fn inbox_digest(key: &SessionKey) -> u64 {
-    panels()
-        .lock()
-        .ok()
-        .and_then(|panels| panels.get(key).map(|panel| panel.inbox_digest))
-        .unwrap_or(0)
+    let Ok(panels) = panels().lock() else {
+        return 0;
+    };
+    let Some(panel) = panels.get(key) else {
+        return 0;
+    };
+    let ended: Vec<&str> = open_cards(&panel.summary)
+        .filter(|card| super::relay::ended_card(card).is_some())
+        .filter_map(|card| card["key"].as_str())
+        .collect();
+    if ended.is_empty() {
+        return panel.inbox_digest;
+    }
+    let mut hasher = DefaultHasher::new();
+    (panel.inbox_digest, ended).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The relayed cards a panel lists as open.
+fn open_cards(summary: &Value) -> impl Iterator<Item = &Value> {
+    ["approvals", "relayedWaits"]
+        .into_iter()
+        .filter_map(|field| summary[field].as_array())
+        .flatten()
+        .filter(|card| card["status"] == "open")
 }
 
 fn panels() -> &'static Mutex<HashMap<SessionKey, CachedPanel>> {
@@ -292,15 +313,8 @@ fn coordinators_relaying(project_id: &str, session_id: &str) -> Vec<SessionKey> 
     panels
         .iter()
         .filter(|(_, panel)| {
-            ["approvals", "relayedWaits"].iter().any(|field| {
-                panel.summary[*field].as_array().is_some_and(|cards| {
-                    cards.iter().any(|card| {
-                        card["status"] == "open"
-                            && card["projectId"] == project_id
-                            && card["sessionId"] == session_id
-                    })
-                })
-            })
+            open_cards(&panel.summary)
+                .any(|card| card["projectId"] == project_id && card["sessionId"] == session_id)
         })
         .map(|(key, _)| key.clone())
         .collect()
@@ -348,6 +362,44 @@ fn with_current_autopilot_lines(value: &mut Value) {
     }
 }
 
+/// The relayed cards that ended since the panel was built, as they ended, and their threads as no
+/// longer waiting on the user.
+///
+/// CDXC:Coordinators 2026-12-29 WHY:
+/// User: "I keep allowing it and it still shows". The panel is built by the supervisor's pass, which takes over a minute on a busy computer with a thousand threads, and until then every list offered Allow for a command that had already run; each further press was refused. So a card's end is read here, as Autopilot's line is, and never waits for the pass.
+fn with_ended_cards(value: &mut Value) {
+    fn rows<'a>(value: &'a mut Value, list: &str) -> impl Iterator<Item = &'a mut Value> {
+        let rows = value.pointer_mut(list).and_then(Value::as_array_mut);
+        rows.into_iter().flatten()
+    }
+    let thread_of = |row: &Value| {
+        ["serverId", "projectId", "sessionId"]
+            .map(|key| row[key].as_str().unwrap_or_default().to_string())
+    };
+    let mut over: Vec<[String; 3]> = Vec::new();
+    for list in ["/approvals", "/relayedWaits"] {
+        for card in rows(value, list).filter(|card| card["status"] == "open") {
+            if let Some(ended) = super::relay::ended_card(card) {
+                over.push(thread_of(card));
+                *card = ended;
+            }
+        }
+    }
+    if over.is_empty() {
+        return;
+    }
+    let goes_on = |thread: &mut Value| {
+        if over.contains(&thread_of(thread)) {
+            thread["waitNeedsUser"] = json!(false);
+            thread["needsApproval"] = json!(false);
+        }
+    };
+    rows(value, "/threads").for_each(goes_on);
+    for item in rows(value, "/work/items") {
+        rows(item, "/threads").for_each(goes_on);
+    }
+}
+
 /// Adds `coordinatorThreads` to a chat frame of a coordinator session.
 /// Runs under the chat stream emit lock, so it reads only cached state (GBot desk and Chief
 /// welcome refresh asynchronously in the background and republish on change).
@@ -381,6 +433,7 @@ fn insert_coordinator_threads_inner(
             .map(|panel| panel.summary.clone())
     });
     if let Some(mut value) = value {
+        with_ended_cards(&mut value);
         with_current_autopilot_lines(&mut value);
         // Chief of Staff's chat says what it is for (gx-chat-core extras/document.rs).
         let paths = crate::paths::get_gxserver_paths(None);
@@ -1525,6 +1578,8 @@ fn refresh_coordinator_panels_inner(
         return changed;
     }
     let started_after = REBUILD_REQUESTS.load(Ordering::SeqCst);
+    // Before the stamps below, which say that the tick's own reads are no older than this.
+    let read_from = chrono::Utc::now().timestamp_millis();
     let pre_db_path = db
         .path()
         .filter(|path| !path.is_empty())
@@ -1552,7 +1607,8 @@ fn refresh_coordinator_panels_inner(
         pre_presentation_rev_gen,
     );
     let coordinators = if baseline_matches { coordinators } else { None };
-    let (changed, next_expiry) = rebuild_coordinator_panels(db, repository, coordinators, sessions);
+    let (changed, next_expiry) =
+        rebuild_coordinator_panels(db, repository, coordinators, sessions, read_from);
     log.skip_state = next_expiry.and_then(|expiry| {
         if !db.is_autocommit()
             || pre_threads_active != 0
@@ -1589,6 +1645,7 @@ fn rebuild_coordinator_panels(
     repository: &DomainRepository<'_>,
     coordinators: Option<&[CoordinatorKeyLifecycle]>,
     sessions: &mut TickSessionCache<'_>,
+    read_from: i64,
 ) -> (Vec<SessionKey>, Option<std::time::Instant>) {
     // Thread brief's briefs become work items once (brief_import.rs).
     super::brief_import::import_briefs_once(db);
@@ -1844,7 +1901,7 @@ fn rebuild_coordinator_panels(
         // A thread's subworker is in that thread's own Workers list; only its card shows here.
         let listed = panel_rows.len();
         panel_rows.extend(subworker_rows.0.iter().cloned());
-        let mut approvals = super::relay::track_approvals(&mut panel_rows);
+        let mut approvals = super::relay::track_approvals(&mut panel_rows, read_from);
         if let Some(left) = super::dismissed_cards::mark(&dismissed, &mut approvals, &panel_rows) {
             super::dismissed_cards::save_pruned(db, &key, &dismissed, &left);
         }
@@ -2110,7 +2167,7 @@ fn rebuild_coordinator_panels(
             lead_rows.push(row);
         }
         lead_rows.extend(subworker_rows_of(&subworkers, &lead_key).1);
-        let mut lead_approvals = super::relay::track_approvals(&mut lead_rows);
+        let mut lead_approvals = super::relay::track_approvals(&mut lead_rows, read_from);
         let dismissed = super::dismissed_cards::stored(sessions.get(&lead_key).as_deref());
         if let Some(left) =
             super::dismissed_cards::mark(&dismissed, &mut lead_approvals, &lead_rows)

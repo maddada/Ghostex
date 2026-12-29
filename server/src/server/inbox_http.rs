@@ -617,6 +617,17 @@ async fn run_on(
     carry_on(chat, calls, state, headers, body_json, answer).await
 }
 
+/// Whether the call is an Allow or a Deny that was refused because it has happened already: the row
+/// goes, and nothing failed.
+fn already_as_pressed(params: &Value, message: &str) -> bool {
+    let send = params["approvalSend"].as_str();
+    let denies = send.is_none_or(|send| {
+        send.is_empty() || send == crate::session_chat_send::SESSION_CHAT_INTERRUPT
+    });
+    params["kind"] == "approval"
+        && ghostex_gx_protocol::over_approval::already_as_pressed(message, !denies)
+}
+
 /// Makes the calls a command asked for, and the ones their answers ask for.
 #[crate::one_copy]
 async fn carry_on(
@@ -642,7 +653,9 @@ async fn carry_on(
         // Only quiets the dots, which a computer with an older Ghostex can't: the row is snoozed.
         let quiets = call.params["kind"] == crate::session_snoozed_waits::SNOOZE_WAIT_KIND;
         if let (RpcOutcome::Err { message, .. }, false) = (&outcome, quiets) {
-            failed = Some(message.clone());
+            if !already_as_pressed(&call.params, message) {
+                failed = Some(message.clone());
+            }
         }
         let id = call.id;
         let (settled, next) = apart(chat, move |chat| chat.settle(id, outcome)).await?;

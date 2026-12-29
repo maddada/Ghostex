@@ -20,6 +20,18 @@ pub fn already_answered(allowed: bool, by_autopilot: bool) -> &'static str {
     }
 }
 
+/// Whether a refused Allow (`allows`) or Deny says that what it asked for has happened already, so
+/// the press has nothing to report. An Allow that comes after the agent went on by itself is one; a
+/// Deny then is not, because the command may have run.
+pub fn already_as_pressed(message: &str, allows: bool) -> bool {
+    let message = message.trim();
+    if allows {
+        [ALREADY_ALLOWED, ALREADY_ALLOWED_BY_AUTOPILOT, ALREADY_OVER].contains(&message)
+    } else {
+        [ALREADY_DENIED, ALREADY_DENIED_BY_AUTOPILOT].contains(&message)
+    }
+}
+
 /// Whether a refused answer says its approval is over, so its card has nothing left to ask.
 pub fn is_over(message: &str) -> bool {
     [

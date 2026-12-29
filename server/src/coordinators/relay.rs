@@ -400,12 +400,31 @@ struct ThreadRelay {
     answered_here: HashMap<String, AnsweredHere>,
 }
 
+impl ThreadRelay {
+    /// Ends the open card when the thread now shows `current` instead of it, and says whether it did.
+    fn end_unless(&mut self, current: Option<&str>, now: i64) -> bool {
+        let Some(live) = self.live.take_if(|live| Some(live.key.as_str()) != current) else {
+            return false;
+        };
+        let card = ended(self, &live, current.is_some(), now);
+        self.settled.push((now, card));
+        let excess = self.settled.len().saturating_sub(SETTLED_PER_THREAD);
+        self.settled.drain(..excess);
+        true
+    }
+
+    /// Whether the card `key` ended at `since` or later.
+    fn ended_since(&self, key: &str, since: i64) -> bool {
+        (self.settled.iter()).any(|(at, card)| *at >= since && card["key"] == key)
+    }
+}
+
 /// A relayed thread: the computer it runs on (empty for this one, else its gxserver's id), its
 /// project and its session. A thread on another computer is relayed since 2026-12-05 (Q504,
 /// remote_relay.rs).
-type RelayKey = (String, String, String);
+pub(super) type RelayKey = (String, String, String);
 
-fn local_key(thread: &SessionKey) -> RelayKey {
+pub(super) fn local_key(thread: &SessionKey) -> RelayKey {
     (String::new(), thread.0.clone(), thread.1.clone())
 }
 
@@ -474,7 +493,9 @@ fn answered_here(card: &mut Value, answered: &AnsweredHere) {
 /// Follows every listed thread's card from one tick to the next and returns the coordinator's
 /// cards: the open ones first (oldest asked first), then the ones that ended in the last two
 /// hours (newest first). Takes each row's `relay` off it, so a frame carries each card once.
-pub fn track_approvals(rows: &mut [Value]) -> Value {
+/// `read_from` is when reading the rows began: a card that ended since is still on the row of a
+/// slow pass, and does not come back from it ([`end_card`]).
+pub fn track_approvals(rows: &mut [Value], read_from: i64) -> Value {
     let now = now_ms();
     let mut relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
     let mut open = Vec::new();
@@ -516,20 +537,16 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             identity["computer"] = object.get("computer").cloned().unwrap_or(Value::Null);
         }
         let relay = relays.entry(thread.clone()).or_default();
+        let current = current.filter(|card| {
+            let key = card["key"].as_str().unwrap_or_default();
+            relay.live.as_ref().is_some_and(|live| live.key == key)
+                || !relay.ended_since(key, read_from)
+        });
         let current_key = current
             .as_ref()
             .and_then(|card| card["key"].as_str())
             .map(str::to_string);
-        if let Some(live) = relay.live.take() {
-            if Some(&live.key) == current_key.as_ref() {
-                relay.live = Some(live);
-            } else {
-                let card = ended(relay, &live, current_key.is_some(), now);
-                relay.settled.push((now, card));
-                let excess = relay.settled.len().saturating_sub(SETTLED_PER_THREAD);
-                relay.settled.drain(..excess);
-            }
-        }
+        relay.end_unless(current_key.as_deref(), now);
         if let (Some(card), Some(key)) = (current, current_key) {
             let live = relay.live.get_or_insert_with(|| LiveCard {
                 key,
@@ -569,6 +586,30 @@ pub fn track_approvals(rows: &mut [Value]) -> Value {
             .map(|(_, card)| card)
             .collect(),
     )
+}
+
+/// Ends the open card of `thread` when it now shows the card `current` instead, or none; `false`
+/// when nothing ended. The lists built before leave it out from then on ([`ended_card`]).
+pub(super) fn end_card(thread: &RelayKey, current: Option<&str>) -> bool {
+    relays()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_mut(thread)
+        .is_some_and(|relay| relay.end_unless(current, now_ms()))
+}
+
+/// How `card`, open in a list built earlier, ended since; `None` while it is still asked.
+pub(super) fn ended_card(card: &Value) -> Option<Value> {
+    let text = |key: &str| card[key].as_str().unwrap_or_default().to_string();
+    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    let relay = relays.get(&(text("serverId"), text("projectId"), text("sessionId")))?;
+    if (relay.live.as_ref()).is_some_and(|live| card["key"] == live.key.as_str()) {
+        return None;
+    }
+    (relay.settled.iter().rev())
+        .map(|(_, settled)| settled)
+        .find(|settled| settled["key"] == card["key"])
+        .cloned()
 }
 
 /// The thread's open card, when its key is `key`.
@@ -1108,6 +1149,7 @@ pub(crate) fn settle_answer(
     if answer.non_final {
         return;
     }
+    let mut ended_before = false;
     if let Some(relay) = relays()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1136,9 +1178,13 @@ pub(crate) fn settle_answer(
             {
                 if let Some(answered) = relay.answered_here.remove(&answer.key) {
                     answered_here(card, &answered);
+                    ended_before = true;
                 }
             }
         }
+    }
+    if ended_before {
+        super::republish_relaying_coordinators(state, &answer.thread.0, &answer.thread.1);
     }
     if applied {
         record_applied(state, answer);
@@ -1331,7 +1377,7 @@ mod tests {
                 Some(json!({"key": "k2", "kind": "permission"})),
             ),
         ];
-        let cards = track_approvals(&mut rows);
+        let cards = track_approvals(&mut rows, now_ms());
         assert!(
             rows[0].get("relay").is_none(),
             "the row hands its card over"
@@ -1361,7 +1407,7 @@ mod tests {
                 },
             );
         let mut rows = vec![row("G-track-1", None), row("G-track-2", None)];
-        let cards = track_approvals(&mut rows);
+        let cards = track_approvals(&mut rows, now_ms());
         let by_thread = |session: &str| {
             cards
                 .as_array()
@@ -1384,7 +1430,7 @@ mod tests {
             "G-track-4",
             Some(json!({"key": "k4", "kind": "permission"})),
         )];
-        track_approvals(&mut rows);
+        track_approvals(&mut rows, now_ms());
         let thread = ("P1".to_string(), "G-track-4".to_string());
         let agent =
             json!({"kind": "approval", "approvalSend": "1", "agentCaller": "G-coordinator"});
@@ -1414,7 +1460,7 @@ mod tests {
                 json!({"key": "k-st", "kind": "permission", "prompt": {"kind": "approval", "tool": "Bash", "summary": "mkdir exp"}}),
             ),
         )];
-        track_approvals(&mut rows);
+        track_approvals(&mut rows, now_ms());
         let coordinator = ("P1".to_string(), "G-st-coord".to_string());
         let thread = ("P1".to_string(), "G-st-thread".to_string());
         let answer = |relayed_from: Value| {
@@ -1461,9 +1507,9 @@ mod tests {
     #[test]
     fn a_card_replaced_by_another_moved_on() {
         let mut rows = vec![row("G-track-3", Some(json!({"key": "a", "kind": "trust"})))];
-        track_approvals(&mut rows);
+        track_approvals(&mut rows, now_ms());
         let mut rows = vec![row("G-track-3", Some(json!({"key": "b", "kind": "trust"})))];
-        let cards = track_approvals(&mut rows);
+        let cards = track_approvals(&mut rows, now_ms());
         let cards = cards.as_array().unwrap();
         assert_eq!(cards[0]["status"], "open");
         assert_eq!(cards[0]["key"], "b");
