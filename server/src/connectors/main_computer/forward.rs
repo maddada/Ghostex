@@ -33,7 +33,7 @@ const LONG: Duration = Duration::from_secs(7 * 60);
 
 /// The tools a workspace's agents get from this computer's own connectors. Blocking.
 pub(crate) fn local_workspace_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
-    let mut tools = composio::mcp_tools(paths, workspace);
+    let mut tools = composio::agents_mcp_tools(paths, workspace);
     if executor::enabled() {
         // A workspace whose Executor can't answer still gets its Composio tools.
         if let Ok(executor_tools) = executor::agent_tools() {

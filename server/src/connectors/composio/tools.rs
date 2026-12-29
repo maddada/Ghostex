@@ -146,11 +146,16 @@ fn list_due(paths: &GxserverPaths, workspace: &str) -> bool {
 /// The workspace's Composio tools while signed in: `{ name, description, inputSchema }`. Lists
 /// them first when this process hasn't yet.
 pub(crate) fn mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
-    if !account::signed_in(paths, workspace) {
-        return Vec::new();
-    }
     if list_due(paths, workspace) {
-        // The other connectors' tools wait for this. A list that comes later announces itself.
+        let _ = refresh(paths, workspace);
+    }
+    listed_tools(paths, workspace)
+}
+
+/// [`mcp_tools`] for agents' lists, where the other connectors' tools wait for Composio's: after
+/// [`AGENTS_WAIT`] what is known so far. A list that comes later announces itself.
+pub(crate) fn agents_mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
+    if list_due(paths, workspace) {
         let (done, finished) = std::sync::mpsc::channel();
         let (paths, workspace) = (paths.clone(), workspace.to_string());
         std::thread::spawn(move || {
@@ -158,6 +163,13 @@ pub(crate) fn mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
             let _ = done.send(());
         });
         let _ = finished.recv_timeout(AGENTS_WAIT);
+    }
+    listed_tools(paths, workspace)
+}
+
+fn listed_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
+    if !account::signed_in(paths, workspace) {
+        return Vec::new();
     }
     with_live(paths, workspace, |live| {
         live.tools
