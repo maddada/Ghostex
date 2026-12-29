@@ -6,6 +6,7 @@
 //! The card is the session's stored chat prompt (a question card whose `toolUseId` is `connectorcard:<id>`), so the desktop and phone chats draw it with no new card type, and answering it never types into the terminal: the agent waits inside an MCP tool call, not on a screen prompt. Cards live only in this gxserver, since a restart ends the waiting call anyway; one left on screen by a restart goes away when it is answered.
 //! SEE-ALSO: server/src/session_chat_send/answer_http.rs (the early `connectorcard:` branch), server/src/open_dots/approvals.rs on origin/feat/opendots (the card this one is ported from).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -72,6 +73,15 @@ struct Card {
 
 /// Every waiting card, oldest first; a session shows its oldest.
 static CARDS: Mutex<Vec<Card>> = Mutex::new(Vec::new());
+static WAITING_CARDS_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn waiting_cards_generation() -> u64 {
+    WAITING_CARDS_GEN.load(Ordering::Acquire)
+}
+
+fn note_waiting_cards_changed() {
+    WAITING_CARDS_GEN.fetch_add(1, Ordering::AcqRel);
+}
 
 /// How the last cards ended, newest last, so a coordinator's relayed copy of a card can say
 /// whether it was answered in its thread, expired or cancelled (coordinators/relay.rs).
@@ -402,7 +412,9 @@ fn show_next(state: &AppState, project_id: &str, session_id: &str) {
 fn finish(state: &AppState, card_id: &str, answer: Answer) {
     let card = with_cards(|cards| {
         let index = cards.iter().position(|card| card.id == card_id)?;
-        Some(cards.remove(index))
+        let removed = cards.remove(index);
+        note_waiting_cards_changed();
+        Some(removed)
     });
     let Some(mut card) = card else {
         return;
@@ -486,6 +498,7 @@ pub(crate) async fn ask(
             ends_at: std::time::Instant::now() + timeout,
             sender: Some(sender),
         });
+        note_waiting_cards_changed();
         true
     });
     if !waits {
@@ -566,14 +579,21 @@ pub(crate) fn hold_waiting_card(project_id: &str, session_id: &str) -> (String, 
             call_id: None,
             ends_at: std::time::Instant::now() + CARD_TIMEOUT,
             sender: None,
-        })
+        });
+        note_waiting_cards_changed();
     });
     (id, prompt)
 }
 
 #[cfg(test)]
 pub(crate) fn release_waiting_card(card_id: &str) {
-    with_cards(|cards| cards.retain(|card| card.id != card_id));
+    with_cards(|cards| {
+        let before = cards.len();
+        cards.retain(|card| card.id != card_id);
+        if cards.len() != before {
+            note_waiting_cards_changed();
+        }
+    });
 }
 
 /// The agent cancelled an MCP call of its session: its card goes away.

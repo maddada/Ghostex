@@ -8,6 +8,7 @@
 //! SEE-ALSO: server/src/presentation/handover_asks.rs (asks `brief_turn_alerts`), server/src/gbots/routine_runs.rs (calls `deliver`).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,12 @@ struct Handoffs {
 fn handoffs() -> &'static Mutex<Handoffs> {
     static HANDOFFS: OnceLock<Mutex<Handoffs>> = OnceLock::new();
     HANDOFFS.get_or_init(Mutex::default)
+}
+
+static DAY_BRIEF_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn day_brief_generation() -> u64 {
+    DAY_BRIEF_GEN.load(Ordering::Acquire)
 }
 
 /// Whether `message` opens with the brief's or a heads-up's first line.
@@ -96,6 +103,7 @@ pub(crate) fn brief_turn_alerts(session: &Value, event_id: &str) -> bool {
                 handoffs.answers.remove(&stale);
             }
         }
+        DAY_BRIEF_GEN.fetch_add(1, Ordering::AcqRel);
     }
     answer
 }
@@ -219,6 +227,7 @@ pub(crate) fn deliver(state: &AppState, db: &Connection, run: &SettledRoutineRun
             handoffs
                 .handed
                 .insert(chief_session.clone(), Instant::now());
+            DAY_BRIEF_GEN.fetch_add(1, Ordering::AcqRel);
         }
         super::super::assign::wake_if_asleep(state, &chief);
     }

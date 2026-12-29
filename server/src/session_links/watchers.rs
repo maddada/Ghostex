@@ -56,7 +56,10 @@ pub(crate) fn remember_session_link_watchers(sessions: &[Value]) {
         }
     }
     if let Ok(mut watchers) = watchers().lock() {
-        *watchers = by_key;
+        if *watchers != by_key {
+            *watchers = by_key;
+            super::note_presentation_changed();
+        }
     }
 }
 

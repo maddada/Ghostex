@@ -300,6 +300,18 @@ impl SessionForkFamilies {
             Value::Array(visible.into_iter().map(Value::String).collect()),
         );
     }
+
+    /// Whether `insert_fork_fields` produces the exact same fields for `session_id` in both graphs.
+    pub(crate) fn same_fork_fields(&self, other: &Self, session_id: &str) -> bool {
+        if self.parent_of(session_id) != other.parent_of(session_id) {
+            return false;
+        }
+        let left_visible = self.visible_family_session_ids(session_id);
+        let right_visible = other.visible_family_session_ids(session_id);
+        let left_pub = (left_visible.len() >= 2).then_some(left_visible);
+        let right_pub = (right_visible.len() >= 2).then_some(right_visible);
+        left_pub == right_pub
+    }
 }
 
 fn parent_claims(session: &Value) -> ParentClaims {

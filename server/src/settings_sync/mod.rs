@@ -40,7 +40,7 @@ pub(crate) use http::{
     SETTINGS_SYNC_ENDPOINTS, STOP_ENDPOINT,
 };
 pub(crate) use lists_bridge::agents_synced_from_elsewhere;
-pub(crate) use main_computer::insert_main_computer;
+pub(crate) use main_computer::{insert_main_computer, main_computer_generation};
 pub(crate) use not_seen::{look_before_saving, Seen};
 #[cfg(test)]
 pub(crate) use runner::prepare_round;

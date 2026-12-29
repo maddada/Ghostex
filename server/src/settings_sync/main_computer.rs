@@ -3,6 +3,7 @@
 //! (packages/gx-core/src/sidebar_view/chief.rs `ghostex_ai_machine`).
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use ghostex_gx_core::settings_sync::{primary_of, SyncEntry};
@@ -18,6 +19,12 @@ use super::store::SyncStore;
 fn known() -> &'static Mutex<HashMap<String, Option<String>>> {
     static KNOWN: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     KNOWN.get_or_init(Default::default)
+}
+
+static MAIN_COMPUTER_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn main_computer_generation() -> u64 {
+    MAIN_COMPUTER_GEN.load(Ordering::Acquire)
 }
 
 fn main_computer_id(db: &Connection) -> Option<String> {
@@ -60,6 +67,7 @@ pub(super) fn note_main_computer(
     if before.is_none_or(|before| before == id) {
         return;
     }
+    MAIN_COMPUTER_GEN.fetch_add(1, Ordering::AcqRel);
     let repository = crate::domain::DomainRepository::new(db, &state.metadata.server_id);
     let told = repository.list_projects().and_then(|projects| {
         let homes = projects.iter().filter(|p| crate::chief::is_home_project(p));

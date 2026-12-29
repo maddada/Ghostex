@@ -146,7 +146,7 @@ Cost: one read of a table that is empty on almost every daemon, mirroring
 `read_all_delayed_send_projections`. Never one query per session — presentation
 snapshots publish many times a second on a busy sidebar.
 */
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct SessionChatQueuePresentationCounts {
     total: u64,
     failed: u64,
@@ -174,7 +174,7 @@ impl SessionChatQueuePresentationCounts {
         }
     }
 
-    fn insert(self, object: &mut serde_json::Map<String, Value>) {
+    pub(crate) fn insert(self, object: &mut serde_json::Map<String, Value>) {
         if self.total > 0 {
             object.insert("queuedPromptCount".into(), json!(self.total));
         }
@@ -286,7 +286,7 @@ Cost: one full read of a table with at most one row per noted conversation
 (empty on almost every daemon), mirroring the queue counts above. Never one
 query per session — presentation snapshots publish many times a second.
 */
-fn read_session_agent_notes(db: &Connection) -> HashMap<String, String> {
+pub(crate) fn read_session_agent_notes(db: &Connection) -> HashMap<String, String> {
     let Ok(mut statement) =
         db.prepare("SELECT agentSessionId, note FROM session_agent_notes WHERE note <> ''")
     else {
@@ -421,24 +421,99 @@ fn stashed_prompt_count_for_session(
         .count()
 }
 
+/// O(P)-indexed stashed prompt counts, preserving exact union deduplication between
+/// `agentSessionId` and `(projectId, sessionId)` (CDXC:SavedPrompts 2026-08-26).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct StashedPromptsIndex {
+    by_agent_session_id: HashMap<String, Vec<usize>>,
+    by_session_key: HashMap<(String, String), Vec<usize>>,
+}
+
+impl StashedPromptsIndex {
+    pub(crate) fn load(db: &Connection) -> Self {
+        let prompts = read_stashed_prompt_session_owners(db);
+        let mut by_agent_session_id: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_session_key: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        for (idx, prompt) in prompts.into_iter().enumerate() {
+            if let Some(agent_id) = prompt.agent_session_id {
+                by_agent_session_id.entry(agent_id).or_default().push(idx);
+            }
+            if let (Some(project_id), Some(session_id)) = (prompt.project_id, prompt.session_id) {
+                by_session_key
+                    .entry((project_id, session_id))
+                    .or_default()
+                    .push(idx);
+            }
+        }
+        Self {
+            by_agent_session_id,
+            by_session_key,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_agent_session_id.is_empty() && self.by_session_key.is_empty()
+    }
+
+    pub(crate) fn session_keys(&self) -> impl Iterator<Item = &(String, String)> {
+        self.by_session_key.keys()
+    }
+
+    pub(crate) fn agent_session_ids(&self) -> impl Iterator<Item = &String> {
+        self.by_agent_session_id.keys()
+    }
+
+    pub(crate) fn count_for_session(&self, session: &Value) -> usize {
+        if self.is_empty() {
+            return 0;
+        }
+        let agent_matches = session
+            .get("agentSessionId")
+            .and_then(Value::as_str)
+            .and_then(|id| self.by_agent_session_id.get(id));
+        let key_matches = session
+            .get("projectId")
+            .and_then(Value::as_str)
+            .zip(session.get("sessionId").and_then(Value::as_str))
+            .and_then(|(pid, sid)| self.by_session_key.get(&(pid.to_string(), sid.to_string())));
+        match (agent_matches, key_matches) {
+            (None, None) => 0,
+            (Some(list), None) | (None, Some(list)) => list.len(),
+            (Some(left), Some(right)) => {
+                let mut count = left.len();
+                for idx in right {
+                    if !left.contains(idx) {
+                        count += 1;
+                    }
+                }
+                count
+            }
+        }
+    }
+
+    pub(crate) fn apply_to_session(&self, session: &mut Value) {
+        let count = self.count_for_session(session);
+        if count > 0 {
+            if let Some(object) = session.as_object_mut() {
+                object.insert("stashedPromptCount".to_string(), json!(count));
+            }
+        }
+    }
+}
+
 pub(crate) fn insert_stashed_prompt_counts_presentation_payload(
     snapshot: &mut Value,
     db: &Connection,
 ) {
-    let prompts = read_stashed_prompt_session_owners(db);
-    if prompts.is_empty() {
+    let index = StashedPromptsIndex::load(db);
+    if index.is_empty() {
         return;
     }
     let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
         return;
     };
     for session in sessions {
-        let count = stashed_prompt_count_for_session(&prompts, session);
-        if count > 0 {
-            if let Some(object) = session.as_object_mut() {
-                object.insert("stashedPromptCount".to_string(), json!(count));
-            }
-        }
+        index.apply_to_session(session);
     }
 }
 
@@ -564,6 +639,11 @@ pub(crate) fn insert_session_chat_draft_session_projection(
     apply_draft_display_title(session, &content);
 }
 
+pub(crate) fn apply_draft_to_session(session: &mut Value, content: &str) {
+    apply_composer_draft_flag(session);
+    apply_draft_display_title(session, content);
+}
+
 fn apply_composer_draft_flag(session: &mut Value) {
     if let Some(object) = session.as_object_mut() {
         object.insert("hasComposerDraft".to_string(), Value::Bool(true));
@@ -642,6 +722,56 @@ pub(crate) fn stored_attention_event_ids(sessions: &[Value]) -> HashMap<(String,
         .collect()
 }
 
+pub(crate) fn read_attention_notification_ids(
+    db: &Connection,
+) -> Result<HashMap<(String, String, String), String>, DomainStateError> {
+    let mut stmt = db
+        .prepare_cached(
+            "SELECT projectId,sessionId,attentionEventId,id FROM notification_feed
+         WHERE attentionEventId IS NOT NULL ORDER BY createdAt,id",
+        )
+        .map_err(crate::domain::sql_error)?;
+    stmt.query_map([], |r| {
+        Ok((
+            (
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ),
+            r.get::<_, String>(3)?,
+        ))
+    })
+    .map_err(crate::domain::sql_error)?
+    .collect::<rusqlite::Result<HashMap<_, _>>>()
+    .map_err(crate::domain::sql_error)
+}
+
+pub(crate) fn apply_attention_notification_id(
+    session: &mut Value,
+    raw_attention_event_id: Option<&str>,
+    ids: &HashMap<(String, String, String), String>,
+) {
+    let Some(event) = raw_attention_event_id else {
+        return;
+    };
+    if session.get("attention").is_none()
+        || session
+            .pointer("/attention/eventId")
+            .and_then(Value::as_str)
+            != Some(event)
+    {
+        return;
+    }
+    let key = (
+        super::string_field(session, "projectId").unwrap_or_default(),
+        super::string_field(session, "sessionId").unwrap_or_default(),
+        event.to_string(),
+    );
+    if let Some(id) = ids.get(&key) {
+        session["attention"]["notificationId"] = Value::String(id.clone());
+    }
+}
+
 pub(crate) fn insert_attention_notification_ids_presentation_payload(
     snapshot: &mut Value,
     db: &Connection,
@@ -653,26 +783,7 @@ pub(crate) fn insert_attention_notification_ids_presentation_payload(
     let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
         return Ok(());
     };
-    let mut stmt = db
-        .prepare_cached(
-            "SELECT projectId,sessionId,attentionEventId,id FROM notification_feed
-         WHERE attentionEventId IS NOT NULL ORDER BY createdAt,id",
-        )
-        .map_err(crate::domain::sql_error)?;
-    let ids = stmt
-        .query_map([], |r| {
-            Ok((
-                (
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ),
-                r.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(crate::domain::sql_error)?
-        .collect::<rusqlite::Result<HashMap<_, _>>>()
-        .map_err(crate::domain::sql_error)?;
+    let ids = read_attention_notification_ids(db)?;
     for session in sessions
         .iter_mut()
         .filter(|session| session.get("attention").is_some())
@@ -681,17 +792,11 @@ pub(crate) fn insert_attention_notification_ids_presentation_payload(
             super::string_field(session, "projectId").unwrap_or_default(),
             super::string_field(session, "sessionId").unwrap_or_default(),
         );
-        if let Some(event) = attention_event_ids.get(&key) {
-            if session
-                .pointer("/attention/eventId")
-                .and_then(Value::as_str)
-                == Some(event.as_str())
-            {
-                if let Some(id) = ids.get(&(key.0, key.1, event.clone())) {
-                    session["attention"]["notificationId"] = Value::String(id.clone());
-                }
-            }
-        }
+        apply_attention_notification_id(
+            session,
+            attention_event_ids.get(&key).map(String::as_str),
+            &ids,
+        );
     }
     Ok(())
 }

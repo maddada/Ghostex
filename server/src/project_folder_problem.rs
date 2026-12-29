@@ -25,6 +25,7 @@
 //! so a send does not retire it (session_chat_notice/watchdog_store.rs).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,12 @@ fn diagnoses() -> &'static Mutex<HashMap<String, (Instant, Option<Value>)>> {
 fn published() -> &'static Mutex<HashMap<String, Value>> {
     static PUBLISHED: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
     PUBLISHED.get_or_init(Default::default)
+}
+
+static PUBLISHED_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn published_generation() -> u64 {
+    PUBLISHED_GEN.load(Ordering::Acquire)
 }
 
 fn diagnosis_value(diagnosis: &MissingFolderDiagnosis) -> Value {
@@ -120,6 +127,14 @@ pub(crate) fn published_path_state(
     project: &Value,
     mounts: Option<&[crate::project_folder_mounts::Mount]>,
 ) -> (ProjectPathState, Option<Value>) {
+    let mut resolver = crate::project_folder_mounts::MountResolver::new(mounts);
+    published_path_state_with_resolver(project, &mut resolver)
+}
+
+pub(crate) fn published_path_state_with_resolver(
+    project: &Value,
+    resolver: &mut crate::project_folder_mounts::MountResolver<'_>,
+) -> (ProjectPathState, Option<Value>) {
     let Some(path) = project_path(project) else {
         return (ProjectPathState::Unavailable, None);
     };
@@ -137,7 +152,7 @@ pub(crate) fn published_path_state(
         .and_then(|last| last["state"].as_str())
         .map(path_state_from_str);
     let was_missing = last_state.is_some_and(|state| state != ProjectPathState::Available);
-    let (how, mount) = crate::project_folder_mounts::watch_read(path, mounts);
+    let (how, mount) = resolver.watch_read(path);
     let read = match how {
         WatchRead::Read => true,
         WatchRead::WhileMissing => was_missing,
@@ -399,6 +414,9 @@ fn check(state: &AppState) {
             .map(|(project_id, _)| project_id.clone())
             .collect();
         *last = seen;
+        if !changed.is_empty() {
+            PUBLISHED_GEN.fetch_add(1, Ordering::AcqRel);
+        }
         changed
     };
     for project_id in changed {

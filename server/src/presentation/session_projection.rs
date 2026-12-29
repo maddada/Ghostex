@@ -14,6 +14,26 @@ pub(crate) fn project_presentation_project_with_mounts(
     project: &Value,
     mounts: Option<&[crate::project_folder_mounts::Mount]>,
 ) -> Value {
+    let mut resolver = crate::project_folder_mounts::MountResolver::new(mounts);
+    let (mut value, icon) = project_presentation_project_parts(project, None, &mut resolver);
+    if let (Some(obj), Some(icon)) = (value.as_object_mut(), icon) {
+        obj.insert(
+            "discoveredIconDataUrl".to_string(),
+            Value::String(icon.data_url.to_string()),
+        );
+    }
+    value
+}
+
+/// Projects a project row into presentation shape WITHOUT cloning `discoveredIconDataUrl` into
+/// the map, returning the shared `SharedProjectIcon` separately (with its precomputed 16-char
+/// SHA-256 `content_ref`) so snapshot serialization can emit inline icons, `discoveredIconRef`,
+/// or `iconsByRef` with zero cloning and zero SHA-256 hashing.
+pub(crate) fn project_presentation_project_parts(
+    project: &Value,
+    precomputed_sort_key: Option<&str>,
+    resolver: &mut crate::project_folder_mounts::MountResolver<'_>,
+) -> (Value, Option<crate::project_icon::SharedProjectIcon>) {
     let project_id = string_field(project, "projectId").unwrap_or_default();
     let mut output = Map::new();
     output.insert("createdAt".to_string(), value_field(project, "createdAt"));
@@ -35,46 +55,48 @@ pub(crate) fn project_presentation_project_with_mounts(
     publish no key at all.
     */
     let git_remote_key = crate::project_git_remote::project_git_remote_key(project);
-    insert_present_value(
-        &mut output,
-        "gitRemoteOriginUrl",
-        git_remote_key.as_deref().and_then(|path| {
-            crate::project_git_remote::published_project_git_remote_origin_url(path)
-        }),
-    );
-    /*
-    CDXC:Git 2026-12-10 WHY: the hosting provider for that origin, resolved here so clients never
-    guess it from the URL (a self-hosted GitLab without "gitlab" in its name is only known through
-    `glab`'s signed-in hosts, which only this computer can read). Optional: older clients ignore it.
-    */
-    insert_present_value(
-        &mut output,
-        "gitProvider",
-        git_remote_key
+    let cached_remote = git_remote_key
+        .as_deref()
+        .and_then(crate::project_git_remote::cached_project_git_remote);
+    if let Some(remote) = cached_remote {
+        output.insert(
+            "gitRemoteOriginUrl".to_string(),
+            match &remote.origin_url {
+                Some(url) => Value::String(url.clone()),
+                None => Value::Null,
+            },
+        );
+        /*
+        CDXC:Git 2026-12-10 WHY: the hosting provider for that origin, resolved here so clients never
+        guess it from the URL (a self-hosted GitLab without "gitlab" in its name is only known through
+        `glab`'s signed-in hosts, which only this computer can read). Optional: older clients ignore it.
+        */
+        if let Some(provider) = remote
+            .origin_url
             .as_deref()
-            .and_then(crate::project_git_remote::cached_project_git_remote)
-            .and_then(|remote| remote.origin_url)
-            .and_then(|url| {
-                crate::source_control::pull_request::detect_repo_provider_from_remote_url(&url)
-            })
-            .map(|provider| Value::String(provider.wire_name().to_string())),
-    );
-    /*
-    The repository ROOT from the same cache entry. Sidebar V2's "Repository +
-    path" mode measures each project's path against this to tell two
-    sub-projects of one monorepo apart; with no root published the mode has
-    nothing to measure and silently degrades to plain repository merging.
+            .and_then(crate::source_control::pull_request::detect_repo_provider_from_remote_url)
+        {
+            output.insert(
+                "gitProvider".to_string(),
+                Value::String(provider.wire_name().to_string()),
+            );
+        }
+        /*
+        The repository ROOT from the same cache entry. Sidebar V2's "Repository +
+        path" mode measures each project's path against this to tell two
+        sub-projects of one monorepo apart; with no root published the mode has
+        nothing to measure and silently degrades to plain repository merging.
 
-    There is no `null` state here: a probe that could not resolve a root simply
-    publishes no key, exactly like an unprobed or non-git path.
-    */
-    insert_present_value(
-        &mut output,
-        "gitRepositoryRootPath",
-        git_remote_key.as_deref().and_then(|path| {
-            crate::project_git_remote::published_project_git_repository_root_path(path)
-        }),
-    );
+        There is no `null` state here: a probe that could not resolve a root simply
+        publishes no key, exactly like an unprobed or non-git path.
+        */
+        if let Some(root_path) = remote.repository_root_path {
+            output.insert(
+                "gitRepositoryRootPath".to_string(),
+                Value::String(root_path),
+            );
+        }
+    }
     /*
     CDXC:MultiRepo 2026-11-27: the repos a project folder covers when it covers several
     (multi_repo/mod.rs), as `[{name, rel, kind}]`. A cache read like the origin above; absent for a
@@ -101,13 +123,9 @@ pub(crate) fn project_presentation_project_with_mounts(
     user attached by hand) so the client can RANK the two: whatever the user chose
     in Edit Project (a picture, an icon or the letter) outranks this.
     */
-    insert_present_value(
-        &mut output,
-        "discoveredIconDataUrl",
-        git_remote_key
-            .as_deref()
-            .and_then(crate::project_icon::published_project_icon_data_url),
-    );
+    let discovered_icon = git_remote_key
+        .as_deref()
+        .and_then(crate::project_icon::cached_project_icon_shared);
     output.insert("isFavorite".to_string(), value_field(project, "isFavorite"));
     output.insert("isPinned".to_string(), value_field(project, "isPinned"));
     // The project whose header is Main Hub's row (chief/home.rs `presents_as_home`): the home
@@ -140,7 +158,7 @@ pub(crate) fn project_presentation_project_with_mounts(
     // Whether the folder is there and why not, for the header's mark and its popover, read without
     // waking a sleeping disk or waiting on a dead share (project_folder_problem.rs).
     let (path_state, path_problem) =
-        crate::project_folder_problem::published_path_state(project, mounts);
+        crate::project_folder_problem::published_path_state_with_resolver(project, resolver);
     output.insert(
         "pathState".to_string(),
         Value::String(path_state.as_str().to_string()),
@@ -149,7 +167,11 @@ pub(crate) fn project_presentation_project_with_mounts(
     output.insert("projectId".to_string(), Value::String(project_id.clone()));
     output.insert(
         "sortKey".to_string(),
-        Value::String(project_sort_key(project)),
+        Value::String(
+            precomputed_sort_key
+                .map(str::to_string)
+                .unwrap_or_else(|| project_sort_key(project)),
+        ),
     );
     output.insert("title".to_string(), value_field(project, "name"));
     output.insert("updatedAt".to_string(), value_field(project, "updatedAt"));
@@ -199,7 +221,7 @@ pub(crate) fn project_presentation_project_with_mounts(
             output.insert("workspaceId".to_string(), json!(workspace_id));
         }
     }
-    Value::Object(output)
+    (Value::Object(output), discovered_icon)
 }
 
 /// `workMode`, `workLinear`, `workGithubOff` and `workTracker` on a project row
@@ -300,39 +322,123 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     generated_at: &str,
     allow_local_lookups: bool,
 ) -> Value {
+    let generated_at_ms = parse_iso_ms(generated_at).unwrap_or_else(now_ms);
+    project_presentation_session_for_snapshot(
+        project,
+        group_id,
+        session,
+        generated_at,
+        generated_at_ms,
+        None,
+        allow_local_lookups,
+    )
+    .0
+}
+
+/// Fast single-pass session projection returning `(presentation_session, clock_dependent)`.
+/// Computes effective activity, lifecycle state, provider state, and work targets once per row.
+/// `clock_dependent` is true whenever any field can change with wall clock or uncached disk files
+/// without a DB/overlay write (so incremental snapshots always re-project those few sessions).
+pub(crate) fn project_presentation_session_for_snapshot(
+    project: &Value,
+    group_id: &str,
+    session: &Value,
+    generated_at: &str,
+    generated_at_ms: i64,
+    precomputed_sort_key: Option<&str>,
+    allow_local_lookups: bool,
+) -> (Value, bool) {
     let title = project_session_title(session);
-    let background_only = working_only_in_background(session, generated_at);
-    let activity = if background_only {
-        "idle".to_string()
+    let lifecycle_state = effective_lifecycle_state_str(session);
+    let provider_state = provider_session_state_str(session);
+    let raw_activity = session_agent_activity(session);
+    let resolved = crate::session_status::resolve_session_activity(raw_activity, generated_at_ms);
+    let waiting_card = if lifecycle_state == "running" {
+        crate::connectors::waiting_connector_card(session)
+            .or_else(|| crate::media::waiting_media_card(session))
     } else {
-        presentation_activity(session, generated_at)
+        None
     };
-    let lifecycle_state = effective_lifecycle_state(session);
+    let fleet_detected_at = crate::session_chat_compacting::session_chat_fleet_detected_at(session);
+    let compacting_detected_at =
+        crate::session_chat_compacting::session_chat_compacting_detected_at(session);
+    let raw_presentation_activity = presentation_activity_from(
+        session,
+        lifecycle_state,
+        &resolved,
+        waiting_card.is_some(),
+        fleet_detected_at.is_some(),
+        compacting_detected_at.is_some(),
+    );
+    let background_only = raw_presentation_activity == "working"
+        && fleet_detected_at.is_none()
+        && compacting_detected_at.is_none()
+        && resolved.is_background_only_working();
+    let activity = if background_only {
+        "idle"
+    } else {
+        raw_presentation_activity
+    };
+    let mut clock_dependent = resolved.raw_is_working
+        || read_runtime_text(session, "pendingAgentTitleRequestStatus").as_deref()
+            == Some("pending")
+        || session
+            .pointer("/runtimeSettings/sessionChatSnoozedWaits")
+            .and_then(Value::as_object)
+            .is_some_and(|map| !map.is_empty())
+        || session
+            .pointer(&format!(
+                "/runtimeSettings/{}",
+                crate::session_chat_open_questions::LATER_UNTIL_KEY
+            ))
+            .and_then(Value::as_object)
+            .is_some_and(|map| !map.is_empty())
+        || session
+            .pointer(&format!(
+                "/runtimeSettings/{}/open",
+                crate::session_needs_you::RUNTIME_KEY
+            ))
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.get("snoozedUntil").is_some_and(|v| !v.is_null()))
+            })
+        || crate::work_mode::work_cleanup_record(session).is_some();
+
     let subtitle = snapshot_subtitle(project, session);
     let mut output = Map::new();
     output.insert(
         "actions".to_string(),
-        presentation_actions(session, &activity),
+        presentation_actions_from(lifecycle_state, provider_state, activity),
     );
-    output.insert("activity".to_string(), Value::String(activity.clone()));
+    output.insert("activity".to_string(), Value::String(activity.to_string()));
     if allow_local_lookups {
         // A GBot's chat: its bot and who opened it (server/src/gbots/presentation.rs).
         crate::gbots::insert_gbots_session_presentation(session, &mut output);
+        if output.contains_key("gbotsChat") {
+            clock_dependent = true;
+        }
     }
     // Only a running session publishes them; `attention.kind` reads them in every lifecycle state.
     let (questions, needs_you) = unanswered_asks(session);
     // What only the user may allow (owner_asks/), whether or not the agent runs: work stopped on it.
+    let pid_str = session
+        .get("projectId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let sid_str = session
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let owner_asks = if allow_local_lookups {
-        crate::owner_asks::count_in(&(
-            string_field(session, "projectId").unwrap_or_default(),
-            string_field(session, "sessionId").unwrap_or_default(),
-        ))
+        crate::owner_asks::count_in(&(pid_str.to_string(), sid_str.to_string()))
     } else {
         0
     };
     output.insert(
         "pendingQuestionCount".to_string(),
-        Value::from(match lifecycle_state.as_str() {
+        Value::from(match lifecycle_state {
             // What only the user may allow is `awaitingApproval` below, not a question too.
             "running" => questions + needs_you,
             _ => 0,
@@ -342,7 +448,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     // server/src/session_approval.rs).
     // What only the user may allow asks for permission too, such as a step Autopilot held.
     let awaiting_approval = crate::session_approval::session_asks_permission(session, generated_at)
-        || (owner_asks > 0 && matches!(lifecycle_state.as_str(), "running" | "sleeping"));
+        || (owner_asks > 0 && matches!(lifecycle_state, "running" | "sleeping"));
     if awaiting_approval {
         output.insert("awaitingApproval".to_string(), Value::Bool(true));
     }
@@ -365,16 +471,14 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     // Present only while the session is stuck: working with no output for long enough, or a
     // thread idle although a background job waits for it, so the sidebar draws the red
     // not-moving dot (server/src/coordinators/stall.rs, idle_wait.rs).
-    if allow_local_lookups && matches!(lifecycle_state.as_str(), "running" | "sleeping") {
-        let project_id = string_field(session, "projectId").unwrap_or_default();
-        let session_id = string_field(session, "sessionId").unwrap_or_default();
-        if let Some(since) = crate::coordinators::session_stuck_since(&project_id, &session_id)
+    if allow_local_lookups && matches!(lifecycle_state, "running" | "sleeping") {
+        if let Some(since) = crate::coordinators::session_stuck_since(pid_str, sid_str)
             .and_then(crate::coordinators::iso_from_ms)
         {
             output.insert("stuckSince".to_string(), Value::String(since));
             // CDXC:Notifications 2026-11-08: the red dot shows, but alerts only once nobody heals
             // it (packages/gx-core/src/alert_rule.rs).
-            if let Some(by) = super::stuck_handled_by(&project_id, &session_id) {
+            if let Some(by) = super::stuck_handled_by(pid_str, sid_str) {
                 output.insert("stuckHandledBy".to_string(), Value::String(by.to_string()));
             }
         }
@@ -478,24 +582,32 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     if crate::acp::session_is_non_cli(session) || crate::chat_import::is_read_only_import(session) {
         output.insert("nonCliMode".to_string(), Value::Bool(true));
     }
-    if allow_local_lookups {
-        if let (Some(pid), Some(sid)) = (
-            string_field(session, "projectId"),
-            string_field(session, "sessionId"),
-        ) {
-            if crate::acp::pending_switch::is_pending(&pid, &sid) {
-                output.insert("switchToNativeQueued".to_string(), Value::Bool(true));
-            }
-            if crate::acp::host_mode_switching::is_raised(&pid, &sid) {
-                output.insert("switchingHostMode".to_string(), Value::Bool(true));
-            }
+    if allow_local_lookups && !pid_str.is_empty() && !sid_str.is_empty() {
+        if crate::acp::pending_switch::is_pending(pid_str, sid_str) {
+            output.insert("switchToNativeQueued".to_string(), Value::Bool(true));
+        }
+        if crate::acp::host_mode_switching::is_raised(pid_str, sid_str) {
+            output.insert("switchingHostMode".to_string(), Value::Bool(true));
         }
     }
     if activity == "attention" {
-        output.insert(
-            "attention".to_string(),
-            attention_state_with_local_lookups(session, generated_at, allow_local_lookups),
+        let attention_card = if lifecycle_state == "running" {
+            waiting_card
+        } else {
+            crate::connectors::waiting_connector_card(session)
+                .or_else(|| crate::media::waiting_media_card(session))
+        };
+        let (attention, handover_uncached) = attention_state_from(
+            session,
+            generated_at,
+            &resolved,
+            attention_card,
+            allow_local_lookups,
         );
+        if handover_uncached {
+            clock_dependent = true;
+        }
+        output.insert("attention".to_string(), attention);
     }
     /*
     CDXC:CommandPane 2026-08-08:
@@ -543,17 +655,27 @@ pub(crate) fn project_presentation_session_with_local_lookups(
             crate::session_git_status::effective_session_git_cwd(session, Some(project))
                 .and_then(|cwd| crate::session_git_status::published_session_git_status(&cwd)),
         );
+        // Compute `work_targets` once and share it across `work` and `links`.
+        let shared_targets = crate::work_mode::work_targets(project, session);
         // CDXC:WorkMode 2026-10-09 SEE-ALSO: `PresentationSession.work` in packages/gx-protocol/src/presentation.rs; absent outside work mode, and built from caches only (server/src/work_mode/).
         insert_optional_value(
             &mut output,
             "work",
-            crate::work_mode::presentation_session_work(project, session),
+            crate::work_mode::presentation_session_work_with_targets(
+                project,
+                session,
+                &shared_targets,
+            ),
         );
         // CDXC:SessionLinks 2026-10-24 SEE-ALSO: `PresentationSession.links` in packages/gx-protocol/src/presentation.rs; every session, built from caches only (server/src/session_links/).
         insert_optional_value(
             &mut output,
             "links",
-            crate::session_links::presentation_session_links(project, session),
+            crate::session_links::presentation_session_links_with_targets(
+                project,
+                session,
+                Some(&shared_targets),
+            ),
         );
     }
     output.insert("groupId".to_string(), Value::String(group_id.to_string()));
@@ -619,11 +741,15 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         }
     }
     output.insert("kind".to_string(), value_field(session, "kind"));
+    let last_active = last_active_at(session);
     output.insert(
         "lastActiveAt".to_string(),
-        Value::String(last_active_at(session)),
+        Value::String(last_active.clone()),
     );
-    output.insert("lifecycleState".to_string(), Value::String(lifecycle_state));
+    output.insert(
+        "lifecycleState".to_string(),
+        Value::String(lifecycle_state.to_string()),
+    );
     /*
     CDXC:AgentScreenDetection 2026-07-29-12:00:
     `meaningfulActivityAt` is the recency clients sort by: it ignores working
@@ -634,11 +760,16 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     */
     output.insert(
         "meaningfulActivityAt".to_string(),
-        Value::String(session_meaningful_activity_at(session, generated_at)),
+        Value::String(
+            resolved
+                .meaningful_activity_at
+                .clone()
+                .unwrap_or(last_active),
+        ),
     );
     output.insert(
         "providerSessionState".to_string(),
-        Value::String(provider_session_state(session)),
+        Value::String(provider_state.to_string()),
     );
     output.insert("projectId".to_string(), value_field(session, "projectId"));
     output.insert("sessionId".to_string(), value_field(session, "sessionId"));
@@ -705,7 +836,11 @@ pub(crate) fn project_presentation_session_with_local_lookups(
     );
     output.insert(
         "sortKey".to_string(),
-        Value::String(session_sort_key(session)),
+        Value::String(
+            precomputed_sort_key
+                .map(str::to_string)
+                .unwrap_or_else(|| session_sort_key(session)),
+        ),
     );
     insert_optional_string(&mut output, "subtitle", subtitle);
     output.insert("surface".to_string(), value_field(session, "surface"));
@@ -735,20 +870,40 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         "visibleInSidebarByDefault".to_string(),
         Value::Bool(
             string_field(session, "surface").as_deref() == Some("workspace")
-                && is_active(session)
+                && matches!(lifecycle_state, "running" | "sleeping")
                 && !is_flow_chat,
         ),
     );
     crate::agents::subworker_links::insert_remote_subworker_fields(&mut output, session);
-    insert_optional_string(
-        &mut output,
-        "workingStartedAt",
-        session_effective_working_started_at(session, generated_at).filter(|_| !background_only),
-    );
+    let working_started_at = if background_only {
+        None
+    } else {
+        resolved.effective_working_started_at().or_else(|| {
+            (raw_presentation_activity == "working")
+                .then(|| compacting_detected_at.or(fleet_detected_at))
+                .flatten()
+        })
+    };
+    insert_optional_string(&mut output, "workingStartedAt", working_started_at);
+    let background_work_detected_at = if lifecycle_state != "running" {
+        None
+    } else {
+        crate::session_chat_compacting::session_chat_monitor_detected_at(session).or_else(|| {
+            background_only
+                .then(|| {
+                    resolved
+                        .background_only_since
+                        .as_deref()
+                        .filter(|since| !since.trim().is_empty())
+                        .map(str::to_string)
+                })
+                .flatten()
+        })
+    };
     insert_optional_string(
         &mut output,
         "backgroundWorkDetectedAt",
-        session_background_work_detected_at(session),
+        background_work_detected_at,
     );
     insert_optional_string(
         &mut output,
@@ -760,24 +915,21 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         "sendFailure",
         crate::session_chat_send_failure::session_send_failure_dot(session),
     );
-    if let (Some(project_id), Some(session_id)) = (
-        string_field(session, "projectId"),
-        string_field(session, "sessionId"),
-    ) {
+    if !pid_str.is_empty() && !sid_str.is_empty() {
         let attention_kind = output
             .get("attention")
             .and_then(|attention| attention.get("kind"))
             .and_then(Value::as_str)
             .map(str::to_string);
         let program_status = if allow_local_lookups {
-            crate::program_status::presentation_program_status(&project_id, &session_id)
+            crate::program_status::presentation_program_status(pid_str, sid_str)
         } else {
             None
         }
         .or_else(|| {
             crate::program_status::native_program_status(
                 session,
-                &activity,
+                activity,
                 attention_kind.as_deref(),
                 awaiting_approval,
                 questions + needs_you,
@@ -788,7 +940,7 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         }
     }
     output.insert("zmxName".to_string(), value_field(session, "zmxName"));
-    Value::Object(output)
+    (Value::Object(output), clock_dependent)
 }
 
 pub(crate) fn session_meaningful_activity_at(session: &Value, generated_at: &str) -> String {
@@ -872,13 +1024,20 @@ CDXC:StateSync 2026-06-22-06:36:
 Presentation snapshots are active-focused state, not full stopped history. Match TypeScript by keeping all active sessions, capping explicitly pinned/favorite/tagged stopped rows to the first 20 per project by presentation sort key, and treating null or empty tags as absent.
 */
 pub(crate) fn select_presentation_sessions(sessions: Vec<Value>) -> Vec<Value> {
+    select_presentation_sessions_generic(sessions)
+}
+
+pub(crate) fn select_presentation_sessions_generic<S: std::borrow::Borrow<Value>>(
+    sessions: Vec<S>,
+) -> Vec<S> {
     const RECENT_STOPPED_LIMIT_PER_PROJECT: usize = 20;
     let mut active = Vec::new();
     let mut pinned_stopped = Vec::new();
     for session in sessions {
-        if is_active(&session) {
+        let value = session.borrow();
+        if is_active(value) {
             active.push(session);
-        } else if should_include_presentation_session(&session) {
+        } else if should_include_presentation_session(value) {
             pinned_stopped.push(session);
         }
     }
@@ -891,7 +1050,7 @@ pub(crate) fn select_presentation_sessions(sessions: Vec<Value>) -> Vec<Value> {
     re-sorts the returned rows for display (snapshot.rs), so selection order
     here does not leak.
     */
-    pinned_stopped.sort_by_key(|session| std::cmp::Reverse(last_active_at(session)));
+    pinned_stopped.sort_by_key(|session| std::cmp::Reverse(last_active_at(session.borrow())));
     active.extend(
         pinned_stopped
             .into_iter()

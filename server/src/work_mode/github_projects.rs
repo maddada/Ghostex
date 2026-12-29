@@ -343,6 +343,7 @@ pub(crate) fn refresh_github_project_items(cwd: &str, number: u64) -> bool {
                 fetched_at: Instant::now(),
             },
         );
+        super::note_presentation_changed();
     }
     true
 }
@@ -478,6 +479,7 @@ pub(crate) fn refresh_github_project(owner: &str, number: u64) -> bool {
                 fetched_at: Instant::now(),
             },
         );
+        super::note_presentation_changed();
     }
     true
 }

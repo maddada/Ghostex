@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
@@ -15,6 +16,11 @@ struct CachedHosts {
 }
 
 static CACHE: Mutex<Option<CachedHosts>> = Mutex::new(None);
+static GLAB_HOSTS_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn glab_hosts_generation() -> u64 {
+    GLAB_HOSTS_GEN.load(Ordering::Acquire)
+}
 
 /// Whether `host` (lowercase, no port) is a host `glab` is configured for.
 pub(crate) fn glab_knows_host(host: &str) -> bool {
@@ -50,6 +56,7 @@ pub(crate) fn glab_knows_host(host: &str) -> bool {
             modified,
             hosts,
         });
+        GLAB_HOSTS_GEN.fetch_add(1, Ordering::AcqRel);
     }
     cache
         .as_ref()

@@ -1,6 +1,9 @@
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
     time::Instant,
 };
 
@@ -411,6 +414,16 @@ fn project_git_remote_cache() -> &'static Mutex<ProjectGitRemoteCache> {
     CACHE.get_or_init(|| Mutex::new(ProjectGitRemoteCache::default()))
 }
 
+static PROJECT_GIT_REMOTE_CACHE_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn cache_generation() -> u64 {
+    PROJECT_GIT_REMOTE_CACHE_GEN.load(Ordering::Acquire)
+}
+
+fn note_cache_changed() {
+    PROJECT_GIT_REMOTE_CACHE_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
 fn monotonic_now_ms() -> i64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as i64
@@ -419,13 +432,17 @@ fn monotonic_now_ms() -> i64 {
 /// Runs one pass against the process-wide cache with the real git prober.
 /// Blocking: callers must be on a blocking worker, never on a request path.
 pub fn refresh_project_git_remote_cache(paths: &[String], enabled: bool) -> Vec<String> {
-    run_project_git_remote_refresh_pass(
+    let changed = run_project_git_remote_refresh_pass(
         project_git_remote_cache(),
         paths,
         &SystemProjectGitRemoteProber,
         monotonic_now_ms(),
         enabled,
-    )
+    );
+    if !changed.is_empty() {
+        note_cache_changed();
+    }
+    changed
 }
 
 /// Runs one refresh pass and also returns the definitive probe outcomes to persist in SQLite.
@@ -433,13 +450,17 @@ pub fn refresh_project_git_remote_cache_with_results(
     paths: &[String],
     enabled: bool,
 ) -> (Vec<String>, Vec<(String, Option<ProjectGitRemote>)>) {
-    run_project_git_remote_refresh_pass_detailed(
+    let (changed, results) = run_project_git_remote_refresh_pass_detailed(
         project_git_remote_cache(),
         paths,
         &SystemProjectGitRemoteProber,
         monotonic_now_ms(),
         enabled,
-    )
+    );
+    if !changed.is_empty() {
+        note_cache_changed();
+    }
+    (changed, results)
 }
 
 /// Seeds the in-memory cache from SQLite at startup before `startup_gate.open()`, so the very
@@ -471,6 +492,7 @@ pub fn seed_project_git_remote_cache_from_db(db: &Connection) {
         });
         cache.seed_persisted(&path, remote);
     }
+    note_cache_changed();
 }
 
 /// Persists changed or missing definitive probe outcomes to SQLite and prunes rows for projects
@@ -614,6 +636,7 @@ pub fn ensure_published_project_git_remote_probed_and_persist(
     };
     if let Ok(mut cache) = project_git_remote_cache().lock() {
         cache.set(&path, remote.clone(), monotonic_now_ms());
+        note_cache_changed();
     }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let (is_git_repo, origin_url, repository_root_path) = match remote {
@@ -730,11 +753,13 @@ pub fn ensure_project_git_remote_probed(project: &Value, enabled: bool) {
         ProjectGitRemoteProbeOutcome::Repository(remote) => {
             if let Ok(mut cache) = project_git_remote_cache().lock() {
                 cache.set(&path, Some(remote), monotonic_now_ms());
+                note_cache_changed();
             }
         }
         ProjectGitRemoteProbeOutcome::NotARepository => {
             if let Ok(mut cache) = project_git_remote_cache().lock() {
                 cache.set(&path, None, monotonic_now_ms());
+                note_cache_changed();
             }
         }
         ProjectGitRemoteProbeOutcome::TransientError => {
@@ -779,6 +804,7 @@ pub fn ensure_published_project_git_remote_probed(project: &Value, enabled: bool
 pub fn set_cached_project_git_remote_for_test(path: &str, remote: Option<ProjectGitRemote>) {
     if let Ok(mut cache) = project_git_remote_cache().lock() {
         cache.set(path, remote, monotonic_now_ms());
+        note_cache_changed();
     }
 }
 
@@ -790,6 +816,7 @@ pub fn set_cached_project_git_remote_for_test(path: &str, remote: Option<Project
 pub fn forget_cached_project_git_remote_for_test(path: &str) {
     if let Ok(mut cache) = project_git_remote_cache().lock() {
         cache.entries.remove(path);
+        note_cache_changed();
     }
 }
 

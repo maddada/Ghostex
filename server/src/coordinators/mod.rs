@@ -175,8 +175,10 @@ pub(crate) use own_rows::*;
 pub use panel::*;
 pub use playbook::*;
 pub(crate) use playbook::{read_metadata, write_metadata};
-pub(crate) use presentation::insert_coordinator_presentation_payload_with_raw_sessions;
 pub use presentation::*;
+pub(crate) use presentation::{
+    insert_coordinator_presentation_payload_with_raw_sessions, CoordinatorSnapshotData,
+};
 pub(crate) use progress_row::{
     note_remote_thread_progress, note_thread_progress, set_thread_progress_line,
 };

@@ -52,6 +52,7 @@ mod refresh;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use commands::gh_cli_generation;
 pub use commands::*;
 pub use git_plumbing::*;
 pub(crate) use git_stamp::{
@@ -59,4 +60,5 @@ pub(crate) use git_stamp::{
 };
 pub use model::*;
 pub(crate) use pull_request_batch::probe_pull_requests_batched;
+pub(crate) use refresh::cache_generation;
 pub use refresh::*;

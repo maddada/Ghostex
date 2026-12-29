@@ -3,7 +3,7 @@ pub(crate) mod kept_session;
 pub mod project;
 mod project_cache;
 pub(crate) use project_cache::{
-    slim_project, slim_project_with_chosen_icon_ref, ListProjectsResult,
+    slim_project, slim_project_with_chosen_icon_ref, ListProjectsResult, ProjectSet,
 };
 pub mod prompts_appdata;
 mod prompts_sessions;

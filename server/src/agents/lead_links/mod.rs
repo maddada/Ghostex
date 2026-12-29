@@ -1263,18 +1263,100 @@ fn insert_projection(session: &mut Value, links: &[LeadLink]) {
     }
 }
 
+/// O(L)-indexed local + remote lead link lookup for presentation snapshots.
+pub(crate) struct LeadLinksSnapshotData {
+    by_linked: std::collections::HashMap<SessionKey, SessionKey>,
+    local_count_by_lead: std::collections::HashMap<SessionKey, usize>,
+    remote_by_lead: std::collections::HashMap<SessionKey, Vec<Value>>,
+}
+
+impl LeadLinksSnapshotData {
+    pub(crate) fn load(db: &Connection) -> Self {
+        let local_links = list_lead_links(db).unwrap_or_default();
+        let mut by_linked = std::collections::HashMap::with_capacity(local_links.len());
+        let mut local_count_by_lead: std::collections::HashMap<SessionKey, usize> =
+            std::collections::HashMap::new();
+        for link in local_links {
+            let lead_key = link.lead_key();
+            *local_count_by_lead.entry(lead_key.clone()).or_insert(0) += 1;
+            by_linked.entry(link.key()).or_insert(lead_key);
+        }
+        let remote_links = list_remote_lead_links(db);
+        let mut remote_by_lead: std::collections::HashMap<SessionKey, Vec<Value>> =
+            std::collections::HashMap::new();
+        for link in &remote_links {
+            remote_by_lead
+                .entry(link.lead_key())
+                .or_default()
+                .push(json!({
+                    "serverId": link.server_id,
+                    "projectId": link.project_id,
+                    "sessionId": link.session_id,
+                    "threadState": link.state(),
+                }));
+        }
+        Self {
+            by_linked,
+            local_count_by_lead,
+            remote_by_lead,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_linked.is_empty()
+            && self.local_count_by_lead.is_empty()
+            && self.remote_by_lead.is_empty()
+    }
+
+    pub(crate) fn involved_keys(&self) -> std::collections::HashSet<SessionKey> {
+        let mut keys: std::collections::HashSet<SessionKey> =
+            self.by_linked.keys().cloned().collect();
+        keys.extend(self.local_count_by_lead.keys().cloned());
+        keys.extend(self.remote_by_lead.keys().cloned());
+        keys
+    }
+
+    pub(crate) fn apply_to_session(&self, session: &mut Value) {
+        if self.is_empty() {
+            return;
+        }
+        let Some(object) = session.as_object_mut() else {
+            return;
+        };
+        let key = session_key(object);
+        if let Some(lead) = self.by_linked.get(&key) {
+            object.insert("leadProjectId".to_string(), json!(lead.0));
+            object.insert("leadSessionId".to_string(), json!(lead.1));
+        }
+        let local_count = self.local_count_by_lead.get(&key).copied().unwrap_or(0);
+        if local_count > 0 {
+            object.insert("isLead".to_string(), json!(true));
+            object.insert("leadLinkCount".to_string(), json!(local_count));
+        }
+        if let Some(remote_rows) = self.remote_by_lead.get(&key) {
+            let total = (local_count as u64) + (remote_rows.len() as u64);
+            object.insert("isLead".to_string(), Value::Bool(true));
+            object.insert("leadLinkCount".to_string(), json!(total));
+            object.insert(
+                "leadRemoteLinks".to_string(),
+                Value::Array(remote_rows.clone()),
+            );
+        }
+    }
+}
+
 /// Adds the lead link fields to every session of a presentation snapshot.
 pub fn insert_lead_presentation_payload(snapshot: &mut Value, db: &Connection) {
-    let links = list_lead_links(db).unwrap_or_default();
+    let data = LeadLinksSnapshotData::load(db);
+    if data.is_empty() {
+        return;
+    }
     let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
         return;
     };
-    if !links.is_empty() {
-        for session in sessions.iter_mut() {
-            insert_projection(session, &links);
-        }
+    for session in sessions.iter_mut() {
+        data.apply_to_session(session);
     }
-    insert_remote_lead_presentation_payload(db, sessions);
 }
 
 /// The same fields on one presentation session (a delta).

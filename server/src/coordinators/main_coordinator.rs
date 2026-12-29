@@ -9,7 +9,8 @@
 //! User: "we need ability to set 1 coordinator for each project as a main coordinator for that machine. first one created in a project per machine gets this label but i should be able to give it to another coordinator on that machine by right clicking on it. this just helps agents know which coordinator to contact". One main per project per gxserver. The user's pick is kept in `metadata` (`mainCoordinator:<projectId>`); without a pick that still stands, the oldest coordinator of the project that is not closed is the main one, and that answer is kept as the pick. So the first coordinator created in a project gets the label, an install that had coordinators before gets the oldest one, and closing or deleting the main one passes the label to the oldest one left (none left: no main). Chief of Staff and GBot chats are never a project's main coordinator.
 //! SEE-ALSO: server/src/ghostex_cli/agents/main_coordinator.rs (the CLI that reaches it), packages/gx-core/src/sidebar_menu/session.rs ("Make Main Coordinator" in the Coordinator submenu), apps/mobile/app/src/screens/sessions-screen/use-sessions-screen-menus.tsx (the phone's long-press item).
 
-use std::collections::BTreeMap;
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
@@ -56,6 +57,50 @@ fn write(
     Ok(())
 }
 
+/// All `mainCoordinator:<projectId>` metadata rows in one query.
+fn all_stored(db: &Connection) -> HashMap<String, String> {
+    let Ok(mut statement) =
+        db.prepare_cached("SELECT key, value FROM metadata WHERE key LIKE 'mainCoordinator:%'")
+    else {
+        return HashMap::new();
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return HashMap::new();
+    };
+    rows.filter_map(Result::ok)
+        .filter_map(|(key, value)| {
+            key.strip_prefix(KEY_PREFIX)
+                .map(|project_id| (project_id.to_string(), value))
+        })
+        .collect()
+}
+
+/// All `mainCoordinatorPicked:<projectId>` rows as `(projectId, sessionId) -> updatedAt` in one query.
+pub(super) fn all_picked_at(db: &Connection) -> HashMap<SessionKey, String> {
+    let Ok(mut statement) = db.prepare_cached(
+        "SELECT key, value, updatedAt FROM metadata WHERE key LIKE 'mainCoordinatorPicked:%'",
+    ) else {
+        return HashMap::new();
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    }) else {
+        return HashMap::new();
+    };
+    rows.filter_map(Result::ok)
+        .filter_map(|(key, session_id, updated_at)| {
+            key.strip_prefix(PICKED_KEY_PREFIX)
+                .map(|project_id| ((project_id.to_string(), session_id), updated_at))
+        })
+        .collect()
+}
+
 /// When the user made `main` its project's main coordinator; `None` when Ghostex filled it in.
 pub(crate) fn picked_at(db: &Connection, main: &SessionKey) -> Option<String> {
     db.query_row(
@@ -87,21 +132,78 @@ fn pick_time(after: Option<&str>) -> String {
 
 /// A coordinator that can carry the label: its session is still there and not closed, and it is
 /// neither Chief of Staff nor a GBot's chat.
+fn can_be_main_key<S: Borrow<Value>>(
+    key: &SessionKey,
+    repository: &DomainRepository<'_>,
+    chief: Option<&SessionKey>,
+    raw_sessions: Option<&HashMap<SessionKey, S>>,
+) -> bool {
+    if chief == Some(key) {
+        return false;
+    }
+    let fetched;
+    let session: &Value = match raw_sessions.and_then(|map| map.get(key)) {
+        Some(existing) => existing.borrow(),
+        None => {
+            let Ok(Some(row)) = repository.get_shared_session(&key.0, &key.1) else {
+                return false;
+            };
+            fetched = row;
+            &fetched
+        }
+    };
+    // A GBot's chat carries `runtimeSettings.gbot` (gbots/session.rs `CHAT_KEY`).
+    crate::presentation::effective_lifecycle_state(session) != "stopped"
+        && session.pointer("/runtimeSettings/gbot").is_none()
+}
+
 fn can_be_main(
     record: &CoordinatorRecord,
     repository: &DomainRepository<'_>,
     chief: Option<&SessionKey>,
 ) -> bool {
-    if chief == Some(&record.key()) {
-        return false;
+    can_be_main_key::<Value>(&record.key(), repository, chief, None)
+}
+
+/// Every project's main coordinator from already-loaded ordered coordinator keys, using
+/// `raw_sessions` when available and reading all `mainCoordinator:*` picks in one SQLite query.
+pub(super) fn main_coordinators_from_keys<S: Borrow<Value>>(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    ordered_keys: &[SessionKey],
+    chief: Option<&SessionKey>,
+    raw_sessions: Option<&HashMap<SessionKey, S>>,
+) -> BTreeMap<String, String> {
+    if ordered_keys.is_empty() {
+        return BTreeMap::new();
     }
-    let Ok(Some(session)) = repository.get_shared_session(&record.project_id, &record.session_id)
-    else {
-        return false;
-    };
-    // A GBot's chat carries `runtimeSettings.gbot` (gbots/session.rs `CHAT_KEY`).
-    crate::presentation::effective_lifecycle_state(&session) != "stopped"
-        && session.pointer("/runtimeSettings/gbot").is_none()
+    let mut candidates: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for key in ordered_keys {
+        if can_be_main_key(key, repository, chief, raw_sessions) {
+            candidates
+                .entry(key.0.clone())
+                .or_default()
+                .push(key.1.clone());
+        }
+    }
+    if candidates.is_empty() {
+        return BTreeMap::new();
+    }
+    let stored_map = all_stored(db);
+    candidates
+        .into_iter()
+        .map(|(project_id, sessions)| {
+            let picked = stored_map
+                .get(&project_id)
+                .filter(|picked| sessions.contains(*picked))
+                .cloned();
+            let main = picked.clone().unwrap_or_else(|| sessions[0].clone());
+            if picked.is_none() {
+                let _ = store(db, &project_id, &main);
+            }
+            (project_id, main)
+        })
+        .collect()
 }
 
 /// Every project's main coordinator, by project id (`only`: just that project's). Keeps the

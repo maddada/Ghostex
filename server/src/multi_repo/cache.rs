@@ -9,6 +9,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -131,6 +132,16 @@ impl CacheEntry {
 fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
     static CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+static MULTI_REPO_CACHE_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn cache_generation() -> u64 {
+    MULTI_REPO_CACHE_GEN.load(Ordering::Acquire)
+}
+
+fn note_cache_changed() {
+    MULTI_REPO_CACHE_GEN.fetch_add(1, Ordering::AcqRel);
 }
 
 fn key(path: &str) -> String {
@@ -322,6 +333,11 @@ fn store_outcome(
         } else {
             previous_requested
         };
+        let changed = published_repos_signature(
+            &cache
+                .get(normalized_key)
+                .and_then(|entry| entry.set.clone()),
+        ) != published_repos_signature(&outcome.set);
         cache.insert(
             normalized_key.to_string(),
             CacheEntry {
@@ -336,6 +352,9 @@ fn store_outcome(
                 set: outcome.set,
             },
         );
+        if changed {
+            note_cache_changed();
+        }
     }
 }
 
@@ -376,7 +395,9 @@ pub fn is_cached(path: &str) -> bool {
 /// Forgets `path`, so the next read goes to the disk (after making or removing a session folder).
 pub fn forget(path: &str) {
     if let Ok(mut cache) = cache().lock() {
-        cache.remove(&key(path));
+        if cache.remove(&key(path)).is_some() {
+            note_cache_changed();
+        }
     }
 }
 

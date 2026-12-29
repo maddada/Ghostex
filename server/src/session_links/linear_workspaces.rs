@@ -43,7 +43,10 @@ pub(crate) fn remember_linear_workspace(url: &str) {
         return;
     };
     if let Ok(mut workspaces) = workspaces().lock() {
-        workspaces.insert(team_of(&identifier).to_string(), workspace);
+        let prev = workspaces.insert(team_of(&identifier).to_string(), workspace.clone());
+        if prev.as_deref() != Some(workspace.as_str()) {
+            super::note_presentation_changed();
+        }
     }
 }
 

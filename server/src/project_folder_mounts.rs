@@ -12,6 +12,7 @@
 //! and symlinks are followed only while they sit on the startup disk. An unplugged drive needs no
 //! read of the drive: its `/Volumes/<name>` is then a plain path on the startup disk.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -31,16 +32,39 @@ pub(crate) enum WatchRead {
 #[derive(Clone, Debug)]
 pub(crate) struct Mount {
     point: PathBuf,
+    components: usize,
     /// The startup disk (the root and, on a Mac, its /System/Volumes/* siblings).
     startup: bool,
     network: bool,
 }
 
-/// The mount table, or `None` where it can't be read without touching a file system.
-/// Callers that project many projects in one pass take one snapshot and reuse it across that pass
-/// so the kernel mount table is read once per pass without retaining a cross-pass stale window.
+impl Mount {
+    fn new(point: PathBuf, startup: bool, network: bool) -> Self {
+        let components = point.components().count();
+        Self {
+            point,
+            components,
+            startup,
+            network,
+        }
+    }
+}
+
+/// The mount table, sorted by descending component count (breaking ties by later mount order so
+/// the first prefix match equals `max_by_key`), or `None` where it can't be read without touching
+/// a file system. Callers that project many projects in one pass take one snapshot and reuse it
+/// across that pass so the kernel mount table is read once per pass without retaining a cross-pass
+/// stale window.
 pub(crate) fn mounts() -> Option<Vec<Mount>> {
-    platform_mounts()
+    let mut list = platform_mounts()?;
+    // Preserve `Iterator::max_by_key` tie-breaking (last wins) by sorting with `(Reverse(components), Reverse(index))`.
+    let mut indexed: Vec<(usize, Mount)> = list.drain(..).enumerate().collect();
+    indexed.sort_by(|(idx_a, a), (idx_b, b)| {
+        b.components
+            .cmp(&a.components)
+            .then_with(|| idx_b.cmp(idx_a))
+    });
+    Some(indexed.into_iter().map(|(_, mount)| mount).collect())
 }
 
 #[cfg(target_os = "macos")]
@@ -61,11 +85,11 @@ fn platform_mounts() -> Option<Vec<Mount>> {
                     .to_string_lossy()
                     .into_owned();
                 let local = entry.f_flags & (libc::MNT_LOCAL as u32) != 0;
-                Mount {
-                    startup: point == "/" || point.starts_with("/System/Volumes/"),
-                    network: !local,
-                    point: PathBuf::from(point),
-                }
+                Mount::new(
+                    PathBuf::from(&point),
+                    point == "/" || point.starts_with("/System/Volumes/"),
+                    !local,
+                )
             })
             .collect(),
     )
@@ -99,11 +123,11 @@ fn platform_mounts() -> Option<Vec<Mount>> {
                 let removable_place = point.starts_with("/media/")
                     || point.starts_with("/run/media/")
                     || point.starts_with("/mnt/");
-                Some(Mount {
-                    startup: !removable_place && !NETWORK.contains(&kind),
-                    network: NETWORK.contains(&kind),
-                    point: PathBuf::from(point),
-                })
+                Some(Mount::new(
+                    PathBuf::from(point),
+                    !removable_place && !NETWORK.contains(&kind),
+                    NETWORK.contains(&kind),
+                ))
             })
             .collect(),
     )
@@ -114,11 +138,11 @@ fn platform_mounts() -> Option<Vec<Mount>> {
 #[cfg(windows)]
 fn platform_mounts() -> Option<Vec<Mount>> {
     let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
-    Some(vec![Mount {
-        point: PathBuf::from(format!("{system}\\")),
-        startup: true,
-        network: false,
-    }])
+    Some(vec![Mount::new(
+        PathBuf::from(format!("{system}\\")),
+        true,
+        false,
+    )])
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -127,55 +151,109 @@ fn platform_mounts() -> Option<Vec<Mount>> {
 }
 
 /// The mount `path` sits on: the one with the longest mount point it starts with.
+/// `mounts` from [`mounts()`] is pre-sorted by descending component count, so the first match is
+/// the longest mount point (with identical tie-breaking to `max_by_key`).
 fn mount_of<'a>(path: &Path, mounts: &'a [Mount]) -> Option<&'a Mount> {
-    mounts
-        .iter()
-        .filter(|mount| path.starts_with(&mount.point))
-        .max_by_key(|mount| mount.point.components().count())
+    mounts.iter().find(|mount| path.starts_with(&mount.point))
 }
 
 fn on_startup_disk(path: &Path, mounts: &[Mount]) -> bool {
     mount_of(path, mounts).is_some_and(|mount| mount.startup)
 }
 
-/// `path` with its symlinks followed as long as each one sits on the startup disk; a link on any
-/// other disk is left as it is, unread.
-fn resolve_on_startup_disk(path: &Path, mounts: &[Mount]) -> PathBuf {
-    let parts = |path: &Path| -> Vec<OsString> {
-        path.components()
-            .map(|component| component.as_os_str().to_os_string())
-            .rev()
-            .collect()
-    };
-    let mut rest = parts(path);
-    let mut current = PathBuf::new();
-    let mut followed = 0;
-    while let Some(part) = rest.pop() {
-        if part == ".." {
-            current.pop();
-            continue;
-        }
-        let next = current.join(&part);
-        if !on_startup_disk(&next, mounts) || followed > 40 {
-            current = next;
-            continue;
-        }
-        let link = std::fs::symlink_metadata(&next)
-            .ok()
-            .filter(|meta| meta.file_type().is_symlink())
-            .and_then(|_| std::fs::read_link(&next).ok());
-        match link {
-            Some(target) => {
-                followed += 1;
-                if target.is_absolute() {
-                    current = PathBuf::new();
-                }
-                rest.extend(parts(&target));
-            }
-            None => current = next,
+/// Per-pass symlink cache scoped strictly to a single snapshot/inventory projection pass so
+/// shared ancestor prefixes (`/Users/name/dev`, `/tmp/...`) are `lstat`'d once instead of once
+/// per project, with zero cross-pass staleness.
+pub(crate) struct MountResolver<'a> {
+    mounts: Option<&'a [Mount]>,
+    symlinks: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+impl<'a> MountResolver<'a> {
+    pub(crate) fn new(mounts: Option<&'a [Mount]>) -> Self {
+        Self {
+            mounts,
+            symlinks: HashMap::new(),
         }
     }
-    current
+
+    fn read_symlink(&mut self, path: &Path) -> Option<PathBuf> {
+        if let Some(cached) = self.symlinks.get(path) {
+            return cached.clone();
+        }
+        let link = std::fs::symlink_metadata(path)
+            .ok()
+            .filter(|meta| meta.file_type().is_symlink())
+            .and_then(|_| std::fs::read_link(path).ok());
+        self.symlinks.insert(path.to_path_buf(), link.clone());
+        link
+    }
+
+    fn resolve_on_startup_disk(&mut self, path: &Path, mounts: &[Mount]) -> PathBuf {
+        let parts = |path: &Path| -> Vec<OsString> {
+            path.components()
+                .map(|component| component.as_os_str().to_os_string())
+                .rev()
+                .collect()
+        };
+        let mut rest = parts(path);
+        let mut current = PathBuf::new();
+        let mut followed = 0;
+        while let Some(part) = rest.pop() {
+            if part == ".." {
+                current.pop();
+                continue;
+            }
+            let next = current.join(&part);
+            if !on_startup_disk(&next, mounts) || followed > 40 {
+                current = next;
+                continue;
+            }
+            match self.read_symlink(&next) {
+                Some(target) => {
+                    followed += 1;
+                    if target.is_absolute() {
+                        current = PathBuf::new();
+                    }
+                    rest.extend(parts(&target));
+                }
+                None => current = next,
+            }
+        }
+        current
+    }
+
+    pub(crate) fn watch_read(&mut self, path: &str) -> (WatchRead, Option<String>) {
+        let Some(mounts) = self.mounts else {
+            return (WatchRead::Never, None);
+        };
+        let path = Path::new(path.trim());
+        let point =
+            |mount: Option<&Mount>| mount.map(|mount| mount.point.to_string_lossy().into_owned());
+        #[cfg(windows)]
+        {
+            let unc = path.to_string_lossy().starts_with(r"\\");
+            if unc {
+                return (WatchRead::Never, None);
+            }
+        }
+        if !on_startup_disk(path, mounts) {
+            let mount = mount_of(path, mounts);
+            let read = match mount {
+                Some(mount) if mount.network => WatchRead::Never,
+                _ => WatchRead::WhileMissing,
+            };
+            return (read, point(mount));
+        }
+        let real = self.resolve_on_startup_disk(path, mounts);
+        let mount = mount_of(&real, mounts);
+        let read = match mount {
+            Some(mount) if mount.startup => WatchRead::Read,
+            Some(mount) if mount.network => WatchRead::Never,
+            _ => WatchRead::WhileMissing,
+        };
+        (read, point(mount))
+    }
 }
 
 /// How the watch may treat the folder `path`, and the mount point it sits on (after following
@@ -187,33 +265,5 @@ fn resolve_on_startup_disk(path: &Path, mounts: &[Mount]) -> PathBuf {
 /// never read. The mount point is returned so the watch can see the folder moved to another mount
 /// and read it once then (project_folder_problem.rs): a share that was just mounted answers.
 pub(crate) fn watch_read(path: &str, mounts: Option<&[Mount]>) -> (WatchRead, Option<String>) {
-    let Some(mounts) = mounts else {
-        return (WatchRead::Never, None);
-    };
-    let path = Path::new(path.trim());
-    let point =
-        |mount: Option<&Mount>| mount.map(|mount| mount.point.to_string_lossy().into_owned());
-    #[cfg(windows)]
-    {
-        let unc = path.to_string_lossy().starts_with(r"\\");
-        if unc {
-            return (WatchRead::Never, None);
-        }
-    }
-    if !on_startup_disk(path, mounts) {
-        let mount = mount_of(path, mounts);
-        let read = match mount {
-            Some(mount) if mount.network => WatchRead::Never,
-            _ => WatchRead::WhileMissing,
-        };
-        return (read, point(mount));
-    }
-    let real = resolve_on_startup_disk(path, mounts);
-    let mount = mount_of(&real, mounts);
-    let read = match mount {
-        Some(mount) if mount.startup => WatchRead::Read,
-        Some(mount) if mount.network => WatchRead::Never,
-        _ => WatchRead::WhileMissing,
-    };
-    (read, point(mount))
+    MountResolver::new(mounts).watch_read(path)
 }

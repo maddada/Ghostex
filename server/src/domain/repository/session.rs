@@ -877,6 +877,22 @@ impl<'a> DomainRepository<'a> {
             .collect()
     }
 
+    /// `list_presentation_sessions` returning shared `Arc<Value>` rows straight from `kept_session`
+    /// so presentation snapshot rebuilds neither deep-clone unchanged raw session JSON trees nor
+    /// lose `Arc::ptr_eq` identity on unchanged rows.
+    pub(crate) fn list_presentation_sessions_shared(&self) -> DomainResult<Vec<Arc<Value>>> {
+        if let Some(sessions) =
+            super::kept_session::list_kept_sessions(self.db, &self.server_id, Listed::Presented)
+        {
+            return sessions;
+        }
+        Ok(self
+            .list_presentation_sessions()?
+            .into_iter()
+            .map(Arc::new)
+            .collect())
+    }
+
     /// `list_presentation_sessions` narrowed to `keys` (project id, session id): the same rows the
     /// full list holds for those sessions, read by key instead of listing the whole registry.
     pub fn list_presentation_sessions_for(

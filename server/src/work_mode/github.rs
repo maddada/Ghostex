@@ -176,6 +176,7 @@ pub(crate) fn seed_work_github(
             .pull_requests
             .insert(key, Cached::now(Some(pull_request)));
     }
+    super::note_presentation_changed();
 }
 
 /// Re-reads a checkout's repo when stale (a local `git remote`, no network).
@@ -207,6 +208,7 @@ pub(crate) fn refresh_work_repo(cwd: &str) {
         cache
             .gitlab_projects
             .insert(cwd.to_string(), Cached::now(gitlab));
+        super::note_presentation_changed();
     }
 }
 
@@ -265,6 +267,7 @@ pub(crate) fn remember_work_pull_request(info: WorkPullRequestInfo) -> bool {
         return false;
     }
     cache.pull_requests.insert(url, Cached::now(Some(info)));
+    super::note_presentation_changed();
     true
 }
 
@@ -293,6 +296,7 @@ pub(crate) fn refresh_work_pull_request(cwd: &str, selector: &str) -> bool {
     .and_then(|output| parse_pull_request(&output));
     if let Ok(mut cache) = cache().lock() {
         cache.pull_requests.insert(key, Cached::now(info));
+        super::note_presentation_changed();
     }
     true
 }
@@ -350,6 +354,7 @@ pub(crate) fn refresh_work_github_issue_selector(cwd: &str, selector: &str) -> b
     });
     if let Ok(mut cache) = cache().lock() {
         cache.issues.insert(key, Cached::now(info));
+        super::note_presentation_changed();
     }
     true
 }

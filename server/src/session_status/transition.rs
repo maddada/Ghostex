@@ -606,7 +606,10 @@ pub(super) fn states_equal_ignoring_meaningful_clock(
     left == right
 }
 
-fn working_stint_is_meaningful(working_started_at: Option<&str>, stint_end_ms: i64) -> bool {
+pub(super) fn working_stint_is_meaningful(
+    working_started_at: Option<&str>,
+    stint_end_ms: i64,
+) -> bool {
     working_started_at
         .and_then(parse_iso_ms)
         .map(|started| stint_end_ms - started >= MIN_MEANINGFUL_WORKING_DURATION_MS)

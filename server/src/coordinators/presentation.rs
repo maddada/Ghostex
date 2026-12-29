@@ -1,14 +1,19 @@
 //! The coordinator fields every client reads from a presentation session.
 
-use std::collections::{BTreeSet, HashMap};
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::records::{list_coordinators, read_coordinator, read_thread, SessionKey, ThreadRecord};
+use super::kept::{KeptCoordinators, KeptThreads};
+use super::records::{read_coordinator, read_thread, SessionKey, ThreadRecord};
 use super::state::ThreadProgress;
 use crate::domain::DomainRepository;
 use crate::presentation::now_iso;
+use crate::storage::kept_rows::kept;
 
 /// CDXC:Coordinators 2026-09-30 WHY:
 /// Clients nest threads under their coordinator and group them by state from these fields alone. Every field is computed from the session's OWN row plus its coordinator link, so the per-row caches in gx-core stay valid and the fields refresh with every delta the session already publishes (a hook flipping it to working republishes its state too). Present-only keys: a session that is neither a coordinator nor a thread carries none of them, exactly like a daemon that predates the feature.
@@ -87,6 +92,254 @@ pub fn insert_coordinator_presentation_payload(
     repository: &DomainRepository<'_>,
 ) {
     insert_coordinator_presentation_payload_with_raw_sessions(snapshot, db, repository, None);
+}
+
+/// Pre-loaded coordinator & thread metadata for full and incremental presentation snapshots.
+///
+/// Uses `KeptCoordinators::keys()` (skipping `memoryJson` parsing), `KeptThreads.by_key` (skipping
+/// merge-sorting all resolved threads), hoisted `v2_rollout` silenced keys, and single-query batch
+/// reads for `mainCoordinator:*` and `mainCoordinatorPicked:*`.
+pub(crate) struct CoordinatorSnapshotData {
+    coordinator_keys_ordered: Vec<SessionKey>,
+    coordinator_keys: BTreeSet<SessionKey>,
+    threads_by_key: HashMap<SessionKey, Arc<ThreadRecord>>,
+    chief: Option<SessionKey>,
+    mains: BTreeMap<String, String>,
+    main_picked_at: HashMap<SessionKey, String>,
+    v1_silenced: HashSet<SessionKey>,
+    all_work_items: HashMap<SessionKey, Arc<Vec<super::WorkItem>>>,
+    remote_threads_by_coordinator: HashMap<SessionKey, Value>,
+}
+
+fn read_coordinator_keys_ordered(db: &Connection) -> Option<Vec<SessionKey>> {
+    if let Some(kept) = kept::<KeptCoordinators>(db) {
+        return Some(kept.keys());
+    }
+    let mut statement = db
+        .prepare_cached("SELECT projectId, sessionId FROM coordinators ORDER BY createdAt, rowid")
+        .ok()?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .ok()?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .ok()?;
+    Some(rows)
+}
+
+fn read_threads_by_key(db: &Connection) -> Option<HashMap<SessionKey, Arc<ThreadRecord>>> {
+    if let Some(kept) = kept::<KeptThreads>(db) {
+        return Some(kept.by_key.clone());
+    }
+    let all_threads = super::read_all_threads(db).ok()?;
+    Some(
+        all_threads
+            .ordered()
+            .into_iter()
+            .map(|thread| {
+                (
+                    (thread.project_id.clone(), thread.session_id.clone()),
+                    Arc::new(thread.clone()),
+                )
+            })
+            .collect(),
+    )
+}
+
+impl CoordinatorSnapshotData {
+    pub(crate) fn load<S: Borrow<Value>>(
+        db: &Connection,
+        repository: &DomainRepository<'_>,
+        raw_sessions: Option<&HashMap<SessionKey, S>>,
+    ) -> Option<Self> {
+        let coordinator_keys_ordered = read_coordinator_keys_ordered(db)?;
+        let threads_by_key = read_threads_by_key(db)?;
+        let coordinator_keys: BTreeSet<SessionKey> =
+            coordinator_keys_ordered.iter().cloned().collect();
+        if coordinator_keys.is_empty() && threads_by_key.is_empty() {
+            return Some(Self {
+                coordinator_keys_ordered,
+                coordinator_keys,
+                threads_by_key,
+                chief: None,
+                mains: BTreeMap::new(),
+                main_picked_at: HashMap::new(),
+                v1_silenced: HashSet::new(),
+                all_work_items: HashMap::new(),
+                remote_threads_by_coordinator: HashMap::new(),
+            });
+        }
+        let chief = crate::chief::read_record(db).map(|record| record.key());
+        let mains = super::main_coordinator::main_coordinators_from_keys(
+            db,
+            repository,
+            &coordinator_keys_ordered,
+            chief.as_ref(),
+            raw_sessions,
+        );
+        let main_picked_at = if mains.is_empty() {
+            HashMap::new()
+        } else {
+            super::main_coordinator::all_picked_at(db)
+        };
+        let v1_silenced = if coordinator_keys.is_empty() {
+            HashSet::new()
+        } else {
+            super::v2_rollout::silenced_coordinator_keys(db)
+        };
+        let all_work_items = if coordinator_keys.is_empty() {
+            HashMap::new()
+        } else {
+            super::work::list_all_work_items(db)
+        };
+        let remote_threads_by_coordinator = if coordinator_keys.is_empty() {
+            HashMap::new()
+        } else {
+            super::remote_threads::cached_remote_threads_presentation_by_coordinator(db)
+        };
+        Some(Self {
+            coordinator_keys_ordered,
+            coordinator_keys,
+            threads_by_key,
+            chief,
+            mains,
+            main_picked_at,
+            v1_silenced,
+            all_work_items,
+            remote_threads_by_coordinator,
+        })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.coordinator_keys.is_empty() && self.threads_by_key.is_empty()
+    }
+
+    pub(crate) fn is_coordinator(&self, key: &SessionKey) -> bool {
+        self.coordinator_keys.contains(key)
+    }
+
+    pub(crate) fn coordinator_keys_in_project<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> impl Iterator<Item = &'a SessionKey> + 'a {
+        self.coordinator_keys
+            .iter()
+            .filter(move |key| key.0 == project_id)
+    }
+
+    pub(crate) fn involved_keys(&self) -> HashSet<SessionKey> {
+        let mut keys: HashSet<SessionKey> = self.coordinator_keys.iter().cloned().collect();
+        keys.extend(self.threads_by_key.keys().cloned());
+        keys
+    }
+
+    pub(crate) fn refresh_mains<S: Borrow<Value>>(
+        &mut self,
+        db: &Connection,
+        repository: &DomainRepository<'_>,
+        raw_sessions: Option<&HashMap<SessionKey, S>>,
+    ) {
+        self.mains = super::main_coordinator::main_coordinators_from_keys(
+            db,
+            repository,
+            &self.coordinator_keys_ordered,
+            self.chief.as_ref(),
+            raw_sessions,
+        );
+        self.main_picked_at = if self.mains.is_empty() {
+            HashMap::new()
+        } else {
+            super::main_coordinator::all_picked_at(db)
+        };
+    }
+
+    /// Applies coordinator and thread fields onto `session`. Returns `(is_coordinator,
+    /// clock_dependent)` where `clock_dependent` is true when `lastMessage` (Gx Air) or a
+    /// future-snoozed work-item ask depends on wall clock / transcript state.
+    pub(crate) fn apply_to_session(
+        &self,
+        db: &Connection,
+        repository: &DomainRepository<'_>,
+        session: &mut Value,
+        raw_session: Option<&Value>,
+        generated_at: &str,
+        now_utc: DateTime<Utc>,
+    ) -> (bool, bool) {
+        if self.is_empty() {
+            return (false, false);
+        }
+        let key = session_key(session);
+        let thread = self.threads_by_key.get(&key).map(Arc::as_ref);
+        let is_coordinator = self.coordinator_keys.contains(&key);
+        if !is_coordinator && thread.is_none() {
+            return (false, false);
+        }
+        let fetched_raw;
+        let raw = if thread.is_some()
+            || (is_coordinator
+                && session.get("lifecycleState").and_then(Value::as_str) == Some("sleeping"))
+        {
+            match raw_session {
+                Some(existing) => Some(existing),
+                None => {
+                    fetched_raw = repository.get_session(&key.0, &key.1).ok().flatten();
+                    fetched_raw.as_ref()
+                }
+            }
+        } else {
+            None
+        };
+        let is_main = super::main_coordinator::is_main_in(&self.mains, session);
+        let picked_at = is_main
+            .then(|| self.main_picked_at.get(&key).cloned())
+            .flatten();
+        insert_fields(
+            session,
+            is_coordinator,
+            self.chief.as_ref() == Some(&key),
+            is_main,
+            picked_at,
+            thread.map(|thread| (thread, raw)),
+            generated_at,
+        );
+        let mut clock_dependent = false;
+        if is_coordinator {
+            if super::gx_air_on() {
+                clock_dependent = true;
+                super::last_line::insert_last_line(session, repository, &key, raw);
+            }
+            if let Some(remote_threads) = self.remote_threads_by_coordinator.get(&key) {
+                if let Some(object) = session.as_object_mut() {
+                    object.insert(
+                        "coordinatorRemoteThreads".to_string(),
+                        remote_threads.clone(),
+                    );
+                }
+            }
+            if self.v1_silenced.contains(&key) {
+                silence_presentation_coordinator(session);
+            } else {
+                let items = self.all_work_items.get(&key).map(|items| items.as_slice());
+                let (unsnoozed_asks, has_snoozed_open) = match items {
+                    Some(items) => super::waiting_asks::open_unsnoozed_ask_count_for_items(
+                        db,
+                        &key,
+                        items,
+                        raw_session.or(raw),
+                        now_utc,
+                    ),
+                    None => (0, false),
+                };
+                if has_snoozed_open {
+                    clock_dependent = true;
+                }
+                add_coordinator_open_questions(session, unsnoozed_asks, raw);
+                set_session_coordinator_turn_needs_you_with_items(session, items);
+            }
+        }
+        (is_coordinator, clock_dependent)
+    }
 }
 
 /// Adds the coordinator fields to every session of a presentation snapshot, reusing the raw
@@ -174,116 +427,18 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
         }
         return;
     }
-    let Ok(coordinators) = list_coordinators(db) else {
+    let Some(data) = CoordinatorSnapshotData::load(db, repository, raw_sessions) else {
         return;
     };
-    // CDXC:Coordinators 2026-11-10 WHY: every snapshot read all 1,104 thread rows (3.9 MB of
-    // text) for the few its sessions are; the resolved ones now come from memory unless one
-    // changed (thread_reads.rs).
-    let Ok(all_threads) = super::read_all_threads(db) else {
-        return;
-    };
-    if coordinators.is_empty() && all_threads.is_empty() {
+    if data.is_empty() {
         return;
     }
-    let coordinator_keys = coordinators
-        .iter()
-        .map(|record| record.key())
-        .collect::<BTreeSet<_>>();
-    let threads = all_threads
-        .ordered()
-        .into_iter()
-        .map(|thread| {
-            (
-                (thread.project_id.as_str(), thread.session_id.as_str()),
-                thread,
-            )
-        })
-        .collect::<HashMap<_, _>>();
     let generated_at = now_iso();
-    let chief = crate::chief::read_record(db).map(|record| record.key());
-    let mains = super::main_coordinator::main_coordinators(db, repository);
-    // CDXC:Coordinators 2026-12-26 WHY:
-    // Reuse the write-generation-cached `list_all_work_items` map and cached
-    // `coordinator_remote_threads` presentation map once per snapshot instead of running 25 full
-    // table scans of `coordinator_remote_threads`, a full scan of `coordinator_work_items`, plus
-    // per-coordinator `list_work_items` and 225+ N+1 `get_session` queries on every snapshot.
-    let all_work_items = if coordinator_keys.is_empty() {
-        HashMap::new()
-    } else {
-        super::work::list_all_work_items(db)
-    };
-    let unsnoozed_asks = if coordinator_keys.is_empty() {
-        HashMap::new()
-    } else {
-        super::waiting_asks::open_unsnoozed_ask_counts_from(db, &all_work_items, raw_sessions)
-    };
-    let remote_threads_by_coordinator = if coordinator_keys.is_empty() {
-        None
-    } else {
-        Some(super::remote_threads::cached_remote_threads_presentation_by_coordinator(db))
-    };
+    let now_utc = Utc::now();
     for session in sessions {
         let key = session_key(session);
-        let thread = threads.get(&(key.0.as_str(), key.1.as_str())).copied();
-        let is_coordinator = coordinator_keys.contains(&key);
-        if !is_coordinator && thread.is_none() {
-            continue;
-        }
-        let fetched_raw;
-        let raw = if thread.is_some()
-            || (is_coordinator
-                && session.get("lifecycleState").and_then(Value::as_str) == Some("sleeping"))
-        {
-            match raw_sessions.and_then(|map| map.get(&key)) {
-                Some(existing) => Some(existing),
-                None => {
-                    fetched_raw = repository.get_session(&key.0, &key.1).ok().flatten();
-                    fetched_raw.as_ref()
-                }
-            }
-        } else {
-            None
-        };
-        let is_main = super::main_coordinator::is_main_in(&mains, session);
-        insert_fields(
-            session,
-            is_coordinator,
-            chief.as_ref() == Some(&key),
-            is_main,
-            is_main
-                .then(|| super::main_coordinator::picked_at(db, &key))
-                .flatten(),
-            thread.map(|thread| (thread, raw)),
-            &generated_at,
-        );
-        if is_coordinator {
-            super::last_line::insert_last_line(session, repository, &key, raw);
-            if let Some(remote_threads) = remote_threads_by_coordinator
-                .as_ref()
-                .and_then(|map| map.get(&key))
-            {
-                if let Some(object) = session.as_object_mut() {
-                    object.insert(
-                        "coordinatorRemoteThreads".to_string(),
-                        remote_threads.clone(),
-                    );
-                }
-            }
-            if super::v2_rollout::is_v1_silenced(db, &key) {
-                silence_presentation_coordinator(session);
-            } else {
-                add_coordinator_open_questions(
-                    session,
-                    unsnoozed_asks.get(&key).copied().unwrap_or(0),
-                    raw,
-                );
-                set_session_coordinator_turn_needs_you_with_items(
-                    session,
-                    all_work_items.get(&key).map(|items| items.as_slice()),
-                );
-            }
-        }
+        let raw = raw_sessions.and_then(|map| map.get(&key));
+        data.apply_to_session(db, repository, session, raw, &generated_at, now_utc);
     }
 }
 

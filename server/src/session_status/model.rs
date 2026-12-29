@@ -482,6 +482,63 @@ pub fn is_background_only_working(value: Option<&Value>) -> bool {
 CDXC:SessionStatus 2026-06-21-19:26:
 Rust presentation must use the same effective activity projection as TypeScript gxserver: title-derived spinner working is allowed to expire on read without rewriting durable session state, and a timed presentation refresh emits the idle transition when no later terminal title arrives.
 */
+/// Pre-resolved effective agent activity computed once per session projection so
+/// `project_presentation_session_for_snapshot` avoids re-normalizing and re-allocating
+/// `ActivityState::to_value()` JSON maps 6-8 times per session.
+pub(crate) struct ResolvedSessionActivity {
+    pub(crate) raw_is_working: bool,
+    pub(crate) effective_activity: String,
+    pub(crate) is_acknowledged: bool,
+    pub(crate) last_changed_at: Option<String>,
+    pub(crate) attention_source: Option<String>,
+    pub(crate) attention_event_id: Option<String>,
+    pub(crate) quiet_while_viewing: bool,
+    pub(crate) working_started_at: Option<String>,
+    pub(crate) background_only_since: Option<String>,
+    pub(crate) meaningful_activity_at: Option<String>,
+}
+
+impl ResolvedSessionActivity {
+    pub(crate) fn is_background_only_working(&self) -> bool {
+        self.effective_activity == "working" && self.background_only_since.is_some()
+    }
+
+    pub(crate) fn effective_working_started_at(&self) -> Option<String> {
+        (self.effective_activity == "working")
+            .then(|| self.working_started_at.clone())
+            .flatten()
+    }
+}
+
+pub(crate) fn resolve_session_activity(
+    value: Option<&Value>,
+    now_ms_value: i64,
+) -> ResolvedSessionActivity {
+    let state = normalize_agent_activity_state(value, "idle");
+    let raw_is_working = state.activity == "working";
+    let stored_meaningful = state.last_meaningful_activity_at.clone();
+    let effective = effective_agent_activity_state(state, now_ms_value);
+    let meaningful_activity_at = if effective.activity == "working"
+        && working_stint_is_meaningful(effective.working_started_at.as_deref(), now_ms_value)
+    {
+        Some(iso_from_ms(now_ms_value))
+    } else {
+        stored_meaningful
+    };
+    ResolvedSessionActivity {
+        raw_is_working,
+        effective_activity: effective.activity,
+        is_acknowledged: effective.is_acknowledged == Some(true),
+        last_changed_at: effective.last_changed_at,
+        attention_source: effective.attention_source,
+        attention_event_id: effective.attention_event_id,
+        quiet_while_viewing: effective.quiet_while_viewing == Some(true),
+        working_started_at: effective.working_started_at,
+        background_only_since: effective.background_only_since,
+        meaningful_activity_at,
+    }
+}
+
 pub fn effective_agent_activity_value(
     value: Option<&Value>,
     fallback: &str,

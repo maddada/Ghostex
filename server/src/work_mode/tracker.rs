@@ -79,12 +79,15 @@ pub(crate) fn remember_team_work_tracker(workspace_id: &str, tracker: Option<Wor
                 fetched_at: Instant::now(),
             },
         );
+        super::note_presentation_changed();
     }
 }
 
 fn forget_team_work_tracker(workspace_id: &str) {
     if let Ok(mut cache) = team_trackers().lock() {
-        cache.remove(workspace_id);
+        if cache.remove(workspace_id).is_some() {
+            super::note_presentation_changed();
+        }
     }
 }
 
@@ -204,10 +207,13 @@ fn linear_create_projects() -> &'static Mutex<std::collections::HashSet<String>>
 
 pub(crate) fn remember_project_linear_create(project_id: &str, applies: bool) {
     if let Ok(mut cache) = linear_create_projects().lock() {
-        if applies {
-            cache.insert(project_id.to_string());
+        let changed = if applies {
+            cache.insert(project_id.to_string())
         } else {
-            cache.remove(project_id);
+            cache.remove(project_id)
+        };
+        if changed {
+            super::note_presentation_changed();
         }
     }
 }
@@ -220,7 +226,9 @@ pub(crate) fn project_linear_create(project_id: &str) -> bool {
 
 pub(crate) fn remember_project_work_tracker(project_id: &str, tracker: WorkSourceId) {
     if let Ok(mut cache) = project_trackers().lock() {
-        cache.insert(project_id.to_string(), tracker);
+        if cache.insert(project_id.to_string(), tracker) != Some(tracker) {
+            super::note_presentation_changed();
+        }
     }
 }
 

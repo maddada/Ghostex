@@ -7,7 +7,6 @@
 //! 800 MB a minute (issue #2587). `storage::kept_rows` says why a kept row is never an old one.
 
 use std::{
-    cmp::Reverse,
     hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, LazyLock, Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -309,40 +308,77 @@ pub(crate) fn list_kept_sessions(
         return None;
     }
     let list = || -> DomainResult<Vec<Arc<Value>>> {
-        let mut place = (db.path().unwrap_or_default().to_string(), 0);
+        let db_path = db.path().unwrap_or_default().to_string();
         let mut sessions = Vec::with_capacity(rows.len());
-        for row in rows {
-            place.1 = row;
-            let known = kept_sessions()
-                .by_row
-                .get(&place)
-                .filter(|kept| kept.server_id == server_id)
-                .map(|kept| {
-                    let unchanged = still_stored(row, kept, Some(View::Fixed), Some(begun));
-                    (unchanged, kept.stored())
-                });
-            let stored = match known {
-                Some((true, stored)) => stored,
-                known => {
-                    let read = transaction
-                        .prepare_cached("SELECT rowid AS keptRow, * FROM sessions WHERE rowid = ?1")
-                        .and_then(|mut statement| statement.query_row([row], read_row))
-                        .map_err(sql_error)?;
-                    let known = known.map(|(_, stored)| stored);
-                    keep_read(db, server_id, read, known, Some(begun))
+        let mut misses: Vec<(i64, Option<StoredSession>)> = Vec::new();
+        {
+            // Lock order matches `still_stored`: `kept_sessions()` first, then `CHANGES[Sessions]`.
+            let mut kept_map = kept_sessions();
+            let changes = TABLE.lock_changes();
+            let mut place = (db_path.clone(), 0);
+            for row in rows {
+                place.1 = row;
+                let known = kept_map
+                    .by_row
+                    .get(&place)
+                    .filter(|kept| kept.server_id == server_id)
+                    .map(|kept| {
+                        let unchanged = kept.read_at.elapsed() < RECHECK_EVERY
+                            && changes.still_holds(row, kept.mark, Some(View::Fixed), Some(begun));
+                        (unchanged, kept.stored())
+                    });
+                match known {
+                    Some((true, stored)) => sessions.push(stored.session?),
+                    known => misses.push((row, known.map(|(_, stored)| stored))),
                 }
-            };
-            sessions.push(stored.session?);
+            }
         }
-        let text = |session: &Value, name: &str| -> String {
-            session[name].as_str().unwrap_or_default().to_string()
+        if !misses.is_empty() {
+            let mut statement = transaction
+                .prepare_cached("SELECT rowid AS keptRow, * FROM sessions WHERE rowid = ?1")
+                .map_err(sql_error)?;
+            let mut to_keep: Vec<(i64, Kept)> = Vec::with_capacity(misses.len());
+            for (row, known) in misses {
+                let (read_rowid, hash, columns) =
+                    statement.query_row([row], read_row).map_err(sql_error)?;
+                let session_key = (
+                    db_path.clone(),
+                    columns.project_id.clone(),
+                    columns.session_id.clone(),
+                );
+                let session = match known {
+                    Some(known) if known.hash == hash => known.session?,
+                    _ => Arc::new(session_from_row(server_id, columns)?),
+                };
+                to_keep.push((
+                    read_rowid,
+                    Kept {
+                        server_id: server_id.to_string(),
+                        key: session_key,
+                        mark: begun,
+                        read_at: Instant::now(),
+                        hash,
+                        session: Arc::clone(&session),
+                    },
+                ));
+                sessions.push(session);
+            }
+            let mut kept_map = kept_sessions();
+            for (read_rowid, kept_entry) in to_keep {
+                kept_map.keep(read_rowid, kept_entry);
+            }
+        }
+        let text = |session: &Arc<Value>, name: &str| -> &str {
+            session
+                .get(name)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
         };
-        sessions.sort_by_cached_key(|session| {
-            (
-                Reverse(text(session, "updatedAt")),
-                text(session, "projectId"),
-                text(session, "sessionId"),
-            )
+        sessions.sort_by(|a, b| {
+            text(b, "updatedAt")
+                .cmp(text(a, "updatedAt"))
+                .then_with(|| text(a, "projectId").cmp(text(b, "projectId")))
+                .then_with(|| text(a, "sessionId").cmp(text(b, "sessionId")))
         });
         Ok(sessions)
     };

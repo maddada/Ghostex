@@ -525,6 +525,7 @@ pub(crate) fn remember_project_jira(
                 cache.projects.remove(project_id);
             }
         }
+        super::note_presentation_changed();
     }
 }
 
@@ -567,6 +568,7 @@ pub(crate) fn refresh_jira_project_keys(credential: &JiraCredential) -> bool {
                         fetched_at: Instant::now(),
                     },
                 );
+                super::note_presentation_changed();
             }
         }
         Err(error) => note_failure(fingerprint, &error),
@@ -592,6 +594,7 @@ fn remember_jira_issue(fingerprint: u64, key: &str, issue: Option<JiraIssue>) {
                 fetched_at: Instant::now(),
             },
         );
+        super::note_presentation_changed();
     }
 }
 

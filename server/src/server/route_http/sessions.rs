@@ -936,6 +936,8 @@ pub(super) async fn route_sessions_http(
                 #[derive(serde::Serialize)]
                 #[serde(untagged)]
                 enum SnapshotHttpResponse {
+                    Parts { snapshot: crate::presentation::SnapshotPartsView },
+                    FilteredParts { snapshot: crate::presentation::FilteredSnapshotPartsView },
                     Shared { snapshot: Arc<Value> },
                     SlimShared { snapshot: slim_payloads::SlimSnapshotView },
                     FilteredShared { snapshot: slim_payloads::FilteredSnapshotView },
@@ -1006,7 +1008,7 @@ pub(super) async fn route_sessions_http(
                         try_get_cached_full_presentation_snapshot_in_sequence(
                             &state, db, server_id,
                         )?
-                        .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
+                        .filter(|cached| all_cached_snapshot_sessions_fresh(db, cached))
                     } else {
                         None
                     };
@@ -1023,7 +1025,7 @@ pub(super) async fn route_sessions_http(
                                 ));
                             let data_version_before = read_db_data_version(db);
                             let total_changes_before = db.total_changes();
-                            let sessions = repository.list_presentation_sessions()?;
+                            let sessions = repository.list_presentation_sessions_shared()?;
                             let sessions_changed = run_due_full_repair_passes(
                                 &state,
                                 db,
@@ -1054,10 +1056,20 @@ pub(super) async fn route_sessions_http(
                             )?
                         }
                     };
-                    if holds.is_some() && cached.snapshot(false)["revision"].as_i64() == holds {
+                    if holds.is_some() && Some(cached.revision()) == holds {
                         return Ok(SnapshotHttpResponse::Owned(
                             json!({ "unchanged": true, "revision": holds }),
                         ));
+                    }
+                    let icon_mode = if !slim && slim_payloads::wants(params, "iconsByRef") {
+                        crate::presentation::IconViewMode::RefsWithMap
+                    } else if icon_refs {
+                        crate::presentation::IconViewMode::RefsOnly
+                    } else {
+                        crate::presentation::IconViewMode::Inline
+                    };
+                    if let Some(view) = cached.http_view(slim, icon_mode) {
+                        return Ok(SnapshotHttpResponse::Parts { snapshot: view });
                     }
                     if !slim {
                         return Ok(SnapshotHttpResponse::Shared {
@@ -1098,7 +1110,7 @@ pub(super) async fn route_sessions_http(
                         try_get_cached_full_presentation_snapshot_in_sequence(
                             &state, db, server_id,
                         )?
-                        .filter(|cached| all_snapshot_sessions_fresh(db, &cached.snapshot(false)))
+                        .filter(|cached| all_cached_snapshot_sessions_fresh(db, cached))
                     } else {
                         None
                     };
@@ -1115,7 +1127,7 @@ pub(super) async fn route_sessions_http(
                                 ));
                             let data_version_before = read_db_data_version(db);
                             let total_changes_before = db.total_changes();
-                            let sessions = repository.list_presentation_sessions()?;
+                            let sessions = repository.list_presentation_sessions_shared()?;
                             let sessions_changed = run_due_full_repair_passes(
                                 &state,
                                 db,
@@ -1137,6 +1149,14 @@ pub(super) async fn route_sessions_http(
                             )?
                         }
                     };
+                    let icon_mode = if icon_refs {
+                        crate::presentation::IconViewMode::RefsOnly
+                    } else {
+                        crate::presentation::IconViewMode::Inline
+                    };
+                    if let Some(filtered) = cached.try_filtered_http_view(keys, slim, icon_mode) {
+                        return Ok(SnapshotHttpResponse::FilteredParts { snapshot: filtered });
+                    }
                     let base = if icon_refs {
                         cached.http_icon_refs_snapshot()
                     } else {

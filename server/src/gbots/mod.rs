@@ -99,7 +99,7 @@ pub(crate) use call::{
 pub(crate) use computer::{
     app_state as computer_app_state, call_computer, handle_gbots_remote_http, GBOTS_REMOTE_ENDPOINT,
 };
-pub(crate) use day_watch::brief_turn_alerts as day_brief_turn_alerts;
+pub(crate) use day_watch::{brief_turn_alerts as day_brief_turn_alerts, day_brief_generation};
 pub use desk::desk_text as gbot_desk_text;
 pub(crate) use desk::{
     chat_desk_cached as gbot_chat_desk_cached, chat_desk_for_read as gbot_chat_desk_for_read,

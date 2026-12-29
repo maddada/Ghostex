@@ -47,6 +47,7 @@ mod own_terminal;
 mod owner_key_asks;
 mod page_owner_clicks;
 mod presentation_snapshot_cache;
+mod presentation_snapshot_incremental;
 mod project_chat;
 mod project_directories;
 mod project_leads;

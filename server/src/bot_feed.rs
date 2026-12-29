@@ -168,6 +168,10 @@ pub(crate) fn bot_runs_today(hermes_home: &Path, profile: &str) -> u64 {
 
 static PUBLISHED_RUNS_TODAY: PublishedBotFacts<u64> = PublishedBotFacts::new();
 
+pub(crate) fn published_generation() -> u64 {
+    PUBLISHED_RUNS_TODAY.generation()
+}
+
 /// A bot's runs today, as last counted; the 60s pass recounts them only while Bot automations is
 /// on.
 pub(crate) fn published_bot_runs_today(profile: &str) -> u64 {

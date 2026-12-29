@@ -1076,11 +1076,18 @@ pub(crate) fn watch_extension_stops(state: Arc<AppState>) {
     });
 }
 
+pub(crate) fn extension_panels_presentation_value(state: &AppState) -> Option<Value> {
+    let panels = state.extension_registry.extension_panels();
+    panels
+        .as_object()
+        .is_some_and(|panels| !panels.is_empty())
+        .then_some(panels)
+}
+
 /// Adds `extensionPanels` to a presentation snapshot while any sidebar extension is on (absent
 /// otherwise, which every client reads as "none").
 pub(crate) fn insert_extension_panels_presentation_payload(snapshot: &mut Value, state: &AppState) {
-    let panels = state.extension_registry.extension_panels();
-    if panels.as_object().is_some_and(|panels| !panels.is_empty()) {
+    if let Some(panels) = extension_panels_presentation_value(state) {
         if let Some(snapshot) = snapshot.as_object_mut() {
             snapshot.insert("extensionPanels".to_string(), panels);
         }

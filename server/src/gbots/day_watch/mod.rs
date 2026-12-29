@@ -17,6 +17,6 @@ mod ops;
 mod store;
 mod text;
 
-pub(crate) use deliver::{brief_turn_alerts, deliver};
+pub(crate) use deliver::{brief_turn_alerts, day_brief_generation, deliver};
 pub(crate) use offer::start_day_watch_offer;
 pub(crate) use ops::{handles, run};

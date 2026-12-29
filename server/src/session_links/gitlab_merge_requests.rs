@@ -118,6 +118,7 @@ pub(crate) fn refresh_gitlab_merge_requests(links: &[SessionLinkRef], budget: us
                     fetched_at: Instant::now(),
                 },
             );
+            super::note_presentation_changed();
         }
         reads += 1;
     }

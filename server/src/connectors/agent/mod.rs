@@ -25,6 +25,7 @@ pub(crate) use cards::answer_from_chat as answer_connector_card_from_chat;
 pub(crate) use cards::button_allows as card_button_allows;
 pub(crate) use cards::has_waiting_card;
 pub(crate) use cards::waiting_card as waiting_connector_card;
+pub(crate) use cards::waiting_cards_generation as waiting_connector_cards_generation;
 // A coordinator's chat relays a thread's card (coordinators/relay.rs).
 pub(crate) use cards::{
     card_labels as connector_card_labels, connector_card_outcome, deny_position, is_connector_card,

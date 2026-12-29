@@ -47,6 +47,14 @@ pub(crate) fn insert_chief_presentation_payload(snapshot: &mut Value, db: &Conne
     }
 }
 
+/// Flags `session` as an earlier Chief chat when `record` owns it and it is not Chief's current chat.
+pub(crate) fn apply_chief_earlier(session: &mut Value, record: &super::record::ChiefRecord) {
+    let key = key_of(session);
+    if key != record.key() && record.owns(&key) {
+        mark(session);
+    }
+}
+
 /// The same on one presentation session (a delta).
 pub(crate) fn insert_chief_session_projection(session: &mut Value, db: &Connection) {
     let key = key_of(session);

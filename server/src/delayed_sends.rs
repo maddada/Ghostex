@@ -664,17 +664,34 @@ impl DelayedSendRuntime {
     }
 }
 
-pub fn insert_delayed_send_presentation_payload(
-    db: &Connection,
-    snapshot: &mut Value,
-) -> Result<(), DomainStateError> {
-    let projections = read_all_delayed_send_projections(db, Utc::now())?;
-    let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
-        return Ok(());
-    };
-    for session in sessions {
+pub(crate) struct ArmedDelayedSends {
+    records: HashMap<(String, String), DelayedSendRecord>,
+}
+
+impl ArmedDelayedSends {
+    pub(crate) fn load(db: &Connection) -> Result<Self, DomainStateError> {
+        let records = read_armed_records(db)?
+            .into_iter()
+            .map(|record| {
+                let key = (record.project_id.clone(), record.session_id.clone());
+                (key, record)
+            })
+            .collect();
+        Ok(Self { records })
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &(String, String)> {
+        self.records.keys()
+    }
+
+    /// Applies any armed delayed-send projection for `session`. Returns `true` when the session
+    /// has an armed delayed send (so incremental snapshots re-evaluate its wall-clock countdown).
+    pub(crate) fn apply_to_session(&self, session: &mut Value, now: DateTime<Utc>) -> bool {
+        if self.records.is_empty() {
+            return false;
+        }
         let Some(object) = session.as_object_mut() else {
-            continue;
+            return false;
         };
         let key = (
             object
@@ -688,9 +705,31 @@ pub fn insert_delayed_send_presentation_payload(
                 .unwrap_or_default()
                 .to_string(),
         );
-        if let Some(projection) = projections.get(&key).and_then(Value::as_object) {
+        let Some(record) = self.records.get(&key) else {
+            return false;
+        };
+        let projection = record_projection(record, now);
+        if let Some(projection) = projection.as_object() {
             merge_projection(object, projection);
         }
+        true
+    }
+}
+
+pub fn insert_delayed_send_presentation_payload(
+    db: &Connection,
+    snapshot: &mut Value,
+) -> Result<(), DomainStateError> {
+    let armed = ArmedDelayedSends::load(db)?;
+    if armed.records.is_empty() {
+        return Ok(());
+    }
+    let now = Utc::now();
+    let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    for session in sessions {
+        armed.apply_to_session(session, now);
     }
     Ok(())
 }
@@ -734,19 +773,6 @@ fn merge_projection(session: &mut Map<String, Value>, projection: &Map<String, V
             session.insert(key.to_string(), value.clone());
         }
     }
-}
-
-fn read_all_delayed_send_projections(
-    db: &Connection,
-    now: DateTime<Utc>,
-) -> Result<HashMap<(String, String), Value>, DomainStateError> {
-    read_armed_records(db)?
-        .into_iter()
-        .map(|record| {
-            let key = (record.project_id.clone(), record.session_id.clone());
-            Ok((key, record_projection(&record, now)))
-        })
-        .collect()
 }
 
 fn read_delayed_send_projection(

@@ -61,6 +61,39 @@ pub fn open_unsnoozed_ask_count(db: &Connection, key: &SessionKey) -> usize {
         .sum()
 }
 
+/// Open, unsnoozed, unread work-item ask count for a single coordinator from its already-loaded
+/// `items`, also reporting whether any open ask carries a `snoozed_until` timestamp (making the
+/// coordinator's count wall-clock dependent until that snooze expires).
+pub(super) fn open_unsnoozed_ask_count_for_items(
+    db: &Connection,
+    key: &SessionKey,
+    items: &[WorkItem],
+    raw_session: Option<&serde_json::Value>,
+    now: DateTime<Utc>,
+) -> (usize, bool) {
+    let mut read: Option<Vec<String>> = None;
+    let mut waiting = 0usize;
+    let mut has_snoozed_open = false;
+    for item in items {
+        if item.dropped_at.is_some() || !item.asks.iter().any(WorkAsk::is_open) {
+            continue;
+        }
+        if item
+            .asks
+            .iter()
+            .any(|ask| ask.is_open() && ask.snoozed_until.is_some())
+        {
+            has_snoozed_open = true;
+        }
+        let read = read.get_or_insert_with(|| match raw_session {
+            Some(raw) => crate::session_chat_open_questions::read_ping_keys(raw),
+            None => crate::session_chat_open_questions::read_read_ping_keys(db, &key.0, &key.1),
+        });
+        waiting += waiting_asks(item.number, &item.asks, read, now).count();
+    }
+    (waiting, has_snoozed_open)
+}
+
 /// Open, unsnoozed, unread work-item ask counts derived from an already-fetched
 /// `list_all_work_items` map, preserving `readPings` filtering. When `raw_sessions` already holds
 /// a coordinator's hydrated row, its `readPings` list is read from memory instead of querying

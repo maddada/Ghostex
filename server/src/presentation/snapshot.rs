@@ -1,10 +1,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::constants::GXSERVER_PROTOCOL_VERSION;
@@ -16,7 +17,7 @@ use crate::events::EventPayload;
 
 use super::*;
 
-const PRESENTATION_SNAPSHOT_CACHE_TTL: Duration = Duration::from_secs(5);
+pub(crate) const PRESENTATION_SNAPSHOT_CACHE_TTL: Duration = Duration::from_secs(5);
 const MAX_CACHED_SNAPSHOT_DATABASES: usize = 4;
 
 type FileStamp = Option<(u128, u64)>;
@@ -89,6 +90,20 @@ pub(crate) struct PresentationDbWriteTrack {
     global_sidebar_commands_active_writers: AtomicUsize,
     any_pooled_write_gen: AtomicU64,
     revision_write_gen: AtomicU64,
+    // Per-table write generations for incremental presentation snapshot invalidation.
+    sessions_write_gen: AtomicU64,
+    projects_write_gen: AtomicU64,
+    other_metadata_write_gen: AtomicU64,
+    notification_feed_write_gen: AtomicU64,
+    delayed_sends_write_gen: AtomicU64,
+    coordinators_write_gen: AtomicU64,
+    links_write_gen: AtomicU64,
+    chat_sidecars_write_gen: AtomicU64,
+    // Rowids of hot revision metadata rows whose UPDATEs are tracked separately from
+    // `other_metadata_write_gen` (0 when unknown or deleted).
+    presentation_rev_rowid: AtomicI64,
+    session_fork_rev_rowid: AtomicI64,
+    projects_rev_rowid: AtomicI64,
 }
 
 impl PresentationDbWriteTrack {
@@ -100,6 +115,17 @@ impl PresentationDbWriteTrack {
             global_sidebar_commands_active_writers: AtomicUsize::new(0),
             any_pooled_write_gen: AtomicU64::new(1),
             revision_write_gen: AtomicU64::new(1),
+            sessions_write_gen: AtomicU64::new(1),
+            projects_write_gen: AtomicU64::new(1),
+            other_metadata_write_gen: AtomicU64::new(1),
+            notification_feed_write_gen: AtomicU64::new(1),
+            delayed_sends_write_gen: AtomicU64::new(1),
+            coordinators_write_gen: AtomicU64::new(1),
+            links_write_gen: AtomicU64::new(1),
+            chat_sidecars_write_gen: AtomicU64::new(1),
+            presentation_rev_rowid: AtomicI64::new(0),
+            session_fork_rev_rowid: AtomicI64::new(0),
+            projects_rev_rowid: AtomicI64::new(0),
         }
     }
 
@@ -115,6 +141,159 @@ impl PresentationDbWriteTrack {
 
     pub(crate) fn note_presentation_written(&self) {
         self.presentation_write_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn note_presentation_table_write(
+        &self,
+        action: rusqlite::hooks::Action,
+        table: &str,
+        rowid: i64,
+    ) {
+        match table {
+            "sessions" => {
+                self.sessions_write_gen.fetch_add(1, Ordering::Release);
+            }
+            "projects" => {
+                self.projects_write_gen.fetch_add(1, Ordering::Release);
+            }
+            "metadata" => {
+                if action == rusqlite::hooks::Action::SQLITE_UPDATE && rowid > 0 {
+                    if rowid == self.presentation_rev_rowid.load(Ordering::Acquire)
+                        || rowid == self.session_fork_rev_rowid.load(Ordering::Acquire)
+                        || rowid == self.projects_rev_rowid.load(Ordering::Acquire)
+                    {
+                        return;
+                    }
+                } else if action == rusqlite::hooks::Action::SQLITE_DELETE && rowid > 0 {
+                    let _ = self.presentation_rev_rowid.compare_exchange(
+                        rowid,
+                        0,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    );
+                    let _ = self.session_fork_rev_rowid.compare_exchange(
+                        rowid,
+                        0,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    );
+                    let _ = self.projects_rev_rowid.compare_exchange(
+                        rowid,
+                        0,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    );
+                }
+                self.other_metadata_write_gen
+                    .fetch_add(1, Ordering::Release);
+            }
+            "notification_feed" => {
+                self.notification_feed_write_gen
+                    .fetch_add(1, Ordering::Release);
+            }
+            "delayed_sends" => {
+                self.delayed_sends_write_gen.fetch_add(1, Ordering::Release);
+            }
+            "coordinators"
+            | "coordinator_threads"
+            | "coordinator_work_items"
+            | "coordinator_remote_threads" => {
+                self.coordinators_write_gen.fetch_add(1, Ordering::Release);
+            }
+            "lead_links" | "subworker_links" => {
+                self.links_write_gen.fetch_add(1, Ordering::Release);
+            }
+            "session_chat_queued_prompts"
+            | "session_chat_drafts"
+            | "session_agent_notes"
+            | "stashed_prompts" => {
+                self.chat_sidecars_write_gen.fetch_add(1, Ordering::Release);
+            }
+            _ => {
+                self.other_metadata_write_gen
+                    .fetch_add(1, Ordering::Release);
+            }
+        }
+    }
+
+    pub(crate) fn remember_known_metadata_rowids(&self, db: &Connection) {
+        let Ok(mut stmt) = db.prepare_cached(
+            "SELECT key, rowid FROM metadata \
+             WHERE key IN ('presentationRevision', 'sessionForkRevision', 'projectsRevision')",
+        ) else {
+            return;
+        };
+        let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        }) else {
+            return;
+        };
+        for row in rows.flatten() {
+            match row.0.as_str() {
+                "presentationRevision" => {
+                    self.presentation_rev_rowid.store(row.1, Ordering::Release);
+                }
+                "sessionForkRevision" => {
+                    self.session_fork_rev_rowid.store(row.1, Ordering::Release);
+                }
+                "projectsRevision" => {
+                    self.projects_rev_rowid.store(row.1, Ordering::Release);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) fn remember_presentation_rev_rowid_if_unset(&self, db: &Connection) {
+        if self.presentation_rev_rowid.load(Ordering::Acquire) == 0 {
+            self.remember_known_metadata_rowids(db);
+        }
+    }
+
+    pub(crate) fn reset_for_vacuum(&self) {
+        self.presentation_rev_rowid.store(0, Ordering::Release);
+        self.session_fork_rev_rowid.store(0, Ordering::Release);
+        self.projects_rev_rowid.store(0, Ordering::Release);
+        self.sessions_write_gen.fetch_add(1, Ordering::Release);
+        self.projects_write_gen.fetch_add(1, Ordering::Release);
+        self.other_metadata_write_gen
+            .fetch_add(1, Ordering::Release);
+        self.notification_feed_write_gen
+            .fetch_add(1, Ordering::Release);
+        self.delayed_sends_write_gen.fetch_add(1, Ordering::Release);
+        self.coordinators_write_gen.fetch_add(1, Ordering::Release);
+        self.links_write_gen.fetch_add(1, Ordering::Release);
+        self.chat_sidecars_write_gen.fetch_add(1, Ordering::Release);
+    }
+
+    pub(crate) fn table_gens(&self) -> PresentationTableGens {
+        PresentationTableGens {
+            sessions: self.sessions_write_gen.load(Ordering::Acquire),
+            projects: self.projects_write_gen.load(Ordering::Acquire),
+            other_metadata: self.other_metadata_write_gen.load(Ordering::Acquire),
+            notification_feed: self.notification_feed_write_gen.load(Ordering::Acquire),
+            delayed_sends: self.delayed_sends_write_gen.load(Ordering::Acquire),
+            coordinators: self.coordinators_write_gen.load(Ordering::Acquire),
+            links: self.links_write_gen.load(Ordering::Acquire),
+            chat_sidecars: self.chat_sidecars_write_gen.load(Ordering::Acquire),
+        }
+    }
+
+    /// Captures `(presentation_write_gen, any_pooled_write_gen, table_gens)` atomically with
+    /// respect to active presentation writers, returning `None` if any writer is active or ran
+    /// between the before and after checks.
+    pub(crate) fn snapshot_stable_gens(&self) -> Option<(u64, u64, PresentationTableGens)> {
+        if self.active_writers() != 0 {
+            return None;
+        }
+        let presentation_db_write_gen = self.presentation_write_gen();
+        let any_pooled_write_gen = self.any_pooled_write_gen();
+        let table_gens = self.table_gens();
+        if self.active_writers() != 0 || self.presentation_write_gen() != presentation_db_write_gen
+        {
+            return None;
+        }
+        Some((presentation_db_write_gen, any_pooled_write_gen, table_gens))
     }
 
     pub(crate) fn note_presentation_write_finished(&self) {
@@ -189,25 +368,35 @@ pub(crate) fn presentation_db_write_track(db_path: &str) -> Arc<PresentationDbWr
 /// `presentation_active_writers` non-zero until dropped strictly after maintenance finishes.
 pub(crate) struct PresentationSnapshotDbWriteGuard {
     track: Option<Arc<PresentationDbWriteTrack>>,
+    db_path: Option<String>,
 }
 
 impl PresentationSnapshotDbWriteGuard {
     pub(crate) fn new(db: &Connection) -> Self {
-        let track = db
+        let db_path = db
             .path()
             .filter(|path| !path.is_empty())
-            .map(presentation_db_write_track);
+            .map(str::to_string);
+        let track = db_path.as_deref().map(presentation_db_write_track);
         if let Some(track) = track.as_ref() {
             track.note_any_pooled_write();
             track.note_presentation_write_started();
+            track.reset_for_vacuum();
         }
-        Self { track }
+        if let Some(path) = db_path.as_deref() {
+            evict_incremental_snapshot_base(path);
+        }
+        Self { track, db_path }
     }
 }
 
 impl Drop for PresentationSnapshotDbWriteGuard {
     fn drop(&mut self) {
+        if let Some(path) = self.db_path.as_deref() {
+            evict_incremental_snapshot_base(path);
+        }
         if let Some(track) = self.track.as_ref() {
+            track.reset_for_vacuum();
             track.note_presentation_write_finished();
             track.note_any_pooled_write();
         }
@@ -231,6 +420,8 @@ pub(crate) struct PresentationSnapshotOverlays {
     autopilot_gen: u64,
     dismissed_cards_gen: u64,
     mutes_gen: u64,
+    connector_cards_gen: u64,
+    media_cards_gen: u64,
     gbots_shown: bool,
     gx_air_enabled: bool,
     worker_alerts: crate::worker_alerts::WorkerAlerts,
@@ -252,10 +443,28 @@ impl PresentationSnapshotOverlays {
             autopilot_gen: crate::autopilot::presentation_generation(),
             dismissed_cards_gen: crate::coordinators::dismissed_cards_generation(),
             mutes_gen: crate::inbox_list::mutes_generation(),
+            connector_cards_gen: crate::connectors::waiting_connector_cards_generation(),
+            media_cards_gen: crate::media::waiting_media_cards_generation(),
             gbots_shown: crate::gbots::gbots_shown(),
             gx_air_enabled: crate::coordinators::gx_air_on(),
             worker_alerts: crate::worker_alerts::worker_alerts(),
         }
+    }
+
+    pub(crate) fn presented_bots_gen(&self) -> u64 {
+        self.presented_bots_gen
+    }
+
+    pub(crate) fn gbots_shown(&self) -> bool {
+        self.gbots_shown
+    }
+
+    pub(crate) fn autopilot_gen(&self) -> u64 {
+        self.autopilot_gen
+    }
+
+    pub(crate) fn mutes_gen(&self) -> u64 {
+        self.mutes_gen
     }
 }
 
@@ -269,13 +478,28 @@ pub(crate) struct PresentationSnapshotCacheKey {
     sidebar_spaces_enabled: bool,
     workspaces_enabled: bool,
     presentation_db_write_gen: u64,
+    table_gens: PresentationTableGens,
     overlays: PresentationSnapshotOverlays,
+    project_caches_gen: ProjectCachesGen,
+    session_caches_gen: SessionCachesGen,
     presentation_changes: u64,
 }
 
 impl PresentationSnapshotCacheKey {
     pub(crate) fn db_path(&self) -> &str {
         &self.db_path
+    }
+
+    pub(crate) fn workspaces_enabled(&self) -> bool {
+        self.workspaces_enabled
+    }
+
+    pub(crate) fn table_gens(&self) -> PresentationTableGens {
+        self.table_gens
+    }
+
+    pub(crate) fn overlays_copy(&self) -> PresentationSnapshotOverlays {
+        self.overlays
     }
 
     #[cfg(test)]
@@ -298,7 +522,8 @@ pub(crate) fn snapshot_cache_fifo_evictions() -> u64 {
 }
 
 pub(crate) struct CachedPresentationSnapshot {
-    snapshot: Arc<Value>,
+    parts: Option<Arc<SnapshotParts>>,
+    snapshot: OnceLock<Arc<Value>>,
     revision: i64,
     icon_refs_snapshot: OnceLock<Arc<Value>>,
     icon_refs_http_snapshot: OnceLock<Arc<Value>>,
@@ -312,8 +537,24 @@ impl CachedPresentationSnapshot {
             .get("revision")
             .and_then(Value::as_i64)
             .unwrap_or(1);
+        let cell = OnceLock::new();
+        let _ = cell.set(Arc::new(snapshot));
         Self {
-            snapshot: Arc::new(snapshot),
+            parts: None,
+            snapshot: cell,
+            revision,
+            icon_refs_snapshot: OnceLock::new(),
+            icon_refs_http_snapshot: OnceLock::new(),
+            ws_event_legacy: OnceLock::new(),
+            ws_event_icon_refs: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn from_parts(parts: Arc<SnapshotParts>) -> Self {
+        let revision = parts.revision;
+        Self {
+            parts: Some(parts),
+            snapshot: OnceLock::new(),
             revision,
             icon_refs_snapshot: OnceLock::new(),
             icon_refs_http_snapshot: OnceLock::new(),
@@ -324,24 +565,81 @@ impl CachedPresentationSnapshot {
 
     pub(crate) fn snapshot(&self, icon_refs: bool) -> Arc<Value> {
         if !icon_refs {
-            return Arc::clone(&self.snapshot);
+            return Arc::clone(self.snapshot.get_or_init(|| {
+                let parts = self
+                    .parts
+                    .as_ref()
+                    .expect("CachedPresentationSnapshot has either parts or snapshot");
+                Arc::new(parts.to_value(IconViewMode::Inline))
+            }));
         }
-        Arc::clone(
-            self.icon_refs_snapshot.get_or_init(|| {
-                Arc::new(crate::server::deduplicate_snapshot_icons(&self.snapshot))
-            }),
-        )
+        Arc::clone(self.icon_refs_snapshot.get_or_init(|| {
+            if let Some(parts) = self.parts.as_ref() {
+                Arc::new(parts.to_value(IconViewMode::RefsWithMap))
+            } else {
+                Arc::new(crate::server::deduplicate_snapshot_icons(
+                    self.snapshot.get().expect("snapshot initialized"),
+                ))
+            }
+        }))
     }
 
     /// HTTP `/api/readPresentationSnapshot` view when `"iconRefs": true`: swaps
     /// `discoveredIconDataUrl -> discoveredIconRef` and omits `iconsByRef` (only WS
     /// `PresentationSnapshot` reads `iconsByRef`), served zero-clone for `!slim && iconRefs`.
     pub(crate) fn http_icon_refs_snapshot(&self) -> Arc<Value> {
-        Arc::clone(
-            self.icon_refs_http_snapshot.get_or_init(|| {
-                Arc::new(crate::server::strip_snapshot_icons_to_refs(&self.snapshot))
-            }),
-        )
+        Arc::clone(self.icon_refs_http_snapshot.get_or_init(|| {
+            if let Some(parts) = self.parts.as_ref() {
+                Arc::new(parts.to_value(IconViewMode::RefsOnly))
+            } else {
+                Arc::new(crate::server::strip_snapshot_icons_to_refs(
+                    self.snapshot.get().expect("snapshot initialized"),
+                ))
+            }
+        }))
+    }
+
+    /// Zero-clone streaming HTTP serialization view when backed by `SnapshotParts`.
+    pub(crate) fn http_view(
+        &self,
+        slim: bool,
+        icon_mode: IconViewMode,
+    ) -> Option<SnapshotPartsView> {
+        self.parts
+            .as_ref()
+            .map(|parts| SnapshotPartsView::new(Arc::clone(parts), slim, icon_mode))
+    }
+
+    /// Zero-clone filtered streaming HTTP serialization view for `onlySessions` (`!sessionsOnly`).
+    pub(crate) fn try_filtered_http_view(
+        &self,
+        keys: &[(String, String)],
+        slim: bool,
+        icon_mode: IconViewMode,
+    ) -> Option<FilteredSnapshotPartsView> {
+        let parts = self.parts.as_ref()?;
+        FilteredSnapshotPartsView::try_new(Arc::clone(parts), keys, slim, icon_mode)
+    }
+
+    /// Evaluates `predicate` across every `(projectId, sessionId)` in this snapshot without
+    /// materializing a monolithic `Arc<Value>` when backed by `SnapshotParts`.
+    pub(crate) fn all_session_keys(&self, mut predicate: impl FnMut(&str, &str) -> bool) -> bool {
+        if let Some(parts) = self.parts.as_ref() {
+            return parts.session_keys().all(|(pid, sid)| predicate(pid, sid));
+        }
+        let snapshot = self.snapshot(false);
+        let Some(sessions) = snapshot.get("sessions").and_then(Value::as_array) else {
+            return false;
+        };
+        sessions.iter().all(|session| {
+            let (Some(pid), Some(sid)) = (
+                session.get("projectId").and_then(Value::as_str),
+                session.get("sessionId").and_then(Value::as_str),
+            ) else {
+                return false;
+            };
+            predicate(pid, sid)
+        })
     }
 
     pub(crate) fn revision(&self) -> i64 {
@@ -355,28 +653,95 @@ impl CachedPresentationSnapshot {
         icon_refs: bool,
     ) -> EventPayload {
         if let Some(client_id) = client_id {
-            return build_presentation_snapshot_ws_event(
-                server_id,
-                Some(client_id),
-                self.revision,
-                (*self.snapshot(icon_refs)).clone(),
-            );
+            return self.build_ws_event(server_id, Some(client_id), icon_refs);
         }
         let slot = if icon_refs {
             &self.ws_event_icon_refs
         } else {
             &self.ws_event_legacy
         };
-        slot.get_or_init(|| {
-            build_presentation_snapshot_ws_event(
-                server_id,
-                None,
-                self.revision,
-                (*self.snapshot(icon_refs)).clone(),
-            )
-        })
-        .clone()
+        slot.get_or_init(|| self.build_ws_event(server_id, None, icon_refs))
+            .clone()
     }
+
+    fn build_ws_event(
+        &self,
+        server_id: &str,
+        client_id: Option<&str>,
+        icon_refs: bool,
+    ) -> EventPayload {
+        if let Some(parts) = self.parts.as_ref() {
+            return build_presentation_snapshot_ws_event_from_parts(
+                server_id,
+                client_id,
+                self.revision,
+                Arc::clone(parts),
+                icon_refs,
+            );
+        }
+        build_presentation_snapshot_ws_event(
+            server_id,
+            client_id,
+            self.revision,
+            (*self.snapshot(icon_refs)).clone(),
+        )
+    }
+}
+
+fn build_presentation_snapshot_ws_event_from_parts(
+    server_id: &str,
+    client_id: Option<&str>,
+    revision: i64,
+    parts: Arc<SnapshotParts>,
+    icon_refs: bool,
+) -> EventPayload {
+    #[derive(Serialize)]
+    struct WsPresentationSnapshotWire<'a> {
+        #[serde(rename = "clientId", skip_serializing_if = "Option::is_none")]
+        client_id: Option<&'a str>,
+        #[serde(rename = "protocolVersion")]
+        protocol_version: serde_json::Number,
+        revision: i64,
+        #[serde(rename = "serverId")]
+        server_id: &'a str,
+        snapshot: SnapshotPartsView,
+        #[serde(rename = "type")]
+        event_type: &'static str,
+    }
+    let icon_mode = if icon_refs {
+        IconViewMode::RefsWithMap
+    } else {
+        IconViewMode::Inline
+    };
+    let wire = WsPresentationSnapshotWire {
+        client_id,
+        protocol_version: serde_json::Number::from(GXSERVER_PROTOCOL_VERSION),
+        revision,
+        server_id,
+        snapshot: SnapshotPartsView::new(parts, false, icon_mode),
+        event_type: "presentationSnapshot",
+    };
+    let mut text =
+        serde_json::to_string(&wire).expect("serialize presentationSnapshot ws event from parts");
+    text.push('\n');
+    let mut envelope = Map::new();
+    if let Some(client_id) = client_id {
+        envelope.insert("clientId".to_string(), Value::String(client_id.to_string()));
+    }
+    envelope.insert(
+        "protocolVersion".to_string(),
+        Value::Number(serde_json::Number::from(GXSERVER_PROTOCOL_VERSION)),
+    );
+    envelope.insert(
+        "revision".to_string(),
+        Value::Number(serde_json::Number::from(revision)),
+    );
+    envelope.insert("serverId".to_string(), Value::String(server_id.to_string()));
+    envelope.insert(
+        "type".to_string(),
+        Value::String("presentationSnapshot".to_string()),
+    );
+    EventPayload::from_preencoded_text(Value::Object(envelope), text.into())
 }
 
 fn build_presentation_snapshot_ws_event(
@@ -423,6 +788,7 @@ struct SnapshotCacheEntry {
 #[derive(Default)]
 struct SnapshotCache {
     entries: VecDeque<SnapshotCacheEntry>,
+    incremental_bases: VecDeque<IncrementalSnapshotBase>,
     expiry_scheduled: bool,
 }
 
@@ -448,6 +814,55 @@ fn drain_expired_entries(
     expired
 }
 
+fn drain_expired_bases(
+    bases: &mut VecDeque<IncrementalSnapshotBase>,
+    now: Instant,
+) -> Vec<IncrementalSnapshotBase> {
+    let mut expired = Vec::new();
+    let mut kept = VecDeque::with_capacity(bases.len());
+    for item in bases.drain(..) {
+        if now.duration_since(item.last_used_at) < INCREMENTAL_BASE_IDLE_TTL {
+            kept.push_back(item);
+        } else {
+            expired.push(item);
+        }
+    }
+    *bases = kept;
+    expired
+}
+
+pub(crate) fn take_incremental_snapshot_base(db_path: &str) -> Option<IncrementalSnapshotBase> {
+    let (found, expired) = {
+        let mut cache = snapshot_cache().lock().ok()?;
+        let now = Instant::now();
+        let expired = drain_expired_bases(&mut cache.incremental_bases, now);
+        let pos = cache
+            .incremental_bases
+            .iter()
+            .position(|base| base.db_path == db_path);
+        let found = pos.and_then(|idx| cache.incremental_bases.remove(idx));
+        (found, expired)
+    };
+    drop(expired);
+    found
+}
+
+pub(crate) fn evict_incremental_snapshot_base(db_path: &str) {
+    let mut evicted = Vec::new();
+    if let Ok(mut cache) = snapshot_cache().lock() {
+        let mut kept = VecDeque::with_capacity(cache.incremental_bases.len());
+        for base in cache.incremental_bases.drain(..) {
+            if base.db_path == db_path {
+                evicted.push(base);
+            } else {
+                kept.push_back(base);
+            }
+        }
+        cache.incremental_bases = kept;
+    }
+    drop(evicted);
+}
+
 pub(crate) fn presentation_snapshot_cache_key(
     db: &Connection,
     server_id: &str,
@@ -464,17 +879,15 @@ pub(crate) fn presentation_snapshot_cache_key(
         return (None, 0);
     }
     let track = presentation_db_write_track(db_path);
-    if track.active_writers() != 0 {
+    let Some((presentation_db_write_gen, any_pooled_write_gen, table_gens)) =
+        track.snapshot_stable_gens()
+    else {
         return (None, 0);
-    }
-    let presentation_db_write_gen = track.presentation_write_gen();
-    let any_pooled_write_gen = track.any_pooled_write_gen();
-    // Re-check after reading the generations so an in-flight writer that started between the two
-    // loads can never hand a mid-transaction generation to a reader.
-    if track.active_writers() != 0 {
-        return (None, 0);
-    }
+    };
     let overlays = PresentationSnapshotOverlays::read();
+    let workspaces_enabled = crate::workspaces::workspaces_feature_enabled();
+    let project_caches_gen = ProjectCachesGen::read(&overlays, workspaces_enabled);
+    let session_caches_gen = SessionCachesGen::read(overlays, workspaces_enabled);
     (
         Some(PresentationSnapshotCacheKey {
             db_path: db_path.to_string(),
@@ -483,9 +896,12 @@ pub(crate) fn presentation_snapshot_cache_key(
             auto_settle_bits: auto_settle_after_days.map(f64::to_bits),
             sidebar_v2_selected,
             sidebar_spaces_enabled,
-            workspaces_enabled: crate::workspaces::workspaces_feature_enabled(),
+            workspaces_enabled,
             presentation_db_write_gen,
+            table_gens,
             overlays,
+            project_caches_gen,
+            session_caches_gen,
             presentation_changes,
         }),
         any_pooled_write_gen,
@@ -516,6 +932,7 @@ pub(crate) fn get_cached_presentation_snapshot(
     if let Some(expected_stamp) = verify_external_stamp {
         if DbFileStamp::read(&key.db_path) != expected_stamp {
             evict_cached_presentation_snapshot(&key.db_path, build);
+            evict_incremental_snapshot_base(&key.db_path);
             return None;
         }
     }
@@ -620,6 +1037,27 @@ fn snapshot_built_after(
         .map(|item| Arc::clone(&item.entry))
 }
 
+pub(crate) fn put_cached_presentation_snapshot_parts(
+    turn: &SnapshotBuildTurn,
+    key: PresentationSnapshotCacheKey,
+    any_pooled_write_gen: u64,
+    db_stamp: DbFileStamp,
+    parts: Arc<SnapshotParts>,
+    next_base: Option<IncrementalSnapshotBase>,
+) -> Arc<CachedPresentationSnapshot> {
+    let entry = Arc::new(CachedPresentationSnapshot::from_parts(parts));
+    put_cached_presentation_snapshot_entry(
+        turn,
+        key,
+        any_pooled_write_gen,
+        db_stamp,
+        entry,
+        next_base,
+    )
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn put_cached_presentation_snapshot(
     turn: &SnapshotBuildTurn,
     key: PresentationSnapshotCacheKey,
@@ -628,10 +1066,23 @@ pub(crate) fn put_cached_presentation_snapshot(
     snapshot: Value,
 ) -> Arc<CachedPresentationSnapshot> {
     let entry = Arc::new(CachedPresentationSnapshot::new(snapshot));
+    put_cached_presentation_snapshot_entry(turn, key, any_pooled_write_gen, db_stamp, entry, None)
+}
+
+fn put_cached_presentation_snapshot_entry(
+    turn: &SnapshotBuildTurn,
+    key: PresentationSnapshotCacheKey,
+    any_pooled_write_gen: u64,
+    db_stamp: DbFileStamp,
+    entry: Arc<CachedPresentationSnapshot>,
+    next_base: Option<IncrementalSnapshotBase>,
+) -> Arc<CachedPresentationSnapshot> {
     let mut evicted = Vec::new();
+    let mut evicted_bases = Vec::new();
     let spawn_runtime = if let Ok(mut cache) = snapshot_cache().lock() {
         let now = Instant::now();
         evicted.extend(drain_expired_entries(&mut cache.entries, now));
+        evicted_bases.extend(drain_expired_bases(&mut cache.incremental_bases, now));
         let mut kept = VecDeque::with_capacity(cache.entries.len());
         for item in cache.entries.drain(..) {
             if item.key.db_path == key.db_path {
@@ -656,6 +1107,23 @@ pub(crate) fn put_cached_presentation_snapshot(
             cached_at: now,
             entry: Arc::clone(&entry),
         });
+        if let Some(base) = next_base {
+            let mut kept_bases = VecDeque::with_capacity(cache.incremental_bases.len() + 1);
+            for existing in cache.incremental_bases.drain(..) {
+                if existing.db_path == base.db_path {
+                    evicted_bases.push(existing);
+                } else {
+                    kept_bases.push_back(existing);
+                }
+            }
+            cache.incremental_bases = kept_bases;
+            while cache.incremental_bases.len() >= MAX_CACHED_SNAPSHOT_DATABASES {
+                if let Some(oldest) = cache.incremental_bases.pop_front() {
+                    evicted_bases.push(oldest);
+                }
+            }
+            cache.incremental_bases.push_back(base);
+        }
         if !cache.expiry_scheduled {
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 cache.expiry_scheduled = true;
@@ -670,28 +1138,42 @@ pub(crate) fn put_cached_presentation_snapshot(
         None
     };
     drop(evicted);
-    // Reap expired cached snapshots automatically after PRESENTATION_SNAPSHOT_CACHE_TTL so an
-    // idle daemon does not keep 20-80 MB of full snapshot Values pinned forever.
+    drop(evicted_bases);
+    // Reap expired cached snapshots and idle incremental bases automatically so an idle daemon
+    // does not keep snapshot trees pinned forever.
     if let Some(runtime) = spawn_runtime {
         runtime.spawn(async move {
             loop {
-                let (next_deadline, expired) = {
+                let (next_deadline, expired, expired_bases) = {
                     let Ok(mut cache) = snapshot_cache().lock() else {
                         return;
                     };
                     let now = Instant::now();
                     let expired = drain_expired_entries(&mut cache.entries, now);
-                    let earliest = cache
+                    let expired_bases = drain_expired_bases(&mut cache.incremental_bases, now);
+                    let earliest_entry = cache
                         .entries
                         .iter()
                         .map(|item| item.cached_at + PRESENTATION_SNAPSHOT_CACHE_TTL)
                         .min();
+                    let earliest_base = cache
+                        .incremental_bases
+                        .iter()
+                        .map(|base| base.last_used_at + INCREMENTAL_BASE_IDLE_TTL)
+                        .min();
+                    let earliest = match (earliest_entry, earliest_base) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (Some(a), None) => Some(a),
+                        (None, Some(b)) => Some(b),
+                        (None, None) => None,
+                    };
                     if earliest.is_none() {
                         cache.expiry_scheduled = false;
                     }
-                    (earliest, expired)
+                    (earliest, expired, expired_bases)
                 };
                 drop(expired);
+                drop(expired_bases);
                 let Some(deadline) = next_deadline else {
                     return;
                 };
@@ -1340,9 +1822,9 @@ pub(crate) fn reserve_presentation_revisions(
         })?;
     PRESENTATION_REVISION_WRITE_GEN.fetch_add(1, Ordering::AcqRel);
     if let Some(db_path) = db.path().filter(|path| !path.is_empty()) {
-        presentation_db_write_track(db_path)
-            .revision_write_gen
-            .fetch_add(1, Ordering::AcqRel);
+        let track = presentation_db_write_track(db_path);
+        track.revision_write_gen.fetch_add(1, Ordering::AcqRel);
+        track.remember_presentation_rev_rowid_if_unset(db);
     }
     invalidate_presentation_snapshot_cache(db);
     Ok(revision)

@@ -49,6 +49,23 @@ impl std::ops::Deref for EventPayload {
 }
 
 impl EventPayload {
+    /// Creates an `EventPayload` with pre-serialized wire text (ending in `\n`) and a lightweight
+    /// envelope `Value` (`type`, `revision`, `serverId`, `protocolVersion`, optional `clientId`)
+    /// so WebSocket `presentationSnapshot` delivery reuses cached `RawValue` fragments without
+    /// cloning or re-serializing the full snapshot tree.
+    pub(crate) fn from_preencoded_text(
+        envelope: Value,
+        text: axum::extract::ws::Utf8Bytes,
+    ) -> Self {
+        let cell = OnceLock::new();
+        let _ = cell.set(text);
+        Self(Arc::new(EventPayloadInner {
+            value: envelope,
+            text: cell,
+            chat_frame: OnceLock::new(),
+        }))
+    }
+
     pub(crate) fn chat_frame_share(
         &self,
     ) -> &OnceLock<Option<Box<crate::server::chat_frame_dedupe::ChatFrameShare>>> {

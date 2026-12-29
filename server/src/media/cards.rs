@@ -10,6 +10,7 @@
 //! Autopilot leaves them all to the user: they spend money. An agent never agrees to a price for
 //! its own request (`agrees_to_price`).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -54,6 +55,15 @@ struct PendingCard {
 }
 
 static CARDS: Mutex<Vec<PendingCard>> = Mutex::new(Vec::new());
+static WAITING_CARDS_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn waiting_cards_generation() -> u64 {
+    WAITING_CARDS_GEN.load(Ordering::Acquire)
+}
+
+fn note_waiting_cards_changed() {
+    WAITING_CARDS_GEN.fetch_add(1, Ordering::AcqRel);
+}
 
 fn with_cards<T>(f: impl FnOnce(&mut Vec<PendingCard>) -> T) -> T {
     f(&mut CARDS.lock().unwrap_or_else(PoisonError::into_inner))
@@ -203,7 +213,9 @@ fn show_next(state: &AppState, project_id: &str, session_id: &str) {
 fn finish(state: &AppState, card_id: &str, reply: CardReply) {
     let card = with_cards(|cards| {
         let index = cards.iter().position(|c| c.id == card_id)?;
-        Some(cards.remove(index))
+        let removed = cards.remove(index);
+        note_waiting_cards_changed();
+        Some(removed)
     });
     let Some(mut card) = card else {
         return;
@@ -262,7 +274,8 @@ async fn ask_questions(
             session_id: session_id.to_string(),
             prompt,
             sender: Some(sender),
-        })
+        });
+        note_waiting_cards_changed();
     });
     let _guard = WaitGuard {
         state: state.clone(),

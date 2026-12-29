@@ -314,7 +314,7 @@ pub(super) fn borrow_gxserver_database(
             let pres_track_for_update = Arc::clone(&presentation_db_track);
             let row_writes_for_update = Arc::clone(&row_writes);
             connection.update_hook(Some(
-                move |_action: rusqlite::hooks::Action, _db: &str, table: &str, rowid: i64| {
+                move |action: rusqlite::hooks::Action, _db: &str, table: &str, rowid: i64| {
                     row_writes_for_update.note(table, rowid);
                     if !any_dirty_for_update.swap(true, Ordering::AcqRel) {
                         pres_track_for_update.note_any_pooled_write();
@@ -325,6 +325,7 @@ pub(super) fn borrow_gxserver_database(
                         } else {
                             pres_track_for_update.note_presentation_written();
                         }
+                        pres_track_for_update.note_presentation_table_write(action, table, rowid);
                     } else if table == "global_sidebar_commands" {
                         if !global_cmds_dirty_for_update.swap(true, Ordering::AcqRel) {
                             pres_track_for_update.note_global_sidebar_commands_write_started();

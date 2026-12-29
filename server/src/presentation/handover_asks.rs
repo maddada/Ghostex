@@ -3,6 +3,7 @@
 //! - a short plain-text excerpt of the agent's final reply (`attention.replyPreview`, GitHub #1609).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,20 @@ struct HandoverAsks {
 fn cache() -> &'static Mutex<HandoverAsks> {
     static CACHE: OnceLock<Mutex<HandoverAsks>> = OnceLock::new();
     CACHE.get_or_init(Mutex::default)
+}
+
+static HANDOVER_ASKS_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn generation() -> u64 {
+    HANDOVER_ASKS_GEN.load(Ordering::Acquire)
+}
+
+pub(crate) fn is_cached(session_id: &str, event_id: &str) -> bool {
+    let key = cache_key(session_id, event_id);
+    cache()
+        .lock()
+        .ok()
+        .is_some_and(|cache| cache.answers.contains_key(&key))
 }
 
 fn cache_key(session_id: &str, event_id: &str) -> String {
@@ -107,13 +122,17 @@ pub(crate) fn reply_preview(session: &Value, event_id: &str) -> Option<String> {
 fn insert_cached(key: &str, entry: RememberedReply) {
     if let Ok(mut cache) = cache().lock() {
         cache.misses.remove(key);
-        if cache.answers.insert(key.to_string(), entry).is_none() {
+        let prev = cache.answers.insert(key.to_string(), entry.clone());
+        if prev.is_none() {
             cache.order.push_back(key.to_string());
         }
         while cache.order.len() > MAX_CACHED_EVENTS {
             if let Some(stale) = cache.order.pop_front() {
                 cache.answers.remove(&stale);
             }
+        }
+        if prev.as_ref() != Some(&entry) {
+            HANDOVER_ASKS_GEN.fetch_add(1, Ordering::AcqRel);
         }
     }
 }

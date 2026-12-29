@@ -440,6 +440,24 @@ fn full_snapshot_builds_by_db() -> &'static std::sync::Mutex<std::collections::H
 }
 
 #[cfg(test)]
+fn incremental_snapshot_hits_by_db(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static COUNTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    COUNTS.get_or_init(Default::default)
+}
+
+#[cfg(test)]
+pub(crate) fn incremental_snapshot_hit_count_for_db(db_path: &str) -> u64 {
+    incremental_snapshot_hits_by_db()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(db_path)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
 pub(crate) fn full_snapshot_build_count_for_db(db_path: &str) -> u64 {
     full_snapshot_builds_by_db()
         .lock()
@@ -591,7 +609,7 @@ pub(crate) fn read_cached_full_presentation_snapshot_in_sequence_with_prefetched
     state: &AppState,
     db: &rusqlite::Connection,
     server_id: &str,
-    prefetched: Option<(i64, Option<i64>, u64, Vec<Value>)>,
+    prefetched: Option<(i64, Option<i64>, u64, Vec<Arc<Value>>)>,
 ) -> std::result::Result<Arc<crate::presentation::CachedPresentationSnapshot>, DomainStateError> {
     use crate::presentation::{join_presentation_snapshot_build, SnapshotBuild};
     let mut inputs = FullSnapshotInputs::read(state, db, server_id)?;
@@ -624,30 +642,83 @@ pub(crate) fn read_cached_full_presentation_snapshot_in_sequence_with_prefetched
         {
             sessions
         }
-        _ => DomainRepository::new(db, server_id).list_presentation_sessions()?,
+        _ => DomainRepository::new(db, server_id).list_presentation_sessions_shared()?,
     };
-    let mut snapshot = build_snapshot(
-        state,
-        db,
-        server_id,
-        sessions,
-        inputs.auto_settle_after_days,
-        inputs.sidebar_v2_selected,
-        inputs.sidebar_spaces_enabled,
+    #[cfg(test)]
+    if let Some(path) = db.path().filter(|path| !path.is_empty()) {
+        let mut counts = full_snapshot_builds_by_db()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *counts.entry(path.to_string()).or_insert(0) += 1;
+    }
+    let prev_base = match (inputs.cache_key.as_ref(), &turn) {
+        (Some(key), Some(_)) => crate::presentation::take_incremental_snapshot_base(key.db_path()),
+        _ => None,
+    };
+    let (db_path, table_gens, overlays, workspaces_enabled) = match inputs.cache_key.as_ref() {
+        Some(key) => (
+            Some(key.db_path()),
+            key.table_gens(),
+            key.overlays_copy(),
+            key.workspaces_enabled(),
+        ),
+        None => (
+            None,
+            crate::presentation::PresentationTableGens {
+                sessions: 0,
+                projects: 0,
+                other_metadata: 0,
+                notification_feed: 0,
+                delayed_sends: 0,
+                coordinators: 0,
+                links: 0,
+                chat_sidecars: 0,
+            },
+            crate::presentation::PresentationSnapshotOverlays::read(),
+            crate::workspaces::workspaces_feature_enabled(),
+        ),
+    };
+    let built = crate::presentation::build_presentation_snapshot_parts(
+        crate::presentation::BuildSnapshotPartsInputs {
+            state,
+            db,
+            server_id,
+            revision: inputs.revision,
+            auto_settle_after_days: inputs.auto_settle_after_days,
+            sidebar_v2_selected: inputs.sidebar_v2_selected,
+            sidebar_spaces_enabled: inputs.sidebar_spaces_enabled,
+            workspaces_enabled,
+            overlays,
+            table_gens,
+            any_pooled_write_gen: inputs.any_pooled_write_gen,
+            db_path,
+            db_stamp: db_stamp.clone(),
+            sessions,
+        },
+        prev_base,
     )?;
-    snapshot["revision"] = json!(inputs.revision);
+    #[cfg(test)]
+    if built.used_incremental {
+        if let Some(path) = db.path().filter(|path| !path.is_empty()) {
+            let mut counts = incremental_snapshot_hits_by_db()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *counts.entry(path.to_string()).or_insert(0) += 1;
+        }
+    }
     Ok(match (inputs.cache_key, db_stamp, &turn) {
         (Some(key), Some(db_stamp), Some(turn)) => {
-            crate::presentation::put_cached_presentation_snapshot(
+            crate::presentation::put_cached_presentation_snapshot_parts(
                 turn,
                 key,
                 inputs.any_pooled_write_gen,
                 db_stamp,
-                snapshot,
+                built.parts,
+                built.next_base,
             )
         }
-        _ => Arc::new(crate::presentation::CachedPresentationSnapshot::new(
-            snapshot,
+        _ => Arc::new(crate::presentation::CachedPresentationSnapshot::from_parts(
+            built.parts,
         )),
     })
 }

@@ -297,15 +297,25 @@ pub(crate) fn bot_gateway_running(hermes_home: &Path, profile: &str) -> bool {
 
 /// A fact about each bot, published on its project row. The projection only reads it, so building
 /// a snapshot stays in memory; the 60s pass in `server/bot_sync.rs` refreshes it.
-pub(crate) struct PublishedBotFacts<T>(Mutex<BTreeMap<String, T>>);
+pub(crate) struct PublishedBotFacts<T> {
+    values: Mutex<BTreeMap<String, T>>,
+    generation: std::sync::atomic::AtomicU64,
+}
 
 impl<T: Copy + PartialEq> PublishedBotFacts<T> {
     pub(crate) const fn new() -> Self {
-        Self(Mutex::new(BTreeMap::new()))
+        Self {
+            values: Mutex::new(BTreeMap::new()),
+            generation: std::sync::atomic::AtomicU64::new(1),
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn published(&self) -> MutexGuard<'_, BTreeMap<String, T>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.values.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The fact as last published. A profile nobody has read yet is read now, once.
@@ -314,6 +324,8 @@ impl<T: Copy + PartialEq> PublishedBotFacts<T> {
         cached.unwrap_or_else(|| {
             let value = read();
             self.published().insert(profile.to_string(), value);
+            self.generation
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             value
         })
     }
@@ -324,19 +336,31 @@ impl<T: Copy + PartialEq> PublishedBotFacts<T> {
         // Read every profile before the lock is taken, so the projection never waits on a file.
         let fresh: Vec<(&str, T)> = fresh.into_iter().collect();
         let mut published = self.published();
-        fresh
+        let mut mutated = false;
+        let changed: Vec<String> = fresh
             .into_iter()
             .filter(|&(profile, value)| {
-                published
-                    .insert(profile.to_string(), value)
-                    .is_some_and(|before| before != value)
+                let before = published.insert(profile.to_string(), value);
+                if before != Some(value) {
+                    mutated = true;
+                }
+                before.is_some_and(|before| before != value)
             })
             .map(|(profile, _)| profile.to_string())
-            .collect()
+            .collect();
+        if mutated {
+            self.generation
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+        changed
     }
 }
 
 static PUBLISHED_GATEWAYS: PublishedBotFacts<bool> = PublishedBotFacts::new();
+
+pub(crate) fn published_generation() -> u64 {
+    PUBLISHED_GATEWAYS.generation()
+}
 
 /// Whether a bot's gateway runs, as last read.
 pub(crate) fn published_bot_gateway_running(profile: &str) -> bool {

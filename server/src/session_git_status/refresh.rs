@@ -493,6 +493,17 @@ fn session_git_status_cache() -> &'static Mutex<SessionGitStatusCache> {
     CACHE.get_or_init(|| Mutex::new(SessionGitStatusCache::default()))
 }
 
+static SESSION_GIT_STATUS_CACHE_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn cache_generation() -> u64 {
+    SESSION_GIT_STATUS_CACHE_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn note_cache_changed() {
+    SESSION_GIT_STATUS_CACHE_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 pub(super) fn monotonic_now_ms() -> i64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as i64
@@ -508,7 +519,7 @@ pub(super) fn now_iso() -> String {
 /// read_sidebar_v2_selected`, resolved once per pass — see the gate note on
 /// `run_session_git_status_refresh_pass`.
 pub fn refresh_session_git_status_cache(cwds: &[String], sidebar_v2_selected: bool) -> Vec<String> {
-    run_session_git_status_refresh_pass(
+    let changed = run_session_git_status_refresh_pass(
         session_git_status_cache(),
         cwds,
         &SystemSessionGitStatusProber,
@@ -517,7 +528,11 @@ pub fn refresh_session_git_status_cache(cwds: &[String], sidebar_v2_selected: bo
             now_iso: now_iso(),
         },
         sidebar_v2_selected,
-    )
+    );
+    if !changed.is_empty() {
+        note_cache_changed();
+    }
+    changed
 }
 
 /// Activity-tiered, stat-stamp-gated background pass against the process-wide cache.
@@ -525,7 +540,7 @@ pub fn refresh_session_git_status_cache_with_targets(
     inputs: &[SessionGitRefreshInput],
     sidebar_v2_selected: bool,
 ) -> Vec<String> {
-    run_session_git_status_refresh_pass_with_targets(
+    let changed = run_session_git_status_refresh_pass_with_targets(
         session_git_status_cache(),
         inputs,
         &SystemSessionGitStatusProber,
@@ -535,7 +550,11 @@ pub fn refresh_session_git_status_cache_with_targets(
         },
         sidebar_v2_selected,
         true,
-    )
+    );
+    if !changed.is_empty() {
+        note_cache_changed();
+    }
+    changed
 }
 
 /// Read-only cache lookup. Never probes, so it is safe on the request path.
@@ -621,5 +640,6 @@ pub fn session_pull_request_disposition(
 pub fn set_cached_session_git_status_for_test(cwd: &str, status: Option<SessionGitStatus>) {
     if let Ok(mut cache) = session_git_status_cache().lock() {
         cache.set(cwd, status, monotonic_now_ms());
+        note_cache_changed();
     }
 }

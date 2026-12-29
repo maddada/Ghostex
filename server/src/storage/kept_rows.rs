@@ -174,11 +174,39 @@ impl FollowedTable {
 
     /// Whether nobody wrote `row` since `mark`, and nobody is writing it now.
     pub(crate) fn unchanged(self, row: i64, mark: Mark) -> bool {
-        let changes = changes(self);
-        !changes.renumbering
-            && mark.0 >= changes.from
-            && !changes.open.contains_key(&row)
-            && changes.finished.get(&row).is_none_or(|at| *at <= mark.0)
+        self.lock_changes().unchanged(row, mark)
+    }
+
+    /// Holds this table's change state across a batch of `still_holds` / `unchanged` checks so a
+    /// list lookup locks once instead of once per row.
+    pub(crate) fn lock_changes(self) -> ChangesLock {
+        ChangesLock(changes(self))
+    }
+}
+
+pub(crate) struct ChangesLock(MutexGuard<'static, Changes>);
+
+impl ChangesLock {
+    pub(crate) fn unchanged(&self, row: i64, mark: Mark) -> bool {
+        !self.0.renumbering
+            && mark.0 >= self.0.from
+            && !self.0.open.contains_key(&row)
+            && self.0.finished.get(&row).is_none_or(|at| *at <= mark.0)
+    }
+
+    pub(crate) fn still_holds(
+        &self,
+        row: i64,
+        mark: Mark,
+        view: Option<View>,
+        begun: Option<Mark>,
+    ) -> bool {
+        let since = match view {
+            Some(View::Latest | View::Writing) => Some(mark),
+            Some(View::Fixed) => begun.map(|begun| begun.min(mark)),
+            None => None,
+        };
+        since.is_some_and(|since| self.unchanged(row, since))
     }
 }
 

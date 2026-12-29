@@ -39,7 +39,8 @@ pub(crate) use home::{
 };
 pub(crate) use model::{default_agent, follow_agent_switch, remember_hand_pick};
 pub(crate) use presentation::{
-    chief_home_session_trusted, insert_chief_presentation_payload, insert_chief_session_projection,
+    apply_chief_earlier, chief_home_session_trusted, insert_chief_presentation_payload,
+    insert_chief_session_projection,
 };
 pub(crate) use record::{chief_key, read_record, ChiefRecord};
 pub(crate) use session::{

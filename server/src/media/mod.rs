@@ -20,7 +20,7 @@ pub(crate) mod types;
 
 pub(crate) use cards::{
     answer_from_chat as answer_media_card_from_chat, is_media_card,
-    waiting_card as waiting_media_card,
+    waiting_card as waiting_media_card, waiting_cards_generation as waiting_media_cards_generation,
 };
 pub(crate) use http::{
     handle_media_http, is_media_endpoint, serve_media_file, DELETE_MEDIA_ITEM_ENDPOINT,

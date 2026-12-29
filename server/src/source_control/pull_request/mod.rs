@@ -22,6 +22,7 @@ use crate::typed_operations::values::{run_process_command, ProcessCommand, Typed
 
 pub(crate) use github::GITHUB_PROVIDER;
 pub(crate) use gitlab::GITLAB_PROVIDER;
+pub(crate) use glab_hosts::glab_hosts_generation;
 
 /// Normalized state for a single PR/MR view (`createPullRequest`, `readProjectGitState`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

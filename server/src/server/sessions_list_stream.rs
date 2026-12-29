@@ -25,7 +25,7 @@ use crate::ghostex_cli::sessions::{
 };
 use crate::presentation::{presentation_db_write_track, DbFileStamp, PresentationSnapshotOverlays};
 use crate::server::{
-    all_snapshot_sessions_fresh, has_fresh_full_repair,
+    all_cached_snapshot_sessions_fresh, has_fresh_full_repair,
     read_cached_full_presentation_snapshot_in_sequence_with_prefetched, read_db_data_version,
     read_presentation_snapshot_in_sequence, run_due_full_repair_passes, run_due_repair_passes,
     strip_snapshot_icons_to_refs, try_get_cached_full_presentation_snapshot_in_sequence, AppState,
@@ -344,7 +344,7 @@ fn check_repairs_only_blocking(state: &AppState) -> bool {
     };
     let clean_before = (db.is_autocommit() && crate::domain::sessions_active_writers() == 0)
         .then_some((crate::domain::sessions_write_generation(), revision_before));
-    let Ok(sessions) = repository.list_presentation_sessions() else {
+    let Ok(sessions) = repository.list_presentation_sessions_shared() else {
         return true;
     };
     run_due_full_repair_passes(
@@ -599,7 +599,7 @@ fn build_in_process_blocking(
     let cached = if has_fresh_full_repair(&db) {
         try_get_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
             .ok()?
-            .filter(|cached| all_snapshot_sessions_fresh(&db, &cached.snapshot(false)))
+            .filter(|cached| all_cached_snapshot_sessions_fresh(&db, cached))
     } else {
         None
     };
@@ -612,7 +612,7 @@ fn build_in_process_blocking(
                 .then_some((crate::domain::sessions_write_generation(), revision_before));
             let data_version_before = read_db_data_version(&db);
             let total_changes_before = db.total_changes();
-            let presentation_sessions = repository.list_presentation_sessions().ok()?;
+            let presentation_sessions = repository.list_presentation_sessions_shared().ok()?;
             let sessions_changed = run_due_full_repair_passes(
                 state,
                 &db,

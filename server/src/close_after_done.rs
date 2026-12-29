@@ -275,6 +275,12 @@ pub fn insert_close_after_done_session_projection(session: &mut Value, db: &Conn
     }
 }
 
+pub(crate) fn apply_close_after_done_to_session(session: &mut Value, armed: &BTreeSet<SessionKey>) {
+    if !armed.is_empty() {
+        insert_projection(session, armed);
+    }
+}
+
 fn insert_projection(session: &mut Value, armed: &BTreeSet<SessionKey>) {
     let Some(object) = session.as_object_mut() else {
         return;

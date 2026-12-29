@@ -100,6 +100,7 @@ pub(crate) fn remember_project_linear_key(project_id: &str, fingerprint: Option<
                 cache.project_keys.remove(project_id);
             }
         }
+        super::note_presentation_changed();
     }
 }
 
@@ -155,6 +156,7 @@ pub(crate) fn seed_linear_team_keys(fingerprint: u64, team_keys: &[&str]) {
             fetched_at: Instant::now(),
         },
     );
+    super::note_presentation_changed();
 }
 
 /// `None` stands for an issue Linear said does not exist.
@@ -167,6 +169,7 @@ pub(crate) fn seed_linear_issue(fingerprint: u64, identifier: &str, info: Option
             fetched_at: Instant::now(),
         },
     );
+    super::note_presentation_changed();
 }
 
 /// Adds PR URLs a fresher read of the issue found (the Work details) to the cached issue, so a
@@ -193,6 +196,9 @@ pub(crate) fn remember_linear_issue_pull_requests(
             issue.pull_request_urls.push(url.clone());
             changed = true;
         }
+    }
+    if changed {
+        super::note_presentation_changed();
     }
     changed
 }
@@ -360,6 +366,7 @@ pub(crate) fn refresh_linear_team_keys(api_key: &str) -> bool {
                 },
             );
             cache.failed_at.remove(&fingerprint);
+            super::note_presentation_changed();
         }
         Err(_) => {
             cache.failed_at.insert(fingerprint, Instant::now());
@@ -480,14 +487,17 @@ fn read_linear_issue_batch(
     };
     cache.failed_at.remove(&fingerprint);
     let fetched_at = Instant::now();
-    for (identifier, info) in found {
-        cache.issues.insert(
-            (fingerprint, identifier),
-            Cached {
-                value: Some(info),
-                fetched_at,
-            },
-        );
+    if !found.is_empty() {
+        for (identifier, info) in found {
+            cache.issues.insert(
+                (fingerprint, identifier),
+                Cached {
+                    value: Some(info),
+                    fetched_at,
+                },
+            );
+        }
+        super::note_presentation_changed();
     }
     // One already read alone and found missing is not asked about alone again: still left out, it
     // is still missing.
@@ -547,6 +557,7 @@ fn read_linear_issue_alone(api_key: &str, fingerprint: u64, identifier: &str) ->
             fetched_at: Instant::now(),
         },
     );
+    super::note_presentation_changed();
     true
 }
 

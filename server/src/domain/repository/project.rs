@@ -422,6 +422,12 @@ impl<'a> DomainRepository<'a> {
         Ok(read(&self.read_projects_without_session_history()?))
     }
 
+    pub(crate) fn cached_project_metadata(
+        &self,
+    ) -> Option<std::sync::Arc<super::project_cache::ProjectSet>> {
+        super::project_cache::cached_metadata(self.db)
+    }
+
     pub(crate) fn try_with_project_metadata<R>(
         &self,
         read: impl FnOnce(&[Value]) -> DomainResult<R>,

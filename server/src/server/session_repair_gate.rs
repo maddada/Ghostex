@@ -121,6 +121,29 @@ pub(crate) fn all_session_keys_fresh(state_db_file: &Path, keys: &[(String, Stri
     })
 }
 
+/// Whether every session row present in `cached` for `db` currently has a fresh per-session
+/// repair stamp (`< REPAIR_EVERY`), without materializing a monolithic `Arc<Value>` when backed
+/// by `SnapshotParts`.
+pub(crate) fn all_cached_snapshot_sessions_fresh(
+    db: &rusqlite::Connection,
+    cached: &crate::presentation::CachedPresentationSnapshot,
+) -> bool {
+    let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
+        return false;
+    };
+    let Ok(repaired) = repaired_at().lock() else {
+        return false;
+    };
+    let by_project = repaired.get(db_path);
+    let now = Instant::now();
+    cached.all_session_keys(|project_id, session_id| {
+        by_project
+            .and_then(|by_project| by_project.get(project_id))
+            .and_then(|by_session| by_session.get(session_id))
+            .is_some_and(|at| now.duration_since(*at) < REPAIR_EVERY)
+    })
+}
+
 /// Whether every session row present in `snapshot["sessions"]` for `db` currently has a fresh
 /// per-session repair stamp (`< REPAIR_EVERY`). Prevents a `has_fresh_full_repair` marker from an
 /// earlier session inventory from validating a WS-cached snapshot that contains a newly included
@@ -189,10 +212,10 @@ fn note_full_repair(
 
 /// The positions in `sessions` of the rows whose repair is due (each stamped `now`), plus the
 /// earliest actual repair timestamp across every valid session in `sessions`.
-fn take_due(
+fn take_due<S: std::borrow::Borrow<Value>>(
     state: &AppState,
     db: &rusqlite::Connection,
-    sessions: &[Value],
+    sessions: &[S],
 ) -> (Vec<usize>, Option<Instant>) {
     let Some(db_path) = db.path().filter(|path| !path.is_empty()) else {
         return ((0..sessions.len()).collect(), None);
@@ -213,6 +236,7 @@ fn take_due(
     let mut due = Vec::new();
     let mut earliest: Option<Instant> = None;
     for (index, session) in sessions.iter().enumerate() {
+        let session = session.borrow();
         let text = |key: &str| session.get(key).and_then(Value::as_str);
         let Some(project_id) = text("projectId") else {
             continue;
@@ -248,27 +272,22 @@ fn take_due(
     (due, Some(earliest.unwrap_or(now)))
 }
 
-fn run_due_repair_passes_inner(
+fn run_due_repair_passes_inner<S: std::borrow::Borrow<Value>>(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
-    sessions: &[Value],
+    sessions: &[S],
     reason: &str,
 ) -> std::result::Result<(bool, Option<Instant>), DomainStateError> {
     let (due, earliest) = take_due(state, db, sessions);
     if due.is_empty() {
         return Ok((false, earliest));
     }
-    let subset;
-    let rows: &[Value] = if due.len() == sessions.len() {
-        sessions
-    } else {
-        subset = due
-            .iter()
-            .map(|index| sessions[*index].clone())
-            .collect::<Vec<_>>();
-        &subset
-    };
+    let subset = due
+        .iter()
+        .map(|index| sessions[*index].borrow().clone())
+        .collect::<Vec<_>>();
+    let rows: &[Value] = &subset;
     let mut changed = sync_session_state_sidecars(state, db, repository, rows, reason)?;
     changed |= sync_zmx_provider_existence(state, db, repository, rows)?;
     changed |= sync_live_zmx_process_identities(state, db, repository, rows, None, reason)?;
@@ -277,11 +296,11 @@ fn run_due_repair_passes_inner(
 
 /// Runs the three repair passes over the rows of `sessions` that are due (see the module), and
 /// says whether any row changed, so the caller reads its list again.
-pub(crate) fn run_due_repair_passes(
+pub(crate) fn run_due_repair_passes<S: std::borrow::Borrow<Value>>(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
-    sessions: &[Value],
+    sessions: &[S],
     reason: &str,
 ) -> std::result::Result<bool, DomainStateError> {
     let (changed, _) = run_due_repair_passes_inner(state, db, repository, sessions, reason)?;
@@ -323,11 +342,11 @@ pub(crate) fn repair_all_sometimes(
 /// `(sessions_write_generation, presentation_revision)` captured before reading `sessions` with no
 /// active session writers, and nothing wrote during the pass, records that exact snapshot so
 /// `has_fresh_full_repair_at_revision` can safely short-circuit unchanged `unlessRevision` polls.
-pub(crate) fn run_due_full_repair_passes(
+pub(crate) fn run_due_full_repair_passes<S: std::borrow::Borrow<Value>>(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
-    sessions: &[Value],
+    sessions: &[S],
     reason: &str,
     clean_before: Option<(u64, i64)>,
 ) -> std::result::Result<bool, DomainStateError> {

@@ -22,6 +22,27 @@ pub(crate) struct ProjectSet {
 }
 
 impl ProjectSet {
+    pub(crate) fn from_projects(projects: Vec<Value>) -> Self {
+        let by_id = projects
+            .iter()
+            .enumerate()
+            .filter_map(|(index, project)| {
+                project
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .map(|project_id| (project_id.to_string(), index))
+            })
+            .collect();
+        crate::inbox_list::take_in_worktrees(&projects);
+        Self {
+            projects,
+            by_id,
+            list_result: OnceLock::new(),
+            slim_list_result: OnceLock::new(),
+            slim_chosen_icon_refs_list_result: OnceLock::new(),
+        }
+    }
+
     pub(crate) fn get(&self, project_id: &str) -> Option<&Value> {
         self.by_id
             .get(project_id)

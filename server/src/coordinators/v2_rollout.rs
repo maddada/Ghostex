@@ -418,6 +418,15 @@ pub fn is_v1_silenced(db: &Connection, key: &SessionKey) -> bool {
     read_store(db).silenced.contains_key(&map_key(key))
 }
 
+/// All silenced v1 backup coordinator keys, read from `coordinatorV2Rollout` once per snapshot.
+pub(super) fn silenced_coordinator_keys(db: &Connection) -> std::collections::HashSet<SessionKey> {
+    read_store(db)
+        .silenced
+        .into_keys()
+        .filter_map(|raw| parse_map_key(&raw))
+        .collect()
+}
+
 pub(crate) fn is_regular_open_coordinator(
     _db: &Connection,
     repository: &DomainRepository<'_>,

@@ -449,17 +449,20 @@ pub(crate) fn publish_chat_extensions(state: &AppState) {
     }));
 }
 
+pub(crate) fn chat_extensions_presentation_value(state: &AppState) -> Option<Value> {
+    let scripts = host(state);
+    scripts
+        .any_running()
+        .then(|| scripts.chat_extensions_value())
+}
+
 /// Adds `chatExtensions` to a presentation snapshot while a script extension runs (absent
 /// otherwise, which every client reads as "none").
 pub(crate) fn insert_chat_extensions_presentation_payload(snapshot: &mut Value, state: &AppState) {
-    if !host(state).any_running() {
-        return;
-    }
-    if let Some(snapshot) = snapshot.as_object_mut() {
-        snapshot.insert(
-            "chatExtensions".to_string(),
-            host(state).chat_extensions_value(),
-        );
+    if let Some(chat_extensions) = chat_extensions_presentation_value(state) {
+        if let Some(snapshot) = snapshot.as_object_mut() {
+            snapshot.insert("chatExtensions".to_string(), chat_extensions);
+        }
     }
 }
 

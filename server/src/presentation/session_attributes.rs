@@ -119,12 +119,22 @@ pub fn project_session_title_projection(session: &Value) -> Value {
 }
 
 pub(crate) fn presentation_actions(session: &Value, activity: &str) -> Value {
+    presentation_actions_from(
+        effective_lifecycle_state_str(session),
+        provider_session_state_str(session),
+        activity,
+    )
+}
+
+pub(crate) fn presentation_actions_from(
+    lifecycle: &str,
+    provider_session_state: &str,
+    activity: &str,
+) -> Value {
     /*
     CDXC:RepoStructure 2026-06-15-18:06:
     Phase 5 adds real zmx session I/O endpoints, so sidebar read/send/focus/sleep actions must require a confirmed provider route. A running domain row with providerState=unknown stays attachable but must not advertise live I/O until probe/start proves zmx exists.
     */
-    let lifecycle = effective_lifecycle_state(session);
-    let provider_session_state = provider_session_state(session);
     let provider_exists = provider_session_state == "exists";
     let is_running = lifecycle == "running";
     let is_sleeping = lifecycle == "sleeping";
@@ -145,8 +155,31 @@ pub(crate) fn presentation_actions(session: &Value, activity: &str) -> Value {
     })
 }
 
+pub(crate) fn presentation_activity_from(
+    session: &Value,
+    lifecycle: &str,
+    resolved: &crate::session_status::ResolvedSessionActivity,
+    has_waiting_card: bool,
+    has_fleet: bool,
+    has_compacting: bool,
+) -> &'static str {
+    let running = lifecycle == "running";
+    if running && has_waiting_card {
+        return "attention";
+    }
+    if running && (has_fleet || has_compacting) {
+        return "working";
+    }
+    match resolved.effective_activity.as_str() {
+        "attention" => "attention",
+        "working" => "working",
+        _ => "idle",
+    }
+}
+
 pub(crate) fn presentation_activity(session: &Value, generated_at: &str) -> String {
-    let running = effective_lifecycle_state(session) == "running";
+    let lifecycle = effective_lifecycle_state_str(session);
+    let running = lifecycle == "running";
     // CDXC:Connectors 2026-10-16 DECISION:
     // User (Q7): while Ghostex's connector card waits in a session, the session turns "waiting on you" in the sidebar. The agent is inside the tool call (its title still spins), so the card, not the stored activity, decides it, and the session is working again as soon as the card is answered.
     if running
@@ -225,27 +258,31 @@ pub(crate) fn attention_state_with_local_lookups(
         .get("runtimeSettings")
         .and_then(Value::as_object)
         .and_then(|settings| settings.get("agentActivity"));
-    let activity = effective_agent_activity_value(raw_activity, "idle", generated_at_ms)
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let resolved = crate::session_status::resolve_session_activity(raw_activity, generated_at_ms);
+    let card = crate::connectors::waiting_connector_card(session)
+        .or_else(|| crate::media::waiting_media_card(session));
+    attention_state_from(session, generated_at, &resolved, card, allow_local_lookups).0
+}
+
+/// Returns `(attention_value, handover_uncached)` where `handover_uncached` is true when a
+/// finished attention missed `handover_asks` cache (so incremental snapshots re-check after
+/// `MISS_RETRY`).
+pub(crate) fn attention_state_from(
+    session: &Value,
+    generated_at: &str,
+    resolved: &crate::session_status::ResolvedSessionActivity,
+    card: Option<String>,
+    allow_local_lookups: bool,
+) -> (Value, bool) {
     let mut output = Map::new();
     // A waiting connector card is its own attention: never acknowledged, one event (and one
     // sound) per card.
-    let card = crate::connectors::waiting_connector_card(session)
-        .or_else(|| crate::media::waiting_media_card(session));
     output.insert(
         "acknowledged".to_string(),
-        Value::Bool(
-            card.is_none() && activity.get("isAcknowledged").and_then(Value::as_bool) == Some(true),
-        ),
+        Value::Bool(card.is_none() && resolved.is_acknowledged),
     );
-    insert_optional_value(
-        &mut output,
-        "enteredAt",
-        activity.get("lastChangedAt").cloned(),
-    );
-    let attention_source = activity.get("attentionSource").and_then(Value::as_str);
+    insert_optional_string(&mut output, "enteredAt", resolved.last_changed_at.clone());
+    let attention_source = resolved.attention_source.as_deref();
     let manual_unread =
         attention_source == Some(crate::session_status::MANUAL_UNREAD_ATTENTION_SOURCE);
     let finished = !turn_end_waits_on_user(session, generated_at)
@@ -260,22 +297,29 @@ pub(crate) fn attention_state_with_local_lookups(
         "kind".to_string(),
         Value::String(if finished { "finished" } else { "needsInput" }.to_string()),
     );
-    let quiet_while_viewing =
-        finished && activity.get("quietWhileViewing").and_then(Value::as_bool) == Some(true);
+    let quiet_while_viewing = finished && resolved.quiet_while_viewing;
     if manual_unread || quiet_while_viewing {
         output.insert("alerts".to_string(), Value::Bool(false));
     }
     // A finished turn whose handover ends with Blocked or Needs you still waits on the user, for
     // the Needs you only alerts (gx-core `attention::AttentionAlerts`).
-    let finished_event = activity
-        .get("attentionEventId")
-        .or_else(|| activity.get("lastChangedAt"))
-        .and_then(Value::as_str)
+    let finished_event = resolved
+        .attention_event_id
+        .as_deref()
+        .or(resolved.last_changed_at.as_deref())
         .filter(|event| !event.trim().is_empty());
+    let mut handover_uncached = false;
     if allow_local_lookups {
+        let session_id = session
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if let Some(event) = finished_event.filter(|_| finished) {
             if super::handover_asks::handover_needs_you(session, event) {
                 output.insert("handoverNeedsYou".to_string(), Value::Bool(true));
+            }
+            if !super::handover_asks::is_cached(session_id, event) {
+                handover_uncached = true;
             }
         }
         let is_turn_complete =
@@ -288,32 +332,35 @@ pub(crate) fn attention_state_with_local_lookups(
             if let Some(preview) = super::handover_asks::reply_preview(session, event) {
                 output.insert("replyPreview".to_string(), Value::String(preview));
             }
+            if !super::handover_asks::is_cached(session_id, event) {
+                handover_uncached = true;
+            }
         }
     }
     // A connector card can put an idle session in attention; its stored start belongs to an
     // acknowledged stint, so only a working or attention state lends its start
     // (`ended_stint_start` in server/src/session_status/model.rs).
-    insert_optional_value(
+    insert_optional_string(
         &mut output,
         "workingStartedAt",
         matches!(
-            activity.get("activity").and_then(Value::as_str),
-            Some("working" | "attention")
+            resolved.effective_activity.as_str(),
+            "working" | "attention"
         )
-        .then(|| activity.get("workingStartedAt").cloned())
+        .then(|| resolved.working_started_at.clone())
         .flatten(),
     );
-    insert_optional_value(
+    insert_optional_string(
         &mut output,
         "eventId",
-        card.map(Value::String).or_else(|| {
-            activity
-                .get("attentionEventId")
-                .cloned()
-                .or_else(|| activity.get("lastChangedAt").cloned())
+        card.or_else(|| {
+            resolved
+                .attention_event_id
+                .clone()
+                .or_else(|| resolved.last_changed_at.clone())
         }),
     );
-    Value::Object(output)
+    (Value::Object(output), handover_uncached)
 }
 
 /// Whether a turn-complete attention of `session` waits on the user, the rule `attention.kind`
@@ -341,24 +388,31 @@ pub(crate) fn should_include_presentation_session(session: &Value) -> bool {
 
 pub(crate) fn is_active(session: &Value) -> bool {
     matches!(
-        effective_lifecycle_state(session).as_str(),
+        effective_lifecycle_state_str(session),
         "running" | "sleeping"
     )
 }
 
-pub(crate) fn effective_lifecycle_state(session: &Value) -> String {
-    let lifecycle =
-        string_field(session, "lifecycleState").unwrap_or_else(|| "unknown".to_string());
+pub(crate) fn effective_lifecycle_state_str(session: &Value) -> &str {
+    let lifecycle = session
+        .get("lifecycleState")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
     if lifecycle == "stopped" {
-        return "stopped".to_string();
+        return "stopped";
     }
-    if provider_exists(session) {
-        return "running".to_string();
+    let provider_state = provider_session_state_str(session);
+    if provider_state == "exists" {
+        return "running";
     }
-    if provider_session_state(session) == "missing" && lifecycle == "running" {
-        return "sleeping".to_string();
+    if provider_state == "missing" && lifecycle == "running" {
+        return "sleeping";
     }
     lifecycle
+}
+
+pub(crate) fn effective_lifecycle_state(session: &Value) -> String {
+    effective_lifecycle_state_str(session).to_string()
 }
 
 /// The lifecycle a list shows the user: `effective_lifecycle_state`, except that a Native chat
@@ -367,20 +421,36 @@ pub(crate) fn effective_lifecycle_state(session: &Value) -> String {
 /// CDXC:SessionSleep 2026-11-27 DECISION: User: "I really want users to not worry about "sleeping"", and Coordinator follow-up: make the leftover "sleeping"/"asleep" text for released Native chats follow the same rule. For display only (side chats, fork branches); what acts on a session keeps reading `effective_lifecycle_state`.
 /// SEE-ALSO: server/src/session_native_release.rs.
 pub(crate) fn shown_lifecycle_state(session: &Value) -> String {
-    let lifecycle = effective_lifecycle_state(session);
+    let lifecycle = effective_lifecycle_state_str(session);
     if lifecycle == "sleeping" && crate::acp::session_is_non_cli(session) {
         return "running".to_string();
     }
-    lifecycle
+    lifecycle.to_string()
 }
 
 pub(crate) fn provider_exists(session: &Value) -> bool {
-    provider_session_state(session) == "exists"
+    provider_session_state_str(session) == "exists"
 }
 
-pub(crate) fn provider_session_state(session: &Value) -> String {
-    if read_session_persistence_provider(session).as_deref() == Some("off") {
-        return "persistence-disabled".to_string();
+pub(crate) fn provider_session_state_str(session: &Value) -> &'static str {
+    let persistence_provider = session
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .and_then(|settings| settings.get("sessionPersistenceProvider"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            session
+                .get("providerState")
+                .and_then(Value::as_object)
+                .and_then(|settings| settings.get("provider"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        });
+    if persistence_provider == Some("off") {
+        return "persistence-disabled";
     }
     match session
         .get("providerState")
@@ -388,11 +458,15 @@ pub(crate) fn provider_session_state(session: &Value) -> String {
         .and_then(|provider| provider.get("lifecycleState"))
         .and_then(Value::as_str)
     {
-        Some("exists") => "exists".to_string(),
-        Some("missing") => "missing".to_string(),
-        Some("unknown") => "unknown".to_string(),
-        _ => "unknown".to_string(),
+        Some("exists") => "exists",
+        Some("missing") => "missing",
+        Some("unknown") => "unknown",
+        _ => "unknown",
     }
+}
+
+pub(crate) fn provider_session_state(session: &Value) -> String {
+    provider_session_state_str(session).to_string()
 }
 
 pub(crate) fn title_observation_state(session: &Value) -> Option<Value> {

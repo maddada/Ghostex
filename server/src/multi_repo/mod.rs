@@ -142,6 +142,10 @@ pub fn multi_repo_set(path: &str) -> Option<std::sync::Arc<RepoSet>> {
     cache::repo_set(path).filter(|set| set.is_multi())
 }
 
+pub(crate) fn cache_generation() -> u64 {
+    cache::cache_generation()
+}
+
 /// `[{name, rel, kind}]` for presentation and the CLI, from the cache only (never the disk).
 pub fn published_repos(path: &str) -> Option<serde_json::Value> {
     let set = cache::cached_repo_set(path)?;

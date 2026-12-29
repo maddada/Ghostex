@@ -398,6 +398,7 @@ fn store_batch_node(read: &GithubRead, node: Option<&Value>) -> bool {
         };
         cache.issues.insert(read.key(), Cached::now(Some(info)));
     }
+    super::note_presentation_changed();
     true
 }
 
@@ -507,6 +508,7 @@ fn refresh_issue_rest(read: &GithubRead) {
             let mut cached = Cached::now(info);
             cached.etag = etag;
             cache.issues.insert(key, cached);
+            super::note_presentation_changed();
         }
         _ => {
             // A failed read keeps what was known and waits a full period before trying again.
@@ -605,6 +607,7 @@ pub(crate) fn seed_github_read(read: &GithubRead, snapshot: &Map<String, Value>)
                 etag,
             },
         );
+        super::note_presentation_changed();
     } else {
         if cache.issues.contains_key(&key) {
             return;
@@ -624,6 +627,7 @@ pub(crate) fn seed_github_read(read: &GithubRead, snapshot: &Map<String, Value>)
                 etag,
             },
         );
+        super::note_presentation_changed();
     }
 }
 

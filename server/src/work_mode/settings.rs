@@ -75,7 +75,11 @@ pub(crate) fn issues_workflow_settings() -> IssuesWorkflowSettings {
 /// Records values just read elsewhere (the settings watcher), so every reader agrees.
 pub(crate) fn remember_issues_workflow_settings(settings: IssuesWorkflowSettings) {
     if let Ok(mut cache) = cache().lock() {
+        let changed = cache.map(|(_, prev)| prev) != Some(settings);
         *cache = Some((Instant::now(), settings));
+        if changed {
+            super::note_presentation_changed();
+        }
     }
 }
 

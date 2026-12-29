@@ -15,6 +15,7 @@ mod transition;
 mod user_wait;
 
 pub use model::*;
+pub(crate) use model::{resolve_session_activity, ResolvedSessionActivity};
 use program_transition::*;
 use title_classify::*;
 use title_transition::*;

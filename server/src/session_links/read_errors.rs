@@ -16,14 +16,23 @@ fn errors() -> &'static Mutex<HashMap<String, String>> {
 /// Remembers why the read of the link at `url` got no answer.
 pub(crate) fn note_link_read_error(url: &str, error: String) {
     if let Ok(mut errors) = errors().lock() {
-        errors.insert(url.trim_end_matches('/').to_ascii_lowercase(), error);
+        let key = url.trim_end_matches('/').to_ascii_lowercase();
+        let prev = errors.insert(key, error.clone());
+        if prev.as_deref() != Some(error.as_str()) {
+            super::note_presentation_changed();
+        }
     }
 }
 
 /// The read of the link at `url` answered.
 pub(crate) fn clear_link_read_error(url: &str) {
     if let Ok(mut errors) = errors().lock() {
-        errors.remove(&url.trim_end_matches('/').to_ascii_lowercase());
+        if errors
+            .remove(&url.trim_end_matches('/').to_ascii_lowercase())
+            .is_some()
+        {
+            super::note_presentation_changed();
+        }
     }
 }
 

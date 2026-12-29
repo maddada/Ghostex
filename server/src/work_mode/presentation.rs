@@ -1,11 +1,23 @@
 //! What a work-mode session publishes: which PR, issues and Linear project it is linked to, and
 //! its branch title. Pure cache reads, so the presentation projection can call it per row.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde_json::{json, Map, Value};
 
 use crate::session_git_status::{cached_session_git_status, effective_session_git_cwd};
 
 use super::*;
+
+static WORK_MODE_PRESENTATION_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn presentation_generation() -> u64 {
+    WORK_MODE_PRESENTATION_GEN.load(Ordering::Acquire)
+}
+
+pub(super) fn note_presentation_changed() {
+    WORK_MODE_PRESENTATION_GEN.fetch_add(1, Ordering::AcqRel);
+}
 
 /// What a session is linked to, before any status is looked up. The background pass fetches
 /// exactly these; the projection reads the answers back from the caches.
@@ -152,6 +164,17 @@ pub(crate) fn presentation_session_work(project: &Value, session: &Value) -> Opt
         return None;
     }
     let targets = work_targets(project, session);
+    presentation_session_work_with_targets(project, session, &targets)
+}
+
+pub(crate) fn presentation_session_work_with_targets(
+    project: &Value,
+    session: &Value,
+    targets: &WorkTargets,
+) -> Option<Value> {
+    if !project_work_mode(project) {
+        return None;
+    }
     let mut output = Map::new();
     if let Some(branch) = &targets.branch {
         output.insert("branch".to_string(), json!(branch));

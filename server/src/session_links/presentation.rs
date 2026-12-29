@@ -9,6 +9,7 @@
 //! User picked "two-line" for each entry: the number, title and state on the first line, then checks, review and where the link came from (`sourceLabel`) on the second.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::{json, Map, Value};
@@ -62,6 +63,14 @@ fn checkout_repo(cwd: &str) -> Option<String> {
 /// What a session is linked to: its branch's links first, then the stored ones, without the ones
 /// a person removed.
 pub(crate) fn session_link_entries(project: &Value, session: &Value) -> Vec<SessionLinkEntry> {
+    session_link_entries_with_targets(project, session, None)
+}
+
+pub(crate) fn session_link_entries_with_targets(
+    project: &Value,
+    session: &Value,
+    prefetched_targets: Option<&crate::work_mode::WorkTargets>,
+) -> Vec<SessionLinkEntry> {
     let stored = stored_session_links(session);
     let mut entries: Vec<SessionLinkEntry> = Vec::new();
     let removed = stored.removed.clone();
@@ -73,7 +82,14 @@ pub(crate) fn session_link_entries(project: &Value, session: &Value) -> Vec<Sess
         entries.push(entry);
     };
 
-    let targets = work_targets(project, session);
+    let owned_targets;
+    let targets = match prefetched_targets {
+        Some(targets) => targets,
+        None => {
+            owned_targets = work_targets(project, session);
+            &owned_targets
+        }
+    };
     let repo = targets.cwd.as_deref().and_then(cached_work_repo);
     let gitlab = targets
         .cwd
@@ -166,6 +182,16 @@ fn suggestions() -> &'static Mutex<HashMap<(String, String), Vec<SessionLinkRef>
     SUGGESTIONS.get_or_init(Default::default)
 }
 
+static SESSION_LINKS_PRESENTATION_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn presentation_generation() -> u64 {
+    SESSION_LINKS_PRESENTATION_GEN.load(Ordering::Acquire)
+}
+
+pub(super) fn note_presentation_changed() {
+    SESSION_LINKS_PRESENTATION_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
 /// Remembers the GitHub URLs a session's chat mentioned, newest last.
 pub(crate) fn remember_session_link_mentions(
     project_id: &str,
@@ -174,17 +200,24 @@ pub(crate) fn remember_session_link_mentions(
 ) {
     if let Ok(mut suggestions) = suggestions().lock() {
         let key = (project_id.to_string(), session_id.to_string());
-        if mentions.is_empty() {
-            suggestions.remove(&key);
+        let changed = if mentions.is_empty() {
+            suggestions.remove(&key).is_some()
         } else {
-            suggestions.insert(key, mentions);
+            suggestions.insert(key, mentions.clone()).as_ref() != Some(&mentions)
+        };
+        if changed {
+            note_presentation_changed();
         }
     }
 }
 
 pub(crate) fn forget_session_link_mentions_except(open: &HashSet<(String, String)>) {
     if let Ok(mut suggestions) = suggestions().lock() {
+        let before = suggestions.len();
         suggestions.retain(|key, _| open.contains(key));
+        if suggestions.len() != before {
+            note_presentation_changed();
+        }
     }
 }
 
@@ -514,7 +547,15 @@ fn other_entry_value(
 /// CDXC:SessionLinks 2026-10-24 WHY:
 /// The list arrives sorted so every client shows it the same way: open work first (a failing PR is never hidden behind a merged one), PRs before issues before Linear tickets, then in the order they joined.
 pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Option<Value> {
-    let entries = session_link_entries(project, session);
+    presentation_session_links_with_targets(project, session, None)
+}
+
+pub(crate) fn presentation_session_links_with_targets(
+    project: &Value,
+    session: &Value,
+    prefetched_targets: Option<&crate::work_mode::WorkTargets>,
+) -> Option<Value> {
+    let entries = session_link_entries_with_targets(project, session, prefetched_targets);
     let project_id = project
         .get("projectId")
         .and_then(Value::as_str)

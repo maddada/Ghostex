@@ -2,7 +2,10 @@ use std::{
     collections::{hash_map::DefaultHasher, HashMap, HashSet},
     hash::{Hash, Hasher},
     path::{Component, Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::Instant,
 };
 
@@ -192,11 +195,30 @@ pub trait ProjectIconProber {
     fn probe(&self, path: &str) -> Option<ProjectIcon>;
 }
 
+/// Shared handle to a cached discovered icon's data URL and precomputed 16-char SHA-256 content
+/// ref so presentation snapshots neither clone megabytes of base64 nor re-hash icons on every
+/// build.
+#[derive(Clone, Debug)]
+pub(crate) struct SharedProjectIcon {
+    pub(crate) data_url: Arc<str>,
+    pub(crate) content_ref: Arc<str>,
+}
+
+impl SharedProjectIcon {
+    fn from_icon(icon: &ProjectIcon) -> Option<Self> {
+        (!icon.data_url.is_empty()).then(|| Self {
+            content_ref: Arc::from(icon_content_ref(&icon.data_url)),
+            data_url: Arc::from(icon.data_url.as_str()),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ProjectIconEntry {
     probed_at_ms: i64,
     /// `None` is the negative entry: probed, and nothing usable was found.
     icon: Option<ProjectIcon>,
+    shared: Option<SharedProjectIcon>,
 }
 
 #[derive(Default)]
@@ -207,6 +229,12 @@ pub struct ProjectIconCache {
 impl ProjectIconCache {
     pub fn get(&self, path: &str) -> Option<ProjectIcon> {
         self.entries.get(path).and_then(|entry| entry.icon.clone())
+    }
+
+    pub(crate) fn get_shared(&self, path: &str) -> Option<SharedProjectIcon> {
+        self.entries
+            .get(path)
+            .and_then(|entry| entry.shared.clone())
     }
 
     pub fn contains(&self, path: &str) -> bool {
@@ -224,11 +252,13 @@ impl ProjectIconCache {
     /// Seeds an entry directly. Only the refresh pass, the first-sighting warm,
     /// and tests should use this.
     pub fn set(&mut self, path: &str, icon: Option<ProjectIcon>, monotonic_now_ms: i64) {
+        let shared = icon.as_ref().and_then(SharedProjectIcon::from_icon);
         self.entries.insert(
             path.to_string(),
             ProjectIconEntry {
                 probed_at_ms: monotonic_now_ms,
                 icon,
+                shared,
             },
         );
     }
@@ -293,11 +323,13 @@ impl ProjectIconCache {
             if previous != icon {
                 changed.push(path.clone());
             }
+            let shared = icon.as_ref().and_then(SharedProjectIcon::from_icon);
             self.entries.insert(
                 path,
                 ProjectIconEntry {
                     probed_at_ms: monotonic_now_ms,
                     icon,
+                    shared,
                 },
             );
         }
@@ -350,6 +382,16 @@ fn project_icon_cache() -> &'static Mutex<ProjectIconCache> {
     CACHE.get_or_init(|| Mutex::new(ProjectIconCache::default()))
 }
 
+static PROJECT_ICON_CACHE_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn cache_generation() -> u64 {
+    PROJECT_ICON_CACHE_GEN.load(Ordering::Acquire)
+}
+
+fn note_cache_changed() {
+    PROJECT_ICON_CACHE_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
 fn monotonic_now_ms() -> i64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as i64
@@ -358,12 +400,16 @@ fn monotonic_now_ms() -> i64 {
 /// Runs one pass against the process-wide cache with the real filesystem prober.
 /// Blocking: callers must be on a blocking worker, never on a request path.
 pub fn refresh_project_icon_cache(paths: &[String]) -> Vec<String> {
-    run_project_icon_refresh_pass(
+    let changed = run_project_icon_refresh_pass(
         project_icon_cache(),
         paths,
         &SystemProjectIconProber,
         monotonic_now_ms(),
-    )
+    );
+    if !changed.is_empty() {
+        note_cache_changed();
+    }
+    changed
 }
 
 /// Read-only cache lookup. Never probes, so it is safe on the request path.
@@ -373,6 +419,14 @@ pub fn cached_project_icon(path: &str) -> Option<ProjectIcon> {
         return None;
     }
     project_icon_cache().lock().ok()?.get(path)
+}
+
+pub(crate) fn cached_project_icon_shared(path: &str) -> Option<SharedProjectIcon> {
+    let path = path.trim();
+    if path.is_empty() {
+        return None;
+    }
+    project_icon_cache().lock().ok()?.get_shared(path)
 }
 
 /// The published `discoveredIconDataUrl` value for a project path. Two states
@@ -427,6 +481,7 @@ pub fn ensure_project_icon_probed(project: &Value) {
     let icon = SystemProjectIconProber.probe(&path);
     if let Ok(mut cache) = project_icon_cache().lock() {
         cache.set(&path, icon, monotonic_now_ms());
+        note_cache_changed();
     }
 }
 
@@ -441,6 +496,9 @@ pub(crate) fn look_again(project: &Value) -> (Option<String>, bool) {
     let changed = project_icon_cache().lock().is_ok_and(|mut cache| {
         let changed = cache.get(&path) != icon;
         cache.set(&path, icon, monotonic_now_ms());
+        if changed {
+            note_cache_changed();
+        }
         changed
     });
     (source, changed)
@@ -464,6 +522,7 @@ pub fn ensure_published_project_icon_probed(project: &Value) {
 pub fn set_cached_project_icon_for_test(path: &str, icon: Option<ProjectIcon>) {
     if let Ok(mut cache) = project_icon_cache().lock() {
         cache.set(path, icon, monotonic_now_ms());
+        note_cache_changed();
     }
 }
 
@@ -474,6 +533,7 @@ pub fn set_cached_project_icon_for_test(path: &str, icon: Option<ProjectIcon>) {
 pub fn forget_cached_project_icon_for_test(path: &str) {
     if let Ok(mut cache) = project_icon_cache().lock() {
         cache.entries.remove(path);
+        note_cache_changed();
     }
 }
 

@@ -82,7 +82,7 @@ pub fn session_awaits_reported_approval(session: &Value, generated_at: &str) -> 
     if crate::coordinators::screen_waits_on_approval(session) {
         return true;
     }
-    presentation_activity(session, generated_at) != "working" && stored_approval_card(session)
+    stored_approval_card(session) && presentation_activity(session, generated_at) != "working"
 }
 
 /// Whether a running session currently holds an active hook-stored approval card
@@ -90,8 +90,8 @@ pub fn session_awaits_reported_approval(session: &Value, generated_at: &str) -> 
 /// distinct from screen-only approval markers.
 pub fn session_holds_approval_card(session: &Value, generated_at: &str) -> bool {
     effective_lifecycle_state(session) == "running"
-        && presentation_activity(session, generated_at) != "working"
         && stored_approval_card(session)
+        && presentation_activity(session, generated_at) != "working"
 }
 
 fn stored_approval_card(session: &Value) -> bool {

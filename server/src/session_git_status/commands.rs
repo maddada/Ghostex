@@ -447,6 +447,16 @@ fn gh_availability_cache() -> &'static Mutex<Option<(Instant, bool)>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
+static GH_CLI_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn gh_cli_generation() -> u64 {
+    GH_CLI_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn note_gh_cli_changed() {
+    GH_CLI_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 /// What the last `gh auth status` answered, without running it: for projections, which must not
 /// spawn. `false` until something has asked [`gh_cli_is_available`] once (the background passes do
 /// within a minute of start).
@@ -479,6 +489,7 @@ pub(crate) fn seed_gh_cli_available_from_last_run(paths: &crate::paths::Gxserver
     let file = paths.app_state_dir.join("gh-signed-in");
     let last = std::fs::read_to_string(&file).is_ok_and(|text| text.trim() == "1");
     GH_LAST_RUN_ANSWER.store(last, Ordering::Relaxed);
+    note_gh_cli_changed();
     let _ = GH_LAST_RUN_ANSWER_FILE.set(file);
 }
 
@@ -507,6 +518,7 @@ pub(crate) struct GhAssumedAvailable {
 impl Drop for GhAssumedAvailable {
     fn drop(&mut self) {
         GH_ASSUMED_AVAILABLE.with(|assumed| assumed.set(self.previous));
+        note_gh_cli_changed();
     }
 }
 
@@ -514,18 +526,18 @@ impl Drop for GhAssumedAvailable {
 /// A test that needs `gh` signed in says so for its own thread, for as long as it holds the guard. The process-wide answer is shared by every test and tests run in parallel, so on a computer without `gh` another test's `gh auth status` probe could start before a seeded `true` and store `false` after it. A guard rather than a flag that stays set, because libtest runs a test on the harness thread when it cannot spawn one, and a flag left set would leak into the next test run there.
 #[cfg(test)]
 pub(crate) fn assume_gh_cli_available_for_test() -> GhAssumedAvailable {
-    GhAssumedAvailable {
-        previous: GH_ASSUMED_AVAILABLE.with(|assumed| assumed.replace(Some(true))),
-    }
+    let previous = GH_ASSUMED_AVAILABLE.with(|assumed| assumed.replace(Some(true)));
+    note_gh_cli_changed();
+    GhAssumedAvailable { previous }
 }
 
 /// `assume_gh_cli_available_for_test` for a test that needs `gh` signed out, so nothing it runs
 /// reaches GitHub.
 #[cfg(test)]
 pub(crate) fn assume_gh_cli_signed_out_for_test() -> GhAssumedAvailable {
-    GhAssumedAvailable {
-        previous: GH_ASSUMED_AVAILABLE.with(|assumed| assumed.replace(Some(false))),
-    }
+    let previous = GH_ASSUMED_AVAILABLE.with(|assumed| assumed.replace(Some(false)));
+    note_gh_cli_changed();
+    GhAssumedAvailable { previous }
 }
 
 pub(crate) fn gh_cli_is_available() -> bool {
@@ -542,8 +554,15 @@ pub(crate) fn gh_cli_is_available() -> bool {
         }
     }
     let is_available = run_gh_command(None, &["auth", "status"]).is_some();
-    if let Ok(mut cache) = cache.lock() {
+    let changed = if let Ok(mut cache) = cache.lock() {
+        let changed = cache.map(|(_, prev)| prev) != Some(is_available);
         *cache = Some((Instant::now(), is_available));
+        changed
+    } else {
+        false
+    };
+    if changed {
+        note_gh_cli_changed();
     }
     remember_gh_answer_for_next_run(is_available);
     is_available
@@ -582,8 +601,15 @@ pub(crate) fn glab_cli_is_available() -> bool {
         }
     }
     let is_available = run_glab_command(None, &["auth", "status"]).is_some();
-    if let Ok(mut cache) = cache.lock() {
+    let changed = if let Ok(mut cache) = cache.lock() {
+        let changed = cache.map(|(_, prev)| prev) != Some(is_available);
         *cache = Some((Instant::now(), is_available));
+        changed
+    } else {
+        false
+    };
+    if changed {
+        note_gh_cli_changed();
     }
     is_available
 }

@@ -361,6 +361,16 @@ fn registry() -> &'static Mutex<HashMap<String, SessionProgramStatus>> {
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+static PROGRAM_STATUS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn presentation_generation() -> u64 {
+    PROGRAM_STATUS_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn note_presentation_changed() {
+    PROGRAM_STATUS_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 fn registry_key(project_id: &str, session_id: &str) -> String {
     format!("{project_id}\u{0}{session_id}")
 }
@@ -425,6 +435,9 @@ pub(crate) fn store_program_status_snapshot(
         entry.saw_empty_records = true;
     }
     entry.records = records;
+    if changed || interrupt_cleared {
+        note_presentation_changed();
+    }
     (changed, interrupt_cleared)
 }
 
@@ -435,6 +448,7 @@ pub(crate) fn mark_program_status_unsupported(project_id: &str, session_id: &str
             registry_key(project_id, session_id),
             SessionProgramStatus::default(),
         );
+        note_presentation_changed();
     }
 }
 
@@ -486,10 +500,13 @@ fn antigravity_background_waits() -> &'static Mutex<std::collections::HashSet<St
 pub(crate) fn note_antigravity_background_wait(project_id: &str, session_id: &str, waits: bool) {
     if let Ok(mut waiting) = antigravity_background_waits().lock() {
         let key = registry_key(project_id, session_id);
-        if waits {
-            waiting.insert(key);
+        let changed = if waits {
+            waiting.insert(key)
         } else {
-            waiting.remove(&key);
+            waiting.remove(&key)
+        };
+        if changed {
+            note_presentation_changed();
         }
     }
 }
@@ -507,6 +524,7 @@ pub(crate) fn note_program_status_interrupt(project_id: &str, session_id: &str) 
             entry.interrupted = true;
             entry.interrupted_submits = entry.submits;
             entry.interrupted_working_seq = max_working_seq(&entry.records);
+            note_presentation_changed();
         }
     }
 }
@@ -520,6 +538,7 @@ pub(crate) fn clear_program_status_interrupt(project_id: &str, session_id: &str)
             entry.interrupted = false;
             entry.interrupted_submits = None;
             entry.interrupted_working_seq = None;
+            note_presentation_changed();
         }
     }
 }
@@ -528,11 +547,15 @@ pub(crate) fn clear_program_status_interrupt(project_id: &str, session_id: &str)
 /// daemon, and with it every record, is gone.
 pub(crate) fn forget_program_status(project_id: &str, session_id: &str) -> bool {
     note_antigravity_background_wait(project_id, session_id, false);
-    registry()
+    let removed = registry()
         .lock()
         .ok()
         .and_then(|mut registry| registry.remove(&registry_key(project_id, session_id)))
-        .is_some()
+        .is_some();
+    if removed {
+        note_presentation_changed();
+    }
+    removed
 }
 
 /// Forgets every tracked session whose `"{project_id}/{session_id}"` key is not in
@@ -545,15 +568,23 @@ pub(crate) fn forget_program_status_except(keep_observer_keys: &std::collections
                 keep_observer_keys.contains(&format!("{project_id}/{session_id}"))
             })
     };
+    let mut changed = false;
     if let Ok(mut waiting) = antigravity_background_waits().lock() {
         if !waiting.is_empty() {
+            let before = waiting.len();
             waiting.retain(keep);
+            changed |= waiting.len() != before;
         }
     }
     if let Ok(mut reg) = registry().lock() {
         if !reg.is_empty() {
+            let before = reg.len();
             reg.retain(|key, _| keep(key));
+            changed |= reg.len() != before;
         }
+    }
+    if changed {
+        note_presentation_changed();
     }
 }
 
