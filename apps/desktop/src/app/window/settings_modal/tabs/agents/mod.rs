@@ -218,6 +218,13 @@ impl AgentsTab {
             |page: &mut Self, store, event: &SettingsStoreEvent, cx| {
                 match event {
                     SettingsStoreEvent::HostPayload(kind) if kind == "agentHookStatus" => {}
+                    // An agent was deleted, or Undo brought it back.
+                    SettingsStoreEvent::HostPayload(kind) if kind == "agentRosterChanged" => {
+                        if page.active {
+                            page.roster_refresh(cx);
+                        }
+                        return;
+                    }
                     _ => return,
                 }
                 {

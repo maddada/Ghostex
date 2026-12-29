@@ -10408,6 +10408,7 @@
  "{name} can’t use this computer yet",
  "{name} comes in when it’s back.",
  "{name} connects this computer to its others.",
+ "{name} deleted",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.",
  "{name} didn’t answer. It comes in by itself when it’s back.",
  "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.",

@@ -8089,6 +8089,7 @@
  "{name} can’t use this computer yet": "{name} пока не может использовать этот компьютер",
  "{name} comes in when it’s back.": "{name} присоединится, когда вернётся.",
  "{name} connects this computer to its others.": "{name} подключает этот компьютер к своим остальным.",
+ "{name} deleted": "{name} удалён",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} не ответил, попыток: {count}. Подключите его снова в «Настройки › Устройства».",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} не ответил. Он присоединится сам, когда вернётся.",
  "{name} has no Tailscale, and Easy Connect couldn’t be set up there. Connect it to Tailscale.": "На {name} нет Tailscale, и настроить там Easy Connect не удалось. Подключите его к Tailscale.",

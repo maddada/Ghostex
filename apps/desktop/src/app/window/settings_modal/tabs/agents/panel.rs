@@ -178,6 +178,42 @@ impl AgentsTab {
         cx.notify();
     }
 
+    /// Deletes one of the user's own agents. `restore` is what the notice's Undo saves again: its
+    /// row, off if it is off now, and its place in the list (app/delayed_send/deleted_agent.rs).
+    fn delete_agent(&mut self, agent: &AgentButton, cx: &mut Context<Self>) {
+        let mut row = json!({
+            "acceptAllMode": agent.accept_all_mode.as_deref().unwrap_or("inherit"),
+            "agentId": agent.agent_id,
+            "command": agent.command.clone().unwrap_or_default(),
+            "name": agent.name,
+            "type": "saveSidebarAgent",
+        });
+        if let Some(icon) = &agent.icon {
+            row["icon"] = json!(icon);
+        }
+        let mut restore = vec![row];
+        if !agent.enabled {
+            restore.push(json!({
+                "agentIds": [agent.agent_id],
+                "enabled": false,
+                "type": "setSidebarAgentsEnabled",
+            }));
+        }
+        if let Some(roster) = &self.roster {
+            let order: Vec<&str> = roster.iter().map(|agent| agent.agent_id.as_str()).collect();
+            restore.push(json!({ "agentIds": order, "type": "syncSidebarAgentOrder" }));
+        }
+        self.post(
+            json!({
+                "agentId": agent.agent_id,
+                "name": agent.name,
+                "restore": restore,
+                "type": "deleteSidebarAgent",
+            }),
+            cx,
+        );
+    }
+
     /// Reset to defaults: a built-in agent's own name and command, and the app's approvals.
     fn reset_agent(&mut self, agent: &AgentButton, cx: &mut Context<Self>) {
         let (Some(name), Some(command)) = (&agent.default_name, &agent.default_command) else {
@@ -799,13 +835,10 @@ impl AgentsTab {
             ));
         }
         if !agent.is_default {
-            let delete_id = agent.agent_id.clone();
+            let deleted = agent.clone();
             rows.push(
                 MenuRow::action("Delete agent", move |page: &mut Self, cx| {
-                    page.post(
-                        json!({ "agentId": delete_id, "type": "deleteSidebarAgent" }),
-                        cx,
-                    );
+                    page.delete_agent(&deleted, cx);
                     page.close_agent(cx);
                 })
                 .destructive()
