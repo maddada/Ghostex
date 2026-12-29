@@ -24,6 +24,8 @@ use crate::session_chat_native_watch;
 
 /// How long a packed coordinator waits for a word of the app that carries it.
 const HOLD_MS: i64 = 5 * 60 * 1000;
+/// How long the copy that lost waits for a send that is under way.
+const DOOR_WAITS: Duration = Duration::from_secs(20);
 /// How often this computer looks whether that time is up.
 const LOOK_EVERY: Duration = Duration::from_secs(15);
 
@@ -96,6 +98,7 @@ pub(super) async fn pack(
         end(state, &earlier.id).await?;
     }
     let quiet = computer::quiet(&key).await?;
+    computer::settled(&key, &quiet).await;
     let (worker, wanted) = (state.clone(), key.clone());
     let session = switch::blocking(move || {
         let db = switch::open(&worker)?;
@@ -759,6 +762,7 @@ pub(super) async fn overrule(
     winner: Lineage,
     place: Place,
 ) -> Result<Value> {
+    let door = close_door(state, &key).await?;
     let shown = shown_by_workers(state, &key).await?;
     let (worker, wanted) = (state.clone(), key.clone());
     let going = switch::blocking(move || {
@@ -771,6 +775,25 @@ pub(super) async fn overrule(
     }
     // From here on it can't start again, so this may be late.
     let _ = switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1).await;
+    drop(door);
     tell_clients(state, key).await;
     Ok(json!({ "overruled": true }))
+}
+
+/// Before a copy is stopped: what comes from here on waits in its queue, and its agent had a moment
+/// for the last message. None when its own move holds its sends already, and when a send takes too
+/// long: two that both go on are worse.
+async fn close_door(state: &Arc<AppState>, key: &Key) -> Result<Option<computer::Quiet>> {
+    let (worker, wanted) = (state.clone(), key.clone());
+    let going =
+        switch::blocking(move || ledger::open_move(&*switch::open(&worker)?, &wanted)).await?;
+    if going.is_some_and(|going| held().contains_key(&going.id)) {
+        return Ok(None);
+    }
+    let closed = tokio::time::timeout(DOOR_WAITS, async {
+        let quiet = computer::quiet(key).await.ok()?;
+        computer::settled(key, &quiet).await;
+        Some(quiet)
+    });
+    Ok(closed.await.ok().flatten())
 }

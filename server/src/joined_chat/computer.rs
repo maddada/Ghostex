@@ -270,6 +270,41 @@ pub(crate) async fn quiet(key: &Key) -> Result<Quiet, DomainStateError> {
     })
 }
 
+/// How long an agent gets to take in what it was just sent, before a move stops it.
+const TAKES_IN: Duration = Duration::from_secs(5);
+
+fn last_sends() -> &'static Mutex<HashMap<Key, tokio::time::Instant>> {
+    static LAST: OnceLock<Mutex<HashMap<Key, tokio::time::Instant>>> = OnceLock::new();
+    LAST.get_or_init(Default::default)
+}
+
+/// The agent of this chat was handed a message now.
+pub(crate) fn note_sent(project_id: &str, session_id: &str) {
+    let mut last = last_sends()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    last.retain(|_, at| at.elapsed() < TAKES_IN);
+    let key = (project_id.to_string(), session_id.to_string());
+    last.insert(key, tokio::time::Instant::now());
+}
+
+/// Waits until the agent of the chat `key` had a moment for its last message. `_quiet`: nothing
+/// more is sent to it meanwhile, so this ends.
+///
+/// CDXC:SessionChat 2026-12-30 WHY: an agent stopped 0.3 s after a worker's message had written it
+/// down nowhere, so a move left it behind (W1503). Only some agents can be asked afterwards
+/// (session_chat_native_watch.rs `put_back`).
+pub(crate) async fn settled(key: &Key, _quiet: &Quiet) {
+    let sent = last_sends()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(key)
+        .copied();
+    if let Some(sent) = sent {
+        tokio::time::sleep_until(sent + TAKES_IN).await;
+    }
+}
+
 /// Stops the agent of the chat `session`, whose turn is over or may end (`switch::stop_for_move`).
 pub(crate) async fn stand_still(
     state: &Arc<AppState>,
@@ -1104,6 +1139,19 @@ pub(crate) fn moved_away(session: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_agent_gets_a_moment_for_its_last_message() {
+        let key = |id: &str| ("Pmoment".to_string(), id.to_string());
+        let soon = Duration::from_millis(200);
+        note_sent("Pmoment", "G1");
+        let one = quiet(&key("G1")).await.expect("quiet");
+        let waits = tokio::time::timeout(soon, settled(&key("G1"), &one)).await;
+        assert!(waits.is_err(), "it was sent just now");
+        let other = quiet(&key("G2")).await.expect("quiet");
+        let goes_on = tokio::time::timeout(soon, settled(&key("G2"), &other)).await;
+        assert!(goes_on.is_ok(), "nothing was sent to it");
+    }
 
     /// A computer from before sounds reads the history without them, and a newer one gets every
     /// row back in its place.

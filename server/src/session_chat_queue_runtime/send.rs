@@ -1122,8 +1122,11 @@ async fn send_session_chat_message_locked(
         leading_note,
     ))
     .await;
-    if sent.is_err() {
-        crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
+    match sent {
+        Ok(_) => crate::joined_chat::computer::note_sent(project_id, session_id),
+        Err(_) => {
+            crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
+        }
     }
     sent
 }

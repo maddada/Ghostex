@@ -325,15 +325,53 @@ fn look(state: &AppState, sends: Vec<WatchedSend>, followed: &mut HashMap<String
         {
             continue;
         }
+        let _one = deciding();
+        let still = watched()
+            .lock()
+            .is_ok_and(|sends| sends.iter().any(|kept| kept.id == send.id));
+        if !still {
+            // Put back into the queue meanwhile.
+            continue;
+        }
         change(state, |sends| sends.retain(|kept| kept.id != send.id));
         not_sent(state, &session, &send);
     }
 }
 
+/// Held while it is decided what becomes of a lost message: the look above and [`put_back`] would
+/// both bring it back.
+fn deciding() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// What the transcript of a stopped agent says about a message.
+enum Written {
+    Yes,
+    No,
+    /// It is there and can't be read.
+    Unknown,
+}
+
+fn written(session: &Value, send: &WatchedSend) -> Written {
+    for again in [true, false] {
+        let mut transcript = ThreadTranscriptPath::default();
+        match recorded(session, send, &mut transcript) {
+            Some(true) => return Written::Yes,
+            Some(false) => return Written::No,
+            None if !transcript.file().is_some_and(|file| file.is_file()) => return Written::No,
+            None if again => std::thread::sleep(Duration::from_secs(1)),
+            None => {}
+        }
+    }
+    Written::Unknown
+}
+
 /// BLOCKING. Puts what the stopped agent of the chat `session` was given and never recorded back
 /// into the queue, in front, for a chat that moves: a Not sent row would come when the chat here is
 /// closed. `paused` for one whose turn the user stopped, `had` names the words that need no
-/// second one. Asks `stopped` only when there is such a message, and answers whether that holds.
+/// second one. One that nobody can tell about is paused too: the user decides. Asks `stopped` only
+/// when there is such a message, and answers whether that holds.
 pub(crate) fn put_back(
     state: &AppState,
     db: &Connection,
@@ -345,6 +383,7 @@ pub(crate) fn put_back(
     use crate::session_chat_queue as queue;
     let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let (project_id, session_id) = (of("projectId"), of("sessionId"));
+    let _one = deciding();
     let sends: Vec<WatchedSend> = watched()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -364,17 +403,19 @@ pub(crate) fn put_back(
         let waits = waiting
             .iter()
             .any(|row| row.text == send.text && row.image_paths.len() == send.image_paths.len());
-        if waits
-            || had(&send.text)
-            || recorded(session, send, &mut Default::default()) == Some(true)
-        {
+        if waits || had(&send.text) {
             continue;
         }
+        let unknown = match written(session, send) {
+            Written::Yes => continue,
+            Written::No => false,
+            Written::Unknown => true,
+        };
         let (paths, images) = (Some(&state.paths), &send.image_paths);
         let put = queue::append_prompt(
             paths, db, project_id, session_id, &send.text, false, images, None, None,
         )?;
-        if paused {
+        if paused || unknown {
             queue::set_prompt_paused(db, project_id, session_id, &put.id, true)?;
         }
         first.push(put.id);
