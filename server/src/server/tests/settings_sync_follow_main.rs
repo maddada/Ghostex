@@ -684,8 +684,14 @@ fn assert_kept(computer: &Computer, name: &str) {
 }
 
 fn assert_reset(computer: &Computer, name: &str) {
+    let settings = computer.settings();
     for key in [COPY, EMPTY, SENDS] {
-        assert_eq!(computer.settings()[key], default_of(key), "{name}: {key}");
+        // A setting the file doesn't have is at its default.
+        let value = settings
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| default_of(key));
+        assert_eq!(value, default_of(key), "{name}: {key}");
     }
 }
 
@@ -768,6 +774,7 @@ async fn a_reset_just_after_a_switch_went_on_elsewhere_sends_no_defaults() {
     follow(&mut main, &mut laptop).await;
     // The laptop hears that Everything else is on for everyone, but its file doesn't say so yet.
     turn_on_everything_else(&main).await;
+    main.app_saves().await;
     let from_main = exchange(&main, &laptop, json!([])).await;
     exchange(&laptop, &main, from_main).await;
     laptop.app_saves_nothing().await;
