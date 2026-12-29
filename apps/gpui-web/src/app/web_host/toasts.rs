@@ -18,7 +18,7 @@ use crate::app::window::toast::{
 #[derive(Default)]
 pub(crate) struct WebToasts {
     toasts: Vec<GpuiAppToast>,
-    view: Option<Entity<GpuiAppToastWindow>>,
+    pub(super) view: Option<Entity<GpuiAppToastWindow>>,
     id_counter: u64,
     epoch: u64,
 }
