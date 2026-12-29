@@ -42,7 +42,7 @@ pub(crate) fn pick_findings(report: &Value) -> Vec<String> {
                         );
                     }
                     format!(
-                        "{name} sits under mockups but none of them got a Pick button, so the reader has to scroll down to the question to choose. Put data-question=\"{asked}\" and data-choice=\"<the choice's letter or label>\" on each variant's section (the element holding its heading and mockup), or start each variant's heading with its choice's letter (\"A. Tabs\") or exactly its label."
+                        "{name} sits under mockups but none of them got a Pick button, so the reader has to scroll down to the question to choose. Put data-question=\"{asked}\" and data-choice=\"<the choice's letter or label>\" on each variant's section (the element holding its heading and mockup), or start each variant's heading with its choice's letter (\"A. Tabs\") or exactly its label. If those pictures only show context (such as finished work or a before-and-after pair) and are not designs to choose between, put data-gx-no-pick on each figure or on the element around them — never tie one picture to a single choice, and never use data-gx-no-pick on options the reader chooses between."
                     )
                 })
                 .collect()
