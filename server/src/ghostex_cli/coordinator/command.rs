@@ -1530,6 +1530,7 @@ fn inbox(parsed: &ParsedArgs) -> CliResult<()> {
         &json!({
             "projectId": coordinator["projectId"],
             "sessionId": coordinator["sessionId"],
+            "omitPictures": true,
         }),
         &flags,
     )?;

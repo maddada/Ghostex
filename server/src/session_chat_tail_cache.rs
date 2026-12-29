@@ -26,7 +26,10 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::logging::{GxserverLogInput, GxserverLogger, LogLevel};
-use crate::session_chat::{SessionChatTranscriptAgent, TranscriptFileVersion};
+use crate::session_chat::{
+    DecodePictures, SessionChatBlock, SessionChatRole, SessionChatTranscriptAgent,
+    TranscriptFileVersion,
+};
 use crate::session_chat_tail::SessionChatTailPage;
 use crate::session_chat_tail_growth::{grown_page, page_bytes, TailGrowth};
 
@@ -79,6 +82,8 @@ struct Kept {
     omp_sidecar_len: u64,
     /// The `limit` this cached page was read with.
     limit: usize,
+    /// Whether this cached page materialized inline transcript pictures (`Save`) or skipped them.
+    pictures: DecodePictures,
     /// Shared, so an exact-limit hit returns the Arc with zero cloning.
     page: std::sync::Arc<SessionChatTailPage>,
     /// The memory its rows take, for `KEPT_BYTES`.
@@ -231,6 +236,72 @@ fn kept() -> &'static Mutex<HashMap<Key, Kept>> {
     KEPT.get_or_init(Default::default)
 }
 
+/// Whether a cached page decoded with `cached` satisfies a request asking for `wanted`.
+/// - `Skip` can reuse any cached page (even `Save`, avoiding a second disk read).
+/// - `Save` and `ExistingOnly` only hit a `Save` entry whose extracted picture files still exist on
+///   disk, so an unopened chat (`Skip`) opened later re-decodes and saves its pictures, and a file
+///   removed by cleanup is restored when the chat is read again.
+fn entry_satisfies_pictures(entry: &Kept, wanted: DecodePictures) -> bool {
+    match wanted {
+        DecodePictures::Skip => true,
+        DecodePictures::Save | DecodePictures::ExistingOnly => {
+            entry.pictures == DecodePictures::Save && all_extracted_pictures_exist(&entry.page)
+        }
+    }
+}
+
+/// Verifies every transcript-extracted picture (`tool-…`, `ghostex-paste-…`) referenced in `page`
+/// still exists on disk.
+fn all_extracted_pictures_exist(page: &SessionChatTailPage) -> bool {
+    let SessionChatTailPage::Page { messages, .. } = page else {
+        return true;
+    };
+    for message in messages {
+        for block in &message.blocks {
+            match block {
+                SessionChatBlock::ImageRef {
+                    path: Some(path), ..
+                } if crate::session_chat_files::is_extracted_picture_path(path) => {
+                    if !Path::new(path).is_file() {
+                        return false;
+                    }
+                }
+                SessionChatBlock::Text { text }
+                    if message.role == SessionChatRole::User && text.contains("ghostex-paste-") =>
+                {
+                    if !all_pasted_picture_markers_exist(text) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    true
+}
+
+fn all_pasted_picture_markers_exist(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(at) = rest.find("[Image #") {
+        let after = &rest[at + "[Image #".len()..];
+        let Some(bracket) = after.find("](") else {
+            break;
+        };
+        let path_start = &after[bracket + 2..];
+        let Some(close) = path_start.find(')') else {
+            break;
+        };
+        let candidate = &path_start[..close];
+        if crate::session_chat_files::is_extracted_picture_path(candidate)
+            && !Path::new(candidate).is_file()
+        {
+            return false;
+        }
+        rest = &path_start[close + 1..];
+    }
+    true
+}
+
 /// `read`'s page of `path`, or the shared (or sliced) cached page while the file is unchanged
 /// since. A file that cannot be stat'ed, and a read that fails, are never kept.
 pub(crate) fn tail_page(
@@ -238,6 +309,7 @@ pub(crate) fn tail_page(
     path: &Path,
     limit: usize,
     before_offset: Option<u64>,
+    pictures: DecodePictures,
     caller: &'static Location<'static>,
     read: impl FnOnce() -> std::io::Result<(SessionChatTailPage, Option<TailGrowth>)>,
 ) -> std::io::Result<std::sync::Arc<SessionChatTailPage>> {
@@ -264,6 +336,7 @@ pub(crate) fn tail_page(
                 && entry.rewinds == rewinds
                 && entry.omp_sidecar_len == omp_sidecar_len
                 && can_satisfy_limit(agent, entry, limit)
+                && entry_satisfies_pictures(entry, pictures)
         }) {
             Some((key.clone(), false))
         } else if before_offset == Some(version.size)
@@ -283,6 +356,7 @@ pub(crate) fn tail_page(
                         && entry.rewinds == rewinds
                         && entry.omp_sidecar_len == omp_sidecar_len
                         && can_satisfy_limit(agent, entry, limit)
+                        && entry_satisfies_pictures(entry, pictures)
                 })
                 .then_some((live_key, true))
         } else {
@@ -309,7 +383,7 @@ pub(crate) fn tail_page(
         }
     }
     note_read(path, caller, true, tail);
-    if let Some(page) = grow(agent, limit, &key, &version, rewinds) {
+    if let Some(page) = grow(agent, limit, &key, &version, rewinds, pictures) {
         return Ok(page);
     }
     if before_offset == Some(version.size)
@@ -320,7 +394,7 @@ pub(crate) fn tail_page(
             before_offset: None,
             ..key.clone()
         };
-        if let Some(page) = grow(agent, limit, &live_key, &version, rewinds) {
+        if let Some(page) = grow(agent, limit, &live_key, &version, rewinds, pictures) {
             return Ok(slice_cached_page(
                 agent,
                 &page,
@@ -334,6 +408,11 @@ pub(crate) fn tail_page(
     }
     let (page, growth) = read()?;
     let shared = std::sync::Arc::new(page);
+    // `ExistingOnly` is a read-only check; never store it in the shared tail cache where it could
+    // either go stale after files are written or displace a `Save` entry.
+    if pictures == DecodePictures::ExistingOnly {
+        return Ok(shared);
+    }
     // Still the file (and the rewinds) that was read: a change during the read keeps nothing.
     let current_sidecar_len = if agent == SessionChatTranscriptAgent::Pi {
         crate::session_chat_omp_local::sidecar_len_for_transcript(path)
@@ -363,12 +442,17 @@ pub(crate) fn tail_page(
                         || (existing.version == version
                             && existing.omp_sidecar_len == omp_sidecar_len)
                 });
-                // Never downgrade an already-cached wider page for the exact same file version.
+                // Never downgrade an already-cached wider page for the exact same file version,
+                // except when upgrading a `Skip` entry to `Save` (or replacing a `Save` entry
+                // whose extracted pictures were deleted).
                 let keep_existing = kept.get(&key).is_some_and(|existing| {
                     existing.version == version
                         && existing.rewinds == rewinds
                         && existing.omp_sidecar_len == omp_sidecar_len
                         && existing.limit >= limit
+                        && (pictures != DecodePictures::Save
+                            || (existing.pictures == DecodePictures::Save
+                                && all_extracted_pictures_exist(&existing.page)))
                 });
                 if !keep_existing {
                     kept.insert(
@@ -378,6 +462,7 @@ pub(crate) fn tail_page(
                             rewinds,
                             omp_sidecar_len,
                             limit,
+                            pictures,
                             page: shared.clone(),
                             bytes,
                             growth,
@@ -402,7 +487,11 @@ fn grow(
     key: &Key,
     version: &TranscriptFileVersion,
     rewinds: u64,
+    pictures: DecodePictures,
 ) -> Option<std::sync::Arc<SessionChatTailPage>> {
+    if pictures == DecodePictures::ExistingOnly {
+        return None;
+    }
     let (page, growth, from, kept_limit) = {
         let kept = kept().lock().ok()?;
         let entry = kept.get(key).filter(|entry| {
@@ -410,6 +499,7 @@ fn grow(
                 && entry.version.size < version.size
                 && entry.rewinds == rewinds
                 && can_satisfy_limit(agent, entry, limit)
+                && entry_satisfies_pictures(entry, pictures)
         })?;
         let growth = entry.growth.clone()?;
         let kept_limit = entry.grown_limit(limit);
@@ -417,7 +507,7 @@ fn grow(
     };
     let to = version.size;
     let path = &key.path;
-    let (page, growth) = grown_page(agent, path, &page, &growth, kept_limit, from, to)?;
+    let (page, growth) = grown_page(agent, path, &page, &growth, kept_limit, from, to, pictures)?;
     // The same file still, longer or not: what lands meanwhile is the next look's.
     crate::session_chat::read_transcript_file_version(path)
         .ok()
@@ -431,7 +521,9 @@ fn grow(
     if let Ok(mut kept) = kept().lock() {
         // Another reader may have kept a newer page meanwhile.
         let newer = kept.get(key).is_some_and(|entry| {
-            entry.version.identity == version.identity && entry.version.size >= version.size
+            entry.version.identity == version.identity
+                && entry.version.size >= version.size
+                && (pictures != DecodePictures::Save || entry.pictures == DecodePictures::Save)
         });
         if !newer {
             retain_compatible_historical_entries(&mut kept, key, from, version, rewinds);
@@ -441,6 +533,7 @@ fn grow(
                 // Only a Pi page has one, and those never grow.
                 omp_sidecar_len: 0,
                 limit: kept_limit,
+                pictures,
                 bytes,
                 page,
                 growth: Some(growth),
@@ -721,6 +814,7 @@ mod tests {
             rewinds,
             omp_sidecar_len: 0,
             limit: 20,
+            pictures: DecodePictures::Skip,
             page: std::sync::Arc::new(SessionChatTailPage::NotFound),
             bytes: 0,
             growth: None,

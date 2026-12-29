@@ -11,8 +11,8 @@ use serde_json::Value;
 use crate::{
     session_chat::{
         decode_lifecycle_with_record, decode_line_with_record, extract_lineage_with_record,
-        read_exact_at, session_chat_lifecycle_decoder, session_chat_line_decoder,
-        session_chat_lineage_extractor, transcript_fallback_id, SessionChatBlock,
+        read_exact_at, session_chat_lifecycle_decoder, session_chat_line_decoder_with_pictures,
+        session_chat_lineage_extractor, transcript_fallback_id, DecodePictures, SessionChatBlock,
         SessionChatMessage, SessionChatTranscriptAgent, TranscriptTimestampFloor,
         MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES,
     },
@@ -64,6 +64,7 @@ pub(crate) fn grown_page(
     limit: usize,
     from: u64,
     to: u64,
+    pictures: DecodePictures,
 ) -> Option<(SessionChatTailPage, TailGrowth)> {
     let SessionChatTailPage::Page {
         codex_stats,
@@ -86,7 +87,7 @@ pub(crate) fn grown_page(
         return None;
     }
 
-    let decode = session_chat_line_decoder(agent);
+    let decode = session_chat_line_decoder_with_pictures(agent, pictures);
     let decode_lifecycle = session_chat_lifecycle_decoder(agent);
     let lineage = session_chat_lineage_extractor(agent);
     let mut floor = growth.floor;
@@ -235,6 +236,7 @@ pub(crate) fn page_bytes(page: &SessionChatTailPage) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session_chat::session_chat_line_decoder;
     use crate::session_chat_tail::{
         read_session_chat_tail_page, read_session_chat_transcript_tail_file,
     };
@@ -312,8 +314,17 @@ mod tests {
             write_turn(&mut f, "u3", Some("a2"), "a3", "td3", "turn three");
         }
         let to2 = std::fs::metadata(&path).unwrap().len();
-        let (page2, growth2) = grown_page(agent, &path, &page1, &growth1, 2, from1, to2)
-            .expect("linear append after turn_duration must grow in-place");
+        let (page2, growth2) = grown_page(
+            agent,
+            &path,
+            &page1,
+            &growth1,
+            2,
+            from1,
+            to2,
+            DecodePictures::Skip,
+        )
+        .expect("linear append after turn_duration must grow in-place");
         let SessionChatTailPage::Page { messages, .. } = &page2 else {
             panic!("expected Page");
         };
@@ -347,7 +358,17 @@ mod tests {
         }
         let to3 = std::fs::metadata(&path).unwrap().len();
         assert!(
-            grown_page(agent, &path, &page2, &growth2, 2, to2, to3).is_none(),
+            grown_page(
+                agent,
+                &path,
+                &page2,
+                &growth2,
+                2,
+                to2,
+                to3,
+                DecodePictures::Skip,
+            )
+            .is_none(),
             "real rewind must bail out of grown_page"
         );
         let live3 = read_session_chat_tail_page(agent, &path, 10, None).unwrap();

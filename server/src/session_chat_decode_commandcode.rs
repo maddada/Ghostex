@@ -26,6 +26,7 @@ fn is_compaction_summary(message: &Map<String, Value>) -> bool {
 fn commandcode_content(
     content: Option<&Value>,
     written_at: Option<i64>,
+    pictures: DecodePictures,
 ) -> (Vec<SessionChatBlock>, Vec<SessionChatBlock>) {
     let mut visible = Vec::new();
     let mut reasoning = Vec::new();
@@ -48,7 +49,7 @@ fn commandcode_content(
         }
         visible.push(block);
         if record.get("type").and_then(Value::as_str) == Some("tool_result") {
-            visible.extend(tool_result_pictures(record.get("content")));
+            visible.extend(tool_result_pictures(record.get("content"), pictures));
             visible.extend(crate::session_chat_sounds::tool_result_sounds(
                 record.get("content"),
                 crate::session_chat_sounds::SoundsOf::AnyTool,
@@ -99,6 +100,19 @@ pub(crate) fn decode_commandcode_transcript_entry_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Vec<SessionChatMessage> {
+    decode_commandcode_transcript_entry_record_with_pictures(
+        record,
+        fallback_id,
+        DecodePictures::Skip,
+    )
+}
+
+/// Same as [`decode_commandcode_transcript_entry_record`] with explicit picture handling.
+pub(crate) fn decode_commandcode_transcript_entry_record_with_pictures(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    pictures: DecodePictures,
+) -> Vec<SessionChatMessage> {
     let id = extract_string(record.get("id")).unwrap_or_else(|| fallback_id.to_string());
     let timestamp = parse_timestamp(record.get("timestamp"));
     match record.get("type").and_then(Value::as_str) {
@@ -123,7 +137,8 @@ pub(crate) fn decode_commandcode_transcript_entry_record(
             let Some(message) = as_record(record.get("message")) else {
                 return Vec::new();
             };
-            let (blocks, reasoning) = commandcode_content(message.get("content"), timestamp);
+            let (blocks, reasoning) =
+                commandcode_content(message.get("content"), timestamp, pictures);
             match message.get("role").and_then(Value::as_str) {
                 Some("user") => {
                     if blocks.is_empty() || is_compaction_summary(message) {
@@ -178,6 +193,34 @@ pub fn decode_commandcode_transcript_line(
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
     decode_commandcode_transcript_entry(line, fallback_id).pop()
+}
+
+/// [`decode_commandcode_transcript_line`] saving inline tool pictures to `<data>/i/`.
+pub fn decode_commandcode_transcript_line_saving_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    let record = parse_json_object(line)?;
+    decode_commandcode_transcript_entry_record_with_pictures(
+        &record,
+        fallback_id,
+        DecodePictures::Save,
+    )
+    .pop()
+}
+
+/// [`decode_commandcode_transcript_line`] resolving only already-saved `<data>/i/` pictures.
+pub fn decode_commandcode_transcript_line_existing_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    let record = parse_json_object(line)?;
+    decode_commandcode_transcript_entry_record_with_pictures(
+        &record,
+        fallback_id,
+        DecodePictures::ExistingOnly,
+    )
+    .pop()
 }
 
 /// Command Code writes no turn markers: a message the person sent opens a turn, and an assistant

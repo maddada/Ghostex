@@ -54,12 +54,12 @@ use serde_json::{json, Map, Value};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::read_runtime_text;
 use crate::session_chat::{
-    resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path,
+    resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path, DecodePictures,
     SessionChatMessage, SessionChatTailPage, SessionChatTranscriptAgent,
 };
 use crate::session_chat_fork_stitch::{
-    decode_stitched_cursor, read_session_chat_tail_page_stitched, ANCESTOR_CURSOR_BASE,
-    JOINED_HISTORY_HOP,
+    decode_stitched_cursor, read_session_chat_tail_page_stitched_with_pictures,
+    ANCESTOR_CURSOR_BASE, JOINED_HISTORY_HOP,
 };
 
 /// The transcript a session's current agent writes, when it has one.
@@ -86,8 +86,17 @@ pub(crate) fn current_transcript(session: &Value) -> Option<(SessionChatTranscri
 /// The current agent's own rows, oldest first: the whole chat until it first changed agent, and
 /// what was said since the last change after that.
 pub(crate) fn current_part(session: &Value) -> std::io::Result<Vec<SessionChatMessage>> {
+    current_part_with_pictures(session, DecodePictures::Skip)
+}
+
+/// [`current_part`] with explicit picture handling (`DecodePictures::Save` when archiving rows
+/// for a chat switch or move so inline screenshots survive in the saved history).
+pub(crate) fn current_part_with_pictures(
+    session: &Value,
+    pictures: DecodePictures,
+) -> std::io::Result<Vec<SessionChatMessage>> {
     match current_transcript(session) {
-        Some((agent, path)) => rows(agent, &path, false),
+        Some((agent, path)) => rows_with_pictures(agent, &path, false, pictures),
         None => Ok(Vec::new()),
     }
 }
@@ -125,10 +134,20 @@ pub(crate) fn rows(
     path: &Path,
     whole: bool,
 ) -> std::io::Result<Vec<SessionChatMessage>> {
+    rows_with_pictures(agent, path, whole, DecodePictures::Skip)
+}
+
+pub(crate) fn rows_with_pictures(
+    agent: SessionChatTranscriptAgent,
+    path: &Path,
+    whole: bool,
+    pictures: DecodePictures,
+) -> std::io::Result<Vec<SessionChatMessage>> {
     let mut before = None;
     let mut pages: Vec<Vec<SessionChatMessage>> = Vec::new();
     loop {
-        let page = read_session_chat_tail_page_stitched(agent, path, 400, before)?;
+        let page =
+            read_session_chat_tail_page_stitched_with_pictures(agent, path, 400, before, pictures)?;
         let SessionChatTailPage::Page {
             mut messages,
             has_more,

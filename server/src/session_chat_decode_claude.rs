@@ -162,6 +162,7 @@ fn attach_claude_tool_pictures(
     record: &Map<String, Value>,
     content: Option<&Value>,
     blocks: &mut Vec<SessionChatBlock>,
+    pictures_mode: DecodePictures,
 ) {
     let read_a_picture_file = record
         .get("toolUseResult")
@@ -178,7 +179,7 @@ fn attach_claude_tool_pictures(
         if item.get("type").and_then(Value::as_str) != Some("tool_result") {
             continue;
         }
-        let mut pictures = tool_result_pictures(item.get("content"));
+        let mut pictures = tool_result_pictures(item.get("content"), pictures_mode);
         pictures.extend(crate::session_chat_sounds::tool_result_sounds(
             item.get("content"),
             crate::session_chat_sounds::SoundsOf::AnyTool,
@@ -212,7 +213,16 @@ fn attach_claude_tool_pictures(
 /// code on every client, so it looks and opens exactly like a Ghostex paste. Only user rows change,
 /// after `claude_content_blocks`, so queue and successor matching read the transcript as before;
 /// the bytes stay on this machine and only the path rides the chat's frames.
-fn keep_claude_pasted_pictures(content: Option<&Value>, blocks: &mut Vec<SessionChatBlock>) {
+fn keep_claude_pasted_pictures(
+    content: Option<&Value>,
+    blocks: &mut Vec<SessionChatBlock>,
+    pictures: DecodePictures,
+) {
+    let resolve = match pictures {
+        DecodePictures::Save => crate::session_chat_files::pasted_picture_path,
+        DecodePictures::ExistingOnly => crate::session_chat_files::existing_pasted_picture_path,
+        DecodePictures::Skip => return,
+    };
     let Some(Value::Array(items)) = content else {
         return;
     };
@@ -238,7 +248,7 @@ fn keep_claude_pasted_pictures(content: Option<&Value>, blocks: &mut Vec<Session
         })
         .map(|record| {
             inline_picture_data(record)
-                .and_then(crate::session_chat_files::pasted_picture_path)
+                .and_then(resolve)
                 .map(|path| path.to_string_lossy().into_owned())
         })
         .collect::<std::collections::VecDeque<_>>();
@@ -998,9 +1008,28 @@ fn claude_compaction_info(record: &Map<String, Value>) -> Option<SessionChatComp
 }
 
 /// A Claude Code transcript line as a chat row; a continued import's first message shows without
-/// its handover lead-in (chat_import/continued.rs).
+/// its handover lead-in (chat_import/continued.rs). Skips saving inline pictures.
 pub fn decode_claude_transcript_line(line: &str, fallback_id: &str) -> Option<SessionChatMessage> {
-    decode_claude_transcript_line_raw(line, fallback_id)
+    decode_claude_line(line, fallback_id, DecodePictures::Skip)
+        .map(crate::chat_import::continued::hide_lead_in)
+}
+
+/// [`decode_claude_transcript_line`] saving inline tool and pasted pictures to `<data>/i/`
+/// (opened chats).
+pub fn decode_claude_transcript_line_saving_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_claude_line(line, fallback_id, DecodePictures::Save)
+        .map(crate::chat_import::continued::hide_lead_in)
+}
+
+/// [`decode_claude_transcript_line`] resolving only already-saved `<data>/i/` pictures.
+pub fn decode_claude_transcript_line_existing_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_claude_line(line, fallback_id, DecodePictures::ExistingOnly)
         .map(crate::chat_import::continued::hide_lead_in)
 }
 
@@ -1010,7 +1039,7 @@ pub(crate) fn decode_claude_transcript_line_raw(
     line: &str,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    decode_claude_line(line, fallback_id, true)
+    decode_claude_line(line, fallback_id, DecodePictures::Skip)
 }
 
 /// A Claude Code transcript line as Claude itself shows it: no handover lead-in hidden and a
@@ -1021,7 +1050,7 @@ pub(crate) fn decode_claude_transcript_line_as_typed(
     line: &str,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    decode_claude_line(line, fallback_id, false)
+    decode_claude_line(line, fallback_id, DecodePictures::Skip)
 }
 
 /// Same as [`decode_claude_transcript_line`] for a record the caller already parsed.
@@ -1029,24 +1058,34 @@ pub(crate) fn decode_claude_transcript_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    decode_claude_record(record, fallback_id, true).map(crate::chat_import::continued::hide_lead_in)
+    decode_claude_transcript_record_with_pictures(record, fallback_id, DecodePictures::Skip)
+}
+
+/// Same as [`decode_claude_transcript_record`] with explicit picture handling.
+pub(crate) fn decode_claude_transcript_record_with_pictures(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    pictures: DecodePictures,
+) -> Option<SessionChatMessage> {
+    decode_claude_record(record, fallback_id, pictures)
+        .map(crate::chat_import::continued::hide_lead_in)
 }
 
 fn decode_claude_line(
     line: &str,
     fallback_id: &str,
-    keep_pasted_pictures: bool,
+    pictures: DecodePictures,
 ) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
-    decode_claude_record(&record, fallback_id, keep_pasted_pictures)
+    decode_claude_record(&record, fallback_id, pictures)
 }
 
 fn decode_claude_record(
     record: &Map<String, Value>,
     fallback_id: &str,
-    keep_pasted_pictures: bool,
+    pictures: DecodePictures,
 ) -> Option<SessionChatMessage> {
-    let mut message = decode_claude_record_as_written(record, fallback_id, keep_pasted_pictures)?;
+    let mut message = decode_claude_record_as_written(record, fallback_id, pictures)?;
     // Here and not in the chat core, so phones already installed don't show it either.
     for block in &mut message.blocks {
         if let SessionChatBlock::Text { text } = block {
@@ -1063,7 +1102,7 @@ fn decode_claude_record(
 fn decode_claude_record_as_written(
     record: &Map<String, Value>,
     fallback_id: &str,
-    keep_pasted_pictures: bool,
+    pictures: DecodePictures,
 ) -> Option<SessionChatMessage> {
     // Quick Compact's summary, and the messages it kept: those are further up already.
     if is_summary_row(record) || is_repeated_row(record) {
@@ -1166,15 +1205,13 @@ fn decode_claude_record_as_written(
     let content = message.and_then(|inner| inner.get("content"));
     let mut decoded_blocks = claude_content_blocks(content);
     attach_claude_tool_patch(&record, &mut decoded_blocks);
-    attach_claude_tool_pictures(&record, content, &mut decoded_blocks);
+    attach_claude_tool_pictures(&record, content, &mut decoded_blocks, pictures);
     if role == "user" {
         decoded_blocks = decoded_blocks
             .into_iter()
             .map(unwrap_claude_pasted_content_block)
             .collect();
-        if keep_pasted_pictures {
-            keep_claude_pasted_pictures(content, &mut decoded_blocks);
-        }
+        keep_claude_pasted_pictures(content, &mut decoded_blocks, pictures);
     }
     if decoded_blocks.is_empty() {
         return None;

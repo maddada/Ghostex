@@ -2653,6 +2653,9 @@ impl NativeChatView {
         let diagnostic_session = format!("{}:{}", config.project_id, config.session_id);
         params.insert("projectId".into(), config.project_id.into());
         params.insert("sessionId".into(), config.session_id.into());
+        if method == "readSessionChat" && config.page_box.is_some() {
+            params.insert("omitPictures".into(), Value::Bool(true));
+        }
         let params = Value::Object(params);
         let id = request["id"].clone();
         // A message's own call to gxserver: when it left after Enter and how long it took go in

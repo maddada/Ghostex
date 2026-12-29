@@ -41,6 +41,7 @@ struct Target {
 struct CachedList {
     len: u64,
     modified: Option<SystemTime>,
+    pictures: crate::session_chat::DecodePictures,
     items: Vec<FilesLinksItem>,
     /// The pictures the agent's tools opened (a Read of a picture, Codex's view image), which the
     /// chat draws as tiles but the list leaves out.
@@ -90,31 +91,45 @@ pub(crate) async fn session_shows_path(
     if path.is_empty() {
         return false;
     }
+    let matches_result = |result: &Value| {
+        let mentions = |value: &Value| -> bool {
+            match value {
+                Value::String(text) => text == path,
+                Value::Object(map) => ["path", "url", "src", "source"]
+                    .iter()
+                    .any(|key| map.get(*key).and_then(Value::as_str) == Some(path)),
+                _ => false,
+            }
+        };
+        result["sessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|session| session["own"] == true)
+            .flat_map(|session| session["items"].as_array().into_iter().flatten())
+            .any(|item| {
+                ["path", "url", "key", "detail"]
+                    .iter()
+                    .any(|key| item.get(*key).and_then(Value::as_str) == Some(path))
+                    || item.get("image").is_some_and(mentions)
+            })
+    };
     let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
-    let Ok(result) = read_files_links(state, &body).await else {
+    let Ok(result) = read_files_links_scoped(state, &body, false, false).await else {
         return false;
     };
-    let mentions = |value: &Value| -> bool {
-        match value {
-            Value::String(text) => text == path,
-            Value::Object(map) => ["path", "url", "src", "source"]
-                .iter()
-                .any(|key| map.get(*key).and_then(Value::as_str) == Some(path)),
-            _ => false,
+    if matches_result(&result) {
+        return true;
+    }
+    // If an extracted picture (`tool-…` / `ghostex-paste-…`) was written to disk after this
+    // session's `CachedList` was populated while the transcript file stayed unchanged, re-read
+    // once with `ExistingOnly` so Collab guests can still read newly materialized chat pictures.
+    if crate::session_chat_files::is_extracted_picture_path(path) && Path::new(path).is_file() {
+        if let Ok(fresh) = read_files_links_scoped(state, &body, false, true).await {
+            return matches_result(&fresh);
         }
-    };
-    result["sessions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|session| session["own"] == true)
-        .flat_map(|session| session["items"].as_array().into_iter().flatten())
-        .any(|item| {
-            ["path", "url", "key", "detail"]
-                .iter()
-                .any(|key| item.get(*key).and_then(Value::as_str) == Some(path))
-                || item.get("image").is_some_and(mentions)
-        })
+    }
+    false
 }
 
 /// Files and links rows compared by their real path at most, so a chat that lists thousands of
@@ -256,6 +271,15 @@ fn is_drive_path(path: &str) -> bool {
 }
 
 async fn read_files_links(state: &AppState, body: &Value) -> Result<Value, DomainStateError> {
+    read_files_links_scoped(state, body, true, false).await
+}
+
+async fn read_files_links_scoped(
+    state: &AppState,
+    body: &Value,
+    include_threads: bool,
+    bypass_cache: bool,
+) -> Result<Value, DomainStateError> {
     let params = read_domain_rpc_params(body)?;
     let text_param = |key: &str| {
         params
@@ -298,13 +322,15 @@ async fn read_files_links(state: &AppState, body: &Value) -> Result<Value, Domai
         let own = target(&project_id, &session_id, true)
             .ok_or_else(|| failure("notFound", "The session no longer exists."))?;
         let mut targets = vec![own];
-        // Done threads included: the list covers the whole stream of work.
-        for thread in crate::coordinators::list_threads_for(&db, &project_id, &session_id)? {
-            if thread.project_id == project_id && thread.session_id == session_id {
-                continue;
-            }
-            if let Some(target) = target(&thread.project_id, &thread.session_id, false) {
-                targets.push(target);
+        if include_threads {
+            // Done threads included: the list covers the whole stream of work.
+            for thread in crate::coordinators::list_threads_for(&db, &project_id, &session_id)? {
+                if thread.project_id == project_id && thread.session_id == session_id {
+                    continue;
+                }
+                if let Some(target) = target(&thread.project_id, &thread.session_id, false) {
+                    targets.push(target);
+                }
             }
         }
         targets
@@ -342,12 +368,19 @@ async fn read_files_links(state: &AppState, body: &Value) -> Result<Value, Domai
                         break;
                     };
                     if let Some((agent, path)) = target.transcript.as_ref() {
+                        let pictures = if target.own {
+                            crate::session_chat::DecodePictures::ExistingOnly
+                        } else {
+                            crate::session_chat::DecodePictures::Skip
+                        };
                         let items = session_items(
                             *agent,
                             path,
                             target.cwd.as_deref(),
                             &target.project_id,
                             &target.session_id,
+                            pictures,
+                            bypass_cache,
                         );
                         if let Ok(mut list) = lists[index].lock() {
                             *list = items;
@@ -399,8 +432,19 @@ fn session_items(
     cwd: Option<&str>,
     project_id: &str,
     session_id: &str,
+    pictures: crate::session_chat::DecodePictures,
+    bypass_cache: bool,
 ) -> Vec<FilesLinksItem> {
-    session_lists(agent, path, cwd, project_id, session_id).0
+    session_lists(
+        agent,
+        path,
+        cwd,
+        project_id,
+        session_id,
+        pictures,
+        bypass_cache,
+    )
+    .0
 }
 
 /// One transcript's list and the pictures its tool calls read, from the cache while its file is
@@ -411,21 +455,30 @@ fn session_lists(
     cwd: Option<&str>,
     project_id: &str,
     session_id: &str,
+    pictures: crate::session_chat::DecodePictures,
+    bypass_cache: bool,
 ) -> (Vec<FilesLinksItem>, Vec<String>) {
     let Ok(metadata) = std::fs::metadata(path) else {
         return (Vec::new(), Vec::new());
     };
     let (len, modified) = (metadata.len(), metadata.modified().ok());
     let key = (path.to_path_buf(), cwd.map(str::to_string));
-    if let Some(cached) = cache().lock().ok().and_then(|mut cache| {
-        cache
-            .get(&key)
-            .filter(|cached| cached.len == len && cached.modified == modified)
-            .map(|cached| (cached.items.clone(), cached.read_images.clone()))
-    }) {
-        return cached;
+    if !bypass_cache {
+        if let Some(cached) = cache().lock().ok().and_then(|mut cache| {
+            cache
+                .get(&key)
+                .filter(|cached| {
+                    cached.len == len
+                        && cached.modified == modified
+                        && (pictures == crate::session_chat::DecodePictures::Skip
+                            || cached.pictures == pictures)
+                })
+                .map(|cached| (cached.items.clone(), cached.read_images.clone()))
+        }) {
+            return cached;
+        }
     }
-    let messages = read_transcript(agent, path, len, project_id, session_id);
+    let messages = read_transcript(agent, path, len, project_id, session_id, pictures);
     let mut items = rules::collect_values(&messages);
     if let Some(cwd) = cwd {
         for item in &mut items {
@@ -442,6 +495,7 @@ fn session_lists(
             CachedList {
                 len,
                 modified,
+                pictures,
                 items: items.clone(),
                 read_images: read_images.clone(),
             },
@@ -523,9 +577,17 @@ pub(crate) async fn session_read_image(
         path.to_string(),
     );
     tokio::task::spawn_blocking(move || {
-        session_lists(agent, &transcript, cwd.as_deref(), &project_id, &session_id)
-            .1
-            .contains(&path)
+        session_lists(
+            agent,
+            &transcript,
+            cwd.as_deref(),
+            &project_id,
+            &session_id,
+            crate::session_chat::DecodePictures::Skip,
+            false,
+        )
+        .1
+        .contains(&path)
     })
     .await
     .unwrap_or(false)
@@ -539,12 +601,13 @@ fn read_transcript(
     len: u64,
     project_id: &str,
     session_id: &str,
+    pictures: crate::session_chat::DecodePictures,
 ) -> Vec<Value> {
     let mut before = len;
     let mut messages: Vec<Value> = Vec::new();
     for _ in 0..MAX_PAGES {
-        let Ok(page) = crate::session_chat_history::read_history(
-            agent, path, before, PAGE_ROWS, true, false, project_id, session_id,
+        let Ok(page) = crate::session_chat_history::read_history_with_pictures(
+            agent, path, before, PAGE_ROWS, true, false, project_id, session_id, pictures,
         ) else {
             break;
         };

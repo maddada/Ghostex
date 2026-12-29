@@ -348,7 +348,8 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                             json!({
                                 "projectId": link.project_id,
                                 "sessionId": link.session_id,
-                                "limit": 6
+                                "limit": 6,
+                                "omitPictures": true,
                             }),
                         )
                     });
@@ -403,7 +404,8 @@ fn tick_remote(state: &AppState, shared: &Mutex<RemoteLeadMemory>) -> Vec<Remote
                             json!({
                                 "projectId": link.project_id,
                                 "sessionId": link.session_id,
-                                "limit": 12
+                                "limit": 12,
+                                "omitPictures": true,
                             }),
                         )
                     });

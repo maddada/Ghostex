@@ -477,9 +477,37 @@ the agent CLI can take seconds to minutes to flush its first JSONL line, and
 the follower's resolve-poll keeps looking. epoch/seq mirror the live follower
 stream when one exists so clients can order this read against frames.
 */
+/// Whether `caller` is a real chat viewer whose `/api/readSessionChat` call may materialize inline
+/// transcript pictures into `<data>/i/`.
+///
+/// CDXC:SessionChat 2026-12-29 DECISION:
+/// GitHub #2871: only save inline screenshots when a person actually opens the chat (desktop, web,
+/// paired phone, second computer via owner/tunnel auth, or Collab guest). Agents (`Session`,
+/// `LocalAgent` carrying `X-Ghostex-Caller-Session`), connected-computer peer relays (`Peer`),
+/// extensions, and unauthenticated callers never write `<data>/i/` copies.
+pub(crate) fn caller_may_save_pictures(caller: &crate::security::Principal) -> bool {
+    caller.is_users_own_caller() || matches!(caller, crate::security::Principal::Guest { .. })
+}
+
+pub(crate) fn decode_pictures_for_read(
+    caller_may_save: bool,
+    params: &Map<String, Value>,
+    limit: usize,
+) -> crate::session_chat::DecodePictures {
+    if !caller_may_save
+        || limit == 0
+        || params.get("omitPictures").and_then(Value::as_bool) == Some(true)
+    {
+        crate::session_chat::DecodePictures::Skip
+    } else {
+        crate::session_chat::DecodePictures::Save
+    }
+}
+
 /// `owner_view` is false for a reader who cannot answer secret requests (a Collab guest).
 /// `sign_in_link` is true only for callers the server counts as the user's own, the readers that
 /// get a chat's sign-in page address and sign-in id (Q216).
+/// `allow_saving_pictures` is true only for opened chat views (see [`caller_may_save_pictures`]).
 #[crate::one_copy]
 pub(crate) async fn handle_read_session_chat_http(
     state: &AppState,
@@ -488,6 +516,7 @@ pub(crate) async fn handle_read_session_chat_http(
     body: &Value,
     owner_view: bool,
     sign_in_link: bool,
+    allow_saving_pictures: bool,
 ) -> RoutedResponse {
     let params = match read_domain_rpc_params(body) {
         Ok(params) => params,
@@ -520,6 +549,7 @@ pub(crate) async fn handle_read_session_chat_http(
         .and_then(Value::as_i64)
         .map(|value| value.clamp(0, crate::session_chat::SESSION_CHAT_MAX_LIMIT as i64) as usize)
         .unwrap_or(crate::session_chat::SESSION_CHAT_INITIAL_LIMIT);
+    let pictures = decode_pictures_for_read(allow_saving_pictures, &params, limit);
     let before_offset = params.get("beforeOffset").and_then(Value::as_u64);
     if params.contains_key("subagent") {
         return crate::session_chat_subagent::handle_read_subagent(
@@ -534,6 +564,7 @@ pub(crate) async fn handle_read_session_chat_http(
                 .unwrap_or_default(),
             limit,
             before_offset,
+            pictures,
         )
         .await;
     }
@@ -591,7 +622,7 @@ pub(crate) async fn handle_read_session_chat_http(
         // CDXC:SessionChat 2026-09-24 DECISION:
         // The user asked that reading a whole thread not need a live read first, so a history read without a cursor starts at the transcript's end (the newest turn).
         let history = tokio::task::spawn_blocking(move || match (history_agent, path) {
-            (Some(agent), Some(path)) => crate::session_chat_history::read_history(
+            (Some(agent), Some(path)) => crate::session_chat_history::read_history_with_pictures(
                 agent,
                 &path,
                 match before_offset {
@@ -603,6 +634,7 @@ pub(crate) async fn handle_read_session_chat_http(
                 preserve,
                 &history_project,
                 &history_session,
+                pictures,
             ),
             _ => Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -1379,11 +1411,12 @@ pub(crate) async fn handle_read_session_chat_http(
             other agent, and any Codex rollout without a `forked_from_id`, takes
             the untouched single-file read inside this helper.
             */
-            crate::session_chat_fork_stitch::read_session_chat_tail_page_stitched(
+            crate::session_chat_fork_stitch::read_session_chat_tail_page_stitched_with_pictures(
                 transcript_agent,
                 &path,
                 limit,
                 before_offset,
+                pictures,
             )
         })
         .await;
