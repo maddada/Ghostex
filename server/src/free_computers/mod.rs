@@ -49,8 +49,8 @@ mod slow;
 mod start;
 pub mod view;
 
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -92,7 +92,8 @@ pub(crate) struct Own {
     pub(crate) readings: readings::Readings,
     /// The display is asleep or locked: nobody is looking at what is on screen.
     pub(crate) screen_off: bool,
-    read_at: i64,
+    /// Epoch milliseconds when this reading's full look ran.
+    pub(crate) read_at: i64,
     /// The newest input that no agent made (epoch milliseconds).
     person_input_at: Option<i64>,
 }
@@ -106,6 +107,19 @@ fn own() -> MutexGuard<'static, Option<Own>> {
 
 /// This gxserver reads the input itself, so it takes no reports.
 static READS_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the background `gx-computer-use` thread is running.
+static WATCH_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Default)]
+struct RefreshState {
+    want_full: bool,
+    completed_gen: u64,
+}
+
+fn refresh_signal() -> &'static (Mutex<RefreshState>, Condvar) {
+    static SIGNAL: OnceLock<(Mutex<RefreshState>, Condvar)> = OnceLock::new();
+    SIGNAL.get_or_init(|| (Mutex::new(RefreshState::default()), Condvar::new()))
+}
 
 struct AppReport {
     at: i64,
@@ -134,6 +148,7 @@ pub(crate) fn start(state: Arc<AppState>) {
 }
 
 fn watch(state: &AppState, stopped: &std::sync::atomic::AtomicBool) {
+    WATCH_RUNNING.store(true, std::sync::atomic::Ordering::Release);
     let mut watch = input::Watch::new();
     let mut reader = readings::Reader::default();
     let mut slowed = slow::Slowed::default();
@@ -143,7 +158,12 @@ fn watch(state: &AppState, stopped: &std::sync::atomic::AtomicBool) {
     let mut readings = readings::Readings::default();
     let mut read_at = now_ms();
     while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
-        let full = looks % LOOKS_PER_READING == 0;
+        let requested_full = {
+            let (lock, _) = refresh_signal();
+            let mut signal = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut signal.want_full)
+        };
+        let full = requested_full || looks % LOOKS_PER_READING == 0;
         looks = looks.wrapping_add(1);
         let input = watch.input();
         READS_INPUT.store(
@@ -193,9 +213,18 @@ fn watch(state: &AppState, stopped: &std::sync::atomic::AtomicBool) {
         });
         if full {
             slowed.tick(state, &rules, using);
+            let (lock, condvar) = refresh_signal();
+            let mut signal = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            signal.completed_gen = signal.completed_gen.wrapping_add(1);
+            condvar.notify_all();
         }
-        std::thread::sleep(INPUT_EVERY);
+        let (lock, condvar) = refresh_signal();
+        let signal = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !signal.want_full {
+            let _ = condvar.wait_timeout(signal, INPUT_EVERY);
+        }
     }
+    WATCH_RUNNING.store(false, std::sync::atomic::Ordering::Release);
 }
 
 /// Somebody controls this computer through Remote screen.
@@ -240,6 +269,35 @@ fn own_reading(state: &AppState) -> Value {
 
 pub(crate) fn own_now() -> Option<Own> {
     own().clone()
+}
+
+/// Requests an immediate full presence look (input, lock/sleep, busy) from the watch thread and
+/// waits briefly for it, so a check right after wake or lid-open does not act on a stale reading.
+pub(crate) fn fresh_own_now() -> Option<Own> {
+    if !WATCH_RUNNING.load(std::sync::atomic::Ordering::Acquire) {
+        return own_now();
+    }
+    const WAIT_LIMIT: Duration = Duration::from_secs(2);
+    let (lock, condvar) = refresh_signal();
+    let deadline = Instant::now() + WAIT_LIMIT;
+    let mut signal = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let target = signal.completed_gen.wrapping_add(1);
+    signal.want_full = true;
+    condvar.notify_all();
+    while signal.completed_gen != target {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let (next, timed_out) = condvar
+            .wait_timeout(signal, remaining)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        signal = next;
+        if timed_out.timed_out() {
+            break;
+        }
+    }
+    drop(signal);
+    own_now()
 }
 
 /// How long without input counts as away on this computer (from Settings > Coordinators).

@@ -2556,6 +2556,7 @@
  "Download the new version from the release page.",
  "Download update",
  "Downloaded {name}",
+ "Downloaded; waits until you're away. Agents keep running.",
  "Downloading Collab…",
  "Downloading Storage…",
  "Downloading the guide…",

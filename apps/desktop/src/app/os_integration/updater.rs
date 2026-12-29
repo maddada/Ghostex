@@ -466,9 +466,15 @@ impl GhostexGpuiApp {
                         if super::app_update_remote_control::REMOTE_INSTALL_REQUESTED
                             .load(Ordering::Acquire)
                         {
-                            // Another device asked for the install (app_update_remote_control.rs).
+                            // Another device or Auto-update asked for the install (app_update_remote_control.rs).
                             if this.windows_ready_update.is_some() {
-                                this.restart_for_remote_windows_update(cx);
+                                if super::app_update_remote_control::AUTO_INSTALL_HOLD
+                                    .load(Ordering::Acquire)
+                                {
+                                    super::app_update_remote_control::note_auto_install_ready();
+                                } else {
+                                    this.restart_for_remote_windows_update(cx);
+                                }
                             } else {
                                 this.download_windows_update(cx);
                             }
@@ -620,7 +626,13 @@ impl GhostexGpuiApp {
                                     if super::app_update_remote_control::REMOTE_INSTALL_REQUESTED
                                         .load(Ordering::Acquire)
                                     {
-                                        this.restart_for_remote_windows_update(cx);
+                                        if super::app_update_remote_control::AUTO_INSTALL_HOLD
+                                            .load(Ordering::Acquire)
+                                        {
+                                            super::app_update_remote_control::note_auto_install_ready();
+                                        } else {
+                                            this.restart_for_remote_windows_update(cx);
+                                        }
                                     } else {
                                         this.open_windows_update_modal(Some(window), cx);
                                     }
@@ -665,6 +677,7 @@ impl GhostexGpuiApp {
 
     #[cfg(target_os = "windows")]
     pub(crate) fn restart_and_apply_windows_update(&mut self, cx: &mut gpui::Context<Self>) {
+        super::app_update_remote_control::clear_auto_install_ready();
         let (Some(updater), Some(asset)) = (
             self.windows_updater.as_ref(),
             self.windows_ready_update.as_ref(),

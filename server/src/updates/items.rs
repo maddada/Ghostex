@@ -1456,6 +1456,8 @@ async fn app_item(state: &AppState) -> Value {
     let auto_update = status["autoUpdate"] == true;
     let note = if available && !supported {
         text("unsupportedReason")
+    } else if phase == "ready" {
+        Some("Downloaded; waits until you're away. Agents keep running.".to_string())
     } else if available && auto_update {
         Some("Auto-update waits until you're away; agents keep running.".to_string())
     } else if available {

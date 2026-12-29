@@ -1,9 +1,9 @@
-//! `/api/appUpdateStatus`, `/api/appUpdateCheck`, `/api/appUpdateInstall`, `/api/appUpdateSetAuto`.
+//! `/api/appUpdateStatus`, `/api/appUpdateCheck`, `/api/appUpdateInstall`, `/api/appUpdateSetAuto`, `/api/appUpdateReady`.
 use axum::http::StatusCode;
 use serde_json::{Map, Value};
 
 use super::record::{now_iso, read_settled_record, write_record, PendingInstall};
-use super::status::{ask_app, compose_status, AppAnswer};
+use super::status::{ask_app, ask_app_install, compose_status, AppAnswer};
 use crate::constants::GXSERVER_VERSION;
 use crate::domain::read_domain_rpc_params;
 use crate::protocol::{rpc_error, rpc_success};
@@ -24,6 +24,10 @@ pub(crate) async fn handle_app_update_http(
         "/api/appUpdateCheck" => Ok(compose_status(state, &ask_app(state, "check").await)),
         "/api/appUpdateInstall" => start_install(state, "request").await,
         "/api/appUpdateSetAuto" => set_auto(state, &params).await,
+        "/api/appUpdateReady" => {
+            super::auto::wake_auto_update();
+            Ok(compose_status(state, &ask_app(state, "status").await))
+        }
         _ => Err(("badRequest", "Unknown app update endpoint.".to_string())),
     };
     match result {
@@ -54,7 +58,10 @@ fn failure(
     )
 }
 
-/// Asks the app to download and install the update and records the install, so the gxserver the new build starts can report how it ended.
+/// Asks the app to download and install the update and records the install, so the gxserver the
+/// new build starts can report how it ended. For `source == "auto"`, when a newer app reports
+/// `autoHold: true` (downloading first, holding before restart), `pending_install` is not written
+/// yet so a held download never times out as a failed install or blocks later passes or Update now.
 pub(super) async fn start_install(
     state: &AppState,
     source: &str,
@@ -64,7 +71,8 @@ pub(super) async fn start_install(
         // A second press while the first install runs only reads its progress.
         return Ok(compose_status(state, &ask_app(state, "status").await));
     }
-    let answer = ask_app(state, "install").await;
+    let auto = source == "auto";
+    let answer = ask_app_install(state, auto).await;
     match &answer {
         AppAnswer::NotRunning => {
             return Err((
@@ -88,18 +96,22 @@ pub(super) async fn start_install(
             ));
         }
         AppAnswer::Report(report) => {
-            let mut record = read_settled_record(&state.paths);
-            record.pending_install = Some(PendingInstall {
-                from_version: GXSERVER_VERSION.to_string(),
-                target_version: report
-                    .get("availableVersion")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                requested_at: now_iso(),
-                source: source.to_string(),
-            });
-            record.last_result = None;
-            write_record(&state.paths, &record);
+            let held_for_ready =
+                auto && report.get("autoHold").and_then(Value::as_bool) == Some(true);
+            if !held_for_ready {
+                let mut record = read_settled_record(&state.paths);
+                record.pending_install = Some(PendingInstall {
+                    from_version: GXSERVER_VERSION.to_string(),
+                    target_version: report
+                        .get("availableVersion")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    requested_at: now_iso(),
+                    source: source.to_string(),
+                });
+                record.last_result = None;
+                write_record(&state.paths, &record);
+            }
         }
     }
     Ok(compose_status(state, &answer))

@@ -300,6 +300,7 @@ pub extern "C" fn GhostexGpuiSparkleUnattendedUpdateEvent(
         ),
         4 => remote::note_remote_install_installing(),
         5 => remote::note_remote_install_ended(),
+        6 => remote::note_auto_install_ready(),
         _ => {}
     }
 }

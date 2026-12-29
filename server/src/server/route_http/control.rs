@@ -476,7 +476,8 @@ pub(super) async fn route_control_http(
         "/api/appUpdateStatus"
         | "/api/appUpdateCheck"
         | "/api/appUpdateInstall"
-        | "/api/appUpdateSetAuto" => {
+        | "/api/appUpdateSetAuto"
+        | "/api/appUpdateReady" => {
             crate::app_update::handle_app_update_http(&state, endpoint.path, request_id, &body_json)
                 .await
         }

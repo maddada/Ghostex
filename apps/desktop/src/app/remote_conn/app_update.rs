@@ -163,6 +163,10 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
             }
             _ if available.is_some() && !supported => text(status, "unsupportedReason")
                 .map(|reason| format!("{} is out. {reason}", available.unwrap_or_default())),
+            _ if phase == "ready" && available.is_some() => Some(format!(
+                "Ghostex {} is downloaded; waits until you're away",
+                available.unwrap_or_default()
+            )),
             _ if available.is_some() => Some(format!(
                 "Ghostex {} is available",
                 available.unwrap_or_default()
