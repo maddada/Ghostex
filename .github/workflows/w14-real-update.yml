@@ -11,14 +11,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: lan, os: macos-26, from: route, to: 15.0.2, n: 1 }
+          - { part: dns, os: macos-26, from: 15.0.0, to: 15.0.2, mode: mac, n: 1 }
+          - { part: dns, os: macos-26, from: 15.0.0, to: 15.0.2, mode: own, n: 1 }
+          - { part: dns, os: macos-26, from: 15.0.0, to: 15.0.2, mode: mac, n: 2 }
+          - { part: dns, os: macos-26, from: 15.0.0, to: 15.0.2, mode: own, n: 2 }
+          - { part: dns, os: macos-26, from: 15.0.0, to: 15.0.2, mode: mac, n: 3 }
+          - { part: dns, os: macos-26, from: 15.0.0, to: 15.0.2, mode: own, n: 3 }
+          - { part: dns, os: macos-26, from: 15.0.0, to: 15.0.2, mode: mac, n: 4 }
+          - { part: dns, os: macos-26, from: 15.0.0, to: 15.0.2, mode: own, n: 4 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with: { submodules: false, persist-credentials: false }
       - run: /bin/bash tooling/w14-real/${{ matrix.part }}.sh
-        env: { FROM: '${{ matrix.from }}', TO: '${{ matrix.to }}' }
+        env: { FROM: '${{ matrix.from }}', TO: '${{ matrix.to }}', MODE: '${{ matrix.mode }}' }
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7
-        with: { name: 'w14-real-${{ matrix.part }}-${{ matrix.from }}-to-${{ matrix.to }}-${{ matrix.n }}', path: '${{ runner.temp }}/w14/out', retention-days: 3 }
+        with: { name: 'w14-real-${{ matrix.part }}-${{ matrix.from }}-to-${{ matrix.to }}-${{ matrix.mode }}-${{ matrix.n }}', path: '${{ runner.temp }}/w14/out', retention-days: 3 }
