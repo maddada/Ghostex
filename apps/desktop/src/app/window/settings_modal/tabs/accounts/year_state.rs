@@ -21,6 +21,8 @@ const READ_AGAIN_AFTER: Duration = Duration::from_secs(20);
 const WATCH_EVERY: Duration = Duration::from_secs(2);
 const TIMEOUT: Duration = Duration::from_secs(60);
 const YEAR: &str = "year";
+/// Whether that was answered at all, also with a reason why it can't be.
+const YEAR_ANSWERED: &str = "year-answered";
 /// No computer goes on with normal sign-ins (server/src/accounts/long_token/wizard.rs).
 pub(super) const KEEP_NONE: &str = "none";
 
@@ -67,6 +69,7 @@ impl YearSignIn {
     pub(super) fn remembered() -> Self {
         Self {
             answer: last_answer(PAGE, None, YEAR),
+            answered: last_answer(PAGE, None, YEAR_ANSWERED).unwrap_or_default(),
             ..Self::default()
         }
     }
@@ -218,6 +221,7 @@ impl AccountsTab {
                     }
                     if page.year.asked == asked {
                         page.year.answered = true;
+                        keep_answer(PAGE, None, YEAR_ANSWERED, true);
                         page.take_year_answer(&operation, result, cx);
                     }
                     page.watch_year(cx);

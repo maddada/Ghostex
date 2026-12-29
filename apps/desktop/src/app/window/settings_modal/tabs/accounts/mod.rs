@@ -901,6 +901,9 @@ impl AccountsTab {
             return;
         };
         let mut notices = Vec::new();
+        if self.year.answer.is_some() {
+            notices.push(Notice::Year);
+        }
         for provider in data::PROVIDERS {
             if self.helper_setup_needed(provider, cx).is_some() {
                 notices.push(Notice::Setup(provider));

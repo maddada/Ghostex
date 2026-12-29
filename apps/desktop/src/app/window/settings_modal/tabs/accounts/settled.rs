@@ -15,6 +15,8 @@ pub(super) enum Notice {
     Setup(&'static str),
     /// A first sign-in for the agent is still open in the browser.
     Waiting(&'static str),
+    /// The card about one-year sign-ins above the Claude accounts.
+    Year,
 }
 
 #[derive(Default)]
