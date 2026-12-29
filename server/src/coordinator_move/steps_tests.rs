@@ -643,6 +643,8 @@ fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
     assert_eq!(ids.len(), 1, "only what it doesn't have");
     assert_eq!(old.queued(&here)[3..], ["And one is missing"]);
     assert!(told(&ids));
+    assert_eq!(unsent(&new), 1, "its chat is still to be closed");
+    afterwards::note_closed(&new.db(), &parcel.move_id).expect("closed");
     assert_eq!(unsent(&new), 0);
     // And a worker later still.
     helper(&new, "Late", &there);

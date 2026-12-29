@@ -10,7 +10,7 @@
 //! | `mail`, `deliver` | old, new | messages that came meanwhile |
 //! | `close` | old | closes the row there |
 //! | `takeBack` | old | the new one refused it, or `forced`: it goes on here |
-//! | `told` | the copy that lost | the other one has these messages; false while there are more |
+//! | `told` | the copy that lost | the other one has these messages; false while there are more, else its row closes |
 //! | `list`, `overrule`, `follow` | any | what is unfinished; which of two copies goes on; whom a worker reports to |
 //!
 //! Each may be asked again with the same answer.
@@ -132,6 +132,10 @@ async fn step(state: &Arc<AppState>, params: Map<String, Value>) -> Result<Value
             let worker = state.clone();
             switch::blocking(move || leaving::mail(&worker, &*switch::open(&worker)?, &id)).await
         }
+        "told" => {
+            let (id, mail) = (asked.text("moveId")?, asked.texts("mail"));
+            Ok(json!({ "told": afterwards::finish(state, id, mail).await? }))
+        }
         "takeBack" => leaving::take_back(state, asked.text("moveId")?, asked.yes("forced")).await,
         "overrule" => {
             let winner = Lineage {
@@ -168,10 +172,6 @@ fn at_once(state: &AppState, db: &Connection, action: &str, asked: &mut Asked) -
         "packAgain" => leaving::pack_again(state, db, &asked.text("moveId")?),
         "renew" => leaving::renew(db, &asked.text("moveId")?),
         "drop" => arriving::drop_it(state, db, &asked.text("moveId")?),
-        "told" => {
-            let (id, mail) = (asked.text("moveId")?, asked.texts("mail"));
-            Ok(json!({ "told": afterwards::told(db, server_id, &id, &mail)? }))
-        }
         "deliver" => {
             let message = asked.take("message");
             arriving::deliver(state, db, &asked.text("moveId")?, &message)

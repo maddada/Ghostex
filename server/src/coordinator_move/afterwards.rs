@@ -6,6 +6,7 @@
 //! - the workers it started, which report to the other one from then on,
 //! - what still waits in its queue and its box, as it is, but not what came with the move: the
 //!   other one had that itself.
+//! Then its chat closes, as after any move.
 //!
 //! CDXC:Coordinators 2026-12-29 WHY:
 //! Nothing of it is merged into the other one's goal, notes or work. Both may have changed the same
@@ -64,6 +65,8 @@ pub(super) struct Left {
     workers: Vec<Worker>,
     /// The messages the other copy has.
     brought: Vec<String>,
+    /// Its chat is closed here, the last thing to do.
+    closed: bool,
 }
 
 impl Left {
@@ -193,28 +196,35 @@ fn all(db: &Connection) -> Result<Vec<String>> {
     Ok(ids.map(str::to_string).collect())
 }
 
-/// The copies here that still have something to hand over, and to which computer. One that was
-/// done may have something again, such as a worker that was only just being made.
+/// The copies here that still have something to hand over or aren't closed yet, and to which
+/// computer. One that was done may have something again, such as a worker that was only just being
+/// made.
 pub(super) fn waiting(db: &Connection, server_id: &str) -> Result<Vec<Value>> {
     let mut waiting = Vec::new();
     for id in all(db)? {
         let Some(left) = of(db, &id)? else {
             continue;
         };
-        if has_more(db, server_id, &id, &left)? {
+        let to_close = !left.closed && is_there(db, server_id, &left)?;
+        if to_close || has_more(db, server_id, &id, &left)? {
             waiting.push(json!({ "id": id, "other": left.to }));
         }
     }
     Ok(waiting)
 }
 
+/// Its chat, which the user may have deleted.
+fn is_there(db: &Connection, server_id: &str, left: &Left) -> Result<bool> {
+    let session =
+        DomainRepository::new(db, server_id).get_session(&left.project_id, &left.session_id)?;
+    Ok(session.is_some())
+}
+
 fn has_more(db: &Connection, server_id: &str, id: &str, left: &Left) -> Result<bool> {
-    let key = left.key();
-    let repository = DomainRepository::new(db, server_id);
-    if repository.get_session(&key.0, &key.1)?.is_none() {
-        // The user deleted its chat.
+    if !is_there(db, server_id, left)? {
         return Ok(false);
     }
+    let key = left.key();
     let not_named = !left.has_brought(NAMED);
     if not_named || (left.workers.iter()).any(|worker| !left.has_brought(&message_of(worker))) {
         return Ok(true);
@@ -239,7 +249,9 @@ pub(super) async fn stop(state: &Arc<AppState>, id: &str) -> Result<()> {
         return Ok(());
     };
     let key = left.key();
-    let _ = switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1).await;
+    if !left.closed {
+        let _ = switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1).await;
+    }
     let (worker, wanted) = (state.clone(), key.clone());
     switch::blocking(move || {
         let db = switch::open(&worker)?;
@@ -275,8 +287,48 @@ pub(super) fn take_the_rest(
     left.write(step, id)
 }
 
-/// The other copy has the messages `mail`. Answers whether that is all of it: a message or a
-/// worker may have come since.
+/// The other copy has the messages `mail`. Answers whether that is all of it, and then the chat
+/// here closes, as after any move. One that only slept looked like a second coordinator: what the
+/// user wrote to it was passed on to the other one, but its own chat said "Not sent" after a while
+/// and offered to send it again.
+pub(super) async fn finish(state: &Arc<AppState>, id: String, mail: Vec<String>) -> Result<bool> {
+    let (worker, wanted) = (state.clone(), id.clone());
+    let (all, to_close) = switch::blocking(move || {
+        let db = switch::open(&worker)?;
+        let server_id = worker.metadata.server_id.as_str();
+        if !told(&db, server_id, &wanted, &mail)? {
+            return Ok((false, None));
+        }
+        Ok((
+            true,
+            match of(&db, &wanted)? {
+                Some(left) if !left.closed && is_there(&db, server_id, &left)? => Some(left.key()),
+                _ => None,
+            },
+        ))
+    })
+    .await?;
+    let Some(key) = to_close else {
+        return Ok(all);
+    };
+    leaving::close_row(state, &key).await?;
+    let worker = state.clone();
+    switch::blocking(move || note_closed(&*switch::open(&worker)?, &id)).await?;
+    Ok(true)
+}
+
+/// The chat of the copy `id` is closed, so nothing is left to do for it.
+pub(super) fn note_closed(db: &Connection, id: &str) -> Result<()> {
+    durable::write(db, |step| {
+        let Some(mut left) = of(step, id)? else {
+            return Ok(());
+        };
+        left.closed = true;
+        left.write(step, id)
+    })
+}
+
+/// Whether the messages `mail` are all of it: a message or a worker may have come since.
 pub(super) fn told(db: &Connection, server_id: &str, id: &str, mail: &[String]) -> Result<bool> {
     durable::write(db, |step| {
         let Some(mut left) = of(step, id)? else {

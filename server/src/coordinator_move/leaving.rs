@@ -563,17 +563,21 @@ pub(super) async fn close(
     let Some(row) = row else {
         return Ok(json!({ "closed": true }));
     };
-    {
-        let _closing = Closing::begin(&row.key);
-        switch::lifecycle(state, "/api/killSession", &row.key.0, &row.key.1)
-            .await
-            .map_err(|error| refuse(format!("Its old row could not be closed: {error}")))?;
-    }
+    close_row(state, &row.key).await?;
     let worker = state.clone();
     switch::blocking(move || closed(&worker, &*switch::open(&worker)?, &row)).await?;
     drop(held().remove(&move_id));
     crate::session_chat_queue_runtime::kick_session_chat_queue();
     Ok(json!({ "closed": true }))
+}
+
+/// Closes the row of a coordinator that is on the other computer now. The same twice as once.
+pub(super) async fn close_row(state: &Arc<AppState>, key: &Key) -> Result<()> {
+    let _closing = Closing::begin(key);
+    switch::lifecycle(state, "/api/killSession", &key.0, &key.1)
+        .await
+        .map_err(|error| refuse(format!("Its old row could not be closed: {error}")))?;
+    Ok(())
 }
 
 /// Everything of a close but its row, which is still to be closed; `None` when all was done
