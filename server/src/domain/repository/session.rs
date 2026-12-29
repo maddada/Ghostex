@@ -318,6 +318,10 @@ impl<'a> DomainRepository<'a> {
         let session_id = match wanted {
             None => self.create_unique_session_id(project_id)?,
             Some(id) => {
+                // It came from another computer, and names a folder here.
+                if !crate::ids::is_gxserver_session_id(id) {
+                    return Err(DomainStateError::bad_request("That is no session's id."));
+                }
                 let given_out = self.given_out_session_ids(project_id)?.contains(id);
                 if given_out || self.session_id_in_use(id)? {
                     return Err(DomainStateError::bad_request(

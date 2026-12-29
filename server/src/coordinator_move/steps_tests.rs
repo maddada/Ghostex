@@ -519,6 +519,8 @@ fn a_computer_that_lost_everything_gets_it_again_as_the_same_chat() {
     // Another chat has the id by now: it can't be given to this one.
     let taken = new.chat("Painter", json!({ "agentName": "claude" }));
     assert!(receive(&taken.1).is_err());
+    // Nor one that would lead out of the folder its history goes to.
+    assert!(receive("../x").is_err());
     assert_eq!(place(&receive(&there.session_id).expect("received")), there);
     new.open(&parcel, &secret).expect("open");
     old.close(&parcel, &there, &[]).expect("closed");
