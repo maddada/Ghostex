@@ -776,6 +776,9 @@ impl NativeDocsState {
         self.pending_origin = from.pending_origin.take();
         self.watch_task = from.watch_task.take();
         self.drawer = from.drawer.take();
+        // CDXC:Docs 2026-12-30 WHY:
+        // The large picture lies over the whole main window and closes through this handle; left behind on the old project's state, the close button, Escape and a click beside the picture did nothing until Files came back to that project.
+        self.picture_viewer = from.picture_viewer.take();
         self.format_bar_window = std::mem::take(&mut from.format_bar_window);
         self.notes_windows = std::mem::take(&mut from.notes_windows);
         self.drawer_opening = from.drawer_opening;
@@ -830,6 +833,24 @@ mod tests {
         let parked_beta = state.restore_parked(parked_alpha);
         assert!(!state.page_drafts_sending.contains(&key));
         assert!(!parked_beta.page_drafts_sending.contains(&key));
+    }
+
+    #[test]
+    fn project_switch_carries_the_open_large_picture_so_it_can_be_closed() {
+        let mut state = NativeDocsState {
+            project: Some(project("alpha")),
+            picture_viewer: Some(gpui::WindowHandle::new(gpui::WindowId::from(7u64))),
+            ..NativeDocsState::default()
+        };
+
+        let mut parked_alpha = state.reset_for_project(project("beta"));
+        parked_alpha.strip_for_parking();
+        assert!(parked_alpha.picture_viewer.is_none());
+
+        // Closed while beta is active: going back to alpha must not bring the handle back.
+        assert!(state.picture_viewer.take().is_some());
+        state.restore_parked(parked_alpha);
+        assert!(state.picture_viewer.is_none());
     }
 
     #[test]
