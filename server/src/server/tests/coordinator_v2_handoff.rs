@@ -1107,4 +1107,50 @@ async fn successor_approval_level_never_raises_for_terminal_and_native_commands(
         !native_cmd.contains("full-access"),
         "Native successor must not widen to full-access when source had acceptAllMode=disabled: {native_cmd}"
     );
+
+    // 3. Antigravity & Copilot Terminal launches + source whose strict level comes from its
+    //    recorded launch command (`agentLaunchPlan.command`) rather than `acceptAllMode`.
+    for (agent_id, source_cmd, wide_flag) in [
+        (
+            "antigravity",
+            "antigravity --mode ask",
+            "--dangerously-skip-permissions",
+        ),
+        ("copilot", "copilot", "--allow-all"),
+    ] {
+        let cmd_source = json!({
+            "agentId": agent_id,
+            "launchSettings": {
+                "agentLaunchPlan": {
+                    "command": source_cmd,
+                }
+            }
+        });
+        let mut req = Map::new();
+        req.insert("projectId".into(), json!(fixture.project));
+        req.insert("title".into(), json!(format!("{agent_id} Successor")));
+        req.insert("agentId".into(), json!(agent_id));
+        req.insert(crate::acp::SESSION_ACP_ACTIVE_KEY.into(), json!(false));
+        req.insert(
+            "coordinator".into(),
+            json!({ "goal": "", "instructions": "", "firstRequest": "" }),
+        );
+        let prepared = crate::server::prepare_coordinator_create_params(&req).expect("prep");
+        let out = crate::coordinators::create_successor_session_params(
+            &db,
+            &project,
+            &cmd_source,
+            &prepared,
+        )
+        .expect("successor params");
+        let cmd = out
+            .create_params
+            .pointer("/launchSettings/agentLaunchPlan/command")
+            .and_then(Value::as_str)
+            .expect("launch command");
+        assert!(
+            !cmd.contains(wide_flag) && !crate::acp::approval::command_has_accept_all_flag(cmd),
+            "{agent_id} Terminal successor must not widen when source command was strict ({source_cmd}): {cmd}"
+        );
+    }
 }

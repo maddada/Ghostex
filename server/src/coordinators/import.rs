@@ -112,6 +112,9 @@ pub struct ImportOptions {
     /// instructions, and Control panel settings on the target so the existing target never loses
     /// its own words or switches.
     pub fill_only_empty_v2_state: bool,
+    /// Internal: reverse item-number map (`dest_num -> orig_num`) supplied during `handoff cancel`
+    /// so returning unseen status cards remap their `W<n>` item reference back to source's number.
+    pub cancel_item_number_map: HashMap<i64, i64>,
     /// When true (set server-side only when the project's main v2 coordinator imports another v2
     /// coordinator of the same project), keep the main coordinator's own goal and Control panel
     /// settings while merging the other coordinator's goal, instructions, memory notes, standing
@@ -2055,7 +2058,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
                     cloned.id = new_id.clone();
                     cloned.seen_at.clear();
                     if let Some(old_w) = super::work::item_number_of(&cloned.item) {
-                        if let Some(new_w) = transfer_outcome.num_map.get(&old_w) {
+                        if let Some(new_w) = transfer_outcome
+                            .num_map
+                            .get(&old_w)
+                            .or_else(|| options.cancel_item_number_map.get(&old_w))
+                        {
                             cloned.item = format!("W{new_w}");
                         }
                     }

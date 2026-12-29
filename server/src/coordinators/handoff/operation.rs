@@ -91,6 +91,7 @@ fn handoff_import_options(
         skip_later_conversions: false,
         cancel_restore: false,
         fill_only_empty_v2_state: !fresh_successor,
+        cancel_item_number_map: std::collections::HashMap::new(),
         merge_into_main: false,
     }
 }
@@ -592,6 +593,11 @@ pub(crate) async fn handle_role_handoff_http(
                                     "Prepared successor must already be Coordinator v2 before handoff transfer.",
                                 ));
                             }
+                            if super::super::v2_rollout::is_v1_silenced(&db, &tk) {
+                                return Err(DomainStateError::bad_request(
+                                    "Target coordinator is silenced (retired or from a cancelled handoff). Choose an active coordinator or omit --to for a fresh successor.",
+                                ));
+                            }
                             let ts = repository.get_session(&tk.0, &tk.1)?.ok_or_else(|| {
                                 DomainStateError::not_found("Target session does not exist.")
                             })?;
@@ -752,6 +758,11 @@ pub(crate) async fn handle_role_handoff_http(
                         )?;
                         if !is_coordinator_v2(&db, &target_key) {
                             return Err(forbidden("The successor must be on v2."));
+                        }
+                        if super::super::v2_rollout::is_v1_silenced(&db, &target_key) {
+                            return Err(forbidden(
+                                "The target coordinator is silenced (retired or from a cancelled handoff).",
+                            ));
                         }
 
                         // Merge stored prepare options with any explicit transfer/resume overrides,
@@ -965,6 +976,11 @@ pub(crate) async fn handle_role_handoff_http(
                         )?;
                         if !is_coordinator_v2(&db, &target_key) {
                             return Err(forbidden("The successor must be on v2."));
+                        }
+                        if super::super::v2_rollout::is_v1_silenced(&db, &target_key) {
+                            return Err(forbidden(
+                                "The target coordinator is silenced (retired or from a cancelled handoff).",
+                            ));
                         }
                         let force_ack = params_clone
                             .get("forceAck")
@@ -1240,6 +1256,18 @@ pub(crate) async fn handle_role_handoff_http(
                                     "Cannot automatically undo a transfer into a pre-existing coordinator; only a fresh-successor handoff can be cancelled after transfer.",
                                 ));
                             }
+                            let dest_to_src: std::collections::HashMap<i64, i64> = rec
+                                .options_json
+                                .get("itemNumberMap")
+                                .and_then(Value::as_object)
+                                .map(|obj| {
+                                    obj.iter()
+                                        .filter_map(|(old_k, new_v)| {
+                                            Some((new_v.as_i64()?, old_k.parse::<i64>().ok()?))
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
                             // 1. Reverse-import asks, Live pages, threads, coming pages, and
                             //    reminders FIRST while source's transferred work items are still
                             //    dropped, so original Q<n> tags stay free and any tag collision
@@ -1264,6 +1292,7 @@ pub(crate) async fn handle_role_handoff_http(
                                 skip_later_conversions: true,
                                 cancel_restore: true,
                                 fill_only_empty_v2_state: false,
+                                cancel_item_number_map: dest_to_src.clone(),
                                 merge_into_main: false,
                             };
                             let (rev_val, _, rev_remote, rev_post) =
@@ -1284,18 +1313,6 @@ pub(crate) async fn handle_role_handoff_http(
                                     obj.iter()
                                         .filter_map(|(k, v)| {
                                             Some((k.to_ascii_uppercase(), v.as_str()?.to_string()))
-                                        })
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            let dest_to_src: std::collections::HashMap<i64, i64> = rec
-                                .options_json
-                                .get("itemNumberMap")
-                                .and_then(Value::as_object)
-                                .map(|obj| {
-                                    obj.iter()
-                                        .filter_map(|(old_k, new_v)| {
-                                            Some((new_v.as_i64()?, old_k.parse::<i64>().ok()?))
                                         })
                                         .collect()
                                 })

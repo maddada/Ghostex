@@ -1296,14 +1296,14 @@ fn approval_level_from_terminal_command(
     command: &str,
 ) -> crate::acp::AcpApprovalLevel {
     use crate::acp::approval::AcpApprovalLevel;
-    if crate::acp::spec::owner_command_requests_full_access(family, Some(command)) {
-        return AcpApprovalLevel::FullAccess;
-    }
+    // Check explicit Auto / AutoEdits flags first (some such as `--approve-for-me` or
+    // `--auto-review` are also flagged by `command_has_accept_all_flag` as above Ask).
     let tokens = crate::acp::spec::tokenize_cli_command(command);
     for idx in 0..tokens.len() {
         let tok = tokens[idx].as_str();
         let next = tokens.get(idx + 1).map(String::as_str);
         if tok == "--approve-for-me"
+            || tok == "--auto-review"
             || tok == "--permission-mode=auto"
             || tok == "--mode=auto"
             || (matches!(tok, "--permission-mode" | "--mode") && next == Some("auto"))
@@ -1315,6 +1315,14 @@ fn approval_level_from_terminal_command(
         {
             return AcpApprovalLevel::AutoEdits;
         }
+    }
+    // Check Ghostex's comprehensive cross-agent accept-all detector (covers antigravity, copilot,
+    // cursor, codex `-c approval_policy=never`/`--full-auto`/`danger-full-access`, zcode, pi,
+    // omp, dsh, claude, kiro, grok, etc.).
+    if crate::acp::approval::command_has_accept_all_flag(command)
+        || crate::acp::spec::owner_command_requests_full_access(family, Some(command))
+    {
+        return AcpApprovalLevel::FullAccess;
     }
     AcpApprovalLevel::Ask
 }
