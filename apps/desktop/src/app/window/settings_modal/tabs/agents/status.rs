@@ -5,17 +5,17 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, MenuRow, card_inset, settings_button_sized, settings_icon,
-    settings_section,
+    settings_section, settings_text_width,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use super::cli::{CliSlot, cli_definition};
+use super::cli::{CliSlot, cli_definition, update_button_width};
 use super::icons;
 use super::model::{AgentButton, HookStatus, hook_agent_id};
 use ghostex_settings_catalog::agents_in_terminal;
 use gpui::{
-    AnyElement, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
-    rgb,
+    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, px, rgb,
 };
 use gpui_component::h_flex;
 use serde_json::Value;
@@ -57,6 +57,17 @@ impl RowProblem {
             Self::HookOff { update: true } => "Hook needs update",
             Self::UpdateFailed => "Update failed",
         }
+    }
+}
+
+/// What a row's hook button holds beside its words: borders, sides, icon and gap.
+const HOOK_BUTTON_AROUND: f32 = 2.0 + 8.0 + 16.0 + 4.0 + 12.0;
+
+fn hook_button_label(update: bool) -> &'static str {
+    if update {
+        "Update hook"
+    } else {
+        "Install hook"
     }
 }
 
@@ -162,6 +173,28 @@ impl AgentsTab {
         }
     }
 
+    /// The room the widest button on these agents' rows takes: Update, or where a hook is off the
+    /// longer one that installs it.
+    pub(super) fn row_button_width(
+        &self,
+        agents: &[AgentButton],
+        status: Option<&HookStatus>,
+        loading: bool,
+        window: &Window,
+    ) -> f32 {
+        agents
+            .iter()
+            .filter_map(|agent| match self.row_problem(agent, status, loading) {
+                Some(RowProblem::HookOff { update }) => Some(hook_button_label(update)),
+                _ => None,
+            })
+            .map(|label| {
+                let word = ghostex_i18n::tr(label);
+                HOOK_BUTTON_AROUND + settings_text_width(word, 14.0, FontWeight::NORMAL, window)
+            })
+            .fold(update_button_width(window), f32::max)
+    }
+
     /// The button at the right of a row that helps its agent: nothing when all is well.
     pub(super) fn render_row_status(
         &mut self,
@@ -199,11 +232,7 @@ impl AgentsTab {
                     items.push(settings_button_sized(
                         p,
                         SharedString::from(format!("agent-inline-install-{}", agent.agent_id)),
-                        if update {
-                            "Update hook"
-                        } else {
-                            "Install hook"
-                        },
+                        hook_button_label(update),
                         Some(icons::DOWNLOAD),
                         ButtonVariant::Outline,
                         ButtonSize::Sm,
@@ -483,11 +512,7 @@ impl AgentsTab {
                 settings_button_sized(
                     p,
                     SharedString::from(format!("agent-inline-install-{}", agent.agent_id)),
-                    if update {
-                        "Update hook"
-                    } else {
-                        "Install hook"
-                    },
+                    hook_button_label(update),
                     Some(icons::DOWNLOAD),
                     ButtonVariant::Outline,
                     ButtonSize::Sm,

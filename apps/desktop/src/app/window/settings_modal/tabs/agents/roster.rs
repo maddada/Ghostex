@@ -24,7 +24,7 @@ use super::super::super::fields::{
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use super::cli::{ghost_icon_button, update_button_width};
+use super::cli::ghost_icon_button;
 use super::icons;
 use super::logos::agent_icon_tile;
 use super::model::{AgentButton, HookStatus, hook_agent_id, last_used_label, supports_accept_all};
@@ -54,8 +54,8 @@ fn custom_tag_color(p: &SettingsPalette) -> gpui::Rgba {
 
 /// Below this width of the list the two dropdowns take a line of their own.
 const WIDE_LIST: f32 = 820.0;
-/// What a row holds beside its name, Update and the two dropdowns: borders, sides, grip, logo,
-/// switch, arrow and gaps.
+/// What a row holds beside its name, its button and the two dropdowns: borders, sides, grip,
+/// logo, switch, arrow and gaps.
 const ROW_AROUND: f32 = 246.0;
 /// The least room for a name ("Antigravity"); its versions then stand on two lines.
 const ROW_NAME_ROOM: f32 = 74.0;
@@ -72,10 +72,10 @@ struct RowLayout {
 }
 
 impl RowLayout {
-    /// The model takes its whole width where the name, Update (as wide as `update`) and what the
+    /// The model takes its whole width where the name, the row's button (`button`) and what the
     /// agent may do leave it; they move below the name only where its least width has no room
     /// either. `list` is `None` until the list was drawn once.
-    fn new(list: Option<gpui::Pixels>, update: f32, permission: f32) -> Self {
+    fn new(list: Option<gpui::Pixels>, button: f32, permission: f32) -> Self {
         let layout = |narrow, model| Self {
             narrow,
             model,
@@ -84,7 +84,7 @@ impl RowLayout {
         let Some(list) = list.map(f32::from) else {
             return layout(false, ROW_MODEL_WIDTH);
         };
-        let fits = |model: f32| list - ROW_AROUND - update - permission - model >= ROW_NAME_ROOM;
+        let fits = |model: f32| list - ROW_AROUND - button - permission - model >= ROW_NAME_ROOM;
         if list < WIDE_LIST || !fits(ROW_MODEL_WIDTH_LEAST) {
             layout(true, ROW_MODEL_WIDTH)
         } else if fits(ROW_MODEL_WIDTH) {
@@ -228,9 +228,9 @@ impl AgentsTab {
             window,
             cx,
         );
-        let update_width = update_button_width(window);
+        let button_width = self.row_button_width(&agents, status.as_ref(), loading, window);
         let layout_at =
-            move |list: Option<gpui::Pixels>| RowLayout::new(list, update_width, permission_width);
+            move |list: Option<gpui::Pixels>| RowLayout::new(list, button_width, permission_width);
         let layout = layout_at(self.list_width.get());
         if !agents.is_empty() {
             let handle = self
