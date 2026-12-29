@@ -7,6 +7,7 @@
 //! On macOS and Linux Rust opens everything closed to children, so there this is a usual start.
 
 use std::fs::File;
+#[cfg(not(windows))]
 use std::io;
 use std::process::Command;
 use std::thread::{sleep, JoinHandle};
