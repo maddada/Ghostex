@@ -509,13 +509,13 @@ pub(crate) fn wake_session_holding_startup_send(
         // if one is left. The send's own call (no prompt id) is for the message it is sending.
         retire_stale_startup_sends(&state, &project_id, &session_id);
         let outcome = match prompt_id.as_deref() {
-            Some(prompt_id) if !startup_send_held(&state, &project_id, &session_id) => {
-                match wake_for_queued_head(&state, &project_id, &session_id, prompt_id).await {
+            Some(prompt_id) => {
+                match wake_for_waiting_message(&state, &project_id, &session_id, prompt_id).await {
                     Some(outcome) => outcome,
                     None => return,
                 }
             }
-            _ => wake_session(&state, &project_id, &session_id).await,
+            None => wake_session(&state, &project_id, &session_id).await,
         };
         record_wake(
             &state,
@@ -584,11 +584,12 @@ fn held_wake_failures_exhausted(project_id: &str, session_id: &str) -> bool {
     *count >= MAX_FAILED_HELD_MESSAGE_WAKES
 }
 
-/// Wakes a chat whose daemon is gone for the queued message at its head. None when it is left alone.
+/// The queue's wake of a chat whose daemon is gone: for a held message, or for the queued one at its
+/// head, which is held first. None when the chat is left alone.
 ///
 /// CDXC:SessionChat 2026-12-29 WHY:
-/// A change of agent, a move and Retry on a slow start stop the daemon of a "running" chat for a moment while they hold its send lock. A wake for a queued message then would start a second agent beside the new one, so it takes that lock too, looks again whether the daemon is gone, and leaves the chat alone while another holds it; the queue asks again. The lock is let go before a send gives up on it, as in session_draft_start.rs.
-async fn wake_for_queued_head(
+/// A change of agent, a move and Retry on a slow start stop the daemon of a "running" chat for a moment while they hold its send lock. A wake then would start the old agent in place of the new one, so every try takes that lock too, looks again whether the daemon is gone, and leaves the chat alone while another holds it; the queue asks again. A chat closed meanwhile stays closed for a queued message; one sent with Enter may open it again. The lock is let go before a send gives up on it, as in session_draft_start.rs.
+async fn wake_for_waiting_message(
     state: &AppState,
     project_id: &str,
     session_id: &str,
@@ -599,8 +600,11 @@ async fn wake_for_queued_head(
         .ok()?;
     if crate::acp::channel::is_switching(project_id, session_id)
         || !provider_missing(state, project_id, session_id).await
-        || !hold_queued_head_for_wake(state, project_id, session_id, prompt_id)
     {
+        return None;
+    }
+    let was_held = startup_send_held(state, project_id, session_id);
+    if !was_held && !hold_queued_head_for_wake(state, project_id, session_id, prompt_id) {
         return None;
     }
     let (state, project_id, session_id) = (
@@ -609,7 +613,7 @@ async fn wake_for_queued_head(
         session_id.to_string(),
     );
     let mut wake =
-        tokio::spawn(async move { wake_sleeping_session(&state, &project_id, &session_id).await });
+        tokio::spawn(async move { wake(&state, &project_id, &session_id, !was_held).await });
     let in_time = tokio::time::timeout(crate::session_draft_start::HOLD_SENDS, &mut wake).await;
     drop(sends_wait);
     match in_time {

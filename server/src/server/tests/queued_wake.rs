@@ -118,6 +118,28 @@ async fn a_change_of_agent_under_way_is_left_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_agent_after_a_failed_try_is_left_alone() {
+    let broken = Daemon {
+        cannot_start: true,
+        ..Daemon::default()
+    };
+    let chat = cut_off(&["queued"], broken);
+    wake_check(&chat);
+    chat.until("tried", |chat| wakes(chat) == 1).await;
+    a_moment().await;
+    // The message is a held one from now on.
+    assert!(chat.waiting()[0].startup_send);
+    let lock = crate::acp::channel::session_switch_lock(&chat.project, &chat.session);
+    let change = lock.lock().await;
+    wake_check(&chat);
+    a_moment().await;
+    assert_eq!(wakes(&chat), 1);
+    drop(change);
+    wake_check(&chat);
+    chat.until("tried after it", |chat| wakes(chat) == 2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_message_from_days_ago_wakes_nothing() {
     let chat = cut_off(&[], Daemon::default());
     queue(&chat, 0, "old", chrono::Duration::days(3));
