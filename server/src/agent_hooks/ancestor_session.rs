@@ -32,8 +32,8 @@ const SESSION_VARIABLES: [&str; 4] = [
 ///   the session's own `gxs_` token from the agent process that owns this process tree;
 /// - a session variable but no token (a Codex that drops only `*TOKEN*` variables): that token, only
 ///   when this tree's pane is the session the variable names. The variable's routing stays.
-pub fn adopt_ancestor_session_for_cli() {
-    if adopt_claude_daemon_session_for_cli() {
+pub fn adopt_ancestor_session_for_cli(argv: &[String]) {
+    if adopt_claude_daemon_session_for_cli(argv) {
         return;
     }
     let has_token = has_session_token();
@@ -59,6 +59,21 @@ pub fn adopt_ancestor_session_for_cli() {
     }
 }
 
+/// Long-lived MCP helpers (`connectors mcp`, `tools mcp`) resolve the live open chat per call
+/// inside `ghostex-agent-tools` (`Link`). Rewriting their environment at startup would replace
+/// their starting-chat fallback with whichever chat happened to be attached when the helper
+/// started.
+fn is_long_lived_mcp_command(argv: &[String]) -> bool {
+    let Some((command, rest)) = argv.split_first() else {
+        return false;
+    };
+    if !matches!(command.as_str(), "connectors" | "tools") {
+        return false;
+    }
+    let parsed = crate::ghostex_cli::args::parse_args(rest);
+    parsed.rest.first().map(String::as_str) == Some("mcp")
+}
+
 /// When the CLI runs inside Claude Code's background daemon, re-bind the process to the single
 /// live Ghostex chat attached to that job when one is proven.
 ///
@@ -68,7 +83,24 @@ pub fn adopt_ancestor_session_for_cli() {
 /// than today. When a single Ghostex chat is proven attached and has an active `gxs_` token, the
 /// CLI re-binds to that chat; otherwise the existing process environment stays untouched.
 /// Returns `true` when daemon-hosted.
-fn adopt_claude_daemon_session_for_cli() -> bool {
+fn adopt_claude_daemon_session_for_cli(argv: &[String]) -> bool {
+    adopt_claude_daemon_session_for_cli_with(
+        argv,
+        claude_daemon::detect_hosted_context,
+        claude_daemon::resolve_current_daemon_session,
+        claude_daemon::parent_is_ghostex_tools_mcp,
+    )
+}
+
+fn adopt_claude_daemon_session_for_cli_with(
+    argv: &[String],
+    detect_hosted: impl FnOnce() -> claude_daemon::HostedContext,
+    resolve_daemon: impl FnOnce() -> DaemonResolution,
+    parent_is_tools_mcp: impl FnOnce() -> bool,
+) -> bool {
+    if is_long_lived_mcp_command(argv) {
+        return detect_hosted() != claude_daemon::HostedContext::NotDaemonHosted;
+    }
     let marked_bound = env::var("GHOSTEX_DAEMON_TARGET_BOUND").ok().as_deref() == Some("1");
     env::remove_var("GHOSTEX_DAEMON_TARGET_BOUND");
     // When `ghostex-mcp tools mcp` (or `ghostex tools mcp`) already resolved the target chat and
@@ -77,7 +109,7 @@ fn adopt_claude_daemon_session_for_cli() -> bool {
     // immediate parent avoids accidental reuse by ordinary shell commands; a process still needs a
     // valid `gxs_` session token for whatever chat it speaks as.
     if marked_bound
-        && claude_daemon::parent_is_ghostex_tools_mcp()
+        && parent_is_tools_mcp()
         && has_session_token()
         && env::var("GHOSTEX_GLOBAL_SESSION_REF")
             .ok()
@@ -85,7 +117,7 @@ fn adopt_claude_daemon_session_for_cli() -> bool {
     {
         return true;
     }
-    let resolution = claude_daemon::resolve_current_daemon_session();
+    let resolution = resolve_daemon();
     match resolution {
         DaemonResolution::NotDaemonHosted => false,
         DaemonResolution::Attached(attached) => {
@@ -599,4 +631,321 @@ fn zmx_run_session_name(pid: u32) -> Option<String> {
     let mut words = arguments.iter();
     words.next()?;
     (words.next()? == "run").then(|| words.next().cloned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::path::Path;
+
+    use ghostex_agent_tools::claude_daemon::{
+        detect_hosted_context_with_inspector, resolve_current_daemon_session_with_inspector,
+        ProcessInspector,
+    };
+    use ghostex_agent_tools::link::{CallError, Link};
+
+    #[derive(Clone)]
+    struct FakeProc {
+        parent: Option<u32>,
+        stem: String,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+    }
+
+    struct FakeInspector {
+        self_pid: u32,
+        procs: HashMap<u32, FakeProc>,
+    }
+
+    impl ProcessInspector for FakeInspector {
+        fn current_pid(&self) -> u32 {
+            self.self_pid
+        }
+        fn parent(&self, pid: u32) -> Option<u32> {
+            self.procs.get(&pid).and_then(|p| p.parent)
+        }
+        fn executable_stem(&self, pid: u32) -> Option<String> {
+            self.procs.get(&pid).map(|p| p.stem.clone())
+        }
+        fn executable_path(&self, _pid: u32) -> Option<String> {
+            None
+        }
+        fn arguments(&self, pid: u32) -> Option<Vec<String>> {
+            self.procs.get(&pid).map(|p| p.args.clone())
+        }
+        fn environment(&self, pid: u32) -> Option<Vec<(String, String)>> {
+            self.procs.get(&pid).map(|p| p.env.clone())
+        }
+        fn is_alive(&self, pid: u32, _proc_start: Option<&str>) -> bool {
+            self.procs.contains_key(&pid)
+        }
+        fn claude_attach_candidates(&self) -> Vec<(u32, Vec<String>)> {
+            Vec::new()
+        }
+    }
+
+    const TRACKED_ENV_KEYS: &[&str] = &[
+        "CLAUDE_CONFIG_DIR",
+        "CLAUDE_JOB_DIR",
+        "CLAUDE_CODE_SESSION_KIND",
+        "GHOSTEX_DAEMON_TARGET_BOUND",
+        "GHOSTEX_GLOBAL_SESSION_REF",
+        "GHOSTEX_SESSION_ID",
+        "GHOSTEX_NATIVE_SESSION_ID",
+        "ZMX_SESSION",
+        "GHOSTEX_SESSION_STATE_FILE",
+        "GHOSTEX_GXSERVER_BASE_URL",
+        "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE",
+        "GHOSTEX_SESSION_TOKEN",
+        crate::constants::GXSERVER_DEV_LOCAL_API_PORT_ENV,
+    ];
+
+    struct EnvGuard {
+        saved: Vec<(&'static str, Option<OsString>)>,
+    }
+
+    impl EnvGuard {
+        fn clear_all() -> Self {
+            let saved = TRACKED_ENV_KEYS
+                .iter()
+                .map(|&key| {
+                    let prev = env::var_os(key);
+                    env::remove_var(key);
+                    (key, prev)
+                })
+                .collect();
+            Self { saved }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (key, value) in &self.saved {
+                match value {
+                    Some(v) => env::set_var(key, v),
+                    None => env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    fn daemon_inspector_with_chat_b(config_dir: &Path) -> FakeInspector {
+        let mut procs = HashMap::new();
+        // Daemon process tree: 10 (claude --bg-pty-host) -> 11 (ghostex connectors/tools mcp)
+        procs.insert(
+            10,
+            FakeProc {
+                parent: Some(1),
+                stem: "claude".to_string(),
+                args: vec!["claude".to_string(), "--bg-pty-host".to_string()],
+                env: Vec::new(),
+            },
+        );
+        procs.insert(
+            11,
+            FakeProc {
+                parent: Some(10),
+                stem: "ghostex".to_string(),
+                args: vec!["ghostex".to_string()],
+                env: Vec::new(),
+            },
+        );
+        // Chat B viewer: 200 (zmx run S1-P2-Gb) -> 201 (claude interactive parked on job1)
+        procs.insert(
+            200,
+            FakeProc {
+                parent: Some(1),
+                stem: "zmx".to_string(),
+                args: vec!["zmx".to_string(), "run".to_string(), "S1-P2-Gb".to_string()],
+                env: Vec::new(),
+            },
+        );
+        procs.insert(
+            201,
+            FakeProc {
+                parent: Some(200),
+                stem: "claude".to_string(),
+                args: vec!["claude".to_string()],
+                env: vec![
+                    (
+                        "CLAUDE_CONFIG_DIR".to_string(),
+                        config_dir.to_string_lossy().into_owned(),
+                    ),
+                    (
+                        "GHOSTEX_GXSERVER_BASE_URL".to_string(),
+                        "http://127.0.0.1:45200".to_string(),
+                    ),
+                    (
+                        "GHOSTEX_SESSION_TOKEN".to_string(),
+                        "gxs_token_b".to_string(),
+                    ),
+                ],
+            },
+        );
+        FakeInspector {
+            self_pid: 11,
+            procs,
+        }
+    }
+
+    fn write_parked_chat_b(config_dir: &Path, job: &str) {
+        let sessions = config_dir.join("sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join("201.json"),
+            format!(
+                r#"{{"pid":201,"sessionId":"sess-b","kind":"interactive","parkedJobId":"{job}","updatedAt":1700000000000}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn run_cli_daemon_adoption(argv: &[&str], inspector: &FakeInspector) -> bool {
+        let args: Vec<String> = argv.iter().map(|s| (*s).to_string()).collect();
+        adopt_claude_daemon_session_for_cli_with(
+            &args,
+            || detect_hosted_context_with_inspector(inspector),
+            || resolve_current_daemon_session_with_inspector(inspector),
+            || false,
+        )
+    }
+
+    #[test]
+    fn mcp_helpers_keep_starting_chat_fallback_after_attached_chat_leaves() {
+        let _lock = crate::agent_hooks::claude_daemon::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for command in [["connectors", "mcp"], ["tools", "mcp"]] {
+            let _guard = EnvGuard::clear_all();
+            let temp = tempfile::tempdir().unwrap();
+            let config_dir = temp.path();
+            write_parked_chat_b(config_dir, "job1");
+            env::set_var("CLAUDE_JOB_DIR", config_dir.join("jobs").join("job1"));
+            env::set_var("GHOSTEX_GLOBAL_SESSION_REF", "S1:P1:Ga");
+            env::set_var("GHOSTEX_SESSION_ID", "S1-P1-Ga");
+            env::set_var("GHOSTEX_GXSERVER_BASE_URL", "http://127.0.0.1:45100");
+            env::set_var("GHOSTEX_SESSION_TOKEN", "gxs_token_a");
+
+            let inspector = daemon_inspector_with_chat_b(config_dir);
+            assert!(run_cli_daemon_adoption(&command, &inspector));
+            // Startup must not overwrite chat A's inherited environment with chat B.
+            assert_eq!(
+                env::var("GHOSTEX_GLOBAL_SESSION_REF").ok().as_deref(),
+                Some("S1:P1:Ga")
+            );
+            assert_eq!(
+                env::var("GHOSTEX_SESSION_TOKEN").ok().as_deref(),
+                Some("gxs_token_a")
+            );
+
+            let link = Link::from_env_with_inspector(&inspector);
+            // While chat B is open, calls route to chat B.
+            let target_b = link.resolve_target_in(&inspector).unwrap();
+            assert_eq!(target_b.caller_session.as_deref(), Some("S1:P2:Gb"));
+            assert_eq!(target_b.token, "gxs_token_b");
+
+            // Once chat B leaves, calls fall back to the starting chat A.
+            fs::remove_file(config_dir.join("sessions/201.json")).unwrap();
+            let target_a = link.resolve_target_in(&inspector).unwrap();
+            assert_eq!(target_a.caller_session.as_deref(), Some("S1:P1:Ga"));
+            assert_eq!(target_a.token, "gxs_token_a");
+        }
+    }
+
+    #[test]
+    fn mcp_helpers_without_starting_chat_refuse_after_attached_chat_leaves() {
+        let _lock = crate::agent_hooks::claude_daemon::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for command in [["connectors", "mcp"], ["tools", "mcp"]] {
+            let _guard = EnvGuard::clear_all();
+            let temp = tempfile::tempdir().unwrap();
+            let config_dir = temp.path();
+            write_parked_chat_b(config_dir, "job1");
+            env::set_var("CLAUDE_JOB_DIR", config_dir.join("jobs").join("job1"));
+
+            let inspector = daemon_inspector_with_chat_b(config_dir);
+            assert!(run_cli_daemon_adoption(&command, &inspector));
+            assert!(env::var_os("GHOSTEX_GLOBAL_SESSION_REF").is_none());
+            assert!(env::var_os("GHOSTEX_SESSION_TOKEN").is_none());
+
+            let link = Link::from_env_with_inspector(&inspector);
+            // While chat B is open, calls route to chat B.
+            let target_b = link.resolve_target_in(&inspector).unwrap();
+            assert_eq!(target_b.caller_session.as_deref(), Some("S1:P2:Gb"));
+
+            // Once chat B leaves, no starting chat existed so calls refuse as in 14.3.0.
+            fs::remove_file(config_dir.join("sessions/201.json")).unwrap();
+            let err = link.resolve_target_in(&inspector).unwrap_err();
+            assert_eq!(
+                err,
+                CallError::Refused("These tools only work inside a Ghostex chat.".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_cli_still_adopts_and_ordinary_pane_mcp_keeps_pane_lookup() {
+        let _lock = crate::agent_hooks::claude_daemon::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _guard = EnvGuard::clear_all();
+        let temp = tempfile::tempdir().unwrap();
+        let config_dir = temp.path();
+        write_parked_chat_b(config_dir, "job1");
+        env::set_var("CLAUDE_JOB_DIR", config_dir.join("jobs").join("job1"));
+        env::set_var("GHOSTEX_GLOBAL_SESSION_REF", "S1:P1:Ga");
+        env::set_var("GHOSTEX_SESSION_ID", "S1-P1-Ga");
+        env::set_var("GHOSTEX_GXSERVER_BASE_URL", "http://127.0.0.1:45100");
+        env::set_var("GHOSTEX_SESSION_TOKEN", "gxs_token_a");
+
+        // An ordinary CLI command inside Claude's daemon still adopts chat B.
+        let daemon_inspector = daemon_inspector_with_chat_b(config_dir);
+        assert!(run_cli_daemon_adoption(
+            &["agents", "whoami"],
+            &daemon_inspector
+        ));
+        assert_eq!(
+            env::var("GHOSTEX_GLOBAL_SESSION_REF").ok().as_deref(),
+            Some("S1:P2:Gb")
+        );
+        assert_eq!(
+            env::var("GHOSTEX_SESSION_TOKEN").ok().as_deref(),
+            Some("gxs_token_b")
+        );
+
+        // In an ordinary Ghostex pane (Codex/etc.), `connectors mcp` and `tools mcp` return false
+        // so the pane lookup still runs.
+        let mut pane_procs = HashMap::new();
+        pane_procs.insert(
+            300,
+            FakeProc {
+                parent: Some(1),
+                stem: "zmx".to_string(),
+                args: vec!["zmx".to_string(), "run".to_string(), "S1-P1-Ga".to_string()],
+                env: Vec::new(),
+            },
+        );
+        pane_procs.insert(
+            301,
+            FakeProc {
+                parent: Some(300),
+                stem: "ghostex".to_string(),
+                args: vec!["ghostex".to_string()],
+                env: Vec::new(),
+            },
+        );
+        let pane_inspector = FakeInspector {
+            self_pid: 301,
+            procs: pane_procs,
+        };
+        assert!(!run_cli_daemon_adoption(
+            &["connectors", "mcp"],
+            &pane_inspector
+        ));
+        assert!(!run_cli_daemon_adoption(&["tools", "mcp"], &pane_inspector));
+    }
 }
