@@ -39,12 +39,13 @@ use super::records::{
 use super::remote_threads::{list_remote_threads_for, MovedRemoteThread};
 use super::state::{ThreadProgress, ThreadState};
 use super::versions::{first_release, latest_release, Release};
+use crate::acp::AcpApprovalLevel;
 use crate::agents::launch_plan::create_agent_session_params_for_project;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::presentation::{
     effective_lifecycle_state, presentation_activity, working_only_in_background,
 };
-use crate::server::AppState;
+use crate::server::{read_session_text, AppState};
 
 const ROLLOUT_METADATA_KEY: &str = "coordinatorV2Rollout";
 
@@ -1330,6 +1331,7 @@ fn approval_level_from_terminal_command(
     AcpApprovalLevel::Ask
 }
 
+/// The level a chat runs at, when its row says so.
 fn source_saved_approval_level(
     project: &Value,
     source_session: &Value,
@@ -1395,6 +1397,7 @@ fn source_saved_approval_level(
     None
 }
 
+/// The level a chat made from `create_params` starts at.
 fn resolved_approval_level(
     project: &Value,
     create_params: &Map<String, Value>,
@@ -1441,6 +1444,145 @@ fn resolved_approval_level(
         })
         .unwrap_or_default();
     approval_level_from_terminal_command(&family, cmd)
+}
+
+/// How much an agent does without asking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Allowed {
+    /// The level of its chat.
+    pub(crate) chat: AcpApprovalLevel,
+    /// What the agent's own saved Command turns off, whatever level the chat has.
+    pub(crate) command: AcpApprovalLevel,
+}
+
+impl Allowed {
+    /// What the agent of the chat `session` does now. Its row's launch was written when the chat
+    /// was made and a later wake goes by the settings of that day, so the lower of both counts.
+    pub(crate) fn of_chat(
+        db: &Connection,
+        project: &Value,
+        session: &Value,
+    ) -> Result<Self, DomainStateError> {
+        let with_agents = crate::agents::project_with_global_agent_list(db, project);
+        let project = with_agents.as_ref().unwrap_or(project);
+        let settings = crate::agents::read_agent_settings(db)?;
+        let agent_id = read_session_text(session, "agentId").unwrap_or_default();
+        let launch = crate::agents::object_field(session, "launchSettings");
+        let config = crate::agents::resolve_project_agent_config(project, &agent_id, Some(&launch));
+        let family =
+            crate::agents::resume_agent_family_id(Some(agent_id.clone()), &config, &launch)
+                .unwrap_or_else(|| agent_id.clone());
+        let today = crate::acp::approval::resolve_explicit_starting_level_in(
+            &family,
+            &crate::agents::object_field(session, "runtimeSettings"),
+            &config,
+            &launch,
+            &settings,
+            Some(project),
+        )
+        .unwrap_or_default();
+        let by_row = source_saved_approval_level(project, session);
+        let not_above_row = |level| by_row.map_or(level, |by_row| lower(by_row, level));
+        let command = if crate::acp::session_is_acp(session) {
+            native_command_level(project, session)
+        } else {
+            let level = crate::agents::permission_level::launch_level(&settings, project);
+            not_above_row(typed_command_level(
+                &agent_id, &family, &config, &launch, level,
+            ))
+        };
+        Ok(Self {
+            chat: not_above_row(today),
+            command,
+        })
+    }
+
+    /// What a chat made from `create_params` starts with.
+    pub(crate) fn at_start(
+        db: &Connection,
+        project: &Value,
+        create_params: &Map<String, Value>,
+    ) -> Self {
+        let with_agents = crate::agents::project_with_global_agent_list(db, project);
+        let project = with_agents.as_ref().unwrap_or(project);
+        Self {
+            chat: resolved_approval_level(project, create_params),
+            command: native_command_level(project, &Value::Object(create_params.clone())),
+        }
+    }
+
+    /// Whether a chat made from `create_params` does nothing unasked that one with this asked for.
+    #[allow(dead_code)]
+    pub(crate) fn lets_start(
+        self,
+        db: &Connection,
+        project: &Value,
+        create_params: &Map<String, Value>,
+    ) -> bool {
+        let start = Self::at_start(db, project, create_params);
+        let all = higher(self.chat, self.command);
+        // A Terminal's launch line says everything, the agent's Command included.
+        let in_native = crate::acp::session_is_acp(&Value::Object(create_params.clone()));
+        let chat = if in_native { self.chat } else { all };
+        lower(start.chat, chat) == start.chat && lower(start.command, all) == start.command
+    }
+}
+
+fn lower(one: AcpApprovalLevel, other: AcpApprovalLevel) -> AcpApprovalLevel {
+    let at = |level: AcpApprovalLevel| AcpApprovalLevel::ALL.iter().position(|it| *it == level);
+    if at(one) <= at(other) {
+        one
+    } else {
+        other
+    }
+}
+
+fn higher(one: AcpApprovalLevel, other: AcpApprovalLevel) -> AcpApprovalLevel {
+    if lower(one, other) == one {
+        other
+    } else {
+        one
+    }
+}
+
+/// [`Allowed::command`] of a Native chat, a session's row or what one is made of: its host starts
+/// the agent's own Command as it is (acp/spec.rs `build_acp_server_argv`), and the launch only
+/// names it. Ask for an agent without one and for a Terminal.
+fn native_command_level(project: &Value, chat: &Value) -> AcpApprovalLevel {
+    let agent_id = chat.get("agentId").and_then(Value::as_str);
+    crate::acp::session_acp_family(chat)
+        .and_then(|family| {
+            let command =
+                crate::agents::native_own_command(project, agent_id.unwrap_or_default(), &family)?;
+            Some(approval_level_from_terminal_command(&family, &command))
+        })
+        .unwrap_or_default()
+}
+
+/// [`Allowed::command`] of a Terminal chat that woke now: the switches typed into the agent's
+/// Command in Settings, without those a start takes out because its chat or the computer asks.
+fn typed_command_level(
+    agent_id: &str,
+    family: &str,
+    config: &Map<String, Value>,
+    launch: &Map<String, Value>,
+    level: ghostex_settings_catalog::permission_level::PermissionLevel,
+) -> AcpApprovalLevel {
+    use crate::agents::read_text_from_map;
+    let Some(command) = read_text_from_map(config, "command") else {
+        return AcpApprovalLevel::Ask;
+    };
+    let takes_out = [config, launch].into_iter().any(|settings| {
+        let mode = crate::agents::permission_level::mode_or_level(
+            read_text_from_map(settings, "acceptAllMode"),
+            level,
+        );
+        matches!(mode.as_deref(), Some("disabled" | "auto"))
+    });
+    let icon = read_text_from_map(config, "icon").or_else(|| read_text_from_map(launch, "icon"));
+    let command =
+        crate::agents::apply_accept_all_spec(&command, agent_id, false, icon.as_deref(), takes_out);
+    approval_level_from_terminal_command(family, &command)
 }
 
 fn resolve_create_with_fallback(
@@ -1573,6 +1715,20 @@ pub(crate) fn create_successor_session_params(
                     source_level.label()
                 ));
             }
+        }
+        // No launch flag takes a switch out of the agent's own Command.
+        let before = Allowed::of_chat(db, project, source_session)?;
+        let before = higher(before.chat, before.command);
+        let after = Allowed::at_start(db, project, &create_params).command;
+        if lower(after, before) != after {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: format!(
+                    "The agent's command in Settings > Agents asks less than the source coordinator does ({}, the source is at {}). Take that option out of the command first.",
+                    after.label(),
+                    before.label()
+                ),
+            });
         }
     }
 
