@@ -334,23 +334,7 @@ impl Ledger {
             .iter()
             .map(|(message, turn)| (message.id.as_str(), *turn))
             .collect();
-        let mut found = self.settled(also_answered);
-        apply_cli_withdrawals(&mut found, cli_withdrawn);
-        if let Some(forked_at) = forked_at {
-            for asker in &mut found {
-                asker.inherited = asker.at.is_some_and(|at| at < forked_at);
-            }
-        }
-        for asker in &mut found {
-            if asker.kind == AskerKind::Page && !asker.answered && page_answered(&asker.id) {
-                asker.answered = true;
-            }
-        }
-        // A tag answered on one copy is answered on every copy (gx-chat-core's `share_answers`).
-        share_answers(&mut found);
-        found
-            .into_iter()
-            .filter(|asker| !asker.answered && !asker.obsolete && !asker.inherited)
+        self.waiting_askers(also_answered, forked_at, page_answered, cli_withdrawn)
             .map(|asker| {
                 let form = self.forms.get(&asker.id).cloned();
                 let waiting_tags = if asker.withdrawn.is_empty() {
@@ -375,6 +359,89 @@ impl Ledger {
             })
             .collect()
     }
+
+    /// The forms and pages that wait on the user, with how each of their questions stands.
+    fn waiting_askers(
+        &self,
+        also_answered: &[String],
+        forked_at: Option<i64>,
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
+    ) -> impl Iterator<Item = ghostex_gx_chat_core::transcript::open_questions::Asker> {
+        let mut found = self.settled(also_answered);
+        apply_cli_withdrawals(&mut found, cli_withdrawn);
+        if let Some(forked_at) = forked_at {
+            for asker in &mut found {
+                asker.inherited = asker.at.is_some_and(|at| at < forked_at);
+            }
+        }
+        for asker in &mut found {
+            if asker.kind == AskerKind::Page && !asker.answered && page_answered(&asker.id) {
+                asker.answered = true;
+            }
+        }
+        // A tag answered on one copy is answered on every copy (gx-chat-core's `share_answers`).
+        share_answers(&mut found);
+        found
+            .into_iter()
+            .filter(|asker| !asker.answered && !asker.obsolete && !asker.inherited)
+    }
+}
+
+/// A question form of a chat with those of its questions that still wait on the user.
+pub(crate) struct OpenForm {
+    pub(crate) form: QuestionForm,
+    /// When the reply that asks it arrived (epoch ms), if the transcript says.
+    pub(crate) asked_at: Option<i64>,
+}
+
+/// The question forms still open in a chat, oldest first, and the ids of all it ever asked. A
+/// question the user answered in words, one the agent withdrew and one a later form or page asks
+/// again are left out of their form. Blocking: it reads what the transcript added since the ledger
+/// was last here, all of it when it never was ([`index_only`] does that ahead of a lock).
+///
+/// CDXC:Coordinators 2026-12-28 WHY:
+/// It reads the transcript itself instead of taking the ledger the sweep keeps: the sweep drops the ledger of every chat that is not running, so the forms of a sleeping coordinator were gone in the middle of its move.
+pub(crate) fn open_forms(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    session: &Value,
+) -> Option<(Vec<OpenForm>, HashSet<String>)> {
+    let project_id = session["projectId"].as_str()?;
+    let session_id = session["sessionId"].as_str()?;
+    let queued = queued_answers(db, project_id, session_id);
+    let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
+    let (agent, path, version) = transcript_of(session)?;
+    let entry = get_or_insert_ledger(crate::server::session_observer_key(project_id, session_id))?;
+    let mut ledger = entry.lock().ok()?;
+    let saved = saved_ledgers_dir(state);
+    catch_up(&mut ledger, &path, &version, agent, Some(&saved));
+    ledger.note_taken_back(crate::visual_pages::taken_back_pages(&state.paths.root_dir));
+    let open = ledger
+        .waiting_askers(
+            &queued,
+            forked_at(session),
+            |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+            &cli_withdrawn,
+        )
+        .filter(|asker| asker.kind == AskerKind::Form)
+        .filter_map(|asker| {
+            let mut form = ledger.forms.get(&asker.id)?.clone();
+            let waiting = asker.waiting_tags();
+            form.questions.retain(|question| {
+                question.tag.trim().is_empty()
+                    || waiting
+                        .iter()
+                        .any(|tag| tag.trim().eq_ignore_ascii_case(question.tag.trim()))
+            });
+            Some(OpenForm {
+                form,
+                asked_at: asker.at,
+            })
+        })
+        .filter(|open| open.form.error.is_empty() && !open.form.questions.is_empty())
+        .collect();
+    Some((open, ledger.forms.keys().cloned().collect()))
 }
 
 impl Ledger {

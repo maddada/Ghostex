@@ -32,6 +32,19 @@ pub(super) fn normalize_title(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// The same open to-do in both coordinators. A title alone does not say so: two threads ask "Merge
+/// it?" about different things.
+pub(super) fn asks_the_same(left: &NeedsYouItem, right: &NeedsYouItem) -> bool {
+    let mut left = left.clone();
+    // What says when and how it was asked, not what it asks.
+    left.tag.clone_from(&right.tag);
+    left.asked_at.clone_from(&right.asked_at);
+    left.snoozed_until.clone_from(&right.snoozed_until);
+    left.kind.clone_from(&right.kind);
+    left.notified = right.notified;
+    left == *right
+}
+
 pub(super) fn is_hex_page_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -56,6 +69,10 @@ pub(super) fn build_dest_tag_state(
     for tag in crate::session_needs_you::todo_tags(db, dest_key) {
         add(&tag);
     }
+    // The chat's own reading below is in memory only: gone after a start, until its first sweep.
+    for entry in crate::session_chat_resources::read_entries(db, &dest_key.0, &dest_key.1) {
+        entry.tags.iter().for_each(|tag| add(tag));
+    }
     for tag in crate::session_chat_open_questions::asked_question_tags(&dest_key.0, &dest_key.1)
         .into_keys()
     {
@@ -72,6 +89,51 @@ pub(super) fn build_dest_tag_state(
     Ok(state)
 }
 
+/// The pages the chat counts as over, also those without an answer of their own: answered in words,
+/// or with every question withdrawn. Lowercased ids.
+pub(super) fn settled_pages(
+    resources: &[ghostex_gx_chat_core::questions::resource_index::ResourceEntry],
+) -> HashSet<String> {
+    resources
+        .iter()
+        .filter(|entry| entry.kind == "page")
+        .filter(|entry| matches!(entry.status.as_str(), "answered" | "withdrawn"))
+        .map(|entry| entry.id.to_ascii_lowercase())
+        .collect()
+}
+
+/// Whether page `id` waits in one of the threads that move, which published it itself.
+pub(super) fn moved_threads_page(root_dir: &Path, id: &str, moved_threads: &[Value]) -> bool {
+    let publisher = crate::visual_pages::page_session_ref(root_dir, id);
+    publisher.is_some_and(|publisher| {
+        (moved_threads.iter()).any(|thread| thread["ref"].as_str() == Some(publisher.as_str()))
+    }) && crate::visual_pages::another_sessions_page_waits(root_dir, id, ("", ""))
+}
+
+/// When what is snoozed in this chat comes back (epoch ms), whatever it is.
+pub(super) fn snooze_ends(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> Vec<i64> {
+    let session = repository.get_session(&key.0, &key.1).ok().flatten();
+    let todos = session
+        .map(|session| NeedsYouRecord::of(&session).open)
+        .unwrap_or_default();
+    let items = list_work_items(db, key).unwrap_or_default();
+    let written = (todos.into_iter().map(|todo| todo.snoozed_until))
+        .chain((items.into_iter().flat_map(|item| item.asks)).map(|ask| ask.snoozed_until))
+        .flatten()
+        .filter_map(|at| chrono::DateTime::parse_from_rfc3339(&at).ok())
+        .map(|at| at.timestamp_millis());
+    crate::session_chat_open_questions::put_offs(db, &key.0, &key.1)
+        .into_iter()
+        .filter_map(|put_off| put_off.until)
+        .chain(written)
+        .filter(|end| *end > chrono::Utc::now().timestamp_millis())
+        .collect()
+}
+
 /// Discovers active (unanswered, unretired, unremoved) Live pages owned by `source_key` from the
 /// union of `sessionChatPublishedPages`, `sessionChatOpenQuestions.ids`, and waiting entries in
 /// `session_chat_resources`, deduplicating by id and keeping only the newest copy per `sourcePath`.
@@ -86,13 +148,23 @@ pub(super) fn discover_active_pages(
 ) -> (Vec<crate::visual_pages::ImportPageRecord>, Vec<String>) {
     let mut candidate_ids: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    // A cover goes along for a section of it that still waits.
+    let mut settled = settled_pages(source_resources);
+    for entry in (source_resources.iter()).filter(|entry| entry.status == "waiting") {
+        if let Some(cover) = &entry.linked_from {
+            settled.remove(&cover.to_ascii_lowercase());
+        }
+    }
     let mut push_id = |id: &str| {
         let trimmed = id.trim();
         if !is_hex_page_id(trimmed) {
             return;
         }
         let lower = trimmed.to_ascii_lowercase();
-        if source_removed.contains(&lower) || source_retired.contains(&lower) {
+        if source_removed.contains(&lower)
+            || source_retired.contains(&lower)
+            || settled.contains(&lower)
+        {
             return;
         }
         if seen.insert(lower) {
@@ -803,9 +875,12 @@ pub(super) fn render_import_summary_html(
         for form in forms {
             let tag = form["tag"].as_str().unwrap_or("");
             let title = form["title"].as_str().unwrap_or("");
+            let name = match form["url"].as_str() {
+                Some(url) => format!("<a href=\"{}\">{}</a>", esc_html(url), esc_html(title)),
+                None => format!("<b>{}</b>", esc_html(title)),
+            };
             sections.push_str(&format!(
-                "      <li><b>{}</b> <span class=\"imp-meta\">{} · inline form</span></li>\n",
-                esc_html(title),
+                "      <li>{name} <span class=\"imp-meta\">{} · inline form</span></li>\n",
                 esc_html(tag),
             ));
         }

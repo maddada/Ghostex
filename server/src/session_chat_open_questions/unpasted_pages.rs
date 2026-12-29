@@ -42,7 +42,7 @@ pub(super) fn unpasted_past_grace(
 /// Issue #1549 (the user's brief W280): "an agent's own task page shows up in Needs you; it should
 /// not." A page whose ```visual block was never pasted is added to Needs you on its own; one titled
 /// as an agent's task is left out of that, so it never lands in the Inbox as an item of its own.
-pub(super) fn is_agent_task_page(title: &str) -> bool {
+pub(crate) fn is_agent_task_page(title: &str) -> bool {
     title
         .trim_start()
         .get(..5)
