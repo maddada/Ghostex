@@ -376,12 +376,19 @@ fn list_wire_cycle_rows_for_keys(
 /// Terminates every live daemon this gxserver owns that a zmx of a different
 /// wire generation spawned, and leaves its session sleeping so the ordinary
 /// wake path restores it. Runs before the listener starts serving so no client can attach to a
-/// daemon that is about to be cycled.
+/// daemon that is about to be cycled. Returns the `(project_id, session_id)` keys and `zmxName`s
+/// that were successfully ended so startup settlement treats them as freshly dead and removes them
+/// from its pre-read live daemon set.
 pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
     repository: &DomainRepository<'_>,
     logger: &GxserverLogger,
     server_id: &str,
+) -> (
+    std::collections::HashSet<(String, String)>,
+    std::collections::HashSet<String>,
 ) {
+    let mut cycled_keys = std::collections::HashSet::new();
+    let mut cycled_zmx_names = std::collections::HashSet::new();
     // Check the zmx socket directory before locating or invoking `zmx version`: when no live
     // sockets exist for this server, there are zero daemons to cycle and we avoid a 5s probe wait.
     #[cfg(unix)]
@@ -390,11 +397,11 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
     if let Some(present_sockets) = present_sockets.as_ref() {
         let prefix = format!("{server_id}-");
         if !present_sockets.iter().any(|name| name.starts_with(&prefix)) {
-            return;
+            return (cycled_keys, cycled_zmx_names);
         }
     }
     let Ok(zmx) = require_zmx() else {
-        return;
+        return (cycled_keys, cycled_zmx_names);
     };
     let Some(current_generation) = current_zmx_wire_generation(&zmx.executable_path) else {
         let _ = logger.log(GxserverLogInput {
@@ -409,7 +416,7 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
             ),
             details: Some(json!({ "zmxExecutablePath": zmx.executable_path })),
         });
-        return;
+        return (cycled_keys, cycled_zmx_names);
     };
     #[cfg(unix)]
     let live_candidates: Vec<_> = if let Some(present_sockets) = present_sockets {
@@ -420,7 +427,7 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
             .filter(|name| name.starts_with(&prefix))
             .collect();
         if own_sockets.is_empty() {
-            return;
+            return (cycled_keys, cycled_zmx_names);
         }
         let parsed_keys: Option<Vec<(&str, &str)>> = own_sockets
             .iter()
@@ -429,11 +436,11 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
         let rows = match parsed_keys {
             Some(keys) => match list_wire_cycle_rows_for_keys(repository, &keys) {
                 Ok(rows) => rows,
-                Err(_) => return,
+                Err(_) => return (cycled_keys, cycled_zmx_names),
             },
             None => match list_wire_cycle_rows(repository) {
                 Ok(rows) => rows,
-                Err(_) => return,
+                Err(_) => return (cycled_keys, cycled_zmx_names),
             },
         };
         rows.into_iter()
@@ -455,7 +462,7 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
             .collect()
     } else {
         let Ok(rows) = list_wire_cycle_rows(repository) else {
-            return;
+            return (cycled_keys, cycled_zmx_names);
         };
         let candidates: Vec<_> = rows
             .into_iter()
@@ -490,7 +497,7 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
     #[cfg(not(unix))]
     let live_candidates: Vec<_> = {
         let Ok(rows) = list_wire_cycle_rows(repository) else {
-            return;
+            return (cycled_keys, cycled_zmx_names);
         };
         // A session stamped with the current generation is compatible whether or not its daemon lives, so only the others are probed.
         let candidates: Vec<_> = rows
@@ -524,7 +531,7 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
             .collect()
     };
     if live_candidates.is_empty() {
-        return;
+        return (cycled_keys, cycled_zmx_names);
     }
     let outcomes = cycle_wire_incompatible_zmx_session_daemon_batch(
         repository,
@@ -545,6 +552,10 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
     for ((project_id, session_id, zmx_name, recorded_generation, stopped), outcome) in
         live_candidates.into_iter().zip(outcomes)
     {
+        if outcome.is_ok() {
+            cycled_keys.insert((project_id.clone(), session_id.clone()));
+            cycled_zmx_names.insert(zmx_name.clone());
+        }
         let target_lifecycle = wire_cycle_target_lifecycle(stopped);
         let details = json!({
             "currentZmxWireGeneration": current_generation,
@@ -580,6 +591,7 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
             details: Some(details),
         });
     }
+    (cycled_keys, cycled_zmx_names)
 }
 
 /// Whether each named daemon's socket is present. Liveness is the socket, not

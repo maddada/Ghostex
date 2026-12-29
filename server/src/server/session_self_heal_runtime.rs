@@ -34,6 +34,9 @@ struct SelfHealTickCache {
     candidates: Vec<CachedHealCandidate>,
     by_key: HashMap<SessionKey, usize>,
     pending_gave_up: HashMap<SessionKey, (i64, GiveUpReason)>,
+    /// Native sessions never seen alive by this gxserver whose `acp-host` looked absent on the
+    /// previous tick; requiring two consecutive ticks avoids marking a brand-new session mid-start.
+    unseen_dead_acp: HashSet<SessionKey>,
     had_active_heal_notice: bool,
     initialized: bool,
 }
@@ -52,6 +55,7 @@ impl SelfHealTickCache {
             candidates: Vec::new(),
             by_key: HashMap::new(),
             pending_gave_up: HashMap::new(),
+            unseen_dead_acp: HashSet::new(),
             had_active_heal_notice: false,
             initialized: false,
         }
@@ -722,7 +726,8 @@ fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
             &check_set,
             agents.as_ref(),
         );
-        candidates
+        let mut next_unseen_dead_acp = HashSet::new();
+        let sightings: Vec<Sighting> = candidates
             .into_iter()
             .map(|(key, zmx_name, working)| {
                 let session = cache
@@ -745,7 +750,15 @@ fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
                         };
                     }
                     if acp_host_exited_in_live_daemon(state, session, &key, &zmx_name) {
-                        clear_dead_acp_working_activity(state, session, &key);
+                        if crate::session_self_heal::was_seen_alive(&key)
+                            || cache.unseen_dead_acp.contains(&key)
+                        {
+                            clear_dead_acp_working_activity(state, session, &key);
+                        } else {
+                            // Confirm on a second consecutive tick before settling an unseen host,
+                            // so a brand-new session whose host is still starting is never marked.
+                            next_unseen_dead_acp.insert(key.clone());
+                        }
                         return Sighting {
                             daemon_alive: false,
                             agent_running: Some(false),
@@ -771,7 +784,9 @@ fn tick(state: &AppState, cache: &mut SelfHealTickCache) -> Vec<HealDue> {
                     key,
                 }
             })
-            .collect()
+            .collect();
+        cache.unseen_dead_acp = next_unseen_dead_acp;
+        sightings
     };
 
     let outcome = heal::observe(sightings, now);

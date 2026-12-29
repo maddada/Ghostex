@@ -118,9 +118,6 @@ pub(crate) fn sync_zmx_provider_existence(
                 provider_state.insert("lifecycleState".to_string(), json!(next_provider_state));
                 provider_state.insert("probedAt".to_string(), json!(now_iso()));
                 provider_state.insert("zmxName".to_string(), json!(zmx_name));
-                let mut update = Map::new();
-                update.insert("projectId".to_string(), json!(candidate_project_id.clone()));
-                update.insert("sessionId".to_string(), json!(candidate_session_id.clone()));
                 /*
                 CDXC:SessionSleep 2026-12-17 WHY:
                 GitHub #1747: a row stored asleep whose daemon is listed and has its socket is
@@ -131,22 +128,19 @@ pub(crate) fn sync_zmx_provider_existence(
                 */
                 let woke_under_sleeping_row = next_provider_state == "exists"
                     && current.get("lifecycleState").and_then(Value::as_str) == Some("sleeping");
-                update.insert(
-                    "lifecycleState".to_string(),
-                    json!(if next_provider_state == "missing"
-                        && current.get("surface").and_then(Value::as_str) == Some("commands")
-                    {
-                        "stopped"
-                    } else if woke_under_sleeping_row {
-                        "running"
-                    } else {
-                        current
-                            .get("lifecycleState")
-                            .and_then(Value::as_str)
-                            .unwrap_or("running")
-                    }),
-                );
-                update.insert("providerState".to_string(), Value::Object(provider_state));
+                let next_lifecycle_state = if next_provider_state == "missing"
+                    && current.get("surface").and_then(Value::as_str) == Some("commands")
+                {
+                    "stopped".to_string()
+                } else if woke_under_sleeping_row {
+                    "running".to_string()
+                } else {
+                    current
+                        .get("lifecycleState")
+                        .and_then(Value::as_str)
+                        .unwrap_or("running")
+                        .to_string()
+                };
                 let is_real_agent = current.get("kind").and_then(Value::as_str) == Some("agent")
                     && current.get("surface").and_then(Value::as_str) != Some("commands")
                     && !crate::agents::session_is_draft(&current);
@@ -156,31 +150,44 @@ pub(crate) fn sync_zmx_provider_existence(
                         candidate_project_id.clone(),
                         candidate_session_id.clone(),
                     ));
-                let was_background_only = settle_working_interrupt
-                    && crate::session_status::is_background_only_working(
+                if settle_working_interrupt {
+                    let was_background_only = crate::session_status::is_background_only_working(
                         current.pointer("/runtimeSettings/agentActivity"),
                     );
-                if settle_working_interrupt {
-                    apply_dead_session_idle_activity(
-                        &current,
-                        &candidate_project_id,
-                        &candidate_session_id,
-                        &mut update,
-                    );
-                }
-                repository.update_session_for_lifecycle(&update)?;
-                if settle_working_interrupt && is_real_agent && !was_background_only {
-                    let _ = crate::session_chat_agent_restarts::record_agent_restarted_mid_turn(
+                    let mark_at_ms = (is_real_agent && !was_background_only)
+                        .then(|| chrono::Utc::now().timestamp_millis());
+                    let observed_activity = current
+                        .pointer("/runtimeSettings/agentActivity")
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    let settled = settle_dead_working_session_tx(
                         db,
+                        repository.server_id.as_str(),
                         &candidate_project_id,
                         &candidate_session_id,
-                        chrono::Utc::now().timestamp_millis(),
-                    );
-                    crate::session_chat_agent_restart::note_agent_restarted(
-                        state,
-                        &candidate_project_id,
-                        &candidate_session_id,
-                    );
+                        Some(current_provider_state.as_str()),
+                        &observed_activity,
+                        Some((Value::Object(provider_state), Some(next_lifecycle_state))),
+                        mark_at_ms,
+                        None,
+                    )?;
+                    if !settled {
+                        continue;
+                    }
+                    if mark_at_ms.is_some() {
+                        crate::session_chat_agent_restart::note_agent_restarted(
+                            state,
+                            &candidate_project_id,
+                            &candidate_session_id,
+                        );
+                    }
+                } else {
+                    let mut update = Map::new();
+                    update.insert("projectId".to_string(), json!(candidate_project_id.clone()));
+                    update.insert("sessionId".to_string(), json!(candidate_session_id.clone()));
+                    update.insert("lifecycleState".to_string(), json!(next_lifecycle_state));
+                    update.insert("providerState".to_string(), Value::Object(provider_state));
+                    repository.update_session_for_lifecycle(&update)?;
                 }
                 changed_any = true;
                 sessions_updated_here
@@ -277,44 +284,154 @@ pub(crate) fn sync_zmx_provider_existence(
     Ok(changed_any)
 }
 
-/// Builds the settled `"idle"` `runtimeSettings` patch for a session whose daemon/agent died
-/// without sending a Stop hook, clearing stale working/fleet/compacting markers while preserving
-/// any stored prompt card.
-fn apply_dead_session_idle_activity(
-    session: &Value,
-    project_id: &str,
-    session_id: &str,
-    update: &mut Map<String, Value>,
-) {
+/// The only `runtimeSettings` keys dead-session settlement may touch, merged onto the freshly read
+/// row inside an immediate transaction so concurrent writers (account switches, question cards,
+/// `agentSessionId`, wake activity) are never clobbered.
+const DEAD_SESSION_RUNTIME_MEMBERS: &[&str] = &[
+    "agentActivity",
+    "sessionChatFleetDetectedAt",
+    "sessionChatCompactingDetectedAt",
+    "sessionChatMonitorDetectedAt",
+];
+
+/// Builds a settled `"idle"` `agentActivity` value from `fresh`, preserving its old `lastChangedAt`
+/// and `lastMeaningfulActivityAt` timestamps so settling a dead or old sleeping row never dates it
+/// to today or bumps recency sorting.
+fn settled_dead_session_activity(fresh: &Value, project_id: &str, session_id: &str) -> Value {
     let mut activity_params = Map::new();
     activity_params.insert("projectId".to_string(), json!(project_id));
     activity_params.insert("sessionId".to_string(), json!(session_id));
     let mut activity_update = crate::session_status::compute_activity_update(
-        session,
+        fresh,
         &activity_params,
         Some("terminalExited"),
     );
-    crate::agents::activity::carry_session_chat_prompt(session, &mut activity_update.activity);
-    let mut runtime_settings = session
-        .get("runtimeSettings")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    runtime_settings.insert("agentActivity".to_string(), activity_update.activity);
-    runtime_settings.remove("sessionChatFleetDetectedAt");
-    runtime_settings.remove("sessionChatCompactingDetectedAt");
-    runtime_settings.remove("sessionChatMonitorDetectedAt");
-    update.insert(
-        "runtimeSettings".to_string(),
-        Value::Object(runtime_settings),
-    );
-    if let Some(last_active_at) = activity_update.last_active_at {
-        update.insert("lastActiveAt".to_string(), json!(last_active_at));
+    crate::agents::activity::carry_session_chat_prompt(fresh, &mut activity_update.activity);
+    if let (Some(prev), Some(next)) = (
+        fresh
+            .pointer("/runtimeSettings/agentActivity")
+            .and_then(Value::as_object),
+        activity_update.activity.as_object_mut(),
+    ) {
+        for key in ["lastChangedAt", "lastMeaningfulActivityAt"] {
+            match prev.get(key) {
+                Some(old) if !old.is_null() => {
+                    next.insert(key.to_string(), old.clone());
+                }
+                _ => {
+                    next.remove(key);
+                }
+            }
+        }
     }
+    activity_update.activity
+}
+
+/// Atomically re-reads `(project_id, session_id)` inside a `BEGIN IMMEDIATE` transaction (when
+/// `db` is in autocommit mode), verifies its `providerState` and `agentActivity` still match what
+/// the caller observed, updates only `DEAD_SESSION_RUNTIME_MEMBERS` (plus optional `providerState`
+/// / `lifecycleState`), and records an interrupted-turn mark in the same transaction when requested.
+#[allow(clippy::too_many_arguments)]
+fn settle_dead_working_session_tx(
+    db: &rusqlite::Connection,
+    server_id: &str,
+    project_id: &str,
+    session_id: &str,
+    observed_provider_state: Option<&str>,
+    observed_activity: &Value,
+    provider_patch: Option<(Value, Option<String>)>,
+    mark_at_ms: Option<i64>,
+    open_turn_floor_ms: Option<i64>,
+) -> std::result::Result<bool, DomainStateError> {
+    let apply = |conn: &rusqlite::Connection| -> std::result::Result<bool, DomainStateError> {
+        let tx_repo = DomainRepository::new(conn, server_id);
+        let Some(fresh) = tx_repo.get_session(project_id, session_id)? else {
+            return Ok(false);
+        };
+        if let Some(expected_provider) = observed_provider_state {
+            if fresh
+                .pointer("/providerState/lifecycleState")
+                .and_then(Value::as_str)
+                != Some(expected_provider)
+            {
+                return Ok(false);
+            }
+        }
+        let fresh_activity = fresh
+            .pointer("/runtimeSettings/agentActivity")
+            .cloned()
+            .unwrap_or(Value::Null);
+        if &fresh_activity != observed_activity
+            || !crate::agents::stored_activity_is_working(&fresh)
+        {
+            return Ok(false);
+        }
+        let settled_activity = settled_dead_session_activity(&fresh, project_id, session_id);
+        let mut runtime_patch = Map::new();
+        runtime_patch.insert("agentActivity".to_string(), settled_activity);
+        let mut runtime_settings = fresh
+            .get("runtimeSettings")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for member in DEAD_SESSION_RUNTIME_MEMBERS {
+            match runtime_patch.get(*member) {
+                Some(value) => {
+                    runtime_settings.insert((*member).to_string(), value.clone());
+                }
+                None => {
+                    runtime_settings.remove(*member);
+                }
+            }
+        }
+        let mut update = Map::new();
+        update.insert("projectId".to_string(), json!(project_id));
+        update.insert("sessionId".to_string(), json!(session_id));
+        update.insert(
+            "runtimeSettings".to_string(),
+            Value::Object(runtime_settings),
+        );
+        if let Some((provider_state, lifecycle_state)) = provider_patch {
+            update.insert("providerState".to_string(), provider_state);
+            if let Some(lifecycle_state) = lifecycle_state {
+                update.insert("lifecycleState".to_string(), json!(lifecycle_state));
+            }
+        }
+        tx_repo.update_session_for_lifecycle(&update)?;
+        if let Some(at_ms) = mark_at_ms {
+            let already_marked = open_turn_floor_ms.is_some_and(|floor| {
+                crate::session_chat_agent_restarts::read_agent_restarted_at(
+                    conn, project_id, session_id,
+                )
+                .ok()
+                .and_then(|times| times.last().copied())
+                .is_some_and(|last| last >= floor)
+            });
+            if !already_marked {
+                crate::session_chat_agent_restarts::record_agent_restarted_mid_turn(
+                    conn, project_id, session_id, at_ms,
+                )
+                .map_err(crate::domain::sql_error)?;
+            }
+        }
+        Ok(true)
+    };
+    if !db.is_autocommit() {
+        return apply(db);
+    }
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(crate::domain::sql_error)?;
+    let settled = apply(&tx)?;
+    if settled {
+        tx.commit().map_err(crate::domain::sql_error)?;
+    }
+    Ok(settled)
 }
 
 /// Confirms a session's zmx/wmx daemon and (for Native sessions) `acp-host` are truly absent so
-/// startup settlement never interrupts an agent that survived the server restart.
+/// startup settlement never interrupts an agent that survived the server restart. Only called for
+/// rows whose stored `providerState` still says `"exists"` and uses the non-sleeping
+/// `session_daemon_process_id` check so startup never stalls before `startup_gate.open()`.
 fn session_daemon_confirmed_dead(
     paths: &crate::paths::GxserverPaths,
     session: &Value,
@@ -327,10 +444,7 @@ fn session_daemon_confirmed_dead(
     if crate::zmx::zmx_session_daemon_socket_present(zmx_name) != Some(false) {
         return false;
     }
-    if !matches!(
-        crate::zmx::settled_session_daemon_process_id(zmx_name),
-        Ok(None)
-    ) {
+    if !matches!(crate::zmx::session_daemon_process_id(zmx_name), Ok(None)) {
         return false;
     }
     #[cfg(windows)]
@@ -345,6 +459,66 @@ fn session_daemon_confirmed_dead(
     true
 }
 
+/// If `session`'s transcript tail ends on an open `Working` turn, returns that turn's epoch-ms
+/// timestamp. Used when settling already-sleeping or already-missing rows so old chats whose turn
+/// actually finished (missed Stop hook) settle cleanly without a false "Agent was interrupted"
+/// marker, while chats stuck since 15.0.x with a real open turn are repaired.
+fn open_transcript_turn_timestamp(session: &Value) -> Option<i64> {
+    let agent_name =
+        crate::session_chat_composer::session_chat_composer_agent_id(session).or_else(|| {
+            session
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    let transcript_agent =
+        crate::session_chat::resolve_session_chat_transcript_agent(agent_name.as_deref())?;
+    let agent_session_id = read_runtime_text(session, "agentSessionId");
+    let agent_session_path = read_runtime_text(session, "agentSessionPath");
+    let path = crate::session_chat_paths::resolve_session_chat_transcript_path(
+        transcript_agent,
+        agent_session_id.as_deref(),
+        agent_session_path.as_deref(),
+    )?;
+    let page =
+        crate::session_chat_tail::read_session_chat_tail_page(transcript_agent, &path, 8, None)
+            .ok()?;
+    let crate::session_chat_tail::SessionChatTailPage::Page { lifecycle, .. } = &*page else {
+        return None;
+    };
+    let lifecycle = lifecycle.as_ref()?;
+    (lifecycle.state == crate::session_chat::SessionChatTurnLifecycleState::Working)
+        .then(|| lifecycle.timestamp.unwrap_or(0))
+}
+
+/// Old timestamp of `session`'s last activity/update (never `now`), floored at `min_ms` so an
+/// interrupted-turn mark for an already-missing/sleeping row always sorts after its open turn.
+fn old_session_interruption_time_ms(session: &Value, min_ms: i64) -> i64 {
+    let parse = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|dt| dt.timestamp_millis())
+    };
+    session
+        .pointer("/runtimeSettings/agentActivity/lastChangedAt")
+        .and_then(Value::as_str)
+        .and_then(parse)
+        .or_else(|| {
+            session
+                .pointer("/runtimeSettings/agentActivity/workingStartedAt")
+                .and_then(Value::as_str)
+                .and_then(parse)
+        })
+        .or_else(|| {
+            session
+                .get("updatedAt")
+                .and_then(Value::as_str)
+                .and_then(parse)
+        })
+        .unwrap_or(min_ms)
+        .max(min_ms)
+}
+
 /// Settles agent sessions that were stored `"working"` when gxserver stopped and whose terminal
 /// daemon is confirmed dead at startup (e.g. Windows updates where `Update.exe` ends `wmx.exe`,
 /// crashes, reboots, or wire-generation cycles), marking their cut-off turn interrupted so the
@@ -354,12 +528,18 @@ fn session_daemon_confirmed_dead(
 /// Runs once at startup right after `find_sessions_to_resume_after_restart_with_live` (which
 /// needs the pre-settlement `providerState: "exists"` and `was_working` flags) and before
 /// `startup_gate.open()` so no client ever reads stale `"working"` for a dead daemon, even when
-/// the session is younger than `sync_zmx_provider_existence`'s 30-second creation grace. Sessions
-/// whose daemon survived the restart are left untouched so their live agent can continue its turn.
+/// the session is younger than `sync_zmx_provider_existence`'s 30-second creation grace.
+/// - Sessions whose daemon survived the restart are left untouched so their live agent keeps going.
+/// - Sessions freshly lost at this start (`running` + `providerState == "exists"`, or ended by
+///   `cycle_wire_incompatible_zmx_session_daemons`) get an interrupted mark at `now_ms`.
+/// - Already-sleeping or already-missing rows settle their stale `"working"` to `"idle"` while
+///   preserving their old timestamps, and record an interrupted mark (dated at their old timestamp,
+///   never `now`) ONLY if their transcript tail confirms the last turn is really still open.
 pub(crate) fn settle_interrupted_dead_sessions_at_startup(
     paths: &crate::paths::GxserverPaths,
     server_id: &str,
     live_zmx_sessions: Option<&HashSet<String>>,
+    cycled_wire_sessions: &HashSet<(String, String)>,
 ) -> usize {
     let Some(live_daemons) = live_zmx_sessions else {
         return 0;
@@ -408,20 +588,40 @@ pub(crate) fn settle_interrupted_dead_sessions_at_startup(
         let Some(zmx_name) = read_session_text(&session, "zmxName") else {
             continue;
         };
-        if !session_daemon_confirmed_dead(paths, &session, &zmx_name, live_daemons) {
+        let lifecycle_state = session
+            .get("lifecycleState")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let provider_lifecycle = session
+            .pointer("/providerState/lifecycleState")
+            .and_then(Value::as_str);
+        let was_cycled = cycled_wire_sessions.contains(&(project_id.clone(), session_id.clone()));
+        let provider_said_exists = provider_lifecycle == Some("exists");
+        // Only probe OS/socket/lock liveness when providerState still claims "exists" (and wasn't
+        // just cycled by wire_cycle). Already-missing/sleeping rows need no daemon probe.
+        if provider_said_exists
+            && !was_cycled
+            && !session_daemon_confirmed_dead(paths, &session, &zmx_name, live_daemons)
+        {
             continue;
         }
         let was_background_only = crate::session_status::is_background_only_working(
             session.pointer("/runtimeSettings/agentActivity"),
         );
-        let mut update = Map::new();
-        update.insert("projectId".to_string(), json!(project_id));
-        update.insert("sessionId".to_string(), json!(session_id));
-        if session
-            .pointer("/providerState/lifecycleState")
-            .and_then(Value::as_str)
-            == Some("exists")
-        {
+        let freshly_cut_off = was_cycled || (lifecycle_state == "running" && provider_said_exists);
+        let (mark_at_ms, open_turn_floor_ms) = if was_background_only {
+            (None, None)
+        } else if freshly_cut_off {
+            (Some(now_ms), None)
+        } else if let Some(open_ts) = open_transcript_turn_timestamp(&session) {
+            (
+                Some(old_session_interruption_time_ms(&session, open_ts)),
+                Some(open_ts),
+            )
+        } else {
+            (None, None)
+        };
+        let provider_patch = if provider_said_exists {
             let mut provider_state = session
                 .get("providerState")
                 .and_then(Value::as_object)
@@ -432,18 +632,27 @@ pub(crate) fn settle_interrupted_dead_sessions_at_startup(
             provider_state.insert("lifecycleState".to_string(), json!("missing"));
             provider_state.insert("probedAt".to_string(), json!(now));
             provider_state.insert("zmxName".to_string(), json!(zmx_name));
-            update.insert("providerState".to_string(), Value::Object(provider_state));
-        }
-        apply_dead_session_idle_activity(&session, &project_id, &session_id, &mut update);
-        if repository.update_session_for_lifecycle(&update).is_ok() {
-            if !was_background_only {
-                let _ = crate::session_chat_agent_restarts::record_agent_restarted_mid_turn(
-                    &db,
-                    &project_id,
-                    &session_id,
-                    now_ms,
-                );
-            }
+            Some((Value::Object(provider_state), None))
+        } else {
+            None
+        };
+        let observed_activity = session
+            .pointer("/runtimeSettings/agentActivity")
+            .cloned()
+            .unwrap_or(Value::Null);
+        if settle_dead_working_session_tx(
+            &db,
+            server_id,
+            &project_id,
+            &session_id,
+            provider_lifecycle,
+            &observed_activity,
+            provider_patch,
+            mark_at_ms,
+            open_turn_floor_ms,
+        )
+        .unwrap_or(false)
+        {
             settled += 1;
         }
     }

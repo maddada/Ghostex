@@ -764,7 +764,7 @@ pub async fn run_gxserver_foreground(
     startup_gate.step("checking the session daemons");
     // Read the live zmx session names once and share them across the unowned-daemon cleanup and
     // restart-resume scan instead of spawning `zmx list --short` twice before the gate opens.
-    let live_zmx_sessions: Option<std::collections::HashSet<String>> = {
+    let mut live_zmx_sessions: Option<std::collections::HashSet<String>> = {
         #[cfg(unix)]
         let empty_socket_dir =
             crate::zmx::zmx_present_session_sockets().is_some_and(|sockets| sockets.is_empty());
@@ -776,9 +776,17 @@ pub async fn run_gxserver_foreground(
             crate::zmx::read_zmx_existing_session_names().ok()
         }
     };
+    let mut cycled_wire_sessions = std::collections::HashSet::new();
     if let Ok(db) = open_gxserver_database(&paths) {
         let repository = DomainRepository::new(&db, metadata.server_id.as_str());
-        cycle_wire_incompatible_zmx_session_daemons(&repository, &logger, &metadata.server_id);
+        let (cycled_keys, cycled_zmx_names) =
+            cycle_wire_incompatible_zmx_session_daemons(&repository, &logger, &metadata.server_id);
+        cycled_wire_sessions = cycled_keys;
+        if let Some(ref mut live) = live_zmx_sessions {
+            for name in &cycled_zmx_names {
+                live.remove(name);
+            }
+        }
         crate::zmx::end_unowned_zmx_session_daemons_with_live(
             &repository,
             &logger,
@@ -794,14 +802,15 @@ pub async fn run_gxserver_foreground(
             &metadata.server_id,
             live_zmx_sessions.as_ref(),
         );
-    // Settle any sessions left `"working"` whose daemon died before this server started so they
-    // show "Agent was interrupted" instead of staying stuck on "Thinking...". Runs after
-    // `find_sessions_to_resume_after_restart_with_live` so computer-startup still sees their
-    // pre-settlement `providerState` and `was_working` flags.
+    // Settle any sessions left `"working"` whose daemon died before this server started (or was
+    // just cycled for a wire-generation change) so they show "Agent was interrupted" instead of
+    // staying stuck on "Thinking...". Runs after `find_sessions_to_resume_after_restart_with_live`
+    // so computer-startup still sees their pre-settlement `providerState` and `was_working` flags.
     super::session_state_sync::settle_interrupted_dead_sessions_at_startup(
         &paths,
         &metadata.server_id,
         live_zmx_sessions.as_ref(),
+        &cycled_wire_sessions,
     );
     // Daemons of isolated gxservers whose state folder was deleted; their own server can never end
     // them (zmx/stranded_daemons.rs). Foreign daemons cannot be attached here, so run off-thread

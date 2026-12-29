@@ -178,10 +178,12 @@ async fn startup_settles_dead_working_session_and_marks_turn_interrupted() {
 
     // Only `alive_zmx` is in live_daemons; `dead` and `bg` daemons died with the restart.
     let live: HashSet<String> = [alive_zmx].into_iter().collect();
+    let cycled = HashSet::new();
     let settled = crate::server::session_state_sync::settle_interrupted_dead_sessions_at_startup(
         &dead.state.paths,
         dead.state.metadata.server_id.as_str(),
         Some(&live),
+        &cycled,
     );
     assert_eq!(settled, 2, "dead mid-turn and dead bg-only sessions settle");
 
@@ -191,6 +193,7 @@ async fn startup_settles_dead_working_session_and_marks_turn_interrupted() {
             &dead.state.paths,
             dead.state.metadata.server_id.as_str(),
             Some(&live),
+            &cycled,
         );
     assert_eq!(settled_again, 0);
 
@@ -264,4 +267,223 @@ async fn startup_settles_dead_working_session_and_marks_turn_interrupted() {
         Some(1),
         "{body}"
     );
+}
+
+#[test]
+fn sleeping_finished_turn_settles_without_false_mark_and_preserves_old_times() {
+    let chat = Chat::new("claude", json!({}));
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+
+    let old_iso = "2026-12-01T10:00:00.000Z";
+    let old_meaningful = "2026-12-01T09:59:00.000Z";
+    let old_ms = chrono::DateTime::parse_from_rfc3339(old_iso)
+        .unwrap()
+        .timestamp_millis();
+
+    // 1. Old sleeping chat whose turn ACTUALLY FINISHED weeks ago (missed Stop hook).
+    let finished_tr = chat.state.paths.home_dir.join("finished-old.jsonl");
+    std::fs::write(
+        &finished_tr,
+        format!(
+            "{}\n{}\n",
+            json!({"type":"user","timestamp":old_iso,"message":{"role":"user","content":"old q"}}),
+            json!({"type":"assistant","timestamp":old_iso,"message":{"role":"assistant","content":[{"type":"text","text":"done weeks ago"}]}}),
+        ),
+    )
+    .unwrap();
+
+    // 2. Old already-missing chat (e.g. stuck since 15.0.x) whose transcript turn is STILL OPEN.
+    let open_tr = chat.state.paths.home_dir.join("open-old.jsonl");
+    std::fs::write(
+        &open_tr,
+        format!(
+            "{}\n{}\n{}\n",
+            json!({"type":"user","timestamp":old_iso,"message":{"role":"user","content":"first"}}),
+            json!({"type":"assistant","timestamp":old_iso,"message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}),
+            json!({"type":"user","timestamp":old_iso,"message":{"role":"user","content":"still running"}}),
+        ),
+    )
+    .unwrap();
+
+    let stuck_row = repo
+        .create_session(
+            &serde_json::from_value(json!({
+                "projectId": chat.project,
+                "kind": "agent",
+                "agentId": "claude",
+                "title": "StuckFrom15_0_x",
+                "lifecycleState": "running",
+            }))
+            .unwrap(),
+            false,
+        )
+        .unwrap();
+    let stuck_sid = stuck_row["sessionId"].as_str().unwrap().to_string();
+
+    let old_activity = json!({
+        "activity": "working",
+        "workingSource": "explicit",
+        "workingStartedAt": old_iso,
+        "lastChangedAt": old_iso,
+        "lastMeaningfulActivityAt": old_meaningful
+    });
+    for (sid, lifecycle, tr) in [
+        (&chat.session, "sleeping", &finished_tr),
+        (&stuck_sid, "running", &open_tr),
+    ] {
+        let mut upd = serde_json::Map::new();
+        upd.insert("projectId".into(), json!(chat.project));
+        upd.insert("sessionId".into(), json!(sid));
+        upd.insert("lifecycleState".into(), json!(lifecycle));
+        upd.insert(
+            "providerState".into(),
+            json!({"provider": "zmx", "lifecycleState": "missing"}),
+        );
+        upd.insert(
+            "runtimeSettings".into(),
+            json!({
+                "sessionPersistenceProvider": "zmx",
+                "nonCliMode": true,
+                "acpMode": true,
+                "acpFamily": "claude",
+                "agentName": "claude",
+                "agentSessionPath": tr.to_string_lossy(),
+                "agentActivity": old_activity,
+                "keepOtherSetting": "preserved"
+            }),
+        );
+        repo.update_session_for_lifecycle(&upd).unwrap();
+    }
+    drop(db);
+
+    let live = HashSet::new();
+    let cycled = HashSet::new();
+    let settled = crate::server::session_state_sync::settle_interrupted_dead_sessions_at_startup(
+        &chat.state.paths,
+        chat.state.metadata.server_id.as_str(),
+        Some(&live),
+        &cycled,
+    );
+    assert_eq!(settled, 2);
+
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+
+    // Finished sleeping chat: idle, old times preserved, unrelated runtimeSettings kept, NO mark.
+    let finished_after = repo
+        .get_session(&chat.project, &chat.session)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        finished_after.pointer("/runtimeSettings/agentActivity/activity"),
+        Some(&json!("idle"))
+    );
+    assert_eq!(
+        finished_after.pointer("/runtimeSettings/agentActivity/lastChangedAt"),
+        Some(&json!(old_iso))
+    );
+    assert_eq!(
+        finished_after.pointer("/runtimeSettings/agentActivity/lastMeaningfulActivityAt"),
+        Some(&json!(old_meaningful))
+    );
+    assert_eq!(
+        finished_after.pointer("/runtimeSettings/keepOtherSetting"),
+        Some(&json!("preserved"))
+    );
+    let finished_marks = crate::session_chat_agent_restarts::read_agent_restarted_at(
+        &db,
+        &chat.project,
+        &chat.session,
+    )
+    .unwrap();
+    assert!(
+        finished_marks.is_empty(),
+        "a finished sleeping chat must not get a false interrupted mark"
+    );
+
+    // Stuck open-turn chat from 15.0.x: idle, old times preserved, AND marked at its OLD time (not now).
+    let stuck_after = repo
+        .get_session(&chat.project, &stuck_sid)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stuck_after.pointer("/runtimeSettings/agentActivity/activity"),
+        Some(&json!("idle"))
+    );
+    assert_eq!(
+        stuck_after.pointer("/runtimeSettings/agentActivity/lastChangedAt"),
+        Some(&json!(old_iso))
+    );
+    let stuck_marks =
+        crate::session_chat_agent_restarts::read_agent_restarted_at(&db, &chat.project, &stuck_sid)
+            .unwrap();
+    assert_eq!(stuck_marks, vec![old_ms]);
+}
+
+#[test]
+fn wire_cycled_working_session_is_settled_and_marked_interrupted() {
+    let chat = Chat::new("claude", json!({}));
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+
+    let ts_iso = "2026-12-01T10:00:00.000Z";
+    let before_ms = chrono::Utc::now().timestamp_millis();
+    // Simulate what `cycle_wire_incompatible_zmx_session_daemons` already wrote before startup
+    // settlement: lifecycleState="sleeping", providerState="missing", while agentActivity is still
+    // "working".
+    let mut upd = serde_json::Map::new();
+    upd.insert("projectId".into(), json!(chat.project));
+    upd.insert("sessionId".into(), json!(chat.session));
+    upd.insert("lifecycleState".into(), json!("sleeping"));
+    upd.insert(
+        "providerState".into(),
+        json!({"provider": "zmx", "lifecycleState": "missing"}),
+    );
+    upd.insert(
+        "runtimeSettings".into(),
+        json!({
+            "sessionPersistenceProvider": "zmx",
+            "nonCliMode": true,
+            "acpMode": true,
+            "acpFamily": "claude",
+            "agentName": "claude",
+            "agentActivity": {
+                "activity": "working",
+                "workingSource": "explicit",
+                "workingStartedAt": ts_iso,
+                "lastChangedAt": ts_iso
+            }
+        }),
+    );
+    repo.update_session_for_lifecycle(&upd).unwrap();
+    drop(db);
+
+    let live = HashSet::new();
+    let cycled: HashSet<(String, String)> = [(chat.project.clone(), chat.session.clone())]
+        .into_iter()
+        .collect();
+    let settled = crate::server::session_state_sync::settle_interrupted_dead_sessions_at_startup(
+        &chat.state.paths,
+        chat.state.metadata.server_id.as_str(),
+        Some(&live),
+        &cycled,
+    );
+    assert_eq!(settled, 1);
+
+    let stored = chat.stored();
+    assert_eq!(
+        stored.pointer("/runtimeSettings/agentActivity/activity"),
+        Some(&json!("idle"))
+    );
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let marks = crate::session_chat_agent_restarts::read_agent_restarted_at(
+        &db,
+        &chat.project,
+        &chat.session,
+    )
+    .unwrap();
+    assert_eq!(marks.len(), 1);
+    // Freshly cycled sessions are marked at current startup time, not the stale turn start.
+    assert!(marks[0] >= before_ms);
 }
