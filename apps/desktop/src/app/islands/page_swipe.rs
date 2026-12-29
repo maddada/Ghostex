@@ -1,7 +1,7 @@
 //! A swipe to the side over a page, or over a view that scrolls that way: theirs while they can use
 //! it, the strip's from their edge on.
 
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use ghostex_islands_core::{Hit, Phase, Point, Route, Sideways};
@@ -16,7 +16,8 @@ const PATIENCE: Duration = Duration::from_millis(100);
 
 /// What the page under the fingers was asked.
 pub(super) struct Asked {
-    page: Rc<CefBrowser>,
+    /// Not held: a page whose pane closes would go on, with its sound, until the next touch.
+    page: Weak<CefBrowser>,
     question: PageSwipe,
     at: Instant,
     /// The page has the swipe's events so far.
@@ -57,8 +58,11 @@ impl IslandsStage {
     pub(super) fn swipe_went(&mut self, route: Route) {
         if let Some(asked) = &mut self.asked {
             let strips = route == Route::Taken;
-            if strips && asked.sees_it {
-                asked.page.end_swipe();
+            if strips
+                && asked.sees_it
+                && let Some(page) = asked.page.upgrade()
+            {
+                page.end_swipe();
             }
             asked.sees_it = !strips;
         }
@@ -78,10 +82,10 @@ impl IslandsStage {
         }
         let content = self.scene.lanes.tile(tile)?.content().id;
         let body = self.face(content)?.body.as_ref()?;
-        let page = body.page(cx)?.read(cx).browser().clone();
+        let page = body.page(cx)?.read(cx).browser();
         Some(Asked {
             question: page.ask_about_swipe()?,
-            page,
+            page: Rc::downgrade(page),
             at: Instant::now(),
             sees_it: false,
         })
