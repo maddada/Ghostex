@@ -722,6 +722,11 @@ fn what_it_was_told_names_who_said_it() {
         "- The user said: Merge it"
     );
     assert!(!afterwards::heard("The user said: merge it", nobody).starts_with("- The user"));
+    // The coordinator can mark its own question done; that is no yes.
+    for (kept, users) in [("Done", false), ("Skipped", false), ("Yes, merge", true)] {
+        let line = afterwards::settled("Merge it?", kept);
+        assert_eq!(line.contains("the user answered"), users, "{line}");
+    }
     let note = ghostex_gx_chat_core::session::appended_notes::with_system_notes("", &["All dry"]);
     let noted = afterwards::heard(&note, nobody);
     assert!(noted.starts_with("- Ghostex noted:"), "{noted}");

@@ -547,14 +547,28 @@ fn work(items: &[coordinators::WorkItem], since: &str) -> Vec<String> {
         .collect()
 }
 
-fn asks(session: &Value, items: &[coordinators::WorkItem], since: &str) -> Vec<String> {
-    let answered = |title: &str, answer: &str| {
-        format!(
-            "- \"{}\": the user answered \"{}\"",
-            short(title),
-            short(answer)
-        )
+fn answered(title: &str, answer: &str) -> String {
+    format!(
+        "- \"{}\": the user answered \"{}\"",
+        short(title),
+        short(answer)
+    )
+}
+
+/// How the question `title` of a work item was settled. Not all of it is the user's: the
+/// coordinator's own `item ask --done` writes "Done" as well, and Ghostex writes the other two
+/// (coordinators/work.rs "settle" and `settle_answered_items_with`).
+pub(super) fn settled(title: &str, answer: &str) -> String {
+    let how = match answer.trim() {
+        "Done" => "marked done there, and Ghostex can't say by whom",
+        "Skipped" => "skipped, without an answer",
+        "Answered in the chat" => "answered in the chat there; only what the user said counts",
+        answer => return answered(title, answer),
     };
+    format!("- \"{}\": {how}", short(title))
+}
+
+fn asks(session: &Value, items: &[coordinators::WorkItem], since: &str) -> Vec<String> {
     let open = |title: &str| {
         format!(
             "- \"{}\": not answered yet. Ask it here if you still need it.",
@@ -580,7 +594,7 @@ fn asks(session: &Value, items: &[coordinators::WorkItem], since: &str) -> Vec<S
     for ask in items.iter().flat_map(|item| &item.asks) {
         match &ask.settled_at {
             Some(at) if at.as_str() > since && !ask.withdrawn && !ask.answered.is_empty() => {
-                asks.push(answered(&ask.text, &ask.answered));
+                asks.push(settled(&ask.text, &ask.answered));
             }
             None if ask.asked_at.as_str() > since => asks.push(open(&ask.text)),
             _ => {}
