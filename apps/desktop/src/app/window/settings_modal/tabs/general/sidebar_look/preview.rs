@@ -1044,6 +1044,7 @@ fn session_row(
     };
     let question = state.look(Part::QuestionHighlight);
     let tint = if row.question { question.size } else { 0.0 };
+    let short_ids = state.look(Part::ShortSessionIds);
     let body = h_flex()
         .id(group.clone())
         .group(group.clone())
@@ -1093,6 +1094,22 @@ fn session_row(
                         10.5,
                         ink.muted,
                     )),
+            ))
+        })
+        .when(short_ids.size > 0.0, |this| {
+            this.child(inline_part(
+                short_ids,
+                52.0,
+                0.0,
+                ink,
+                div()
+                    .text_size(z(11.0))
+                    .text_color(hsla(ink.muted))
+                    .border_1()
+                    .border_color(hsla(ink.line))
+                    .rounded(z(5.0))
+                    .px(z(4.0))
+                    .child(format!("G{index:02}k2")),
             ))
         })
         .child(if row.working {

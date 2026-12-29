@@ -450,6 +450,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // diff stats.
     ("hideLastActiveTimeOnSessionCards", J::Bool(false)),
     ("highlightPendingQuestions", J::Bool(false)),
+    ("showShortSessionIds", J::Bool(false)),
     ("hideAccountEmails", J::Bool(false)),
     // CDXC:ScreenshotMode 2026-12-16 DECISION in apps/desktop/src/app/screenshot_mode.rs: Broadcast
     // mode (the key keeps its first name), off by default and synced everywhere; the marker is ""

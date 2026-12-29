@@ -240,6 +240,17 @@ fn rows(
     ) {
         rows.push(("highlightPendingQuestions", row));
     }
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "showShortSessionIds",
+        "Show short session IDs",
+        "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
+        false,
+        cx,
+    ) {
+        rows.push(("showShortSessionIds", row));
+    }
     // CDXC:Coordinators 2026-11-15 DECISION (issue #618, Q3275): coordinators stand apart without
     // bold; bold is opt-in. The phone has it under Settings > Advanced > Sessions list.
     if let Some(row) = page.toggle(

@@ -1558,6 +1558,19 @@
       "agentWritable": true
     },
     {
+      "key": "showShortSessionIds",
+      "title": "Show short session IDs",
+      "subtitle": "Show the short ID beside each chat in the sidebar and find the chat by typing its full ID in search.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "sessionsBoldCoordinatorTitle",
       "title": "Bold coordinator title",
       "subtitle": "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.",

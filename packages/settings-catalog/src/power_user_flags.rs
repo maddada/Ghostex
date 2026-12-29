@@ -141,6 +141,7 @@ pub const PAGES: &[PageFlags] = &[
             "sidebarTooltipDelayMs",
             "dimSleepingSessions",
             "dimInactiveProjects",
+            "showShortSessionIds",
             "sessionsBoldCoordinatorTitle",
             "showCoordinatorLinks",
             "unifiedWorkingSection",
