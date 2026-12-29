@@ -21,6 +21,7 @@ pub(crate) mod chat_working;
 #[include = "achievements/*.svg"]
 #[include = "onboarding/*.webp"]
 #[include = "modals/hex-setup/*.webp"]
+#[include = "modals/connect-app/*.webp"]
 struct GhostexEmbeddedAssets;
 
 /// The 256px app icon, embedded once for every reader: Settings > About, the Linux window icon and

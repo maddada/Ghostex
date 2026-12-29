@@ -516,6 +516,9 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::ImportChats => {
                 self.open_gpui_import_chats_modal(cx);
             }
+            GpuiAppModalKind::ConnectApp => {
+                self.open_gpui_connect_app_modal(cx);
+            }
             GpuiAppModalKind::HexSetup => {
                 let machine = open_message["machineId"].as_str().map(str::to_string);
                 self.open_hex_setup(machine, cx);

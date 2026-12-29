@@ -31,7 +31,6 @@ use std::time::Duration;
 pub(crate) const IMPORT_CHATS_MODAL_WIDTH: f32 = 560.0;
 pub(crate) const IMPORT_CHATS_MODAL_INITIAL_HEIGHT: f32 = 660.0;
 
-const CHECK_ICON: &str = "modals/settings/check.svg";
 const CLAUDE_LOGO: &str = "agent-icons/claude.svg";
 /// The ChatGPT and Codex apps' chats are Codex chats, drawn with Codex's mark in the text colour.
 const CODEX_LOGO: &str = "agent-icons/codex.svg";
@@ -434,35 +433,6 @@ pub(crate) fn import_source_logo(p: &ModalPalette, source: &str, size: f32) -> A
         .into_any_element()
 }
 
-/// The checkbox of a project row: a neutral fill, never the accent, and never a near-black fill
-/// on glass (the go-back dialog's).
-pub(super) fn checkbox(p: &ModalPalette, checked: bool) -> AnyElement {
-    let fill = if p.light {
-        gpui::rgb(0x5c5c5c)
-    } else {
-        p.primary
-    };
-    let check = if p.light {
-        gpui::rgb(0xffffff)
-    } else {
-        p.primary_foreground
-    };
-    div()
-        .flex_shrink_0()
-        .size(px(16.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.0))
-        .border_1()
-        .border_color(hsla(if checked { fill } else { p.hairline }))
-        .when(checked, |this| {
-            this.bg(hsla(fill))
-                .child(modal_icon(CHECK_ICON, 13.0, check))
-        })
-        .into_any_element()
-}
-
 /// The progress bar: the ink at low strength for the track, stronger for what is done.
 fn progress_bar(p: &ModalPalette, done: u64, total: u64) -> AnyElement {
     let share = if total == 0 {
@@ -671,7 +641,7 @@ impl GpuiImportChatsWindow {
                         }
                     });
                 }))
-                .child(checkbox(&p, all))
+                .child(modal_checkbox(&p, all))
                 .child(
                     div()
                         .flex_1()
@@ -720,7 +690,7 @@ impl GpuiImportChatsWindow {
                             }
                         });
                     }))
-                    .child(checkbox(&p, selected))
+                    .child(modal_checkbox(&p, selected))
                     .child(
                         v_flex()
                             .flex_1()

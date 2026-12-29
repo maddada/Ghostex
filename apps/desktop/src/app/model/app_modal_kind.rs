@@ -96,6 +96,8 @@ pub(crate) enum GpuiAppModalKind {
     /// Import Chats, from the More options menu and the sidebar's import card
     /// (import_chats_lifecycle.rs).
     ImportChats,
+    /// Use Ghostex in Another App, from Quick Access (connect_app_lifecycle.rs).
+    ConnectApp,
     /// "Ghostex closed unexpectedly", opened by the app at the open after a crash
     /// (crash_report_modal_lifecycle.rs), never by a bridge message.
     CrashReport,
@@ -191,6 +193,7 @@ impl GpuiAppModalKind {
             "coordinatorDetails" => Some(Self::CoordinatorDetails),
             "feedback" => Some(Self::Feedback),
             "importChats" => Some(Self::ImportChats),
+            "connectApp" => Some(Self::ConnectApp),
             "crashReport" => Some(Self::CrashReport),
             "createLinearTicket" => Some(Self::CreateLinearTicket),
             "workLinkPicker" => Some(Self::WorkLinkPicker),
@@ -263,6 +266,7 @@ impl GpuiAppModalKind {
             Self::CoordinatorDetails => "coordinatorDetails",
             Self::Feedback => "feedback",
             Self::ImportChats => "importChats",
+            Self::ConnectApp => "connectApp",
             Self::CrashReport => "crashReport",
             Self::CreateLinearTicket => "createLinearTicket",
             Self::WorkLinkPicker => "workLinkPicker",
@@ -336,6 +340,7 @@ impl GpuiAppModalKind {
             Self::CoordinatorDetails => "Coordinator",
             Self::Feedback => "Send Bug / Feedback",
             Self::ImportChats => "Import Chats",
+            Self::ConnectApp => "Use Ghostex in Another App",
             Self::CrashReport => "Crash Report",
             Self::CreateLinearTicket => "Create Linear Ticket",
             Self::WorkLinkPicker => "Link Session",
@@ -575,6 +580,9 @@ impl GpuiAppModalKind {
             // `IMPORT_CHATS_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/import_chats_modal.rs (the
             // web build has no such window).
             Self::ImportChats => size(px(560.0), px(660.0)),
+            // `CONNECT_APP_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/connect_app_modal.rs (not in
+            // the web build either).
+            Self::ConnectApp => size(px(520.0), px(380.0)),
             Self::CrashReport => size(
                 px(crate::app::window::CRASH_REPORT_MODAL_WIDTH),
                 px(crate::app::window::CRASH_REPORT_MODAL_INITIAL_HEIGHT),
@@ -754,6 +762,7 @@ impl GpuiAppModalKind {
             | Self::RemoteSetup
             | Self::Feedback
             | Self::ImportChats
+            | Self::ConnectApp
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro

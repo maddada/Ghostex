@@ -102,6 +102,10 @@ mod chief_row_demo;
 mod chief_row_view;
 #[path = "native_modal_demo/close_buttons.rs"]
 mod close_buttons_demo;
+#[path = "native_modal_demo/connect_app.rs"]
+mod connect_app_demo;
+#[path = "../app/window/connect_app_modal.rs"]
+mod connect_app_modal;
 #[path = "native_modal_demo/connect_device.rs"]
 mod connect_device_demo;
 #[path = "../app/window/connect_device_modal.rs"]
@@ -984,6 +988,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "jobs-popover" => jobs_popover_demo::open(&demo, cx),
         "start-menu" => start_menu_demo::open(&demo, cx),
         "start-menu-click" => start_menu_click_demo::open(&demo, cx),
+        "connect-app" => connect_app_demo::open(&demo, cx),
         "connect-device" | "remote-setup" => connect_device_demo::open(&demo, cx),
         "delayed-send" => delayed_send_demo::open(&demo, cx),
         "space-editor" => space_editor_demo::open(&demo, cx),

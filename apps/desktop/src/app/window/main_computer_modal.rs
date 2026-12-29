@@ -9,7 +9,6 @@
 //! Enter or Space alone presses nothing.
 use super::{
     easy_fallback::{EasyPick, easy_fallback_row},
-    import_chats_modal::checkbox,
     native_modal_kit::*,
 };
 use gpui::prelude::FluentBuilder as _;
@@ -312,7 +311,7 @@ impl GpuiMainComputerModalWindow {
                     .flex_none()
                     .p(px(6.0))
                     .mr(px(-6.0))
-                    .child(checkbox(&p, on))
+                    .child(modal_checkbox(&p, on))
                     .when(self.busy, |v| v.opacity(0.5))
                     .when(!self.busy, |v| {
                         v.cursor_pointer()
