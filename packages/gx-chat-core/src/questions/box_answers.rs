@@ -452,25 +452,17 @@ pub fn put(text: &str, answer: &BoxAnswer) -> String {
     let after = &text[end..next];
     let typed = after.trim_start_matches([' ', '\t']);
     // What an earlier tap wrote goes; what the reader added to it stays.
-    let kept = answer
-        .labels
-        .iter()
-        .filter(|label| !label.is_empty())
-        .filter_map(|label| {
-            let rest = typed.strip_prefix(label.as_str())?;
-            (!rest.starts_with(char::is_alphanumeric)).then_some((label.len(), rest))
-        })
-        .max_by_key(|(length, _)| *length)
-        .map_or_else(
-            || {
-                if answer.words.is_empty() || typed.trim().is_empty() {
-                    typed.to_string()
-                } else {
-                    format!(" {typed}")
-                }
-            },
-            |(_, rest)| rest.to_string(),
-        );
+    let labels = answer.labels.iter().map(String::as_str);
+    let kept = choice_and_rest(labels, typed).map_or_else(
+        || {
+            if answer.words.is_empty() || typed.trim().is_empty() {
+                typed.to_string()
+            } else {
+                format!(" {typed}")
+            }
+        },
+        |(_, rest)| rest.to_string(),
+    );
     format!(
         "{}{}{}{kept}{}",
         &text[..start],
@@ -478,6 +470,23 @@ pub fn put(text: &str, answer: &BoxAnswer) -> String {
         answer.words,
         &text[next..]
     )
+}
+
+/// The choice `words` open with ("Left, but smaller" is Left), the longest when several do, and
+/// what follows it.
+pub(crate) fn choice_and_rest<'a, 'b>(
+    labels: impl Iterator<Item = &'a str>,
+    words: &'b str,
+) -> Option<(usize, &'b str)> {
+    labels
+        .enumerate()
+        .filter(|(_, label)| !label.is_empty())
+        .filter_map(|(index, label)| {
+            let rest = words.strip_prefix(label)?;
+            (!rest.starts_with(char::is_alphanumeric)).then_some((label.len(), index, rest))
+        })
+        .max_by_key(|(length, ..)| *length)
+        .map(|(_, index, rest)| (index, rest))
 }
 
 fn same_question(one: &AnswerPill, other: &AnswerPill) -> bool {
@@ -863,6 +872,8 @@ mod tests {
         state.core.answer_tap_supported = true;
         state.session.queue_prompts = Some(Vec::new()).into();
         state.transcript_view.question_forms.push(form);
+        // A question is open only once the chat holds its picks.
+        state.questions.forms.insert(id.clone(), Default::default());
         let effects = take(&mut state, &tap(&id), &ChatContext::default()).unwrap();
         (state, effects)
     }

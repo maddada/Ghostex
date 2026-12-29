@@ -1096,6 +1096,23 @@ pub struct FormsInputs {
     in_box: Stamped<crate::questions::box_answers::InBox>,
     /// A card's answers go into the chat box instead of being sent.
     to_chat_box: bool,
+    reader_rows: ReaderRows,
+}
+
+/// The first loaded row and the reader's newest one, by id: an answer sent as a pill marks its
+/// choice (`inline_answers::project_copies`), also when the question was answered before it.
+type ReaderRows = (Option<String>, Option<String>);
+
+fn reader_rows(state: &ChatState) -> (Option<&str>, Option<&str>) {
+    let rows = &state.messages.composed;
+    let newest = rows
+        .iter()
+        .rev()
+        .find(|row| row.role == ghostex_gx_protocol::ChatRole::User);
+    (
+        rows.first().map(|row| row.id.as_str()),
+        newest.map(|row| row.id.as_str()),
+    )
 }
 
 fn forms_digest_of(index: &crate::questions::resource_index::ResourceIndex) -> u128 {
@@ -1132,6 +1149,10 @@ impl FormsInputs {
             card_tags: CardTags::of(state),
             in_box: state.composer.in_box.clone(),
             to_chat_box: crate::questions::box_answers::applies(state),
+            reader_rows: {
+                let (first, newest) = reader_rows(state);
+                (first.map(str::to_string), newest.map(str::to_string))
+            },
         }
     }
 
@@ -1157,6 +1178,7 @@ impl FormsInputs {
             card_tags,
             in_box,
             to_chat_box,
+            reader_rows: (first_row, newest_row),
         } = self;
         question_forms.same_as(&state.transcript_view.question_forms)
             && askers.same_as(&state.transcript_view.askers)
@@ -1180,6 +1202,7 @@ impl FormsInputs {
             && card_tags.matches(state)
             && in_box.same_as(&state.composer.in_box)
             && *to_chat_box == crate::questions::box_answers::applies(state)
+            && (first_row.as_deref(), newest_row.as_deref()) == reader_rows(state)
     }
 }
 

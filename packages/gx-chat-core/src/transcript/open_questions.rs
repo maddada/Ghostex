@@ -1562,9 +1562,10 @@ mod tests {
     /// under the card's answers must not stay open. A visitor's answers never answer for the reader.
     #[test]
     fn pills_under_a_cards_answers_answer_their_questions_too() {
+        const PAGE: &str = "0123456789abcdef0123456789abcdef";
         let pills = "[Which side?](answering:Q1) Left\n[Merge it?](answering:Q2) Not yet";
         let card = |by: &str| {
-            format!("<ghostex-page-answers page=\"p1\"{by} title=\"Launch\">\n{{\"Q3\": \"B\"}}\n</ghostex-page-answers>\n{pills}")
+            format!("<ghostex-page-answers page=\"{PAGE}\"{by} title=\"Launch\">\n{{\"Q3\": \"B\"}}\n</ghostex-page-answers>\n{pills}")
         };
         assert_eq!(said_in(&user_message("u1", &card(""))), ["Q1", "Q2", "Q3"]);
         let visitor = card(" outside=\"true\" by=\"Sam\"");

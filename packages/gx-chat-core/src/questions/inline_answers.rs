@@ -890,6 +890,67 @@ pub(crate) fn project_copies(
             json!([{ "indices": index.map(|index| vec![index]).unwrap_or_default() }]),
         );
     }
+    mark_pill_answers(state, projected);
+}
+
+/// An answered question whose newest answer went out as a pill in the reader's own message (answers
+/// collected in the chat box do, `questions/box_answers.rs`) marks the choice the words after the
+/// pill open with, and none when they are the reader's own.
+fn mark_pill_answers(state: &ChatState, projected: &mut std::collections::BTreeMap<String, Value>) {
+    let said = pill_messages(state);
+    if said.is_empty() {
+        return;
+    }
+    for form in &state.transcript_view.question_forms {
+        let (Some(tag), Some(question)) = (inline_tag(form), form.questions.first()) else {
+            continue;
+        };
+        let Some(value) = projected.get_mut(&form.id).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if value.get("state").and_then(Value::as_str) != Some("answered") {
+            continue;
+        }
+        let Some(words) = pill_words(&said, tag) else {
+            continue;
+        };
+        let labels = question.choices.iter().map(|choice| choice.label.as_str());
+        let index = crate::questions::box_answers::choice_and_rest(labels, &words);
+        let indices: Vec<usize> = index.map(|(index, _)| index).into_iter().collect();
+        value.insert("drafts".to_string(), json!([{ "indices": indices }]));
+        value.insert("ownAnswer".to_string(), json!(""));
+    }
+}
+
+/// The reader's messages from the first one with a pill on; empty in a chat that has none.
+fn pill_messages(state: &ChatState) -> Vec<(&ghostex_gx_protocol::ChatMessage, String)> {
+    state
+        .messages
+        .composed
+        .iter()
+        .filter(|message| message.role == ghostex_gx_protocol::ChatRole::User)
+        .map(|message| {
+            let text = crate::transcript::prose::prose_markdown(&message.blocks);
+            (&**message, text)
+        })
+        .skip_while(|(_, text)| !text.contains("](answering:"))
+        .collect()
+}
+
+/// The words after `tag`'s pill in the newest message that answers it; `None` when that one
+/// answers it another way.
+fn pill_words(said: &[(&ghostex_gx_protocol::ChatMessage, String)], tag: &str) -> Option<String> {
+    let tag = tag.to_ascii_uppercase();
+    let (_, text) = said.iter().rev().find(|(message, text)| {
+        text.to_ascii_uppercase().contains(&tag)
+            && crate::transcript::open_questions::said_in(message).contains(&tag)
+    })?;
+    let (_, around) = crate::transcript::page_answers::split_all_page_answers(text);
+    crate::questions::answer_pills::answers_in(&around)
+        .into_iter()
+        .rev()
+        .find(|(pill, _)| pill.settles && pill.questions().contains(&tag))
+        .map(|(_, words)| words)
 }
 
 /// The answer a form that is no one-click question gave `tag`, newest first, when the chat holds
@@ -1585,6 +1646,33 @@ mod tests {
             Some(("m3".to_string(), old))
         );
         let _ = &mut state;
+    }
+
+    /// Collected in the chat box and sent, an answer is marked on its question; a newer one takes
+    /// its place, whichever way either went.
+    #[test]
+    fn an_answer_sent_as_a_pill_is_marked_on_its_question() {
+        let mut state = state_after(&[("m1", FIRST)]);
+        let id = state.transcript_view.question_forms[0].id.clone();
+        let mut says = |id: &str, text: &str| {
+            let message: ghostex_gx_protocol::ChatMessage = serde_json::from_value(json!({
+                "id": id, "role": "user", "source": "transcript",
+                "blocks": [{"type": "text", "text": text}],
+            }))
+            .unwrap();
+            state.messages.composed.push(std::sync::Arc::new(message));
+            *state.transcript_view.askers =
+                crate::transcript::open_questions::askers(&state.messages.composed, &[]);
+            crate::questions::forms::project(&state)[&*state.transcript_view.question_forms[0].id]
+                .clone()
+        };
+        let form = says("u1", "[Add the log line?](answering:Q7) Leave it, for now");
+        assert_eq!(form["state"], "answered", "{id}");
+        assert_eq!(form["drafts"][0]["indices"], json!([1]));
+        let form = says("u2", "[Add the log line?](answering:Q7) Add it");
+        assert_eq!(form["drafts"][0]["indices"], json!([0]));
+        let form = says("u3", "[Add the log line?](answering:Q7) Ask Sam");
+        assert_eq!(form["drafts"][0]["indices"], json!([]));
     }
 
     #[test]
