@@ -37,7 +37,7 @@ use ghostex_gx_core::{FolderProblemView, ProjectKey};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Bounds, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, StatefulInteractiveElement, Styled, div, px, rgb,
+    ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, px, rgb,
 };
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::json;
@@ -174,11 +174,13 @@ impl GhostexGpuiApp {
         room.get()
     }
 
-    /// The popover was laid out at `card`, its header's top at `header_top`.
+    /// The popover was laid out at `card`, its header's top at `header_top`. What changes here
+    /// shows in the next frame, which has to be asked for: a notify while drawing brings none.
     fn folder_card_drawn(
         &mut self,
         card: Bounds<Pixels>,
         header_top: Pixels,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let sidebar = &mut self.native_sidebar;
@@ -190,6 +192,7 @@ impl GhostexGpuiApp {
         let room = (end - sidebar.opened.end_in_window()).max(px(0.0));
         if (room - sidebar.folder_card_room.room.get()).abs() > px(0.5) {
             sidebar.folder_card_room.room.set(room);
+            window.request_animation_frame();
             cx.notify();
         }
         let grew = card.size.height - sidebar.folder_card_room.height.replace(card.size.height);
@@ -210,6 +213,7 @@ impl GhostexGpuiApp {
         };
         if by.abs() > px(0.5) {
             self.glide_native_sidebar_by(by, cx);
+            window.request_animation_frame();
         }
     }
 
@@ -759,9 +763,9 @@ impl GhostexGpuiApp {
                     + 3.0)
                     * scale))
                 .right(px(0.0))
-                .on_prepaint(move |card, _, cx| {
+                .on_prepaint(move |card, window, cx| {
                     app.update(cx, |app, cx| {
-                        app.folder_card_drawn(card, card.top() - below_header, cx)
+                        app.folder_card_drawn(card, card.top() - below_header, window, cx)
                     })
                 })
                 .child(card),
