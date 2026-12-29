@@ -8,6 +8,7 @@
   const shared = () => !!window.__gxShared;
   const desktop = () => !shared() && (host() === 1 || host() === 2);
   let native = null;
+  let looking = Promise.resolve();
   const tag = (name, text, cls) => {
     const el = document.createElement(name);
     if (text) el.textContent = text;
@@ -79,6 +80,7 @@
       moved = 0,
       watch = 0,
       broken = false,
+      coming = false,
       rect = '',
       pulse = 0;
     // Every copy of the recording this viewer can try, best first. A phone starts with H.264, which
@@ -147,6 +149,31 @@
         button('More ways to watch', () => choices(true)),
       ]);
     }
+    // Asks for the copy before Play, so the film never starts with a file this viewer may stop on.
+    // One film after the other: a browser opens few connections to one computer.
+    async function ahead() {
+      if (!isLocal || shared() || location.protocol === 'file:') return;
+      const root = location.pathname.slice(0, location.pathname.indexOf('/visual/'));
+      const look = async () => {
+        try {
+          const r = await fetch(location.pathname.replace(/\/$/, '') + '/video-check', {
+            method: 'POST',
+            body: JSON.stringify({ video: absolute(films[0]).pathname.slice(root.length), ahead: 'look' }),
+          });
+          return r.ok ? await r.json() : {};
+        } catch {
+          return {};
+        }
+      };
+      for (let asked = 0; asked < 200 && frame.isConnected; asked++) {
+        const a = await (looking = looking.then(look));
+        coming = !!a.preparing;
+        if (a.video && copies[0] === films[0]) copies[0] = root + a.video;
+        if (!coming) return;
+        await new Promise((done) => setTimeout(done, 3000));
+      }
+      coming = false;
+    }
     function inView() {
       const b = frame.getBoundingClientRect();
       return !document.hidden && b.bottom > 0 && b.top < innerHeight;
@@ -168,7 +195,8 @@
     // Whether the video's server answers: 'ok', 'gone' (it no longer has the file), 'preparing'
     // (it is making a copy this browser can decode), 'repaired' (that copy took this one's place)
     // or 'down'; for a visitor also 'ended' (the page is no longer shared).
-    async function reach(code) {
+    // `before`: nothing failed yet, the reader pressed Play while the copy is still being made.
+    async function reach(code, before) {
       const slot = copy;
       const at = absolute(copies[slot]);
       if (!at || location.protocol === 'file:') return 'ok';
@@ -207,6 +235,7 @@
             message: video.error?.message || '',
             seconds: current,
             attempt: tries,
+            ...(before && { ahead: 'play' }),
           }),
         });
         if (r.status === 404) return 'gone';
@@ -227,7 +256,7 @@
     // as a format the browser cannot play, so the code alone never decides. Load again at the
     // same spot while the server is away; only a video whose every copy fails twice more while
     // its server answers cannot play here.
-    async function recover(code) {
+    async function recover(code, before) {
       broken = true;
       const attempt = ++last;
       const stale = () => {
@@ -237,14 +266,18 @@
         broken = false;
         return true;
       };
-      const wait = [300, 700, 1500, 3000][tries++];
-      if (current > failedAt + 1) confirmed = 0;
-      failedAt = current;
-      if (wait === undefined) return connectionLost();
-      await new Promise((done) => setTimeout(done, wait));
-      if (stale()) return;
-      let answer = await reach(code);
-      if (stale()) return;
+      let answer = 'preparing';
+      if (!before) {
+        // About half a minute in all: a server that restarts is back by then.
+        const wait = [300, 700, 1500, 3000, 4000, 4000, 4000, 4000, 4000, 4000][tries++];
+        if (current > failedAt + 1) confirmed = 0;
+        failedAt = current;
+        if (wait === undefined) return connectionLost();
+        await new Promise((done) => setTimeout(done, wait));
+        if (stale()) return;
+        answer = await reach(code);
+        if (stale()) return;
+      }
       if (answer === 'preparing') {
         show('preparing', 'Getting this video ready…');
         overlay.append(
@@ -256,9 +289,10 @@
           if (answer === 'preparing') missed = 0;
           await new Promise((done) => setTimeout(done, 1000));
           if (stale()) return;
-          answer = await reach(code);
+          answer = await reach(code, before);
           if (stale()) return;
         }
+        coming = false;
         if (answer === 'down') return connectionLost();
         // Never start with sound where the reader isn't looking.
         if (answer !== 'gone' && !inView()) return ready();
@@ -359,6 +393,7 @@
         return systemVideo();
       }
       tries = confirmed = failedAt = 0;
+      if (coming && copies[copy] === films[copy]) return recover(3, true);
       load(!video.error);
     }
     function load(keep) {
@@ -420,6 +455,10 @@
       // It plays on: a later break gets its own tries.
       if (current > failedAt + 1) tries = 0;
     });
+    // A jump counts at once: a break before the new part is there goes on from it, not from the old one.
+    video.addEventListener('seeking', () => {
+      if (native !== api && !video.error && video.readyState) current = video.currentTime;
+    });
     video.addEventListener('progress', () => {
       moved = performance.now();
     });
@@ -439,6 +478,7 @@
       if (!video.paused) show('playing');
     });
     ready();
+    ahead();
     if (location.hash === '#watch-' + id) requestAnimationFrame(() => frame.scrollIntoView({ block: 'center' }));
   }
   window.__gxVideoReply = (id, event, n) => {
