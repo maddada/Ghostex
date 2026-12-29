@@ -62,13 +62,38 @@ pub(crate) fn is_test_copy() -> bool {
 /// 4. Whenever [`crate::test_isolation`] is active, any returned path must also lie inside the
 ///    test temporary folder (panicking loudly otherwise).
 pub fn env_dir_for_home(home: &Path, variable: &str) -> Option<PathBuf> {
-    resolve_env_dir(home, variable, env::var_os(variable).as_deref(), false)
+    resolve_env_dir(
+        home,
+        variable,
+        env::var_os(variable).as_deref(),
+        PathMode::AbsoluteOnly,
+    )
 }
 
 /// Like [`env_dir_for_home`], expanding a leading `~` or `~/` against `home` first (matching
-/// tools such as Claude Swap and OMP that accept tilde paths in environment variables).
+/// tools such as Claude Swap that accept tilde paths in environment variables).
 pub fn env_dir_for_home_expanding_tilde(home: &Path, variable: &str) -> Option<PathBuf> {
-    resolve_env_dir(home, variable, env::var_os(variable).as_deref(), true)
+    resolve_env_dir(
+        home,
+        variable,
+        env::var_os(variable).as_deref(),
+        PathMode::TildeOrAbsolute,
+    )
+}
+
+/// Like [`env_dir_for_home_expanding_tilde`], also joining relative values onto `home`
+/// (matching OMP's `PI_CONFIG_DIR` / `PI_CODING_AGENT_DIR`, e.g. `PI_CONFIG_DIR=.omp-work`),
+/// while still applying the normal inside-home and test-isolation boundary checks.
+pub fn env_dir_for_home_expanding_tilde_or_relative(
+    home: &Path,
+    variable: &str,
+) -> Option<PathBuf> {
+    resolve_env_dir(
+        home,
+        variable,
+        env::var_os(variable).as_deref(),
+        PathMode::TildeRelativeOrAbsolute,
+    )
 }
 
 /// Platform XDG directory for `home`: `env_dir_for_home(home, variable)` else `home.join(fallback)`.
@@ -86,21 +111,24 @@ pub fn local_appdata_dir_for_home(home: &Path) -> PathBuf {
     env_dir_for_home(home, "LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"))
 }
 
+#[derive(Clone, Copy)]
+enum PathMode {
+    AbsoluteOnly,
+    TildeOrAbsolute,
+    TildeRelativeOrAbsolute,
+}
+
 fn resolve_env_dir(
     home: &Path,
     variable: &str,
     raw: Option<&OsStr>,
-    expand_tilde: bool,
+    mode: PathMode,
 ) -> Option<PathBuf> {
     let value = raw?;
     if value.is_empty() {
         return None;
     }
-    let path = if expand_tilde {
-        expand_tilde_path(value, home)?
-    } else {
-        crate::absolute_nonempty_path(value)?
-    };
+    let path = parse_env_path(value, home, mode)?;
     resolve_env_dir_with(
         home,
         variable,
@@ -113,7 +141,11 @@ fn resolve_env_dir(
     )
 }
 
-fn expand_tilde_path(value: &OsStr, home: &Path) -> Option<PathBuf> {
+fn parse_env_path(value: &OsStr, home: &Path, mode: PathMode) -> Option<PathBuf> {
+    if matches!(mode, PathMode::AbsoluteOnly) {
+        return crate::absolute_nonempty_path(value);
+    }
+    let allow_relative = matches!(mode, PathMode::TildeRelativeOrAbsolute);
     if let Some(text) = value.to_str() {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -129,13 +161,25 @@ fn expand_tilde_path(value: &OsStr, home: &Path) -> Option<PathBuf> {
             return Some(home.join(rest));
         }
         let path = PathBuf::from(trimmed);
-        return path.is_absolute().then_some(path);
+        return if path.is_absolute() {
+            Some(path)
+        } else if allow_relative {
+            Some(home.join(path))
+        } else {
+            None
+        };
     }
     let path = PathBuf::from(value);
     if let Ok(rest) = path.strip_prefix("~") {
         return Some(home.join(rest));
     }
-    path.is_absolute().then_some(path)
+    if path.is_absolute() {
+        Some(path)
+    } else if allow_relative {
+        Some(home.join(path))
+    } else {
+        None
+    }
 }
 
 fn resolve_env_dir_with(
@@ -238,12 +282,60 @@ mod tests {
     fn tilde_expansion_uses_explicit_home() {
         let home = env::temp_dir().join("gx-home-env-tilde");
         assert_eq!(
-            expand_tilde_path(OsStr::new("~/.local/share"), &home),
+            parse_env_path(
+                OsStr::new("~/.local/share"),
+                &home,
+                PathMode::TildeOrAbsolute
+            ),
             Some(home.join(".local/share"))
         );
-        assert_eq!(expand_tilde_path(OsStr::new("~"), &home), Some(home));
         assert_eq!(
-            expand_tilde_path(OsStr::new("relative/dir"), Path::new("/tmp/x")),
+            parse_env_path(OsStr::new("~"), &home, PathMode::TildeOrAbsolute),
+            Some(home.clone())
+        );
+        assert_eq!(
+            parse_env_path(OsStr::new("relative/dir"), &home, PathMode::TildeOrAbsolute),
+            None
+        );
+    }
+
+    #[test]
+    fn relative_mode_joins_to_home_and_still_blocks_parent_escape() {
+        let home = env::temp_dir().join("gx-home-env-relative");
+        let joined = parse_env_path(
+            OsStr::new(".omp-work"),
+            &home,
+            PathMode::TildeRelativeOrAbsolute,
+        )
+        .expect("relative path joins to home");
+        assert_eq!(joined, home.join(".omp-work"));
+        assert_eq!(
+            resolve_env_dir_with(
+                &home,
+                "PI_CONFIG_DIR",
+                &joined,
+                Path::new("/home/real-user"),
+                false,
+                None
+            ),
+            Some(home.join(".omp-work"))
+        );
+
+        let escaped = parse_env_path(
+            OsStr::new("../../etc/omp"),
+            &home,
+            PathMode::TildeRelativeOrAbsolute,
+        )
+        .expect("relative path parses before boundary check");
+        assert_eq!(
+            resolve_env_dir_with(
+                &home,
+                "PI_CONFIG_DIR",
+                &escaped,
+                Path::new("/home/real-user"),
+                false,
+                None
+            ),
             None
         );
     }

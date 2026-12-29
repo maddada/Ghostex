@@ -2,6 +2,9 @@ mod model;
 mod scan;
 mod ui;
 
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("ghostex-history");
+
 use crate::model::Agent;
 use crate::model::Session;
 use crate::scan::ScanOptions;

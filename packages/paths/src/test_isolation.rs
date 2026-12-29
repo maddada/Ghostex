@@ -5,21 +5,29 @@
 //! to `claude_resets::swap_root`, which read the host terminal's `XDG_DATA_HOME` and overwrote
 //! the user's real `~/.local/share/claude-swap`. `server/src/test_home.rs` previously only moved
 //! `GHOSTEX_HOME` for `gxserver-core` lib tests, leaving `HOME`, `XDG_*`, `APPDATA`,
-//! `LOCALAPPDATA`, and agent-specific folder variables pointing at real folders across all crates.
-//! Every test binary now activates this module before `main()` (via [`crate::isolate_test_process!`]),
-//! drops every user-folder environment variable, redirects `HOME`/`USERPROFILE` into a fresh
-//! temporary directory cleaned up on exit, and panics loudly if any guarded lookup resolves an
-//! environment variable to a path outside the temporary folder.
+//! `LOCALAPPDATA`, Ghostex session/server variables, and agent-specific folder variables pointing
+//! at real folders across crates. Test binaries in crates that link `ghostex-paths` now activate
+//! this module before `main()` (via [`crate::isolate_test_process!`], plus `tooling/xtask`'s own
+//! constructor), dropping every variable in [`ISOLATED_FOLDER_ENV_VARS`], redirecting
+//! `HOME`/`USERPROFILE` into a unique temporary directory removed on exit, and panicking loudly if
+//! any guarded lookup resolves an environment variable to a path outside the temporary folder.
+//! Crates that do not link `ghostex-paths` are still covered under `cargo test` on Unix by
+//! `.cargo/config.toml`'s runner and in CI/test scripts by `tooling/run-clean-test-env.sh`.
 //! SEE-ALSO: `.cargo/config.toml`, `tooling/run-clean-test-env.sh`, `tooling/test-env-guard.mjs`, `packages/paths/src/home_env.rs`.
 
 use std::{
-    env, fs,
+    env, fs, io,
     path::{Component, Path, PathBuf},
     sync::OnceLock,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Environment variables that point at user-owned folders (platform XDG/AppData, Ghostex
-/// profiles, agent configs, and tool data homes) and must never leak into unit/integration tests.
+/// Environment variables that point at user-owned folders or a live Ghostex server/session and
+/// must never leak into unit or integration tests.
+///
+/// Verified in sync with `.cargo/config.toml`, `tooling/run-clean-test-env.sh`,
+/// `tooling/test-env-guard.mjs`, `tooling/xtask/src/test_env.rs`, `server/tests/private_mesh.py`,
+/// and `server/tests/private_pair.py` by `tooling/test-env-guard.test.mjs`.
 pub const ISOLATED_FOLDER_ENV_VARS: &[&str] = &[
     // Platform XDG and Windows profile folders
     "XDG_DATA_HOME",
@@ -29,7 +37,7 @@ pub const ISOLATED_FOLDER_ENV_VARS: &[&str] = &[
     "XDG_RUNTIME_DIR",
     "APPDATA",
     "LOCALAPPDATA",
-    // Ghostex profile and cache overrides
+    // Ghostex profile, cache, and live-session/server overrides
     "GHOSTEX_HOME",
     "ghostex_SETTINGS_PATH",
     "GHOSTEX_GPUI_CEF_CACHE_DIR",
@@ -38,6 +46,16 @@ pub const ISOLATED_FOLDER_ENV_VARS: &[&str] = &[
     "GHOSTEX_AGENT_HOOK_STATE_DIR",
     "GHOSTEX_LIVE_PAGES_DIR",
     "GHOSTEX_TAILCAT_BIN",
+    "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE",
+    "GHOSTEX_GXSERVER_BASE_URL",
+    "GHOSTEX_GXSERVER_DEV_PORT",
+    "GHOSTEX_SESSION_TOKEN",
+    "GHOSTEX_GLOBAL_SESSION_REF",
+    "GHOSTEX_SESSION_ID",
+    "GHOSTEX_NATIVE_SESSION_ID",
+    "GHOSTEX_SESSION_STATE_FILE",
+    "GHOSTEX_PROMPT_HANDSHAKE_DIR",
+    "GHOSTEX_QUICK_COMPACT_DIR",
     // Agent and account-swap config/data folders
     "CODEX_HOME",
     "CLAUDE_CONFIG_DIR",
@@ -88,10 +106,11 @@ struct IsolationState {
 
 static STATE: OnceLock<IsolationState> = OnceLock::new();
 
-/// Isolates this test process before `main()` runs (single-threaded): removes all user-folder
-/// environment variables in [`ISOLATED_FOLDER_ENV_VARS`], points `HOME` and `USERPROFILE` at a
-/// fresh temporary folder removed at process exit, optionally points `GHOSTEX_HOME` at a
-/// subdirectory inside that temporary folder, and arms the loud path guard.
+/// Isolates this test process before `main()` runs (single-threaded): promotes real `mise`
+/// `bun`/`node` binary directories ahead of `mise/shims`, removes all variables in
+/// [`ISOLATED_FOLDER_ENV_VARS`], points `HOME` and `USERPROFILE` at a freshly created unique
+/// temporary folder removed at process exit, optionally points `GHOSTEX_HOME` at a subdirectory
+/// inside that temporary folder, and arms the loud path guard.
 ///
 /// Idempotent: calling more than once returns the already-created root directory.
 pub fn activate(tag: &str, set_ghostex_home: bool) -> &'static Path {
@@ -107,7 +126,13 @@ pub fn activate(tag: &str, set_ghostex_home: bool) -> &'static Path {
                 }
             })
             .collect();
-        let root = temp_dir.join(format!("ghostex-tests-{safe_tag}-{}", std::process::id()));
+        let root = create_unique_root(&temp_dir, &safe_tag).unwrap_or_else(|error| {
+            eprintln!(
+                "ghostex test isolation could not create temporary root in {}: {error}",
+                temp_dir.display()
+            );
+            std::process::abort();
+        });
         let home = root.join("home");
         let ghostex_home = set_ghostex_home.then(|| root.join("ghostex"));
 
@@ -157,6 +182,39 @@ pub fn activate(tag: &str, set_ghostex_home: bool) -> &'static Path {
         }
     });
     &state.root
+}
+
+/// Atomically creates a brand-new directory under `temp_dir` with pid + wall-clock nanos + ASLR
+/// stack-address entropy so two isolated PID namespaces sharing `/tmp` never collide or delete
+/// each other's test home.
+fn create_unique_root(temp_dir: &Path, safe_tag: &str) -> io::Result<PathBuf> {
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64;
+    let stack_marker = 0_u8;
+    let addr = (&stack_marker as *const u8) as usize as u64;
+    let mut seed =
+        nanos ^ addr.rotate_left(17) ^ (u64::from(pid).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    for attempt in 0..64_u32 {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let candidate = temp_dir.join(format!(
+            "ghostex-tests-{safe_tag}-{pid}-{:016x}",
+            seed ^ u64::from(attempt)
+        ));
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "exhausted unique test root candidates",
+    ))
 }
 
 /// True once [`activate`] has armed test-process isolation in this process.
@@ -291,9 +349,10 @@ pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// If `PATH` contains a `mise/shims` directory, moves any real `mise/installs/.../bin` directories
-/// (already on `PATH`, or `bun`/`node` under the current mise data directory) ahead of
-/// `mise/shims`. Must be called before `HOME`, `XDG_DATA_HOME`, and `MISE_DATA_DIR` are modified.
+/// If `PATH` contains a `mise/shims` directory, promotes any real `mise/installs/.../bin`
+/// directories already on `PATH` (preserving the shell's active/pinned versions) ahead of
+/// `mise/shims`, and only falls back to `<mise_data>/installs/<tool>` for tools not already on
+/// `PATH`. Must be called before `HOME`, `XDG_DATA_HOME`, and `MISE_DATA_DIR` are modified.
 fn prepend_real_mise_install_bins_to_path() {
     let Some(raw_path) = env::var_os("PATH") else {
         return;
@@ -317,7 +376,7 @@ fn prepend_real_mise_install_bins_to_path() {
         }
     };
 
-    // Promote any mise/installs/<tool>/<ver>/bin entries already present on PATH.
+    // First: promote any active mise/installs/<tool>/<ver>/bin entries already on PATH.
     for dir in &entries {
         let s = dir.to_string_lossy();
         if s.contains("/mise/installs/") || s.contains("\\mise\\installs\\") {
@@ -325,7 +384,15 @@ fn prepend_real_mise_install_bins_to_path() {
         }
     }
 
-    // Also resolve installed bun/node binaries from the active mise data directory.
+    // Fallback for tools not already present under mise/installs/ on PATH.
+    let has_tool = |promoted: &[PathBuf], tool: &str| {
+        let unix = format!("/mise/installs/{tool}/");
+        let win = format!("\\mise\\installs\\{tool}\\");
+        promoted.iter().any(|dir| {
+            let s = dir.to_string_lossy();
+            s.contains(&unix) || s.contains(&win)
+        })
+    };
     let mise_data = env::var_os("MISE_DATA_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -341,8 +408,18 @@ fn prepend_real_mise_install_bins_to_path() {
                 .map(|v| PathBuf::from(v).join(".local").join("share").join("mise"))
         });
     if let Some(data_dir) = mise_data {
-        for tool in ["bun", "node"] {
+        for (tool, version_env) in [("bun", "MISE_BUN_VERSION"), ("node", "MISE_NODE_VERSION")] {
+            if has_tool(&promoted, tool) {
+                continue;
+            }
             let tool_dir = data_dir.join("installs").join(tool);
+            if let Some(pinned) = env::var_os(version_env).filter(|v| !v.is_empty()) {
+                let pinned_bin = tool_dir.join(pinned).join("bin");
+                if pinned_bin.is_dir() {
+                    push_unique(pinned_bin);
+                    continue;
+                }
+            }
             let latest = tool_dir.join("latest").join("bin");
             if latest.is_dir() {
                 push_unique(latest);
@@ -405,8 +482,8 @@ fn register_cleanup() {
 fn register_cleanup() {}
 
 /// Installs a pre-`main` static constructor that calls [`test_isolation::activate`] for this test
-/// binary, scrubbing user-folder environment variables and isolating `HOME`/`USERPROFILE` to a
-/// fresh temporary folder removed on exit.
+/// binary, scrubbing user-folder and live-server environment variables and isolating
+/// `HOME`/`USERPROFILE` to a freshly created unique temporary folder removed on exit.
 #[macro_export]
 macro_rules! isolate_test_process {
     ($tag:expr) => {
@@ -450,6 +527,8 @@ mod tests {
             "XDG_CONFIG_HOME",
             "XSWAP_HOME",
             "HERMES_HOME",
+            "GHOSTEX_SESSION_TOKEN",
+            "GHOSTEX_GXSERVER_BASE_URL",
         ] {
             assert!(
                 env::var_os(var).is_none(),

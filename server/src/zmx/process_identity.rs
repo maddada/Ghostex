@@ -783,12 +783,13 @@ pub(crate) fn read_omp_terminal_session_identity_from_agent_dir(
 
 fn omp_agent_directory(home_dir: &Path) -> PathBuf {
     if let Some(agent_dir) =
-        ghostex_paths::env_dir_for_home_expanding_tilde(home_dir, "PI_CODING_AGENT_DIR")
+        ghostex_paths::env_dir_for_home_expanding_tilde_or_relative(home_dir, "PI_CODING_AGENT_DIR")
     {
         return agent_dir;
     }
-    let config_dir = ghostex_paths::env_dir_for_home_expanding_tilde(home_dir, "PI_CONFIG_DIR")
-        .unwrap_or_else(|| home_dir.join(".omp"));
+    let config_dir =
+        ghostex_paths::env_dir_for_home_expanding_tilde_or_relative(home_dir, "PI_CONFIG_DIR")
+            .unwrap_or_else(|| home_dir.join(".omp"));
     config_dir.join("agent")
 }
 

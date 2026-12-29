@@ -1,15 +1,17 @@
-//! Strips user-folder environment variables and redirects `HOME`/`USERPROFILE` to a fresh
-//! temporary folder for every test command `cargo xtask` launches (`test`, `web-test`), as well
-//! as for `xtask`'s own unit tests.
+//! Strips user-folder and live-server environment variables and redirects `HOME`/`USERPROFILE` to
+//! a freshly created unique temporary folder for every test command `cargo xtask` launches
+//! (`test`, `web-test`), as well as for `xtask`'s own unit tests.
 //!
 //! CDXC:Build 2026-12-29 WHY:
 //! Second lock beside in-process path isolation (`packages/paths/src/test_isolation.rs`) so test
-//! runners never pass host XDG/AppData/Ghostex/agent folder variables down to test suites.
-//! SEE-ALSO: `.cargo/config.toml`, `packages/paths/src/test_isolation.rs`, `tooling/run-clean-test-env.sh`.
+//! runners never pass host XDG/AppData/Ghostex/live-server/agent folder variables down to test
+//! suites.
+//! SEE-ALSO: `.cargo/config.toml`, `packages/paths/src/test_isolation.rs`, `tooling/run-clean-test-env.sh`, `tooling/test-env-guard.test.mjs`.
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -32,6 +34,16 @@ const ISOLATED_FOLDER_ENV_VARS: &[&str] = &[
     "GHOSTEX_AGENT_HOOK_STATE_DIR",
     "GHOSTEX_LIVE_PAGES_DIR",
     "GHOSTEX_TAILCAT_BIN",
+    "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE",
+    "GHOSTEX_GXSERVER_BASE_URL",
+    "GHOSTEX_GXSERVER_DEV_PORT",
+    "GHOSTEX_SESSION_TOKEN",
+    "GHOSTEX_GLOBAL_SESSION_REF",
+    "GHOSTEX_SESSION_ID",
+    "GHOSTEX_NATIVE_SESSION_ID",
+    "GHOSTEX_SESSION_STATE_FILE",
+    "GHOSTEX_PROMPT_HANDSHAKE_DIR",
+    "GHOSTEX_QUICK_COMPACT_DIR",
     "CODEX_HOME",
     "CLAUDE_CONFIG_DIR",
     "CLAUDE_SECURESTORAGE_CONFIG_DIR",
@@ -80,19 +92,39 @@ impl Drop for IsolatedTestHome {
     }
 }
 
-/// Drops all user-folder variables from `command`, preserves existing toolchain caches
-/// (`CARGO_HOME`, `RUSTUP_HOME`, `BUN_INSTALL`) if unset, and points `HOME` and `USERPROFILE` at
-/// a fresh temporary directory owned by the returned guard.
-pub fn isolate_command(command: &mut Command) -> Res<IsolatedTestHome> {
-    let stamp = SystemTime::now()
+fn create_unique_temp_dir(prefix: &str) -> io::Result<PathBuf> {
+    let temp_dir = env::temp_dir();
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_nanos();
-    let dir = env::temp_dir().join(format!(
-        "ghostex-xtask-test-home-{}-{stamp}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir)?;
+        .as_nanos() as u64;
+    let marker = 0_u8;
+    let addr = (&marker as *const u8) as usize as u64;
+    let mut seed =
+        nanos ^ addr.rotate_left(17) ^ u64::from(pid).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for attempt in 0..64_u32 {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let candidate = temp_dir.join(format!("{prefix}-{pid}-{:016x}", seed ^ u64::from(attempt)));
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "exhausted unique test temp directory candidates",
+    ))
+}
+
+/// Drops all user-folder and live-server variables from `command`, preserves existing toolchain
+/// caches (`CARGO_HOME`, `RUSTUP_HOME`, `BUN_INSTALL`) if unset, and points `HOME` and
+/// `USERPROFILE` at a fresh unique temporary directory owned by the returned guard.
+pub fn isolate_command(command: &mut Command) -> Res<IsolatedTestHome> {
+    let dir = create_unique_temp_dir("ghostex-xtask-test-home")?;
 
     if let Some(orig_home) = env::var_os("HOME")
         .filter(|value| !value.is_empty())
@@ -132,7 +164,7 @@ fn path_with_promoted_mise_installs() -> Option<std::ffi::OsString> {
         dir.file_name().is_some_and(|n| n == "shims")
             && dir
                 .parent()
-                .and_then(std::path::Path::file_name)
+                .and_then(Path::file_name)
                 .is_some_and(|n| n == "mise")
     });
     if !has_mise_shims {
@@ -150,6 +182,14 @@ fn path_with_promoted_mise_installs() -> Option<std::ffi::OsString> {
             push_unique(dir.clone());
         }
     }
+    let has_tool = |promoted: &[PathBuf], tool: &str| {
+        let unix = format!("/mise/installs/{tool}/");
+        let win = format!("\\mise\\installs\\{tool}\\");
+        promoted.iter().any(|dir| {
+            let s = dir.to_string_lossy();
+            s.contains(&unix) || s.contains(&win)
+        })
+    };
     let mise_data = env::var_os("MISE_DATA_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -165,8 +205,18 @@ fn path_with_promoted_mise_installs() -> Option<std::ffi::OsString> {
                 .map(|v| PathBuf::from(v).join(".local").join("share").join("mise"))
         });
     if let Some(data_dir) = mise_data {
-        for tool in ["bun", "node"] {
+        for (tool, version_env) in [("bun", "MISE_BUN_VERSION"), ("node", "MISE_NODE_VERSION")] {
+            if has_tool(&promoted, tool) {
+                continue;
+            }
             let tool_dir = data_dir.join("installs").join(tool);
+            if let Some(pinned) = env::var_os(version_env).filter(|v| !v.is_empty()) {
+                let pinned_bin = tool_dir.join(pinned).join("bin");
+                if pinned_bin.is_dir() {
+                    push_unique(pinned_bin);
+                    continue;
+                }
+            }
             let latest = tool_dir.join("latest").join("bin");
             if latest.is_dir() {
                 push_unique(latest);
@@ -205,17 +255,19 @@ mod xtask_self_isolation {
     static TEST_HOME: OnceLock<PathBuf> = OnceLock::new();
 
     extern "C" fn isolate() {
-        let home = TEST_HOME.get_or_init(|| {
-            env::temp_dir().join(format!("ghostex-tests-xtask-{}", std::process::id()))
-        });
-        if fs::create_dir_all(home).is_ok() {
-            for variable in ISOLATED_FOLDER_ENV_VARS {
-                env::remove_var(variable);
-            }
-            env::set_var("HOME", home);
-            env::set_var("USERPROFILE", home);
-            register_cleanup();
+        let Ok(home) = create_unique_temp_dir("ghostex-tests-xtask") else {
+            return;
+        };
+        let home = TEST_HOME.get_or_init(|| home);
+        if let Some(path) = path_with_promoted_mise_installs() {
+            env::set_var("PATH", path);
         }
+        for variable in ISOLATED_FOLDER_ENV_VARS {
+            env::remove_var(variable);
+        }
+        env::set_var("HOME", home);
+        env::set_var("USERPROFILE", home);
+        register_cleanup();
     }
 
     extern "C" fn cleanup() {

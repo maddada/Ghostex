@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Runs a test command with user-folder environment variables dropped and HOME/USERPROFILE
-# redirected to a fresh temporary directory removed on exit.
+# Runs a test command with user-folder and live-server environment variables dropped and
+# HOME/USERPROFILE redirected to a fresh temporary directory removed on exit.
 #
 # CDXC:Build 2026-12-29 WHY:
 # Second lock beside in-process path isolation (`packages/paths/src/test_isolation.rs`) so
-# test runner scripts and CI jobs never expose host XDG/AppData/agent/Ghostex folders to tests.
-# Existing toolchain homes (CARGO_HOME, RUSTUP_HOME, BUN_INSTALL) are preserved when present so
-# cargo, rustup and bun keep finding their caches while tests run in an empty temporary HOME.
-# SEE-ALSO: .cargo/config.toml, packages/paths/src/test_isolation.rs, tooling/test-env-guard.mjs.
+# test runner scripts and CI jobs never expose host XDG/AppData/agent/Ghostex folders or a live
+# Ghostex server session to tests. Existing toolchain homes (CARGO_HOME, RUSTUP_HOME, BUN_INSTALL)
+# are preserved when present so cargo, rustup and bun keep finding their caches while tests run in
+# an empty temporary HOME.
+# SEE-ALSO: .cargo/config.toml, packages/paths/src/test_isolation.rs, tooling/test-env-guard.mjs, tooling/test-env-guard.test.mjs.
 set -euo pipefail
 
 if [ "$#" -lt 1 ]; then
@@ -28,24 +29,38 @@ if [ -n "$orig_home" ]; then
   fi
 fi
 
-# If PATH puts mise shims ahead of real bun/node installs, promote the real binary dirs
-# before clearing MISE_DATA_DIR/XDG_DATA_HOME/HOME so tools don't trigger a fresh mise install.
+# If PATH puts mise shims ahead of real bun/node installs, resolve the active repo-pinned binaries
+# (via `mise which`, then existing PATH `mise/installs/...` entries) before clearing MISE_DATA_DIR/HOME.
 case ":${PATH:-}:" in
   */mise/shims:*)
-    mise_data="${MISE_DATA_DIR:-${XDG_DATA_HOME:-${orig_home:+$orig_home/.local/share}}/mise}"
     promoted=""
     for tool in bun node; do
-      if [ -d "$mise_data/installs/$tool/latest/bin" ]; then
-        promoted="${promoted:+$promoted:}$mise_data/installs/$tool/latest/bin"
-      elif [ -d "$mise_data/installs/$tool" ]; then
-        for candidate in "$mise_data/installs/$tool"/*/bin; do
-          if [ -d "$candidate" ]; then
-            promoted="${promoted:+$promoted:}$candidate"
-            break
-          fi
-        done
+      resolved=""
+      if command -v mise >/dev/null 2>&1; then
+        resolved="$(mise which "$tool" 2>/dev/null || true)"
+      fi
+      if [ -n "$resolved" ] && [ -x "$resolved" ]; then
+        dir="$(dirname "$resolved")"
+        case ":$promoted:" in
+          *":$dir:"*) ;;
+          *) promoted="${promoted:+$promoted:}$dir" ;;
+        esac
       fi
     done
+    IFS=:
+    for entry in $PATH; do
+      case "$entry" in
+        */mise/installs/*)
+          if [ -d "$entry" ]; then
+            case ":$promoted:" in
+              *":$entry:"*) ;;
+              *) promoted="${promoted:+$promoted:}$entry" ;;
+            esac
+          fi
+          ;;
+      esac
+    done
+    unset IFS
     if [ -n "$promoted" ]; then
       export PATH="$promoted:$PATH"
     fi
@@ -63,6 +78,10 @@ unset \
   GHOSTEX_HOME ghostex_SETTINGS_PATH GHOSTEX_GPUI_CEF_CACHE_DIR \
   GHOSTEX_COMPONENT_STORE_DIR GHOSTEX_ON_DEMAND_CACHE_DIR \
   GHOSTEX_AGENT_HOOK_STATE_DIR GHOSTEX_LIVE_PAGES_DIR GHOSTEX_TAILCAT_BIN \
+  GHOSTEX_GXSERVER_AUTH_TOKEN_FILE GHOSTEX_GXSERVER_BASE_URL GHOSTEX_GXSERVER_DEV_PORT \
+  GHOSTEX_SESSION_TOKEN GHOSTEX_GLOBAL_SESSION_REF GHOSTEX_SESSION_ID \
+  GHOSTEX_NATIVE_SESSION_ID GHOSTEX_SESSION_STATE_FILE \
+  GHOSTEX_PROMPT_HANDSHAKE_DIR GHOSTEX_QUICK_COMPACT_DIR \
   CODEX_HOME CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR CLAUDE_JOB_DIR \
   XSWAP_HOME T3CODE_HOME HERMES_HOME GROK_HOME COPILOT_HOME CURSOR_CONFIG_DIR \
   OPENCODE_CONFIG_DIR KIRO_HOME CODEBUDDY_CONFIG_DIR QODER_CONFIG_DIR \
