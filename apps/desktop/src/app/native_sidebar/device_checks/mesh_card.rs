@@ -66,7 +66,7 @@ impl Status {
         if self.more.is_empty() {
             word.to_owned()
         } else {
-            format!("{word} · {}", self.more)
+            and_also(word, &self.more)
         }
     }
 }
@@ -78,23 +78,35 @@ fn status_of(member: &Listed, about: &Value, my_name: &str, added_by: &[String])
     // Two that look the same are told apart by who added them, and agents that can't be let in
     // from here say where they can, online or not.
     if member.doubled && !added_by.is_empty() {
-        return says(word, format!("added by {}", names(added_by)));
+        let by = names(added_by);
+        return says(
+            word,
+            ghostex_i18n::tr_args("added by {names}", &[("names", &by)]),
+        );
     }
     if member.off_by_itself {
         return says(
             word,
-            format!("agents turned off on {}", member.member.end.name),
+            ghostex_i18n::tr_args(
+                "agents turned off on {name}",
+                &[("name", &member.member.end.name)],
+            ),
         );
     }
     let off = member.access != Access::On;
-    let agents = if off { "agents off" } else { "" };
+    let agents = if off {
+        ghostex_i18n::tr("agents off")
+    } else {
+        ""
+    };
     if !online {
         return match about["lastHeardMs"].as_i64() {
             // Just added, or this computer hasn't reached it since Ghostex started here.
             None => says("Not connected yet", agents.into()),
-            Some(_) if about["upToDate"] != true => {
-                says(word, "gets your changes when it’s back".into())
-            }
+            Some(_) if about["upToDate"] != true => says(
+                word,
+                ghostex_i18n::tr("gets your changes when it’s back").into(),
+            ),
             Some(at) => says(
                 word,
                 format!(
@@ -111,11 +123,22 @@ fn status_of(member: &Listed, about: &Value, my_name: &str, added_by: &[String])
         return says(word, agents.into());
     }
     match about["agents"].as_str() {
-        Some("vetoed") => says(word, "agents off in its connection settings".into()),
+        Some("vetoed") => says(
+            word,
+            ghostex_i18n::tr("agents off in its connection settings").into(),
+        ),
         Some("checking") => says("Checking…", String::new()),
-        Some("unset" | "offHere") => says(word, format!("agents off on {my_name}")),
+        Some("unset" | "offHere") => says(
+            word,
+            ghostex_i18n::tr_args("agents off on {name}", &[("name", my_name)]),
+        ),
         _ => says(word, String::new()),
     }
+}
+
+/// `line` with `more`, which is translated already, after it.
+fn and_also(line: &str, more: &str) -> String {
+    format!("{} · {more}", ghostex_i18n::tr(line))
 }
 
 /// "A", "A and B", "A, B and C".
@@ -596,7 +619,7 @@ impl GhostexGpuiApp {
             status.line(wrong)
         };
         if hidden {
-            line += " · hidden from the sidebar";
+            line = and_also(&line, ghostex_i18n::tr("hidden from the sidebar"));
         }
         let mut menu = self.saved_rows(c, machine);
         if off_here {
@@ -926,10 +949,10 @@ impl GhostexGpuiApp {
                 "Not connected to your others".to_owned()
             };
             if !this && !c.air && super::removal::agents_off(&computer.id) {
-                line += " · agents off";
+                line = and_also(&line, ghostex_i18n::tr("agents off"));
             }
             if hidden {
-                line += " · hidden from the sidebar";
+                line = and_also(&line, ghostex_i18n::tr("hidden from the sidebar"));
             }
             if !this {
                 if !menu.is_empty() {
