@@ -1,7 +1,9 @@
 //! The two dropdowns people come to Settings > Agents for, on an agent's row in the list and on its
 //! own page: the model new chats start on, and what the agent may do without asking.
 use super::super::super::catalog::SettingOption;
-use super::super::super::fields::{settings_select, settings_select_described};
+use super::super::super::fields::{
+    fitted_select_width, settings_select, settings_select_described,
+};
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::default_model_picker::DefaultModelRow;
@@ -11,8 +13,16 @@ use gpui::{AnyElement, Context, SharedString, Window};
 use serde_json::Value;
 
 /// How wide the two are on a row of the list, and the gap between them.
-pub(super) const ROW_MODEL_WIDTH: f32 = 196.0;
+/// What it may do grows with the app's language ([`AgentsTab::permission_width`]).
+/// The model's fits "Gemini 4 Neon · Medium", and gives way to the least where a longer language
+/// needs the room.
+pub(super) const ROW_MODEL_WIDTH: f32 = 215.0;
+pub(super) const ROW_MODEL_WIDTH_LEAST: f32 = 196.0;
+/// The same on an agent's own page, with its logo.
+pub(super) const PAGE_MODEL_WIDTH: f32 = 240.0;
 pub(super) const ROW_PERMISSION_WIDTH: f32 = 190.0;
+/// "Ask for risky things" in the longest language fits.
+const PERMISSION_WIDTH_MAX: f32 = 290.0;
 pub(super) const ROW_CONTROL_GAP: f32 = 10.0;
 
 pub(super) enum ModelControl {
@@ -46,6 +56,38 @@ impl AgentsTab {
         ghostex_settings_catalog::permission_level::computer_level(self.store.read(cx).settings())
             .label()
             .to_string()
+    }
+
+    /// The one width at which none of these agents' dropdowns for what they may do cuts off its
+    /// words: some languages need more than `least`.
+    pub(super) fn permission_width<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a AgentButton>,
+        least: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> f32 {
+        let every_agent = self.every_agents_permission(cx);
+        let words: Vec<String> = agents
+            .into_iter()
+            .map(|agent| {
+                if follows_every_agent(agent) {
+                    return every_agent.clone();
+                }
+                let mode = permission_mode(agent);
+                permission_mode_options(&agent.agent_id, agent.icon.as_deref(), &every_agent)
+                    .into_iter()
+                    .find(|(option, _)| option.value == mode)
+                    .map(|(option, _)| option.label)
+                    .unwrap_or_default()
+            })
+            .collect();
+        fitted_select_width(
+            words.iter().map(String::as_str),
+            least,
+            PERMISSION_WIDTH_MAX,
+            window,
+        )
     }
 
     /// The dropdown for what an agent may do. While the agent follows Agent Permissions it reads

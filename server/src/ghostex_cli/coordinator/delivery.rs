@@ -84,6 +84,7 @@ pub(super) fn confirm_brief_started(
     });
     let mut read = target.clone();
     read["limit"] = json!(30);
+    read["omitPictures"] = json!(true);
     // A thread created for this brief has no transcript rows of its own before it.
     let before = agents::TranscriptRows::Known(Default::default());
     let started = Instant::now();

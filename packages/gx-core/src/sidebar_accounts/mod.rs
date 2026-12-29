@@ -67,6 +67,13 @@ pub enum AccountMenuStep {
         session: SessionKey,
         progress: Option<Value>,
     },
+    /// A picked account is being switched to, or that is over: `failed` with the reason when the
+    /// old account stays. The menu closed on the pick, so nothing else says it.
+    Switching {
+        session: SessionKey,
+        over: bool,
+        failed: Option<String>,
+    },
 }
 
 /// An account call and what its answer needs to be applied.

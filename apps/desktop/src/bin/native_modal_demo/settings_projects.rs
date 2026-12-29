@@ -141,6 +141,10 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Valu
                 "personal": { "workspaceId": "personal", "name": "Personal" }
             }
         } }),
+        "/api/projectLeads" if params["op"] == "set" && params["on"] == true => {
+            json!({ "projectIds": [params["projectId"]] })
+        }
+        "/api/projectLeads" => json!({ "projectIds": [] }),
         "/api/setLinearApiKey" => json!({
             "configured": true,
             "account": { "name": "Sam Rivers", "organization": "Harbour" },

@@ -27,8 +27,16 @@ pub(super) fn parse_dsh_record(builder: &mut TranscriptBuilder, line: &str) {
 
 /// Command Code session entries (`session_chat_decode_commandcode.rs`); one entry can hold the
 /// thinking and the reply of a step.
-pub(super) fn parse_commandcode_record(builder: &mut TranscriptBuilder, line: &str) {
-    for message in crate::session_chat::decode_commandcode_transcript_entry(line, "command-code") {
+pub(super) fn parse_commandcode_record(
+    builder: &mut TranscriptBuilder,
+    line: &str,
+    pictures: crate::session_chat::DecodePictures,
+) {
+    for message in crate::session_chat::decode_commandcode_transcript_entry_with_pictures(
+        line,
+        "command-code",
+        pictures,
+    ) {
         parse_normalized_record(builder, message);
     }
 }

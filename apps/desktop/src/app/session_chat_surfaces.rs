@@ -687,6 +687,7 @@ impl GhostexGpuiApp {
             let params = serde_json::json!({
                 "projectId": project_id,
                 "sessionId": gxserver_session_id,
+                "omitPictures": true,
             });
             let read = background
                 .spawn(async move {

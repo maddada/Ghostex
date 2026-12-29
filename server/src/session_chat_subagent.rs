@@ -12,13 +12,13 @@ use crate::server::{
     domain_error_response, read_runtime_text, routed_json, AppState, RoutedResponse,
 };
 use crate::session_chat::{
-    resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path,
+    resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path, DecodePictures,
     SessionChatTranscriptAgent,
 };
 use crate::session_chat_follower::{
     session_chat_agent_for_session, session_chat_display_agent_for_session,
 };
-use crate::session_chat_tail::{read_session_chat_tail_page, SessionChatTailPage};
+use crate::session_chat_tail::{read_session_chat_tail_page_with_pictures, SessionChatTailPage};
 use crate::storage::open_gxserver_database;
 
 #[path = "session_chat_subagent_fleet.rs"]
@@ -214,6 +214,7 @@ fn claude_child(root: &Path, selector: &str) -> anyhow::Result<ChildTranscript> 
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_read_subagent(
     state: &AppState,
     endpoint_path: String,
@@ -223,6 +224,7 @@ pub(crate) async fn handle_read_subagent(
     selector: &str,
     limit: usize,
     before_offset: Option<u64>,
+    pictures: DecodePictures,
 ) -> RoutedResponse {
     let resolved = (|| {
         let db = open_gxserver_database(&state.paths).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -352,7 +354,8 @@ pub(crate) async fn handle_read_subagent(
             _ => claude_child(&root, &selector)?,
         };
         let newest = before_offset.is_none();
-        let page = read_session_chat_tail_page(family, &child.path, limit, before_offset)?;
+        let page =
+            read_session_chat_tail_page_with_pictures(family, &child.path, limit, before_offset, pictures)?;
         match &*page {
             SessionChatTailPage::NotFound => anyhow::bail!("This subagent's transcript is not available yet."),
             SessionChatTailPage::Page { messages, lifecycle, has_more, before_offset, .. } => {
