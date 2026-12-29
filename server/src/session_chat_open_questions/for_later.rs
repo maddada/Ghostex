@@ -7,7 +7,8 @@ use super::*;
 /// (the SessionStatus 2026-10-27 DECISION in gx-chat-core's questions/later.rs).
 pub(super) const LATER_KEY: &str = "sessionChatQuestionsForLater";
 
-/// Lets `change` edit the For later list and the snoozes' ends as they are now.
+/// Lets `change` edit the For later list and the snoozes' ends as they are now, and tells the
+/// chat's clients. `false` when it left both as they were.
 ///
 /// CDXC:SessionChat 2026-12-29 WHY:
 /// Both are read inside the write transaction that writes them back, so a refresh or an import never writes a click away, nor a click them. No lock of its own beside it: an import, which holds the database for its whole move, would wait for a click that holds the lock, and the click for the database.
@@ -17,9 +18,9 @@ pub(super) fn change_later(
     project_id: &str,
     session_id: &str,
     change: impl FnOnce(&mut Vec<String>, &mut Map<String, Value>),
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let own = db.is_autocommit();
-    let listed = crate::coordinators::in_write_transaction(db, |db| {
+    let changed = crate::coordinators::in_write_transaction(db, |db| {
         let before = read_id_list(db, project_id, session_id, LATER_KEY);
         let ends_before = read_until(db, project_id, session_id);
         let mut ids = before.clone();
@@ -33,12 +34,12 @@ pub(super) fn change_later(
         if ids != before {
             write_later(state, db, project_id, session_id, &ids).map_err(failed)?;
         }
-        Ok(ids != before)
+        Ok(ids != before || ends != ends_before)
     })?;
-    if own && listed {
+    if own && changed {
         emit_id_list_changed(state, db, project_id, session_id);
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// When each snoozed form or page comes back (epoch ms), by id; one put off For later with no end
@@ -203,8 +204,7 @@ pub(crate) fn set_later(
     }
     // A snooze's end, or none for For later with no end; back to unanswered forgets it.
     let ends_at = snooze_end.filter(|_| later);
-    let mut known = false;
-    change_later(state, &db, project_id, session_id, |ids, ends| {
+    let changed = change_later(state, &db, project_id, session_id, |ids, ends| {
         ends.retain(|_, at| at.as_i64().is_some_and(|at| at > now_ms()));
         match ends_at {
             Some(at) => {
@@ -214,10 +214,9 @@ pub(crate) fn set_later(
                 ends.remove(id);
             }
         }
-        known = ids.iter().any(|known| known == id);
         if !later {
             ids.retain(|known| known != id);
-        } else if !known {
+        } else if !ids.iter().any(|known| known == id) {
             ids.push(id.to_string());
             if ids.len() > LATER_LIMIT {
                 ids.drain(..ids.len() - LATER_LIMIT);
@@ -274,8 +273,7 @@ pub(crate) fn set_later(
     }
     // The bell and the app icon count without what is snoozed.
     crate::notification_feed::broadcast_notification_feed_changed(state);
-    // A snooze again on one already put off still updates its end above; tell the clients.
-    if known == later && ends_at.is_none() {
+    if !changed {
         return Ok(());
     }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -323,7 +321,8 @@ pub(super) fn forget_later(
 ) -> anyhow::Result<()> {
     change_later(state, db, project_id, session_id, |ids, _| {
         ids.retain(|id| !dropped.contains(id));
-    })
+    })?;
+    Ok(())
 }
 
 /// Every session that put page `id` off For later (page ids are 32 random hex characters).
@@ -365,7 +364,8 @@ pub(crate) fn carry_later(
         }
         ids.retain(|id| id != old);
         ids.push(newest.to_string());
-    })
+    })?;
+    Ok(())
 }
 
 /// A form or page the user put off.
@@ -414,7 +414,8 @@ pub(crate) fn put_off_here(
                 ends.insert(put_off.id.clone(), json!(at));
             }
         }
-    })
+    })?;
+    Ok(())
 }
 
 /// The ids whose snooze has not ended yet, from a `LATER_UNTIL_KEY` object.
