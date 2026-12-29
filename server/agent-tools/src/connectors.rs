@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::claude_daemon::{self, DaemonResolution, SessionsDirStamp};
+use crate::claude_daemon::{self, SessionsDirStamp};
 use crate::link::{CallError, Link, ResolvedTarget};
 use crate::stdio::McpStdio;
 
@@ -182,12 +182,13 @@ impl Server {
                     last_sessions_stamp = Some(current_stamp);
                     last_full_scan = Some(Instant::now());
 
-                    let (current_key, next_viewer) = match server.link.resolve_daemon_session() {
-                        Some(DaemonResolution::Attached(attached)) => {
-                            let start = claude_daemon::process_started_at_ms(attached.viewer_pid);
-                            (Some(attached.key()), Some((attached.viewer_pid, start)))
+                    let (current_key, next_viewer) = match server.link.resolve_daemon_watch_state()
+                    {
+                        (key, Some(viewer_pid)) => {
+                            let start = claude_daemon::process_started_at_ms(viewer_pid);
+                            (key, Some((viewer_pid, start)))
                         }
-                        _ => (None, None),
+                        (key, None) => (key, None),
                     };
                     known_viewer = next_viewer;
                     server.set_daemon_attached(current_key.clone());
@@ -227,9 +228,6 @@ impl Server {
                         if now != seen {
                             server.relist_if_changed();
                         }
-                    }
-                    Err(CallError::Refused(_)) if server.link.is_claude_daemon() => {
-                        server.set_daemon_attached(None);
                     }
                     Err(_) => {
                         std::thread::sleep(pause);
@@ -572,13 +570,15 @@ fn handle(server: &Arc<Server>, message: Value) {
 }
 
 pub fn run() {
+    let link = Link::from_env();
+    let initial_attached = link.fallback_session_key();
     let server = Arc::new(Server {
-        link: Link::from_env(),
+        link,
         stdio: McpStdio::new(),
         calls: Mutex::new(HashMap::new()),
         watching_tools: AtomicBool::new(false),
         listed: Mutex::new(None),
-        daemon_attached: (Mutex::new(None), Condvar::new()),
+        daemon_attached: (Mutex::new(initial_attached), Condvar::new()),
         revision: AtomicU64::new(0),
         portable_schemas: AtomicBool::new(false),
     });

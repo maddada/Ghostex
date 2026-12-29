@@ -90,38 +90,6 @@ pub enum DaemonResolution {
     },
 }
 
-impl DaemonResolution {
-    /// Clear, plain-language refusal when a daemon-hosted call cannot be attributed to a single
-    /// Ghostex chat; `None` when not daemon-hosted or cleanly attached.
-    pub fn refusal_message(&self) -> Option<String> {
-        match self {
-            DaemonResolution::NotDaemonHosted | DaemonResolution::Attached(_) => None,
-            DaemonResolution::Unattached {
-                job: Some(job),
-                watched_unknown_viewer: true,
-            } => Some(format!(
-                "Ghostex can't tell which chat this background Claude session is open in, so it refused the request. Open it directly in a Ghostex chat with `claude attach {job}` and try again."
-            )),
-            DaemonResolution::Unattached {
-                job: Some(job),
-                watched_unknown_viewer: false,
-            } => Some(format!(
-                "This background Claude chat isn't open in any Ghostex chat right now, so it refused the request. Open it in a Ghostex chat with `claude attach {job}` and try again."
-            )),
-            DaemonResolution::Unattached { job: None, .. } => Some(
-                "Ghostex can't tell which chat this background Claude session belongs to, so it refused the request. Open it directly in a Ghostex chat with `claude attach <id>` and try again."
-                    .to_string(),
-            ),
-            DaemonResolution::OutsideGhostex { job } => Some(format!(
-                "This background Claude chat is open outside Ghostex, so Ghostex tools and connectors can't run here. Open it in a Ghostex chat with `claude attach {job}` and try again."
-            )),
-            DaemonResolution::Ambiguous { job, .. } => Some(format!(
-                "This background Claude chat ({job}) is open in more than one terminal or Ghostex chat, so Ghostex can't tell which chat's connectors and approval cards to use. Detach it from the other terminal and try again."
-            )),
-        }
-    }
-}
-
 /// Process-table queries needed for daemon detection and pane resolution; mocked in unit tests.
 pub trait ProcessInspector {
     fn current_pid(&self) -> u32;

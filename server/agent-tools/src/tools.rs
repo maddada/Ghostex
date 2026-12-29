@@ -190,31 +190,33 @@ impl Server {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(target) = target.filter(|target| target.from_claude_daemon) {
-            command
-                .env_remove("GHOSTEX_NATIVE_SESSION_ID")
-                .env_remove("ZMX_SESSION")
-                .env_remove("GHOSTEX_SESSION_STATE_FILE")
-                .env_remove("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
-                .env_remove("GHOSTEX_HOME")
-                .env_remove("GHOSTEX_GXSERVER_DEV_PORT")
-                .env("GHOSTEX_DAEMON_TARGET_BOUND", "1")
-                .env("GHOSTEX_SESSION_TOKEN", &target.token)
-                .env("GHOSTEX_GXSERVER_BASE_URL", &target.base_url);
-            if let Some(global_ref) = &target.caller_session {
-                command.env("GHOSTEX_GLOBAL_SESSION_REF", global_ref);
-            }
-            if let Some(zmx_session) = &target.zmx_session {
-                command.env("GHOSTEX_SESSION_ID", zmx_session);
-            }
-            if let Some(auth_file) = &target.auth_token_file {
-                command.env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", auth_file);
-            }
-            if let Some(home) = &target.ghostex_home {
-                command.env("GHOSTEX_HOME", home);
-            }
-            if let Some(dev_port) = &target.dev_port {
-                command.env("GHOSTEX_GXSERVER_DEV_PORT", dev_port);
+        if self.link.is_claude_daemon() {
+            if let Some(target) = target {
+                command
+                    .env_remove("GHOSTEX_NATIVE_SESSION_ID")
+                    .env_remove("ZMX_SESSION")
+                    .env_remove("GHOSTEX_SESSION_STATE_FILE")
+                    .env_remove("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
+                    .env_remove("GHOSTEX_HOME")
+                    .env_remove("GHOSTEX_GXSERVER_DEV_PORT")
+                    .env("GHOSTEX_DAEMON_TARGET_BOUND", "1")
+                    .env("GHOSTEX_SESSION_TOKEN", &target.token)
+                    .env("GHOSTEX_GXSERVER_BASE_URL", &target.base_url);
+                if let Some(global_ref) = &target.caller_session {
+                    command.env("GHOSTEX_GLOBAL_SESSION_REF", global_ref);
+                }
+                if let Some(zmx_session) = &target.zmx_session {
+                    command.env("GHOSTEX_SESSION_ID", zmx_session);
+                }
+                if let Some(auth_file) = &target.auth_token_file {
+                    command.env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", auth_file);
+                }
+                if let Some(home) = &target.ghostex_home {
+                    command.env("GHOSTEX_HOME", home);
+                }
+                if let Some(dev_port) = &target.dev_port {
+                    command.env("GHOSTEX_GXSERVER_DEV_PORT", dev_port);
+                }
             }
         }
         #[cfg(unix)]
