@@ -224,6 +224,9 @@ pub(crate) struct PageFind {
     state: GpuiBrowserFindState,
     /// Brings what a Live page found (its query, how many, which one) to the view that owns this.
     found: Option<LivePageFound>,
+    /// Lives until the bar closes, which it also does when another page comes: an answer asked for
+    /// before is dropped then.
+    opened: Rc<()>,
 }
 
 type LivePageFound = Rc<dyn Fn(String, i32, i32, &mut App)>;
@@ -368,21 +371,37 @@ impl PageFind {
     }
 
     /// Runs `script` in a Live page and shows what it found then, unless the reader looks for
-    /// something else by the time it answers.
+    /// something else by the time it answers. Stays on for the count: the page can change while
+    /// the bar is open. The next `script` takes over from it (`changed` in live_page_find.js).
     fn ask_live_page(&self, surface: &Entity<CefSurface>, script: String, cx: &mut App) {
         let Some(found) = self.found.clone() else {
             return;
         };
         let script = format!("{script}\nwindow.__gxFind?.found() ?? ''");
-        let Some(mut pending) = surface.read(cx).evaluate_page_script(&script) else {
-            return;
-        };
+        // At once, so a bar that closes next still takes the marks off after it.
+        let mut asked = surface.read(cx).evaluate_page_script(&script);
+        let opened = Rc::downgrade(&self.opened);
+        let surface = surface.downgrade();
         cx.spawn(async move |cx| {
-            let answer = (&mut pending.settled).await.ok().flatten();
-            drop(pending);
-            let answer = answer.and_then(|answer| serde_json::from_str(&answer).ok());
-            if let Some((query, count, at)) = answer {
+            while let Some(mut pending) = asked {
+                let answer = (&mut pending.settled).await.ok().flatten();
+                drop(pending);
+                let Some(answer) = answer else {
+                    return;
+                };
+                let Ok((query, count, at)) = serde_json::from_str(&answer) else {
+                    return;
+                };
+                if opened.strong_count() == 0 {
+                    return;
+                }
                 cx.update(|cx| found(query, count, at, cx));
+                let known = serde_json::Value::from(answer);
+                let script = format!("window.__gxFind?.changed({known}) ?? ''");
+                asked = surface
+                    .read_with(cx, |surface, _| surface.evaluate_page_script(&script))
+                    .ok()
+                    .flatten();
             }
         })
         .detach();
