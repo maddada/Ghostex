@@ -873,6 +873,22 @@ fn computers(c: &Checks) -> Vec<Computer> {
     }
     result
 }
+/// Takes a saved entry that is forgotten now off the page, so nothing still lists it while the page
+/// asks the others again.
+#[cfg(not(ghostex_web))]
+fn drop_saved(c: &mut Checks, id: &str) {
+    if let Some(i) = c.sources.iter().position(|v| v.as_deref() == Some(id)) {
+        c.sources.remove(i);
+        if i < c.reports.len() {
+            c.reports.remove(i);
+        }
+    }
+    if let Some((_, Ok(data))) = c.reports.first_mut()
+        && let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut)
+    {
+        devices.retain(|row| row["kind"] != "computer" || row["machineId"] != id);
+    }
+}
 fn local_id(id: &str) -> bool {
     id == ghostex_gx_core::LOCAL_MACHINE_ID
 }
