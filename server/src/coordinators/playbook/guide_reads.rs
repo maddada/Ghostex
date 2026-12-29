@@ -285,8 +285,9 @@ pub(crate) fn in_write_transaction<T>(
 }
 
 /// Moves a coordinator's guide records (its last read and the last note it was told about) from
-/// session `from` to session `to`, when `to` has none of its own: a restored coordinator and a
-/// Chief of Staff's new chat keep their place, and the old key stops holding a guide text.
+/// session `from` to session `to`, replacing any stale record at `to`: a restored coordinator, a
+/// moved coordinator and a Chief of Staff's new chat keep their place, and the old key stops
+/// holding a guide text.
 pub fn carry_guide_records(
     db: &Connection,
     from: &SessionKey,
@@ -297,16 +298,23 @@ pub fn carry_guide_records(
     }
     in_write_transaction(db, |db| {
         super::control::carry(db, from, to)?;
+        let from_k = guide_read_key(from);
+        let to_k = guide_read_key(to);
         for metadata_key in [GUIDE_READS_METADATA_KEY, GUIDE_NOTES_METADATA_KEY] {
             let mut records = read_metadata(db, metadata_key)?;
             let Some(records_map) = records.as_object_mut() else {
                 continue;
             };
-            let Some(value) = records_map.remove(&guide_read_key(from)) else {
-                continue;
+            let removed_to = records_map.remove(&to_k).is_some();
+            let moved = if let Some(value) = records_map.remove(&from_k) {
+                records_map.insert(to_k.clone(), value);
+                true
+            } else {
+                false
             };
-            records_map.entry(guide_read_key(to)).or_insert(value);
-            write_metadata(db, metadata_key, &records)?;
+            if moved || removed_to {
+                write_metadata(db, metadata_key, &records)?;
+            }
         }
         Ok(())
     })

@@ -6,8 +6,7 @@ use super::ring::percent_ring;
 use super::state::{Board, with_state};
 use super::steps::{Opens, STEPS, Step};
 use crate::{GhostexGpuiApp, app::helpers::*};
-use ghostex_gx_core::MachineId;
-use ghostex_gx_core::extension_panel::panel_project_coordinator;
+use ghostex_gx_core::{MachineId, SessionKey};
 use ghostex_i18n::tr;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -428,14 +427,8 @@ impl GhostexGpuiApp {
                 cx,
             ),
             Opens::Ask(words) => match self.getting_started_coordinator() {
-                Some((project_id, session_id)) => {
-                    self.open_local_chat_with_draft(
-                        &project_id,
-                        &session_id,
-                        tr(words),
-                        window,
-                        cx,
-                    );
+                Some(coordinator) => {
+                    self.open_chat_with_draft(&coordinator, tr(words), window, cx);
                 }
                 None => self.start_new_coordinator_draft(None, cx),
             },
@@ -444,7 +437,7 @@ impl GhostexGpuiApp {
     }
 
     /// The coordinator of the open chat's project, else the one used last on this computer.
-    fn getting_started_coordinator(&self) -> Option<(String, String)> {
+    fn getting_started_coordinator(&self) -> Option<SessionKey> {
         let loaded = self
             .gx_store
             .core
@@ -458,17 +451,18 @@ impl GhostexGpuiApp {
             .filter(|session| session.machine == MachineId::Local)
             .map(|session| session.project_id);
         if let Some(project_id) = here
-            && let Some(session_id) =
-                panel_project_coordinator(&project_id, loaded.server_sessions())
+            && let Some(coordinator) = self.project_coordinator_to_write_to(&project_id)
         {
-            return Some((project_id, session_id));
+            return Some(coordinator);
         }
         loaded
             .server_sessions()
             .into_iter()
             .filter(|session| session.coordinator_role.as_deref() == Some("coordinator"))
             .max_by(|left, right| left.last_active_at.cmp(&right.last_active_at))
-            .map(|session| (session.project_id.clone(), session.session_id.clone()))
+            .map(|session| {
+                SessionKey::local(session.project_id.as_str(), session.session_id.as_str())
+            })
     }
 }
 

@@ -383,6 +383,23 @@ fn read_stashed_prompt_session_owners(db: &Connection) -> Vec<StashedPromptSessi
     rows.filter_map(Result::ok).collect()
 }
 
+/// Whether no prompt is stashed for the row's chat. The counts leave out what can't be read; here
+/// that is an error.
+pub(crate) fn no_prompt_is_stashed(db: &Connection, session: &Value) -> rusqlite::Result<bool> {
+    let mut statement =
+        db.prepare("SELECT projectId, sessionId, agentSessionId FROM stashed_prompts")?;
+    let prompts = statement
+        .query_map([], |row| {
+            Ok(StashedPromptSessionOwner {
+                project_id: row.get(0)?,
+                session_id: row.get(1)?,
+                agent_session_id: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(stashed_prompt_count_for_session(&prompts, session) == 0)
+}
+
 fn stashed_prompt_count_for_session(
     prompts: &[StashedPromptSessionOwner],
     session: &Value,

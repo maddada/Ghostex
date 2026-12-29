@@ -27,7 +27,8 @@ use crate::app::helpers::GpuiWorkspaceTerminalSessionKey;
 #[derive(Default)]
 pub(crate) struct ShownSessionsHost {
     report: ShownSessionsReport,
-    holder_id: Option<String>,
+    /// What gxserver knows this client by, once it reported anything.
+    pub(crate) holder_id: Option<String>,
     renewing: bool,
 }
 
