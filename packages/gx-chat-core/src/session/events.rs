@@ -930,7 +930,10 @@ fn light_seed_settled(
     }
     // A saved copy at the very place Ghostex reports is the chat as it is now, even when no
     // snapshot follows (a resumed subscription that was already current sends none).
-    if state.messages.position.epoch == Some(read.epoch) && state.messages.position.seq == read.seq
+    // Epoch 0 is no place: gxserver answers it for every chat that nothing follows.
+    if read.epoch != 0
+        && state.messages.position.epoch == Some(read.epoch)
+        && state.messages.position.seq == read.seq
     {
         crate::extras::saved_copy::confirmed(state);
     }
@@ -1010,6 +1013,12 @@ fn apply_read_result(
     let folded = fold_state(state.messages.snapshot.as_ref(), StateCarrier::Read(read));
     apply_authoritative(state, read, true, true, context);
     state.messages.snapshot = Some(folded);
+    // CDXC:SessionChat 2026-12-29 WHY: only frames bumped this, so a chat that loaded by its read
+    // alone (a sleeping one: nothing follows it, so no snapshot comes) never got a saved copy and
+    // opened empty the next time its computer was slow. An answer without rows keeps the copy.
+    if !read.messages.is_empty() {
+        state.messages.authoritative_revision += 1;
+    }
     if moved || before != FrameIdentity::capture(state) {
         state.core.request_render();
     }
