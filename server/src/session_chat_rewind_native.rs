@@ -592,12 +592,12 @@ async fn ensure_connected(
             if crate::presentation::effective_lifecycle_state(&reloaded.session) == "running" {
                 return Ok(reloaded);
             }
-        } else if crate::acp::channel::live(&pid, &sid, "state").is_some() {
-            if reload_target(state, &pid, &sid).is_ok_and(|reloaded| {
+        } else if crate::acp::channel::live(&pid, &sid, "state").is_some()
+            && reload_target(state, &pid, &sid).is_ok_and(|reloaded| {
                 crate::presentation::effective_lifecycle_state(&reloaded.session) == "running"
-            }) {
-                return Err(older_ghostex_error(label));
-            }
+            })
+        {
+            return Err(older_ghostex_error(label));
         }
         if let Some(err) = crate::acp::startup_error::get(&pid, &sid) {
             return Err(session_not_running(err.message));
