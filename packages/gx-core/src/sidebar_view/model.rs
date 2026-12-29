@@ -79,6 +79,8 @@ pub(super) struct GroupKey {
     thread_projects: Vec<(usize, String)>,
     /// The rows of chats the user put here whose computer is reached differently, by position.
     rows_out_of_reach: Vec<(usize, bool)>,
+    /// `SessionRow::ghostex_ai_elsewhere`, which moves without the row's own session.
+    ghostex_ai_elsewhere: Vec<super::view::TileStatus>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -1852,6 +1854,11 @@ pub(super) fn group_key(
             .iter()
             .enumerate()
             .filter_map(|(index, row)| Some((index, row.row.is_out_of_reach?)))
+            .collect(),
+        ghostex_ai_elsewhere: plan
+            .rows
+            .iter()
+            .flat_map(|row| row.row.ghostex_ai_elsewhere.iter().copied())
             .collect(),
         section_collapse: inputs
             .ui

@@ -552,6 +552,7 @@ pub(crate) fn session_row(
         machine_short_name: None,
         thread_project: None,
         is_out_of_reach: None,
+        ghostex_ai_elsewhere: Vec::new(),
         worktree: None,
         agentbox: session
             .agentbox

@@ -3,14 +3,15 @@
 //! or its own one under each name.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    MenuRow, MoreMenu, SubPageHeader, settings_more_menu, settings_section, sub_page_header,
+    MenuRow, MoreMenu, SubPageHeader, push_power_user_flags, settings_more_menu, settings_section,
+    sub_page_header,
 };
 use super::super::super::page::PageBlock;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_section};
 use super::items::{ProjectItem, parent_of, project_icon, worktree_label};
 use super::own_values::OwnValue;
-use super::{ProjectsTab, linear_key, views};
+use super::{ProjectsTab, TAB, leads, linear_key, views};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
@@ -27,7 +28,7 @@ const CLOUD_BOX_SECTION: &str = "projectCloudBox";
 pub(super) fn is_project_section(section: &str) -> bool {
     matches!(
         section,
-        SETTINGS_SECTION | CLOUD_BOX_SECTION | "issuesWorkflow"
+        SETTINGS_SECTION | CLOUD_BOX_SECTION | leads::SECTION | "issuesWorkflow"
     )
 }
 
@@ -36,7 +37,12 @@ pub(super) fn is_project_section(section: &str) -> bool {
 pub(super) enum Change {
     Value(OwnValue),
     LinearKey,
-    View { id: String, name: String },
+    View {
+        id: String,
+        name: String,
+    },
+    /// Leads are on for it (leads.rs).
+    Leads,
 }
 
 impl Change {
@@ -46,6 +52,7 @@ impl Change {
             Self::Value(value) => ghostex_i18n::tr(value.label()).to_string(),
             Self::LinearKey => ghostex_i18n::tr(linear_key::LABEL).to_string(),
             Self::View { name, .. } => ghostex_i18n::tr_args("{name} view", &[("name", name)]),
+            Self::Leads => ghostex_i18n::tr("Leads").to_string(),
         }
     }
 }
@@ -98,6 +105,7 @@ impl ProjectsTab {
                 .into_iter()
                 .map(|(id, name)| Change::View { id, name }),
         );
+        changes.extend(self.leads_on(&project.project_id).then_some(Change::Leads));
         changes
     }
 
@@ -109,6 +117,7 @@ impl ProjectsTab {
                 Change::Value(value) => self.save_own_value(project, *value, "", cx),
                 Change::LinearKey => self.remove_own_linear_key(project.project_id.clone(), cx),
                 Change::View { id, .. } => views.push(id.clone()),
+                Change::Leads => self.set_leads(project.project_id.clone(), false, cx),
             }
         }
         self.put_views_back(&views, &project.project_id, cx);
@@ -187,6 +196,17 @@ impl ProjectsTab {
                 settings_section(p, "Views", None, None, rows)
                     .map(|section| PageBlock::section("projectViews", section)),
             );
+        }
+        // A search lists the flags it finds in place; the fold is for browsing.
+        if !search.tab.is_searching || search.row_visible(leads::SECTION, leads::ROW) {
+            let worktree = parent_of(projects, project).is_some();
+            let flags = self.flag_blocks(p, project, worktree, cx);
+            if search.tab.is_searching {
+                blocks.extend(flags);
+            } else {
+                let store = self.store.clone();
+                push_power_user_flags::<Self>(&store, p, TAB, &mut blocks, flags, cx);
+            }
         }
         (blocks, false)
     }
