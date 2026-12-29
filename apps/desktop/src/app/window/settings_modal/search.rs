@@ -427,6 +427,34 @@ pub(crate) fn general_page_of_section(target: &str) -> Option<super::model::Sett
     })
 }
 
+/// How the words of a search changed: typed on, taken back from the end, or replaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchStep {
+    TypedOn,
+    TakenBack,
+    Replaced,
+}
+
+impl SearchStep {
+    pub(crate) fn between(before: &str, after: &str) -> Self {
+        if after.starts_with(before) {
+            Self::TypedOn
+        } else if before.starts_with(after) {
+            Self::TakenBack
+        } else {
+            Self::Replaced
+        }
+    }
+}
+
+/// The page a search opened by itself: the one before it, and how the words came to the name.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenedBySearch {
+    pub(crate) from: super::model::SettingsTabId,
+    pub(crate) page: super::model::SettingsTabId,
+    pub(crate) step: SearchStep,
+}
+
 /// The pages holding a row whose whole name is `query` (in English or the picked language), among
 /// the rows `shown(page, section, key)` says a search may list.
 pub(crate) fn pages_with_row_named(
