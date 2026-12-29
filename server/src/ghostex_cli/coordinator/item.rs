@@ -444,7 +444,7 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         // items waiting on it come back to the coordinator to check and finish (work.rs).
         "delivered" => {
             let event = words.first().cloned().ok_or_else(|| {
-                usage_error("delivered needs the event: release, ota or rebuild (then its name, such as v11.7.1).")
+                usage_error("delivered needs the event: release, ota, rebuild, cloud or pr (then its name, such as v11.7.1).")
             })?;
             params.insert("op".into(), json!("delivered"));
             params.insert("event".into(), json!(event));
@@ -638,17 +638,54 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     }
                 }
                 "wait" => {
-                    let on = repeated(args, "on");
+                    let mut on = repeated(args, "on");
+                    // Convenience flags `--on-cloud [<runId>]` and `--on-pr [<number>]` (WK-2)
+                    // normalize to the same typed waits as `--on cloud[:<runId>]` / `--on pr[:<num>]`.
+                    // If the token after `--on-cloud`/`--on-pr` is a prose wait note (contains
+                    // spaces or isn't an ID/number), treat the flag as bare and keep the note.
+                    let mut extra_note: Option<String> = None;
+                    for (flag_name, prefix) in [("onCloud", "cloud"), ("onPr", "pr")] {
+                        match parsed.flags.0.get(flag_name) {
+                            Some(crate::ghostex_cli::args::FlagValue::Text(val)) => {
+                                let trimmed = val.trim();
+                                let is_target = if prefix == "pr" {
+                                    let digits = trimmed.trim_start_matches('#');
+                                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                                } else {
+                                    !trimmed.is_empty()
+                                        && !trimmed.chars().any(char::is_whitespace)
+                                        && trimmed.bytes().all(|b| {
+                                            b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+                                        })
+                                };
+                                if is_target {
+                                    let norm = if prefix == "pr" {
+                                        trimmed.trim_start_matches('#')
+                                    } else {
+                                        trimmed
+                                    };
+                                    on.push(format!("{prefix}:{norm}"));
+                                } else {
+                                    on.push(prefix.to_string());
+                                    if !trimmed.is_empty() && extra_note.is_none() {
+                                        extra_note = Some(trimmed.to_string());
+                                    }
+                                }
+                            }
+                            Some(_) => on.push(prefix.to_string()),
+                            None => {}
+                        }
+                    }
                     let has_date = params.contains_key("until") || params.contains_key("every");
                     if on.is_empty() && !has_date {
                         return Err(usage_error(
-                            "wait needs --on W12 (an item), --on Q12 (a question), --on release, --on ota, --on rebuild, or a due date (--until YYYY-MM-DD [--every 7d]).",
+                            "wait needs --on W12 (an item), --on Q12 (a question), --on cloud[:<runId>], --on pr[:<num>], --on release, --on ota, --on rebuild, or a due date (--until YYYY-MM-DD [--every 7d]).",
                         ));
                     }
                     if !on.is_empty() {
                         params.insert("on".into(), json!(on));
                     }
-                    if let Some(line) = line {
+                    if let Some(line) = line.or(extra_note) {
                         params.insert("text".into(), json!(line));
                     }
                 }
@@ -870,6 +907,24 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         }
         _ => {
             println!("{name} {}", one_line(&item));
+            if params.get("op").and_then(Value::as_str) == Some("wait") {
+                if let Some(waits) = params.get("on").and_then(Value::as_array) {
+                    let pr_waits: Vec<&str> = waits
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|w| {
+                            crate::coordinators::wait_event(w) == Some("pr")
+                                || crate::coordinators::parse_targeted_external_wait(w)
+                                    .is_some_and(|(kind, _, _)| kind == "pr")
+                        })
+                        .collect();
+                    if !pr_waits.is_empty() {
+                        println!(
+                            "  Note: Ghostex does not poll GitHub PRs automatically; once a worker reports the PR/CI result, clear it with `ghostex coordinator item delivered pr <number>`."
+                        );
+                    }
+                }
+            }
             if agents::text(&item, "statusDelivery") == "held-midstep" {
                 let held: Vec<&str> = item["heldFor"]
                     .as_array()

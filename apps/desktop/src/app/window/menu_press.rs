@@ -137,6 +137,14 @@ pub(crate) fn watch_main_window_presses() -> impl IntoElement {
         .child(tell_popups)
 }
 
+/// The press going on only closes a menu: the keyboard stays where it is, and no text box or page
+/// text takes the press as the start of a selection. Buttons still get their click. For a listener
+/// of the capture phase.
+pub(crate) fn press_only_closes_menu(window: &mut Window, cx: &mut gpui::App) {
+    window.prevent_default();
+    gpui_base::GlobalState::suppress_text_selection(cx);
+}
+
 /// When a menu closed, and the press going on at that moment.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MenuClosed {

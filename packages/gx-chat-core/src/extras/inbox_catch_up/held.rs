@@ -24,10 +24,12 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::effect::Effect;
+use crate::session::persistence::KeptSend;
+use crate::session::sends;
 use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
-use super::super::coordinator_board;
+use super::super::coordinator_board::{self, OnRecord};
 use super::steps::{self, Step};
 use super::Took;
 
@@ -66,6 +68,10 @@ pub struct Held {
     leaves: bool,
     /// The work card shown as answered meanwhile (`coordinator_board::answers`).
     card: Option<String>,
+    /// Its messages in the chat (`session::sends::hold_card`), by their ids in `pending.sends`.
+    bubbles: Vec<String>,
+    /// Its calls as this device's record keeps them while it waits ([`waiting_on_record`]).
+    on_record: Vec<OnRecord>,
 }
 
 /// Where an answer was given.
@@ -116,6 +122,11 @@ pub struct Cancel {
     until_ms: i64,
     /// The reader's Undo, not an answer that was no longer needed.
     undo: bool,
+    /// The typed words of an answer that found its item no longer open, empty for a pick: the
+    /// reader hears that it wasn't sent once gxserver says that its copy did not go out either.
+    unsent: Option<String>,
+    /// That answer's messages in the chat, which stay when its copy did go out.
+    bubbles: Vec<String>,
 }
 
 impl super::CatchUpState {
@@ -206,13 +217,26 @@ fn typed(action: &UserAction) -> Option<&str> {
     match action.kind {
         ActionKind::QuestionsReply => field("reply"),
         ActionKind::InlineAnswerText | ActionKind::RequestPageChanges => field("text"),
-        ActionKind::InboxStatuses if field("answer") == Some("reply") => field("text"),
+        // A comment on a suggestion too (`draft_of`).
+        ActionKind::InboxStatuses if matches!(field("answer"), Some("reply" | "do")) => {
+            field("text")
+        }
         ActionKind::CoordinatorBoardAnswer if field("op") == Some("reply") => field("label"),
         ActionKind::CoordinatorBoardAnswer => field("note"),
         ActionKind::RecentReply if field("op") == Some("reply") => field("text"),
         _ => None,
     }
     .filter(|words| !words.trim().is_empty())
+}
+
+/// The draft the words [`typed`] gives go back to, when it is not the session's one Reply draft: a
+/// queued suggestion's comment stays with its own suggestion.
+fn draft_of(action: &UserAction) -> Option<String> {
+    let field = |name: &str| action.param(name).and_then(Value::as_str);
+    (action.kind == ActionKind::InboxStatuses && field("answer") == Some("do")).then(|| {
+        let key = crate::extras::inbox_statuses::note_key(field("id").unwrap_or_default());
+        crate::extras::suggestion_queue::comment_key(&key)
+    })
 }
 
 /// Puts an answer behind its Undo and moves the run on. `None` when there is nothing to hold (it
@@ -248,10 +272,22 @@ pub(crate) fn hold(
             run_now(&mut probe, &before, context);
         }
     }
+    let drawn_before: Vec<String> = (probe.pending.sends.iter())
+        .map(|entry| entry.id.clone())
+        .collect();
     let effects = run_now(&mut probe, action, context);
     if effects.is_empty() || effects.iter().any(|e| matches!(e, Effect::Toast { .. })) {
         return None;
     }
+    let asked: Vec<u64> = (effects.iter())
+        .filter_map(|effect| match effect {
+            Effect::SendRpc {
+                request_id, method, ..
+            } if is_answer_call(method) => Some(*request_id),
+            _ => None,
+        })
+        .collect();
+    let mut on_record = coordinator_board::of_requests(&probe, &asked);
     let calls: Vec<(ChatRpcMethod, Value, Option<Value>)> = effects
         .into_iter()
         .filter_map(|effect| match effect {
@@ -274,6 +310,9 @@ pub(crate) fn hold(
         .filter(|_| action.kind == ActionKind::CoordinatorBoardAnswer && wait > 0)
         .filter(|key| coordinator_board::show_answered(state, &probe, key))
         .map(str::to_string);
+    let bubbles = (messages_since(&probe, &drawn_before).iter())
+        .filter_map(|text| sends::hold_card(state, context, text))
+        .collect();
     let now = context.now_millis();
     // Never before the one pressed earlier, also when the setting got shorter in between.
     let until_ms = (state.extras.panels.inbox_catch_up.held.last())
@@ -289,6 +328,7 @@ pub(crate) fn hold(
         let send_request_id = name(&body);
         let message_id = then.as_ref().and_then(name);
         let id = format!("catch-up-{:032x}-{now}-{index}", context.random_ids[0]);
+        on_record[index] = on_record[index].take().map(|answer| answer.held_as(&id));
         let request_id = state.core.allocate_request_id();
         state
             .extras
@@ -340,6 +380,8 @@ pub(crate) fn hold(
         title: title.to_string(),
         leaves,
         card,
+        bubbles,
+        on_record: on_record.into_iter().flatten().collect(),
     });
     if from == Place::Run {
         let mut step = Step::new(Took::Held, vec![item.to_string()], &words, title);
@@ -353,6 +395,15 @@ pub(crate) fn hold(
     arm(state, context);
     state.core.request_publish();
     Some(effects)
+}
+
+/// The messages in the chat of `probe` that are not among those `before`. Never told by the number
+/// in their ids: one an earlier run of this chat sent keeps the number it had there.
+fn messages_since(probe: &ChatState, before: &[String]) -> Vec<String> {
+    (probe.pending.sends.iter())
+        .filter(|entry| !entry.id.starts_with("startup:") && !before.contains(&entry.id))
+        .map(|entry| entry.text.clone())
+        .collect()
 }
 
 /// The clock of the answer whose time ends first.
@@ -399,9 +450,12 @@ fn send(state: &mut ChatState, context: &ChatContext, held: Held) -> Vec<Effect>
         coordinator_board::show_open(state, card);
     }
     let Ok(action) = serde_json::from_str::<UserAction>(&held.command) else {
+        drop_bubbles(state, held.bubbles);
         return Vec::new();
     };
-    let mut effects = run_now(state, &action, context);
+    let (mut effects, mut not_taken) = sends::release_cards(state, &held.bubbles, |state| {
+        run_now(state, &action, context)
+    });
     let mut holds = held.holds.into_iter();
     let mut requests = Vec::new();
     let mut retried = false;
@@ -428,8 +482,20 @@ fn send(state: &mut ChatState, context: &ChatContext, held: Held) -> Vec<Effect>
     }
     // Answered meanwhile somewhere else, or no longer there: nothing went out, so neither may the
     // copy.
+    let mut unsent = (effects.is_empty() && (!held.bubbles.is_empty() || typed(&action).is_some()))
+        .then(|| typed(&action).unwrap_or_default().to_string());
     for hold in holds {
         effects.push(cancel(state, hold.id, held.until_ms, false));
+        if let Some(cancel) = state.extras.panels.inbox_catch_up.cancels.last_mut() {
+            cancel.unsent = unsent.take();
+            if cancel.unsent.is_some() {
+                cancel.bubbles = std::mem::take(&mut not_taken);
+            }
+        }
+    }
+    drop_bubbles(state, not_taken);
+    if let Some(words) = unsent {
+        effects.extend(not_sent(&words, NO_LONGER_OPEN));
     }
     if !requests.is_empty() {
         state.extras.panels.inbox_catch_up.sent.push(Sent {
@@ -474,6 +540,9 @@ fn undo(
     let run = &mut state.extras.panels.inbox_catch_up;
     let at = run.held.iter().rposition(which)?;
     let mut held = run.held.remove(at);
+    for bubble in &held.bubbles {
+        sends::drop_send(state, bubble);
+    }
     if let Some(card) = &held.card {
         coordinator_board::show_open(state, card);
     }
@@ -524,26 +593,28 @@ pub(crate) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<Value> {
     let held = (run.held.iter().rev())
         .find(|held| held.from != Place::Run || !run.open)
         .filter(|held| held.until_ms > now_ms)?;
-    let typed = serde_json::from_str::<UserAction>(&held.command)
-        .ok()
-        .and_then(|action| typed(&action).map(str::to_string));
+    let action = serde_json::from_str::<UserAction>(&held.command).ok();
+    let typed = (action.as_ref()).and_then(|action| typed(action).map(str::to_string));
+    let draft = action.as_ref().and_then(draft_of);
     Some(json!({
         "id": held.id,
         "label": held.words,
         "detail": held.title,
         "undoLabel": "Undo",
         "remainingMs": held.until_ms - now_ms,
-        // `typed` goes back into the Reply box of `row`, which the renderer owns.
+        // `typed` goes back into the Reply box of `row`, which the renderer owns, as its `draft`.
         "command": {
-            "type": "inboxCatchUp", "op": "undoHeld", "id": held.id, "typed": typed, "row": held.item,
+            "type": "inboxCatchUp", "op": "undoHeld", "id": held.id, "typed": typed, "row": held.item, "draft": draft,
         },
     }))
 }
 
-/// What was typed for `item` and still waits, for the Undo of the open run.
-pub(super) fn typed_for(state: &ChatState, item: &str) -> Option<String> {
+/// What was typed for `item` and still waits, and the draft it goes back to (`draft_of`), for the
+/// Undo of the open run.
+pub(super) fn typed_for(state: &ChatState, item: &str) -> Option<(String, Option<String>)> {
     let held = (state.extras.panels.inbox_catch_up.held.iter()).find(|held| held.item == item)?;
-    typed(&serde_json::from_str(&held.command).ok()?).map(str::to_string)
+    let action: UserAction = serde_json::from_str(&held.command).ok()?;
+    Some((typed(&action)?.to_string(), draft_of(&action)))
 }
 
 /// The answers ticked on the row `item` when it was answered and undone.
@@ -564,6 +635,29 @@ pub(crate) fn hides(state: &ChatState, item: &str) -> bool {
     (state.extras.panels.inbox_catch_up.held.iter()).any(|held| held.leaves && held.item == item)
 }
 
+/// The waiting answers for this device's record, each with its bubble: without a connection
+/// gxserver has no copy of them, so an app closed inside the wait would lose them. Also when each
+/// can no longer be undone.
+pub(crate) fn waiting_on_record(state: &ChatState) -> Vec<(OnRecord, Option<KeptSend>, i64)> {
+    (state.extras.panels.inbox_catch_up.held.iter())
+        .flat_map(|held| {
+            let bubbles = held.bubbles.iter().map(Some).chain(std::iter::repeat(None));
+            let until = std::iter::repeat(held.until_ms);
+            held.on_record.iter().cloned().zip(bubbles).zip(until)
+        })
+        .map(|((answer, bubble), until_ms)| {
+            let row = bubble.and_then(|id| coordinator_board::row(state, id));
+            (answer, row, until_ms)
+        })
+        .collect()
+}
+
+fn drop_bubbles(state: &mut ChatState, bubbles: Vec<String>) {
+    for bubble in bubbles {
+        sends::drop_send(state, &bubble);
+    }
+}
+
 fn cancel(state: &mut ChatState, hold: String, until_ms: i64, undo: bool) -> Effect {
     let request_id = state.core.allocate_request_id();
     let effect = cancel_call(request_id, &hold);
@@ -572,8 +666,27 @@ fn cancel(state: &mut ChatState, hold: String, until_ms: i64, undo: bool) -> Eff
         request: Some(request_id),
         until_ms: until_ms + COPY_GRACE_MS,
         undo,
+        unsent: None,
+        bubbles: Vec::new(),
     });
     effect
+}
+
+/// An answer that never left: its bubble is gone, so the reader hears why, and typed words are in
+/// the chat box again (`reopen_failed_reply`, CDXC:Coordinators 2026-11-10).
+pub(crate) fn not_sent(words: &str, why: &str) -> Vec<Effect> {
+    let what = if words.is_empty() {
+        "Answer not sent"
+    } else {
+        "Reply not sent"
+    };
+    let message = crate::session::error_card::failure_toast_message(what, why);
+    let back = (!words.is_empty()).then(|| coordinator_board::reply_failed("", words, &message));
+    let toast = Effect::Toast {
+        level: "error".to_string(),
+        message,
+    };
+    std::iter::once(toast).chain(back).collect()
 }
 
 fn cancel_call(request_id: u64, hold: &str) -> Effect {
@@ -583,6 +696,9 @@ fn cancel_call(request_id: u64, hold: &str) -> Effect {
         params: Box::new(json!({ "op": "cancel", "holdId": hold })),
     }
 }
+
+const NO_LONGER_OPEN: &str = "It is no longer open.";
+pub(crate) const MAYBE_SENT: &str = "Couldn't reach Ghostex, so it may still arrive.";
 
 /// The clocks above: the wait ran out, and an Undo that got no answer goes again.
 pub(crate) fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
@@ -637,6 +753,16 @@ fn settle_cancel(
     }
     let cancel = state.extras.panels.inbox_catch_up.cancels.remove(at);
     let went = matches!(outcome, RpcOutcome::Ok { result } if result["sent"] == true);
+    if went {
+        for bubble in &cancel.bubbles {
+            sends::card_went(state, bubble);
+        }
+    } else {
+        drop_bubbles(state, cancel.bubbles);
+    }
+    if let Some(words) = cancel.unsent.filter(|_| !went) {
+        return not_sent(&words, if lost { MAYBE_SENT } else { NO_LONGER_OPEN });
+    }
     let message = match (cancel.undo, went, lost) {
         (true, true, _) => "Too late to undo. Your answer was already sent.",
         (true, _, true) => "Couldn't reach Ghostex to undo. Your answer may have been sent.",

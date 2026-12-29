@@ -1,4 +1,4 @@
-//! The Context group of Antigravity's, OpenCode's and Grok Build's row panels in Settings > Agents:
+//! Long chats on Antigravity's, OpenCode's and Grok Build's pages in Settings > Agents:
 //! Compact idle chats and, while it is on, the agent's own Compact chats above. gxserver sends the
 //! agent's compact command to a long chat that has sat idle (server/src/agents/idle_compaction.rs,
 //! where the user's decisions are). A custom agent that works like one of them follows that agent's
@@ -8,9 +8,9 @@
 //! User (Q290): "it's not clear that this setting is global fam / if it's global has to be somewhere else in the same page / i think we need to do "inherit (200k)" for example by default and then you can change it for each agent if u want". The shared Compact chats above is a row of the page's Defaults card (config.rs), where the page's other every-agent choices are, and each agent that compacts idle chats (Claude Code in claude_context.rs, and the three here) has its own Compact chats above whose first choice is Inherit with the shared value beside it, "Inherit (200K)". It is hidden while that agent's Compact idle chats is off (AGENTS.md, Q3107). Supersedes the size living only in Claude Code's panel (Q3239).
 //! CDXC:AgentProviders 2026-11-30 SEE-ALSO: the search rows in packages/settings-catalog/src/pages/agents.rs, which open the agent's panel when a search finds one of its rows (`search_opens`).
 
-use super::super::super::catalog::{module, settings_catalog};
+use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    RowSpec, SELECT_WIDTH, reset_key, setting_row, settings_select, toggle_field,
+    RowSpec, SELECT_WIDTH, reset_key, setting_row, settings_select_described, toggle_field,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
@@ -19,7 +19,7 @@ use super::model::AgentButton;
 use gpui::{AnyElement, Context, SharedString, Window};
 use serde_json::json;
 
-/// The size every agent shares (config.rs draws it under Defaults).
+/// The size every agent shares (config.rs draws it under For every agent).
 pub(super) const SHARED_COMPACT_ABOVE: &str = "claudeIdleCompactAbove";
 
 /// One agent's switch and its own size.
@@ -37,21 +37,21 @@ const ROWS: [IdleCompactionRow; 3] = [
         key: "antigravityIdleCompaction",
         size_key: "antigravityIdleCompactAbove",
         description: "A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
-        size_description: "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under Defaults.",
+        size_description: "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under For every agent.",
     },
     IdleCompactionRow {
         agent_id: "opencode",
         key: "opencodeIdleCompaction",
         size_key: "opencodeIdleCompactAbove",
         description: "A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
-        size_description: "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults.",
+        size_description: "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under For every agent.",
     },
     IdleCompactionRow {
         agent_id: "grok",
         key: "grokIdleCompaction",
         size_key: "grokIdleCompactAbove",
         description: "A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.",
-        size_description: "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults.",
+        size_description: "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under For every agent.",
     },
 ];
 
@@ -78,7 +78,7 @@ pub(super) fn search_opens(search: &TabSearch) -> Vec<&'static str> {
 }
 
 impl AgentsTab {
-    /// The group's rows, each in the panel's own row shape (`panel_child`).
+    /// The group's rows.
     pub(super) fn idle_compaction_rows(
         &mut self,
         p: &SettingsPalette,
@@ -92,7 +92,7 @@ impl AgentsTab {
             self,
             p,
             row.key,
-            RowSpec::new("Compact idle chats automatically")
+            RowSpec::new("Compact idle chats")
                 .description(row.description)
                 .keyed(&values, row.key),
             on,
@@ -142,7 +142,11 @@ impl AgentsTab {
         }
         let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
         let current = values.choice(size_key, &allowed);
-        let select = settings_select(
+        // Grey while it follows the shared size, like What it may do (row_controls.rs).
+        let quiet = (current == "inherit").then(|| SharedString::from(shared_label));
+        let options: Vec<(SettingOption, Option<String>)> =
+            options.into_iter().map(|option| (option, None)).collect();
+        let select = settings_select_described(
             self,
             p,
             SharedString::from(format!("agent-compact-above-{agent_id}")),
@@ -151,6 +155,7 @@ impl AgentsTab {
             Some(SELECT_WIDTH),
             false,
             None,
+            quiet,
             move |page: &mut Self, value, _window, cx| page.save(size_key, json!(value), cx),
             window,
             cx,

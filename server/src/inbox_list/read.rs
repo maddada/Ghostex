@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::to_bytes;
 use ghostex_gx_chat_core::headless::{offer_of, HeadlessChat};
+use ghostex_gx_protocol::suggestion_ratings;
 use serde_json::{json, Map, Value};
 
 use crate::coordinators::SessionKey;
@@ -305,7 +306,7 @@ pub(crate) fn unread_pings(project_id: &str) -> Vec<(String, Vec<String>)> {
 #[crate::one_copy]
 pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
     let inbox_state = state.clone();
-    let (seen, projects, saved) =
+    let (seen, projects, saved, people) =
         crate::server::blocking_section(move || look_over(&inbox_state)).await?;
     {
         let mut kept = kept()
@@ -338,7 +339,7 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
     for (project_id, rows) in saved {
         own.entry(project_id).or_default().extend(rows);
     }
-    Ok(grouped(state, &seen, &projects, own))
+    Ok(grouped(state, &seen, &projects, own, &people))
 }
 
 /// Every session that may have something open, and the projects by id.
@@ -350,6 +351,7 @@ fn look_over(
         Vec<Seen>,
         Vec<(String, String)>,
         HashMap<String, Vec<Value>>,
+        Vec<Value>,
     ),
     String,
 > {
@@ -381,7 +383,7 @@ fn look_over(
                 })
                 .map(|project| {
                     let name = if crate::no_project::is_no_project_project(project) {
-                        ghostex_gx_core::NO_PROJECT_NAME
+                        ghostex_gx_core::CHATS_NAME
                     } else {
                         text(project, "name")
                     };
@@ -439,7 +441,58 @@ fn look_over(
             eprintln!("Inbox could not read saved answers: {error}");
             HashMap::new()
         }),
+        page_answers(state, &sessions),
     ))
+}
+
+const PAGE_ANSWERS: &str = "page-answers:";
+
+/// The page an item of [`page_answers`] is about.
+pub(crate) fn answered_page(item: &str) -> Option<&str> {
+    item.strip_prefix(PAGE_ANSWERS)
+}
+
+/// One finished item per shared page whose visitors' answers the user has not seen
+/// (visual_pages/answer_notices.rs). Opening its page there shows them, which takes it away.
+fn page_answers(state: &AppState, sessions: &[Value]) -> Vec<Value> {
+    crate::visual_pages::answer_notices(&state.paths.root_dir)
+        .into_iter()
+        .map(|notice| {
+            let of = |session: &&Value| {
+                session["projectId"] == notice["projectId"]
+                    && session["sessionId"] == notice["sessionId"]
+            };
+            let session = sessions.iter().find(of);
+            let page_id = text(&notice, "pageId");
+            let mut item = json!({
+                "id": format!("{PAGE_ANSWERS}{page_id}"),
+                "projectId": notice["projectId"],
+                "sessionId": notice["sessionId"],
+                "chat": session.map(crate::coordinators::session_title_of).unwrap_or_default(),
+                "agent": session.map(|session| text(session, "agentId")).unwrap_or_default(),
+                "kind": "report",
+                "finished": true,
+                "title": format!("{} answered: {}", text(&notice, "who"), text(&notice, "title")),
+                "from": "Shared page",
+                "at": notice["at"],
+                "unread": true,
+                "page": {
+                    "url": crate::visual_pages::local_page_url(state, page_id),
+                    "title": notice["title"],
+                    "pageId": page_id,
+                },
+                "read": { "type": "pageAnswersSeen", "pageId": page_id },
+                "who": notice["who"],
+            });
+            item["offer"] = json!(offer_print(&item));
+            item
+        })
+        .collect()
+}
+
+/// The item `answer` is about as it stands now.
+pub(crate) fn page_answers_item(state: &AppState, item: &str) -> Option<Value> {
+    (page_answers(state, &[]).into_iter()).find(|row| row["id"] == item)
 }
 
 /// The user's answers whose chat was deleted before it took them, one row each.
@@ -489,6 +542,8 @@ fn grouped(
     projects: &[(String, String)],
     // Rows that are not read from a chat.
     mut own: HashMap<String, Vec<Value>>,
+    // [`page_answers`].
+    people: &[Value],
 ) -> Value {
     let choice = super::projects::read(&state.paths);
     let Ok(kept) = kept().lock() else {
@@ -557,6 +612,24 @@ fn grouped(
                 }
             }
         }
+        for item in people
+            .iter()
+            .filter(|item| item["projectId"] == **project_id)
+        {
+            // A page that still waits for the user has its line already, which says who answered.
+            let waiting = (pings.iter_mut())
+                .find(|ping: &&mut Value| ping["page"]["pageId"] == item["page"]["pageId"]);
+            let key = (
+                project_id.clone(),
+                text(item, "sessionId").to_string(),
+                text(item, "id").to_string(),
+            );
+            if let Some(ping) = waiting {
+                ping["peopleAnswered"] = item["who"].clone();
+            } else if !marks.answering.contains_key(&key) {
+                finished.push(item.clone());
+            }
+        }
         pings.extend(own.remove(project_id).unwrap_or_default());
         pings.retain(|item| !choice.removed_answers.contains(text(item, "id")));
         // A linked session keeps its own rows here, and its request shows in its Lead's chat too,
@@ -578,8 +651,15 @@ fn grouped(
             continue;
         }
         pings.sort_by_key(ping_order);
+        // Suggestions by their rating, and inside each the newest first.
         for rows in [&mut finished, &mut suggestions] {
-            rows.sort_by_key(|item| std::cmp::Reverse(item["at"].as_i64().unwrap_or(0)));
+            // What waits for a yes to merge first (gx-chat-core extras/row_asks.rs).
+            rows.sort_by_key(|item| {
+                let asks = item["asksMerge"] == true;
+                let rating = suggestion_ratings::rank(item["priority"].as_str().unwrap_or(""));
+                let newest = std::cmp::Reverse(item["at"].as_i64().unwrap_or(0));
+                (!asks, rating, newest)
+            });
         }
         let unread = pings.iter().filter(|item| item["unread"] == true).count();
         if !known {

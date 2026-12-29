@@ -183,6 +183,76 @@ pub(crate) fn standing_toast(
         .into_any_element()
 }
 
+/// A [`standing_toast`]'s card that is one button, with an × that is always there: it stays until
+/// it is clicked or closed. `title` is one line, and `detail` under it when there is one.
+pub(crate) struct PressableToast {
+    pub(crate) id: &'static str,
+    pub(crate) title: String,
+    pub(crate) detail: Option<String>,
+    /// The whole of it, for a title that was cut, and what a click does.
+    pub(crate) tooltip: String,
+    pub(crate) close: &'static str,
+    pub(crate) frosted: bool,
+    pub(crate) press: Box<dyn Fn(&mut Window, &mut gpui::App)>,
+    pub(crate) on_close: Box<dyn Fn(&mut Window, &mut gpui::App)>,
+}
+
+pub(crate) fn pressable_toast(toast: PressableToast) -> gpui::Stateful<gpui::Div> {
+    let light = chrome_uses_light_appearance();
+    let colors = GpuiAppToastColors::resolve(light);
+    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
+    let words = |words: String| crate::app::screenshot_mode::masked_string(words);
+    let (press, on_close) = (toast.press, toast.on_close);
+    let close = div()
+        .id("close")
+        .role(gpui::Role::Button)
+        .aria_label(toast.close)
+        .flex_shrink_0()
+        .size(px(20.0))
+        .mr(px(-4.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(move |style| style.bg(ink.opacity(0.1)))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_close(window, cx);
+        })
+        .child(titlebar_svg_icon(
+            "titlebar/x.svg",
+            11.0,
+            colors.description,
+        ))
+        .into_any_element();
+    let title = one_line(toast_title_line(&colors)).child(words(toast.title));
+    let detail = toast
+        .detail
+        .map(|detail| one_line(toast_detail_line(&colors)).child(words(detail)));
+    let tooltip = toast.tooltip;
+    toast_surface(&colors, light, toast.frosted)
+        .id(toast.id)
+        .role(gpui::Role::Button)
+        .aria_label(tooltip.clone())
+        .occlude()
+        .cursor_pointer()
+        .hover(move |card| card.border_color(ink.opacity(0.28)))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            press(window, cx);
+        })
+        .tooltip(move |window, cx| {
+            crate::app::screenshot_mode::tooltip(tooltip.clone()).build(window, cx)
+        })
+        .child(toast_row(
+            toast_dot(GpuiAppToastLevel::Info, light).into_any_element(),
+            title,
+            detail,
+            Some(close),
+        ))
+}
+
 /// Undo on a [`standing_toast`]: its key's cap, and what a press does.
 pub(crate) struct StandingUndo {
     pub(crate) key: Option<AnyElement>,

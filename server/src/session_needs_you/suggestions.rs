@@ -22,7 +22,7 @@
 //! that joining loses nothing fixed that. A suggestion is saved before the question, so one whose
 //! agent never answers still reaches the user, as new.
 
-use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::{suggestion_ratings, suggestion_types};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -184,6 +184,7 @@ impl Placing<'_> {
                     detail: String::new(),
                     ..self.report.clone()
                 }];
+                note.priority = self.report.priority.clone();
             }
             note.held = held;
             if !lead.is_empty() {
@@ -535,7 +536,8 @@ fn detail_of(params: &Map<String, Value>) -> String {
 
 /// `op: "status"` with `kind: "suggestion"`: `title`, `suggestionType`, `detail`, `see` (how to see
 /// it again) and `cost`, or `card` (S715) for one saved before; with the agent's answer in `same`
-/// or `belongs` (what it joins) or `isNew` (and `different`). `owner` is the session whose Inbox it
+/// or `belongs` (what it joins) or `isNew` (and `different`). `priority` is its rating, which one
+/// that was listed without gets on its own (`card` and `priority` alone). `owner` is the session whose Inbox it
 /// goes in, `caller` the one that sent it, `name` its thread's name.
 pub(super) fn post(
     state: &AppState,
@@ -558,6 +560,19 @@ pub(super) fn post(
         })?)
     };
     let kind = kind.map_or("", |kind| kind.id);
+    let rating = match text(params, "priority") {
+        "" => "",
+        named => {
+            suggestion_ratings::parse(named)
+                .ok_or_else(|| {
+                    bad(format!(
+                        "\"{named}\" is not a rating. Use one of these:\n{}",
+                        suggestion_ratings::guide("  ")
+                    ))
+                })?
+                .id
+        }
+    };
     let title = suggestion_types::plain_title(
         suggestion_types::plain_title(text(params, "title"), ""),
         kind,
@@ -575,7 +590,8 @@ pub(super) fn post(
     if card.is_empty() && title.is_empty() && !matches!(answer, Answer::Same(_)) {
         return Err(bad("Say what the suggestion is about, as a short title."));
     }
-    if !card.is_empty() && matches!(answer, Answer::None) {
+    let only_rated = !card.is_empty() && !rating.is_empty() && matches!(answer, Answer::None);
+    if !card.is_empty() && !only_rated && matches!(answer, Answer::None) {
         return Err(bad(format!(
             "Say what {card} is: --same <S…>, --belongs <S…> or --new."
         )));
@@ -611,8 +627,15 @@ pub(super) fn post(
         title: title.to_string(),
         detail: detail_of(params),
         kind: kind.to_string(),
+        priority: rating.to_string(),
         ..Report::default()
     };
+    if only_rated {
+        return rate_own(state, db, repository, owner, &card, &report);
+    }
+    if rating == "p0" && card.is_empty() {
+        needs_reason(&report.detail)?;
+    }
     if !card.is_empty() {
         let note = record
             .open_suggestion(&card)
@@ -628,6 +651,13 @@ pub(super) fn post(
         report.title = note.plain_title().to_string();
         report.detail = note.detail.clone();
         report.kind = note.suggestion_type.clone();
+        if rating == "p0" {
+            needs_reason(&report.detail)?;
+        }
+        if !rating.is_empty() {
+            note.rate(rating, 0, false);
+        }
+        report.priority = note.priority.clone();
     }
     let pool = pool::gather(db, owner, caller, &card);
     let known = &pool.known;
@@ -682,7 +712,79 @@ pub(super) fn post(
     if let Outcome::Asked { id, .. } | Outcome::WhatIsDifferent { id, .. } = &outcome {
         show_later(owner.clone(), id.clone(), ASK_MINUTES * 60);
     }
-    Ok(outcome_json(outcome, from_thread))
+    // One that joined a card has that card's rating.
+    let own = !matches!(
+        outcome,
+        Outcome::Joined { .. } | Outcome::Handled { .. } | Outcome::Working { .. }
+    );
+    let mut answer = outcome_json(outcome, from_thread);
+    if placing.report.priority.is_empty() {
+        super::suggestion_rater::soon();
+        if own {
+            answer["unrated"] = json!(true);
+        }
+    }
+    Ok(answer)
+}
+
+fn needs_reason(detail: &str) -> Result<(), DomainStateError> {
+    if detail.trim().is_empty() {
+        return Err(bad(format!(
+            "A P0 says in --detail what is lost, broken or unsafe right now. Add that, or rate it lower:\n{}",
+            suggestion_ratings::guide("  ")
+        )));
+    }
+    Ok(())
+}
+
+/// The agent rates `card`, which it sent before, also as one of several on it. What the user chose
+/// stays. The caller holds the write lock.
+fn rate_own(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    owner: &SessionKey,
+    card: &str,
+    report: &Report,
+) -> Result<Value, DomainStateError> {
+    let (record, answer, changed_it) = crate::session_chat_queue::with_write_tx(db, |db| {
+        let tx_repo = DomainRepository::new(db, repository.server_id.as_str());
+        let session = session_of(&tx_repo, &owner.0, &owner.1)?;
+        let mut record = NeedsYouRecord::of(&session);
+        let own = record.open_suggestion(card).and_then(|note| {
+            // A coordinator's own, from before the reports were kept, names nobody.
+            let index = match note.reported_by.as_slice() {
+                [] => Some(0),
+                all => (all.iter()).position(|one| one.session == report.session),
+            }?;
+            Some((note, index))
+        });
+        let Some((note, index)) = own else {
+            return Err(bad(format!(
+                "{card} is not an open suggestion of yours. If the user already answered it, there is nothing left to do."
+            )));
+        };
+        if report.priority == "p0" {
+            needs_reason(&note.detail)?;
+        }
+        let changed_it = note.rate(&report.priority, index, false);
+        let answer = json!({
+            "outcome": "rated",
+            "id": note.id,
+            "title": note.title,
+            "priority": note.priority,
+            "byUser": note.rated_by_user,
+            "status": true,
+        });
+        if changed_it {
+            store::write(db, &owner.0, &owner.1, &record)?;
+        }
+        Ok((record, answer, changed_it))
+    })?;
+    if changed_it {
+        changed(state, db, repository, &owner.0, &owner.1, &record);
+    }
+    Ok(answer)
 }
 
 /// A thread sends [`MOST_PER_TASK`] cards of its own for one task; what joined another card costs
@@ -722,6 +824,7 @@ fn outcome_json(outcome: Outcome, from_thread: bool) -> Value {
             "title": note.title,
             "kind": note.kind,
             "suggestionType": note.suggestion_type,
+            "priority": note.priority,
             "times": note.times(),
             "status": true,
             "coordinator": from_thread,
@@ -827,6 +930,7 @@ pub(super) fn from_reply(
     owner: &SessionKey,
     title: &str,
     detail: &str,
+    rating: &str,
 ) -> FromReply {
     let kind = suggestion_types::of_title(title).map_or("", |kind| kind.id);
     let title = suggestion_types::plain_title(title, kind);
@@ -855,6 +959,7 @@ pub(super) fn from_reply(
                 title: title.to_string(),
                 detail: detail.to_string(),
                 kind: kind.to_string(),
+                priority: rating.to_string(),
                 ..Report::default()
             };
             if (record.join_suggestion(id, vec![report], false, &now)).is_some()

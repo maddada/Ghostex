@@ -23,19 +23,39 @@ impl CommandPaneModel {
         if let Some((kind, group_id, session_id)) =
             self.find_reusable_action_session(&command_id, &title)
         {
-            self.select_session_in_group(group_id, session_id);
-            if let Some(session) = self.session_mut(session_id) {
-                session.title = title;
-                session.action_command_id = Some(command_id);
-            }
-            self.reveal_dock_for_group(group_id);
-            return CommandPaneActionSessionSelection {
-                kind,
-                group_id,
-                session_id,
-            };
+            return self.reuse_action_session(kind, group_id, session_id, command_id, title);
         }
 
+        self.create_action_session(command_id, title)
+    }
+
+    pub(crate) fn reuse_action_session(
+        &mut self,
+        kind: CommandPaneActionSessionSelectionKind,
+        group_id: CommandPaneGroupId,
+        session_id: CommandSessionId,
+        command_id: String,
+        title: String,
+    ) -> CommandPaneActionSessionSelection {
+        self.select_session_in_group(group_id, session_id);
+        if let Some(session) = self.session_mut(session_id) {
+            session.title = title;
+            session.action_command_id = Some(command_id);
+        }
+        self.reveal_dock_for_group(group_id);
+        CommandPaneActionSessionSelection {
+            kind,
+            group_id,
+            session_id,
+        }
+    }
+
+    /// A new tab for an Action, also when it has one already.
+    pub(crate) fn create_action_session(
+        &mut self,
+        command_id: String,
+        title: String,
+    ) -> CommandPaneActionSessionSelection {
         self.prune_stale_existing_action_sessions_before_new_run(&command_id);
         let session_id = self.allocate_session_id();
         self.terminal_sessions.push(

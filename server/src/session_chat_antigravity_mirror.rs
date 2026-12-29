@@ -607,6 +607,11 @@ impl BackgroundTasks {
 /// CDXC:SessionChat 2026-11-24 WHY:
 /// agy keeps a prompt's pictures out of its text: the step's `media` lists each one (`mime_type`, and `uri`, the path of the copy it saved under `brain/<id>/.user_uploaded/`). The mirror kept only the text, so a picture sent from the chat vanished from the message once the transcript row replaced the local echo (found testing Native Antigravity on Linux).
 fn antigravity_user_images(record: &Map<String, Value>) -> Vec<String> {
+    antigravity_media(record, "image/")
+}
+
+/// The files of one kind a step's `media` lists, as absolute paths.
+fn antigravity_media(record: &Map<String, Value>, kind: &str) -> Vec<String> {
     let Some(Value::Array(media)) = record.get("media") else {
         return Vec::new();
     };
@@ -616,7 +621,7 @@ fn antigravity_user_images(record: &Map<String, Value>) -> Vec<String> {
         .filter(|item| {
             item.get("mime_type")
                 .and_then(Value::as_str)
-                .is_some_and(|mime| mime.starts_with("image/"))
+                .is_some_and(|mime| mime.starts_with(kind))
         })
         .filter_map(|item| extract_string(item.get("uri")))
         .map(|uri| {
@@ -723,6 +728,10 @@ fn mirror_rows_for_step(
                 || record.get("error").is_some_and(|error| !error.is_null());
             if step_failed || antigravity_tool_output_is_error(&output) {
                 extra.insert("isError".into(), Value::Bool(true));
+            }
+            let sounds = antigravity_media(record, "audio/");
+            if !sounds.is_empty() {
+                extra.insert("sounds".into(), Value::from(sounds));
             }
             row("tool", extra).into_iter().collect()
         }

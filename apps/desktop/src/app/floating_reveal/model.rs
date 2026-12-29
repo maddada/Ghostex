@@ -336,9 +336,10 @@ impl GhostexGpuiApp {
 
     /// macOS: the main window shows its own traffic lights, with the sidebar docked or hidden, and
     /// in full screen, where macOS shows them only with the menu bar and the floating sidebar does
-    /// not carry them. Always false on Windows and Linux, which have no lights on the left.
+    /// not carry them, but not under a Live page that has the whole window
+    /// (native_inbox/in_window.rs). Always false on Windows and Linux, which have no lights on the left.
     pub(crate) fn window_controls_shown(&self) -> bool {
-        window_controls_state(self.main_window_fullscreen).0
+        !self.window_lights_away && window_controls_state(self.main_window_fullscreen).0
     }
 
     /// The window's top-left keeps room for its traffic lights (`sidebar_toggle_leading_x`).

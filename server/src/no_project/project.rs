@@ -135,7 +135,8 @@ pub(crate) fn place_create_alias(
 /// gxserver itself (chief/session.rs, gbots/session.rs, shown_commands/terminal.rs) and never pass
 /// here, so they stay; a GBot chat a client creates (`gbot`/`gbotHome` runtime settings), a
 /// create into a session group of the home and a thread its home coordinator starts
-/// (`creator`, CDXC:Projects 2026-11-29 in home_threads.rs) stay too.
+/// (`creator`, CDXC:Projects 2026-11-29 in home_threads.rs) stay too, as does an earlier Ghostex AI
+/// chat that is reopened (Q3465).
 fn is_home_create(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -157,10 +158,12 @@ fn is_home_create(
             .and_then(Value::as_str)
             .is_some_and(|project_id| {
                 super::home_threads::is_thread_of_home_coordinator(db, params, project_id, creator)
+                    || super::home_threads::is_restored_ghostex_ai_chat(db, params, project_id)
             })
 }
 
-/// The setting that names the folder No project chats start in (Settings > Projects > No project).
+/// The setting that names the folder No project chats start in (Settings > Projects > For every
+/// project > Chats without a project start in).
 pub(crate) const NO_PROJECT_CHATS_FOLDER_SETTING: &str = "noProjectChatsFolder";
 
 /// A create in No project without a folder of its own starts in the folder Settings names, else

@@ -1,8 +1,12 @@
 //! The bar under an item, the same five seats for all of them: Later, Snooze, Reply, Open or
-//! Dismiss, and Seen or Next. And the last thing done with its Undo, at the bottom of the list.
+//! Dismiss, and Seen or Next, with a page's own two buttons at its end (page_bar.rs). And the last
+//! thing done with its Undo, at the bottom of the list.
+//!
+//! CDXC:Inbox 2026-12-28 DECISION:
+//! User, of a Live page in Catch up: "maximise the height of the embedded live pages ... we can do something about one below", then on the page "Catch up: more height for the page" picked "Submit joins the row" and writing a reply "in the row" (Q3483, Q3484). So there is one slim row under every item, the page's Ask for changes and Submit stand at its right end, and the reply box takes the row's place and grows up from it.
 
-use ghostex_gx_chat_core::extras::inbox_hints;
 use ghostex_gx_core::{InboxMark, InboxRun, InboxRunPhase, InboxRunStep, InboxStepId};
+use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, IntoElement as _, ParentElement as _, Pixels,
@@ -13,9 +17,11 @@ use gpui_component::{ElementExt as _, h_flex};
 use serde_json::{Value, json};
 
 use super::ReplyBox;
+use super::page_bar::OWN_ROOM;
 use super::parts::{Look, RunButton, key_cap, key_of};
+use crate::app::gx_store::InboxWrite;
 use crate::app::helpers::floating_glass_active;
-use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _};
+use crate::app::native_chat::card_deck::CardDeck as _;
 use crate::app::native_chat::seats::{SEATS_GAP, SeatSizes, seat_sizes};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
@@ -33,15 +39,24 @@ use crate::app::window::toast::{
 
 const REPLY_ROWS: usize = 7;
 /// What the bar keeps free at its sides.
-const BAR_EDGE: f32 = 24.0;
+const BAR_EDGE: f32 = 11.0;
 /// The bar's buttons' distance from the item over them, and from the page's bottom.
-const BAR_GAP: f32 = 12.0;
-pub(super) const BAR_FOOT: f32 = 14.0;
-const BAR_BUTTON: f32 = 34.0;
+const BAR_TOP: f32 = 5.0;
+const BAR_FOOT: f32 = 6.0;
+const BAR_BUTTON: f32 = 30.0;
+/// The bar with the line over it.
+pub(super) const BAR_HEIGHT: f32 = BAR_TOP + BAR_BUTTON + BAR_FOOT + 1.0;
+/// Seats narrower than this can't be read beside a page's own buttons, which then float over the
+/// page.
+const SEAT_LEAST: f32 = 56.0;
+/// The last thing done's distance from the page's bottom.
+pub(super) const NOTICE_FOOT: f32 = 14.0;
 /// The empty edge under the answers, and under a secret's field. The bar adds its own gap.
 pub(super) const ANSWERS_FOOT: f32 = 6.0;
-/// What the last thing done keeps free at its sides: it is as wide as the list's rows.
+/// What the last thing done keeps free at its sides: it is as wide as the list's rows, and stands
+/// where a card's words do over a card.
 const NOTICE_SIDE: f32 = 8.0;
+const CARD_EDGE: f32 = 24.0;
 /// How wide the page is at least when its top row also says what was done.
 const NOTICE_WORDS_FROM: f32 = 360.0;
 
@@ -50,27 +65,41 @@ const NOTICE_WORDS_FROM: f32 = 360.0;
 pub(super) enum NoticePlace {
     /// At the bottom of the list, over its rows.
     List,
-    /// Where the list would be, on the bar's line: a page has the list's room.
-    BesideBar,
     /// Over the bottom left of the card, without a list and only while it can be taken back.
     Card,
     /// On the page's top row (`run_low_notice`).
     Top,
 }
 
-/// `gap` is over its buttons.
-fn run_bar(gap: f32) -> gpui::Div {
+/// `lined` where nothing over it has a line of its own.
+fn run_bar(lined: bool, p: &ModalPalette) -> gpui::Div {
     h_flex()
         .flex_shrink_0()
         .w_full()
-        .max_w(at(CARD_WIDTH + 48.0))
-        .mx_auto()
-        .min_h(at(gap + BAR_BUTTON + BAR_FOOT))
-        .justify_center()
+        .min_h(at(BAR_HEIGHT))
         .px(at(BAR_EDGE))
-        .pt(at(gap))
+        .pt(at(BAR_TOP))
         .pb(at(BAR_FOOT))
-        .gap(at(SEATS_GAP))
+        .border_t_1()
+        .border_color(match lined {
+            true => hsla(p.hairline),
+            false => gpui::transparent_black(),
+        })
+}
+
+/// The five seats in the middle of what `own` leaves them, which stands at the row's end.
+fn run_seats(own: Option<AnyElement>, keeps_room: bool) -> (gpui::Div, gpui::Div) {
+    let seats = h_flex()
+        .flex_1()
+        .min_w_0()
+        .justify_center()
+        .gap(at(SEATS_GAP));
+    let own = h_flex()
+        .flex_shrink_0()
+        .justify_end()
+        .when(keeps_room, |room| room.w(at(OWN_ROOM)))
+        .children(own);
+    (seats, own)
 }
 
 /// One of the bar's five places, as wide on every item.
@@ -193,26 +222,44 @@ fn dismisses(row: &Value, answer: &Value) -> bool {
 /// The numbered answers above the bar: Approve for what is for review, and an item's own without
 /// what the bar has.
 pub(super) fn run_item_answers(row: &Value) -> Vec<Value> {
-    let approve = &row["review"]["approve"]["command"];
-    if approve.is_object() {
-        return vec![json!({ "label": "Approve", "command": approve, "approves": true })];
+    let approve = &row["review"]["approve"];
+    if approve["command"].is_object() {
+        return vec![json!({
+            "label": crate::app::native_inbox::rows::approve_word(approve),
+            "command": approve["command"],
+            "approves": true,
+        })];
     }
+    let comment = &row["comment"];
     (row["answers"].as_array().into_iter().flatten())
         .filter(|answer| !dismisses(row, answer))
         .cloned()
+        // After Queue it: a press opens the box for the words that go with it.
+        .chain(
+            comment["command"]
+                .is_object()
+                .then(|| json!({ "label": comment["label"], "comments": true })),
+        )
         .collect()
+}
+
+/// The icon of an answer that queues a suggestion, with the user's comment or without.
+pub(super) fn queue_icon(answer: &Value) -> Option<&'static str> {
+    if answer["comments"] == true {
+        Some(crate::app::native_chat::COMMENT_ICON)
+    } else {
+        (answer["queues"] == true).then_some(crate::app::native_chat::QUEUE_ICON)
+    }
 }
 
 impl InboxPage {
     /// A page's own window lies over everything this one draws and would show a still picture under
     /// a notice, so there the notice never stands on it.
     pub(super) fn run_notice_place(&self, run: &InboxRun) -> NoticePlace {
-        let page = run.phase == InboxRunPhase::Item
-            && (run.step()).is_some_and(|step| step.entry.row["page"].is_object());
+        let page = self.run_shows_page(run);
         match self.has_run_list() {
-            _ if self.run_is_low() => NoticePlace::Top,
-            true if self.look().list_share() > 0.0 => NoticePlace::List,
-            true => NoticePlace::BesideBar,
+            _ if self.run_is_low() || self.look().is_bare() => NoticePlace::Top,
+            true => NoticePlace::List,
             false if page => NoticePlace::Top,
             false => NoticePlace::Card,
         }
@@ -222,7 +269,7 @@ impl InboxPage {
     pub(super) fn run_notice_room(&self, run: &InboxRun) -> Pixels {
         match self.run_is_low() || run.phase == InboxRunPhase::Start {
             true => px(0.0),
-            false => px(TOAST_CARD_HEIGHT) + at(BAR_FOOT),
+            false => px(TOAST_CARD_HEIGHT) + at(NOTICE_FOOT),
         }
     }
 
@@ -253,24 +300,10 @@ impl InboxPage {
         if place == NoticePlace::Card && undo.is_none() {
             return None;
         }
-        let title = match place {
-            // As low as the bar's line.
-            NoticePlace::BesideBar => "",
-            _ => done.title.as_str(),
-        };
         let frosted = floating_glass_active(window);
-        let toast = standing_toast("inbox-run-undo", &done.what, title, undo, frosted);
-        let (side, edge) = (NOTICE_SIDE * chat_scale(), BAR_EDGE * chat_scale());
+        let toast = standing_toast("inbox-run-undo", &done.what, &done.title, undo, frosted);
+        let (side, edge) = (NOTICE_SIDE * chat_scale(), CARD_EDGE * chat_scale());
         Some(match place {
-            NoticePlace::BesideBar => h_flex()
-                .absolute()
-                .left_0()
-                .bottom(at(BAR_FOOT))
-                .w(at(self.run_list_width()))
-                .h(at(BAR_BUTTON))
-                .px(px(side))
-                .child(toast)
-                .into_any_element(),
             NoticePlace::Card => div()
                 .absolute()
                 .left_0()
@@ -278,18 +311,25 @@ impl InboxPage {
                 .w_full()
                 .child(standing_toast_corner(edge, edge, side, toast))
                 .into_any_element(),
-            _ => standing_toast_corner(side, side, BAR_FOOT * chat_scale(), toast),
+            _ => standing_toast_corner(side, side, NOTICE_FOOT * chat_scale(), toast),
         })
     }
 
-    /// The newest thing done and its Undo, on the page's top row.
+    /// Whether the page's top row says the newest thing done.
+    pub(super) fn has_low_notice(&self, run: &InboxRun) -> bool {
+        run.last_done().is_some() && self.run_notice_place(run) == NoticePlace::Top
+    }
+
+    /// The newest thing done and its Undo, on the page's top row. `roomy`: with its words, which
+    /// also stay where there is nothing to undo.
     pub(in crate::app::native_inbox) fn run_low_notice(
         &self,
         run: &InboxRun,
+        roomy: bool,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let done = (run.last_done()).filter(|_| self.run_notice_place(run) == NoticePlace::Top)?;
+        let done = (run.last_done()).filter(|_| self.has_low_notice(run))?;
         let what = masked_string(ghostex_i18n::tr_sent(&done.what).to_string());
         let undo = run.undoable().is_some().then(|| {
             RunButton::new("Undo")
@@ -306,18 +346,19 @@ impl InboxPage {
             .text_color(hsla(p.muted))
             // Beside the page's title and Stop there is only room for Undo on a narrow page.
             .when(
-                undo.is_none() || self.page_width() >= NOTICE_WORDS_FROM,
+                undo.is_none() || (roomy && self.page_width() >= NOTICE_WORDS_FROM),
                 |row| row.child(div().min_w_0().truncate().child(what)),
             )
             .children(undo);
         Some(notice.into_any_element())
     }
 
-    /// The reply box with its Cancel and Send, while it is open.
+    /// The reply box with its Cancel and Send, while it is open. `slim`: a line as high as a button.
     pub(super) fn run_reply_row(
         &self,
         p: &ModalPalette,
         corners: f32,
+        slim: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
@@ -329,8 +370,14 @@ impl InboxPage {
             text_size: ROW_TEXT * chat_scale(),
             radius: corners,
         };
-        let least = 44.0 * chat_scale();
-        let field = modal_text_area_skinned(p, &reply.input, skin, least, false, None, window, cx);
+        let (least, over) = if slim {
+            (BAR_BUTTON, 4.0)
+        } else {
+            (44.0, 12.0)
+        };
+        let (least, over) = (least * chat_scale(), over * chat_scale());
+        let field =
+            modal_text_area_skinned(p, &reply.input, skin, least, over, false, None, window, cx);
         let row = h_flex()
             .w_full()
             .items_end()
@@ -347,11 +394,14 @@ impl InboxPage {
                     })),
             )
             .child(
-                RunButton::new("Send")
-                    .key("\u{21b5}")
-                    .look(Look::Primary)
-                    .draw("inbox-run-reply-send", p)
-                    .on_click(cx.listener(|this, _, _, cx| this.send_run_reply(cx))),
+                RunButton::new(match reply.write {
+                    InboxWrite::Comment => suggestion_types::COMMENT_AND_QUEUE,
+                    _ => "Send",
+                })
+                .key("\u{21b5}")
+                .look(Look::Primary)
+                .draw("inbox-run-reply-send", p)
+                .on_click(cx.listener(|this, _, _, cx| this.send_run_reply(cx))),
             );
         Some(row)
     }
@@ -367,13 +417,13 @@ impl InboxPage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let gap = self.run_bar_gap();
-        if let Some(writes) =
-            self.run_reply_row(p, crate::app::window::MODAL_RADIUS_CONTROL, window, cx)
-        {
-            return run_bar(gap).child(writes).into_any_element();
-        }
         let row = step.entry.row.clone();
+        // A page's card draws its lower line over the bar.
+        let bar = run_bar(!row["page"].is_object(), p);
+        let corners = crate::app::window::MODAL_RADIUS_CONTROL * chat_scale();
+        if let Some(writes) = self.run_reply_row(p, corners, true, window, cx) {
+            return bar.child(writes).into_any_element();
+        }
         let on = step.id.clone();
         let sizes = self.run_seat_sizes();
         let looking = run.looking();
@@ -439,7 +489,7 @@ impl InboxPage {
                         "inbox-run-reply",
                         p,
                         cx.listener(move |this, _, window, cx| {
-                            this.open_run_reply(&on, window, cx)
+                            this.open_run_reply(&on, InboxWrite::Reply, window, cx)
                         }),
                     )
             }
@@ -503,13 +553,17 @@ impl InboxPage {
                 }),
             )
         };
-        run_bar(gap)
+        let own = (row["page"].is_object())
+            .then(|| self.page_buttons(&on, &row, gone, p, cx))
+            .flatten();
+        let (seats, own) = run_seats(own, self.row_takes_page_buttons());
+        let seats = seats
             .child(later)
             .child(snooze_seat)
             .child(reply_seat)
             .child(fourth)
-            .child(next)
-            .into_any_element()
+            .child(next);
+        bar.child(seats).child(own).into_any_element()
     }
 
     /// The bar of the last card: Done where Seen and Next were, and nothing in the other seats.
@@ -521,38 +575,46 @@ impl InboxPage {
     ) -> AnyElement {
         let sizes = self.run_seat_sizes();
         let empty = || div().flex_shrink_0().w(at(sizes.seat)).h(at(1.0));
-        run_bar(self.run_bar_gap())
-            .children((0..4).map(|_| empty()))
-            .child(
-                RunSeat::new("Done", sizes)
-                    .last()
-                    .key(key)
-                    .tip("Back to the Inbox")
-                    .on(
-                        "inbox-run-next",
-                        p,
-                        cx.listener(|this, _, _, cx| {
-                            // It came up under a press meant for the item before it.
-                            if !this.too_soon() {
-                                this.stop_run(cx)
-                            }
-                        }),
-                    ),
-            )
-            .into_any_element()
+        let (seats, own) = run_seats(None, self.row_takes_page_buttons());
+        let seats = seats.children((0..4).map(|_| empty())).child(
+            RunSeat::new("Done", sizes)
+                .last()
+                .key(key)
+                .tip("Back to the Inbox")
+                .on(
+                    "inbox-run-next",
+                    p,
+                    cx.listener(|this, _, _, cx| {
+                        // It came up under a press meant for the item before it.
+                        if !this.too_soon() {
+                            this.stop_run(cx)
+                        }
+                    }),
+                ),
+        );
+        run_bar(true, p).child(seats).child(own).into_any_element()
     }
 
-    /// A low page has no room to spare.
-    fn run_bar_gap(&self) -> f32 {
-        if self.run_is_low() { 4.0 } else { BAR_GAP }
-    }
-
-    fn run_seat_sizes(&self) -> SeatSizes {
+    /// The bar's room for its buttons.
+    fn run_bar_width(&self) -> f32 {
         let list = match self.has_run_list() {
             true => self.run_list_width(),
             false => 0.0,
         };
-        seat_sizes(self.page_width() - list - 2.0 * BAR_EDGE)
+        self.page_width() - list - 2.0 * BAR_EDGE
+    }
+
+    /// Whether the bar has room for a page's own two buttons beside the seats.
+    pub(super) fn row_takes_page_buttons(&self) -> bool {
+        seat_sizes(self.run_bar_width() - OWN_ROOM).seat >= SEAT_LEAST
+    }
+
+    pub(super) fn run_seat_sizes(&self) -> SeatSizes {
+        let room = self.run_bar_width();
+        seat_sizes(match self.row_takes_page_buttons() {
+            true => room - OWN_ROOM,
+            false => room,
+        })
     }
 
     pub(super) fn show_run_snooze(
@@ -591,22 +653,39 @@ impl InboxPage {
     pub(super) fn open_run_reply(
         &mut self,
         on: &InboxStepId,
+        write: InboxWrite,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // A tick takes the keyboard from an open box: what stands in it stays.
-        if let Some(reply) = &self.run_view.reply {
+        if let Some(reply) = (self.run_view.reply.as_ref()).filter(|reply| reply.write == write) {
             (reply.input).update(cx, |input, cx| input.focus(window, cx));
             return;
         }
+        // The other box may be open with words in it (Reply, then Comment + queue).
+        self.close_run_reply(cx);
         let InboxStepId(key) = on;
-        let unsent = self.take_unsent_reply(on, cx);
-        let words = (self.run_view.drafts.get(key).cloned()).unwrap_or(unsent);
+        let unsent = self.take_unsent_reply(on, write, cx);
+        let comment = match write {
+            InboxWrite::Comment => (self.run(cx).and_then(|run| self.run_item(&run)))
+                .map(|(_, row)| row["comment"].clone()),
+            _ => None,
+        }
+        .unwrap_or_default();
+        let words = (self.run_view.drafts.get(&(key.clone(), write)).cloned())
+            .or(unsent)
+            // What it was queued with before it was taken back.
+            .or_else(|| comment["words"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let hint = match comment["hint"].as_str() {
+            Some(hint) => ghostex_i18n::tr(hint).to_string(),
+            None => "Write a reply".to_string(),
+        };
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, REPLY_ROWS)
                 .submit_on_enter(true)
-                .placeholder("Write a reply")
+                .placeholder(hint)
                 .default_value(words)
         });
         let events = cx.subscribe_in(
@@ -625,6 +704,7 @@ impl InboxPage {
             input.set_selected_range(end..end, cx);
         });
         self.run_view.reply = Some(ReplyBox {
+            write,
             input,
             _events: events,
         });
@@ -640,9 +720,9 @@ impl InboxPage {
         if let Some((_, Some(InboxStepId(key)))) = self.run_view.shown.clone() {
             // A key pasted here by mistake is never kept.
             if words.is_empty() || self.reply_holds_secret(&words, cx) {
-                self.run_view.drafts.remove(&key);
+                self.run_view.drafts.remove(&(key, reply.write));
             } else {
-                self.run_view.drafts.insert(key, words);
+                self.run_view.drafts.insert((key, reply.write), words);
             }
         }
     }
@@ -655,8 +735,12 @@ impl InboxPage {
     }
 
     fn send_run_reply(&mut self, cx: &mut Context<Self>) {
-        let words = self.run_reply_words(cx);
-        if words.is_empty() {
+        let Some(reply) = &self.run_view.reply else {
+            return;
+        };
+        let words = reply.input.read(cx).value().trim().to_string();
+        // Without words Comment + queue only queues, as in the chat's own box.
+        if words.is_empty() && reply.write != InboxWrite::Comment {
             return;
         }
         if self.run_view.secret.is_some() {

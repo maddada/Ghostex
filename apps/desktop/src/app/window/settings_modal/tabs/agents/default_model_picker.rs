@@ -1,4 +1,4 @@
-//! Settings > Agents' per-agent Default model row: the new session's model picker
+//! Settings > Agents' per-agent Model row: the new session's model picker
 //! (fields/model_picker.rs) with only that agent's tab, for the model and effort new chats and
 //! threads of the agent start on (`agentDefaultModels.<family>`, `agentDefaultEfforts.<family>`,
 //! read by server/src/agent_model_pins.rs `resolve_launch_default`). gxserver projects the picker
@@ -9,7 +9,6 @@
 use super::super::super::fields::model_picker::{
     ModelPickerConfig, ModelPickerEvent, ModelPickerField,
 };
-use super::super::super::fields::row::{RowSpec, setting_row};
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use ghostex_gx_chat_core::menus::catalog::{
@@ -96,13 +95,16 @@ impl AgentsTab {
         field
     }
 
-    /// The Default model row: the button reads the model and effort new chats start on.
-    pub(super) fn default_model_picker_row(
+    /// The Model dropdown: the button reads the model and effort new chats start on. With it, what
+    /// went wrong with the last pick.
+    pub(super) fn default_model_picker_control(
         &mut self,
         p: &SettingsPalette,
         row: DefaultModelRow<'_>,
+        width: f32,
+        with_logo: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, Option<String>) {
         let offered = |value: &str| row.model.efforts.iter().any(|effort| effort == value);
         let saved = self
             .store
@@ -137,27 +139,16 @@ impl AgentsTab {
             row.icon
         };
         let params = json!({ "agent": menu_agent, "model": row.model.value, "effort": effort });
+        let icon = with_logo.then(|| row.icon.to_string());
         field.update(cx, |field, _| {
-            field.sync(p, label, Some(row.icon.to_string()), params, false)
+            field.set_width(width);
+            field.sync(p, label, icon, params, false)
         });
-        let mut spec = RowSpec::new("Default model").description(
-            "Model and effort new chats and threads of this agent start on. Overrides the last model picked in chat.",
-        );
-        if let Some(error) = self
+        let error = self
             .default_model_pickers
             .get(row.agent_id)
-            .and_then(|picker| picker.error.clone())
-        {
-            spec = spec.hint(error);
-        }
-        setting_row(
-            p,
-            SharedString::from(format!("agent-default-model-row-{}", row.agent_id)),
-            spec,
-            None,
-            field.into_any_element(),
-            cx,
-        )
+            .and_then(|picker| picker.error.clone());
+        (field.into_any_element(), error)
     }
 
     fn set_default_effort(&mut self, family: &str, effort: &str, cx: &mut Context<Self>) {

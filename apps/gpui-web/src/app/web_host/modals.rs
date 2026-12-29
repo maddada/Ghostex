@@ -144,6 +144,11 @@ pub(crate) fn centre_modal_canvas(width: f32) -> f32 {
 }
 
 impl GhostexGpuiApp {
+    /// Whether a dialog is open on the page (the desktop's `first_run_onboarding.rs`).
+    pub(crate) fn has_open_app_modal(&self) -> bool {
+        self.native_app_modal.is_some()
+    }
+
     /// The desktop's door into every app modal, for the dialogs the page can show.
     pub(crate) fn open_app_modal_from_bridge(&mut self, message: Value, cx: &mut Context<Self>) {
         let Some(kind) = message

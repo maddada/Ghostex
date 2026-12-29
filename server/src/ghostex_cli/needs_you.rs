@@ -186,6 +186,7 @@ pub(super) fn suggestion_params(
         ("belongs", belongs),
         ("different", different),
         ("suggestionType", flag(parsed, "type")),
+        ("priority", flag(parsed, "priority")),
         ("detail", flag(parsed, "detail")),
         ("see", flag(parsed, "see")),
         ("cost", flag(parsed, "cost")),
@@ -212,7 +213,16 @@ pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
         .filter(|reason| !reason.is_empty())
         .map(|reason| format!(" (\"{reason}\")"))
         .unwrap_or_default();
-    match text(answer, "outcome").as_str() {
+    let outcome = text(answer, "outcome");
+    match outcome.as_str() {
+        "rated" if answer["byUser"] == true => println!(
+            "The user rated {id} \"{title}\" {} themselves, and that stays.",
+            text(answer, "priority").to_uppercase(),
+        ),
+        "rated" => println!(
+            "{id} \"{title}\" is a {} now.",
+            text(answer, "priority").to_uppercase(),
+        ),
         "near" => {
             println!("Saved as {id}. These earlier ones are close. Is yours one of them?\n");
             for one in answer["near"].as_array().into_iter().flatten() {
@@ -267,6 +277,16 @@ pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
                 );
             }
         }
+    }
+    if answer["unrated"] == true {
+        println!(
+            "\nIt has no rating yet, and the user sorts by it. {}--priority with one of these; most are P2 or P3:\n{}",
+            match outcome.as_str() {
+                "near" | "different" => "Add to your answer ".to_string(),
+                _ => format!("Rate it now: ghostex needs-you suggest {id} "),
+            },
+            ghostex_gx_protocol::suggestion_ratings::guide("  ")
+        );
     }
     Ok(())
 }

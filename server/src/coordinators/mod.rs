@@ -52,6 +52,7 @@ mod playbook;
 mod presentation;
 mod progress_row;
 mod project_checks;
+pub(crate) mod project_shared;
 mod promote;
 mod question_ping;
 mod question_waits;
@@ -175,6 +176,7 @@ pub(crate) use progress_row::{
     note_remote_thread_progress, note_thread_progress, set_thread_progress_line,
 };
 pub use project_checks::*;
+pub use project_shared::*;
 pub use promote::*;
 pub(crate) use question_ping::*;
 pub(crate) use question_waits::*;

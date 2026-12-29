@@ -361,6 +361,15 @@ const SENT: &[&str] = &[
     "Get piece of work number 42 done.",
     "Answer a whole Live page with one word.",
     "Earn all 20 badges.",
+    // What a cloud box service offers and asks for (packages/gx-cloud/src/services.rs).
+    "Free plan with one box and a card, which isn't charged. Then from $20 a month.",
+    "Free for 7 days with a card. Then from $20 a month.",
+    "$5 free with a card, which isn't charged. No plan needed.",
+    "Free tool for your own server or five more clouds.",
+    "{price} an hour",
+    "from {price} an hour",
+    "{size}, cheapest",
+    "{size} at Hetzner",
 ];
 
 /// `message` in the current language when it is one of [`SENT`], else as it came.

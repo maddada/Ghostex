@@ -1,21 +1,26 @@
-//! "Prices": what a box costs an hour at each service, from gxserver's one list
-//! (packages/gx-cloud `prices::price_list`, which has the user's decision).
-use super::super::super::fields::{card_inset, settings_section};
+//! "All Prices": the pop-up with what a box costs an hour at each service for every size, from
+//! gxserver's one list (packages/gx-cloud `prices::price_list`, which has the user's decision).
+//!
+//! CDXC:CloudBoxes 2026-12-28 DECISION:
+//! User, asked on the page "Settings: a clearer Cloud Boxes page" where the prices should be: "on the service", with the note "show in pop up the full prices table". So each service's row shows what one normal box costs an hour, and the table that took a group of the page on 2026-12-25 opens from All Prices.
+use super::super::super::fields::{ButtonVariant, settings_button, settings_dialog_sheet};
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use ghostex_gx_protocol::cloud_box::{CloudPrice, CloudPrices};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use std::collections::BTreeMap;
 
 const SIZE_WIDTH: f32 = 130.0;
+/// The pop-up's.
+const WIDTH: f32 = 680.0;
 
 /// "$0.034", with a fourth digit where the third would hide the price.
-fn an_hour(usd: f64) -> String {
+pub(super) fn an_hour(usd: f64) -> String {
     if usd < 0.01 {
         format!("${usd:.4}")
     } else {
@@ -31,31 +36,70 @@ fn plain_day(iso: &str) -> String {
 }
 
 impl CloudBoxesTab {
-    pub(super) fn cloud_prices_section(
+    /// The button that opens the pop-up, once there are prices to show.
+    pub(super) fn prices_button(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        (!self.cloud.prices.is_empty()).then(|| {
+            settings_button(
+                p,
+                "cloud-boxes-all-prices",
+                "All Prices",
+                None,
+                ButtonVariant::Ghost,
+                false,
+                None,
+                |page: &mut Self, window, cx| {
+                    page.prices_open = true;
+                    page.prices_focus.focus(window, cx);
+                    cx.notify();
+                },
+                cx,
+            )
+        })
+    }
+
+    /// The pop-up, while it is open.
+    pub(super) fn render_prices(
         &mut self,
         p: &SettingsPalette,
-        show: impl Fn(&str) -> bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let services = self.cloud.prices.clone();
-        let first = services.first().filter(|_| show("cloudBoxesPrices"))?;
-        let description = format!(
-            "Per hour a box is awake, as each service lists it on {}.",
-            plain_day(&first.as_of)
+        let first = services.first().filter(|_| self.prices_open)?;
+        let p = &p.nested_dialog();
+        let description = ghostex_i18n::tr_args(
+            "What a box costs for every hour it is awake, as each service lists it on {day}.",
+            &[("day", &plain_day(&first.as_of))],
         );
-        let table = v_flex()
-            .w_full()
-            .gap(px(16.0))
-            .child(price_table(p, &services))
-            .child(self.price_notes(p, &services, cx));
-        settings_section(
+        let body = vec![
+            price_table(p, &services),
+            self.price_notes(p, &services, cx),
+        ];
+        let max_height = f32::from(window.viewport_size().height) - 48.0;
+        Some(settings_dialog_sheet(
             p,
-            "Prices",
-            Some(description.into()),
+            "cloud-prices-dialog",
+            &self.prices_focus.clone(),
+            ghostex_i18n::tr("All prices").to_string(),
+            Some(div().child(description).into_any_element()),
+            WIDTH,
+            Some(max_height),
+            20.0,
+            18.0,
+            true,
+            body,
             None,
-            vec![card_inset(table)],
-        )
-        .map(IntoElement::into_any_element)
+            |page: &mut Self, _window, cx| {
+                page.prices_open = false;
+                cx.notify();
+            },
+            window,
+            cx,
+        ))
     }
 
     /// What there is to pay beside the hours, and what a new account gets for nothing.

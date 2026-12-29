@@ -39,6 +39,7 @@ const SOURCES = [
   'packages/gx-protocol/src/freefall.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',
+  'packages/gx-protocol/src/suggestion_ratings.rs',
   'packages/gx-protocol/src/suggestion_types.rs',
   'packages/settings-catalog/src',
 ];

@@ -280,7 +280,8 @@ fn text(params: &Value, name: &str) -> String {
 }
 
 /// `{op: "mute", projectId, muted}`, `{op: "projects", leftOut: {id: bool}}`, `{op:
-/// "markPingsRead", projectId}`, `{op: "removeAnswers", items, removed}`, `{op: "answer",
+/// "markPingsRead", projectId}`, `{op: "rate", projectId, sessionId, item, priority}` (the user's own
+/// rating of a suggestion), `{op: "removeAnswers", items, removed}`, `{op: "answer",
 /// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", answerId}` and
 /// `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
 /// `restores`), or a snoozed or dismissed one open again (`restoresClosed`); each gives the list as it is then.
@@ -363,6 +364,10 @@ async fn update(
             return answer(state, headers, body_json, params).await;
         }
         "restore" => restore(state, headers, body_json, params).await?,
+        "rate" => {
+            let (of, params) = (state.clone(), params.clone());
+            crate::server::blocking_section(move || rate(&of, &params)).await?;
+        }
         _ => return Err("The Inbox doesn't know this request.".to_string()),
     }
     inbox_list::refresh(state).await
@@ -389,7 +394,7 @@ async fn answer(
     };
     if wait.is_zero() || answer_id.is_empty() {
         let mark = mark()?;
-        checked_chat(state, &answer).await?;
+        still_offered(state, &answer).await?;
         send(state, headers, body_json, &answer).await?;
         tokio::spawn(let_go(state.clone(), answer, mark));
         return inbox_list::refresh(state).await;
@@ -409,7 +414,7 @@ async fn answer(
         return inbox_list::refresh(state).await;
     }
     // Refused now, while the reader looks at it, rather than after the wait.
-    if let Err(words) = checked_chat(state, &answer).await {
+    if let Err(words) = still_offered(state, &answer).await {
         // An answer undone meanwhile has nothing left to refuse.
         let Some(mark) = take_refused(&answer_id) else {
             return inbox_list::refresh(state).await;
@@ -450,6 +455,17 @@ async fn restore(
         offer: String::new(),
         command: Value::Null,
     };
+    if let Some(page) = inbox_list::answered_page(&answer.item) {
+        let (of, page) = (state.clone(), page.to_string());
+        let back = crate::server::blocking_section(move || {
+            crate::visual_pages::bring_back_answers(&of, &page)
+        });
+        if !back.await {
+            return Err("This can't be brought back any more.".to_string());
+        }
+        inbox_list::unmark(&answer.project_id, &answer.session_id, &answer.item);
+        return Ok(());
+    }
     let chat = inbox_list::chat_of(state, &answer.project_id, &answer.session_id)
         .await
         .ok_or("This chat could not be read. Open it and mark it unread there.")?;
@@ -467,7 +483,7 @@ async fn restore(
 #[crate::one_copy]
 async fn let_go(state: Arc<AppState>, answer: Answer, mark: Answering) {
     for wait in SETTLES_MS {
-        if checked_chat(&state, &answer).await.is_err() {
+        if still_offered(&state, &answer).await.is_err() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(wait)).await;
@@ -509,14 +525,67 @@ async fn apart<T: Send + 'static>(
     .map_err(|_| FAILED.to_string())
 }
 
+/// Whether the Seen of a shared page's answers is still offered; `None` for any other answer. No
+/// chat has that item, so none is read for it.
+async fn checked_page(state: &Arc<AppState>, answer: &Answer) -> Option<Result<String, String>> {
+    let page = inbox_list::answered_page(&answer.item)?.to_string();
+    let (state, item) = (state.clone(), answer.item.clone());
+    let item =
+        crate::server::blocking_section(move || inbox_list::page_answers_item(&state, &item));
+    Some(match item.await {
+        None => Err("This is already answered.".to_string()),
+        Some(item)
+            if inbox_list::offer_print(&item) != answer.offer
+                || !headless::offers(&item, &answer.command) =>
+        {
+            Err(CHANGED.to_string())
+        }
+        Some(_) => Ok(page),
+    })
+}
+
+/// Whether the row still offers this answer.
+async fn still_offered(state: &Arc<AppState>, answer: &Answer) -> Result<(), String> {
+    match checked_page(state, answer).await {
+        Some(page) => page.map(drop),
+        None => checked_chat(state, answer).await.map(drop),
+    }
+}
+
 async fn send(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     body_json: &Value,
     answer: &Answer,
 ) -> Result<(), String> {
+    if let Some(page) = checked_page(state, answer).await {
+        let (state, page) = (state.clone(), page?);
+        crate::server::blocking_section(move || {
+            crate::visual_pages::note_answers_seen(&state, &page);
+        })
+        .await;
+        return Ok(());
+    }
     let chat = checked_chat(state, answer).await?;
     run_on(chat, state, headers, body_json, answer).await
+}
+
+/// The user's own rating of a suggestion, which leaves it where it waits.
+fn rate(state: &AppState, params: &Value) -> Result<(), String> {
+    let failed = |error: String| format!("The rating could not be saved: {error}");
+    let db = crate::storage::open_gxserver_database(&state.paths)
+        .map_err(|error| failed(error.to_string()))?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::session_needs_you::rate_suggestion(
+        state,
+        &db,
+        &repository,
+        (&text(params, "projectId"), &text(params, "sessionId")),
+        text(params, "item").trim_start_matches("status-note:"),
+        &text(params, "priority"),
+    )
+    .map(|_| ())
+    .map_err(|error| failed(error.to_string()))
 }
 
 /// Marks a chat's pings read. Already read on another device since the list was made, there is

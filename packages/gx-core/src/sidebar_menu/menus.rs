@@ -387,6 +387,16 @@ impl<'a> SidebarMenus<'a> {
         hasher.finish()
     }
 
+    /// Whether the computer of the project this group is drawn as is out of reach. A project on
+    /// several computers draws as one of them, and is not faded while another can be reached.
+    pub fn own_computer_is_away(&self, group: &GroupView) -> bool {
+        let id = &group.core.group_id;
+        self.view
+            .project_copies(id)
+            .and_then(|copies| copies.iter().find(|copy| copy.group_id == *id))
+            .map_or(group.core.is_stale, |copy| !copy.connected)
+    }
+
     /// The group facts every menu of a group and of its rows reads.
     pub fn menu_group(&self, group: &'a GroupView) -> MenuGroup<'a> {
         let core = &group.core;
@@ -399,7 +409,7 @@ impl<'a> SidebarMenus<'a> {
                 .remote_machine
                 .as_ref()
                 .map(|remote| remote.machine_name.as_str()),
-            is_stale: core.is_stale,
+            is_stale: self.own_computer_is_away(group),
             // A project group and a user-made group can take a session into a new group.
             //
             // CDXC:ContextMenus 2026-09-20 WHY:
@@ -440,6 +450,7 @@ impl<'a> SidebarMenus<'a> {
         let mut menu_group = self.menu_group(group);
         if let Some(target) = &group.core.action_target {
             menu_group.group_id = target.group_id.as_str();
+            menu_group.is_stale = group.core.is_stale;
             menu_group.is_remote = target.remote_machine.is_some();
             menu_group.remote_machine_name = target
                 .remote_machine
@@ -463,6 +474,7 @@ impl<'a> SidebarMenus<'a> {
     /// what a remote row offers, and no session group of this entry to make or join.
     fn row_menu_group(&self, group: &'a GroupView, row: &'a SessionRow) -> MenuGroup<'a> {
         let mut menu_group = self.menu_group(group);
+        menu_group.is_stale = row.is_out_of_reach.unwrap_or(group.core.is_stale);
         // CDXC:ContextMenus 2026-11-12 WHY: a row of another computer drawn in this list (the one
         // list of every computer, a thread under a coordinator here) took the drawn machine's
         // daemon id, so its Copy ID, Copy Link, Copy Details and a drop on a chat box named this

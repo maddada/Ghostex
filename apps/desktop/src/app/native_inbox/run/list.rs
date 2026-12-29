@@ -17,11 +17,12 @@ use gpui::{
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 
-use super::bar::{BAR_FOOT, NoticePlace};
+use super::bar::{NOTICE_FOOT, NoticePlace};
 use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::{RowHeights, RowKinds, count_badge, on_screen, rows_on_screen};
 use crate::app::native_chat::zoom::chat_scale;
+use crate::app::native_chat::{mark_text, rating_mark, rest_mark};
 use crate::app::native_inbox::menus::done_menu;
 use crate::app::native_inbox::motion::{
     Rows, Side, SplitFrame, finished_name, head_name, row_name,
@@ -155,7 +156,7 @@ impl InboxPage {
             );
         }
         let notice = self.run_notice(NoticePlace::List, run, p, window, cx);
-        let foot = notice.is_some().then(|| BAR_FOOT * chat_scale());
+        let foot = notice.is_some().then(|| NOTICE_FOOT * chat_scale());
         div()
             .relative()
             .flex_shrink_0()
@@ -661,7 +662,17 @@ impl InboxPage {
             .when(entry.fresh && !done, |row| row.child(new_tag(p)))
             .map(|row| match entry.mark {
                 Some(_) => self.done_row(run, entry, row, p, cx),
-                None => row.child(row_age(entry.row["at"].as_i64(), p)),
+                None => row
+                    .children(
+                        rest_mark(&entry.row)
+                            .filter(|_| !done)
+                            .map(|words| mark_text(words, at(ROW_TEXT), hsla(p.foreground))),
+                    )
+                    .children(
+                        rating_mark(&entry.row, at(ROW_TEXT), hsla(p.muted), hsla(p.foreground))
+                            .filter(|_| !done),
+                    )
+                    .child(row_age(entry.row["at"].as_i64(), p)),
             })
             .into_any_element()
     }

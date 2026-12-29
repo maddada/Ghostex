@@ -235,6 +235,9 @@ pub(crate) struct StatusNote {
     pub(crate) review: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) review_why: String,
+    /// It links a pull request that is ready, so approving it merges (review.rs `settle_why`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) awaits_merge: bool,
     /// The user said there is nothing to check, so it stays under Finished.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) review_cleared: bool,
@@ -245,6 +248,13 @@ pub(crate) struct StatusNote {
     /// Additive: an older gxserver drops it, and the title keeps the word.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) suggestion_type: String,
+    /// How much it counts (gx-protocol `suggestion_ratings`), empty for one nobody rated. Additive,
+    /// as the one after it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) priority: String,
+    /// The user chose that rating, so no agent changes it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) rated_by_user: bool,
     /// The agents that came across this suggestion and what belongs with it, first one first
     /// (suggestion_cards.rs). Additive, as the three after it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -255,6 +265,13 @@ pub(crate) struct StatusNote {
     /// The entry of the chat's queue it waits in then, by its row's id.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) queued_in: String,
+    /// Until when its new row waits for the Undo of Queue all; the row keeps it (suggestion_queue.rs).
+    #[serde(skip)]
+    pub(crate) hold_until: String,
+    /// What the user wrote about it as they queued it, which goes to the agent with it. It stays
+    /// when they take it back, so its box opens with the words. Additive.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) comment: String,
     /// Its agent is still asked whether the project has it already (suggestions.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) held: Option<super::suggestions::Held>,
@@ -1138,10 +1155,14 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("review", &note.review),
                 ("reviewWhy", &note.review_why),
                 ("suggestionType", &note.suggestion_type),
+                ("priority", &note.priority),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
+            }
+            if note.awaits_merge {
+                value["awaitsMerge"] = json!(true);
             }
             if let Some(action) = note
                 .action
@@ -1166,6 +1187,9 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 value["queuedAt"] = json!(note.queued_at);
                 value["queuedIn"] = json!(note.queued_in);
             }
+            if !note.comment.is_empty() && (note.is_queued() || note.seen_at.is_empty()) {
+                value["comment"] = json!(note.comment);
+            }
             if !note.raised_at.is_empty() {
                 value["raisedAt"] = json!(note.raised_at);
             }
@@ -1181,12 +1205,18 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             }
             value
         }).collect::<Vec<_>>(),
-        // This gxserver queues suggestions and sends them together (suggestion_queue.rs).
+        // This gxserver queues suggestions (suggestion_queue.rs), and answers Queue it and Take back
+        // with the queue they changed.
         "queuesSuggestions": true,
+        "answersWithQueue": true,
+        // Queue it takes the user's comment (`op: "do"` with `text`); an older one would drop it.
+        "queueComments": true,
         // This gxserver sends a Reply from Recent to whoever asked (recent_reply.rs).
         "repliesFromRecent": true,
         // This gxserver keeps why the user dismissed a suggestion (`op: "seen"` with `text`).
         "dismissReasons": true,
+        // This gxserver takes the user's own rating of a suggestion (`op: "rate"`).
+        "ratesSuggestions": true,
         // This gxserver keeps the Inbox's Review section (review.rs); an older one never says so
         // and its clients offer no Approve.
         "review": {

@@ -32,7 +32,7 @@ use std::{
     time::Duration,
 };
 
-use ghostex_gx_protocol::suggestion_types;
+use ghostex_gx_protocol::{card_words, suggestion_types};
 use serde_json::{json, Map, Value};
 
 use crate::domain::{DomainRepository, DomainStateError};
@@ -63,7 +63,8 @@ pub(super) fn app_state() -> Option<Arc<AppState>> {
 }
 
 /// Runs `job` on gxserver's runtime, from the synchronous handlers of this module.
-pub(super) fn spawn<F>(job: impl FnOnce(Arc<AppState>) -> F)
+/// Returns whether gxserver was there to run it.
+pub(super) fn spawn<F>(job: impl FnOnce(Arc<AppState>) -> F) -> bool
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
@@ -72,7 +73,9 @@ where
         .and_then(|(state, runtime)| Some((state.upgrade()?, runtime.clone())))
     {
         runtime.spawn(job(state));
+        return true;
     }
+    false
 }
 
 fn now_ms() -> i64 {
@@ -85,20 +88,6 @@ static STATE: OnceLock<(Weak<AppState>, tokio::runtime::Handle)> = OnceLock::new
 
 fn type_of(note: &StatusNote) -> &'static str {
     suggestion_types::parse(&note.suggestion_type).map_or("", |kind| kind.word)
-}
-
-/// How an answer names the suggestion: the agent's own, or one a thread sent it did not see.
-fn named(note: &StatusNote, title: &str) -> String {
-    let whose = if note.thread.is_empty() {
-        "your"
-    } else {
-        "a thread's"
-    };
-    let kind = Some(type_of(note))
-        .filter(|kind| !kind.is_empty())
-        .map(|kind| format!(" ({kind})"))
-        .unwrap_or_default();
-    format!("{whose} suggestion \"{title}\"{kind}")
 }
 
 /// `"The list is cut off" (Bug, S12)`: how the queue's message names one. The title in quotes is
@@ -130,8 +119,24 @@ pub(super) fn found_by(note: &StatusNote, owner: &str) -> String {
     }
 }
 
+/// What a Reply on `note` says in chat `owner`.
+fn reply_message(note: &StatusNote, id: &str, words: &str, owner: &str) -> String {
+    let title = note.plain_title();
+    if !note.is_suggestion() {
+        // Any other status's Reply: the words go to the coordinator with the card named (its work
+        // item and thread when it has them); the coordinator decides whether to reopen the work.
+        return card_words::status(title, id, &note.item, &note.thread, words);
+    }
+    format!(
+        "{}{}",
+        card_words::suggestion(title, &note.suggestion_type, &note.thread, words),
+        found_by(note, owner)
+    )
+}
+
 /// `op: "do" | "reply"` on a suggestion status (`/api/coordinatorBoard {item: "S3", text}`): marks
-/// it seen with its answer. `do` queues it; a reply's message is saved and its delivery starts.
+/// it seen with its answer. `do` queues it, with `text` as the user's comment and, from Queue all,
+/// how long its Undo is offered (`undoMs`); a reply's message is saved and its delivery starts.
 pub(super) fn answer(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -162,54 +167,58 @@ pub(super) fn answer(
         return Err(bad("Only a suggestion can be done from here."));
     }
     if !note.seen_at.is_empty() {
+        // The same answer again: the client never heard that the first one landed.
+        let same = match op.as_str() {
+            "do" => note.answer == suggestion_queue::QUEUED,
+            _ => note.answer == format!("Replied: {words}"),
+        };
+        if same {
+            let mut answer = json!({ "item": id, "seen": true, "answer": note.answer });
+            if op == "reply" {
+                // The words the chat records, which the bubble takes over (gx-chat-core
+                // `settle_card_reply`). They leave the note once they are delivered.
+                answer["message"] = json!(match &note.answer_delivery {
+                    Some(delivery) => delivery.message.clone(),
+                    None => reply_message(note, &id, &words, &format!("{project_id}:{session_id}")),
+                });
+            } else {
+                suggestion_queue::with_queue(&mut answer, db, (&project_id, &session_id));
+            }
+            return Ok(answer);
+        }
         return Err(bad("This suggestion was already answered."));
     }
     if op == "do" {
         note.seen_at = crate::coordinators::now_iso();
         note.queued_at = note.seen_at.clone();
         note.answer = suggestion_queue::QUEUED.to_string();
-        let handled = super::suggestion_cards::Handled::answered(note, "", &note.seen_at);
+        note.comment = words;
+        note.hold_until =
+            suggestion_queue::held_for(params.get("undoMs").and_then(Value::as_i64).unwrap_or(0));
+        let handled =
+            super::suggestion_cards::Handled::answered(note, &note.comment, &note.seen_at);
         record.keep_handled(handled);
         store::write(db, &project_id, &session_id, &record)?;
+        // As written: with the row it waits in.
+        let record = NeedsYouRecord::of(&session_of(repository, &project_id, &session_id)?);
         changed(state, db, repository, &project_id, &session_id, &record);
-        return Ok(json!({ "item": id, "seen": true, "answer": suggestion_queue::QUEUED }));
+        let mut said = json!({ "item": id, "seen": true, "answer": suggestion_queue::QUEUED });
+        suggestion_queue::with_queue(&mut said, db, (&project_id, &session_id));
+        return Ok(said);
     }
-    let title = note.plain_title().to_string();
-    let owner = format!("{project_id}:{session_id}");
-    let (label, message) = if !suggestion {
-        // Any other status's Reply: the words go to the coordinator with the card named (its work
-        // item and thread when it has them); the coordinator decides whether to reopen the work.
-        let mut about = vec![id.clone()];
-        if !note.item.is_empty() {
-            about.push(note.item.clone());
-        }
-        if !note.thread.is_empty() {
-            about.push(format!("from thread \"{}\"", note.thread));
-        }
-        (
-            format!("Replied: {words}"),
-            format!(
-                "The user replied to the status \"{title}\" ({}): {words}",
-                about.join(", ")
-            ),
-        )
-    } else {
-        (
-            format!("Replied: {words}"),
-            format!(
-                "The user replied to {}: {words}{}",
-                named(note, &title),
-                found_by(note, &owner)
-            ),
-        )
-    };
+    let label = format!("Replied: {words}");
+    let message = reply_message(note, &id, &words, &format!("{project_id}:{session_id}"));
     note.seen_at = crate::coordinators::now_iso();
     note.answer = label.clone();
     let handled =
         suggestion.then(|| super::suggestion_cards::Handled::answered(note, &words, &note.seen_at));
     note.answer_delivery = Some(AnswerDelivery {
-        message,
-        request_id: format!("{REQUEST_PREFIX}{project_id}-{session_id}-{id}"),
+        message: message.clone(),
+        // With its time: marked unread, the same status takes another reply, a message of its own.
+        request_id: format!(
+            "{REQUEST_PREFIX}{project_id}-{session_id}-{id}-{}",
+            chrono::Utc::now().timestamp_millis()
+        ),
         ..AnswerDelivery::default()
     });
     if let Some(handled) = handled {
@@ -219,7 +228,7 @@ pub(super) fn answer(
     changed(state, db, repository, &project_id, &session_id, &record);
     drop(_lock);
     start(project_id, session_id, id.clone());
-    Ok(json!({ "item": id, "seen": true, "answer": label }))
+    Ok(json!({ "item": id, "seen": true, "answer": label, "message": message }))
 }
 
 fn active() -> &'static Mutex<HashSet<(String, String, String)>> {
@@ -262,6 +271,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
     let held = state.clone();
     tokio::task::spawn_blocking(move || {
         super::suggestions::resume(&held);
+        super::suggestion_rater::soon();
         suggestion_queue::resume(&held.paths, held.metadata.server_id.as_str());
     });
     tokio::spawn(async move {

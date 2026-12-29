@@ -31,11 +31,42 @@ impl GhostexGpuiApp {
         let Some(intent) = self.sidebar_command_intent(command) else {
             return false;
         };
+        #[cfg(not(ghostex_web))]
+        if let SidebarUiIntent::ToggleGroupCollapsed { group_id } = &intent
+            && self.unfolds_project_swiped_past(group_id)
+        {
+            self.gx_store_update_sidebar_list(cx);
+            return true;
+        }
         self.gx_store_apply_sidebar_ui_intent(intent, cx);
         // Whether the command WAS one of the sidebar's own, not whether it changed anything: the
         // caller uses it to decide there is nothing left for the runtime to be told
         // (gx_store/sidebar_runtime_route.rs).
         true
+    }
+
+    /// The user unfolds the project they are in, or a session group of it. One the list drew folded
+    /// only because they swiped to it (gx-core `OpenedLast`) may be open already as they left it: then
+    /// there is nothing to toggle. Unfolding another project leaves the one they are in as it is.
+    #[cfg(not(ghostex_web))]
+    fn unfolds_project_swiped_past(&mut self, group_id: &str) -> bool {
+        let view = self.gx_store.sidebar_list.view();
+        let folded =
+            |group: &ghostex_gx_core::GroupView| group.core.collapsed && group.core.lane.is_none();
+        let owner = ghostex_gx_core::owner_project_group_id(group_id);
+        let owner = owner.unwrap_or_else(|| group_id.to_string());
+        let here = |group: &ghostex_gx_core::GroupView| {
+            group.core.is_active || group.holds_active_session_group
+        };
+        if !self.islands_on()
+            || !view.group(group_id).is_some_and(folded)
+            || !view.group(&owner).is_some_and(here)
+        {
+            return false;
+        }
+        self.islands_opened_group(&owner);
+        let left = &self.gx_store.sidebar_ui.state().collapse;
+        !left.collapsed_groups.contains(group_id)
     }
 
     fn sidebar_command_intent(&mut self, command: &Value) -> Option<SidebarUiIntent> {

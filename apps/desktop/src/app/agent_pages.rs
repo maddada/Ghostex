@@ -36,6 +36,7 @@ impl GhostexGpuiApp {
             "storage" => _ = self.show_takeover_page(TakeoverPage::Storage, cx),
             "media" => _ = self.show_takeover_page(TakeoverPage::MediaGen, cx),
             "achievements" => self.show_achievements_page(None, cx),
+            "live-pages" => self.show_live_pages_place(cx),
             "notifications" => {
                 if !self.titlebar_notification_bell_visible() {
                     return Err("Notifications are turned off in this view.".into());

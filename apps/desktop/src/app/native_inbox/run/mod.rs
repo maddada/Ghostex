@@ -1,13 +1,15 @@
 //! Catch up on the Inbox page: the list stays at the left and each item opens beside it, from a
 //! start that says how much there is to an end that says what was done. gx-core `inbox_run.rs` has
 //! the rules and the decision, gx_store/inbox/run.rs keeps the run; this folder draws it: the list
-//! (list.rs), the start and the end (ends.rs), an item (item.rs) with its bar (bar.rs), and the
-//! Live page in it (live_page.rs, live_page_web.rs) with the ones opened ahead (pages_ahead.rs).
+//! (list.rs), the start and the end (ends.rs), an item (item.rs) with the row over it (top_row.rs)
+//! and its bar (bar.rs, page_bar.rs), and the Live page in it (live_page.rs, live_page_web.rs), also
+//! alone in the window (full_page.rs), with the ones opened ahead (pages_ahead.rs).
 
 mod bar;
 mod deck;
 mod ends;
 mod floating;
+mod full_page;
 mod item;
 mod list;
 #[cfg(not(ghostex_web))]
@@ -16,10 +18,12 @@ mod live_page;
 #[cfg(ghostex_web)]
 #[path = "live_page_web.rs"]
 mod live_page;
+mod page_bar;
 #[cfg(not(ghostex_web))]
 mod pages_ahead;
 mod parts;
 mod secret;
+mod top_row;
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
@@ -77,6 +81,8 @@ const ANSWER_KEYS: [&str; 4] = [
 ];
 
 pub(in crate::app::native_inbox) struct ReplyBox {
+    /// Whether its words are a reply or go with a suggestion into the queue.
+    write: InboxWrite,
     input: Entity<TextareaState>,
     _events: Subscription,
 }
@@ -96,8 +102,8 @@ pub(in crate::app::native_inbox) struct RunView {
     secret: Option<secret::SecretBox>,
     /// The fields of the requests that were closed without an answer, with what was typed in them.
     secrets_aside: Vec<secret::SecretBox>,
-    /// The words of a reply that was put aside, by its item.
-    drafts: HashMap<String, String>,
+    /// The words of a reply or comment that was put aside, by its item.
+    drafts: HashMap<(String, InboxWrite), String>,
     /// The answers ticked where several can be.
     ticks: BTreeSet<usize>,
     snooze_button: MenuOwner,
@@ -115,6 +121,9 @@ pub(in crate::app::native_inbox) struct RunView {
     /// Where it scrolls to for that, and the glide it is on with when that last moved.
     scroll_to: Rc<Cell<Option<f32>>>,
     scrolling: Option<(Spring, Instant)>,
+    /// The reader wants pages alone in the window, and has the top row over one now.
+    wants_full: bool,
+    peeks: bool,
     live: live_page::LivePage,
 }
 
@@ -215,8 +224,7 @@ impl InboxPage {
             self.run_view.reveal.set(false);
         }
         let scrolls = self.scroll_run_list(cx);
-        let shows_page = run.phase == InboxRunPhase::Item
-            && (run.step()).is_some_and(|step| step.entry.row["page"].is_object());
+        let shows_page = self.run_shows_page(run);
         if !shows_page {
             self.hide_live_page(cx);
         }
@@ -234,17 +242,19 @@ impl InboxPage {
             InboxRunPhase::Item => self.render_run_item(run, p, window, cx),
             InboxRunPhase::End => self.render_run_end(run, p, window, cx),
         };
-        // A page that has the list's room slides it away; every other card shows it.
-        let share = self.look().list_share();
-        let list = (has_list && share > 0.0).then(|| {
+        let bare = self.look().is_bare();
+        let list = (has_list && !bare).then(|| {
             div()
                 .flex_shrink_0()
                 .h_full()
-                .ml(at(-self.run_list_width() * (1.0 - share)))
                 .when(split.moving(), |list| list.w_full())
                 .child(self.render_run_list(run, split, p, window, cx))
         });
-        let pane = v_flex().min_w_0().h_full().pt(at(8.0)).child(pane);
+        let pane = v_flex()
+            .min_w_0()
+            .h_full()
+            .when(!shows_page, |pane| pane.pt(at(8.0)))
+            .child(pane);
         let sides = h_flex()
             .relative()
             .flex_1()
@@ -261,18 +271,22 @@ impl InboxPage {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(div().flex_shrink_0().w_full().h(px(2.0)).mt(px(-1.0)).when(
-                run.phase != InboxRunPhase::Start,
-                |line| {
-                    line.child(
-                        div()
-                            .h_full()
-                            .w(relative(run.progress()))
-                            .when(split.moving(), |line| line.opacity(split.pane.opened))
-                            .bg(hsla(p.foreground)),
-                    )
-                },
-            ))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .h(px(if bare { 0.0 } else { 2.0 }))
+                    .mt(px(if bare { 0.0 } else { -1.0 }))
+                    .when(run.phase != InboxRunPhase::Start && !bare, |line| {
+                        line.child(
+                            div()
+                                .h_full()
+                                .w(relative(run.progress()))
+                                .when(split.moving(), |line| line.opacity(split.pane.opened))
+                                .bg(hsla(p.foreground)),
+                        )
+                    }),
+            )
             .child(sides)
             .children(self.catch_up_pulse(split.moving() || scrolls))
             .into_any_element()
@@ -393,9 +407,9 @@ impl InboxPage {
             return;
         }
         match write {
-            InboxWrite::Reply => self.open_run_reply(&on, window, cx),
+            InboxWrite::Reply | InboxWrite::Comment => self.open_run_reply(&on, write, window, cx),
             InboxWrite::Ticks => {
-                self.take_unsent_reply(&on, cx);
+                self.take_unsent_reply(&on, write, cx);
                 cx.notify();
             }
             InboxWrite::Change => self.ask_for_change(text(&row, "title"), cx),
@@ -453,6 +467,12 @@ impl InboxPage {
     fn take_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
         live_page::reclaim_keyboard(window);
         window.focus(&self.focus, cx);
+    }
+
+    /// Whether the item on screen is a Live page.
+    fn run_shows_page(&self, run: &InboxRun) -> bool {
+        run.phase == InboxRunPhase::Item
+            && (run.step()).is_some_and(|step| step.entry.row["page"].is_object())
     }
 
     /// The item on screen.
@@ -630,42 +650,55 @@ impl InboxPage {
         let Some((on, row)) = self.run_item(&run) else {
             return;
         };
-        let mut command = row["reply"]["command"].clone();
+        let write = (self.run_view.reply.as_ref()).map_or(InboxWrite::Reply, |reply| reply.write);
+        let mut command = match write {
+            InboxWrite::Comment => row["comment"]["command"].clone(),
+            _ => row["reply"]["command"].clone(),
+        };
         // Before the words are put away, or they would go nowhere.
         if !command.is_object() || self.too_soon() {
             return;
         }
         let words = self.run_reply_words(cx);
-        let picks = self.run_picks(&row);
-        if words.is_empty() && picks.is_empty() {
+        let picks = match write {
+            InboxWrite::Comment => Vec::new(),
+            _ => self.run_picks(&row),
+        };
+        if words.is_empty() && picks.is_empty() && write != InboxWrite::Comment {
             return;
         }
-        let said = if picks.is_empty() {
-            "Replied"
+        let said = if write == InboxWrite::Comment {
+            crate::app::gx_store::queued_in(&row)
+        } else if picks.is_empty() {
+            "Replied".to_string()
         } else {
-            "Answered"
+            "Answered".to_string()
         };
         if !picks.is_empty() && !words.is_empty() && row["takesNote"] != true {
             // An older Ghostex on its computer keeps only the ticks, so both go as words.
             command[AS_WORDS] = json!(true);
         }
-        if !words.is_empty() {
+        if !words.is_empty() || write == InboxWrite::Comment {
             command["text"] = json!(words);
         }
         if !picks.is_empty() {
             command["picks"] = json!(picks);
         }
-        self.run_view.drafts.remove(&on.0);
+        self.run_view.drafts.remove(&(on.0.clone(), write));
         self.run_view.reply = None;
-        self.run_answer(on, InboxMark::Answered, said.into(), command, cx);
+        self.run_answer(on, InboxMark::Answered, said, command, cx);
     }
 
-    /// The words of the reply to `on` that nobody got. What was ticked with them is ticked again,
-    /// unless something else was ticked since.
-    fn take_unsent_reply(&mut self, on: &InboxStepId, cx: &mut Context<Self>) -> String {
+    /// The words of the reply (or the comment, as `write` says) to `on` that nobody got. What was
+    /// ticked with them is ticked again, unless something else was ticked since.
+    fn take_unsent_reply(
+        &mut self,
+        on: &InboxStepId,
+        write: InboxWrite,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let unsent = (self.app.upgrade())
-            .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_reply(on)))
-            .unwrap_or_default();
+            .and_then(|app| app.update(cx, |app, _| app.take_unsent_inbox_reply(on, write)))?;
         let item = self.run(cx).and_then(|run| self.run_item(&run));
         let restores = !unsent.picks.is_empty() && self.run_view.ticks.is_empty();
         if let Some((_, row)) = item.filter(|(own, _)| own == on && restores) {
@@ -675,7 +708,7 @@ impl InboxPage {
                 .map(|(place, _)| place)
                 .collect();
         }
-        unsent.words
+        Some(unsent.words)
     }
 
     /// The answers ticked on `row`, in the order it shows them.
@@ -723,12 +756,18 @@ impl InboxPage {
             return took;
         }
         if keys.key == "escape" && plain {
-            self.stop_run(cx);
+            if !self.leave_full_page(cx) {
+                self.stop_run(cx);
+            }
             return true;
         }
         // A key held down goes through nothing on its own.
         if event.is_held {
             return false;
+        }
+        if bound("catchUpFullPage", keys) && self.run_shows_page(run) && !self.run_floats(cx) {
+            self.toggle_full_page(cx);
+            return true;
         }
         let on_page = self.focus.is_focused(window)
             || (self.row_focus.borrow().values()).any(|row| row.is_focused(window));
@@ -825,7 +864,7 @@ impl InboxPage {
             return false;
         }
         if bound("catchUpReply", keys) && secret::takes_reply(&row) {
-            self.open_run_reply(&on, window, cx);
+            self.open_run_reply(&on, InboxWrite::Reply, window, cx);
             return true;
         }
         let link = text(&row["link"], "url");
@@ -842,7 +881,20 @@ impl InboxPage {
             .position(|id| bound(id, keys))
             .or(number.filter(|number| *number > 4).map(|number| number - 1));
         if let Some(place) = place {
-            return self.pick_run_answer(on, &row, place, cx);
+            return self.pick_run_answer(on, &row, place, window, cx);
+        }
+        // Last: a key someone gave one of the others before this one came keeps its job.
+        let open = super::sender::open_of(&row);
+        if bound("inboxOpenChat", keys)
+            && open.is_object()
+            && let Some(entry) = run.step().map(|step| step.entry)
+            && let Some(session) = run.session(entry)
+        {
+            let key = entry.key.clone();
+            self.with_app(cx, move |app, cx| {
+                app.open_inbox_sender(session, open, Some(key), false, cx)
+            });
+            return true;
         }
         if keys.key == "enter" && on_page && !self.run_view.ticks.is_empty() {
             self.run_send_reply(cx);
@@ -857,6 +909,7 @@ impl InboxPage {
         on: InboxStepId,
         row: &Value,
         place: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if row["choices"].get(place).is_some() {
@@ -867,6 +920,12 @@ impl InboxPage {
             return true;
         }
         let answers = bar::run_item_answers(row);
+        if (answers.get(place)).is_some_and(|answer| answer["comments"] == true) {
+            if !self.too_soon() {
+                self.open_run_reply(&on, InboxWrite::Comment, window, cx);
+            }
+            return true;
+        }
         let Some(answer) = (answers.get(place)).filter(|answer| answer["command"].is_object())
         else {
             return false;
@@ -874,7 +933,12 @@ impl InboxPage {
         let label = text(answer, "label").to_string();
         let mut command = answer["command"].clone();
         // What stands in the reply box goes with the answer, as the note beside it.
-        let note = self.run_reply_words(cx);
+        let comments =
+            (self.run_view.reply.as_ref()).is_some_and(|reply| reply.write == InboxWrite::Comment);
+        let note = match comments {
+            true => String::new(),
+            false => self.run_reply_words(cx),
+        };
         if !note.is_empty() {
             let mut goes = true;
             if answer["takesNote"] == true {
@@ -890,7 +954,8 @@ impl InboxPage {
             }
             // Gone with the answer: an Undo gives back what was sent, not a draft of it.
             if goes && !self.too_soon() {
-                self.run_view.drafts.remove(&on.0);
+                let draft = (on.0.clone(), InboxWrite::Reply);
+                self.run_view.drafts.remove(&draft);
                 self.run_view.reply = None;
             }
         }
@@ -962,7 +1027,7 @@ fn answers_question(row: &Value, answer: &Value) -> bool {
 /// What an item is called in the line over it.
 fn kind_label(row: &Value) -> &'static str {
     match InboxPart::of(row) {
-        InboxPart::Review => "To review",
+        InboxPart::Review => "Review",
         InboxPart::Suggestion => "Suggestion",
         InboxPart::Finished => "Finished",
         InboxPart::Page => "Live page",

@@ -121,6 +121,19 @@ impl Body {
         matches!(self, Self::Chat(chat) if chat.read(cx).transcript_arrives())
     }
 
+    /// Its rows are on their way to a new place, which a picture would not show.
+    pub(super) fn glides(&self, cx: &App) -> bool {
+        matches!(self, Self::Chat(chat) if chat.read(cx).glide.running())
+    }
+
+    /// The card this frame draws it in: its left edge in the window, its width, and the width it is
+    /// laid out for.
+    pub(super) fn lies_in(&self, left: f32, width: f32, laid_out: f32, cx: &App) {
+        if let Self::Chat(chat) = self {
+            chat.read(cx).glide.lies_in(left, width, laid_out);
+        }
+    }
+
     /// For who had it painted into a picture, which takes no input.
     #[cfg(target_os = "macos")]
     pub(super) fn set_painted_focused(&self, focused: bool, cx: &App) {

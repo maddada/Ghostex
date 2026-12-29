@@ -32,11 +32,13 @@ pub(crate) struct OpenRun {
 }
 
 /// What a row's menu writes to the agent with, or an Undo gives back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum InboxWrite {
     Reply,
     /// The answers that were ticked, with nothing written beside them.
     Ticks,
+    /// The words that go with a suggestion into the queue (Comment + queue).
+    Comment,
     /// The "Ask for changes" box under its Live page.
     Change,
 }
@@ -181,9 +183,17 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The reply to `on` that nobody got, for its box and its ticks.
-    pub(crate) fn take_unsent_inbox_reply(&mut self, on: &InboxStepId) -> Option<UnsentReply> {
+    /// The reply to `on` that nobody got (or the comment, as `write` says), for its box and ticks.
+    pub(crate) fn take_unsent_inbox_reply(
+        &mut self,
+        on: &InboxStepId,
+        write: InboxWrite,
+    ) -> Option<UnsentReply> {
         let at = self.unsent_inbox_reply(on)?;
+        let comments = self.gx_store.inbox.unsent[at].1.write == InboxWrite::Comment;
+        if comments != (write == InboxWrite::Comment) {
+            return None;
+        }
         Some(self.gx_store.inbox.unsent.remove(at).1)
     }
 
@@ -459,16 +469,12 @@ impl GhostexGpuiApp {
                 self.gx_store_undo_inbox_answers(&sent, cx);
                 // A reply is in its box again, as it was written, and what was ticked is ticked.
                 let on = self.inbox_run().and_then(|run| run.current().cloned());
-                let back = on.and_then(|on| {
-                    let (_, reply) = &self.gx_store.inbox.unsent[self.unsent_inbox_reply(&on)?];
-                    let write = match reply.words.is_empty() {
-                        true => InboxWrite::Ticks,
-                        false => InboxWrite::Reply,
-                    };
-                    Some((on.0, write))
+                let write = on.and_then(|on| {
+                    let at = self.unsent_inbox_reply(&on)?;
+                    Some((on.0, self.gx_store.inbox.unsent[at].1.write))
                 });
-                if let (Some(back), Some(open)) = (back, &mut self.gx_store.inbox.run) {
-                    open.write = Some(back);
+                if let (Some(write), Some(open)) = (write, &mut self.gx_store.inbox.run) {
+                    open.write = Some(write);
                 }
             }
         }

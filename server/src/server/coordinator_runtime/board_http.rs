@@ -553,6 +553,7 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                         allow_same_title: false,
                                         review,
                                         links,
+                                        rating: String::new(),
                                     },
                                 )
                             {

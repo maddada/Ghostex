@@ -409,7 +409,22 @@ struct Turn {
 }
 
 impl Turn {
-    fn push(&mut self, message: SessionChatMessage, preserve: bool) {
+    fn push(&mut self, mut message: SessionChatMessage, preserve: bool) {
+        // The rows as the transcript holds them, by which `unanchored_work` and every chat find
+        // the turn's work again: never the row a tool's sound is split off into.
+        if self.end_id.is_none() {
+            self.completed_at = message.timestamp;
+            self.end_id = Some(message.id.clone());
+        }
+        self.count += 1;
+        // Rows arrive newest first, and a tool's sound stands after its calls.
+        if let Some(sounds) = crate::session_chat_sounds::split_tool_sounds(&mut message) {
+            self.push_row(sounds, preserve);
+        }
+        self.push_row(message, preserve);
+    }
+
+    fn push_row(&mut self, message: SessionChatMessage, preserve: bool) {
         let before_delivery = !self.pending.is_empty()
             && match settles_before_delivery(&message) {
                 None => false,
@@ -419,11 +434,6 @@ impl Turn {
                 }
                 Some(false) => self.not_woken(),
             };
-        if self.end_id.is_none() {
-            self.completed_at = message.timestamp;
-            self.end_id = Some(message.id.clone());
-        }
-        self.count += 1;
         self.note_late_results(&message);
         for block in message.blocks.iter().rev() {
             if let SessionChatBlock::ToolResult {
@@ -504,10 +514,12 @@ impl Turn {
         let sent_message = message.blocks.iter().any(|block| {
             matches!(block, SessionChatBlock::ToolCall { name, input, .. } if sends_agent_message(name, input))
         });
-        let visible = message
-            .blocks
-            .iter()
-            .any(|block| matches!(block, SessionChatBlock::ImageRef { .. }));
+        let visible = message.blocks.iter().any(|block| {
+            matches!(
+                block,
+                SessionChatBlock::ImageRef { .. } | SessionChatBlock::SoundRef { .. }
+            )
+        });
         // CDXC:SessionChat 2026-11-28 WHY: the chat draws a plan Claude proposed as a Plan card
         // out of the fold (gx-chat-core `transcript/plan_card.rs`, where the user's decision is),
         // so a folded turn keeps the call in view like a sent message; deferred, the card was

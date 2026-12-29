@@ -4,7 +4,7 @@
 //! it without an answer; its answer closes it (gx_store/inbox/run.rs `let_go_of_answered_notice`),
 //! and another row opens in its place.
 
-use super::bar::{run_dismiss, run_item_answers, run_seen};
+use super::bar::{queue_icon, run_dismiss, run_item_answers, run_seen};
 use super::deck::deck_colors;
 use super::item::{answer_key, answer_words, run_title, small};
 use super::parts::key_of;
@@ -87,7 +87,8 @@ impl InboxPage {
         let margin = px(CARD_MARGIN);
         let width = at(CARD_WIDTH).min(page.width - margin * 2.0).max(px(0.0));
 
-        let writes = self.run_reply_row(boxes, CARD_CONTROL_RADIUS * chat_scale(), window, cx);
+        let writes =
+            self.run_reply_row(boxes, CARD_CONTROL_RADIUS * chat_scale(), false, window, cx);
         let mut body = Vec::new();
         let from = text(row, "from");
         if !from.is_empty() {
@@ -144,11 +145,9 @@ impl InboxPage {
                         key_of("catchUpReply"),
                         &colors,
                     )
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_run_reply(&on, window, cx)
-                        }),
-                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_run_reply(&on, InboxWrite::Reply, window, cx)
+                    }))
                     .into_any_element(),
                 );
             }
@@ -322,8 +321,8 @@ impl InboxPage {
                     false,
                     p,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.pick_run_answer(on.clone(), &row, place, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick_run_answer(on.clone(), &row, place, window, cx);
                 }))
                 .into_any_element()
             })
@@ -355,7 +354,8 @@ impl InboxPage {
             buttons.push(button);
         };
         let several = (row["choices"].as_array()).is_some_and(|list| !list.is_empty());
-        let mut presses: Vec<Box<dyn Fn(&mut Self, &mut Context<Self>)>> = Vec::new();
+        type Press = Box<dyn Fn(&mut InboxPage, &mut Window, &mut Context<InboxPage>)>;
+        let mut presses: Vec<Press> = Vec::new();
         if several {
             let ready = !self.run_view.ticks.is_empty();
             let key = "\u{21b5}".to_string();
@@ -364,24 +364,27 @@ impl InboxPage {
                 "Send",
                 0.0,
             );
-            presses.push(Box::new(|this, cx| this.run_send_reply(cx)));
+            presses.push(Box::new(|this, _, cx| this.run_send_reply(cx)));
         } else if row["multiple"] != true {
             for (place, answer) in run_item_answers(&row).iter().enumerate() {
                 let label = short_label(&answer_words(answer).0);
-                let queues = answer["queues"] == true;
                 let recommended = answer["recommended"] == true;
-                let icon = queues.then_some(crate::app::native_chat::QUEUE_ICON);
+                let icon = queue_icon(answer);
                 let id = ("inbox-run-answer", place);
                 let key = answer_key(place);
-                let extra = if recommended || queues { 22.0 } else { 0.0 };
+                let extra = if recommended || icon.is_some() {
+                    22.0
+                } else {
+                    0.0
+                };
                 add(
                     card_button(id, &label, icon, key, recommended, false, p),
                     &label,
                     extra,
                 );
                 let (on, row) = (on.clone(), row.clone());
-                presses.push(Box::new(move |this, cx| {
-                    this.pick_run_answer(on.clone(), &row, place, cx);
+                presses.push(Box::new(move |this, window, cx| {
+                    this.pick_run_answer(on.clone(), &row, place, window, cx);
                 }));
             }
         }
@@ -399,7 +402,7 @@ impl InboxPage {
                 0.0,
             );
             let ask = text(&row, "id").to_string();
-            presses.push(Box::new(move |this, cx| {
+            presses.push(Box::new(move |this, _, cx| {
                 this.open_chat(session.clone(), Some(ask.clone()), cx)
             }));
         }
@@ -413,7 +416,7 @@ impl InboxPage {
                 label,
                 0.0,
             );
-            presses.push(Box::new(move |_, cx| cx.open_url(&link)));
+            presses.push(Box::new(move |_, _, cx| cx.open_url(&link)));
         }
         // Beside answers it is in the ⋯, as on a chat's card.
         if presses.is_empty()
@@ -427,7 +430,7 @@ impl InboxPage {
                 0.0,
             );
             let on = on.clone();
-            presses.push(Box::new(move |this, cx| {
+            presses.push(Box::new(move |this, _, cx| {
                 let (mark, said) = (InboxMark::NotNeeded, "Dismissed".to_string());
                 this.run_answer(on.clone(), mark, said, command.clone(), cx)
             }));
@@ -440,7 +443,7 @@ impl InboxPage {
                 label,
                 0.0,
             );
-            presses.push(Box::new(|this, cx| {
+            presses.push(Box::new(|this, _, cx| {
                 if let Some(run) = this.run(cx) {
                     this.run_next(&run, cx);
                 }
@@ -449,9 +452,9 @@ impl InboxPage {
         let buttons = (buttons.into_iter().zip(presses))
             .map(|(button, press)| {
                 button
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if this.press_counts() {
-                            press(this, cx)
+                            press(this, window, cx)
                         }
                     }))
                     .into_any_element()

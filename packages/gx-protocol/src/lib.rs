@@ -24,6 +24,7 @@ pub mod answer_note;
 pub mod approval;
 /// The Beads view's snapshot (`/api/beadsView`); used module-qualified.
 pub mod beads_view;
+pub mod card_words;
 pub mod chat;
 /// Cards a `ghostex` command prints for the chat to draw; used module-qualified.
 pub mod chat_card;
@@ -51,6 +52,8 @@ pub mod git_provider;
 pub mod long_token;
 /// Remote screen's status and its `remoteScreenStateChanged` frame; used module-qualified.
 pub mod mac_permissions;
+/// Sound in Media Gen: what a model offers and what a sound costs; used module-qualified.
+pub mod media_sound;
 /// What gxserver says to an answer for an agent's approval that is already over; used module-qualified.
 pub mod over_approval;
 /// Pairing v2 (GitHub #495): device keys, Pending and the three match words; used module-qualified.
@@ -70,9 +73,13 @@ pub mod shared;
 pub mod side_state;
 /// The Snooze menu's lengths and how a snooze's end is sent and stored; used module-qualified.
 pub mod snooze;
+/// Which files are sounds, how long they play and the names they are saved under; used module-qualified.
+pub mod sound_file;
 pub mod space_icon;
 pub mod starting;
 pub mod storage_component;
+/// How much a suggestion counts, P0 to P3; used module-qualified.
+pub mod suggestion_ratings;
 /// The words in front of an agent's suggestions; used module-qualified.
 pub mod suggestion_types;
 pub mod tri;

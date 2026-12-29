@@ -480,6 +480,7 @@ const QUESTION_COMMAND_IDS: &[&str] = &[
     "inboxSnooze",
     "inboxReply",
     "inboxOpenLink",
+    "inboxOpenChat",
     "inboxMarkRead",
 ];
 
@@ -835,6 +836,7 @@ fn page_icon(key: &str) -> &'static str {
         "storage" => "database",
         "mediaGen" => "photo",
         "achievements" => "trophy",
+        "livePages" => "file-type-html",
         _ => "ghost",
     }
 }

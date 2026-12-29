@@ -11,16 +11,57 @@
 //! Browser tabs are in that list too and always count zero (an idle row with no pending question),
 //! so they are left out here rather than mirrored.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 use crate::keys::{MachineId, ProjectKey};
 use crate::presentation_store::{MachinePresentation, PresentationStore};
 
 use super::collections::CollectionsState;
+use super::groups::GroupPlan;
 use super::inputs::{SidebarHostInputs, SidebarUiState, LOCAL_MACHINE_ID};
 use super::membership::project_members;
 use super::rows::side_chat_needs;
 use super::view::{tile_status, MachineSummary};
+
+/// Whether `machine`'s rows are held while its stream is not live, so they draw faded. Never this
+/// computer.
+pub(super) fn is_out_of_reach(store: &PresentationStore, machine: &MachineId) -> bool {
+    !machine.is_local()
+        && store.machine(machine).is_some_and(|entry| {
+            entry.loaded().is_some() && entry.connection().phase != crate::ConnectionPhase::Live
+        })
+}
+
+/// Marks each row whose computer can be reached while its group's can't, or the other way round
+/// (`SessionRow::is_out_of_reach`), once every row is in the group that draws it.
+///
+/// A coordinator's thread on another computer is never marked as away: a click on it connects to
+/// that computer first (native_sidebar/sessions.rs), and a faded row takes no click.
+pub(super) fn mark_rows_out_of_reach(store: &PresentationStore, plans: &mut [GroupPlan]) {
+    let away: HashSet<&MachineId> = store
+        .machines()
+        .map(|(machine, _)| machine)
+        .filter(|machine| is_out_of_reach(store, machine))
+        .collect();
+    if away.is_empty() {
+        return;
+    }
+    for plan in plans {
+        for row in &mut plan.rows {
+            let Some(key) = row.row.key.as_ref() else {
+                continue;
+            };
+            let is_away = away.contains(&key.machine);
+            if row.row.is_out_of_reach.unwrap_or(plan.is_stale) == is_away
+                || (is_away && row.row.is_borrowed_thread())
+            {
+                continue;
+            }
+            Arc::make_mut(&mut row.row).is_out_of_reach = Some(is_away);
+        }
+    }
+}
 
 /// The projects a machine draws: everything loaded, minus the ones it parked as Recent Projects
 /// and the ones a local close hid. The same filter `build_project_meta` applies before it orders

@@ -935,10 +935,11 @@ async fn read_state_with(
     match version {
         Ok(()) => {
             let text = output.lock().map_err(error)?.clone();
-            if let Some(line) = text
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty() && line.chars().any(|ch| ch.is_ascii_digit()))
+            let lines = || text.lines().map(str::trim);
+            // A CLI may print a warning first, and a folder's name in it can hold digits too.
+            if let Some(line) = lines()
+                .find(|line| latest::version_in(line).is_some())
+                .or_else(|| lines().find(|line| line.chars().any(|ch| ch.is_ascii_digit())))
             {
                 state["version"] = json!(line.chars().take(160).collect::<String>());
                 // A new agy version is when its model list is read again (Q5210).

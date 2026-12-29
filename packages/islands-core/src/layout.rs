@@ -91,7 +91,7 @@ impl Room {
     }
 }
 
-fn weight(kind: ContentKind) -> f32 {
+pub(crate) fn weight(kind: ContentKind) -> f32 {
     match kind {
         ContentKind::Page => 1.35,
         ContentKind::View => 1.2,
@@ -118,10 +118,11 @@ pub fn lane_layout(
         .enumerate()
         .filter_map(|(index, c)| {
             let tiles: Vec<&Tile> = c.tiles.iter().filter(|t| Some(t.id) != skip).collect();
-            let weight = tiles
-                .iter()
-                .map(|t| weight(t.content().kind))
-                .fold(1.0, f32::max);
+            let weights = tiles.iter().map(|t| weight(t.content().kind));
+            let weight = match c.held {
+                Some((held, _)) => held,
+                None => weights.fold(1.0, f32::max),
+            };
             (!tiles.is_empty()).then_some(Col {
                 index,
                 tiles,

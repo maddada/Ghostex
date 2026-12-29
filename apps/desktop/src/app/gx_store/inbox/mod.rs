@@ -11,6 +11,7 @@ mod approvals;
 mod asked;
 mod clear_all;
 mod machines;
+mod rating;
 mod run;
 mod secret;
 mod sign_in;
@@ -97,7 +98,7 @@ pub(crate) struct HeldInboxAnswer {
     /// What was done, and on the next line what it was done to (`done_words`).
     pub(crate) words: String,
     until: Instant,
-    /// What the reader wrote and ticked, when this was a reply.
+    /// What the reader wrote and ticked, when this was a reply or a comment, and in which box.
     reply: Option<UnsentReply>,
     /// The word of a computer's list that says it can bring these back after their wait too:
     /// `restores` for what was only seen, `restoresClosed` for snoozed and dismissed.
@@ -105,8 +106,10 @@ pub(crate) struct HeldInboxAnswer {
 }
 
 /// What was written and ticked on an item and reached nobody.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct UnsentReply {
+    /// The box it was written in.
+    pub(crate) write: InboxWrite,
     pub(crate) words: String,
     pub(crate) picks: Vec<String>,
 }
@@ -117,16 +120,26 @@ impl UnsentReply {
     fn of(command: &Value) -> Option<Self> {
         let replies = command["type"] == ghostex_gx_chat_core::extras::inbox_catch_up::items::REPLY;
         let picks = command["picks"].as_array().into_iter().flatten();
+        let picks: Vec<String> = picks
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
         let words = &command[if replies { "text" } else { "note" }];
-
-        let reply = Self {
-            words: words.as_str().unwrap_or_default().to_string(),
-            picks: picks
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect(),
+        let words = words.as_str().unwrap_or_default().to_string();
+        let write = if replies && command["comment"] == true {
+            InboxWrite::Comment
+        } else if !words.is_empty() {
+            InboxWrite::Reply
+        } else if !picks.is_empty() {
+            InboxWrite::Ticks
+        } else {
+            return None;
         };
-        (!reply.words.is_empty() || !reply.picks.is_empty()).then_some(reply)
+        Some(Self {
+            write,
+            words,
+            picks,
+        })
     }
 }
 
@@ -190,6 +203,9 @@ pub(crate) struct InboxHost {
     /// The presses of Snooze all that were undone, for the ones still going out.
     undone: Vec<String>,
     taking: Vec<take_many::Waiting>,
+    /// The ratings chosen here that their computer has not confirmed yet.
+    rated: Vec<rating::Rated>,
+    rating_calls: u64,
     run: Option<run::OpenRun>,
     /// The computers and whether each was online, as the last join saw them.
     machines: Vec<(MachineId, bool)>,
@@ -311,6 +327,9 @@ impl InboxHost {
                     if let Some(row) = own {
                         row["refused"] = json!(words);
                     }
+                }
+                if field == "suggestions" {
+                    self.show_rated(machine, &project_id, rows);
                 }
                 if field == "pings" {
                     unread = rows.iter().filter(|row| row["unread"] == true).count();

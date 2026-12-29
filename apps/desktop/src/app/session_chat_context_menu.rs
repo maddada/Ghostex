@@ -35,6 +35,7 @@ pub(crate) enum GpuiSessionChatFileResolutionError {
     NotFile,
 }
 
+#[derive(Clone)]
 pub(crate) struct GpuiSessionChatFileResolutionContext {
     project_id: String,
     project_path: PathBuf,
