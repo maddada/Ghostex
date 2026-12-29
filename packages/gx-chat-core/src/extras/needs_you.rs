@@ -166,6 +166,7 @@ pub fn rows_split(
             } else {
                 Value::Null
             },
+            "runLabel": super::needs_you_command::run_label(command),
             "stopCommand": if runnable {
                 super::needs_you_command::stop_action(&key, tag, "")
             } else {

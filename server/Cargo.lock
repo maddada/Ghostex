@@ -1436,8 +1436,11 @@ dependencies = [
  "ghostex-gx-protocol",
  "ghostex-paths",
  "libc",
+ "serde",
  "serde_json",
+ "tempfile",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

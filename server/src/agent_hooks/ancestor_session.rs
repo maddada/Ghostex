@@ -152,7 +152,7 @@ pub fn caller_ancestry() -> CallerAncestry {
         };
         if let Some(stem) = table.executable_stem(parent) {
             let stem = stem.trim_start_matches('-').to_ascii_lowercase();
-            if stem == "zmx" || stem == "wmx" {
+            if stem == "zmx" || stem == "wmx" || is_shared_codex(parent, &stem) {
                 ancestry.in_session_pane = true;
             }
             if stem.starts_with("grok bot") {
@@ -161,10 +161,24 @@ pub fn caller_ancestry() -> CallerAncestry {
         }
         current = parent;
     }
-    if responsible_app_is_zmx(&table) {
+    if responsible_app_is_session(&table) {
         ancestry.in_session_pane = true;
     }
     ancestry
+}
+
+/// CDXC:AgentProviders 2026-12-28 WHY: the Codex that Native chats share is a child of no session's `zmx`, so a command one of those chats runs has none above it. Without this an agent there that dropped its variables could speak as the user, turn Autopilot on or clear a chat, which every other agent is kept from. A command that detached itself is found too for as long as the shared Codex runs, whichever chats are closed: the sharing program takes in what loses its parent below it (`codex_share/serve.rs` `take_in_orphans`), so on Linux the walk up from there ends at it and not at init.
+#[cfg(unix)]
+fn is_shared_codex(pid: u32, stem: &str) -> bool {
+    NATIVE_HOST_NAMES.contains(&stem)
+        && crate::accounts::process_arguments(i64::from(pid))
+            .is_some_and(|arguments| crate::acp::is_share_arguments(&arguments))
+}
+
+/// Windows has no shared Codex (acp/codex_share/identity.rs).
+#[cfg(not(unix))]
+fn is_shared_codex(_pid: u32, _stem: &str) -> bool {
+    false
 }
 
 /// CDXC:GrokBot 2026-11-20 WHY (Fable's review of 4e4dbf7c6): a command an agent detaches from its
@@ -175,9 +189,11 @@ pub fn caller_ancestry() -> CallerAncestry {
 /// for itself; a process spawned with the "disclaim responsibility" spawn attribute; and commands
 /// handed to a server started outside Ghostex, such as a tmux server the user started or Terminal
 /// driven through AppleScript. Linux and Windows have no such record either; there only the
-/// variables and the parent walk count.
+/// variables and the parent walk count. The program that shares a Codex counts like a `zmx`, for
+/// when it is started as a job of its own on a Mac (it is not used there yet, acp/codex_share/
+/// identity.rs): started from a chat's `zmx`, that chat's end would leave nobody responsible.
 #[cfg(target_os = "macos")]
-fn responsible_app_is_zmx(table: &super::nested_agent::ProcessTable) -> bool {
+fn responsible_app_is_session(table: &super::nested_agent::ProcessTable) -> bool {
     extern "C" {
         fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
     }
@@ -187,12 +203,15 @@ fn responsible_app_is_zmx(table: &super::nested_agent::ProcessTable) -> bool {
     u32::try_from(responsible)
         .ok()
         .filter(|pid| *pid > 1)
-        .and_then(|pid| table.executable_stem(pid))
-        .is_some_and(|stem| stem.trim_start_matches('-').eq_ignore_ascii_case("zmx"))
+        .and_then(|pid| Some((pid, table.executable_stem(pid)?)))
+        .is_some_and(|(pid, stem)| {
+            let stem = stem.trim_start_matches('-').to_ascii_lowercase();
+            stem == "zmx" || is_shared_codex(pid, &stem)
+        })
 }
 
 #[cfg(not(target_os = "macos"))]
-fn responsible_app_is_zmx(_table: &super::nested_agent::ProcessTable) -> bool {
+fn responsible_app_is_session(_table: &super::nested_agent::ProcessTable) -> bool {
     false
 }
 
