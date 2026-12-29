@@ -273,6 +273,10 @@ pub(crate) fn gpui_set_lid_sleep_prevention_enabled(
     enabled: bool,
     install_if_needed: bool,
 ) -> bool {
+    // The switch belongs to the whole Mac: a test copy leaves it as the user's own app set it.
+    if ghostex_owner_keys::opted_in_to_file_store() {
+        return !enabled;
+    }
     unsafe {
         GhostexGpuiSetLidSleepPreventionEnabled(enabled as i32, install_if_needed as i32) == 1
     }

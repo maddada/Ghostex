@@ -12,13 +12,14 @@
 //! User: "please add cmd + f search for live pages and when showing live pages in catch up". A Live page window and the page Catch up shows find in their page with the Browser's own find bar: the same look, Enter and Shift+Enter (or the arrows) for the next and previous match, the match count, and Escape to close it. In Catch up, Cmd+F finds in the page while one shows, instead of in the chat behind it.
 //! SEE-ALSO: app/render/browser_workspace_layout.rs (the Browser's bar), app/window/visual_page_modal.rs (the Live page window), app/native_chat/catch_up_page.rs (Catch up), cef/shell/lifecycle.rs (Ctrl+F while a windowed page has the keyboard on Windows and Linux, `FindRequested`).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::Size as ComponentSize;
@@ -224,6 +225,9 @@ pub(crate) struct PageFind {
     state: GpuiBrowserFindState,
     /// Brings what a Live page found (its query, how many, which one) to the view that owns this.
     found: Option<LivePageFound>,
+    /// Waits for what the page found (`ask_live_page`). It ends with the bar, which also closes when
+    /// another page comes, so no answer from the page before arrives.
+    asking: Cell<Option<Task<()>>>,
 }
 
 type LivePageFound = Rc<dyn Fn(String, i32, i32, &mut App)>;
@@ -368,24 +372,36 @@ impl PageFind {
     }
 
     /// Runs `script` in a Live page and shows what it found then, unless the reader looks for
-    /// something else by the time it answers.
+    /// something else by the time it answers. Stays on for the count: the page can change while
+    /// the bar is open. The next `script` takes over from it (`changed` in live_page_find.js).
     fn ask_live_page(&self, surface: &Entity<CefSurface>, script: String, cx: &mut App) {
         let Some(found) = self.found.clone() else {
             return;
         };
         let script = format!("{script}\nwindow.__gxFind?.found() ?? ''");
-        let Some(mut pending) = surface.read(cx).evaluate_page_script(&script) else {
-            return;
-        };
-        cx.spawn(async move |cx| {
-            let answer = (&mut pending.settled).await.ok().flatten();
-            drop(pending);
-            let answer = answer.and_then(|answer| serde_json::from_str(&answer).ok());
-            if let Some((query, count, at)) = answer {
+        // At once, so a bar that closes next still takes the marks off after it.
+        let mut asked = surface.read(cx).evaluate_page_script(&script);
+        let surface = surface.downgrade();
+        let asking = cx.spawn(async move |cx| {
+            while let Some(mut pending) = asked {
+                let answer = (&mut pending.settled).await.ok().flatten();
+                drop(pending);
+                let Some(answer) = answer else {
+                    return;
+                };
+                let Ok((query, count, at)) = serde_json::from_str(&answer) else {
+                    return;
+                };
                 cx.update(|cx| found(query, count, at, cx));
+                let known = serde_json::Value::from(answer);
+                let script = format!("window.__gxFind?.changed({known}) ?? ''");
+                asked = surface
+                    .read_with(cx, |surface, _| surface.evaluate_page_script(&script))
+                    .ok()
+                    .flatten();
             }
-        })
-        .detach();
+        });
+        self.asking.set(Some(asking));
     }
 
     /// What a Live page found for `query`. Answers whether the bar shows it.
