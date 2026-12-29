@@ -265,10 +265,12 @@ const OWN: [&str; 2] = ["desktop-now", "desktop-before"];
 /// A new chat of Claude's that nobody used.
 fn new_chat(state: &AppState) -> Value {
     let db = open_gxserver_database(&state.paths).expect("open db");
+    // Any folder that is there.
+    let folder = state.paths.state_db_file.parent().expect("folder");
     db.execute(
         "INSERT OR IGNORE INTO projects (projectId, name, path, createdAt, updatedAt) \
-         VALUES (?1, 'Alpha', '/nowhere', '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z')",
-        [NEW],
+         VALUES (?1, 'Alpha', ?2, '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z')",
+        [NEW, folder.to_str().expect("folder")],
     )
     .expect("insert project");
     let chat = json!({
