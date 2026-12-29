@@ -43,6 +43,10 @@ pub(super) fn later(state: &Arc<AppState>, request: ApprovalRequest, told: Told)
     // The agent went on without a step Autopilot held: no command of it waits, and a no changes
     // nothing for it.
     let held = request.action == SensitiveAction::AutopilotHeldStep;
+    // The chat didn't ask for it: it is an app's message, which arrives or doesn't.
+    if request.action == SensitiveAction::OutsideAppMessage {
+        return;
+    }
     if held && !matches!(told, Told::Yes) {
         return;
     }

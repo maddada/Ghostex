@@ -9,9 +9,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::door::Runtime;
-use super::look;
 use super::service::now_ms;
 use super::store::{Level, OutsideApp};
+use super::{act, look, send};
 use crate::server::AppState;
 
 const WITHIN: Duration = Duration::from_secs(45);
@@ -84,11 +84,71 @@ const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "list_inbox",
+        title: "List what waits for the user",
+        level: Level::Look,
+        description: "What the agents wait for from the user: questions with their answers to pick from, approvals and to-dos, by chat.",
+        takes: || vec![("project", project(), false)],
+    },
+    Tool {
         name: "list_automations",
         title: "List automations",
         level: Level::Look,
         description: "The prompts Ghostex runs on a schedule: name, project, when they run and whether they are on.",
         takes: || vec![("project", project(), false)],
+    },
+    Tool {
+        name: "send_message",
+        title: "Send a message",
+        level: Level::Send,
+        description: "Writes a message in a chat. The agent sees that it comes from this app and not from the user, so it is no approval of anything. It may wait until the chat is free or the user allowed it: check_message says how it stands.",
+        takes: || vec![("chat", chat(), true), ("text", string("The message."), true)],
+    },
+    Tool {
+        name: "answer_question",
+        title: "Answer a question",
+        level: Level::Send,
+        description: "Gives an agent an answer to its question from list_inbox, in this app's own name. It doesn't count as the user's answer, and approvals, secrets and what a coordinator asks can't be answered.",
+        takes: || {
+            let question = string("The question's id from list_inbox.");
+            vec![
+                ("chat", chat(), true),
+                ("question", question, true),
+                ("answer", string("The answer."), true),
+            ]
+        },
+    },
+    Tool {
+        name: "check_message",
+        title: "Check a message",
+        level: Level::Send,
+        description: "Says whether a message was sent, still waits (and for what) or won't be sent.",
+        takes: || {
+            let message = string("The message's id, as send_message, answer_question or start_chat gave it.");
+            vec![("message", message, true)]
+        },
+    },
+    Tool {
+        name: "stop_chat",
+        title: "Stop a chat's agent",
+        level: Level::Send,
+        description: "Stops what the agent of a chat is doing right now. The chat stays open.",
+        takes: || vec![("chat", chat(), true)],
+    },
+    Tool {
+        name: "start_chat",
+        title: "Start a chat",
+        level: Level::Start,
+        description: "Starts a new chat with a coding agent in a project and gives it its first message. The agent asks the user before it changes or runs anything.",
+        takes: || {
+            let agent = string("The agent, such as Claude Code or Codex. Left out, it is the one the user starts new chats with.");
+            vec![
+                ("project", string("The project's id from list_projects."), true),
+                ("text", string("What the agent should do."), true),
+                ("agent", agent, false),
+                ("title", string("A short name for the chat."), false),
+            ]
+        },
     },
 ];
 
@@ -178,8 +238,18 @@ async fn dispatch(
     name: &str,
     arguments: &Value,
 ) -> Result<Value, String> {
-    if name == "read_chat" {
-        return look::read_chat(state, app, arguments).await;
+    match name {
+        "read_chat" => return look::read_chat(state, app, arguments).await,
+        "list_inbox" => return look::list_inbox(state, app, arguments).await,
+        "send_message" => return act::send_message(state, &app, arguments).await,
+        "answer_question" => return act::answer_question(state, &app, arguments).await,
+        "stop_chat" => return act::stop_chat(state, &app, arguments).await,
+        "start_chat" => return act::start_chat(state, &app, arguments).await,
+        "check_message" => {
+            let message = look::text(arguments, "message").unwrap_or_default();
+            return send::check(state, &app, message);
+        }
+        _ => {}
     }
     let (state, name, arguments) = (state.clone(), name.to_string(), arguments.clone());
     tokio::task::spawn_blocking(move || match name.as_str() {

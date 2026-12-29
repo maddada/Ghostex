@@ -57,7 +57,9 @@ pub fn dock_rows(state: &ChatState) -> Vec<(i64, Value)> {
                 .filter_map(Value::as_str)
                 .collect();
             // The agent went on without a step Autopilot held, and the row asks nothing.
-            let held = ask["request"]["action"] == "autopilotHeldStep";
+            // The same for a message of an app outside Ghostex, which the chat doesn't know of.
+            let action = &ask["request"]["action"];
+            let held = action == "autopilotHeldStep" || action == "outsideAppMessage";
             let mut words = Vec::new();
             match threads.as_slice() {
                 [] => {}

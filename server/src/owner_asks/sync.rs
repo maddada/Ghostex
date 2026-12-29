@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use ghostex_gx_protocol::approval::ApprovalRequest;
+use ghostex_gx_protocol::approval::{ApprovalRequest, SensitiveAction};
 
 use super::homes::Chats;
 use super::{replace, tell, waiting, OwnerAsk};
@@ -43,7 +43,12 @@ pub(crate) fn sync(state: &Arc<AppState>) {
         repository: DomainRepository::new(&db, state.metadata.server_id.as_str()),
     };
     for request in &open {
-        if let Some(why) = crate::cloud_boxes::ask_is_moot(state, request) {
+        if request.action == SensitiveAction::OutsideAppMessage {
+            if crate::outside_apps::is_moot(state, request) {
+                security.withdraw(&request.id, "the app's message is gone", now);
+                continue;
+            }
+        } else if let Some(why) = crate::cloud_boxes::ask_is_moot(state, request) {
             if security.withdraw(&request.id, why, now) {
                 tell::later(state, request.clone(), Told::NotNeeded);
             }

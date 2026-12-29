@@ -97,6 +97,9 @@ fn approval_title(request: &ApprovalRequest) -> &'static str {
     if request.action == SensitiveAction::UseCloudBoxes {
         return "Use a box for this project?";
     }
+    if request.action == SensitiveAction::OutsideAppMessage {
+        return "Send this app's message?";
+    }
     if request.action != SensitiveAction::PairingApproveDevice {
         return "Approval needed";
     }

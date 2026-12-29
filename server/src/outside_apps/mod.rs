@@ -4,6 +4,7 @@
 //! `door.rs` answers the apps, `mcp.rs` and `tools.rs` say what they may do once they are in.
 #![allow(dead_code)]
 
+mod act;
 mod apps;
 mod door;
 mod http;
@@ -13,6 +14,7 @@ mod mcp;
 mod oauth;
 mod page;
 mod reach;
+mod send;
 mod service;
 mod sign_in;
 mod store;
@@ -20,4 +22,5 @@ mod tools;
 
 pub(crate) use door::is_door_port;
 pub(crate) use http::{handle_outside_apps_http, OUTSIDE_APPS_ENDPOINT};
+pub(crate) use send::{approved, denied, is_moot, native_takes, terminal_takes};
 pub(crate) use service::{Service, CHANGED_EVENT_TYPE};

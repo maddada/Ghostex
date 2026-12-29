@@ -56,6 +56,44 @@ pub(crate) fn start_chat(
     repository: &DomainRepository<'_>,
     chat: &NewChat,
 ) -> Result<Value, DomainStateError> {
+    // `firstUserMessage` only names the session; the startup send below delivers the prompt.
+    let runtime = json!({ "firstUserMessage": chat.prompt });
+    let mut result = open_chat(state, db, repository, chat, runtime, None)?;
+    let project_id = text_of(&result, "projectId")?;
+    let session_id = text_of(&result, "sessionId")?;
+    // CDXC:Feedback 2026-10-16 WHY: `runtimeSettings.firstUserMessage` is metadata nothing types, so the live check's Codex sat at an empty prompt. The brief goes through the session's chat queue as its startup send, the way orchestrator threads get their task: the queue holds it until the agent's input box is up, for every agent, and sends it once. A failed provider start still queues it, and the send wakes the session.
+    if let Err(error) =
+        queue_session_chat_prompt(state, &project_id, &session_id, chat.prompt, true)
+    {
+        result["promptQueued"] = json!(false);
+        result["promptQueueError"] = json!(error.message);
+    } else {
+        result["promptQueued"] = json!(true);
+    }
+    Ok(result)
+}
+
+/// Creates the chat and starts its agent in "Ask for everything", whatever the project or this
+/// computer is set to, without a message: `{projectId, sessionId, agentId, agentName,
+/// providerStarted}`. Whether the agent took the level is for the caller to ask it.
+pub(crate) fn open_asking_chat(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    chat: &NewChat,
+) -> Result<Value, DomainStateError> {
+    let runtime = json!({ "acpApprovalLevel": "ask", "acpApprovalLevelPicked": true });
+    open_chat(state, db, repository, chat, runtime, Some("disabled"))
+}
+
+fn open_chat(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    chat: &NewChat,
+    runtime: Value,
+    accept_all_mode: Option<&str>,
+) -> Result<Value, DomainStateError> {
     let agent_id = chat.agent["agentId"].as_str().unwrap_or_default();
     let agent_name = chat.agent["name"]
         .as_str()
@@ -67,6 +105,9 @@ pub(crate) fn start_chat(
         if let Some(value) = chat.agent.get(field) {
             launch_settings.insert(key.to_string(), value.clone());
         }
+    }
+    if let Some(mode) = accept_all_mode {
+        launch_settings.insert("acceptAllMode".to_string(), json!(mode));
     }
     let mut create_params = Map::new();
     create_params.insert("agentId".to_string(), json!(agent_id));
@@ -81,11 +122,7 @@ pub(crate) fn start_chat(
     if let Some(model) = &chat.model {
         create_params.insert("agentModel".to_string(), json!(model));
     }
-    // `firstUserMessage` only names the session; the startup send below delivers the prompt.
-    create_params.insert(
-        "runtimeSettings".to_string(),
-        json!({ "firstUserMessage": chat.prompt }),
-    );
+    create_params.insert("runtimeSettings".to_string(), runtime);
     let normalized = create_agent_session_params_for_project(db, chat.project, &create_params)?;
     let created = repository.create_session(&normalized, false)?;
     let session = apply_created_session_identity(repository, &created, &normalized)?;
@@ -101,15 +138,6 @@ pub(crate) fn start_chat(
         "agentName": agent_name,
     });
     start_session_provider(state, db, repository, &project_id, &session_id, &mut result)?;
-    // CDXC:Feedback 2026-10-16 WHY: `runtimeSettings.firstUserMessage` is metadata nothing types, so the live check's Codex sat at an empty prompt. The brief goes through the session's chat queue as its startup send, the way orchestrator threads get their task: the queue holds it until the agent's input box is up, for every agent, and sends it once. A failed provider start still queues it, and the send wakes the session.
-    if let Err(error) =
-        queue_session_chat_prompt(state, &project_id, &session_id, chat.prompt, true)
-    {
-        result["promptQueued"] = json!(false);
-        result["promptQueueError"] = json!(error.message);
-    } else {
-        result["promptQueued"] = json!(true);
-    }
     Ok(result)
 }
 

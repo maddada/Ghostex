@@ -71,7 +71,10 @@ impl Chats<'_> {
             Ok(Some(_)) => {}
         }
         // The thread went on without this step long ago; it is the user who has yet to see it.
-        if request.action == SensitiveAction::AutopilotHeldStep {
+        if matches!(
+            request.action,
+            SensitiveAction::AutopilotHeldStep | SensitiveAction::OutsideAppMessage
+        ) {
             return false;
         }
         let asked_at = asker.asked_at_ms.unwrap_or(request.created_at_ms);

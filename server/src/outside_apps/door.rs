@@ -110,6 +110,7 @@ pub(crate) struct Runtime {
     sign_ins: Mutex<SignIns>,
     counts: Mutex<Counts>,
     tell: Box<dyn Fn(Note) + Send + Sync>,
+    pub(super) messages: super::send::Messages,
     /// The gxserver the tools work in, once it runs.
     state: OnceLock<Weak<AppState>>,
 }
@@ -127,6 +128,7 @@ impl Runtime {
             sign_ins: Mutex::new(SignIns::default()),
             counts: Mutex::new(Counts::default()),
             tell,
+            messages: super::send::Messages::default(),
             state: OnceLock::new(),
         }
     }

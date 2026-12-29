@@ -1315,7 +1315,11 @@ fn hold_as_startup_send(
     };
     // A carry-on is tried again by its own recovery. Left in the queue it would go out even after
     // Stop ended that recovery.
-    if matches!(source, SessionChatMessageSource::AccountSwitch(_)) {
+    // An app's words wait outside the queue (outside_apps/send.rs).
+    if matches!(
+        source,
+        SessionChatMessageSource::AccountSwitch(_) | SessionChatMessageSource::OutsideApp { .. }
+    ) {
         return Err(restarting());
     }
     if source == SessionChatMessageSource::Composer

@@ -271,7 +271,10 @@ async fn ghostexs_own_places_are_out_of_reach_even_when_listed() {
     let state = rig.state.clone().unwrap();
     let db = crate::storage::open_gxserver_database(&state.paths).unwrap();
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let home = crate::chief::home_project(&state, &db, &repository).unwrap();
+    let home = json!({ "name": "Home", "path": crate::resume_lookup::home_dir() });
+    let home = repository
+        .create_project(home.as_object().unwrap())
+        .unwrap();
     let home = home["projectId"].as_str().unwrap().to_string();
     let bot = json!({ "name": "Bot", "path": rig.folder.path().join("bot"), "createIfMissing": true, "launchSettings": { "isBot": true, "gbotsBotId": "b_1" } });
     let _ = repository.create_project(bot.as_object().unwrap());

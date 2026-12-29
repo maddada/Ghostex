@@ -203,6 +203,64 @@ pub(super) fn search_chats(
     Ok(json!({ "found": found }))
 }
 
+/// Whether an Inbox row is a question an app may answer in its own name: no approval, no request
+/// for a secret, no page and no card that holds its agent.
+pub(super) fn is_open_question(item: &Value) -> bool {
+    item["kind"] == "question"
+}
+
+pub(super) async fn list_inbox(
+    state: &Arc<AppState>,
+    app: OutsideApp,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let inbox = crate::inbox_list::list(state).await?;
+    let (state, arguments) = (state.clone(), arguments.clone());
+    let cut = move || {
+        let reach = Reach::of(&state, &app)?;
+        let only = project(&reach, &arguments)?;
+        let mut waiting = Vec::new();
+        for listed in inbox["projects"].as_array().into_iter().flatten() {
+            let id = listed["projectId"].as_str().unwrap_or_default();
+            if only.is_some_and(|only| only != id) {
+                continue;
+            }
+            for item in listed["pings"].as_array().into_iter().flatten() {
+                // What Ghostex itself asks the user (also about other apps), and answers left over
+                // from deleted chats.
+                if item["approvalRequest"].is_object() || item["kind"] == "savedAnswer" {
+                    continue;
+                }
+                let chat = format!("{id}:{}", item["sessionId"].as_str().unwrap_or_default());
+                if reach.chat(&chat).is_err() {
+                    continue;
+                }
+                let mut said = json!({
+                    "chat": chat,
+                    "title": item["chat"],
+                    "project": reach.project_name(id),
+                    "kind": item["kind"],
+                });
+                // A request for a secret says only that there is one.
+                if item["kind"] != "secret" {
+                    said["asks"] = item["title"].clone();
+                }
+                if is_open_question(item) {
+                    said["question"] = item["id"].clone();
+                    said["details"] = item["detail"].clone();
+                    let answers = item["answers"].as_array().into_iter().flatten();
+                    let labels = answers.map(|answer| answer["label"].clone());
+                    said["answers"] = Value::Array(labels.collect());
+                }
+                waiting.push(said);
+            }
+        }
+        Ok(json!({ "waiting": waiting }))
+    };
+    let cut = tokio::task::spawn_blocking(cut).await;
+    cut.unwrap_or_else(|_| Err("Try again.".into()))
+}
+
 pub(super) fn list_automations(
     state: &AppState,
     app: &OutsideApp,

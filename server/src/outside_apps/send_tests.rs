@@ -1,0 +1,255 @@
+//! When a chat takes an app's message by itself, when the user is asked, and what ends a message
+//! that waits. No agent runs here: the chats' states are made up.
+
+use super::super::store::{Closing, Projects};
+use super::*;
+use crate::domain::DomainRepository;
+use crate::security::SecurityState;
+use crate::server::tests::helpers::test_app_state;
+
+struct Rig {
+    state: Arc<AppState>,
+    chat: (String, String),
+    _folder: tempfile::TempDir,
+}
+
+const APP: &str = "app-1";
+
+fn rig() -> Rig {
+    let folder = tempfile::tempdir().unwrap();
+    let paths = crate::paths::get_gxserver_paths(Some(folder.path().join("ghostex")));
+    let state = test_app_state(paths);
+    let runtime = &state.outside_apps.runtime;
+    let app = json!({
+        "id": APP, "name": "Claude", "returnHost": "claude.ai", "clientId": "client",
+        "level": Level::Send, "enabled": true, "connectedAtMs": 1, "projects": Projects::All,
+    });
+    let app = serde_json::from_value(app).unwrap();
+    let added = runtime.store.change(|apps| {
+        apps.on = true;
+        apps.add(app, 1).is_some()
+    });
+    assert_eq!(added, Ok(true));
+    let db = crate::storage::open_gxserver_database(&state.paths).unwrap();
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let path = folder.path().join("shop");
+    std::fs::create_dir_all(&path).unwrap();
+    let project = json!({ "name": "Shop", "path": path });
+    let project = repository
+        .create_project(project.as_object().unwrap())
+        .unwrap();
+    let chat = json!({ "projectId": project["projectId"], "kind": "agent", "agentId": "claude", "title": "Checkout", "lifecycleState": "running" });
+    let chat = repository
+        .create_session(chat.as_object().unwrap(), false)
+        .unwrap();
+    let id = |key: &str| chat[key].as_str().unwrap().to_string();
+    Rig {
+        chat: (id("projectId"), id("sessionId")),
+        state,
+        _folder: folder,
+    }
+}
+
+impl Rig {
+    fn messages(&self) -> &Messages {
+        &self.state.outside_apps.runtime.messages
+    }
+
+    /// A message that waits, without anything looking after it.
+    fn hold(&self, id: &str, words: &str) -> bool {
+        let message = Message {
+            app_id: APP.into(),
+            app_name: "Claude".into(),
+            project_id: self.chat.0.clone(),
+            session_id: self.chat.1.clone(),
+            text: format!("[label]\n\n> {words}"),
+            words: words.into(),
+            until_ms: now_ms() + WAITS_MS,
+            stands: Stands::Waiting(WAITS_FOR_CHAT),
+            card: None,
+            allowed: false,
+        };
+        self.messages().take_in(id, message, now_ms())
+    }
+
+    fn ask(&self, id: &str) -> bool {
+        ask(
+            &self.state,
+            id,
+            &self.messages().get(id).unwrap(),
+            "Checkout",
+        )
+    }
+
+    fn cards(&self) -> Vec<ApprovalRequest> {
+        let security: &SecurityState = &self.state.security;
+        let mut cards = security.approvals.list_pending(crate::security::now_ms());
+        cards.retain(|card| card.action == SensitiveAction::OutsideAppMessage);
+        cards
+    }
+
+    fn stands(&self, id: &str) -> Stands {
+        self.messages().get(id).unwrap().stands
+    }
+}
+
+#[test]
+fn a_native_chat_takes_it_only_when_it_is_free_and_asks() {
+    let state = |level: Value| json!({ "working": false, "pendingPermission": null, "approvalLevel": level });
+    let code =
+        |host: &Value, allowed| native_state_takes(host, allowed).map_err(|error| error.code);
+    for level in ["ask", "auto-edits", "auto"] {
+        assert_eq!(code(&state(json!(level)), false), Ok(()));
+    }
+    for level in [json!("full-access"), json!("something new"), Value::Null] {
+        assert_eq!(
+            code(&state(level.clone()), false),
+            Err(NEEDS_YES),
+            "{level}"
+        );
+        assert_eq!(code(&state(level), true), Ok(()));
+    }
+    // The user's yes is for the text, not for typing it into an open prompt or over a turn.
+    let mut asks = state(json!("ask"));
+    asks["pendingPermission"] = json!({ "kind": "approval" });
+    assert_eq!(code(&asks, true), Err(NOT_NOW));
+    let mut works = state(json!("ask"));
+    works["working"] = json!(true);
+    assert_eq!(code(&works, true), Err(NOT_NOW));
+    assert_eq!(code(&json!({ "approvalLevel": "ask" }), true), Err(NOT_NOW));
+}
+
+#[test]
+fn a_terminal_counts_only_by_the_mode_on_its_screen() {
+    use crate::session_chat_options::{
+        SessionChatDetectedChoice, SessionChatDetectedOptions, SessionChatDetectedSelection,
+    };
+    let screen = |value: &str, source| {
+        let mode = SessionChatDetectedChoice {
+            value: value.into(),
+            label: value.into(),
+            source,
+        };
+        let options = SessionChatDetectedOptions {
+            selection: SessionChatDetectedSelection {
+                mode: Some(mode),
+                ..Default::default()
+            },
+            detected_at: String::new(),
+        };
+        SessionChatTerminalDetection {
+            options: Some(options),
+            captured: true,
+            ..Default::default()
+        }
+    };
+    use SessionChatOptionEvidence as From;
+    let code = |screen: &SessionChatTerminalDetection, allowed| {
+        terminal_takes(screen, Some("claude"), allowed).map_err(|error| error.code)
+    };
+    assert_eq!(code(&screen("manual", From::Terminal), false), Ok(()));
+    assert_eq!(
+        code(&screen("bypass", From::Terminal), false),
+        Err(NEEDS_YES)
+    );
+    // What it was started with, or wrote down earlier, may be over.
+    for source in [From::Launch, From::Transcript, From::Statusline] {
+        assert_eq!(code(&screen("manual", source), false), Err(NEEDS_YES));
+    }
+    let nothing = SessionChatTerminalDetection {
+        captured: true,
+        ..Default::default()
+    };
+    assert_eq!(code(&nothing, false), Err(NEEDS_YES));
+    assert_eq!(code(&nothing, true), Ok(()));
+    let unread = SessionChatTerminalDetection::default();
+    assert_eq!(code(&unread, true), Err(NOT_NOW));
+}
+
+#[tokio::test]
+async fn the_users_yes_and_no_are_for_one_message() {
+    let rig = rig();
+    assert!(rig.hold("m1", "Run the tests") && rig.hold("m2", "Delete it"));
+    assert!(!rig.ask("m1") && !rig.ask("m1") && !rig.ask("m2"));
+    let cards = rig.cards();
+    assert_eq!(cards.len(), 2, "one card a message");
+    let card = |words: &str| {
+        let shows = |card: &&ApprovalRequest| card.detail.as_ref().unwrap().contains(words);
+        cards.iter().find(shows).unwrap().clone()
+    };
+    let (first, second) = (card("Run the tests"), card("Delete it"));
+    assert!(first.summary.contains("Claude") && first.summary.contains("Checkout"));
+    assert!(!is_moot(&rig.state, &first));
+
+    // Its yes comes from the app's owner session or a paired phone (`owners_to_answer`).
+    assert!(first.action.is_made_on_approval());
+    denied(&rig.state, &second);
+    assert_eq!(rig.stands("m2"), Stands::Ended("The user said no.".into()));
+    assert!(is_moot(&rig.state, &second));
+    approved(&rig.state, &first).unwrap();
+    assert!(rig.messages().get("m1").unwrap().allowed);
+    assert!(!rig.messages().get("m2").unwrap().allowed);
+
+    // One the user couldn't read whole isn't asked for.
+    assert!(rig.hold("m3", &"x".repeat(TO_ALLOW_MAX + 1)));
+    assert!(rig.ask("m3"));
+    assert!(matches!(rig.stands("m3"), Stands::Ended(_)));
+    // After a restart nothing is held any more.
+    rig.messages().lock().clear();
+    assert!(is_moot(&rig.state, &first));
+}
+
+#[tokio::test]
+async fn what_ends_the_apps_right_ends_what_it_sent() {
+    for end in ["remove", "off", "door off", "lower", "projects"] {
+        let rig = rig();
+        assert!(rig.hold("m1", "Hello"));
+        rig.ask("m1");
+        rig.messages().set("m1", |message| message.allowed = true);
+        let store = &rig.state.outside_apps.runtime.store;
+        let app = APP.to_string();
+        match end {
+            "remove" => drop(store.close(Closing::Remove(app))),
+            "off" => drop(store.close(Closing::AppOff(app))),
+            "door off" => drop(store.close(Closing::Off)),
+            "lower" => {
+                let lower = |apps: &mut super::super::store::OutsideApps| {
+                    apps.app_mut(APP).unwrap().level = Level::Look;
+                };
+                store.change(lower).unwrap();
+            }
+            _ => {
+                let none = |apps: &mut super::super::store::OutsideApps| {
+                    apps.app_mut(APP).unwrap().projects = Projects::Only(Vec::new());
+                };
+                store.change(none).unwrap();
+            }
+        }
+        assert!(attempt(&rig.state, "m1").await, "{end}");
+        assert!(matches!(rig.stands("m1"), Stands::Ended(_)), "{end}");
+    }
+}
+
+#[tokio::test]
+async fn only_a_few_messages_wait_and_only_their_app_asks_about_them() {
+    let rig = rig();
+    for id in ["m1", "m2", "m3"] {
+        assert!(rig.hold(id, "Hello"));
+    }
+    assert!(!rig.hold("m4", "Hello"));
+    rig.messages()
+        .set("m1", |message| message.stands = Stands::Sent);
+    assert!(rig.hold("m4", "Hello"));
+    let app = still_in(&rig.state.outside_apps.runtime, APP, Level::Send).unwrap();
+    let sent = check(&rig.state, &app, "m1").unwrap();
+    assert_eq!(sent, json!({ "message": "m1", "state": "sent" }));
+    let other = OutsideApp {
+        id: "app-2".into(),
+        ..app
+    };
+    assert!(check(&rig.state, &other, "m1").is_err());
+    for _ in 0..STARTS_AN_HOUR {
+        assert!(rig.messages().may_start(APP));
+    }
+    assert!(!rig.messages().may_start(APP) && rig.messages().may_start("app-2"));
+}

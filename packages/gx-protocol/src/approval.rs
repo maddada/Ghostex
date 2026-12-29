@@ -69,6 +69,11 @@ open_string_enum! {
         /// Let an agent do one step Autopilot held, once (server/src/autopilot/held.rs). gxserver
         /// makes the request itself, and lets the step through the moment it is approved.
         AutopilotHeldStep => "autopilotHeldStep",
+        // Apps outside Ghostex
+        /// Hand one message of a connected app to a chat that acts without asking
+        /// (server/src/outside_apps/send.rs). gxserver makes the request and sends the message
+        /// itself once it is approved.
+        OutsideAppMessage => "outsideAppMessage",
         // GBots
         /// Turn GBots on.
         GbotsEnable => "gbotsEnable",
@@ -324,6 +329,15 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
         SensitiveAction::RaiseCloudLimit,
         AsksWhen::AgentAsks,
         "An agent or a terminal asking to raise the daily limit of your cloud boxes, or to start one past it or without a known price",
+    ),
+    /*
+    CDXC:OutsideApps 2026-12-30 DECISION:
+    User, on the Live page about letting other apps in: "address": tunnel and own, "who": everyone, with the page's rule that a message to a chat that skips permissions waits for their yes. This line adds to the 2026-11-10 list of what still asks.
+    */
+    (
+        SensitiveAction::OutsideAppMessage,
+        AsksWhen::Always,
+        "An app you connected writing in a chat that acts without asking you",
     ),
 ];
 
@@ -697,7 +711,10 @@ impl SensitiveAction {
     pub fn is_made_on_approval(&self) -> bool {
         matches!(
             self,
-            Self::RaiseCloudLimit | Self::UseCloudBoxes | Self::AutopilotHeldStep
+            Self::RaiseCloudLimit
+                | Self::UseCloudBoxes
+                | Self::AutopilotHeldStep
+                | Self::OutsideAppMessage
         )
     }
 }

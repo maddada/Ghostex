@@ -4,13 +4,12 @@
 //! everything on connected computers are out of reach whatever the app's list names. What an app
 //! doesn't reach is "not found", the same words as for something that doesn't exist.
 
-use rusqlite::Connection;
 use serde_json::Value;
 
 use super::store::OutsideApp;
 use crate::domain::DomainRepository;
 use crate::server::AppState;
-use crate::storage::open_gxserver_database;
+use crate::storage::{open_gxserver_database, GxserverDatabase};
 
 pub(super) const NO_PROJECT: &str = "No such project. Use an id from list_projects.";
 pub(super) const NO_CHAT: &str = "No such chat. Use an id from list_chats.";
@@ -28,7 +27,7 @@ fn is_normal(project: &Value) -> bool {
 
 /// The database and what the app reaches in it, read anew for every call.
 pub(super) struct Reach<'a> {
-    pub(super) db: Connection,
+    pub(super) db: GxserverDatabase,
     server_id: &'a str,
     /// Project rows the app reaches.
     pub(super) projects: Vec<Value>,

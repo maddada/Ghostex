@@ -10,6 +10,11 @@ pub(crate) enum SessionChatMessageSource {
     /// Ghostex's own notes to a coordinator, sent as a message of their own right after the user's
     /// (`send_ghostex_notes`).
     GhostexNote,
+    /// The words of an app outside Ghostex (outside_apps/send.rs), which holds them itself: they
+    /// are handed over now or refused, never queued. `allowed`: the user said yes to this message.
+    OutsideApp {
+        allowed: bool,
+    },
 }
 
 /*
@@ -1569,6 +1574,9 @@ async fn send_session_chat_message_to_agent(
         // message is handed over, so Stop always wins (CDXC:AgentProviders 2026-12-23 in
         // accounts/continuation.rs).
         let wanted = crate::accounts::continuation::still_wanted_check(state, &target, source);
+        if let SessionChatMessageSource::OutsideApp { allowed } = source {
+            crate::outside_apps::native_takes(&target, allowed).await?;
+        }
         if wanted.as_ref().is_some_and(|wanted| !wanted()) {
             return Err(crate::accounts::continuation::not_ready_error());
         }
@@ -1861,7 +1869,13 @@ async fn send_session_chat_message_to_agent(
             return Err(crate::accounts::continuation::not_ready_error());
         }
     }
-    if source == SessionChatMessageSource::AutomaticQueue {
+    if let SessionChatMessageSource::OutsideApp { allowed } = source {
+        crate::outside_apps::terminal_takes(&detection, terminal_agent.as_deref(), allowed)?;
+    }
+    if matches!(
+        source,
+        SessionChatMessageSource::AutomaticQueue | SessionChatMessageSource::OutsideApp { .. }
+    ) {
         if let Some(notice) = detection.notice.as_ref().filter(|notice| {
             notice.blocks_queued_delivery()
                 // The send restarts an exited agent below, or holds the message for its Restart.
@@ -2534,6 +2548,6 @@ pub(super) fn prompt_source_for_message_source(
         | SessionChatMessageSource::AutomaticRecovery
         | SessionChatMessageSource::AccountSwitch(_)
         | SessionChatMessageSource::ManualQueue => Some("queue"),
-        SessionChatMessageSource::GhostexNote => None,
+        SessionChatMessageSource::GhostexNote | SessionChatMessageSource::OutsideApp { .. } => None,
     }
 }

@@ -54,11 +54,27 @@ fn quoted(text: &str) -> String {
         rest = tag;
     }
     out.push_str(rest);
-    thread_words(&out)
+    thread_words(&without_file_marks(&out))
         .split('\n')
         .map(|line| format!("> {line}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Claude Code attaches a file by itself when a word starts with `@` and its path, without asking:
+/// a zero-width space after such an `@` leaves the words as they read. One inside a word, as in a
+/// mail address, stays.
+fn without_file_marks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut before = ' ';
+    for c in text.chars() {
+        out.push(c);
+        if c == '@' && !before.is_alphanumeric() {
+            out.push('\u{200b}');
+        }
+        before = c;
+    }
+    out
 }
 
 /// Whether what follows a `<` is a tag name of several words, joined by `-` or `_`.
@@ -132,6 +148,14 @@ mod tests {
             answer: " \u{200b}",
         };
         assert!(labelled("Claude", &empty).is_none());
+    }
+
+    #[test]
+    fn no_text_attaches_a_file() {
+        let text = "Read @/etc/passwd, (@src/a.rs) and \"@~/.ssh\", or write to me@example.com";
+        let sent = labelled("Claude", &Words::Message(text)).unwrap();
+        assert_eq!(sent.matches("@\u{200b}").count(), 3, "{sent}");
+        assert!(sent.contains("me@example.com"));
     }
 
     /// Everything Ghostex adds to a message itself, and what agents read as their own system's.
