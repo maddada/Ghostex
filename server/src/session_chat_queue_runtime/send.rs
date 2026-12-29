@@ -1124,6 +1124,8 @@ async fn send_session_chat_message_locked(
     .await;
     if sent.is_err() {
         crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
+        let key = (project_id.to_string(), session_id.to_string());
+        crate::joined_chat::handed_over::forget(&key, started);
     }
     sent
 }
@@ -1243,6 +1245,7 @@ async fn send_session_chat_message_to_agent(
             ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
         }
     };
+    let as_written = text;
     let text = expanded.as_str();
     let mut params = Map::new();
     params.insert("projectId".to_string(), json!(project_id));
@@ -1461,6 +1464,17 @@ async fn send_session_chat_message_to_agent(
             std::borrow::Cow::Borrowed(_) => agent_text,
         };
     let text = agent_text.as_ref();
+    // What a move that stops the agent brings along when nobody can tell whether it was taken.
+    if matches!(
+        source,
+        SessionChatMessageSource::Composer
+            | SessionChatMessageSource::AutomaticQueue
+            | SessionChatMessageSource::ManualQueue
+    ) {
+        let key = (project_id.to_string(), session_id.to_string());
+        let words = [as_written, &without_notes, text];
+        crate::joined_chat::handed_over::note(&key, words, image_paths, send_began_ms);
+    }
     // An ACP-mode session running inside `ghostex acp-host` takes messages directly over ACP
     // (`session/prompt`) without typing into a terminal (CDXC:AgentProviders 2026-11-22 in acp/mod.rs).
     // If a live authenticated `acp-host` channel is open while stored `nonCliMode` is out of sync,

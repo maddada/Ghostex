@@ -9582,6 +9582,8 @@
  "Not sent yet": "Пока не отправлено",
  "Not sent.": "Не отправлено.",
  "Not confirmed": "Не подтверждено",
+ "Maybe not received": "Возможно, не получено",
+ "The agent stopped before it confirmed this message.": "Агент остановился, не подтвердив это сообщение.",
  "Sending": "Отправка",
  "Waiting to send": "Ожидает отправки",
  "A panel is open over the agent's input box. Close it in Terminal view, then try again.": "Поверх поля ввода агента открыта панель. Закройте её в виде терминала и повторите попытку.",

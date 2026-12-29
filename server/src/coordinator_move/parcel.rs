@@ -195,6 +195,7 @@ pub(super) fn pack(
             ),
             images: Vec::new(),
             paused: false,
+            unsure: false,
         });
     }
     let typed =

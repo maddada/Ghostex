@@ -9585,6 +9585,8 @@
  "Not sent yet": "尚未发送",
  "Not sent.": "未发送。",
  "Not confirmed": "未确认",
+ "Maybe not received": "可能未收到",
+ "The agent stopped before it confirmed this message.": "智能体在确认这条消息之前就停止了。",
  "Sending": "正在发送",
  "Waiting to send": "等待发送",
  "A panel is open over the agent's input box. Close it in Terminal view, then try again.": "智能体的输入框上方打开了一个面板。请在终端视图中关闭它，然后重试。",

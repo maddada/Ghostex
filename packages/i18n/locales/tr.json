@@ -9579,6 +9579,8 @@
  "Not sent yet": "Henüz gönderilmedi",
  "Not sent.": "Gönderilmedi.",
  "Not confirmed": "Onaylanmadı",
+ "Maybe not received": "Belki ulaşmadı",
+ "The agent stopped before it confirmed this message.": "Ajan bu mesajı onaylamadan durdu.",
  "Sending": "Gönderiliyor",
  "Waiting to send": "Gönderilmeyi bekliyor",
  "A panel is open over the agent's input box. Close it in Terminal view, then try again.": "Ajanın giriş kutusunun üzerinde bir panel açık. Terminal görünümünde kapatıp yeniden deneyin.",

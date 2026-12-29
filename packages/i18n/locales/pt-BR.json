@@ -9579,6 +9579,8 @@
  "Not sent yet": "Ainda não enviada",
  "Not sent.": "Não enviado.",
  "Not confirmed": "Não confirmada",
+ "Maybe not received": "Talvez não recebida",
+ "The agent stopped before it confirmed this message.": "O agente parou antes de confirmar esta mensagem.",
  "Sending": "Enviando",
  "Waiting to send": "Aguardando envio",
  "A panel is open over the agent's input box. Close it in Terminal view, then try again.": "Há um painel aberto sobre a caixa de entrada do agente. Feche-o na visão do terminal e tente de novo.",

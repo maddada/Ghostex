@@ -731,6 +731,63 @@ fn what_an_agent_got_in_its_last_moment_waits_in_the_queue_again() {
 }
 
 #[test]
+fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
+    use crate::joined_chat::handed_over::{self, Before};
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let marked = |on: &Computer, key: &Key| -> Vec<String> {
+        let queue = crate::session_chat_queue::read_snapshot(&on.db(), &key.0, &key.1);
+        let queue = queue.expect("queue").queue;
+        (queue.into_iter().filter(handed_over::is_marked))
+            .map(|row| row.text)
+            .collect()
+    };
+    let back = |on: &Computer, key: &Key, stopped: bool| {
+        let (_, session) = parcel::row(&on.db(), on.id(), key).expect("row");
+        let before = Before::of(&session);
+        handed_over::bring_back(&on.state, &on.db(), &session, before, |_| false, || stopped)
+    };
+    let gives = |key: &Key, text: &str, ago: i64| {
+        handed_over::note(key, [text; 3], &[], now_ms() - ago);
+    };
+
+    // Not what is long over, what waits anyway, a command, or a send that failed.
+    let here = old.with_coordinator();
+    let waiting = old.queued(&here);
+    gives(&here, "Sweep the floor", 30 * 60 * 1000);
+    gives(&here, &waiting[0], 2_000);
+    gives(&here, "/compact", 2_000);
+    gives(&here, "Order the glass", 2_000);
+    gives(&here, "Never got there", 0);
+    handed_over::forget(&here, now_ms() - 1_000);
+    back(&old, &here, true).expect("back");
+    assert_eq!(marked(&old, &here), ["Order the glass"]);
+    assert_eq!(old.queued(&here).len(), waiting.len() + 1);
+    back(&old, &here, true).expect("back");
+    assert_eq!(old.queued(&here).len(), waiting.len() + 1);
+
+    // It is still marked there, and what waits behind it goes on.
+    let parcel = old.pack(&here, &new);
+    let there = key(&place(&new.receive(&parcel).expect("received")));
+    assert_eq!(marked(&new, &there), ["Order the glass"]);
+    let queue = crate::session_chat_queue::read_snapshot(&new.db(), &there.0, &there.1);
+    let next = queue.expect("queue").deliverable_head().cloned();
+    assert_eq!(next.expect("next").text, waiting[0]);
+
+    // One that comes for a copy that lost goes the same way, and an older computer pauses it.
+    let late = leaving::waiting(&old.db(), &here, &parcel.queued, None).expect("late");
+    assert!(late.is_empty());
+    let all = leaving::waiting(&old.db(), &here, &[], None).expect("all");
+    let carried: Vec<Value> = all.into_iter().map(|late| late.carried()).collect();
+    let glass = (carried.iter())
+        .find(|message| message["text"] == "Order the glass")
+        .expect("carried");
+    assert_eq!(
+        (&glass["unsure"], &glass["paused"]),
+        (&json!(true), &json!(true))
+    );
+}
+
+#[test]
 fn an_upgrade_that_waits_makes_no_second_one_on_the_way() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
     let here = old.with_coordinator();

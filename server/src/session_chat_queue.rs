@@ -2898,7 +2898,7 @@ pub(crate) fn hold_queued_prompt_for_wake(
     })
 }
 
-fn fail_prompt(
+pub(crate) fn fail_prompt(
     db: &Connection,
     project_id: &str,
     session_id: &str,

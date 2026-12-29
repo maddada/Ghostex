@@ -9583,6 +9583,8 @@
  "Not sent yet": "まだ未送信",
  "Not sent.": "未送信です。",
  "Not confirmed": "未確認",
+ "Maybe not received": "届いていない可能性があります",
+ "The agent stopped before it confirmed this message.": "エージェントは、このメッセージの受信を確認する前に停止しました。",
  "Sending": "送信中",
  "Waiting to send": "送信待ち",
  "A panel is open over the agent's input box. Close it in Terminal view, then try again.": "エージェントの入力欄の上にパネルが開いています。ターミナル表示で閉じてから、もう一度お試しください。",

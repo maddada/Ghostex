@@ -27,6 +27,7 @@
 //! - [`role`]: what a coordinator, a thread, a GBot's chat and Ghostex AI hand to their new agent.
 //! - [`leave`]: writes the current agent's part into the history when the chat leaves it.
 //! - [`switch`]: `/api/switchChatAgent`, another agent on the same computer.
+//! - [`handed_over`]: what an agent was handed right before a move stops it.
 //! - [`fork_at`]: a fork from a message the current agent did not see or can't go back to.
 //! - [`place`]: another project on the same computer (no_project/move_chat.rs moves the row).
 //! - [`computer`]: another computer, `/api/packChatMove` to `/api/finishChatMove`.
@@ -36,6 +37,7 @@
 pub(crate) mod computer;
 pub(crate) mod dividers;
 pub(crate) mod fork_at;
+pub(crate) mod handed_over;
 pub(crate) mod history;
 pub(crate) mod lead_in;
 pub(crate) mod leave;

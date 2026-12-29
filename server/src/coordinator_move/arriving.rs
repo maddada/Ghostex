@@ -19,6 +19,7 @@ use crate::agents::{self, object_field};
 use crate::coordinators::{self, Allowed};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::joined_chat::computer::{self, Pack};
+use crate::joined_chat::handed_over;
 use crate::joined_chat::moved_away::{self, Elsewhere};
 use crate::joined_chat::record::{JoinedChat, LeadIn};
 use crate::joined_chat::role::{NewAgent, Role};
@@ -274,9 +275,12 @@ pub(super) fn deliver(
                 afterwards::note_came(step, move_id, &[], Some(text))?;
             }
         } else if !text.is_empty() || !images.is_empty() {
-            let paused = message["paused"] == true;
+            let waits = Waits {
+                paused: message["paused"] == true,
+                unsure: message["unsure"] == true,
+            };
             let paths = Some(&state.paths);
-            let put = put_in_queue(paths, step, &key, text, &images, paused)?;
+            let put = put_in_queue(paths, step, &key, text, &images, waits)?;
             if from_the_old_one(step, move_id, &key)? {
                 afterwards::note_came(step, move_id, &[(put, text.to_string())], None)?;
             }
@@ -303,6 +307,13 @@ fn from_the_old_one(db: &Connection, move_id: &str, key: &Key) -> Result<bool> {
     Ok(row.is_some_and(|row| row.side == "new" && row.key == *key))
 }
 
+/// Why a message that came along isn't sent by itself.
+struct Waits {
+    paused: bool,
+    /// Nobody knows whether the agent took it (joined_chat/handed_over.rs).
+    unsure: bool,
+}
+
 /// Puts one message at the end of the coordinator's queue here and answers its id there. One the
 /// user paused stays so, in the same transaction: an agent with nothing to do would be sent it
 /// otherwise.
@@ -312,13 +323,16 @@ fn put_in_queue(
     key: &Key,
     text: &str,
     images: &[String],
-    paused: bool,
+    waits: Waits,
 ) -> Result<String> {
     let (project_id, session_id) = (&key.0, &key.1);
+    if waits.unsure {
+        return handed_over::put(paths, db, key, text, images);
+    }
     let prompt = crate::session_chat_queue::append_prompt(
         paths, db, project_id, session_id, text, false, images, None, None,
     )?;
-    if paused {
+    if waits.paused {
         crate::session_chat_queue::set_prompt_paused(db, project_id, session_id, &prompt.id, true)?;
     }
     Ok(prompt.id)
@@ -555,14 +569,11 @@ fn put_in(
             .cloned()
             .collect();
         let paths = for_good.then_some(&state.paths);
-        let put = put_in_queue(
-            paths,
-            db,
-            &row.key,
-            &message.text,
-            &pictures,
-            message.paused,
-        )?;
+        let waits = Waits {
+            paused: message.paused,
+            unsure: message.unsure,
+        };
+        let put = put_in_queue(paths, db, &row.key, &message.text, &pictures, waits)?;
         came.push((put, message.text.clone()));
     }
     afterwards::note_came(db, &row.id, &came, chat.draft.as_deref())?;

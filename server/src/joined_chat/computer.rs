@@ -34,6 +34,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use super::handed_over::{self, Before};
 use super::leave::{self, Change};
 use super::moved_away::{self, Elsewhere};
 use super::open_asks::{self, OpenAsks, PACK_VERSION_WITH_ASKS};
@@ -68,6 +69,11 @@ pub(crate) fn moved_to(move_id: &str, to: &Elsewhere) -> Value {
 /// `runtimeSettings` of a chat that came from one: `{ moveId, computer }`.
 const MOVED_IN_KEY: &str = "movedIn";
 const PACK_VERSION: u64 = 1;
+/// A pack with a message that is maybe not received: a computer from before would just send it.
+/// 3 is a coordinator's (coordinator_move/parcel.rs).
+const PACK_VERSION_WITH_UNSURE: u64 = 4;
+const WHY_UPDATE_UNSURE: &str =
+    "A message in this chat was maybe not received, and the older version there would send it by itself.";
 pub(crate) const UNPACK_ENDPOINT: &str = "/api/unpackChatMove";
 /// The most a pack may be as JSON: 32 MiB of carried files as base64, and the zipped history.
 pub(crate) const PACK_MAX_BYTES: usize = 96 * 1024 * 1024;
@@ -132,6 +138,8 @@ pub(crate) struct QueuedMessage {
     pub(crate) images: Vec<String>,
     /// The user paused it: it waits there too.
     pub(crate) paused: bool,
+    /// Nobody knows whether the agent took it (handed_over.rs): it isn't sent by itself.
+    pub(crate) unsure: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -420,6 +428,7 @@ async fn pack(
         required(&params, "sessionId")?,
     );
     let quiet = quiet(&key).await?;
+    settled(&key, &quiet).await;
     let (worker, wanted) = (state.clone(), key.clone());
     let session = blocking(move || {
         let db = open(&worker)?;
@@ -436,10 +445,15 @@ async fn pack(
     })
     .await?;
     let may_stop = params.get("stopWorking").and_then(Value::as_bool) == Some(true);
+    let before = Before::of(&session);
     switch::stop_for_move(state, &session, may_stop).await?;
     let still = stand_still(state, &key, &session, quiet).await?;
     let (worker, wanted) = (state.clone(), key.clone());
-    let packed = blocking(move || make_pack(&worker, &wanted, &params)).await;
+    let packed = blocking(move || {
+        bring_back(&worker, &*open(&worker)?, &wanted, before)?;
+        make_pack(&worker, &wanted, &params)
+    })
+    .await;
     let (move_id, pack) = match packed {
         Ok(packed) => packed,
         Err(error) => {
@@ -468,7 +482,44 @@ async fn pack(
     if answer["pack"]["version"] == json!(PACK_VERSION_WITH_ASKS) {
         answer["whyUpdate"] = json!(open_asks::WHY_UPDATE);
     }
+    if answer["pack"]["version"] == json!(PACK_VERSION_WITH_UNSURE) {
+        answer["whyUpdate"] = json!(WHY_UPDATE_UNSURE);
+    }
     Ok(answer)
+}
+
+/// Before the chat `key` is packed, whose agent was stopped: see handed_over.rs.
+pub(crate) fn bring_back(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    key: &Key,
+    before: Before,
+) -> Result<(), DomainStateError> {
+    let session = DomainRepository::new(db, &state.metadata.server_id)
+        .get_session(&key.0, &key.1)?
+        .ok_or_else(|| DomainStateError::not_found("That chat no longer exists."))?;
+    let zmx = crate::zmx::provider_zmx_session_name(&session)?;
+    let gone = || crate::zmx::proven_stopped(&zmx);
+    handed_over::bring_back(state, db, &session, before, |_| false, gone)
+}
+
+/// Puts a message of the pack into the queue of the chat that is being made here. One that must
+/// not go out by itself is put there in one step, so the agent that starts isn't sent it.
+fn put_in_queue(
+    state: &AppState,
+    key: &Key,
+    message: &QueuedMessage,
+) -> Result<(), DomainStateError> {
+    use crate::session_chat_queue as queue;
+    let (db, paths, images) = (open(state)?, Some(&state.paths), &message.images);
+    if message.unsure {
+        return handed_over::put(paths, &db, key, &message.text, images).map(|_| ());
+    }
+    queue::with_write_tx(&db, |db| {
+        let text = &message.text;
+        let row = queue::append_prompt(paths, db, &key.0, &key.1, text, false, images, None, None)?;
+        queue::set_prompt_paused(db, &key.0, &key.1, &row.id, message.paused)
+    })
 }
 
 fn make_pack(
@@ -535,6 +586,7 @@ pub(crate) fn pack_of(
             text: lead_in::without_lead_in(&prompt.text).unwrap_or_else(|| prompt.text.clone()),
             images: prompt.image_paths.clone(),
             paused: prompt.paused,
+            unsure: handed_over::is_marked(prompt),
         })
         .collect();
     let mut draft = crate::session_chat_queue::read_session_chat_draft_content(db, &key.0, &key.1)?;
@@ -590,7 +642,9 @@ pub(crate) fn pack_of(
     let (model, effort) = place::model_of(db, &project, &session)?;
     let asks = OpenAsks::of(state, db, key, &session)?;
     Ok(Pack {
-        version: if asks.any_open() {
+        version: if queued.iter().any(|message| message.unsure) {
+            PACK_VERSION_WITH_UNSURE
+        } else if asks.any_open() {
             PACK_VERSION_WITH_ASKS
         } else {
             PACK_VERSION
@@ -748,7 +802,10 @@ async fn unpack(
         .and_then(|pack| serde_json::from_value(pack).ok())
         .filter(|pack: &Pack| !pack.move_id.is_empty() && !pack.history.is_empty())
         .ok_or_else(|| DomainStateError::bad_request("Moving a chat needs its pack."))?;
-    if !matches!(pack.version, PACK_VERSION | PACK_VERSION_WITH_ASKS) {
+    if !matches!(
+        pack.version,
+        PACK_VERSION | PACK_VERSION_WITH_ASKS | PACK_VERSION_WITH_UNSURE
+    ) {
         return Err(refuse(format!(
             "Update Ghostex on {} first.",
             if pack.to_name.is_empty() {
@@ -843,6 +900,11 @@ async fn unpack(
         .await;
     }
     for message in queue {
+        if message.unsure || message.paused {
+            let (worker, key) = (state.clone(), (project_id.clone(), session_id.clone()));
+            let _ = blocking(move || put_in_queue(&worker, &key, &message)).await;
+            continue;
+        }
         let _ = internal_rpc(
             state,
             "/api/queueSessionChatPrompt",

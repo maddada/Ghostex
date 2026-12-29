@@ -35,10 +35,10 @@ use super::workers::{self, Worker};
 use super::{internal, parcel, refuse, Key, Result, Shown};
 use crate::coordinators::{self, MessageSender};
 use crate::domain::DomainRepository;
+use crate::joined_chat::handed_over::{self, Before};
 use crate::joined_chat::switch;
 use crate::server::{read_session_text, AppState};
 use crate::session_chat::{SessionChatBlock, SessionChatMessage, SessionChatRole};
-use crate::session_chat_native_watch;
 use crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_SENDING;
 use crate::session_needs_you::NeedsYouRecord;
 
@@ -287,8 +287,7 @@ pub(super) fn put_back(state: &AppState, db: &Connection, id: &str, session: &Va
     };
     // It is followed as it was sent, with Ghostex's notes under it.
     let had = |text: &str| is_in(text) || is_in(&without_added_notes(text));
-    let paused = leaving::was_stopped_by_user(session);
-    session_chat_native_watch::put_back(state, db, session, paused, had, || true).map(|_| ())
+    handed_over::bring_back(state, db, session, Before::whole(session), had, || true)
 }
 
 /// The workers that were linked to the copy `id` after it was put to sleep.

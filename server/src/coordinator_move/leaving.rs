@@ -17,10 +17,10 @@ use super::{afterwards, internal, now_ms, refuse, workers, Key, Result, Shown};
 use crate::coordinators;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::joined_chat::computer::{self, Still};
+use crate::joined_chat::handed_over::{self, Before};
 use crate::joined_chat::role::Role;
 use crate::joined_chat::{open_asks, switch};
 use crate::server::AppState;
-use crate::session_chat_native_watch;
 
 /// How long a packed coordinator waits for a word of the app that carries it.
 const HOLD_MS: i64 = 5 * 60 * 1000;
@@ -110,6 +110,7 @@ pub(super) async fn pack(
         }
     })
     .await?;
+    let before = Before::of(&session);
     switch::stop_for_move(state, &session, may_stop).await?;
     // On the disk before the agent stops: from here on nothing starts it again.
     let (worker, wanted, to) = (state.clone(), key.clone(), names.1.clone());
@@ -130,7 +131,7 @@ pub(super) async fn pack(
     };
     held().insert(found.id.clone(), still);
     tokio::spawn(watch(state.clone(), found.id.clone()));
-    match wrap(state, &found, names, was_stopped_by_user(&session)).await {
+    match wrap(state, &found, names, before).await {
         Ok(parcel) => Ok(json!({ "moveId": found.id, "pack": parcel })),
         Err(error) => {
             end(state, &found.id).await?;
@@ -139,32 +140,20 @@ pub(super) async fn pack(
     }
 }
 
-/// `stopped`: the user had stopped its turn before the move did.
 async fn wrap(
     state: &Arc<AppState>,
     found: &Move,
     names: (String, String),
-    stopped: bool,
+    before: Before,
 ) -> Result<Parcel> {
     let shown = shown_by_workers(state, &found.key).await?;
     let (worker, found) = (state.clone(), found.clone());
     switch::blocking(move || {
         let db = switch::open(&worker)?;
-        let (_, session) = parcel::row(&db, &worker.metadata.server_id, &found.key)?;
-        let zmx = crate::zmx::provider_zmx_session_name(&session)?;
-        let gone = || crate::zmx::proven_stopped(&zmx);
-        if !session_chat_native_watch::put_back(&worker, &db, &session, stopped, |_| false, gone)? {
-            return Err(refuse("Its agent still runs. Try again in a moment."));
-        }
+        computer::bring_back(&worker, &db, &found.key, before)?;
         wrap_with(&worker, &db, &found, names, &shown)
     })
     .await
-}
-
-/// Whether the user pressed Stop and nothing was sent since. A move that stops the turn leaves the
-/// same mark, so this is for the row as it was before.
-pub(super) fn was_stopped_by_user(session: &Value) -> bool {
-    session.pointer("/activity/userInterrupted") == Some(&Value::Bool(true))
 }
 
 /// What the open workers here of the coordinator `key` show.
@@ -451,6 +440,8 @@ pub(super) struct Late {
     images: Vec<String>,
     /// The user paused it.
     paused: bool,
+    /// Nobody knows whether its agent took it (joined_chat/handed_over.rs).
+    unsure: bool,
     /// It isn't sent: it is what the box held before this, when it holds something else now.
     instead_of: Option<Option<String>>,
 }
@@ -476,7 +467,9 @@ impl Late {
             }
         }
         json!({
-            "id": self.id, "text": text, "images": images, "paused": self.paused,
+            "id": self.id, "text": text, "images": images, "unsure": self.unsure,
+            // A computer that doesn't know the mark doesn't send it by itself either.
+            "paused": self.paused || self.unsure,
             "typed": self.instead_of.is_some(), "insteadOf": self.instead_of.flatten(),
         })
     }
@@ -502,6 +495,7 @@ pub(super) fn waiting(
     let late = (queue.into_iter()).filter(|prompt| !queued.contains(&prompt.id));
     let mut late: Vec<Late> = late
         .map(|prompt| Late {
+            unsure: handed_over::is_marked(&prompt),
             id: prompt.id,
             text: prompt.text,
             images: prompt.image_paths,
@@ -517,6 +511,7 @@ pub(super) fn waiting(
             text,
             images: Vec::new(),
             paused: false,
+            unsure: false,
             instead_of: Some(typed_before),
         });
     }

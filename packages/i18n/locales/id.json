@@ -9579,6 +9579,8 @@
  "Not sent yet": "Belum terkirim",
  "Not sent.": "Tidak terkirim.",
  "Not confirmed": "Belum dikonfirmasi",
+ "Maybe not received": "Mungkin belum diterima",
+ "The agent stopped before it confirmed this message.": "Agen berhenti sebelum mengonfirmasi pesan ini.",
  "Sending": "Mengirim",
  "Waiting to send": "Menunggu dikirim",
  "A panel is open over the agent's input box. Close it in Terminal view, then try again.": "Ada panel yang terbuka di atas kotak input agen. Tutup di tampilan terminal, lalu coba lagi.",

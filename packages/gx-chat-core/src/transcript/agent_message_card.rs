@@ -12,6 +12,7 @@
 
 use serde_json::{json, Value};
 
+use crate::composer::delivery_words::MAYBE_NOT_RECEIVED;
 use crate::extras::agents::{agent_icon_id, default_agent_by_id};
 use crate::transcript::jsstr::js_trim;
 use crate::transcript::session_mentions::card_pill;
@@ -225,7 +226,15 @@ pub fn dress_received(message: &mut Value) {
     };
     let delivery = &message["startupDelivery"];
     let failed = delivery.is_object() && delivery["state"] == "failed";
-    let status = if failed {
+    let unsure = text(delivery, "errorMessage") == MAYBE_NOT_RECEIVED;
+    let status = if failed && unsure {
+        status(
+            "Maybe not received",
+            "Maybe not received",
+            "waiting",
+            "clock",
+        )
+    } else if failed {
         status("Not sent", "Not sent", "failed", "alert")
     } else if delivery["state"] == crate::session::constants::DELIVERY_UNCONFIRMED {
         status("Not confirmed", "Not confirmed", "waiting", "clock")
@@ -783,6 +792,13 @@ mod wait_reason_tests {
         let card = &unconfirmed["interAgentMessage"]["card"];
         assert_eq!(card["removePromptId"], json!("Q1"));
         assert_eq!(card["status"]["label"], json!("Not confirmed"));
+        let mut unsure = json!({
+            "interAgentMessage": {"agentId": "claude"},
+            "startupDelivery": {"promptId": "Q1", "state": "failed", "errorMessage": MAYBE_NOT_RECEIVED},
+        });
+        dress_received(&mut unsure);
+        let status = &unsure["interAgentMessage"]["card"]["status"];
+        assert_eq!(status["label"], json!("Maybe not received"));
         let mut failed = json!({
             "interAgentMessage": {"agentId": "claude"},
             "startupDelivery": {"promptId": "Q1", "state": "failed", "errorMessage": "No box.", "waitReason": reason},

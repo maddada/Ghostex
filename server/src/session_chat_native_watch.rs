@@ -346,11 +346,32 @@ fn deciding() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// What the transcript of a stopped agent says about a message.
-enum Written {
+pub(crate) enum Written {
     Yes,
     No,
     /// It is there and can't be read.
     Unknown,
+}
+
+/// BLOCKING. [`Written`] for a message of any agent: `text` as it was written, `delivered` as the
+/// agent got it.
+pub(crate) fn written_down(
+    session: &Value,
+    text: &str,
+    delivered: &str,
+    images: &[String],
+    sent_at_ms: i64,
+) -> Written {
+    let send = WatchedSend {
+        id: String::new(),
+        project_id: String::new(),
+        session_id: String::new(),
+        text: text.to_string(),
+        delivered: (delivered != text).then(|| delivered.to_string()),
+        image_paths: images.to_vec(),
+        sent_at_ms,
+    };
+    written(session, &send)
 }
 
 fn written(session: &Value, send: &WatchedSend) -> Written {
