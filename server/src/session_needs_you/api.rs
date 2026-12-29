@@ -1888,6 +1888,13 @@ pub(crate) fn route_board_answer(
     if !owner_caller && after_approval::is_card(db, &project_id, &session_id, &tag) {
         return Err(bad(after_approval::ONLY_THE_USER));
     }
+    if !owner_caller
+        && crate::coordinators::main_import_confirm::is_pending_tag(db, &coord_key, &tag)
+    {
+        return Err(bad(
+            "Only the user can approve taking over another coordinator. Tell them the confirmation card is waiting in chat and Inbox.",
+        ));
+    }
     let open_title = record
         .open
         .iter()
@@ -1961,6 +1968,18 @@ pub(crate) fn route_board_answer(
             "standingRuleId": rule_id,
             "standingRuleActivated": activated,
         })));
+    }
+    if let Some(reply) = crate::coordinators::main_import_confirm::handle_confirm_answer(
+        state,
+        db,
+        repository,
+        &coord_key,
+        &tag,
+        outcome,
+        &words,
+        owner_caller,
+    )? {
+        return Ok(Some(reply));
     }
     let mut reply = json!({ "item": tag, "answered": words, "settled": true });
     if outcome != "answered" || !owner_caller {

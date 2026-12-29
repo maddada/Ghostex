@@ -136,7 +136,6 @@ impl MainMergeFixture {
         )
         .expect("stamp other_proj_v2");
 
-        // Link `worker` under `sub_v2`.
         link_thread(
             &db,
             &project,
@@ -147,8 +146,6 @@ impl MainMergeFixture {
         )
         .expect("link worker");
 
-        // Seed Control panel configs, memory notes (including one duplicate), standing rules (one
-        // confirmed, one unconfirmed), and open/finished work items on both main and sub_v2.
         let now = now_iso();
         let mut main_rec = read_coordinator(&db, &project, &main_coord)
             .expect("read main")
@@ -242,7 +239,6 @@ impl MainMergeFixture {
             Some("Mac14 signed cleanly"),
         );
 
-        // Seed memory & standing rule on sub_v1 and other_proj_v2 too.
         for (pid, sid) in [(&project, &sub_v1), (&other_project, &other_proj_v2)] {
             let mut rec = read_coordinator(&db, pid, sid)
                 .expect("read")
@@ -292,22 +288,32 @@ impl MainMergeFixture {
         let body = response_json(response).await;
         (status, body)
     }
+
+    async fn call_board(&self, token: &str, params: Value) -> (StatusCode, Value) {
+        let request = rpc_request(
+            "/api/coordinatorBoard",
+            token,
+            json!({ "protocolVersion": GXSERVER_PROTOCOL_VERSION, "params": params }),
+        );
+        let response = handle_http_request(self.state.clone(), request)
+            .await
+            .expect("response");
+        let status = response.status();
+        let body = response_json(response).await;
+        (status, body)
+    }
 }
 
 #[tokio::test]
-async fn main_v2_coordinator_merges_same_project_v2_with_attribution_and_dedupe() {
+async fn owner_merge_import_runs_at_once_with_attribution_dedupe_and_deleted_rule_protection() {
     let f = MainMergeFixture::new();
-    let main_token = f.state.security.session_tokens.mint_session(
-        &f.project,
-        &f.main_coord,
-        SessionRole::Coordinator,
-    );
+    let owner_token = f.state.auth_token.clone();
     let sub_ref =
         create_global_session_ref(f.state.metadata.server_id.as_str(), &f.project, &f.sub_v2);
 
     let (status, body) = f
         .call_import(
-            &main_token,
+            &owner_token,
             json!({
                 "projectId": f.project,
                 "sessionId": f.main_coord,
@@ -318,16 +324,16 @@ async fn main_v2_coordinator_merges_same_project_v2_with_attribution_and_dedupe(
             }),
         )
         .await;
-    assert_eq!(status, StatusCode::OK, "main merge import failed: {body}");
+    assert_eq!(status, StatusCode::OK, "owner merge import failed: {body}");
     let res = &body["result"];
     assert_eq!(res["mergedFromV2"]["goalAdded"], true);
     assert_eq!(res["mergedFromV2"]["instructionsAdded"], true);
     assert_eq!(res["mergedFromV2"]["memoryNotesAdded"], 1);
     assert_eq!(res["mergedFromV2"]["standingRulesAdded"], 2);
     assert_eq!(res["mergedFromV2"]["itemOutcomesMoved"], 1);
-    // Main kept its own Control panel settings, so source's stay in skippedPolicy.
     assert_eq!(res["skippedPolicy"]["controlSettingsSkipped"], true);
 
+    let merged_confirmed_rule_id: String;
     {
         let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
         let main_key = (f.project.clone(), f.main_coord.clone());
@@ -335,9 +341,14 @@ async fn main_v2_coordinator_merges_same_project_v2_with_attribution_and_dedupe(
             .expect("read main")
             .expect("main exists");
 
-        // Main kept its own goal untouched.
+        // Main kept its own goal untouched; source's records stay kept intact.
         assert_eq!(main_rec.goal, "Main coordinator goal");
-        // Source's goal and instructions appended with attribution.
+        let sub_rec = read_coordinator(&db, &f.project, &f.sub_v2)
+            .expect("read sub")
+            .expect("sub exists");
+        assert_eq!(sub_rec.goal, "Ship 15.1 release smoothly");
+        assert_eq!(sub_rec.memory.len(), 2);
+
         assert!(
             main_rec.instructions.contains(&format!(
                 "[From \"Release PM\" ({sub_ref}) — Goal] Ship 15.1 release smoothly"
@@ -346,23 +357,17 @@ async fn main_v2_coordinator_merges_same_project_v2_with_attribution_and_dedupe(
             main_rec.instructions
         );
         assert!(
-            main_rec
-                .instructions
-                .contains(&format!("[From \"Release PM\" ({sub_ref}) — Instructions]\nAlways run sealed smoke check before tagging")),
+            main_rec.instructions.contains(&format!(
+                "[From \"Release PM\" ({sub_ref}) — Instructions]\nAlways run sealed smoke check before tagging"
+            )),
             "expected attributed instructions in main instructions: {}",
             main_rec.instructions
         );
-        // Duplicate memory note NOT added twice; unique note added with attribution.
         assert_eq!(main_rec.memory.len(), 2, "memory: {:?}", main_rec.memory);
-        assert!(
-            main_rec.memory.iter().any(|m| {
-                m.text == format!("[From \"Release PM\" ({sub_ref})] Release signing runs on Mac14")
-            }),
-            "expected attributed memory note: {:?}",
-            main_rec.memory
-        );
+        assert!(main_rec.memory.iter().any(|m| {
+            m.text == format!("[From \"Release PM\" ({sub_ref})] Release signing runs on Mac14")
+        }));
 
-        // Standing rules merged with attribution; unconfirmed rule stays unconfirmed.
         let rules = standing_rules::read_standing_rules(&db, &main_key);
         assert_eq!(rules.len(), 2);
         let confirmed_rule = rules
@@ -373,6 +378,8 @@ async fn main_v2_coordinator_merges_same_project_v2_with_attribution_and_dedupe(
         assert!(confirmed_rule
             .text
             .starts_with(&format!("[From \"Release PM\" ({sub_ref})] ")));
+        merged_confirmed_rule_id = confirmed_rule.id.clone();
+
         let unconfirmed_rule = rules
             .iter()
             .find(|r| r.when == standing_rules::RuleTrigger::AfterMerge)
@@ -381,28 +388,31 @@ async fn main_v2_coordinator_merges_same_project_v2_with_attribution_and_dedupe(
             !unconfirmed_rule.confirmed,
             "unconfirmed rule must stay unconfirmed"
         );
-        assert!(unconfirmed_rule
-            .text
-            .starts_with(&format!("[From \"Release PM\" ({sub_ref})] ")));
 
-        // Main kept its own Control panel settings.
         let main_cfg = crate::coordinators::control::config(&db, &main_key).expect("main cfg");
         assert_eq!(main_cfg.reminders, Some(true));
         assert_eq!(main_cfg.auto_heal, None);
 
-        // Worker thread and open work item (+ outcome) moved to main.
         let threads = list_threads_for(&db, &main_key.0, &main_key.1).expect("threads");
         assert!(threads.iter().any(|t| t.session_id == f.worker));
         let items = list_work_items(&db, &main_key).expect("items");
         assert_eq!(items.len(), 1);
         let outcome = read_item_outcome(&db, &main_key, items[0].number);
         assert_eq!(outcome.done_when, "Mac14 signed cleanly");
+
+        // User deletes the merged confirmed rule from main AND source's instructions change.
+        standing_rules::remove_standing_rule(&db, &main_key, &merged_confirmed_rule_id, true)
+            .expect("delete merged rule");
+        let mut sub_edited = sub_rec;
+        sub_edited.instructions = "Updated source instructions after first import".to_string();
+        write_coordinator(&db, &sub_edited).expect("update sub instructions");
     }
 
-    // Second run is idempotent: zero duplicates added!
+    // Second import MUST NOT re-add the rule the user deleted from main, and MUST report that
+    // source's instructions changed since the earlier import under Left behind!
     let (status2, body2) = f
         .call_import(
-            &main_token,
+            &owner_token,
             json!({
                 "projectId": f.project,
                 "sessionId": f.main_coord,
@@ -415,15 +425,303 @@ async fn main_v2_coordinator_merges_same_project_v2_with_attribution_and_dedupe(
         .await;
     assert_eq!(status2, StatusCode::OK, "second import failed: {body2}");
     assert_eq!(body2["result"]["mergedFromV2"]["memoryNotesAdded"], 0);
-    assert_eq!(body2["result"]["mergedFromV2"]["standingRulesAdded"], 0);
-    let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
-    let main_rec = read_coordinator(&db, &f.project, &f.main_coord)
-        .expect("read")
-        .expect("exists");
-    assert_eq!(main_rec.memory.len(), 2);
     assert_eq!(
-        standing_rules::read_standing_rules(&db, &(f.project.clone(), f.main_coord.clone())).len(),
-        2
+        body2["result"]["mergedFromV2"]["standingRulesAdded"], 0,
+        "deleted standing rule must NOT be re-added on second import"
+    );
+    let skipped = body2["result"]["receipt"]["skipped"]
+        .as_array()
+        .expect("skipped");
+    assert!(
+        skipped
+            .iter()
+            .any(|r| r["reason"].as_str() == Some("sourceInstructionsChangedAfterEarlierImport")),
+        "changed source instructions must be reported in receipt.skipped: {skipped:?}"
+    );
+    let left_lines = body2["result"]["skippedPolicy"]["lines"]
+        .as_array()
+        .expect("lines")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        left_lines.contains("changed since an earlier import"),
+        "changed source instructions must be listed under Left behind:\n{left_lines}"
+    );
+
+    let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+    let rules_after =
+        standing_rules::read_standing_rules(&db, &(f.project.clone(), f.main_coord.clone()));
+    assert_eq!(
+        rules_after.len(),
+        1,
+        "only the remaining unconfirmed rule should stay; deleted rule must not return"
+    );
+}
+
+#[tokio::test]
+async fn agent_initiated_merge_posts_confirmation_card_and_moves_nothing_until_owner_clicks_take_over(
+) {
+    let f = MainMergeFixture::new();
+    let main_token = f.state.security.session_tokens.mint_session(
+        &f.project,
+        &f.main_coord,
+        SessionRole::Coordinator,
+    );
+    let owner_token = f.state.auth_token.clone();
+
+    // 1. Main coordinator (agent) calls import -> posts 1-click confirmation card, moves NOTHING.
+    let (status, pending) = f
+        .call_import(
+            &main_token,
+            json!({
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "noPage": true,
+                "noNote": true,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "agent import failed: {pending}");
+    assert_eq!(pending["result"]["pendingApproval"], true);
+    let tag = pending["result"]["confirmTag"]
+        .as_str()
+        .expect("confirmTag")
+        .to_string();
+    assert!(!tag.is_empty());
+
+    // Verify NOTHING moved before owner approval.
+    {
+        let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+        let main_key = (f.project.clone(), f.main_coord.clone());
+        assert!(list_work_items(&db, &main_key).expect("items").is_empty());
+        assert!(standing_rules::read_standing_rules(&db, &main_key).is_empty());
+        assert_eq!(
+            list_threads_for(&db, &f.project, &f.sub_v2)
+                .expect("sub threads")
+                .len(),
+            1
+        );
+    }
+
+    // 2. Repeating the request reuses the open confirmation card (no duplicate card).
+    let (st_dup, dup) = f
+        .call_import(
+            &main_token,
+            json!({
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "noPage": true,
+                "noNote": true,
+            }),
+        )
+        .await;
+    assert_eq!(st_dup, StatusCode::OK);
+    assert_eq!(dup["result"]["alreadyOpen"], true);
+    assert_eq!(dup["result"]["confirmTag"], tag);
+
+    // 3. Agent CANNOT approve its own confirmation card!
+    let (st_agent_ans, agent_ans) = f
+        .call_board(
+            &main_token,
+            json!({
+                "op": "answer",
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "item": tag,
+                "answer": "Take over",
+            }),
+        )
+        .await;
+    assert_ne!(
+        st_agent_ans,
+        StatusCode::OK,
+        "agent must NOT be allowed to approve its own takeover card: {agent_ans}"
+    );
+    {
+        let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+        assert!(
+            list_work_items(&db, &(f.project.clone(), f.main_coord.clone()))
+                .expect("items")
+                .is_empty()
+        );
+    }
+
+    // 4. Owner clicks "Take over" -> executes merge atomically!
+    let (st_owner_ans, owner_ans) = f
+        .call_board(
+            &owner_token,
+            json!({
+                "op": "answer",
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "item": tag,
+                "answer": "Take over",
+            }),
+        )
+        .await;
+    assert_eq!(
+        st_owner_ans,
+        StatusCode::OK,
+        "owner Take over failed: {owner_ans}"
+    );
+    assert_eq!(owner_ans["result"]["coordinatorImportExecuted"], true);
+    {
+        let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+        let main_key = (f.project.clone(), f.main_coord.clone());
+        assert_eq!(list_work_items(&db, &main_key).expect("items").len(), 1);
+        assert_eq!(standing_rules::read_standing_rules(&db, &main_key).len(), 2);
+        assert_eq!(
+            list_threads_for(&db, &main_key.0, &main_key.1)
+                .expect("threads")
+                .len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn confirmed_400_char_rule_is_never_shortened_and_dry_run_respects_limits() {
+    let f = MainMergeFixture::new();
+    let owner_token = f.state.auth_token.clone();
+    let sub_key = (f.project.clone(), f.sub_v2.clone());
+    let main_key = (f.project.clone(), f.main_coord.clone());
+
+    // Give source a title containing `"] "` and a newline to verify attribution sanitization.
+    {
+        let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+        let repo = DomainRepository::new(&db, f.state.metadata.server_id.as_str());
+        let mut upd = Map::new();
+        upd.insert("projectId".into(), json!(f.project));
+        upd.insert("sessionId".into(), json!(f.sub_v2));
+        upd.insert("title".into(), json!("Release ] PM\nLine2"));
+        repo.update_session(&upd).expect("rename sub_v2");
+
+        // Replace sub_v2's rules with:
+        // (a) an exact 400-char confirmed rule that CANNOT fit even the short `[From G...] ` prefix
+        // (b) a 380-char confirmed rule that fits ONLY with the short `[From G...] ` prefix
+        for r in standing_rules::read_standing_rules(&db, &sub_key) {
+            standing_rules::remove_standing_rule(&db, &sub_key, &r.id, true).expect("clear");
+        }
+        let rule_400 = format!("{} except when the user says so", "a".repeat(371));
+        assert_eq!(rule_400.chars().count(), 400);
+        let (r400, _) = standing_rules::add_standing_rule(
+            &db,
+            &sub_key,
+            standing_rules::RuleTrigger::Always,
+            &rule_400,
+            true,
+        )
+        .expect("add 400-char confirmed rule");
+        assert!(r400.confirmed);
+
+        let rule_380 = format!("{} keep full ending intact", "b".repeat(356));
+        assert_eq!(rule_380.chars().count(), 380);
+        standing_rules::add_standing_rule(
+            &db,
+            &sub_key,
+            standing_rules::RuleTrigger::Always,
+            &rule_380,
+            true,
+        )
+        .expect("add 380-char confirmed rule");
+
+        // Also seed 14 rules on main (1 slot left before MAX_STANDING_RULES = 15) + 1 more short
+        // rule on sub_v2 to verify dry_run accurately predicts 1 added, 1 too-long, 1 capped!
+        for i in 0..14 {
+            standing_rules::add_standing_rule(
+                &db,
+                &main_key,
+                standing_rules::RuleTrigger::Always,
+                &format!("Existing main rule {i}"),
+                true,
+            )
+            .expect("seed main rule");
+        }
+        standing_rules::add_standing_rule(
+            &db,
+            &sub_key,
+            standing_rules::RuleTrigger::Always,
+            "Extra rule past cap",
+            true,
+        )
+        .expect("add capped rule");
+    }
+
+    // Dry run must predict exact same counts as the real run (1 added, 1 too long, 1 cap)!
+    let (st_dry, dry) = f
+        .call_import(
+            &owner_token,
+            json!({
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "dryRun": true,
+                "noPage": true,
+                "noNote": true,
+            }),
+        )
+        .await;
+    assert_eq!(st_dry, StatusCode::OK, "dry run failed: {dry}");
+    assert_eq!(dry["result"]["mergedFromV2"]["standingRulesAdded"], 1);
+
+    let (st_real, real) = f
+        .call_import(
+            &owner_token,
+            json!({
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "noPage": true,
+                "noNote": true,
+            }),
+        )
+        .await;
+    assert_eq!(st_real, StatusCode::OK, "real import failed: {real}");
+    assert_eq!(real["result"]["mergedFromV2"]["standingRulesAdded"], 1);
+
+    let skipped = real["result"]["receipt"]["skipped"]
+        .as_array()
+        .expect("skipped");
+    assert!(
+        skipped
+            .iter()
+            .any(|r| r["reason"].as_str() == Some("ruleTooLongWithAttribution")),
+        "400-char rule must be left behind whole with ruleTooLongWithAttribution: {skipped:?}"
+    );
+    assert!(
+        skipped
+            .iter()
+            .any(|r| r["reason"].as_str() == Some("standingRulesLimitReached")),
+        "rule past MAX_STANDING_RULES must be reported as capped: {skipped:?}"
+    );
+
+    let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
+    let main_rules = standing_rules::read_standing_rules(&db, &main_key);
+    assert_eq!(main_rules.len(), standing_rules::MAX_STANDING_RULES);
+    assert!(
+        main_rules
+            .iter()
+            .all(|r| !r.text.contains("except when the user says so") && !r.text.ends_with("...")),
+        "400-char rule must NEVER be truncated into main"
+    );
+    let short_prefixed = main_rules
+        .iter()
+        .find(|r| r.text.contains("keep full ending intact"))
+        .expect("380-char rule added whole with short prefix");
+    assert!(
+        short_prefixed
+            .text
+            .starts_with(&format!("[From {}] ", f.sub_v2)),
+        "expected short prefix: {}",
+        short_prefixed.text
     );
 }
 
@@ -484,8 +782,7 @@ async fn non_main_cross_project_and_v1_sources_never_merge_notes_or_rules() {
         SessionRole::Coordinator,
     );
 
-    // 1. Main importing from v1 stays data-only (no goal/instructions/memory/rules merged,
-    //    and explicit carryNotes refused for non-owner).
+    // 1. Main importing from v1 stays data-only and refuses carryNotes for non-owner.
     let (st_v1_notes, _) = f
         .call_import(
             &main_token,
@@ -551,7 +848,21 @@ async fn non_main_cross_project_and_v1_sources_never_merge_notes_or_rules() {
         .await;
     assert_eq!(st_non_main_notes, StatusCode::FORBIDDEN);
 
-    // Verify main coordinator did not inherit any v1 or other-project rules or notes.
+    // 4. Even main coordinator cannot use carryNotes without owner device (`is main` is not a permission).
+    let (st_main_carry, _) = f
+        .call_import(
+            &main_token,
+            json!({
+                "projectId": f.project,
+                "sessionId": f.main_coord,
+                "fromProjectId": f.project,
+                "fromSessionId": f.sub_v2,
+                "carryNotes": [1],
+            }),
+        )
+        .await;
+    assert_eq!(st_main_carry, StatusCode::FORBIDDEN);
+
     let db = crate::storage::open_gxserver_database(&f.state.paths).expect("db");
     let main_rec = read_coordinator(&db, &f.project, &f.main_coord)
         .expect("read")

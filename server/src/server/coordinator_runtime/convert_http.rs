@@ -129,24 +129,44 @@ pub(crate) async fn handle_import_coordinator_work_http(
         // The project's MAIN v2 coordinator may take over another v2 coordinator of the same
         // project with its workers, open items, goal, instructions, memory notes, and standing
         // rules (each attributed with where it came from, unconfirmed rules staying unconfirmed),
-        // keeping its own goal and Control panel settings. Workers and other chats stay refused;
-        // importing from a v1 coordinator stays open-work-only.
+        // keeping its own goal and Control panel settings. Main status decides only which
+        // coordinator receives those records, never permission: an owner device runs immediately;
+        // any agent caller posts a 1-click user confirmation card and moves nothing beforehand.
         let same_project = source_key.0 == dest_key.0;
         let source_is_v2 = coordinators::is_coordinator_v2(&db, &source_key);
         let dest_is_main = coordinators::main_coordinator_of(&db, &repository, &dest_key.0)
             .as_ref()
             == Some(&dest_key);
         let main_v2_merge = same_project && source_is_v2 && dest_is_main;
-        if (options.carry_notes_ref || !options.carry_notes.is_empty())
-            && !is_owner_or_peer
-            && !main_v2_merge
-        {
+        if (options.carry_notes_ref || !options.carry_notes.is_empty()) && !is_owner_or_peer {
             return Err(DomainStateError {
                 code: "forbidden",
                 message: "Select handoff notes on the owner's device.".into(),
             });
         }
         options.merge_into_main = main_v2_merge;
+        if main_v2_merge && !is_owner_or_peer && !options.dry_run {
+            let mut preview_opts = options.clone();
+            preview_opts.dry_run = true;
+            let (preview, _, _) = coordinators::run_coordinator_import(
+                &run_state,
+                &db,
+                &repository,
+                &source_key,
+                &dest_key,
+                &preview_opts,
+            )?;
+            let pending = coordinators::main_import_confirm::request_confirmation(
+                &run_state,
+                &db,
+                &repository,
+                &source_key,
+                &dest_key,
+                &options,
+                preview,
+            )?;
+            return Ok((pending, None, Vec::new()));
+        }
         coordinators::run_coordinator_import(
             &run_state,
             &db,

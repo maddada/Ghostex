@@ -97,6 +97,15 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         return Ok(());
     }
 
+    if result["pendingApproval"] == true {
+        let msg = result
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Waiting for user confirmation before taking over. Nothing has moved yet.");
+        println!("{msg}");
+        return Ok(());
+    }
+
     let from_title = agents::text(&result["from"], "title");
     let from_global = agents::text(&result["from"], "globalRef");
     let from_ver = agents::text(&result["from"], "version");

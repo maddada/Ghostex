@@ -388,11 +388,25 @@ pub fn copy_standing_rules_for_handoff(
     Ok((copied, fp))
 }
 
-/// Strips a leading `[From "..."] ` attribution prefix so deduplication compares the underlying
-/// text regardless of whether it was already attributed.
+/// Removes characters (`"`, `]`, line breaks) from a coordinator title so it can never break a
+/// `[From "<title>" (<ref>)]` attribution prefix or duplicate detection.
+pub(super) fn sanitize_attribution_title(raw: &str) -> String {
+    raw.chars()
+        .map(|c| match c {
+            '\r' | '\n' | '\t' | ']' | '[' | '"' => ' ',
+            other => other,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Strips a leading `[From ...] ` attribution prefix (both full `[From "<title>" (<ref>)] ` and
+/// short `[From <sessionId>] `) so deduplication compares the underlying text cleanly.
 pub(super) fn strip_from_attribution(raw: &str) -> &str {
     let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("[From \"") {
+    if let Some(rest) = trimmed.strip_prefix("[From ") {
         if let Some(end) = rest.find("] ") {
             return rest[end + 2..].trim();
         }
@@ -400,53 +414,103 @@ pub(super) fn strip_from_attribution(raw: &str) -> &str {
     trimmed
 }
 
-/// Merges standing rules from `from` into a project's main coordinator `to`, prefixing each rule
-/// with `[{attribution}] ` (clamped to `MAX_STANDING_RULE_CHARS`), deduplicating by `(when, text)`,
-/// and keeping unconfirmed rules unconfirmed with cleared `confirm_tag`. Respects
-/// `MAX_STANDING_RULES` and returns `(copied_count, skipped_at_cap_count, fingerprint)`.
-pub fn merge_standing_rules_with_source(
+/// Attaches `full_prefix` (or `short_prefix` when `full_prefix` would exceed `max_chars`) to
+/// `body` without ever cutting a single character of `body`. Returns `None` if even `short_prefix`
+/// + `body` exceeds `max_chars` so callers leave the item behind whole instead of truncating it.
+pub(super) fn fit_with_attribution(
+    full_prefix: &str,
+    short_prefix: &str,
+    body: &str,
+    max_chars: usize,
+) -> Option<String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let body_len = trimmed.chars().count();
+    if (trimmed.starts_with(full_prefix) || trimmed.starts_with(short_prefix))
+        && body_len <= max_chars
+    {
+        return Some(trimmed.to_string());
+    }
+    if full_prefix.chars().count() + body_len <= max_chars {
+        return Some(format!("{full_prefix}{trimmed}"));
+    }
+    if short_prefix.chars().count() + body_len <= max_chars {
+        return Some(format!("{short_prefix}{trimmed}"));
+    }
+    None
+}
+
+/// Result of per-rule standing-rule merging into a project's main coordinator.
+#[derive(Default)]
+pub(super) struct StandingRuleMergeOutcome {
+    pub added: Vec<(String, String)>,
+    pub already_owned: Vec<(String, String)>,
+    pub skipped_too_long: Vec<(String, String)>,
+    pub skipped_cap: Vec<(String, String)>,
+}
+
+/// Merges standing rules from `from` into `to` per rule:
+/// - Checks `handoff_imported_items` BEFORE touching `to` so a rule the user deleted from main
+///   after an earlier import is never re-added.
+/// - Never shortens a rule: tries `full_prefix`, falls back to `short_prefix`, and leaves the rule
+///   behind whole if neither fits within `MAX_STANDING_RULE_CHARS`.
+/// - Keeps unconfirmed rules unconfirmed and clears `confirm_tag` / `confirm_session_id`.
+/// - Updates the in-memory `target` store during `dry_run` too so limits near `MAX_STANDING_RULES`
+///   predict the exact same result as a real run, writing to SQLite only when `!dry_run`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn merge_standing_rules_per_rule(
     db: &Connection,
     from: &SessionKey,
     to: &SessionKey,
-    attribution: &str,
+    dest_ref: &str,
+    full_prefix: &str,
+    short_prefix: &str,
+    handoff_id: Option<&str>,
     dry_run: bool,
-) -> Result<(usize, usize, String), Error> {
+) -> Result<StandingRuleMergeOutcome, Error> {
     let source = read_store(db, from);
     if source.rules.is_empty() {
-        return Ok((0, 0, String::new()));
+        return Ok(StandingRuleMergeOutcome::default());
     }
-    let serialized = serde_json::to_string(&source.rules).unwrap_or_default();
-    let fp = super::handoff::handoff_item_fingerprint(&["main_merge_standing_rules", &serialized]);
     let mut target = read_store(db, to);
-    let prefix = format!("[{attribution}] ");
-    let mut copied = 0usize;
-    let mut skipped_at_cap = 0usize;
+    let mut outcome = StandingRuleMergeOutcome::default();
+    let mut newly_recorded: Vec<(String, String)> = Vec::new();
     for mut rule in source.rules {
-        let base_body = strip_from_attribution(rule.text.trim());
-        let already = target.rules.iter().any(|r| {
+        let trimmed = rule.text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let base_body = strip_from_attribution(trimmed);
+        let fp = super::handoff::handoff_item_fingerprint(&[
+            "main_merge_standing_rule",
+            rule.when.as_str(),
+            base_body,
+        ]);
+        let preview: String = base_body.chars().take(90).collect();
+        let already_recorded =
+            super::handoff::find_imported_item(db, from, to, "main_merge_standing_rule", &fp)
+                .is_some();
+        let already_in_target = target.rules.iter().any(|r| {
             r.when == rule.when && strip_from_attribution(&r.text).eq_ignore_ascii_case(base_body)
         });
-        if already {
+        if already_recorded || already_in_target {
+            outcome.already_owned.push((rule.id.clone(), preview));
             continue;
         }
         if target.rules.len() >= MAX_STANDING_RULES {
-            skipped_at_cap += 1;
+            outcome.skipped_cap.push((rule.id.clone(), preview));
             continue;
         }
-        let attributed = if rule.text.trim().starts_with(&prefix) {
-            rule.text.trim().to_string()
-        } else {
-            format!("{prefix}{}", rule.text.trim())
+        let Some(fitted) =
+            fit_with_attribution(full_prefix, short_prefix, trimmed, MAX_STANDING_RULE_CHARS)
+        else {
+            outcome.skipped_too_long.push((rule.id.clone(), preview));
+            continue;
         };
-        let char_count = attributed.chars().count();
-        rule.text = if char_count > MAX_STANDING_RULE_CHARS {
-            let keep = MAX_STANDING_RULE_CHARS.saturating_sub(3);
-            let mut s: String = attributed.chars().take(keep).collect();
-            s.push_str("...");
-            s
-        } else {
-            attributed
-        };
+        let src_id = rule.id.clone();
+        rule.text = fitted;
         rule.confirm_tag.clear();
         rule.confirm_session_id.clear();
         if !rule.confirmed {
@@ -455,12 +519,24 @@ pub fn merge_standing_rules_with_source(
         target.next_id += 1;
         rule.id = format!("SR{}", target.next_id);
         target.rules.push(rule);
-        copied += 1;
+        outcome.added.push((src_id, preview));
+        newly_recorded.push((fp, dest_ref.to_string()));
     }
-    if copied > 0 && !dry_run && from != to {
+    if !outcome.added.is_empty() && !dry_run && from != to {
         write_store(db, to, &target)?;
+        for (fp, target_ref) in newly_recorded {
+            super::handoff::record_imported_item(
+                db,
+                from,
+                to,
+                "main_merge_standing_rule",
+                &fp,
+                &target_ref,
+                handoff_id,
+            )?;
+        }
     }
-    Ok((copied, skipped_at_cap, fp))
+    Ok(outcome)
 }
 
 /// Moves standing rules onto a restored or handed-over coordinator session (`restore.rs`,

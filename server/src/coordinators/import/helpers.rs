@@ -486,16 +486,6 @@ pub(super) fn parse_bold_bullet(line: &str) -> Option<(String, String)> {
     Some((head.to_string(), tail.to_string()))
 }
 
-pub(super) fn clamp_attributed_text(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let keep = max_chars.saturating_sub(3);
-    let mut out: String = text.chars().take(keep).collect();
-    out.push_str("...");
-    out
-}
-
 pub(super) struct SkippedPolicyContext<'a> {
     pub(super) source: &'a CoordinatorRecord,
     pub(super) source_key: &'a SessionKey,
@@ -512,6 +502,7 @@ pub(super) struct SkippedPolicyContext<'a> {
     pub(super) model_fallback: Option<&'a super::super::v2_rollout::ModelFallbackInfo>,
     pub(super) approval_not_raised: Option<&'a str>,
     pub(super) v2_full_handoff: bool,
+    pub(super) extra_left_behind_lines: &'a [String],
 }
 
 pub(super) fn build_skipped_policy(db: &Connection, ctx: &SkippedPolicyContext<'_>) -> Value {
@@ -657,6 +648,11 @@ pub(super) fn build_skipped_policy(db: &Connection, ctx: &SkippedPolicyContext<'
     }
     if let Some(notice) = ctx.approval_not_raised {
         lines.push(notice.to_string());
+    }
+    for extra in ctx.extra_left_behind_lines {
+        if !extra.trim().is_empty() {
+            lines.push(extra.clone());
+        }
     }
 
     let mut out = json!({

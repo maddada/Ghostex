@@ -45,6 +45,7 @@ mod left_over_points;
 mod link_purpose;
 mod live;
 mod main_coordinator;
+pub(crate) mod main_import_confirm;
 mod open_points;
 mod own_rows;
 mod panel;
