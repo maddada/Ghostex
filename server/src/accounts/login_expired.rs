@@ -819,13 +819,18 @@ pub(crate) fn heal(state: &AppState, db: &rusqlite::Connection) -> Result<(), Do
     Ok(())
 }
 
-/// Whether a running chat is mid-turn or waiting on an approval/question, so a recovery restart
-/// must leave it alone until it is idle.
-pub(crate) fn session_busy(session: &Value) -> bool {
+/// Whether a running chat is mid-turn, waiting on an approval/question, or running background
+/// work, so an automatic recovery restart must leave it alone until it is idle.
+pub(crate) fn session_busy(state: &AppState, session: &Value) -> bool {
     let now = Utc::now().to_rfc3339();
+    let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str())
+    else {
+        return false;
+    };
     crate::presentation::presentation_activity(session, &now) == "working"
         || crate::session_approval::session_awaits_approval(session, &now)
         || crate::session_approval::session_awaits_answer(session)
+        || crate::session_details::session_has_running_background_work(state, pid, sid, session)
 }
 
 #[cfg(test)]
@@ -866,18 +871,18 @@ pub(crate) mod test_lifecycle {
     }
 }
 
-/// Per-session guard so two recovery passes never restart the same held chat at once.
-static RELEASING_HOLDS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashSet<(String, String)>>,
-> = std::sync::LazyLock::new(Default::default);
+/// Per-account (or per-own-login-session) guard so two recovery passes never restart the same
+/// held chats at once, and all held chats of one saved account sleep before any wakes.
+static RELEASING_HOLDS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
 
 struct HoldReleaseGuard {
-    key: (String, String),
+    key: String,
 }
 
 impl HoldReleaseGuard {
-    fn claim(project_id: &str, session_id: &str) -> Option<Self> {
-        let key = (project_id.to_string(), session_id.to_string());
+    fn claim(key: impl Into<String>) -> Option<Self> {
+        let key = key.into();
         RELEASING_HOLDS
             .lock()
             .ok()?
@@ -988,7 +993,7 @@ fn clear_hold_with_source(
 }
 
 /// Whether `row`'s login is proven to work again since `hold_at`, and no sign-in for that account
-/// is already finishing its own restart.
+/// is already running or restarting its sessions.
 fn hold_proven_ready(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -996,16 +1001,13 @@ fn hold_proven_ready(
     row: &Value,
     provider: Provider,
     hold_at: i64,
-    respect_active_sign_in: bool,
 ) -> bool {
     if let Some(account) = crate::session_chat_account_sign_in::session_account(db, provider, row) {
-        if respect_active_sign_in
-            && crate::session_chat_account_sign_in::sign_in_in_progress(
-                state,
-                &account.id,
-                account.provider,
-            )
-        {
+        if crate::session_chat_account_sign_in::sign_in_in_progress(
+            state,
+            &account.id,
+            account.provider,
+        ) {
             return false;
         }
         account.login_expired_at.is_none()
@@ -1036,19 +1038,217 @@ fn replied_cleanly_since(session: &Value, provider: Provider, since: i64) -> boo
     })
 }
 
-/// Restarts a running chat whose login works again before dropping its `loginExpired` hold, so
-/// queued messages never land in an old agent process that still holds the dead token in memory.
-async fn restart_and_clear_hold(
+/// Restarts all running held chats of one saved account together: takes their switch locks in a
+/// fixed order, skips if any is busy or locked, puts EVERY one to sleep before ANY wakes (so
+/// claude-swap sees a quiescent shared session profile and seeds it from the new login), clears
+/// their holds, wakes them all, and kicks the queue once.
+async fn restart_account_holds(
+    state: AppState,
+    account_id: String,
+    provider: Provider,
+    _release_guard: HoldReleaseGuard,
+) {
+    let check_state = state.clone();
+    let check_account_id = account_id.clone();
+    let plan = tokio::task::spawn_blocking(move || {
+        let db = crate::storage::open_gxserver_database(&check_state.paths).ok()?;
+        let repo = DomainRepository::new(&db, &check_state.metadata.server_id);
+        let collect_running_held = |repo: &DomainRepository<'_>| -> Vec<Value> {
+            repo.list_sessions(None)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|row| {
+                    row["lifecycleState"].as_str() == Some("running")
+                        && holds_login_expired(row)
+                        && row["projectId"]
+                            .as_str()
+                            .zip(row["sessionId"].as_str())
+                            .is_some_and(|(p, s)| {
+                                !super::long_token::night_cover::checks_chat(p, s)
+                            })
+                        && crate::session_chat_account_sign_in::session_account(&db, provider, row)
+                            .is_some_and(|a| a.id == check_account_id)
+                })
+                .collect()
+        };
+        let initial = collect_running_held(&repo);
+        if initial.is_empty() || initial.iter().any(|row| session_busy(&check_state, row)) {
+            return None;
+        }
+        let mut keys: Vec<(String, String)> = initial
+            .iter()
+            .filter_map(|row| {
+                Some((
+                    row["projectId"].as_str()?.to_string(),
+                    row["sessionId"].as_str()?.to_string(),
+                ))
+            })
+            .collect();
+        keys.sort();
+        keys.dedup();
+        let mut guards = Vec::with_capacity(keys.len());
+        for (pid, sid) in &keys {
+            let lock = crate::acp::channel::session_switch_lock(pid, sid);
+            let Ok(guard) = lock.try_lock_owned() else {
+                return None;
+            };
+            guards.push(guard);
+        }
+        let _gate = check_state.accounts.mutation_gate();
+        if crate::session_chat_account_sign_in::sign_in_in_progress(
+            &check_state,
+            &check_account_id,
+            provider,
+        ) {
+            return None;
+        }
+        let fresh = collect_running_held(&repo);
+        if fresh.is_empty()
+            || fresh.iter().any(|row| session_busy(&check_state, row))
+            || fresh.iter().any(|row| {
+                let Some(pair) = row["projectId"]
+                    .as_str()
+                    .zip(row["sessionId"].as_str())
+                    .map(|(p, s)| (p.to_string(), s.to_string()))
+                else {
+                    return true;
+                };
+                !keys.contains(&pair)
+            })
+        {
+            return None;
+        }
+        let mut to_restart = Vec::new();
+        let mut cleared_directly = false;
+        for row in fresh {
+            let (Some(pid), Some(sid)) = (row["projectId"].as_str(), row["sessionId"].as_str())
+            else {
+                continue;
+            };
+            let Some(hold_at) = millis(
+                row.pointer("/runtimeSettings/accountRecovery/updatedAt")
+                    .and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            if !hold_proven_ready(&check_state, &db, &repo, &row, provider, hold_at) {
+                return None;
+            }
+            if replied_cleanly_since(&row, provider, hold_at) {
+                if clear_hold_locked(&check_state, &repo, &row).is_ok() {
+                    cleared_directly = true;
+                    log(
+                        &check_state,
+                        "accountLoginExpiredHoldCleared",
+                        json!({ "projectId": pid, "sessionId": sid, "source": "recovery" }),
+                    );
+                }
+            } else {
+                to_restart.push((pid.to_string(), sid.to_string()));
+            }
+        }
+        to_restart.sort();
+        Some((to_restart, guards, cleared_directly))
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some((to_restart, _guards, cleared_directly)) = plan else {
+        return;
+    };
+    if cleared_directly {
+        crate::session_chat_queue_runtime::kick_session_chat_queue();
+    }
+    if to_restart.is_empty() {
+        return;
+    }
+    let mut slept = Vec::with_capacity(to_restart.len());
+    let mut sleep_failed = false;
+    for (pid, sid) in &to_restart {
+        if crate::session_chat_account_sign_in::lifecycle(&state, pid, sid, "/api/sleepSession")
+            .await
+        {
+            slept.push((pid.clone(), sid.clone()));
+        } else {
+            sleep_failed = true;
+            log(
+                &state,
+                "accountLoginExpiredHoldSleepFailed",
+                json!({ "accountId": account_id, "projectId": pid, "sessionId": sid }),
+            );
+        }
+    }
+    if sleep_failed {
+        // At least one held chat on this account stayed running, so claude-swap cannot seed the
+        // shared profile yet: wake any siblings we already slept with their holds intact.
+        for (pid, sid) in &slept {
+            if !crate::session_chat_account_sign_in::lifecycle(&state, pid, sid, "/api/wakeSession")
+                .await
+            {
+                log(
+                    &state,
+                    "accountLoginExpiredHoldWakeFailed",
+                    json!({
+                        "accountId": account_id,
+                        "projectId": pid,
+                        "sessionId": sid,
+                        "holdCleared": false,
+                    }),
+                );
+            }
+        }
+        return;
+    }
+    let mut cleared = Vec::with_capacity(slept.len());
+    for (pid, sid) in &slept {
+        let owned = state.clone();
+        let (p, s) = (pid.clone(), sid.clone());
+        let ok =
+            tokio::task::spawn_blocking(move || clear_hold_with_source(&owned, &p, &s, "recovery"))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or(false);
+        cleared.push((pid.clone(), sid.clone(), ok));
+    }
+    let mut any_woke = false;
+    for (pid, sid, was_cleared) in &cleared {
+        let woke =
+            crate::session_chat_account_sign_in::lifecycle(&state, pid, sid, "/api/wakeSession")
+                .await;
+        if woke {
+            any_woke |= *was_cleared;
+        } else {
+            log(
+                &state,
+                "accountLoginExpiredHoldWakeFailed",
+                json!({
+                    "accountId": account_id,
+                    "projectId": pid,
+                    "sessionId": sid,
+                    "holdCleared": was_cleared,
+                }),
+            );
+        }
+    }
+    if any_woke {
+        crate::session_chat_queue_runtime::kick_session_chat_queue();
+    }
+}
+
+/// Restarts a single running own-login chat whose login works again before dropping its
+/// `loginExpired` hold, so queued messages never land in an old process with a dead token.
+async fn restart_own_login_hold(
     state: AppState,
     project_id: String,
     session_id: String,
     provider: Provider,
+    _release_guard: HoldReleaseGuard,
 ) {
-    let Some(_release_guard) = HoldReleaseGuard::claim(&project_id, &session_id) else {
+    let switch_lock = crate::acp::channel::session_switch_lock(&project_id, &session_id);
+    let Ok(_switch_guard) = switch_lock.try_lock_owned() else {
         return;
     };
-    let switch_lock = crate::acp::channel::session_switch_lock(&project_id, &session_id);
-    let _switch_guard = switch_lock.lock().await;
     let check_state = state.clone();
     let (pid, sid) = (project_id.clone(), session_id.clone());
     let plan = tokio::task::spawn_blocking(move || {
@@ -1058,7 +1258,7 @@ async fn restart_and_clear_hold(
         let row = repo.get_session(&pid, &sid).ok()??;
         if row["lifecycleState"].as_str() != Some("running")
             || !holds_login_expired(&row)
-            || session_busy(&row)
+            || session_busy(&check_state, &row)
             || super::long_token::night_cover::checks_chat(&pid, &sid)
         {
             return None;
@@ -1067,7 +1267,7 @@ async fn restart_and_clear_hold(
             row.pointer("/runtimeSettings/accountRecovery/updatedAt")
                 .and_then(Value::as_str),
         )?;
-        if !hold_proven_ready(&check_state, &db, &repo, &row, provider, hold_at, true) {
+        if !hold_proven_ready(&check_state, &db, &repo, &row, provider, hold_at) {
             return None;
         }
         Some(replied_cleanly_since(&row, provider, hold_at))
@@ -1101,6 +1301,11 @@ async fn restart_and_clear_hold(
     )
     .await
     {
+        log(
+            &state,
+            "accountLoginExpiredHoldSleepFailed",
+            json!({ "projectId": project_id, "sessionId": session_id }),
+        );
         return;
     }
     let owned = state.clone();
@@ -1118,16 +1323,28 @@ async fn restart_and_clear_hold(
         "/api/wakeSession",
     )
     .await;
-    if woke && cleared {
-        crate::session_chat_queue_runtime::kick_session_chat_queue();
+    if woke {
+        if cleared {
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
+        }
+    } else {
+        log(
+            &state,
+            "accountLoginExpiredHoldWakeFailed",
+            json!({
+                "projectId": project_id,
+                "sessionId": session_id,
+                "holdCleared": cleared,
+            }),
+        );
     }
 }
 
 /// Recovery-pass release for a chat stuck on a `loginExpired` hold (from before an update, or a
 /// chat `sessions_to_restart` missed because its card was gone) whose login is proven to work
-/// again since the hold was saved. Sleeping chats clear directly; running chats restart cleanly
-/// (sleep -> clear hold -> wake -> kick) so waiting messages never hit an old process with a dead
-/// token, and skip if busy or if a sign-in on the account is already running its own restart.
+/// again since the hold was saved. Sleeping chats clear directly (once no sign-in is in flight);
+/// running chats restart together per account (all sleep -> clear holds -> wake all -> one kick)
+/// so claude-swap seeds the shared profile cleanly and waiting messages never hit a dead process.
 /// Returns `true` when the hold was cleared or its restart was started.
 pub(crate) fn release_hold_if_proven(
     state: &AppState,
@@ -1142,7 +1359,7 @@ pub(crate) fn release_hold_if_proven(
     if !supports_login_expired(provider) || !holds_login_expired(old) {
         return Ok(false);
     }
-    let running = {
+    let account_id_to_restart = {
         let _gate = state.accounts.mutation_gate();
         let Some(row) = repo.get_session(pid, sid)? else {
             return Ok(false);
@@ -1157,10 +1374,10 @@ pub(crate) fn release_hold_if_proven(
             return Ok(false);
         };
         let is_running = row["lifecycleState"].as_str() == Some("running");
-        if is_running && session_busy(&row) {
+        if is_running && session_busy(state, &row) {
             return Ok(false);
         }
-        if !hold_proven_ready(state, db, repo, &row, provider, hold_at, is_running) {
+        if !hold_proven_ready(state, db, repo, &row, provider, hold_at) {
             return Ok(false);
         }
         if !is_running {
@@ -1182,20 +1399,40 @@ pub(crate) fn release_hold_if_proven(
             );
             return Ok(true);
         }
-        true
+        crate::session_chat_account_sign_in::session_account(db, provider, &row)
+            .map(|account| account.id)
     };
-    if running {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(restart_and_clear_hold(
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return Ok(false);
+    };
+    match account_id_to_restart {
+        Some(account_id) => {
+            let Some(release_guard) = HoldReleaseGuard::claim(format!("account:{account_id}"))
+            else {
+                return Ok(true);
+            };
+            handle.spawn(restart_account_holds(
+                state.clone(),
+                account_id,
+                provider,
+                release_guard,
+            ));
+            Ok(true)
+        }
+        None => {
+            let Some(release_guard) = HoldReleaseGuard::claim(format!("own:{pid}:{sid}")) else {
+                return Ok(true);
+            };
+            handle.spawn(restart_own_login_hold(
                 state.clone(),
                 pid.to_string(),
                 sid.to_string(),
                 provider,
+                release_guard,
             ));
-            return Ok(true);
+            Ok(true)
         }
     }
-    Ok(false)
 }
 
 /// The account in `provider`'s slot `selector` signed in again through Ghostex (setup.rs): it no
