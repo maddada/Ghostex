@@ -191,6 +191,101 @@ pub(crate) fn computer_flag_target(local: &Target, wanted: &str) -> CliResult<Op
     Ok(Some(relay_target(local, &computer.server_id)))
 }
 
+/// Reads an explicit `--computer <name>` or `--computer=<name>` flag before `--`.
+/// Returns an error when `--computer` is present without a computer name so no command silently
+/// falls back to this computer.
+pub(crate) fn explicit_computer_arg(args: &[String]) -> CliResult<Option<String>> {
+    explicit_flag_arg(
+        args,
+        "--computer",
+        "--computer requires a computer name or server id.",
+    )
+}
+
+/// Reads an explicit `--server <target>` or `--server=<target>` flag before `--`.
+pub(crate) fn explicit_server_arg(args: &[String]) -> CliResult<Option<String>> {
+    explicit_flag_arg(
+        args,
+        "--server",
+        "--server requires a server profile or address.",
+    )
+}
+
+fn explicit_flag_arg(
+    args: &[String],
+    flag: &str,
+    missing_error: &str,
+) -> CliResult<Option<String>> {
+    let prefix = format!("{flag}=");
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "--" {
+            break;
+        }
+        if let Some(inline) = arg.strip_prefix(&prefix) {
+            let trimmed = inline.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Other(missing_error.to_string()));
+            }
+            return Ok(Some(trimmed.to_string()));
+        }
+        if arg == flag {
+            let Some(next) = args
+                .get(index + 1)
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty() && !value.starts_with("--"))
+            else {
+                return Err(CliError::Other(missing_error.to_string()));
+            };
+            return Ok(Some(next.to_string()));
+        }
+        index += 1;
+    }
+    Ok(None)
+}
+
+/// Whether `--computer <wanted>` names this computer itself (`local`, `this`, this computer's
+/// server id, or this computer's own name).
+pub(crate) fn is_this_computer_arg(wanted: &str) -> bool {
+    let wanted = wanted.trim();
+    if matches!(wanted, "local" | "this") {
+        return true;
+    }
+    if super::rpc::local_gxserver_server_id().as_deref() == Some(wanted) {
+        return true;
+    }
+    name_key(wanted) == name_key(&crate::connected_computers::this_computer_name())
+}
+
+/// Refuses `--computer <other>` on commands that only act on this computer, so passing
+/// `--computer` never silently reads or changes this computer's state.
+pub fn refuse_other_computer(args: &[String], command: &str) -> CliResult<()> {
+    let Some(wanted) = explicit_computer_arg(args)? else {
+        return Ok(());
+    };
+    if is_this_computer_arg(&wanted) {
+        return Ok(());
+    }
+    Err(CliError::Other(format!(
+        "{command} only runs on this computer and cannot target \"{wanted}\" via --computer. Run it on {wanted} directly."
+    )))
+}
+
+/// Refuses `--computer <other>` and non-local `--server` on commands that read or modify local
+/// files or OS state directly on this computer.
+pub fn refuse_other_computer_or_server(args: &[String], command: &str) -> CliResult<()> {
+    refuse_other_computer(args, command)?;
+    if let Some(server) = explicit_server_arg(args)? {
+        if server != "local" {
+            return Err(CliError::Other(format!(
+                "{command} reads local state on this computer and cannot target --server {server}."
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// A computer whose Agent access switch is off is refused here, plainly, before a verb looks for
 /// a session there and finds none.
 fn require_agent_access(computer: &ConnectedComputer) -> CliResult<()> {
@@ -698,5 +793,58 @@ mod tests {
         );
         assert_eq!(target.token, "local-token");
         assert!(!super::super::rpc::is_local_gxserver_target(&target));
+    }
+
+    #[test]
+    fn refuse_other_computer_blocks_remote_and_missing_values_but_allows_local_and_child_args() {
+        let s = |items: &[&str]| items.iter().map(|v| (*v).to_string()).collect::<Vec<_>>();
+        assert!(refuse_other_computer(&s(&["list"]), "ghostex settings list").is_ok());
+        assert!(refuse_other_computer(
+            &s(&["list", "--computer", "this"]),
+            "ghostex settings list"
+        )
+        .is_ok());
+        assert!(
+            refuse_other_computer(&s(&["list", "--computer=local"]), "ghostex settings list")
+                .is_ok()
+        );
+        // Flags after `--` belong to a child command, not Ghostex.
+        assert!(refuse_other_computer(
+            &s(&["--", "tool", "--computer", "Mac16"]),
+            "ghostex settings list"
+        )
+        .is_ok());
+
+        let err = refuse_other_computer(
+            &s(&["list", "--computer", "Mac16"]),
+            "ghostex settings list",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("ghostex settings list"), "{err}");
+        assert!(err.contains("Mac16"), "{err}");
+
+        let err = refuse_other_computer(&s(&["list", "--computer=Mac16"]), "ghostex settings list")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Mac16"), "{err}");
+
+        let err = refuse_other_computer(&s(&["list", "--computer"]), "ghostex settings list")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--computer requires"), "{err}");
+
+        let err = refuse_other_computer_or_server(
+            &s(&["list", "--server", "ssh://mac16"]),
+            "ghostex settings list",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("--server ssh://mac16"), "{err}");
+        assert!(refuse_other_computer_or_server(
+            &s(&["list", "--server", "local"]),
+            "ghostex settings list"
+        )
+        .is_ok());
     }
 }

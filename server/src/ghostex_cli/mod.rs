@@ -318,6 +318,58 @@ fn dispatch(argv: &[String]) -> CliResult<i32> {
 }
 
 fn run_command(name: &str, args: &[String]) -> CliResult<()> {
+    // Commands that read local files/OS state or call local-only endpoints without forwarding
+    // `--computer` must refuse another computer plainly instead of silently acting on this one.
+    let asks_help = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| matches!(arg.as_str(), "help" | "-h" | "--help"));
+    if !asks_help {
+        if matches!(name, "ports" | "agent-sync" | "spaceo") {
+            computers::refuse_other_computer_or_server(args, &format!("ghostex {name}"))?;
+        } else if matches!(
+            name,
+            "account-login"
+                | "autopilot"
+                | "security"
+                | "lanes"
+                | "visual"
+                | "box"
+                | "web"
+                | "server"
+                | "attach"
+                | "a"
+                | "resume"
+                | "r"
+                | "find"
+                | "f"
+                | "history"
+                | "h"
+                | "floating-editor"
+                | "fe"
+                | "floating-monaco-editor"
+                | "fme"
+                | "prompt-editor"
+                | "editor-daemon"
+                | "help"
+                | "guide"
+                | "agent-guide"
+                | "agentbox"
+                | "run-command"
+                | "run-action"
+                | "save-command"
+                | "read-sidebar-spaces"
+                | "update-sidebar-spaces"
+                | "session-note"
+                | "workspace"
+                | "connectors"
+                | "team"
+                | "slack"
+                | "delayed-send"
+        ) {
+            computers::refuse_other_computer(args, &format!("ghostex {name}"))?;
+        }
+    }
     let routed = computers::args_for_session_on_another_computer(name, args);
     let args: &[String] = routed.as_deref().unwrap_or(args);
     use actions::{
