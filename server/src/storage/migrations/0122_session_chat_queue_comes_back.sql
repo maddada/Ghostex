@@ -4,4 +4,4 @@
 -- An older gxserver reading this database keeps it as the paused message it also is.
 ALTER TABLE session_chat_queued_prompts ADD COLUMN comesBack INTEGER NOT NULL DEFAULT 0;
 
-PRAGMA user_version = 120;
+PRAGMA user_version = 122;
