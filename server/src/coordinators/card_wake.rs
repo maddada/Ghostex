@@ -28,10 +28,10 @@ pub(crate) fn session_card_changed(state: &AppState, session: &Value) {
     thread_card_changed();
 }
 
-/// The lists follow what the thread asks now.
-pub(super) fn show_session(state: &AppState, session: &Value) {
+/// The lists follow what the thread asks now; `false` when it is nothing to them.
+pub(super) fn show_session(state: &AppState, session: &Value) -> bool {
     let thread = local_key(&super::state::session_key(session));
-    show(state, &thread, super::peer_thread_card(session).as_ref());
+    show(state, &thread, super::peer_thread_card(session).as_ref())
 }
 
 /// The same for a thread on another computer, by what that computer just answered about it, or by
@@ -44,12 +44,13 @@ pub(crate) fn remote_thread_read_arrived(state: &AppState, thread: &RelayKey, re
     show(state, thread, card.as_ref());
 }
 
-fn show(state: &AppState, thread: &RelayKey, card: Option<&Value>) {
-    if !show_card(thread, card) {
-        return;
+fn show(state: &AppState, thread: &RelayKey, card: Option<&Value>) -> bool {
+    let news = show_card(thread, card);
+    if news {
+        crate::inbox_list::hurry();
+        publish_lists(state, thread);
     }
-    crate::inbox_list::hurry();
-    publish_lists(state, thread);
+    news
 }
 
 /// Sends the chats that list a card of `thread` as they are now. A pass can hold the lists for a

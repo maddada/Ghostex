@@ -66,18 +66,24 @@ pub(crate) fn asks_another(shown: &ShownRequest, card: &SessionChatInteractivePr
         return false;
     };
     let summary = summary.as_deref().filter(|_| summary_cut_at.is_none());
+    asks_other_than(shown, tool, summary)
+}
+
+/// The same for an approval of `tool` for `summary`, unless that was cut.
+pub(crate) fn asks_other_than(shown: &ShownRequest, tool: &str, summary: Option<&str>) -> bool {
     let card_tool = normalize_session_chat_tool_name(tool);
     let same_tool = match shown.tool {
-        "" => return card_tool == "bash" && summary.is_some_and(|it| !same_command(it, &shown.text)),
+        "" => {
+            return card_tool == "bash" && summary.is_some_and(|it| !same_command(it, &shown.text))
+        }
         "edit" => card_tool.contains("edit"),
         tool => card_tool == tool,
     };
-    let file = |path: &str| std::path::Path::new(path.trim()).file_name().map(ToOwned::to_owned);
     !same_tool
         || summary.is_some_and(|summary| match shown.tool {
             "bash" => !same_command(summary, &shown.text),
             // The dialog's path can be relative to a folder that is not known here.
-            _ => file(summary) != file(&shown.text),
+            _ => !std::path::Path::new(summary.trim()).ends_with(shown.text.trim()),
         })
 }
 

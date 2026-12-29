@@ -33,6 +33,9 @@ struct Answered {
     allowed: Option<bool>,
     by_autopilot: bool,
     at: Instant,
+    at_ms: i64,
+    /// The agent works on after it: allowed, or seen at work since.
+    goes_on: bool,
     /// The session's hooks asked for an approval since, maybe in the same words.
     asked_since: bool,
 }
@@ -53,16 +56,26 @@ pub(crate) fn note_answered_approval(
     notice: Option<String>,
     allowed: bool,
 ) {
-    note(project_id, session_id, prompt, notice, Some(allowed));
+    note(
+        project_id,
+        session_id,
+        prompt,
+        notice,
+        Some(allowed),
+        allowed,
+    );
 }
 
-/// The same for one that was answered in the terminal: its prompt left the screen.
+/// The same for one that was answered in the terminal: its prompt left the screen, and the agent
+/// `goes_on` or is back at its input box.
 pub(crate) fn note_answered_in_terminal(
     project_id: &str,
     session_id: &str,
-    prompt: &SessionChatInteractivePrompt,
+    prompt: Option<&SessionChatInteractivePrompt>,
+    notice: Option<String>,
+    goes_on: bool,
 ) {
-    note(project_id, session_id, Some(prompt), None, None);
+    note(project_id, session_id, prompt, notice, None, goes_on);
 }
 
 fn note(
@@ -71,6 +84,7 @@ fn note(
     prompt: Option<&SessionChatInteractivePrompt>,
     notice: Option<String>,
     allowed: Option<bool>,
+    goes_on: bool,
 ) {
     let (tool, summary, tool_use_id) = match prompt {
         Some(SessionChatInteractivePrompt::Approval {
@@ -94,6 +108,8 @@ fn note(
         allowed,
         by_autopilot: false,
         at: Instant::now(),
+        at_ms: chrono::Utc::now().timestamp_millis(),
+        goes_on,
         asked_since: false,
     });
     while answered.len() > KEPT_PER_SESSION {
@@ -102,13 +118,15 @@ fn note(
 }
 
 /// The session's hooks ask for an approval now: a stored card with the words of an answered one is
-/// a new question.
-pub(crate) fn note_asked(project_id: &str, session_id: &str) {
+/// a new question. `true` when that is news.
+pub(crate) fn note_asked(project_id: &str, session_id: &str) -> bool {
     let mut sessions = sessions().lock().unwrap_or_else(PoisonError::into_inner);
     let key = (project_id.to_string(), session_id.to_string());
+    let mut news = false;
     for answered in sessions.get_mut(&key).into_iter().flatten() {
-        answered.asked_since = true;
+        news |= !std::mem::replace(&mut answered.asked_since, true);
     }
+    news
 }
 
 fn last<T>(
@@ -151,20 +169,61 @@ pub(crate) fn is_asked_anew(
     })
 }
 
-/// How the stored approval `prompt` was answered, when it was and nothing was asked since; the
-/// inner `None`: in the terminal.
-pub(crate) fn stored_card_answer(
+/// A prompt first seen at `notice`, on a screen read at `read_at`, that asks `is_same` (tool, text):
+/// the one just answered on the hook's card, when nobody had seen it on the screen by then.
+pub(crate) fn name_answered_prompt(
+    project_id: &str,
+    session_id: &str,
+    notice: &str,
+    read_at: Instant,
+    is_same: impl Fn(&str, Option<&str>) -> bool,
+) {
+    let typing = session_chat_send_writes_pending(project_id, session_id);
+    let mut sessions = sessions().lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (project_id.to_string(), session_id.to_string());
+    let Some(one) = (sessions.get_mut(&key)).and_then(|answered| answered.back_mut()) else {
+        return;
+    };
+    let same = (one.tool.as_deref()).is_some_and(|tool| is_same(tool, one.summary.as_deref()));
+    let in_time = typing || read_at.saturating_duration_since(one.at) < ANSWER_TAKEN_WITHIN;
+    if one.notice.is_none() && one.allowed.is_some() && !one.asked_since && same && in_time {
+        one.notice = Some(notice.to_string());
+    }
+}
+
+/// Whether the stored approval `prompt` was answered, and nothing was asked since.
+pub(crate) fn stored_card_is_answered(
     project_id: &str,
     session_id: &str,
     prompt: &SessionChatInteractivePrompt,
-) -> Option<Option<bool>> {
-    let SessionChatInteractivePrompt::Approval { tool, summary, .. } = prompt else {
-        return None;
+) -> bool {
+    let SessionChatInteractivePrompt::Approval {
+        tool,
+        summary,
+        tool_use_id,
+        ..
+    } = prompt
+    else {
+        return false;
     };
     last(project_id, session_id, |one| {
-        (!one.asked_since && one.tool.as_ref() == Some(tool) && one.summary == *summary)
-            .then_some(one.allowed)
+        let same_call = match (&one.tool_use_id, tool_use_id) {
+            (Some(answered), Some(stored)) => answered == stored,
+            _ => one.tool.as_ref() == Some(tool) && one.summary == *summary,
+        };
+        (!one.asked_since && same_call).then_some(())
     })
+    .is_some()
+}
+
+/// When the session's last approval was answered (Unix ms) and whether its agent works on after
+/// that; `None` once it asked again.
+pub(crate) fn last_answer(project_id: &str, session_id: &str) -> Option<(i64, bool)> {
+    let sessions = sessions().lock().unwrap_or_else(PoisonError::into_inner);
+    let one = sessions
+        .get(&(project_id.to_string(), session_id.to_string()))?
+        .back()?;
+    (!one.asked_since).then_some((one.at_ms, one.goes_on))
 }
 
 fn shown_text<'a>(shown: &'a Map<String, Value>, key: &str) -> Option<&'a str> {

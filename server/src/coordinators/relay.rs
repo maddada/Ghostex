@@ -712,7 +712,11 @@ pub(super) struct Since {
 pub(super) fn since(card: &Value) -> Option<Since> {
     let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
     let relay = relays.get(&thread_key(card))?;
-    if relay.live_key() == key_of(Some(card)) {
+    // The same command asked again has the same key.
+    let is_it = |live: &LiveCard| {
+        live.card["key"] == card["key"] && live.card["askedAt"] == card["askedAt"]
+    };
+    if relay.live.as_ref().is_some_and(is_it) {
         return None;
     }
     let settled = (relay.settled.iter().rev())
@@ -731,19 +735,20 @@ pub(super) fn since(card: &Value) -> Option<Since> {
     })
 }
 
-/// Whether `thread`'s open card was not answered, as far as anyone knows.
+/// Whether `thread`'s open card is an approval that was not answered, as far as anyone knows.
 pub(super) fn is_open_unanswered(thread: &SessionKey) -> bool {
     let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
     let live = relays
         .get(&local_key(thread))
         .and_then(|relay| relay.live.as_ref());
     live.is_some_and(|live| {
-        let prompt = parse_stored_session_chat_prompt(&live.card["prompt"].to_string());
         let (project, session) = thread;
-        !prompt
-            .is_some_and(|it| over_approvals::stored_card_answer(project, session, &it).is_some())
-            && !(live.card["notice"]["detectedAt"].as_str())
-                .is_some_and(|it| over_approvals::prompt_is_answered(project, session, it))
+        let prompt = parse_stored_session_chat_prompt(&live.card["prompt"].to_string());
+        let seen_at = live.card["notice"]["detectedAt"].as_str();
+        matches!(prompt, Some(SessionChatInteractivePrompt::Approval { .. }))
+            && !prompt
+                .is_some_and(|it| over_approvals::stored_card_is_answered(project, session, &it))
+            && !seen_at.is_some_and(|it| over_approvals::prompt_is_answered(project, session, it))
     })
 }
 
