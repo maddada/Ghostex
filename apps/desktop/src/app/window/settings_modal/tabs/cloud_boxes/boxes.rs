@@ -1,7 +1,7 @@
 //! "Your boxes": every agentbox box on this computer's account (`/api/agentbox list`), with Open
 //! Web App, Stop and Destroy (after a confirmation row, since it deletes the box's work).
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_icon, settings_list_item,
+    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_note_row,
     settings_section,
 };
 use super::super::super::palette::SettingsPalette;
@@ -165,14 +165,8 @@ impl CloudBoxesTab {
                 Some(format!("Ghostex could not read your boxes: {error}")),
                 Vec::new(),
             )),
-            (None, None) => rows.push(settings_list_item(
-                p,
-                None,
-                Some(settings_icon(ICON_BOX, 17.0, p.muted).into_any_element()),
-                "Boxes",
-                Some(div().child(ghostex_i18n::tr("Reading your boxes…")).into_any_element()),
-                None,
-            )),
+            // Without a title and an icon: those of the boxes stand elsewhere, after their dot.
+            (None, None) => rows.push(settings_note_row(p, "Reading your boxes…")),
             (Some(boxes), _) if boxes.is_empty() => rows.push(info_row(
                 p,
                 "boxes-empty",
