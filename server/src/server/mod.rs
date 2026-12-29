@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::{
     agent_hooks::{
         install_agent_hooks, read_agent_hook_status, read_codex_hook_session_identities,
-        uninstall_agent_hooks,
+        uninstall_agent_hooks_for_server,
     },
     agents::{
         agent_metadata_title_revision, apply_created_session_identity,
@@ -162,7 +162,8 @@ mod machine_settings;
 mod sent_agent_messages;
 mod title_agent_menu;
 pub(crate) use coordinator_remote_runtime::{
-    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, sync_moved_remote_thread_peer,
+    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, send_to_other_computer,
+    sync_moved_remote_thread_peer,
 };
 mod coordinator_report_retry;
 mod coordinator_resolve;
@@ -306,7 +307,7 @@ pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_
 pub(crate) use session_remove::remove_session_row;
 pub(crate) use session_repair_gate::{
     all_snapshot_sessions_fresh, has_fresh_full_repair, has_fresh_full_repair_at_revision,
-    run_due_full_repair_passes, run_due_repair_passes,
+    repair_all_sometimes, run_due_full_repair_passes, run_due_repair_passes,
 };
 pub(crate) use session_state_sync::*;
 pub(crate) use side_chat_http::{after_side_chat_start, handle_side_chat_http};

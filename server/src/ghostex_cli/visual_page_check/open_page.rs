@@ -543,8 +543,8 @@ mod tests {
             q4 = question("Q4", "Which name?", &["Alpha", "Beta"]),
             q5v = variants(&["Unrelated heading", "Another heading"]),
             q5 = question("Q5", "Which other?", &["One", "Two"]),
-            q6v = "<section data-question=\"Q6\" data-choice=\"x\"><h3>A. Already tied</h3><div class=\"gx-frame\">m</div></section><section><h3>B. Not tied</h3><div class=\"gx-frame\">m</div></section>",
-            q6 = question("Q6", "Which tied?", &["x", "y"]),
+            q6v = "<section data-question=\"Q6\" data-choice=\"x\"><h3>A. First tied</h3><div class=\"gx-frame\">m</div></section><section data-question=\"Q6\" data-choice=\"y\"><h3>B. Second tied</h3><div class=\"gx-frame\">m</div></section><section><h3>C. Not tied</h3><div class=\"gx-frame\">m</div></section>",
+            q6 = question("Q6", "Which tied?", &["x", "y", "z"]),
             q7 = question("Q7", "Anything with no mockups?", &["Yes", "No"]),
         );
         let Some(page) = eval_in_page(&body, PICKS) else {
@@ -561,7 +561,6 @@ mod tests {
                 ("Which layout?".into(), "B. Something else again=b".into()),
                 ("How dense?".into(), "Compact=a".into()),
                 ("How dense?".into(), "Roomy=b".into()),
-                ("Which colour?".into(), "A. Red=a".into()),
             ],
             "{page}"
         );
@@ -571,9 +570,9 @@ mod tests {
             .iter()
             .map(|item| item["tag"].as_str().unwrap_or_default().to_string())
             .collect::<Vec<_>>();
-        assert_eq!(untied, vec!["Q4", "Q5"], "{page}");
-        // Q6 is tied by its author: the kit leaves its other heading alone.
-        assert_eq!(kit["tied"], 1, "{page}");
+        assert_eq!(untied, vec!["Q3", "Q4", "Q5"], "{page}");
+        // Q6 is tied by its author: the kit leaves its third heading alone.
+        assert_eq!(kit["tied"], 2, "{page}");
         let picks = page["picks"].as_array().expect("picks");
         let texts = picks
             .iter()
@@ -586,8 +585,8 @@ mod tests {
                 "B. Something else again",
                 "Compact",
                 "Roomy",
-                "A. Red",
-                "A. Already tied",
+                "A. First tied",
+                "B. Second tied",
             ],
             "{page}"
         );
@@ -598,9 +597,10 @@ mod tests {
         // The messages name the questions.
         let report = json!({ "kit": kit });
         let findings = pick_findings(&report);
-        assert_eq!(findings.len(), 2);
-        assert!(findings[0].contains("Q4 \"Which name?\""), "{findings:?}");
-        assert!(findings[1].contains("data-question=\"Q5\""), "{findings:?}");
+        assert_eq!(findings.len(), 3);
+        assert!(findings[0].contains("Q3 \"Which colour?\""), "{findings:?}");
+        assert!(findings[1].contains("Q4 \"Which name?\""), "{findings:?}");
+        assert!(findings[2].contains("data-question=\"Q5\""), "{findings:?}");
     }
 
     /// A tied heading's Pick button picks its choice and shows it picked in both places; clicking
@@ -662,11 +662,300 @@ mod tests {
         assert_eq!(findings.len(), 2);
         assert!(findings[0].starts_with("Q1 \"Which layout?\" sits under mockups"));
         assert!(findings[0].contains("data-question=\"Q1\""));
+        assert!(findings[0].contains("data-gx-no-pick"));
+        assert!(findings[0].contains("never tie one picture to a single choice"));
+        assert!(findings[0].contains("never use data-gx-no-pick on options"));
         assert!(findings[1].starts_with("\"Plain\" sits under mockups"));
         assert!(
             pick_findings(&json!({"page":true,"kit":{"tied":1,"auto":[],"untied":[]}})).is_empty()
         );
         assert!(pick_findings(&json!({"page":true,"kit":null})).is_empty());
+    }
+
+    /// Issue #3208 and before/after pairs (Q3565): `ghostex visual build`'s plain choices
+    /// (`data-plain`) and context pictures marked `data-gx-no-pick` (including report sections
+    /// built by `visual build`) pass `autoTie`, while real designs without Pick buttons — both
+    /// lettered options under one combined picture and unmarked mockup pairs — are still refused.
+    #[test]
+    fn builder_plain_choices_and_marked_before_after_pass_while_real_designs_still_fail() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        // Tiny valid 1x1 PNG (issue #3208's dot.png) and 300x160 PNGs for before/after pictures.
+        let dot = dir.path().join("dot.png");
+        let before = dir.path().join("before.png");
+        let after = dir.path().join("after.png");
+        let write_png = |path: &Path, width: u32, height: u32, rgb: [u8; 3]| {
+            let img = image::RgbImage::from_pixel(width, height, image::Rgb(rgb));
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(img)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("encode png");
+            std::fs::write(path, png.into_inner()).expect("write png");
+        };
+        write_png(&dot, 1, 1, [100, 140, 200]);
+        write_png(&before, 300, 160, [180, 60, 60]);
+        write_png(&after, 300, 160, [60, 180, 90]);
+
+        let check_html = |name: &str, html: &str| -> Value {
+            let page = dir.path().join(format!("{name}.html"));
+            std::fs::write(&page, html).expect("write page");
+            let checks = [PageCheck {
+                width: DESKTOP_WIDTH,
+                text_scale: 1.0,
+                light: false,
+                screenshot: None,
+                screen: None,
+            }];
+            check_page(&page, &checks).expect("check page")[0]
+                .report
+                .clone()
+        };
+
+        // 1. Issue #3208: `visual build`'s plain choices (`data-plain`) under one picture pass
+        // cleanly.
+        let timer_report = check_html(
+            "timer",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Timer</title></head><body>
+<gx-questions>
+  <header><h1>Timer</h1></header>
+  <figure class="gx-figure"><img src="dot.png" alt=""></figure>
+  <gx-question name="How long?" title="How long?" data-plain>
+    <gx-choice value="5-min">A. 5 min</gx-choice>
+    <gx-choice value="10-min">B. 10 min</gx-choice>
+    <gx-choice value="15-min">C. 15 min</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(pick_findings(&timer_report).is_empty(), "{timer_report}");
+
+        // 2. Author-lettered choices (no `data-plain`, as `visual build` emits when titles carry
+        // their own letters) under one picture still fail.
+        let lettered_spec_report = check_html(
+            "lettered-spec",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Settings layout</title></head><body>
+<gx-questions>
+  <header><h1>Settings layout</h1></header>
+  <figure class="gx-figure"><img src="before.png" alt=""></figure>
+  <gx-question name="Which layout?" title="Which layout?">
+    <gx-choice value="a-tabs">A. Tabs</gx-choice>
+    <gx-choice value="b-one-long-page">B. One long page</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        let findings = pick_findings(&lettered_spec_report);
+        assert_eq!(findings.len(), 1, "{lettered_spec_report}");
+        assert!(findings[0].contains("combined picture"), "{findings:?}");
+
+        // 3. Hand-written Q641 page (lettered choices under one picture) still fails.
+        let q641_report = check_html(
+            "q641",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Settings layout</title></head><body>
+<gx-questions>
+  <header><h1>Settings layout</h1></header>
+  <figure class="gx-figure"><img src="before.png" alt="Combined"></figure>
+  <gx-question tag="Q1" title="Which layout?">
+    <gx-choice value="tabs">A. Tabs</gx-choice>
+    <gx-choice value="long">B. One long page</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        let findings = pick_findings(&q641_report);
+        assert_eq!(findings.len(), 1, "{q641_report}");
+        assert!(findings[0].contains("combined picture"), "{findings:?}");
+
+        // 4. Before-and-after report sections marked by `visual build` (`data-gx-no-pick` +
+        // `data-plain`) pass cleanly, even for a non-verdict question.
+        let ba_built_report = check_html(
+            "ba-built",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Project icon margin fix</title></head><body>
+<gx-questions>
+  <header><h1>Project icon margin fix</h1></header>
+  <h2>Before</h2>
+  <figure class="gx-figure" data-gx-no-pick><img src="before.png" alt=""></figure>
+  <h2>After</h2>
+  <figure class="gx-figure" data-gx-no-pick><img src="after.png" alt=""></figure>
+  <gx-question name="How many pixels of margin?" title="How many pixels of margin?" data-plain>
+    <gx-choice value="1-px">A. 1 px</gx-choice>
+    <gx-choice value="2-px">B. 2 px</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(
+            pick_findings(&ba_built_report).is_empty(),
+            "{ba_built_report}"
+        );
+
+        // 5. Hand-written before-and-after marked with `data-gx-no-pick` (both on each figure and
+        // on a wrapper inside `<gx-wide>`) passes cleanly.
+        let ba_marked_report = check_html(
+            "ba-marked",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Icon fix</title></head><body>
+<gx-questions>
+  <header><h1>Icon fix</h1></header>
+  <figure class="gx-figure" data-gx-no-pick><img src="before.png" alt="Before"></figure>
+  <figure class="gx-figure" data-gx-no-pick><img src="after.png" alt="After"></figure>
+  <gx-question tag="Q1" title="Repair the first?">
+    <gx-choice value="yes">Repair it</gx-choice>
+    <gx-choice value="no">Leave it</gx-choice>
+  </gx-question>
+  <gx-wide>
+    <div class="gx-grid" data-gx-no-pick>
+      <figure class="gx-figure"><img src="before.png" alt="Before"></figure>
+      <figure class="gx-figure"><img src="after.png" alt="After"></figure>
+    </div>
+  </gx-wide>
+  <gx-question tag="Q2" title="Repair the second?">
+    <gx-choice value="yes">Repair it</gx-choice>
+    <gx-choice value="no">Leave it</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(
+            pick_findings(&ba_marked_report).is_empty(),
+            "{ba_marked_report}"
+        );
+
+        // 6. Real unmarked designs above a question (even with `data-plain`, and even beside a
+        // marked context figure) are still refused.
+        let real_designs_report = check_html(
+            "real-designs",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Choose a layout</title></head><body>
+<gx-questions>
+  <header><h1>Choose a layout</h1></header>
+  <figure class="gx-figure" data-gx-no-pick><img src="before.png" alt="Today"></figure>
+  <figure class="gx-figure"><img src="before.png" alt="Design one"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="Design two"></figure>
+  <gx-question tag="Q1" title="Which design?" data-plain>
+    <gx-choice value="one">One</gx-choice>
+    <gx-choice value="two">Two</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        let findings = pick_findings(&real_designs_report);
+        assert_eq!(findings.len(), 1, "{real_designs_report}");
+        assert!(findings[0].contains("sits under mockups"), "{findings:?}");
+        assert!(findings[0].contains("data-gx-no-pick"), "{findings:?}");
+
+        // 7. Pictures of finished work above one verdict question ("Merge it?" / "Change
+        // something", Yes / No, "Repair it?" / "Leave it") pass without any Pick button or
+        // `data-gx-no-pick`, even when one picture was previously tied to a single choice.
+        let finished_work_report = check_html(
+            "finished-work-verdict",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Add Antigravity on connected computers</title></head><body>
+<gx-questions>
+  <header><h1>Add Antigravity on connected computers</h1></header>
+  <h2>Step 1</h2>
+  <figure class="gx-figure"><img src="before.png" alt="Step 1"></figure>
+  <h2>Step 2</h2>
+  <figure class="gx-figure"><img src="after.png" alt="Step 2"></figure>
+  <gx-question name="merge" title="Merge it?">
+    <gx-choice value="merge" recommended>A. Merge it</gx-choice>
+    <gx-choice value="change">B. Change something first</gx-choice>
+  </gx-question>
+  <h2>Before</h2>
+  <figure class="gx-figure"><img src="before.png" alt="Before"></figure>
+  <h2>After</h2>
+  <figure class="gx-figure"><img src="after.png" alt="After"></figure>
+  <gx-question tag="Q2" title="Repair it?">
+    <gx-choice value="repair" recommended>Repair it</gx-choice>
+    <gx-choice value="leave">Leave it</gx-choice>
+  </gx-question>
+  <figure class="gx-figure"><img src="before.png" alt="A"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="B"></figure>
+  <gx-question tag="Q3" title="Look right?">
+    <gx-choice value="yes">Yes</gx-choice>
+    <gx-choice value="no">No</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(
+            pick_findings(&finished_work_report).is_empty(),
+            "{finished_work_report}"
+        );
+
+        // 8. When only ONE choice of a question has a tied drawing (like the already-sent
+        // "Add Antigravity on connected computers" page), no star and no Pick/Picked button
+        // shows on that drawing, and the verdict question still passes cleanly. A real design
+        // question with only one choice tied gets no lonely Pick button AND is still refused.
+        let single_tie_verdict = eval_in_page(
+            r#"<gx-questions>
+              <header><h1>Add Antigravity on connected computers</h1></header>
+              <h2>Step 1</h2>
+              <div class="gx-frame"><div style="width:300px;height:120px">step 1</div></div>
+              <section data-question="merge" data-choice="merge">
+                <h2>In the list</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">in list</div></div>
+              </section>
+              <gx-question name="merge" title="Merge it?">
+                <gx-choice value="merge" recommended>A. Merge it</gx-choice>
+                <gx-choice value="change">B. Change something first</gx-choice>
+              </gx-question>
+            </gx-questions>"#,
+            r#"JSON.stringify({kit:window.__ghostexKit,picks:document.querySelectorAll(".gx-pick").length,cardStars:document.querySelectorAll("section[data-question] .gx-star").length,pickedCard:document.querySelectorAll("section.gx-picked").length,solo:document.querySelector("section[data-question]").hasAttribute("data-gx-solo"),border:getComputedStyle(document.querySelector("section[data-question]")).borderTopWidth})"#,
+        )
+        .expect("eval single tie verdict");
+        assert_eq!(single_tie_verdict["picks"], 0, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["cardStars"], 0, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["pickedCard"], 0, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["solo"], true, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["border"], "0px", "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["kit"]["tied"], 0, "{single_tie_verdict}");
+        assert!(
+            pick_findings(&json!({ "kit": single_tie_verdict["kit"] })).is_empty(),
+            "{single_tie_verdict}"
+        );
+
+        let single_tie_designs = eval_in_page(
+            r#"<gx-questions>
+              <header><h1>Settings layout</h1></header>
+              <section data-question="Q1" data-choice="tabs">
+                <h3>Tabs</h3>
+                <div class="gx-frame"><div style="width:300px;height:120px">tabs</div></div>
+              </section>
+              <section>
+                <h3>One long page</h3>
+                <div class="gx-frame"><div style="width:300px;height:120px">long</div></div>
+              </section>
+              <gx-question tag="Q1" title="Which layout?">
+                <gx-choice value="tabs" recommended>Tabs</gx-choice>
+                <gx-choice value="long">One long page</gx-choice>
+              </gx-question>
+            </gx-questions>"#,
+            r#"JSON.stringify({kit:window.__ghostexKit,picks:document.querySelectorAll(".gx-pick").length})"#,
+        )
+        .expect("eval single tie designs");
+        assert_eq!(single_tie_designs["picks"], 0, "{single_tie_designs}");
+        let findings = pick_findings(&json!({ "kit": single_tie_designs["kit"] }));
+        assert_eq!(findings.len(), 1, "{single_tie_designs}");
+        assert!(findings[0].contains("sits under mockups"), "{findings:?}");
+
+        // 9. Competing designs whose labels happen to start with "Keep" or "Fix" (e.g.
+        // "Keep A" vs "Keep B", "Fix in sidebar" vs "Fix in header") are NOT verdict questions
+        // and are still refused.
+        let competing_report = check_html(
+            "competing-designs",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Choose an approach</title></head><body>
+<gx-questions>
+  <header><h1>Choose an approach</h1></header>
+  <figure class="gx-figure"><img src="before.png" alt="Sidebar"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="Header"></figure>
+  <gx-question tag="Q1" title="Where should it live?">
+    <gx-choice value="sidebar">Fix in sidebar</gx-choice>
+    <gx-choice value="header">Fix in header</gx-choice>
+  </gx-question>
+  <figure class="gx-figure"><img src="before.png" alt="A"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="B"></figure>
+  <gx-question tag="Q2" title="Which button?">
+    <gx-choice value="a">Keep A</gx-choice>
+    <gx-choice value="b">Keep B</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        let findings = pick_findings(&competing_report);
+        assert_eq!(findings.len(), 2, "{competing_report}");
     }
 
     /// The agy page (Q5147): two tied cards over a question that listed no `<gx-choice>`. The kit
