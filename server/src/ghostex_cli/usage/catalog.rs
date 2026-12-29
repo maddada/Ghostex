@@ -56,12 +56,26 @@ pub fn command_usage(command_name: &str) -> String {
     if command_name == "page" {
         text.push_str(PAGE_HELP);
     }
+    if command_name == "projects" {
+        text.push_str(PROJECTS_HELP);
+    }
     if command_name == "show" {
         text.push_str(SHOW_HELP);
     }
     text.push_str("\nEveryday commands: ghostex --help  (all commands: ghostex --help --all)");
     text
 }
+
+const PROJECTS_HELP: &str = "
+Subcommands:
+  ghostex projects [--all] [--json] [--computer <name>]
+  ghostex projects close <project> [--dry-run] [--json]
+  ghostex projects close --unused-for <30d|4w> [--dry-run] [--json]
+  ghostex projects reopen <project> [--dry-run] [--json]
+  ghostex projects find <name> | open <project>
+
+--dry-run prints what close or reopen would change without changing anything.
+";
 
 const SHOW_HELP: &str = "
 Publishes a Live page as a chat card. page.json is a list of ready-made parts, which Ghostex
