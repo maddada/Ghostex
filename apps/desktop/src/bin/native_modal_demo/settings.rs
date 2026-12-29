@@ -20,6 +20,9 @@
 //! `GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1` previews the frosted palette.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH=<points>` opens the dialog narrower or wider than its
 //! base 900 (before the app's enlargement), to check a page at another window width.
+//! `GHOSTEX_NATIVE_MODAL_DEMO_ANSWERS_MS=<ms>` lets every answer a page waits for come that long
+//! after the one before it, to see what the page draws until then and that nothing moves
+//! (late_answers.rs).
 //! `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS='{"actionsHidden":false}'` merges saved settings over the
 //! state's (a built-in extension switched on or off, for example).
 use super::settings_modal::model::SettingsModalHost;
@@ -30,6 +33,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+mod late_answers;
 #[path = "settings_browser_profiles.rs"]
 mod settings_browser_profiles;
 #[path = "settings_cloud_boxes.rs"]
@@ -200,6 +204,12 @@ fn deliver(slot: &Slot, payload: Value, cx: &mut App) {
     });
 }
 
+/// [`deliver`] for an answer to something the page asked, which may come late (late_answers.rs).
+fn deliver_in_turn(slot: &Slot, payload: Value, cx: &mut App) {
+    let slot = slot.clone();
+    late_answers::in_turn(cx, move |cx| deliver(&slot, payload, cx));
+}
+
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.clone();
     let settings = Rc::new(RefCell::new(story_settings(&state)));
@@ -265,29 +275,29 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             SettingsModalCommand::PostMessage(message) => {
                 eprintln!("post: {message}");
                 for payload in settings_f2::answers(&message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_e::answers(&message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_browser_profiles::answers(&host_state, &message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_web_runtime::answers(&host_state, &message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_machines::answers(&message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_updates::answers(&host_state, &message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 let scripts = settings_voice::script(&host_state, &message)
                     .into_iter()
                     .chain(settings_mac_permissions::script(&host_state, &message));
                 for (delay, payload) in scripts {
                     if delay == 0 {
-                        deliver(&host_slot, payload, cx);
+                        deliver_in_turn(&host_slot, payload, cx);
                         continue;
                     }
                     let slot = host_slot.clone();
@@ -314,6 +324,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 reply,
                 ..
             } => {
+                let reply = late_answers::late(reply);
                 if path != "/api/cloudBoxes" {
                     eprintln!("gxserver rpc: {path} {params}");
                 }
@@ -532,6 +543,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 reply,
                 ..
             } => {
+                let reply = late_answers::late(reply);
                 if path != "/api/cloudBoxes" {
                     eprintln!("remote gxserver rpc ({machine_id}): {path} {params}");
                 }
@@ -609,6 +621,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 cx.defer(move |cx| reply(result, cx));
             }
             SettingsModalCommand::DefaultAgent { reply, .. } => {
+                let reply = late_answers::late(reply);
                 cx.defer(move |cx| reply(Default::default(), cx));
             }
             SettingsModalCommand::CopyToClipboard(text) => eprintln!("copy: {text}"),

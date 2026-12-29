@@ -9,9 +9,9 @@
 //! search.rs): advanced rows fold at the bottom of their page.
 use super::super::native_modal_kit::*;
 use super::catalog::{module, settings_catalog};
-use super::fields::settings_icon;
+use super::fields::{settings_icon, settings_text_width};
 use super::model::{RailTier, SettingsTabId};
-use super::palette::{SETTINGS_FONT, SettingsPalette};
+use super::palette::SettingsPalette;
 use super::search::{SectionSearch, should_show_section, title_matches};
 use super::shell::{BODY_PADDING, GpuiSettingsModalWindow};
 use super::store::SettingsStore;
@@ -365,10 +365,43 @@ pub(crate) fn rail_page(
                     div()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(ghostex_i18n::tr(title).to_owned()),
+                        .child(page_name_lines(ghostex_i18n::tr(title))),
                 ),
             p,
         ))
+}
+
+/// How many full-width letters fit on one line of the page list.
+const FULL_WIDTH_LETTERS: usize = 9;
+
+/// A page's name for the list. A long name in Japanese has no spaces and would break in the middle
+/// of a word (バックグラウンドモ|デル), so it breaks before its last word.
+fn page_name_lines(name: &str) -> String {
+    let letters: Vec<char> = name.chars().collect();
+    if letters.len() <= FULL_WIDTH_LETTERS || letters.iter().any(|letter| *letter < '\u{3040}') {
+        return name.to_owned();
+    }
+    let hiragana = |letter: char| ('\u{3040}'..='\u{309f}').contains(&letter);
+    let word_starts = |at: usize| {
+        (hiragana(letters[at - 1]) && !hiragana(letters[at]))
+            || ["モデル", "モード"]
+                .iter()
+                .any(|word| letters[at..].iter().copied().eq(word.chars()))
+    };
+    (letters.len() - FULL_WIDTH_LETTERS..=FULL_WIDTH_LETTERS.min(letters.len() - 1))
+        .rev()
+        .find(|at| word_starts(*at))
+        .map_or_else(
+            || name.to_owned(),
+            |at| {
+                let (first, last) = letters.split_at(at);
+                format!(
+                    "{}\n{}",
+                    first.iter().collect::<String>(),
+                    last.iter().collect::<String>()
+                )
+            },
+        )
 }
 
 /// One rail page: its row and, when it has them and is expanded, its sections.
@@ -834,24 +867,12 @@ pub(crate) fn render_rail(
 /// the app's language ("Erweiterungen") and would break in two. The page list keeps its width,
 /// since its own long words need it, so the page column gives the room.
 pub(crate) fn icon_rail_extra(window: &gpui::Window) -> f32 {
-    let mut style = window.text_style();
-    style.font_family = SETTINGS_FONT.into();
-    style.font_weight = FontWeight::MEDIUM;
     let widest = RailTier::ALL
         .into_iter()
         .flat_map(|tier| ghostex_i18n::tr(tier.short_label()).split_whitespace())
-        .map(|word| {
-            let run = style.to_run(word.len());
-            let word = SharedString::from(word.to_owned());
-            f32::from(
-                window
-                    .text_system()
-                    .shape_line(word, px(UI_TEXT_MIN), &[run], None)
-                    .width,
-            )
-        })
+        .map(|word| settings_text_width(word, UI_TEXT_MIN, FontWeight::MEDIUM, window))
         .fold(0.0, f32::max);
-    (widest.ceil() + 1.0 + ICON_RAIL_AROUND_WORDS - ICON_RAIL_WIDTH).max(0.0)
+    (widest + 1.0 + ICON_RAIL_AROUND_WORDS - ICON_RAIL_WIDTH).max(0.0)
 }
 
 /// The icon rail and the open group's page list; `list_name` is the group's name, `None` for a page
