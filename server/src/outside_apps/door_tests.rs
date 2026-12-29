@@ -44,7 +44,7 @@ async fn rig() -> Rig {
         Box::new(move |note| notes.lock().unwrap().push(note)),
     ));
     runtime.store.change(|apps| apps.on = true).unwrap();
-    let door = open(runtime.clone(), ORIGIN.into(), 0).await.unwrap();
+    let door = serve(runtime.clone(), ORIGIN.into(), bind(0).await.unwrap()).unwrap();
     Rig {
         runtime,
         door,
@@ -293,10 +293,17 @@ async fn switching_off_closes_everything_at_once() {
     let get = "GET /.well-known/oauth-authorization-server";
     let _ = rig.runtime.store.close(Closing::Off);
     assert_eq!(rig.send(get, "", "").await.status, 404);
-    let address = rig.door.address;
-    drop(rig);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(tokio::net::TcpStream::connect(address).await.is_err());
+    // Its port is free again at once, also with every place taken.
+    let port = rig.door.address.port();
+    let mut open = Vec::new();
+    for _ in 0..CONNECTIONS_MAX + 1 {
+        open.push(tokio::net::TcpStream::connect(rig.door.address).await);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    timeout(Duration::from_secs(5), rig.door.close())
+        .await
+        .expect("closes at once");
+    bind(port).await.expect("the port is free");
 }
 
 #[tokio::test]
@@ -316,13 +323,15 @@ async fn strangers_cannot_hold_up_a_connected_app() {
     for counted in [
         Counted::Open,
         Counted::Register,
-        Counted::BadToken,
-        Counted::NotSignedIn,
+        Counted::Revoke,
         Counted::UnknownPage,
     ] {
         while rig.runtime.may(counted, now) {}
     }
-    assert_eq!(rig.call("nothing").await.status, 429);
+    // An app whose token ended has to hear that, or it never renews.
+    let ended = rig.call("nothing").await;
+    assert_eq!(ended.status, 401);
+    assert!(ended.head.contains("invalid_token"));
     assert_eq!(rig.status("nothing").await.status, 429);
     assert_eq!(rig.call(&tokens.text("access_token")).await.status, 404);
     let refresh = tokens.text("refresh_token");
@@ -334,4 +343,14 @@ async fn strangers_cannot_hold_up_a_connected_app() {
         ])
         .await;
     assert_eq!(renewed.status, 200);
+
+    // An app in a loop doesn't keep the disk busy.
+    let id = (rig.runtime.store).read(|apps| apps.apps().next().unwrap().id.clone());
+    while rig.runtime.app_may_renew(&id, now_ms()) {}
+    let mut again = vec![("grant_type", "refresh_token"), ("client_id", &client)];
+    let newest = renewed.text("refresh_token");
+    again.push(("refresh_token", &newest));
+    assert_eq!(rig.trade(&again).await.status, 503);
+    again[2].1 = "made up";
+    assert_eq!(rig.trade(&again).await.text("error"), "invalid_grant");
 }

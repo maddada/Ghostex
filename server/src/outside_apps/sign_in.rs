@@ -73,6 +73,8 @@ struct Grant {
     ends_at_ms: i64,
     /// The app let in with it, once spent.
     app_id: Option<String>,
+    /// It came a second time.
+    copied: bool,
 }
 
 /// How a page's sign-in ended; its next look takes it.
@@ -110,6 +112,7 @@ pub(crate) enum NotBegun {
 /// What the connect window shows once the characters were right, before Approve.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Found {
+    pub(crate) client_id: String,
     pub(crate) name: String,
     pub(crate) return_host: String,
     /// The address isn't the one the picked app is known to come back to.
@@ -135,7 +138,7 @@ pub(crate) enum PageAnswer {
 }
 
 pub(crate) enum Redeemed {
-    /// The caller stores the app and then says so with [`SignIns::spent`].
+    /// The caller stores the app, then asks [`SignIns::was_copied`].
     Good {
         sign_in: SignIn,
         picked: Picked,
@@ -250,6 +253,7 @@ impl SignIns {
         let sign_in = &window.waiting[at].sign_in;
         let host = return_host(&sign_in.redirect);
         Ok(Found {
+            client_id: sign_in.client.id.clone(),
             name: sign_in.client.name.clone(),
             unusual_host: super::apps::is_unusual_host(window.picked.kind.as_deref(), &host),
             return_host: host,
@@ -306,6 +310,7 @@ impl SignIns {
                         picked,
                         ends_at_ms: now_ms + GRANT_MS,
                         app_id: None,
+                        copied: false,
                     });
                     PageAnswer::Go(location)
                 }
@@ -332,12 +337,14 @@ impl SignIns {
 
     /// The app trades its code for tokens. A code is spent by its first try, right or wrong. The
     /// redirect address may be missing (OAuth 2.1 dropped it here); sent, it has to be the same.
+    /// `app_id` is the id the app gets, noted at once: a second use meanwhile names it.
     pub(crate) fn redeem(
         &mut self,
         code: &str,
         client_id: &str,
         redirect: Option<&str>,
         verifier: &str,
+        app_id: &str,
         now_ms: i64,
     ) -> Redeemed {
         self.tidy(now_ms);
@@ -349,11 +356,15 @@ impl SignIns {
         else {
             return Redeemed::Invalid;
         };
-        if let Some(app_id) = self.grants[at].app_id.clone() {
-            self.grants.remove(at);
-            return Redeemed::Again { app_id };
+        let grant = &mut self.grants[at];
+        if let Some(app_id) = grant.app_id.clone() {
+            // Told once; whoever repeats it doesn't ring the user's bell again.
+            return if std::mem::replace(&mut grant.copied, true) {
+                Redeemed::Invalid
+            } else {
+                Redeemed::Again { app_id }
+            };
         }
-        let grant = &self.grants[at];
         let good = grant.sign_in.client.id == client_id
             && redirect.is_none_or(|redirect| redirect == grant.sign_in.redirect)
             && verifier_matches(verifier, &grant.sign_in.challenge);
@@ -361,15 +372,26 @@ impl SignIns {
             self.grants.remove(at);
             return Redeemed::Invalid;
         }
+        grant.app_id = Some(app_id.to_string());
         let (sign_in, picked) = (grant.sign_in.clone(), grant.picked.clone());
         Redeemed::Good { sign_in, picked }
     }
 
-    /// The code let this app in. Call it under the same lock as [`Self::redeem`].
-    pub(crate) fn spent(&mut self, code: &str, app_id: &str) {
+    fn grant(&mut self, code: &str) -> Option<&mut Grant> {
         let hash = token_hash(code);
-        if let Some(grant) = self.grants.iter_mut().find(|grant| grant.code_hash == hash) {
-            grant.app_id = Some(app_id.to_string());
+        self.grants.iter_mut().find(|grant| grant.code_hash == hash)
+    }
+
+    /// Whether the code came a second time while its app was being stored. The second one signs
+    /// the app out itself, but may have looked before the app was there.
+    pub(crate) fn was_copied(&mut self, code: &str) -> bool {
+        self.grant(code).is_some_and(|grant| grant.copied)
+    }
+
+    /// The app couldn't be stored: its code works again until it ends.
+    pub(crate) fn give_back(&mut self, code: &str) {
+        if let Some(grant) = self.grant(code).filter(|grant| !grant.copied) {
+            grant.app_id = None;
         }
     }
 }
@@ -458,7 +480,7 @@ mod tests {
         let code = code_in(all.page(&mine.page_secret, 4));
         // The address to go to is given once.
         assert_eq!(all.page(&mine.page_secret, 5), PageAnswer::Over);
-        let good = all.redeem(&code, "client of Claude", None, VERIFIER, 5);
+        let good = all.redeem(&code, "client of Claude", None, VERIFIER, "a", 5);
         assert!(matches!(good, Redeemed::Good { picked, .. } if picked.level == Level::Send));
         // The characters worked once, and their window is gone.
         assert_eq!(all.look(&id, &mine.code, 6), Err(Refused::Closed));
@@ -525,26 +547,33 @@ mod tests {
             ("client of Claude", BACK, VERIFIER, GRANT_MS),
         ] {
             let code = granted(&mut all);
-            let answer = all.redeem(&code, client, Some(back), verifier, at);
+            let answer = all.redeem(&code, client, Some(back), verifier, "a", at);
             assert!(matches!(answer, Redeemed::Invalid));
-            let after = all.redeem(&code, "client of Claude", Some(BACK), VERIFIER, 1);
+            let after = all.redeem(&code, "client of Claude", Some(BACK), VERIFIER, "app-1", 1);
             assert!(
                 matches!(after, Redeemed::Invalid),
                 "a wrong try spends the code"
             );
         }
         let code = granted(&mut all);
-        let good = all.redeem(&code, "client of Claude", Some(BACK), VERIFIER, 1);
+        let good = all.redeem(&code, "client of Claude", Some(BACK), VERIFIER, "app-1", 1);
         assert!(matches!(good, Redeemed::Good { .. }));
-        all.spent(&code, "app-1");
-        let again = all.redeem(
-            &code,
-            "client of Claude",
-            Some(BACK),
-            VERIFIER,
-            GRANT_MS + 1,
-        );
-        assert!(matches!(again, Redeemed::Again { app_id } if app_id == "app-1"));
+        assert!(!all.was_copied(&code));
+        let mut again = |id| {
+            let late = GRANT_MS + 1;
+            all.redeem(&code, "client of Claude", Some(BACK), VERIFIER, id, late)
+        };
+        assert!(matches!(again("b"), Redeemed::Again { app_id } if app_id == "app-1"));
+        assert!(matches!(again("c"), Redeemed::Invalid), "told once");
+        assert!(all.was_copied(&code));
+
+        // An app that couldn't be stored may bring its code again.
+        let code = granted(&mut all);
+        for id in ["x", "y"] {
+            let good = all.redeem(&code, "client of Claude", Some(BACK), VERIFIER, id, 1);
+            assert!(matches!(good, Redeemed::Good { .. }));
+            all.give_back(&code);
+        }
     }
 
     #[test]
@@ -574,6 +603,7 @@ mod tests {
             "client of Claude",
             None,
             VERIFIER,
+            "a",
             late + GRANT_MS - 1,
         );
         assert!(matches!(good, Redeemed::Good { .. }));

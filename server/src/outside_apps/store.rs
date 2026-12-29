@@ -406,13 +406,19 @@ impl OutsideApps {
         })
     }
 
-    /// The app that holds this token now, access or refresh: it asked to be signed out.
+    /// Whether one more app fits in, or this one takes its old place.
+    pub(crate) fn has_room_for(&self, client_id: &str) -> bool {
+        self.entries.len() < APPS_MAX || self.apps().any(|app| app.client_id == client_id)
+    }
+
+    /// The app this token was given to, access or refresh, also one it just replaced.
     pub(crate) fn holder_of(&self, token: &str) -> Option<&OutsideApp> {
         let hash = token_hash(token);
         self.apps().find(|app| {
             let tokens = &app.tokens;
             tokens.access.iter().any(|kept| kept.is(&hash))
                 || tokens.unused.iter().any(|kept| kept.is(&hash))
+                || tokens.used.iter().any(|kept| kept.is(&hash))
         })
     }
 
@@ -525,6 +531,10 @@ impl Store {
         let mut kept = locked(&self.kept);
         kept.apps = apps;
         kept.unread = None;
+        // What was closed while the file couldn't be read stays closed.
+        for closing in kept.closed.clone() {
+            kept.apps.close(&closing);
+        }
         Ok(())
     }
 
@@ -822,6 +832,27 @@ mod tests {
         let path = folder.path().join(FILE);
         let _ = std::fs::remove_file(&path);
         std::fs::create_dir_all(path.join("x")).unwrap();
+    }
+
+    #[test]
+    fn what_was_closed_while_the_file_was_unreadable_stays_closed() {
+        let (folder, store, tokens) = stored();
+        let good = std::fs::read(folder.path().join(FILE)).unwrap();
+        drop(store);
+        block(&folder);
+        let store = Store::load(folder.path());
+        assert!(matches!(store.close(Closing::Off), Closed::NotSaved(_)));
+        let removed = store.close(Closing::Remove("a".into()));
+        assert!(matches!(removed, Closed::NotSaved(_)));
+
+        std::fs::remove_dir_all(folder.path().join(FILE)).unwrap();
+        std::fs::write(folder.path().join(FILE), good).unwrap();
+        let address = Some("https://a.example".to_string());
+        store.change(|apps| apps.own_address = address).unwrap();
+        for store in [store, Store::load(folder.path())] {
+            assert!(store.read(|apps| !apps.on && apps.app("a").is_none()));
+            assert!(store.read(|apps| apps.by_access_token(&tokens.access, 1).is_none()));
+        }
     }
 
     #[test]

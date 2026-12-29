@@ -4,7 +4,8 @@
 //! It answers MCP and the sign-in, 404 for everything else, and never passes anything on to
 //! gxserver's own port. Behind the tunnel every visitor looks like 127.0.0.1, so nothing here goes
 //! by who is calling: what is open to all is counted together, and an app with a good token has a
-//! count of its own that strangers can't use up.
+//! count of its own that strangers can't use up. An app without one always hears so (401,
+//! `invalid_grant`), however busy it is here: "too many" would keep it from renewing.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -38,10 +39,7 @@ enum Counted {
     /// Metadata, the sign-in page and anything unknown.
     Open,
     Register,
-    /// Codes and refresh tokens that were no good. Good ones are never held up by strangers.
-    BadToken,
-    /// Calls to `/mcp` without a good token.
-    NotSignedIn,
+    Revoke,
     /// Status calls with a secret no page has.
     UnknownPage,
 }
@@ -49,20 +47,23 @@ enum Counted {
 impl Counted {
     fn a_minute(self) -> usize {
         match self {
-            Self::Open | Self::NotSignedIn => 240,
+            Self::Open => 240,
             Self::Register => 30,
-            Self::BadToken | Self::UnknownPage => 120,
+            Self::Revoke | Self::UnknownPage => 120,
         }
     }
 }
 
 /// Calls a minute an app with a good token may make.
 const APP_CALLS_A_MINUTE: usize = 240;
+/// Times a minute it may renew its tokens: each is a write to the disk.
+const APP_RENEWALS_A_MINUTE: usize = 30;
 
 #[derive(Default)]
 struct Counts {
     kinds: HashMap<Counted, VecDeque<i64>>,
     apps: HashMap<String, VecDeque<i64>>,
+    renewals: HashMap<String, VecDeque<i64>>,
 }
 
 /// Notes one more at `now_ms`; false when the last minute already had `max`.
@@ -97,6 +98,9 @@ pub(crate) enum Note {
 }
 
 /// The connected apps, the sign-ins waiting for them and what was counted.
+///
+/// `sign_ins` is a short lock: nothing is stored, told or waited for while it is held. The store
+/// has two of its own, `writing` and then `kept`.
 pub(crate) struct Runtime {
     pub(crate) store: Store,
     sign_ins: Mutex<SignIns>,
@@ -135,35 +139,58 @@ impl Runtime {
         let times = counts.apps.entry(app_id.to_string()).or_default();
         one_more(times, APP_CALLS_A_MINUTE, now_ms)
     }
+
+    fn app_may_renew(&self, app_id: &str, now_ms: i64) -> bool {
+        let mut counts = locked(&self.counts);
+        let times = counts.renewals.entry(app_id.to_string()).or_default();
+        one_more(times, APP_RENEWALS_A_MINUTE, now_ms)
+    }
 }
 
-/// The running listener; dropping it closes every connection.
+/// The running listener. Dropped, it ends soon; [`Door::close`] also waits until its port is free.
 pub(crate) struct Door {
     pub(crate) address: SocketAddr,
     pub(crate) origin: String,
-    _open: watch::Sender<()>,
+    open: watch::Sender<()>,
+    listening: tokio::task::JoinHandle<()>,
 }
 
-/// Opens the door for `origin`, the public `https://host[:port]` it is reached by.
-pub(crate) async fn open(runtime: Arc<Runtime>, origin: String, port: u16) -> Result<Door, String> {
-    let listener = TcpListener::bind(("127.0.0.1", port))
+impl Door {
+    /// Closes every connection and gives the port back.
+    pub(crate) async fn close(self) {
+        drop(self.open);
+        let _ = self.listening.await;
+    }
+}
+
+pub(crate) async fn bind(port: u16) -> Result<TcpListener, String> {
+    TcpListener::bind(("127.0.0.1", port))
         .await
-        .map_err(|error| format!("Couldn't open port {port} for other apps: {error}"))?;
+        .map_err(|error| format!("Couldn't open port {port} for other apps: {error}"))
+}
+
+/// Answers on `listener` for `origin`, the public `https://host[:port]` it is reached by.
+pub(crate) fn serve(
+    runtime: Arc<Runtime>,
+    origin: String,
+    listener: TcpListener,
+) -> Result<Door, String> {
     let address = listener.local_addr().map_err(|error| error.to_string())?;
-    let (sender, closed) = watch::channel(());
+    let (open, closed) = watch::channel(());
     let served: Arc<str> = origin.as_str().into();
-    tokio::spawn(async move {
+    let listening = tokio::spawn(async move {
         let places = Arc::new(Semaphore::new(CONNECTIONS_MAX));
         let mut ends = closed.clone();
         loop {
-            let Ok(place) = places.clone().acquire_owned().await else {
-                return;
+            let next = async {
+                let place = places.clone().acquire_owned().await;
+                (place, listener.accept().await)
             };
-            let stream = tokio::select! {
+            let (place, stream) = tokio::select! {
                 _ = ends.changed() => return,
-                accepted = listener.accept() => match accepted {
-                    Ok((stream, _)) => stream,
-                    Err(_) => {
+                next = next => match next {
+                    (Ok(place), Ok((stream, _))) => (place, stream),
+                    _ => {
                         // Out of file handles, say: not a loop that keeps a core busy.
                         tokio::time::sleep(Duration::from_millis(200)).await;
                         continue;
@@ -195,7 +222,8 @@ pub(crate) async fn open(runtime: Arc<Runtime>, origin: String, port: u16) -> Re
     Ok(Door {
         address,
         origin,
-        _open: sender,
+        open,
+        listening,
     })
 }
 
@@ -308,9 +336,6 @@ fn signed_in(
             .read(|apps| apps.by_access_token(token, now).cloned())
     });
     let Some(app) = app else {
-        if !runtime.may(Counted::NotSignedIn, now) {
-            return Err(Box::new(too_many()));
-        }
         let error = if token.is_some() {
             "error=\"invalid_token\", "
         } else {
@@ -367,6 +392,12 @@ fn route(runtime: &Runtime, origin: &str, asked: &Asked) -> Response<Body> {
             }
             register(runtime, asked, now)
         }
+        oauth::REVOKE_PATH if post => {
+            if !runtime.may(Counted::Revoke, now) {
+                return too_many();
+            }
+            revoke(runtime, asked)
+        }
         path => {
             if !runtime.may(Counted::Open, now) {
                 return too_many();
@@ -382,7 +413,6 @@ fn route(runtime: &Runtime, origin: &str, asked: &Asked) -> Response<Body> {
                     json_answer(StatusCode::OK, &oauth::authorization_server(origin))
                 }
                 oauth::AUTHORIZE_PATH if get => authorize(runtime, origin, asked, now),
-                oauth::REVOKE_PATH if post => revoke(runtime, asked),
                 path if known.contains(&path) => {
                     let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Not this way.");
                     let allow = if path == oauth::AUTHORIZE_PATH {
@@ -457,7 +487,13 @@ fn authorize(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Respon
 }
 
 fn status(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Response<Body> {
-    if from_another_site(origin, &asked.headers) {
+    // Our own page sends no referrer, and a browser may then hide its origin as "null". Its secret
+    // is what protects this call.
+    let hidden = asked
+        .headers
+        .get(header::ORIGIN)
+        .is_some_and(|sent| sent == "null");
+    if !hidden && from_another_site(origin, &asked.headers) {
         return plain(StatusCode::FORBIDDEN, "Not from another page.");
     }
     let body: Value = serde_json::from_slice(&asked.body).unwrap_or_default();
@@ -492,13 +528,7 @@ fn token(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Response<B
             set(&mut response, "retry-after", "5");
             response
         }
-        Err(refusal) => {
-            if runtime.may(Counted::BadToken, now) {
-                refused(&refusal)
-            } else {
-                too_many()
-            }
-        }
+        Err(refusal) => refused(&refusal),
     }
 }
 
@@ -518,43 +548,55 @@ fn trade(runtime: &Runtime, origin: &str, asked: &Asked, now: i64) -> Result<New
     let no_good = || oauth::refusal("invalid_grant", "Sign in again.");
     let later = || oauth::refusal(LATER, "Try again in a moment.");
     match get("grant_type") {
-        "authorization_code" => runtime.sign_ins(|all| {
-            // One lock from reading the code to noting its app: a second use can't slip between.
+        "authorization_code" => {
             let (code, client_id) = (get("code"), get("client_id"));
-            let redirect = params.get("redirect_uri");
-            match all.redeem(code, client_id, redirect, get("code_verifier"), now) {
-                Redeemed::Good { sign_in, picked } => {
-                    let id: String = oauth::random_token().chars().take(12).collect();
-                    let app = OutsideApp {
-                        id: id.clone(),
-                        name: sign_in.client.name.clone(),
-                        kind: picked.kind,
-                        return_host: oauth::return_host(&sign_in.redirect),
-                        client_id: sign_in.client.id,
-                        level: picked.level,
-                        projects: picked.projects,
-                        enabled: true,
-                        connected_at_ms: now,
-                        last_used_at_ms: None,
-                        tokens: Tokens::default(),
-                        later: serde_json::Map::new(),
-                    };
-                    let name = app.name.clone();
-                    let added = runtime.store.change(|apps| apps.add(app, now));
-                    let tokens = added.map_err(|_| later())?.ok_or_else(no_good)?;
-                    all.spent(code, &id);
-                    (runtime.tell)(Note::Connected { app_id: id, name });
-                    Ok(tokens)
-                }
+            let (redirect, verifier) = (params.get("redirect_uri"), get("code_verifier"));
+            let id: String = oauth::random_token().chars().take(12).collect();
+            let redeemed =
+                runtime.sign_ins(|all| all.redeem(code, client_id, redirect, verifier, &id, now));
+            let (sign_in, picked) = match redeemed {
+                Redeemed::Good { sign_in, picked } => (sign_in, picked),
                 Redeemed::Again { app_id } => {
                     copy_used(runtime, app_id, None);
-                    Err(no_good())
+                    return Err(no_good());
                 }
-                Redeemed::Invalid => Err(no_good()),
+                Redeemed::Invalid => return Err(no_good()),
+            };
+            let app = OutsideApp {
+                id: id.clone(),
+                name: sign_in.client.name.clone(),
+                kind: picked.kind,
+                return_host: oauth::return_host(&sign_in.redirect),
+                client_id: sign_in.client.id,
+                level: picked.level,
+                projects: picked.projects,
+                enabled: true,
+                connected_at_ms: now,
+                last_used_at_ms: None,
+                tokens: Tokens::default(),
+                later: serde_json::Map::new(),
+            };
+            let name = app.name.clone();
+            let Ok(added) = runtime.store.change(|apps| apps.add(app, now)) else {
+                runtime.sign_ins(|all| all.give_back(code));
+                return Err(later());
+            };
+            let tokens = added.ok_or_else(no_good)?;
+            if runtime.sign_ins(|all| all.was_copied(code)) {
+                copy_used(runtime, id, Some(name));
+                return Err(no_good());
             }
-        }),
+            (runtime.tell)(Note::Connected { app_id: id, name });
+            Ok(tokens)
+        }
         "refresh_token" => {
             let (refresh, client_id) = (get("refresh_token"), get("client_id"));
+            let holder = runtime
+                .store
+                .read(|apps| apps.holder_of(refresh).map(|app| app.id.clone()));
+            if holder.is_some_and(|id| !runtime.app_may_renew(&id, now)) {
+                return Err(later());
+            }
             match runtime.store.refresh(refresh, client_id, now) {
                 Refreshed::New(tokens) => Ok(tokens),
                 Refreshed::Later => Err(later()),
