@@ -75,6 +75,9 @@ pub(super) struct CloudState {
     pub(super) more_menu: Option<OpenMenu>,
     /// Reads in flight, by action.
     pub(super) loading: HashSet<&'static str>,
+    /// Those of them that a change made here has overtaken: their answer can be from before it, so
+    /// it isn't used and another read follows.
+    pub(super) overtaken: HashSet<&'static str>,
     /// The first reads that haven't answered: until then the page isn't drawn (last_answers.rs).
     pub(super) unanswered: HashSet<&'static str>,
     /// A deep link's section, kept until the page is drawn.
@@ -135,6 +138,13 @@ impl CloudState {
             Some(MOVING_INTERVAL)
         } else {
             awake().then_some(AWAKE_INTERVAL)
+        }
+    }
+
+    /// A change made here is done: `read`, if it is out, is from before it.
+    pub(super) fn overtake(&mut self, read: &'static str) {
+        if self.loading.contains(read) {
+            self.overtaken.insert(read);
         }
     }
 
@@ -236,13 +246,37 @@ impl CloudBoxesTab {
             action,
             params,
             READ_TIMEOUT,
-            move |page, result, _cx| {
+            move |page, result, cx| {
                 page.cloud.loading.remove(action);
+                if page.cloud.overtaken.remove(action) {
+                    page.read_again(action, cx);
+                    return;
+                }
                 page.cloud.unanswered.remove(action);
                 apply(&mut page.cloud, parse(result));
             },
             cx,
         );
+    }
+
+    fn read_again(&mut self, read: &'static str, cx: &mut Context<Self>) {
+        match read {
+            "providers" | "sizes" => self.load_cloud_providers(cx),
+            "runLimit" => self.load_cloud_limit(cx),
+            "spend" => self.load_cloud_spend(false, cx),
+            "list" => self.load_cloud_boxes(false, cx),
+            "runs" => self.load_run_boxes(cx),
+            "agentLogins" => self.load_cloud_logins(cx),
+            _ => {}
+        }
+    }
+
+    /// Reads what a change made here has changed, after the read that may be out already.
+    pub(super) fn read_after_change(&mut self, read: &'static str, cx: &mut Context<Self>) {
+        self.cloud.overtake(read);
+        if !self.cloud.loading.contains(read) {
+            self.read_again(read, cx);
+        }
     }
 
     pub(super) fn load_cloud_providers(&mut self, cx: &mut Context<Self>) {

@@ -102,6 +102,9 @@ pub(crate) struct CloudBoxesTab {
     boxes: Option<Vec<BoxRow>>,
     boxes_error: Option<String>,
     boxes_loading: bool,
+    /// A box was stopped or destroyed while the list was being read: that answer can still have it,
+    /// so it isn't used and another read follows.
+    boxes_overtaken: bool,
     /// Re-reads the status while a setup step started here may still be running.
     watch: Option<Task<()>>,
     watch_until: Option<Instant>,
@@ -161,6 +164,7 @@ impl CloudBoxesTab {
             boxes: last.as_mut().and_then(|last| last.agentbox_boxes.take()),
             boxes_error: None,
             boxes_loading: false,
+            boxes_overtaken: false,
             watch: None,
             watch_until: None,
             adding_server,
@@ -255,6 +259,10 @@ impl CloudBoxesTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.boxes_loading = false;
+                    if std::mem::take(&mut page.boxes_overtaken) {
+                        page.load_boxes(cx);
+                        return;
+                    }
                     match result {
                         Ok(list) => {
                             page.boxes = Some(model::box_rows(&list));

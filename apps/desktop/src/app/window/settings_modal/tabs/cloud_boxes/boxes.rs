@@ -86,7 +86,12 @@ impl CloudBoxesTab {
     }
 
     /// `stop` keeps the box's work; `destroy` removes the box.
-    fn change_box(&mut self, name: String, action: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn change_box(
+        &mut self,
+        name: String,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.busy_boxes.insert(name.clone());
         self.confirm_destroy = None;
         cx.notify();
@@ -118,6 +123,7 @@ impl CloudBoxesTab {
                         ),
                         Err(error) => page.toast("error", &format!("{failed} {name}"), &error, cx),
                     }
+                    page.boxes_overtaken = page.boxes_loading;
                     page.load_boxes(cx);
                     cx.notify();
                 });

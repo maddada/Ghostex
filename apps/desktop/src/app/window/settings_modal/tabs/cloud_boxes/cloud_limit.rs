@@ -131,8 +131,11 @@ impl CloudBoxesTab {
                 // The box shows what is kept now, also when this was refused.
                 page.show_kept_limit(LimitBox::Day);
                 match result.map(serde_json::from_value::<DailyLimit>) {
-                    Ok(Ok(limit)) => page.cloud.limit = Some(limit),
-                    Ok(Err(_)) => page.load_cloud_limit(cx),
+                    Ok(Ok(limit)) => {
+                        page.cloud.limit = Some(limit);
+                        page.cloud.overtake("runLimit");
+                    }
+                    Ok(Err(_)) => page.read_after_change("runLimit", cx),
                     Err(error) => page.fail(
                         BUSY,
                         ghostex_i18n::tr("Daily limit not changed"),

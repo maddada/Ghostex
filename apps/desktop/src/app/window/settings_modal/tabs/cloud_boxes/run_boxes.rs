@@ -79,7 +79,7 @@ impl CloudBoxesTab {
                 if let Err(error) = result {
                     page.fail(&box_id, ghostex_i18n::tr(failed), &error, cx);
                 }
-                page.load_run_boxes(cx);
+                page.read_after_change("runs", cx);
             },
             cx,
         );

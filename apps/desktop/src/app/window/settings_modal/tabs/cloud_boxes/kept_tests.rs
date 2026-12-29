@@ -83,3 +83,56 @@ fn the_page_of_a_sign_in_ends_with_the_visit(cx: &mut TestAppContext) {
         (false, false)
     );
 }
+
+#[gpui::test]
+fn a_list_from_before_a_destroy_is_not_used(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let list = |names: &[&str]| {
+        let rows: Vec<Value> = names.iter().map(|name| json!({ "name": name })).collect();
+        Ok(json!({ "boxes": rows }))
+    };
+    let names = |page: &CloudBoxesTab| -> Vec<String> {
+        let rows = page.boxes.iter().flatten();
+        rows.map(|row| row.name.clone()).collect()
+    };
+    let page = open(&store, cx);
+    requests.answer("agentbox list", list(&["shop", "blog"]), cx);
+
+    page.update(cx, |page, cx| {
+        page.load_boxes(cx);
+        page.change_box("shop".to_string(), "destroy", cx);
+    });
+    requests.answer("agentbox destroy", Ok(json!({ "ok": true })), cx);
+    assert_eq!(requests.count("agentbox list"), 1);
+    // This one was asked before the box was destroyed; the next one is asked after it.
+    requests.answer("agentbox list", list(&["shop", "blog"]), cx);
+    assert_eq!(requests.count("agentbox list"), 1);
+    requests.answer("agentbox list", list(&["blog"]), cx);
+    assert_eq!(page.read_with(cx, |page, _| names(page)), ["blog"]);
+    assert_eq!(requests.count("agentbox list"), 0);
+}
+
+#[gpui::test]
+fn a_read_from_before_a_change_is_not_used(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let page = open(&store, cx);
+    let read = "cloudBoxes list";
+    assert_eq!(requests.count(read), 1);
+
+    page.update(cx, |page, cx| page.read_after_change("list", cx));
+    assert_eq!(requests.count(read), 1);
+    requests.answer(read, Ok(json!({ "boxes": [] })), cx);
+    assert!(page.read_with(cx, |page, _| page.cloud.boxes.is_none()));
+    assert_eq!(requests.count(read), 1);
+    requests.answer(read, Ok(json!({ "boxes": [] })), cx);
+    assert!(page.read_with(cx, |page, _| page.cloud.boxes.is_some()));
+
+    // Nothing is out: one read, and its answer counts.
+    page.update(cx, |page, cx| page.read_after_change("list", cx));
+    requests.answer(read, Ok(json!({ "boxes": [] })), cx);
+    assert_eq!(requests.count(read), 0);
+}

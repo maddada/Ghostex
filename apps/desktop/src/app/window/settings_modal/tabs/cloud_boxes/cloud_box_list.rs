@@ -233,7 +233,7 @@ impl CloudBoxesTab {
                         page.fail(&box_id, title, &error, cx);
                     }
                 }
-                page.load_cloud_boxes(false, cx);
+                page.read_after_change("list", cx);
             },
             cx,
         );

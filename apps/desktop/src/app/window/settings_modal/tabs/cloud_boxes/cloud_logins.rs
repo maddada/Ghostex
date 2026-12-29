@@ -41,7 +41,10 @@ impl CloudBoxesTab {
                     serde_json::from_value::<AgentLoginsResult>(value)
                         .map_err(|error| format!("Unexpected answer: {error}"))
                 }) {
-                    Ok(answer) => page.cloud.logins = Some(answer.logins),
+                    Ok(answer) => {
+                        page.cloud.logins = Some(answer.logins);
+                        page.cloud.overtake("agentLogins");
+                    }
                     Err(error) => {
                         let title = if allowed {
                             ghostex_i18n::tr("Couldn't allow the account on boxes")
@@ -93,7 +96,7 @@ impl CloudBoxesTab {
                         (Ok(_), Some(_)) => page.cloud.token_paste = None,
                         _ => {}
                     }
-                    page.load_cloud_logins(cx);
+                    page.read_after_change("agentLogins", cx);
                     cx.notify();
                 });
             },

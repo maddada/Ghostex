@@ -500,7 +500,7 @@ impl CloudBoxesTab {
                 self.air_picking = false;
                 self.cloud.regroup = true;
                 self.toast("success", &format!("{} connected", label_of(id)), "", cx);
-                self.load_cloud_providers(cx);
+                self.read_after_change("providers", cx);
                 self.load_cloud_spend(true, cx);
             }
             Ok(answer) if answer.state == CloudProviderConnectionState::Connecting => {
@@ -589,6 +589,7 @@ impl CloudBoxesTab {
                 }) {
                     Ok(answer) => {
                         page.cloud.providers = Some(answer.providers);
+                        page.cloud.overtake("providers");
                         page.cloud.regroup = true;
                     }
                     Err(error) => {
