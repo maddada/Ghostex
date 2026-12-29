@@ -8,6 +8,7 @@ use crate::*;
 
 mod card;
 mod placement;
+mod stay;
 mod switch_request;
 
 pub(crate) use card::{
@@ -15,13 +16,14 @@ pub(crate) use card::{
     standing_toast, standing_toast_corner, standing_toast_room,
 };
 use card::{
-    behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,
-    toast_title_line, toast_word,
+    behind_divider, one_line, open_toast_row, toast_detail_line, toast_dot, toast_row,
+    toast_surface, toast_title_line, toast_word, toast_word_over,
 };
 
 pub(crate) use placement::{
     BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker, note_sidebar_row,
 };
+pub(crate) use stay::ToastTimes;
 
 pub(crate) const GPUI_APP_TOAST_WIDTH: f32 = 356.0;
 pub(crate) const GPUI_APP_TOAST_GAP: f32 = 10.0;
@@ -109,10 +111,10 @@ pub(crate) struct GpuiAppToastColors {
 
 impl GpuiAppToastColors {
     /// CDXC:AppModal 2026-12-22 DECISION:
-    /// User: "i want a 2 line toast that has undo button and green", then "maybe we also need to tone that green down please just do a dot with the color of each toast instead of coloring bg of the toast which i think looks worse". On the toast options page they picked "Dot" and "Text button". Every toast is a neutral card in the menus' colour (the sidebar's menu fill and hairline, solid, or the shared frosted backdrop over an art theme), with a small dot in a toned-down colour of its kind, a title and a detail text. Its action (Undo, Keep inline) is the word alone behind a thin divider, washed on hover; beside one, the title and the detail are one line each that end in … and show in full while the toast is hovered. Supersedes the 2026-09-23 frosted cards tinted with the kind's colour; the × still shows only on hover.
+    /// User: "i want a 2 line toast that has undo button and green", then "maybe we also need to tone that green down please just do a dot with the color of each toast instead of coloring bg of the toast which i think looks worse". On the toast options page they picked "Dot" and "Text button". Every toast is a neutral card in the menus' colour (the sidebar's menu fill and hairline, solid, or the shared frosted backdrop over an art theme), with a small dot in a toned-down colour of its kind, a title and a detail text. Its action (Undo, Keep inline) is the word alone behind a thin divider, washed on hover; beside one, the title and the detail are one line each that end in … until the toast is opened (`GpuiAppToastWindow::set_open`, 2026-12-30; they showed in full on hover before). Supersedes the 2026-09-23 frosted cards tinted with the kind's colour; the × still shows only on hover.
     ///
     /// CDXC:AppModal 2026-12-26 DECISION:
-    /// User said "Do it" to "Copied to the clipboard card: show its whole text in a narrow chat". A toast without a button wraps its title and detail (six lines each at most until it is hovered, which only a raw error passes) instead of cutting them: it goes away by itself, and its last words say what to do ("Paste them into the agent yourself."). Supersedes the one line each of 2026-12-22 for these.
+    /// User said "Do it" to "Copied to the clipboard card: show its whole text in a narrow chat". A toast without a button wraps its title and detail (six lines each at most until it is opened, which only a raw error passes) instead of cutting them: it goes away by itself, and its last words say what to do ("Paste them into the agent yourself."). Supersedes the one line each of 2026-12-22 for these.
     pub(crate) fn resolve(light: bool) -> Self {
         let ink: Hsla = if light { gpui::black() } else { gpui::white() };
         let title = titlebar_popup_menu_foreground();
@@ -179,13 +181,24 @@ pub(crate) struct GpuiChatUndoToast {
 }
 
 impl GpuiChatUndoToast {
-    /// Whether what it takes back goes out by itself when the toast is over: it is then too late, so
-    /// the toast doesn't wait for the pointer.
+    /// Whether what it takes back goes out by itself when the toast's time is over, also while the
+    /// pointer is on it: it is then too late (`close`).
     pub(crate) fn ends_on_time(&self) -> bool {
         ["undoPageSend", "undoCaptureSend", "undoInboxAnswer"]
             .iter()
             .any(|own| self.command[own].is_string())
             || matches!(self.command["op"].as_str(), Some("undoHeld" | "undoPage"))
+    }
+
+    /// Too late to take it back: the toast shows its button grey.
+    fn close(&mut self) {
+        self.chat = gpui::WeakEntity::new_invalid();
+        self.command = serde_json::json!({ "undoOver": true });
+        self.run = None;
+    }
+
+    fn is_over(&self) -> bool {
+        self.command["undoOver"] == true
     }
 
     pub(crate) fn run(&self, cx: &mut gpui::App) {
@@ -549,6 +562,10 @@ impl GpuiAppToast {
         own / GPUI_APP_TOAST_DEFAULT_DURATION_MS * (seconds * 1000.0) as u64
     }
 
+    fn ends_on_time(&self) -> bool {
+        matches!(&self.action, Some(GpuiAppToastAction::ChatUndo(undo)) if undo.ends_on_time())
+    }
+
     /// CDXC:AppModal 2026-10-20 DECISION:
     /// User: "make the blue dot here animate to show that it's working and add ... after commiting. do this for all similar ones please". A toast posted while work runs (an Info toast that stays until its result replaces it: Committing…, Pushing…, Creating worktree…, Loading sessions…) pulses its dot like the chat's working agents, and its title ends with "…" where the title is written. Finished, failed and plain info toasts keep a still dot and no ellipsis.
     pub(crate) fn in_progress(&self) -> bool {
@@ -711,6 +728,16 @@ pub(crate) struct GpuiAppToastWindow {
     pub(crate) hovered_switch_button: Option<&'static str>,
     /// The chat the stack sat above in the last frame (window/toast/placement.rs).
     above: std::cell::Cell<Option<gpui::EntityId>>,
+    /// The window that drew the stack last.
+    drawn_in: Option<gpui::WindowId>,
+    /// The toasts opened to their whole text, the last opened one at the end.
+    open: Vec<String>,
+    /// The toasts whose text was cut when they were drawn closed.
+    cut: std::collections::HashSet<String>,
+    /// The stack is only measured, with every toast closed (`ToastPlacement::closed_height`).
+    measured_closed: std::cell::Cell<bool>,
+    /// Escape closes an open toast, for as long as there is one.
+    escape: Option<gpui::Subscription>,
 }
 
 impl GpuiAppToastWindow {
@@ -723,6 +750,7 @@ impl GpuiAppToastWindow {
                 .any(|toast| toast.id.as_str() == hovered_id.as_str())
         }) {
             self.hovered_toast_id = None;
+            self.tell_hold(cx);
         }
         if !self
             .toasts
@@ -731,54 +759,87 @@ impl GpuiAppToastWindow {
         {
             self.hovered_switch_button = None;
         }
+        let toasts = &self.toasts;
+        let there = |id: &String| toasts.iter().any(|toast| toast.id == *id);
+        self.open.retain(there);
+        self.cut.retain(there);
+        if self.open.is_empty() {
+            self.escape = None;
+        }
         cx.notify();
     }
 
-    fn set_hovered_toast(&mut self, toast_id: &str, hovered: bool, cx: &mut gpui::Context<Self>) {
-        // The app's auto-dismiss reads this to hold a hovered toast (toast_and_status_dispatch.rs);
-        // the web build dismisses its toasts its own way.
-        #[cfg(not(ghostex_web))]
-        {
-            let app = self.app.clone();
-            let toast_id = toast_id.to_string();
-            cx.defer(move |cx| {
-                let _ = app.update(cx, |app, _| {
-                    if hovered {
-                        app.hovered_app_toast_id = Some(toast_id);
-                    } else if app.hovered_app_toast_id.as_deref() == Some(toast_id.as_str()) {
-                        app.hovered_app_toast_id = None;
-                    }
-                });
-            });
+    /// Opens the toast to its whole text, or closes it.
+    ///
+    /// CDXC:AppModal 2026-12-30 DECISION:
+    /// User: "I want a button to appear when I hover over a toast to expand it if there's more text, because right now it expands without me clicking anything. It looks ugly how it's expanding by itself." Of three buttons on a Live page (an arrow at the end of the text, a round button beside the ×, the word More) they picked "Round button beside the X". It is there only when text is cut; an open toast stays, grows downwards, and closes with the button or Escape.
+    fn set_open(&mut self, toast_id: &str, open: bool, cx: &mut gpui::Context<Self>) {
+        self.open.retain(|id| id != toast_id);
+        if open {
+            self.open.push(toast_id.to_string());
         }
-        if hovered {
-            if self.hovered_toast_id.as_deref() != Some(toast_id) {
-                self.hovered_toast_id = Some(toast_id.to_string());
-                if toast_id == GPUI_SWITCH_REQUEST_TOAST_ID {
-                    let app = self.app.clone();
-                    cx.defer(move |cx| {
-                        let _ = app.update(cx, |app, cx| {
-                            app.pause_gpui_switch_request_toast(cx);
-                        });
-                    });
+        if self.open.is_empty() {
+            self.escape = None;
+        } else if self.escape.is_none() {
+            let view = cx.weak_entity();
+            self.escape = Some(cx.intercept_keystrokes(move |event, window, cx| {
+                let key = &event.keystroke;
+                if key.key != "escape" || key.modifiers.modified() {
+                    return;
                 }
-                cx.notify();
-            }
+                let here = Some(window.window_handle().window_id());
+                let closed = view.update(cx, |this, cx| {
+                    let last = (this.drawn_in == here).then(|| this.open.last().cloned());
+                    let last = last.flatten();
+                    if let Some(id) = &last {
+                        this.set_open(id, false, cx);
+                    }
+                    last.is_some()
+                });
+                if closed.unwrap_or(false) {
+                    cx.stop_propagation();
+                }
+            }));
+        }
+        let (app, toast_id) = (self.app.clone(), toast_id.to_string());
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| app.set_app_toast_open(&toast_id, open, cx));
+        });
+        cx.notify();
+    }
+
+    fn note_cut(&mut self, toast_id: &str, cut: bool, cx: &mut gpui::Context<Self>) {
+        if cut == self.cut.contains(toast_id) {
             return;
         }
-        if self.hovered_toast_id.as_deref() == Some(toast_id) {
-            self.hovered_toast_id = None;
-            if toast_id == GPUI_SWITCH_REQUEST_TOAST_ID {
-                self.hovered_switch_button = None;
-                let app = self.app.clone();
-                cx.defer(move |cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        app.resume_gpui_switch_request_toast(cx);
-                    });
-                });
-            }
-            cx.notify();
+        if cut {
+            self.cut.insert(toast_id.to_string());
+        } else {
+            self.cut.remove(toast_id);
         }
+        cx.notify();
+    }
+
+    /// Tells the app whether the pointer is on this stack (`ToastTimes`).
+    fn tell_hold(&self, cx: &mut gpui::Context<Self>) {
+        let (app, stack) = (self.app.clone(), cx.entity_id());
+        let held = self.hovered_toast_id.is_some();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| app.hold_app_toasts(stack, held, cx));
+        });
+    }
+
+    fn set_hovered_toast(&mut self, toast_id: &str, hovered: bool, cx: &mut gpui::Context<Self>) {
+        if hovered == (self.hovered_toast_id.as_deref() == Some(toast_id)) {
+            return;
+        }
+        // The pointer can be on the next toast before it leaves this one.
+        self.hovered_toast_id = hovered.then(|| toast_id.to_string());
+        if !hovered && toast_id == GPUI_SWITCH_REQUEST_TOAST_ID {
+            self.hovered_switch_button = None;
+        }
+        self.tell_hold(cx);
+        cx.notify();
     }
 
     /// The Undo at the end of a chat's Undo toast (`GpuiChatUndoToast`): runs the chat's undo and
@@ -792,8 +853,11 @@ impl GpuiAppToastWindow {
         light: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let app = self.app.clone();
         let label = undo.label.clone().unwrap_or_else(|| "Undo".to_owned());
+        if undo.is_over() {
+            return behind_divider(toast_word_over(label, colors), colors);
+        }
+        let app = self.app.clone();
         let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
         let word = toast_word(gpui::SharedString::from(id), label, colors, light)
             .on_mouse_down(
@@ -858,7 +922,8 @@ impl GpuiAppToastWindow {
                     .id(format!("ghostex-gpui-app-toast-wrapper-{}", toast.id))
                     .flex_none()
                     .occlude()
-                    // A failed one stays while the pointer reads it.
+                    // Typing with the pointer on it is no leaving.
+                    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                     .on_hover(cx.listener(move |this, hovered, _, cx| {
                         this.set_hovered_toast(&hover_id, *hovered, cx);
                     }))
@@ -867,22 +932,17 @@ impl GpuiAppToastWindow {
             .into_any_element()
     }
 
-    /// The × over the card's corner, shown while the toast is hovered.
-    fn render_close_button(
-        &self,
-        toast_id: String,
-        light: bool,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let app = self.app.clone();
+    /// A round button over the card's corner, `place` buttons away from it.
+    fn round_button(id: String, place: f32, light: bool) -> gpui::Stateful<gpui::Div> {
+        let side = px(place * (GPUI_APP_TOAST_CLOSE_SIZE + 4.0));
         div()
-            .id(format!("ghostex-gpui-app-toast-dismiss-{toast_id}"))
+            .id(id)
             .absolute()
             .map(|button| {
                 if super::round_close_button::close_buttons_on_left() {
-                    button.left_0()
+                    button.left(side)
                 } else {
-                    button.right_0()
+                    button.right(side)
                 }
             })
             .top(px(GPUI_APP_TOAST_CLOSE_TOP_INSET))
@@ -897,35 +957,98 @@ impl GpuiAppToastWindow {
             .text_color(gpui_app_toast_close_button_icon_color(light))
             .cursor_default()
             .hover(move |this| this.bg(gpui_app_toast_close_button_hover_color(light)))
-            .tooltip(|window, cx| {
-                crate::app::screenshot_mode::tooltip("Dismiss toast").build(window, cx)
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_this, _event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |_this, _event: &MouseUpEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    let app = app.clone();
-                    let toast_id = toast_id.clone();
-                    cx.defer(move |cx| {
-                        let _ = app.update(cx, |app, cx| {
-                            app.remove_gpui_app_toast(&toast_id, cx);
-                        });
+    }
+
+    /// The arrow beside the ×, for a toast whose text is cut (`set_open`). Tab reaches it when the
+    /// pointer isn't there to show it.
+    fn render_open_button(
+        &self,
+        toast_id: String,
+        open: bool,
+        shown: bool,
+        light: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let says = if open { "Show less" } else { "Show all of it" };
+        let icon = if open {
+            "titlebar/chevron-up.svg"
+        } else {
+            "titlebar/chevron-down.svg"
+        };
+        let ring = crate::app::window::native_modal_kit::ui_focus_ring(chrome_ink());
+        Self::round_button(
+            format!("ghostex-gpui-app-toast-open-{toast_id}"),
+            1.0,
+            light,
+        )
+        .role(gpui::Role::Button)
+        .aria_label(says)
+        .aria_expanded(open)
+        .tab_index(0)
+        .when(!shown, |button| button.opacity(0.0))
+        .focus_visible(move |button| button.opacity(1.0).shadow(ring.clone()))
+        .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(says).build(window, cx))
+        // The chat box keeps the keyboard.
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.set_open(&toast_id, !open, cx);
+        }))
+        .child(titlebar_svg_icon(
+            icon,
+            14.0,
+            gpui_app_toast_close_button_icon_color(light),
+        ))
+        .into_any_element()
+    }
+
+    /// The × over the card's corner, shown while the toast is hovered.
+    fn render_close_button(
+        &self,
+        toast_id: String,
+        light: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let app = self.app.clone();
+        Self::round_button(
+            format!("ghostex-gpui-app-toast-dismiss-{toast_id}"),
+            0.0,
+            light,
+        )
+        .role(gpui::Role::Button)
+        .aria_label("Dismiss toast")
+        .tooltip(|window, cx| {
+            crate::app::screenshot_mode::tooltip("Dismiss toast").build(window, cx)
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |_this, _event: &MouseDownEvent, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |_this, _event: &MouseUpEvent, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                let app = app.clone();
+                let toast_id = toast_id.clone();
+                cx.defer(move |cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.remove_gpui_app_toast(&toast_id, cx);
                     });
-                }),
-            )
-            .child(super::round_close_button::round_close_x_icon(
-                1.0,
-                gpui_app_toast_close_button_icon_color(light),
-            ))
-            .into_any_element()
+                });
+            }),
+        )
+        .child(super::round_close_button::round_close_x_icon(
+            1.0,
+            gpui_app_toast_close_button_icon_color(light),
+        ))
+        .into_any_element()
     }
 }
 
@@ -972,6 +1095,15 @@ pub(crate) use super::round_close_button::{
 
 impl Render for GpuiAppToastWindow {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        // The stack went to another window (Settings opened or closed over it): no leave comes from
+        // the old one.
+        let drawn_in = Some(window.window_handle().window_id());
+        if self.drawn_in != drawn_in {
+            self.drawn_in = drawn_in;
+            if self.hovered_toast_id.take().is_some() {
+                self.tell_hold(cx);
+            }
+        }
         let hovered_toast_id = self.hovered_toast_id.clone();
         let light = chrome_uses_light_appearance();
         let colors = GpuiAppToastColors::resolve(light);
@@ -1019,9 +1151,10 @@ impl Render for GpuiAppToastWindow {
                 } else {
                     dot.into_any_element()
                 };
-                // Beside a button they get one line each, ending in …, until the toast is hovered.
+                let open = !self.measured_closed.get() && self.open.contains(&toast.id);
+                // Beside a button they get one line each, ending in …, until the toast is opened.
                 let has_button = matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
-                let line = |line: gpui::Div| match (hovered, has_button) {
+                let line = |line: gpui::Div| match (open, has_button) {
                     (true, _) => line,
                     (false, true) => one_line(line),
                     // Only a raw error is longer, which would reach past the window's top.
@@ -1040,6 +1173,8 @@ impl Render for GpuiAppToastWindow {
                         }
                     })
                     .occlude()
+                    // Typing with the pointer on it is no leaving.
+                    .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                     .on_hover(cx.listener(move |this, hovered, _, cx| {
                         this.set_hovered_toast(&hover_toast_id, *hovered, cx);
                     }))
@@ -1064,14 +1199,20 @@ impl Render for GpuiAppToastWindow {
                                 }
                                 _ => None,
                             };
-                            let title = line(toast_title_line(&colors)).child(
+                            let mut texts = Vec::new();
+                            let mut text = |words: String| {
+                                let text = gpui::StyledText::new(words.clone());
+                                texts.push((text.layout().clone(), words));
+                                text
+                            };
+                            let title = line(toast_title_line(&colors)).child(text(
                                 crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(
                                     &toast.title,
                                 )),
-                            );
+                            ));
                             let detail = description.map(|description| {
                                 let detail = toast_detail_line(&colors);
-                                let detail = if truncate_description_from_start && !hovered {
+                                let detail = if truncate_description_from_start && !open {
                                     detail
                                         .overflow_hidden()
                                         .whitespace_nowrap()
@@ -1079,11 +1220,39 @@ impl Render for GpuiAppToastWindow {
                                 } else {
                                     line(detail)
                                 };
-                                detail.child(description)
+                                detail.child(text(description))
                             });
+                            if open {
+                                let most = window.viewport_size().height * 0.6;
+                                return card.child(open_toast_row(
+                                    &toast.id, indicator, title, detail, undo, most,
+                                ));
+                            }
+                            // What was cut is only known once the text has its room.
+                            let (view, id) = (cx.entity(), toast.id.clone());
+                            let seen = gpui::canvas(
+                                move |_, _, cx| {
+                                    let cut = (texts.iter())
+                                        .any(|(layout, words)| layout.text() != *words);
+                                    cx.defer(move |cx| {
+                                        view.update(cx, |this, cx| this.note_cut(&id, cut, cx));
+                                    });
+                                },
+                                |_, _, _, _| {},
+                            );
                             card.child(toast_row(indicator, title, detail, undo))
+                                .child(seen.absolute().size_0())
                         }
                     }))
+                    .when(open || self.cut.contains(&toast.id), |toast_element| {
+                        toast_element.child(self.render_open_button(
+                            toast.id.clone(),
+                            open,
+                            open || hovered,
+                            light,
+                            cx,
+                        ))
+                    })
                     .when(hovered, |toast_element| {
                         toast_element.child(self.render_close_button(toast_id, light, cx))
                     })

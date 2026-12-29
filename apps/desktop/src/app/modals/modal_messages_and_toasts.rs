@@ -196,13 +196,13 @@ impl GhostexGpuiApp {
         {
             *existing = toast;
         } else {
-            self.app_toasts.push(toast);
-            while self.app_toasts.len() > GPUI_APP_TOAST_MAX_VISIBLE {
-                self.app_toasts.remove(0);
-            }
+            self.app_toast_times.insert(&mut self.app_toasts, toast);
         }
         if let Some((toast_id, epoch, duration_ms)) = auto_dismiss {
             self.schedule_gpui_app_toast_auto_dismiss(toast_id, epoch, duration_ms, cx);
+        }
+        if self.app_toast_times.is_held() {
+            self.pause_gpui_switch_request_toast(cx);
         }
         self.sync_gpui_app_toast_window(cx);
     }

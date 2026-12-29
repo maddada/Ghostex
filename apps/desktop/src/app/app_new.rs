@@ -544,7 +544,7 @@ impl GhostexGpuiApp {
                 app_toast_view: None,
                 row_toast_view: None,
                 app_toast_rows: HashMap::new(),
-                hovered_app_toast_id: None,
+                app_toast_times: Default::default(),
                 app_toasts: Vec::new(),
                 app_toast_epoch: 0,
                 app_toast_id_counter: 0,

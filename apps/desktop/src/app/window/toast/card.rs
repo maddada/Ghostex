@@ -98,6 +98,53 @@ pub(super) fn toast_row(
         .children(action)
 }
 
+/// A [`toast_row`] that shows its whole text, `most` tall at most. What it shows closed stays in its
+/// place, so it only grows downwards.
+pub(super) fn open_toast_row(
+    toast_id: &str,
+    indicator: AnyElement,
+    title: gpui::Div,
+    detail: Option<gpui::Div>,
+    action: Option<AnyElement>,
+    most: gpui::Pixels,
+) -> gpui::Div {
+    let word = GPUI_APP_TOAST_TITLE_LINE_HEIGHT + 4.0;
+    let mut lines = GPUI_APP_TOAST_TITLE_LINE_HEIGHT;
+    if detail.is_some() {
+        lines += GPUI_APP_TOAST_CONTENT_GAP + GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT;
+    }
+    let closed = if action.is_some() {
+        lines.max(word)
+    } else {
+        lines
+    };
+    div()
+        .flex()
+        .items_start()
+        .gap(px(10.0))
+        .child(indicator)
+        .child(
+            div()
+                .id(format!("ghostex-gpui-app-toast-text-{toast_id}"))
+                .flex()
+                .flex_col()
+                .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
+                .flex_1()
+                .min_w_0()
+                .mt(px((closed - lines) / 2.0))
+                .max_h(most)
+                .overflow_y_scroll()
+                .child(title.flex_shrink_0())
+                .children(detail.map(|detail| detail.flex_shrink_0())),
+        )
+        .children(action.map(|action| {
+            div()
+                .flex_shrink_0()
+                .mt(px((closed - word) / 2.0))
+                .child(action)
+        }))
+}
+
 /// A toast's action: the word alone, washed on hover. It goes in [`behind_divider`].
 pub(super) fn toast_word(
     id: impl Into<gpui::ElementId>,
@@ -121,6 +168,20 @@ pub(super) fn toast_word(
         .text_color(colors.title)
         .whitespace_nowrap()
         .child(label.into())
+}
+
+/// A [`toast_word`] that can't be pressed any more, in the same place.
+pub(super) fn toast_word_over(label: String, colors: &GpuiAppToastColors) -> gpui::Div {
+    div()
+        .h(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT + 4.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(colors.description.opacity(0.6))
+        .whitespace_nowrap()
+        .child(label)
 }
 
 pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors) -> AnyElement {

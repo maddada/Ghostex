@@ -1000,9 +1000,8 @@ pub struct GhostexGpuiApp {
     /// The sidebar row (its `sidebarSessionId`) a toast sits beside, by toast id: a chat list
     /// action's Undo (native_sidebar/undo.rs).
     pub(crate) app_toast_rows: HashMap<String, String>,
-    /// The toast under the pointer (`GpuiAppToastWindow::set_hovered_toast`): its auto-dismiss
-    /// waits while it stays there, so an Undo is never pulled away mid-reach.
-    pub(crate) hovered_app_toast_id: Option<String>,
+    /// How long the toasts stay, and whether the pointer holds them (window/toast/stay.rs).
+    pub(crate) app_toast_times: crate::app::window::toast::ToastTimes,
     pub(crate) app_toasts: Vec<GpuiAppToast>,
     pub(crate) app_toast_epoch: u64,
     pub(crate) app_toast_id_counter: u64,
