@@ -53,9 +53,16 @@ fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
                 page.muted.asking = false;
                 let changed = match result {
                     Ok(list) => {
+                        // Only the muted ones: the page draws no others.
+                        let projects: Vec<&Value> = list["projects"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|project| project["muted"] == true)
+                            .collect();
                         let list = json!({
                             "mutedSpaces": list["mutedSpaces"],
-                            "projects": list["projects"],
+                            "projects": projects,
                         });
                         let changed =
                             !page.muted.own_answer || page.muted.list.as_ref() != Some(&list);

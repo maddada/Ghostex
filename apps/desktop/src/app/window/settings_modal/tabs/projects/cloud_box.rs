@@ -117,12 +117,32 @@ impl ProjectCloudBoxState {
             own_snapshots: false,
             // Update asks for one that runs now.
             boxes: Vec::new(),
+            providers: self
+                .providers
+                .as_ref()
+                .map(|providers| providers.iter().map(drawn_of).collect()),
             settings_error: None,
             snapshots_error: None,
             busy: HashSet::new(),
             ..self.clone()
         };
         keep_answer(PAGE, None, &known_key(&self.project_id), known);
+    }
+}
+
+/// What the card draws of a connected service. Whose account it is stays out of what is kept.
+fn drawn_of(provider: &CloudProvider) -> CloudProvider {
+    CloudProvider {
+        account_label: None,
+        account_email: None,
+        org_id: None,
+        plan: None,
+        limits: None,
+        connected_at: None,
+        purpose: None,
+        unavailable_reason: None,
+        error: None,
+        ..provider.clone()
     }
 }
 
@@ -1189,6 +1209,27 @@ mod tests {
         assert!(page.read_with(cx, |page, _| {
             shown(page).is_none() && page.cloud_box.settings_error.is_some()
         }));
+    }
+
+    #[gpui::test]
+    fn whose_account_it_is_is_not_kept(cx: &mut TestAppContext) {
+        let (store, _host) = settings(cx);
+        let page = open(&store, cx);
+        let provider = json!({
+            "id": "instabox", "label": "Instabox", "state": "connected",
+            "accountLabel": "Sam", "accountEmail": "sam@example.com", "orgId": "org-1",
+        });
+        page.update(cx, |page, _| {
+            page.cloud_box.providers = Some(vec![serde_json::from_value(provider).unwrap()]);
+            page.cloud_box.keep();
+        });
+        let known: ProjectCloudBoxState = last_answer(PAGE, None, &known_key("P1")).unwrap();
+        let kept = json!(known.providers.unwrap()[0]);
+        assert_eq!(kept["label"], "Instabox");
+        assert_eq!(kept["state"], "connected");
+        for private in ["accountLabel", "accountEmail", "orgId"] {
+            assert!(kept.get(private).is_none(), "{private} is kept");
+        }
     }
 
     #[gpui::test]

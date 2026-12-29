@@ -346,7 +346,12 @@ impl VoiceAgentTab {
                         Ok(status) => {
                             page.read_error = None;
                             page.own_status = true;
-                            keep_answer("voiceAgent", asked.as_deref(), "status", status.clone());
+                            // The page doesn't draw the calls that run.
+                            let mut known = status.clone();
+                            if let Some(fields) = known.as_object_mut() {
+                                fields.remove("conversations");
+                            }
+                            keep_answer("voiceAgent", asked.as_deref(), "status", known);
                             page.take_status(&status);
                         }
                         Err(error) => {
