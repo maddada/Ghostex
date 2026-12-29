@@ -509,6 +509,8 @@ export interface GxserverPresentationSession {
   activity: GxserverPresentationSessionActivity;
   /** Unanswered async questions, independent of working/completion activity. */
   pendingQuestionCount?: number;
+  /** Open Needs you to-dos included in pendingQuestionCount; absent when zero or on older daemons. */
+  pendingNeedsYouCount?: number;
   /** Stuck on a permission prompt or approval card only the user can grant (the red dot); absent when not. */
   awaitingApproval?: boolean;
   /** Everything it waits for the user on is snoozed in the Inbox: clients draw no needs-you dot for it. */

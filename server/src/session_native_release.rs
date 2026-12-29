@@ -81,10 +81,7 @@ pub fn row_allows_release(session: &Value) -> bool {
     }
     if flag("awaitingApproval")
         || ghostex_gx_protocol::session_has_question(
-            session
-                .get("pendingQuestionCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+            crate::presentation::non_todo_pending_question_count(session),
             flag("awaitingAnswer"),
         )
     {

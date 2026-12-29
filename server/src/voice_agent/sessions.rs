@@ -70,8 +70,9 @@ pub(super) struct Waiting {
 }
 
 /// What waits on the user in a session, counted as its pink dot counts it
-/// (`pendingQuestionCount`): while it sleeps, only a coordinator's. What only the user may allow has
-/// the red shield (`awaitingApproval`) instead, asleep too.
+/// (`pendingQuestionCount`): while it sleeps, a coordinator's or a released Native chat's open
+/// to-dos. What only the user may allow has the red shield (`awaitingApproval`) instead, asleep
+/// too.
 ///
 /// CDXC:VoiceMode 2026-12-23 WHY: The call said nobody waits while cards and to-dos were open in the Inbox, and called a session idle whose questions later messages had pushed down. What the call lists now follows the pink dot, so the two always agree; it says how many of each, and a working session keeps its working state beside them. This supersedes the earlier rule, only the questions of the latest turn, for the list; the announcements keep it (`SessionInfo::state`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -496,6 +497,10 @@ pub(super) fn session_info(
     };
     let (questions, needs_you) = crate::presentation::unanswered_asks(session);
     let for_you = match state {
+        VoiceState::Sleeping if crate::acp::session_is_non_cli(session) => ForYou {
+            needs_you,
+            ..Default::default()
+        },
         VoiceState::Sleeping => ForYou::default(),
         _ => ForYou {
             questions,

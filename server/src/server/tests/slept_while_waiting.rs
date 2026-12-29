@@ -85,3 +85,251 @@ async fn a_chat_ghostex_put_to_sleep_goes_on_once_its_limit_is_over() {
     // The user's own sleep stays one.
     assert!(wakes_after_sleep(false).is_null());
 }
+
+fn open_todo_runtime() -> Value {
+    json!({
+        "last": 1,
+        "open": [{
+            "tag": "Q1",
+            "title": "Check the deploy",
+            "detail": "",
+            "askedAt": "2026-12-29T10:00:00.000Z",
+        }],
+        "settled": [],
+    })
+}
+
+fn project_chat_row(chat: &Chat) -> Value {
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let project = repo.get_project(&chat.project).unwrap().unwrap();
+    let session = repo
+        .get_session(&chat.project, &chat.session)
+        .unwrap()
+        .unwrap();
+    let mut row = crate::presentation::project_presentation_session(
+        &project,
+        &crate::presentation::default_group_id(&chat.project),
+        &session,
+        &crate::presentation::now_iso(),
+    );
+    crate::coordinators::insert_coordinator_session_projection(&mut row, &db, &repo, &session);
+    row
+}
+
+/// GitHub #3244 point 5 (Q3568): an open to-do alone no longer blocks idle compaction or Native
+/// idle release, its pink dot stays while sleeping (and never double-counts on a sleeping
+/// coordinator), manual `compact-command` keeps refusing, and every real wait still holds.
+#[tokio::test]
+async fn open_todo_allows_idle_compaction_and_native_release_while_keeping_pink_dot() {
+    let chat = Chat::new("claude", json!({ "sessionNeedsYou": open_todo_runtime() }));
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    db.execute(
+        "UPDATE sessions SET lastActiveAt = '2026-12-01T00:00:00.000Z' WHERE sessionId = ?1",
+        [&chat.session],
+    )
+    .unwrap();
+
+    // 1. Running Native chat with only an open to-do: pink dot shows, both idle gates allow it.
+    let running_row = project_chat_row(&chat);
+    assert_eq!(running_row["pendingQuestionCount"], json!(1));
+    assert_eq!(running_row["pendingNeedsYouCount"], json!(1));
+    assert!(
+        crate::session_native_release::row_allows_release(&running_row),
+        "Native idle release allows an open to-do: {running_row}"
+    );
+    assert!(
+        crate::server::session_idle_compaction_sweep::row_allows_compaction(&running_row),
+        "Idle compaction allows an open to-do: {running_row}"
+    );
+
+    // 2. Manual compact-command keeps refusing while a to-do is open.
+    let compact = route_http(
+        chat.state.clone(),
+        rpc_request(
+            "/api/compactSessionConversation",
+            &chat.state.auth_token,
+            json!({ "params": { "projectId": chat.project, "sessionId": chat.session } }),
+        ),
+        "compact".to_string(),
+    )
+    .await;
+    let compact_answer = response_json(compact.response).await;
+    assert_eq!(
+        compact_answer["ok"],
+        json!(false),
+        "manual compact-command must keep refusing on open to-do: {compact_answer}"
+    );
+
+    // 3. Adding a real question (form/page), question card, approval, queued message or
+    //    background work alongside the to-do still holds both idle gates.
+    let mut with_page = running_row.clone();
+    with_page["pendingQuestionCount"] = json!(2);
+    assert!(!crate::session_native_release::row_allows_release(
+        &with_page
+    ));
+    assert!(!crate::server::session_idle_compaction_sweep::row_allows_compaction(&with_page));
+
+    let mut with_card = running_row.clone();
+    with_card["awaitingAnswer"] = json!(true);
+    assert!(!crate::session_native_release::row_allows_release(
+        &with_card
+    ));
+    assert!(!crate::server::session_idle_compaction_sweep::row_allows_compaction(&with_card));
+
+    let mut with_approval = running_row.clone();
+    with_approval["awaitingApproval"] = json!(true);
+    assert!(!crate::session_native_release::row_allows_release(
+        &with_approval
+    ));
+    assert!(!crate::server::session_idle_compaction_sweep::row_allows_compaction(&with_approval));
+
+    let mut with_queue = running_row.clone();
+    with_queue["queuedPromptCount"] = json!(1);
+    assert!(!crate::session_native_release::row_allows_release(
+        &with_queue
+    ));
+    assert!(!crate::server::session_idle_compaction_sweep::row_allows_compaction(&with_queue));
+
+    let mut with_bg = running_row.clone();
+    with_bg["backgroundWorkDetectedAt"] = json!("2026-12-29T10:00:00.000Z");
+    assert!(!crate::session_native_release::row_allows_release(&with_bg));
+    assert!(!crate::server::session_idle_compaction_sweep::row_allows_compaction(&with_bg));
+
+    // 4. `/api/sleepSession` with `nativeIdle` does NOT decline for an open to-do alone, whereas
+    //    Terminal-based `automatic` Auto Sleep still declines `pendingQuestion`.
+    let auto_sleep = route_http(
+        chat.state.clone(),
+        rpc_request(
+            "/api/sleepSession",
+            &chat.state.auth_token,
+            json!({ "params": { "projectId": chat.project, "sessionId": chat.session,
+                "sleepTrigger": "automatic" } }),
+        ),
+        "auto-sleep".to_string(),
+    )
+    .await;
+    assert_eq!(
+        response_json(auto_sleep.response).await["result"]["declined"],
+        json!("pendingQuestion")
+    );
+
+    // An open question form beside the to-do still declines `nativeIdle`.
+    chat.set("sessionChatOpenQuestions", json!({ "count": 1 }));
+    let page_sleep = route_http(
+        chat.state.clone(),
+        rpc_request(
+            "/api/sleepSession",
+            &chat.state.auth_token,
+            json!({ "params": { "projectId": chat.project, "sessionId": chat.session,
+                "sleepTrigger": crate::session_keep_awake::NATIVE_IDLE_SLEEP_TRIGGER } }),
+        ),
+        "native-sleep-page".to_string(),
+    )
+    .await;
+    assert_eq!(
+        response_json(page_sleep.response).await["result"]["declined"],
+        json!("pendingQuestion")
+    );
+    chat.set("sessionChatOpenQuestions", json!({ "count": 0 }));
+
+    // With only the open to-do, `nativeIdle` is NOT declined (either sleeps or hits zmx lookup in
+    // environments without zmx).
+    let native_sleep = route_http(
+        chat.state.clone(),
+        rpc_request(
+            "/api/sleepSession",
+            &chat.state.auth_token,
+            json!({ "params": { "projectId": chat.project, "sessionId": chat.session,
+                "sleepTrigger": crate::session_keep_awake::NATIVE_IDLE_SLEEP_TRIGGER } }),
+        ),
+        "native-sleep".to_string(),
+    )
+    .await;
+    let native_answer = response_json(native_sleep.response).await;
+    assert!(
+        native_answer["result"]["declined"].is_null(),
+        "nativeIdle sleep must not decline for an open to-do alone: {native_answer}"
+    );
+
+    // 5. Once sleeping, the released Native chat keeps its pink dot (and stays 0 when stopped).
+    db.execute(
+        "UPDATE sessions SET lifecycleState = 'sleeping' WHERE sessionId = ?1",
+        [&chat.session],
+    )
+    .unwrap();
+    let sleeping_row = project_chat_row(&chat);
+    assert_eq!(sleeping_row["lifecycleState"], json!("sleeping"));
+    assert_eq!(sleeping_row["pendingQuestionCount"], json!(1));
+    assert_eq!(sleeping_row["pendingNeedsYouCount"], json!(1));
+
+    // A sleeping Native coordinator with an open to-do must not double-count it when
+    // `add_coordinator_open_questions` adds open work-item asks.
+    let key = (chat.project.clone(), chat.session.clone());
+    crate::coordinators::insert_coordinator(&db, &key.0, &key.1, "goal", "").unwrap();
+    let coord_sleeping_row = project_chat_row(&chat);
+    assert_eq!(
+        coord_sleeping_row["pendingQuestionCount"],
+        json!(1),
+        "sleeping Native coordinator must not double-count its open to-do: {coord_sleeping_row}"
+    );
+    assert_eq!(coord_sleeping_row["pendingNeedsYouCount"], json!(1));
+    crate::coordinators::write_work_item(
+        &db,
+        &key,
+        &crate::coordinators::WorkItem {
+            number: 1,
+            title: "Ship".into(),
+            asks: vec![crate::coordinators::WorkAsk {
+                tag: "Q2".into(),
+                text: "Ship it?".into(),
+                asked_at: "2026-12-29T10:00:00.000Z".into(),
+                ..crate::coordinators::WorkAsk::default()
+            }],
+            ..crate::coordinators::WorkItem::default()
+        },
+    )
+    .unwrap();
+    let coord_with_ask_row = project_chat_row(&chat);
+    assert_eq!(coord_with_ask_row["pendingQuestionCount"], json!(2));
+    assert_eq!(coord_with_ask_row["pendingNeedsYouCount"], json!(1));
+
+    // While running, a coordinator's open work-item ask alongside a to-do still holds both
+    // `row_allows_release` and `/api/sleepSession` (`nativeIdle`).
+    db.execute(
+        "UPDATE sessions SET lifecycleState = 'running' WHERE sessionId = ?1",
+        [&chat.session],
+    )
+    .unwrap();
+    let coord_running_with_ask = project_chat_row(&chat);
+    assert_eq!(coord_running_with_ask["pendingQuestionCount"], json!(2));
+    assert_eq!(coord_running_with_ask["pendingNeedsYouCount"], json!(1));
+    assert!(!crate::session_native_release::row_allows_release(
+        &coord_running_with_ask
+    ));
+    let coord_ask_sleep = route_http(
+        chat.state.clone(),
+        rpc_request(
+            "/api/sleepSession",
+            &chat.state.auth_token,
+            json!({ "params": { "projectId": chat.project, "sessionId": chat.session,
+                "sleepTrigger": crate::session_keep_awake::NATIVE_IDLE_SLEEP_TRIGGER } }),
+        ),
+        "native-sleep-coord-ask".to_string(),
+    )
+    .await;
+    assert_eq!(
+        response_json(coord_ask_sleep.response).await["result"]["declined"],
+        json!("pendingQuestion")
+    );
+
+    // Stopped chats drop the dot back to 0.
+    db.execute(
+        "UPDATE sessions SET lifecycleState = 'stopped' WHERE sessionId = ?1",
+        [&chat.session],
+    )
+    .unwrap();
+    let stopped_row = project_chat_row(&chat);
+    assert_eq!(stopped_row["pendingQuestionCount"], json!(0));
+    assert!(stopped_row.get("pendingNeedsYouCount").is_none());
+}

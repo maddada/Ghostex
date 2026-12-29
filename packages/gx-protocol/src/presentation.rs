@@ -1263,6 +1263,16 @@ pub struct PresentationSession {
     pub attention: Option<AttentionState>,
     #[serde(default, deserialize_with = "crate::de::lenient_u64")]
     pub pending_question_count: u64,
+    /// Open Needs you to-dos included in `pending_question_count`; absent when zero and on daemons
+    /// that predate it. Idle compaction and Native idle release subtract this so an open to-do
+    /// alone never holds an idle chat back while the pink dot stays (`pending_question_count`
+    /// keeps the total for every client and phone).
+    #[serde(
+        default,
+        deserialize_with = "crate::de::lenient_u64",
+        skip_serializing_if = "is_zero"
+    )]
+    pub pending_needs_you_count: u64,
     /// The session is stuck on a permission prompt or approval card only the user can grant;
     /// clients draw the red approval dot. Absent (false) otherwise and on daemons that predate it.
     #[serde(
@@ -1658,6 +1668,10 @@ impl PresentationSession {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// One of a coordinator's threads on another computer: that computer's server id, the thread's ids

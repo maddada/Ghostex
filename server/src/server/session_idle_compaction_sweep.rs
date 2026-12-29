@@ -166,7 +166,7 @@ fn log_send(state: &AppState, target: &Candidate, error: Option<String>) {
 
 /// What the presentation row says about compacting a chat: awake, idle, nothing pending, and a
 /// conversation to compact. `chat_qualifies` adds what the row cannot say.
-fn row_allows_compaction(row: &Value) -> bool {
+pub(super) fn row_allows_compaction(row: &Value) -> bool {
     let text = |key: &str| row.get(key).and_then(Value::as_str);
     let non_empty = |key: &str| text(key).is_some_and(|value| !value.trim().is_empty());
     let flag = |key: &str| row.get(key).and_then(Value::as_bool) == Some(true);
@@ -189,9 +189,7 @@ fn row_allows_compaction(row: &Value) -> bool {
     }
     if flag("awaitingApproval")
         || ghostex_gx_protocol::session_has_question(
-            row.get("pendingQuestionCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+            crate::presentation::non_todo_pending_question_count(row),
             flag("awaitingAnswer"),
         )
     {

@@ -281,6 +281,7 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
 fn silence_presentation_coordinator(session: &mut Value) {
     if let Some(object) = session.as_object_mut() {
         object.insert("pendingQuestionCount".to_string(), Value::from(0));
+        object.remove("pendingNeedsYouCount");
         object.insert("coordinatorV1Silenced".to_string(), Value::Bool(true));
         if let Some(attention) = object.get_mut("attention").and_then(Value::as_object_mut) {
             attention.remove("handoverNeedsYou");
@@ -308,11 +309,21 @@ fn add_coordinator_open_questions(
     raw_session: Option<&Value>,
 ) {
     let lifecycle = session.get("lifecycleState").and_then(Value::as_str);
-    let extra = match lifecycle {
-        Some("running") => unsnoozed_asks,
+    let (extra, extra_needs_you) = match lifecycle {
+        Some("running") => (unsnoozed_asks, 0),
         Some("sleeping") => {
             let (questions, needs_you) = raw_session.map_or((0, 0), sleeping_asks);
-            unsnoozed_asks.saturating_add(questions + needs_you)
+            // Sleeping Native chats already publish their open to-dos in `session_projection`;
+            // avoid double-counting them here (and in `live_activity/runtime.rs`).
+            let extra_needs_you = if raw_session.is_some_and(crate::acp::session_is_non_cli) {
+                0
+            } else {
+                needs_you
+            };
+            (
+                unsnoozed_asks.saturating_add(questions + extra_needs_you),
+                extra_needs_you,
+            )
         }
         _ => return,
     };
@@ -330,6 +341,16 @@ fn add_coordinator_open_questions(
         "pendingQuestionCount".to_string(),
         Value::from(current.saturating_add(extra as u64)),
     );
+    if extra_needs_you > 0 {
+        let current_needs_you = object
+            .get("pendingNeedsYouCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        object.insert(
+            "pendingNeedsYouCount".to_string(),
+            Value::from(current_needs_you.saturating_add(extra_needs_you as u64)),
+        );
+    }
 }
 
 /// Whether the coordinator turn behind `attention` (a finished attention, timed by its
