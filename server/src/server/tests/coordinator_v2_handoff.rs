@@ -608,10 +608,10 @@ async fn v1_import_reports_all_left_behind_items_in_policy_receipt_and_html() {
     for expected in [
         "Coordinator goal",
         "Standing instructions",
-        "Standing rules",
+        "Coordinator standing rules",
         "Control panel settings",
-        "Item targets",
-        "Work numbers restart at W1",
+        "Work item targets",
+        "Work item numbers start again at W1",
         "Finished work stays in the old chat",
         "Nightly check",
         "legacy-model",
