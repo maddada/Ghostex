@@ -98,6 +98,7 @@ for _ in {1..60}; do sleep 1; [[ "$WAY" == same || "$(version 2>/dev/null)" != "
 watch 100 "after-$WAY"
 cp "$CEF/Local State" "$REPORT/local-state.json" 2>/dev/null || true
 say "Ghostex Helper's own queries to port 53: $(grep -a -E '\(proc Ghostex Helper' "$REPORT/network.txt" | grep -c '\.53: ' || true)"
+say "program installed at the end: $(shasum -a 256 "$APP/Contents/MacOS/Ghostex" | cut -d' ' -f1)"
 ps -Axo pid,ppid,lstart,command | grep -i -E 'ghostex|gxserver|zmx' | grep -v grep | cut -c1-260 >"$REPORT/programs.txt" || true
 sudo pkill tcpdump || true
 log show --last 9m --style compact --info --debug --predicate '(process == "nehelper" OR process == "nesessionmanager" OR process == "UserNotificationCenter" OR (process == "kernel" AND eventMessage CONTAINS[c] "local network"))' 2>/dev/null | cut -c1-500 >"$REPORT/log.txt" || true

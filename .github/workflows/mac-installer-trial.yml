@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  APP_RUN: 52551842653
+  APP_RUN: 52640137024
   OLDER: 15.0.1
 
 jobs:
@@ -40,4 +40,61 @@ jobs:
         with:
           name: packed
           path: ${{ runner.temp }}/packed
+          retention-days: 7
+
+  # The older version runs as published: no Local State file, so only the new one has the repair.
+  network:
+    needs: repack
+    strategy:
+      fail-fast: false
+      matrix:
+        try: [1, 2, 3, 4, 5, 6]
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: packed
+          path: ${{ runner.temp }}/packed
+      - run: |
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/older.dmg" "https://github.com/maddada/Ghostex/releases/download/v$OLDER/ghostex-$OLDER-arm64.dmg"
+          tooling/release-gpui/trial-local-network.sh installer "$RUNNER_TEMP/older.dmg" "$RUNNER_TEMP/older.dmg" "$RUNNER_TEMP/packed/installer.dmg" "$RUNNER_TEMP/report"
+          cp "$RUNNER_TEMP/packed/made-from.txt" "$RUNNER_TEMP/report/"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: network-${{ matrix.try }}
+          path: ${{ runner.temp }}/report
+          retention-days: 7
+
+  permission:
+    needs: repack
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: packed
+          path: ${{ runner.temp }}/packed
+      - run: |
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/older.dmg" "https://github.com/maddada/Ghostex/releases/download/v$OLDER/ghostex-$OLDER-arm64.dmg"
+          tooling/release-gpui/macos-installer-permission-check.sh "$RUNNER_TEMP/older.dmg" "$RUNNER_TEMP/packed/installer.dmg" "$RUNNER_TEMP/report"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: permission-${{ matrix.runner }}
+          path: ${{ runner.temp }}/report
+          if-no-files-found: ignore
           retention-days: 7
