@@ -714,36 +714,37 @@ mod tests {
                 .clone()
         };
 
-        // 1. Issue #3208: `visual build` plain choices under one picture pass cleanly.
-        let timer_html = crate::ghostex_cli::visual_page_build::build_page(
-            &json!({
-                "title": "Timer",
-                "sections": [{
-                    "picture": "dot.png",
-                    "question": "How long?",
-                    "choices": [{ "title": "5 min" }, { "title": "10 min" }, { "title": "15 min" }]
-                }]
-            }),
-            dir.path(),
-        )
-        .expect("build timer");
-        let timer_report = check_html("timer", &timer_html);
+        // 1. Issue #3208: `visual build`'s plain choices (`data-plain`) under one picture pass
+        // cleanly.
+        let timer_report = check_html(
+            "timer",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Timer</title></head><body>
+<gx-questions>
+  <header><h1>Timer</h1></header>
+  <figure class="gx-figure"><img src="dot.png" alt=""></figure>
+  <gx-question name="How long?" title="How long?" data-plain>
+    <gx-choice value="5-min">A. 5 min</gx-choice>
+    <gx-choice value="10-min">B. 10 min</gx-choice>
+    <gx-choice value="15-min">C. 15 min</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
         assert!(pick_findings(&timer_report).is_empty(), "{timer_report}");
 
-        // 2. Spec whose choice titles carry their own letters under one picture still fails.
-        let lettered_spec_html = crate::ghostex_cli::visual_page_build::build_page(
-            &json!({
-                "title": "Settings layout",
-                "sections": [{
-                    "picture": "before.png",
-                    "question": "Which layout?",
-                    "choices": [{ "title": "A. Tabs" }, { "title": "B. One long page" }]
-                }]
-            }),
-            dir.path(),
-        )
-        .expect("build lettered spec");
-        let lettered_spec_report = check_html("lettered-spec", &lettered_spec_html);
+        // 2. Author-lettered choices (no `data-plain`, as `visual build` emits when titles carry
+        // their own letters) under one picture still fail.
+        let lettered_spec_report = check_html(
+            "lettered-spec",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Settings layout</title></head><body>
+<gx-questions>
+  <header><h1>Settings layout</h1></header>
+  <figure class="gx-figure"><img src="before.png" alt=""></figure>
+  <gx-question name="Which layout?" title="Which layout?">
+    <gx-choice value="a-tabs">A. Tabs</gx-choice>
+    <gx-choice value="b-one-long-page">B. One long page</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
         let findings = pick_findings(&lettered_spec_report);
         assert_eq!(findings.len(), 1, "{lettered_spec_report}");
         assert!(findings[0].contains("combined picture"), "{findings:?}");
@@ -765,23 +766,23 @@ mod tests {
         assert_eq!(findings.len(), 1, "{q641_report}");
         assert!(findings[0].contains("combined picture"), "{findings:?}");
 
-        // 4. Before-and-after report sections built by `visual build` pass cleanly.
-        let ba_built_html = crate::ghostex_cli::visual_page_build::build_page(
-            &json!({
-                "title": "Project icon margin fix",
-                "sections": [
-                    { "heading": "Before", "picture": "before.png" },
-                    { "heading": "After", "picture": "after.png" },
-                    {
-                        "question": "Repair it?",
-                        "choices": [{ "title": "Repair it" }, { "title": "Leave it" }]
-                    }
-                ]
-            }),
-            dir.path(),
-        )
-        .expect("build before-after");
-        let ba_built_report = check_html("ba-built", &ba_built_html);
+        // 4. Before-and-after report sections marked by `visual build` (`data-gx-no-pick` +
+        // `data-plain`) pass cleanly, even for a non-verdict question.
+        let ba_built_report = check_html(
+            "ba-built",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Project icon margin fix</title></head><body>
+<gx-questions>
+  <header><h1>Project icon margin fix</h1></header>
+  <h2>Before</h2>
+  <figure class="gx-figure" data-gx-no-pick><img src="before.png" alt=""></figure>
+  <h2>After</h2>
+  <figure class="gx-figure" data-gx-no-pick><img src="after.png" alt=""></figure>
+  <gx-question name="How many pixels of margin?" title="How many pixels of margin?" data-plain>
+    <gx-choice value="1-px">A. 1 px</gx-choice>
+    <gx-choice value="2-px">B. 2 px</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
         assert!(
             pick_findings(&ba_built_report).is_empty(),
             "{ba_built_report}"
