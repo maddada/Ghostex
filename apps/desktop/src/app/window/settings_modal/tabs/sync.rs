@@ -832,6 +832,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn settings(cx: &mut TestAppContext) -> (Entity<SettingsStore>, Rc<RefCell<Host>>) {
+        super::super::super::fields::forget_answers();
         let host = Rc::new(RefCell::new(Host::default()));
         let seen = host.clone();
         let commands: SettingsModalHost = Rc::new(move |command, _| match command {
@@ -916,6 +917,7 @@ pub(crate) mod tests {
 
     #[gpui::test]
     fn the_last_visits_answer_is_only_drawn(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
         // It said there is no main computer; one was picked since.
         keep_answer(
             PAGE,
@@ -923,7 +925,8 @@ pub(crate) mod tests {
             "status",
             json!({ "computers": [], "primary": null }),
         );
-        let (page, host) = open(cx);
+        let page = cx.update(|cx| cx.new(|cx| SyncTab::new(store, cx)));
+        cx.run_until_parked();
         turn_on(&page, &["syncAppearance"], cx);
         assert_eq!(host.borrow().saved, Vec::<Value>::new());
 

@@ -98,6 +98,12 @@ thread_local! {
     static LAST_ANSWERS: RefCell<HashMap<AnswerKey, Rc<dyn Any>>> = RefCell::default();
 }
 
+/// A test begins like a fresh start of the app, also when it shares its thread with others.
+#[cfg(test)]
+pub(crate) fn forget_answers() {
+    LAST_ANSWERS.with(|answers| answers.borrow_mut().clear());
+}
+
 /// Remembers an answer of a page while the app runs, also after Settings closed. `computer` is the
 /// picked one's id, `None` for this computer; `key` says which of the page's answers it is (with a
 /// project's or account's id in it where each has its own).
