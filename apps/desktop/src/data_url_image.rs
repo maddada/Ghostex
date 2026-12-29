@@ -139,19 +139,21 @@ impl Asset for ShrunkPicture {
     }
 }
 
-/// An SVG drawn at the size it is shown at.
+/// An SVG drawn several times larger and shrunk like a picture, which keeps thin lines clearer than
+/// drawing it this small.
 fn drawn_svg(bytes: &[u8], side: u32, renderer: &SvgRenderer) -> Option<Arc<RenderImage>> {
     let svg = renderer.parse_svg(bytes).ok()?;
+    let large = side * 8;
     let at_width = |width: u32| {
         let width = DevicePixels(width as i32);
         let drawn = renderer.render_parsed(&svg, SvgSize::Size(size(width, width)));
         drawn.ok()
     };
-    let drawn = at_width(side)?;
-    match drawn.size(0).height.0 > side as i32 {
-        true => at_width(fitted(drawn.size(0), side).0),
-        false => Some(drawn),
+    let mut drawn = at_width(large)?;
+    if drawn.size(0).height.0 > large as i32 {
+        drawn = at_width(fitted(drawn.size(0), large).0)?;
     }
+    shrink(drawn, side)
 }
 
 /// A picture larger than `side` shrunk to it; a smaller one as it is.

@@ -1,4 +1,4 @@
-use super::project_tile::{ProjectMark, ROW_SIZE, project_icon_element};
+use super::project_tile::{ProjectMark, project_mark_tile};
 use crate::app::helpers::gpui_sidebar_command_icon_asset_path;
 use crate::data_url_image::sharp_picture;
 use gpui::{
@@ -53,10 +53,14 @@ pub(crate) fn space_tile_mark(
     scale: f32,
 ) -> AnyElement {
     if let Some((mark, light)) = project {
-        let scale = scale * SPACE_LOGO_SIZE / ROW_SIZE;
         return div()
             .opacity(opacity)
-            .child(project_icon_element(Some(mark), "", *light, scale))
+            .child(project_mark_tile(
+                Some(mark),
+                "",
+                *light,
+                SPACE_LOGO_SIZE * scale,
+            ))
             .into_any_element();
     }
     if let Some(image) = logo.and_then(super::images::sidebar_image) {

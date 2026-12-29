@@ -44,7 +44,7 @@ impl ProjectMark {
     }
 }
 
-/// `name`'s icon in a row.
+/// `name`'s icon in a row, whose square stands a little out of its slot.
 pub(crate) fn project_icon_element(
     mark: Option<&ProjectMark>,
     name: &str,
@@ -52,6 +52,36 @@ pub(crate) fn project_icon_element(
     scale: f32,
 ) -> AnyElement {
     let size = ROW_SIZE * scale;
+    row_square(size, |size| project_mark_tile(mark, name, light, size))
+}
+
+/// `tile` around a row's slot, `size` wide.
+///
+/// CDXC:Icons 2026-12-29 WHY:
+/// At 100% the border and the picture's margin left 12 pixels of a 16px square, too few for a logo with thin lines. So the square is drawn 1px past the slot on every side (18px): the picture has 14, and rows and names stay where they were.
+pub(crate) fn row_square(size: f32, tile: impl FnOnce(f32) -> AnyElement) -> AnyElement {
+    let past = size / ROW_SIZE;
+    div()
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .child(
+            div()
+                .absolute()
+                .top(px(-past))
+                .left(px(-past))
+                .child(tile(size + 2.0 * past)),
+        )
+        .into_any_element()
+}
+
+/// What a project shows, `size` wide.
+pub(super) fn project_mark_tile(
+    mark: Option<&ProjectMark>,
+    name: &str,
+    light: bool,
+    size: f32,
+) -> AnyElement {
     match mark {
         Some(ProjectMark::Picture(image)) => project_picture(image.clone(), light, size),
         Some(ProjectMark::Tile(tile)) => glass_tile(Some(tile), name, light, size),
