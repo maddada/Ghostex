@@ -416,6 +416,20 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.defer(move |cx| reply(Ok(answer), cx));
                     return;
                 }
+                // Settings > Notifications' Muted list, longer than the room it keeps while it is read.
+                if path == "/api/readInbox" {
+                    let muted = json!({
+                        "mutedSpaces": [
+                            { "spaceId": "side", "name": "Side projects", "projectIds": ["a", "b", "c"] },
+                        ],
+                        "projects": [
+                            { "projectId": "a", "name": "Tiny Boats", "muted": true },
+                            { "projectId": "d", "name": "Harbour Shop", "muted": true },
+                        ],
+                    });
+                    cx.defer(move |cx| reply(Ok(muted), cx));
+                    return;
+                }
                 if path == "/api/telemetryPreview" {
                     let result = telemetry_preview_demo(&host_state, &host_settings.borrow());
                     cx.defer(move |cx| reply(Ok(result), cx));

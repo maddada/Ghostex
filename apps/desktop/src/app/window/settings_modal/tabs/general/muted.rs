@@ -29,6 +29,14 @@ pub(super) struct MutedList {
     asking: bool,
 }
 
+impl MutedList {
+    /// How many rows it has isn't known yet, so nothing stands below it that they would push down
+    /// (CDXC:Settings 2026-12-29 in fields/steady.rs).
+    pub(super) fn unread(&self) -> bool {
+        self.asking && self.list.is_none() && self.problem.is_none()
+    }
+}
+
 fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
     page.muted.asking = true;
     page.muted.asked = Some(Instant::now());
