@@ -119,8 +119,19 @@ pub(super) async fn pack(
 }
 
 async fn wrap(state: &Arc<AppState>, found: &Move, names: (String, String)) -> Result<Parcel> {
+    let shown = shown_by_workers(state, &found.key).await?;
+    let (worker, found) = (state.clone(), found.clone());
+    switch::blocking(move || wrap_with(&worker, &*switch::open(&worker)?, &found, names, &shown))
+        .await
+}
+
+/// What the open workers here of the coordinator `key` show.
+pub(super) async fn shown_by_workers(
+    state: &Arc<AppState>,
+    key: &Key,
+) -> Result<HashMap<Key, Shown>> {
     let mut shown: HashMap<Key, Shown> = HashMap::new();
-    let (worker, wanted) = (state.clone(), found.key.clone());
+    let (worker, wanted) = (state.clone(), key.clone());
     let open = switch::blocking(move || {
         let db = switch::open(&worker)?;
         coordinators::list_open_threads_for(&db, &wanted.0, &wanted.1)
@@ -131,9 +142,7 @@ async fn wrap(state: &Arc<AppState>, found: &Move, names: (String, String)) -> R
         let seen = crate::server::shown_elsewhere(state, &key).await;
         shown.insert(key, seen);
     }
-    let (worker, found) = (state.clone(), found.clone());
-    switch::blocking(move || wrap_with(&worker, &*switch::open(&worker)?, &found, names, &shown))
-        .await
+    Ok(shown)
 }
 
 /// Reads all of the coordinator and keeps it on the disk. `shown` is what its workers here show.
@@ -392,9 +401,9 @@ fn mark(
 }
 
 /// A message that came for the coordinator after it was packed.
-struct Late {
-    id: String,
-    text: String,
+pub(super) struct Late {
+    pub(super) id: String,
+    pub(super) text: String,
     images: Vec<String>,
     /// The user paused it.
     paused: bool,
@@ -403,8 +412,13 @@ struct Late {
 }
 
 impl Late {
+    /// What was typed into the box, not a message.
+    pub(super) fn is_typed(&self) -> bool {
+        self.instead_of.is_some()
+    }
+
     /// Whole, with its pictures.
-    fn carried(self) -> Value {
+    pub(super) fn carried(self) -> Value {
         let mut text = self.text;
         let mut images = Vec::new();
         for path in &self.images {
@@ -433,7 +447,7 @@ fn late_messages(state: &AppState, db: &Connection, row: &Move) -> Result<Vec<La
 
 /// What waits in the queue and the box of the chat `key` but the messages `queued` and the words
 /// `typed`.
-fn waiting(
+pub(super) fn waiting(
     db: &Connection,
     key: &Key,
     queued: &[String],
@@ -469,7 +483,7 @@ fn waiting(
 pub(super) fn mail(state: &AppState, db: &Connection, move_id: &str) -> Result<Value> {
     // Or what a copy that lost has to tell the one that goes on.
     if let Some(left) = afterwards::of(db, move_id)? {
-        return Ok(json!({ "messages": afterwards::messages(state, db, &left)? }));
+        return Ok(json!({ "messages": afterwards::messages(state, db, move_id, &left)? }));
     }
     let row = leaving(db, move_id)?;
     let late = match row.state {
@@ -480,26 +494,16 @@ pub(super) fn mail(state: &AppState, db: &Connection, move_id: &str) -> Result<V
     Ok(json!({ "messages": messages }))
 }
 
-/// Everything that waits in the queue and the box of the chat `key`, as [`mail`] carries it.
-pub(super) fn waiting_here(db: &Connection, key: &Key) -> Result<Vec<Value>> {
-    let late = waiting(db, key, &[], None)?;
-    Ok(late.into_iter().map(Late::carried).collect())
-}
-
 /// Refuses to go on while a message is here that isn't in `mail`, what the app took along.
 fn all_carried(state: &AppState, db: &Connection, row: &Move, mail: &[String]) -> Result<()> {
     let late = late_messages(state, db, row)?;
     if late.iter().all(|late| mail.contains(&late.id)) {
         return Ok(());
     }
-    Err(mail_waits())
-}
-
-pub(super) fn mail_waits() -> DomainStateError {
-    DomainStateError {
+    Err(DomainStateError {
         code: MAIL_WAITS_CODE,
         message: "New messages for the coordinator came meanwhile.".to_string(),
-    }
+    })
 }
 
 /// The code of a close that found messages the new computer doesn't have yet.
@@ -667,22 +671,23 @@ pub(super) async fn take_back(
     Ok(json!({ "here": true }))
 }
 
-/// The part of [`overrule`] that is on the disk. Answers the move this copy was on.
+/// The part of [`overrule`] that is on the disk. `shown` is what its workers here show. Answers the
+/// move this copy was on.
 pub(super) fn put_to_sleep(
     state: &AppState,
     db: &Connection,
     key: &Key,
     winner: &Lineage,
     place: &Place,
+    shown: &HashMap<Key, Shown>,
 ) -> Result<Option<String>> {
     let server_id = state.metadata.server_id.as_str();
     parcel::row(db, server_id, key)?;
     durable::write(db, |step| {
         let going = ledger::open_move(step, key)?.map(|row| row.id);
-        afterwards::keep(step, server_id, key, place)?;
+        afterwards::keep(step, server_id, key, place, shown)?;
         ledger::overrule(step, key, winner, place)?;
         mark(step, state, key, &winner.id, Some(place))?;
-        workers::let_go(step, server_id, key, place)?;
         // Its open pages and reminders are the other one's, so a page can come back with it.
         open_asks::let_go(state, step, key, &parcel::elsewhere(place));
         Ok(going)
@@ -697,10 +702,11 @@ pub(super) async fn overrule(
     winner: Lineage,
     place: Place,
 ) -> Result<Value> {
+    let shown = shown_by_workers(state, &key).await?;
     let (worker, wanted) = (state.clone(), key.clone());
     let going = switch::blocking(move || {
         let db = switch::open(&worker)?;
-        put_to_sleep(&worker, &db, &wanted, &winner, &place)
+        put_to_sleep(&worker, &db, &wanted, &winner, &place, &shown)
     })
     .await?;
     if let Some(going) = going {

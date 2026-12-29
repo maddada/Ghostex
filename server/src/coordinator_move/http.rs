@@ -10,6 +10,7 @@
 //! | `mail`, `deliver` | old, new | messages that came meanwhile |
 //! | `close` | old | closes the row there |
 //! | `takeBack` | old | the new one refused it, or `forced`: it goes on here |
+//! | `told` | the copy that lost | the other one has these messages; false while there are more |
 //! | `list`, `overrule`, `follow` | any | what is unfinished; which of two copies goes on; whom a worker reports to |
 //!
 //! Each may be asked again with the same answer.
@@ -168,8 +169,8 @@ fn at_once(state: &AppState, db: &Connection, action: &str, asked: &mut Asked) -
         "renew" => leaving::renew(db, &asked.text("moveId")?),
         "drop" => arriving::drop_it(state, db, &asked.text("moveId")?),
         "told" => {
-            afterwards::told(db, &asked.text("moveId")?, &asked.texts("mail"))?;
-            Ok(json!({ "told": true }))
+            let (id, mail) = (asked.text("moveId")?, asked.texts("mail"));
+            Ok(json!({ "told": afterwards::told(db, server_id, &id, &mail)? }))
         }
         "deliver" => {
             let message = asked.take("message");
@@ -246,6 +247,6 @@ fn list(db: &Connection, server_id: &str) -> Result<Value> {
         "unfinished": unfinished,
         "copies": copies,
         "arrived": arrived,
-        "asleep": afterwards::waiting(db)?,
+        "asleep": afterwards::waiting(db, server_id)?,
     }))
 }

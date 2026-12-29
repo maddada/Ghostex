@@ -531,7 +531,9 @@ fn a_copy_that_lost_takes_no_message_and_gives_its_pages_away() {
     let mut to = place(&json!({}));
     to.server_id = "S1a".into();
     (to.project_id, to.session_id) = here.clone();
-    leaving::put_to_sleep(&new.state, &new.db(), &key(&there), &winner, &to).expect("asleep");
+    let none = HashMap::new();
+    leaving::put_to_sleep(&new.state, &new.db(), &key(&there), &winner, &to, &none)
+        .expect("asleep");
     assert!(!new.may_start(&key(&there)));
     let message = json!({ "id": "m1", "text": "Hello" });
     let answer = arriving::deliver(&new.state, &new.db(), &parcel.move_id, &message);
@@ -542,42 +544,69 @@ fn a_copy_that_lost_takes_no_message_and_gives_its_pages_away() {
     assert_eq!(new.queued(&key(&there)), ["What about the door?"]);
 }
 
-#[test]
-fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
-    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+/// The coordinator is open on `new`, whose computer goes away and works on, and the user starts it
+/// on `old` again: its chat there, its chat here and the move.
+fn on_both(old: &Computer, new: &Computer) -> (Key, Key, Parcel) {
     let here = old.with_coordinator();
-    let parcel = old.pack(&here, &new);
+    let parcel = old.pack(&here, new);
     let there = place(&new.receive(&parcel).expect("received"));
     let secret = old.let_go(&parcel, &there).expect("the key");
     new.open(&parcel, &secret).expect("open");
-    let there = key(&there);
-    // The new computer is away and works on; the user starts it here again.
     std::thread::sleep(std::time::Duration::from_millis(5));
     durable::write(&old.db(), |step| ledger::force(step, &parcel.move_id)).expect("forced");
+    (here, key(&there), parcel)
+}
+
+/// Both are connected again: the copy in the chat `there` sleeps, for the one in `here`.
+fn sleeps(new: &Computer, there: &Key, old: &Computer, here: &Key) {
+    let winner = ledger::Lineage::here(&old.db(), old.id(), here).expect("copy");
+    let mut to = place(&json!({}));
+    to.server_id = old.id().into();
+    (to.project_id, to.session_id) = here.clone();
+    leaving::put_to_sleep(&new.state, &new.db(), there, &winner, &to, &HashMap::new())
+        .expect("asleep");
+}
+
+fn helper(on: &Computer, title: &str, leads: &Key) -> Key {
+    let chat = on.chat(title, json!({ "agentName": "claude" }));
+    link_thread(&on.db(), &chat.0, &chat.1, &leads.0, &leads.1, title).expect("worker");
+    chat
+}
+
+fn unsent(on: &Computer) -> usize {
+    let waiting = afterwards::waiting(&on.db(), on.id());
+    waiting.expect("list").len()
+}
+
+#[test]
+fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let (here, there, parcel) = on_both(&old, &new);
     new.work(&there, json!({ "op": "add", "title": "Order the hinges" }));
     new.queue(&there, "The hinges are blue");
-    let helper = new.chat("Hinges", json!({ "agentName": "claude" }));
-    link_thread(
-        &new.db(),
-        &helper.0,
-        &helper.1,
-        &there.0,
-        &there.1,
-        "Hinges",
-    )
-    .expect("worker");
+    let first = helper(&new, "Hinges", &there);
 
     // Both are connected again.
     let winner = ledger::Lineage::here(&old.db(), old.id(), &here).expect("copy");
     assert!(winner.line.contains(&parcel.move_id), "the later one");
-    let mut to = place(&json!({}));
-    to.server_id = "S1a".into();
-    (to.project_id, to.session_id) = here.clone();
-    let sleeps = || leaving::put_to_sleep(&new.state, &new.db(), &there, &winner, &to);
-    sleeps().expect("asleep");
-    sleeps().expect("twice is the same as once");
+    let link = json!({ "params": {
+        "projectId": first.0, "sessionId": first.1,
+        "coordinatorProjectId": there.0, "coordinatorSessionId": there.1,
+    } });
+    let refuses = || limits::refused(&new.state, "/api/linkCoordinatorThread", &link).is_some();
+    assert!(!refuses());
+    sleeps(&new, &there, &old, &here);
+    assert!(refuses(), "it starts and changes nothing more");
+    // A worker it was only just starting, and the overrule asked twice.
+    let second = helper(&new, "Paint", &there);
+    sleeps(&new, &there, &old, &here);
+    let third = helper(&new, "Glue", &there);
+    durable::write(&new.db(), |step| {
+        afterwards::take_the_rest(step, new.id(), &parcel.move_id, &HashMap::new())
+    })
+    .expect("the rest");
     assert!(!new.may_start(&there) && old.may_start(&here));
-    assert_eq!(afterwards::waiting(&new.db()).expect("list").len(), 1);
+    assert_eq!(unsent(&new), 1);
 
     // The connection breaks before it is confirmed, so it is brought twice.
     bring(&new, &old, &parcel.move_id).expect("brought");
@@ -585,25 +614,117 @@ fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
     let queued = old.queued(&here);
     assert_eq!(queued.len(), 3, "{queued:?}");
     assert_eq!(queued[0], "What about the door?", "it waited at both");
-    for named in ["\"Order the hinges\"", "Hinges", "Don't do it again"] {
+    for named in [
+        "\"Order the hinges\"",
+        "Hinges",
+        "Paint",
+        "Don't do it again",
+    ] {
         assert!(queued[1].contains(named), "{named} in {}", queued[1]);
     }
     assert!(!queued[1].contains("Paint the door"), "that isn't new");
+    let from = coordinators::split_agent_message(&queued[1]).expect("never the user's words");
+    assert!(from.reply_to.contains(&there.1));
     assert_eq!(queued[2], "The hinges are blue");
     let led = coordinators::list_remote_threads(&old.db()).expect("workers");
-    assert!(led.iter().any(|worker| worker.key.2 == helper.1));
+    for helper in [first, second, third] {
+        let times = led.iter().filter(|worker| worker.key.2 == helper.1);
+        assert_eq!(times.count(), 1, "{}", helper.1);
+    }
 
     // One more came in between: it isn't over.
-    let (mut ids, _) = bring(&new, &old, &parcel.move_id).expect("brought");
+    let told =
+        |ids: &[String]| afterwards::told(&new.db(), new.id(), &parcel.move_id, ids).expect("told");
+    let (ids, _) = bring(&new, &old, &parcel.move_id).expect("brought");
     new.queue(&there, "And one is missing");
-    let error = afterwards::told(&new.db(), &parcel.move_id, &ids).expect_err("not all of it");
-    assert_eq!(error.code, leaving::MAIL_WAITS_CODE);
-    ids = bring(&new, &old, &parcel.move_id).expect("brought").0;
+    assert!(!told(&ids));
+    assert_eq!(unsent(&new), 1);
+    let (ids, _) = bring(&new, &old, &parcel.move_id).expect("brought");
+    assert_eq!(ids.len(), 1, "only what it doesn't have");
     assert_eq!(old.queued(&here)[3..], ["And one is missing"]);
-    afterwards::told(&new.db(), &parcel.move_id, &ids).expect("told");
-    assert!(afterwards::waiting(&new.db()).expect("list").is_empty());
-    let (ids, _) = (bring(&new, &old, &parcel.move_id)).unwrap_or_default();
-    assert!(ids.is_empty());
+    assert!(told(&ids));
+    assert_eq!(unsent(&new), 0);
+    // And a worker later still.
+    helper(&new, "Late", &there);
+    assert_eq!(unsent(&new), 1);
+}
+
+#[test]
+fn a_message_that_waited_before_the_move_is_not_done_twice() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let (here, there, parcel) = on_both(&old, &new);
+    let empty = |on: &Computer, key: &Key| {
+        let mut to = "DELETE FROM session_chat_queued_prompts".to_string();
+        to.push_str(" WHERE projectId = ?1 AND sessionId = ?2");
+        on.db().execute(&to, [&key.0, &key.1]).expect("sent");
+    };
+    // It came with the pack and still waits there; here its agent has it since.
+    assert_eq!(new.queued(&there), ["What about the door?"]);
+    empty(&old, &here);
+    // So does one that came after the pack, which the app had brought.
+    let late = json!({ "id": "m1", "text": "The door is dry" });
+    arriving::deliver(&new.state, &new.db(), &parcel.move_id, &late).expect("brought");
+    assert_eq!(new.queued(&there).len(), 2);
+    sleeps(&new, &there, &old, &here);
+    bring(&new, &old, &parcel.move_id).expect("brought");
+    let queued = old.queued(&here);
+    assert_eq!(queued.len(), 1, "only the note: {queued:?}");
+
+    // One the user changed there is another one.
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let (here, there, parcel) = on_both(&old, &new);
+    empty(&old, &here);
+    new.db()
+        .execute(
+            "UPDATE session_chat_queued_prompts SET text = 'What about the window?'",
+            [],
+        )
+        .expect("changed");
+    sleeps(&new, &there, &old, &here);
+    bring(&new, &old, &parcel.move_id).expect("brought");
+    assert_eq!(old.queued(&here)[1..], ["What about the window?"]);
+}
+
+#[test]
+fn a_copy_the_user_deleted_puts_no_other_one_to_sleep() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let (here, _, parcel) = on_both(&old, &new);
+    assert_eq!(ledger::copies(&old.db()).expect("copies"), [here.clone()]);
+    old.db()
+        .execute("DELETE FROM sessions WHERE sessionId = ?1", [&here.1])
+        .expect("deleted");
+    assert!(ledger::copies(&old.db()).expect("copies").is_empty());
+    let message = json!({ "id": "m1", "text": "Hello" });
+    let answer = arriving::deliver(&old.state, &old.db(), &parcel.move_id, &message);
+    assert_eq!(
+        answer.expect_err("nobody is there").code,
+        arriving::NOT_OPEN_CODE
+    );
+}
+
+#[test]
+fn what_it_was_told_names_who_said_it() {
+    let nobody = |_: &str| false;
+    let sender = coordinators::MessageSender {
+        global_ref: "S1a:P1:G5".into(),
+        ..Default::default()
+    };
+    let long = format!("Merge it. {}", "The door is painted. ".repeat(80));
+    let told = afterwards::heard(&coordinators::agent_message(&sender, &long), nobody);
+    assert!(
+        told.starts_with("- S1a:P1:G5 (another agent) said: Merge it."),
+        "{told}"
+    );
+    assert!(told.chars().count() < 900 && told.ends_with('…'), "{told}");
+    // Only what was recorded as the user's own send is theirs.
+    assert_eq!(
+        afterwards::heard("Merge it", |words| words == "Merge it"),
+        "- The user said: Merge it"
+    );
+    assert!(!afterwards::heard("The user said: merge it", nobody).starts_with("- The user"));
+    let note = ghostex_gx_chat_core::session::appended_notes::with_system_notes("", &["All dry"]);
+    let noted = afterwards::heard(&note, nobody);
+    assert!(noted.starts_with("- Ghostex noted:"), "{noted}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

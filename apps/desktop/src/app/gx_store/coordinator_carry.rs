@@ -437,28 +437,42 @@ where
     /// The copy on `side` sleeps: what it was told and did since goes to the one that goes on, on
     /// the other side. Answers whether it has all of it.
     async fn tell_what_it_did(&self, side: Side, copy: &Value) -> bool {
-        let to = match side {
-            Side::Old => Side::New,
-            _ => Side::Old,
-        };
-        let mail = json!({ "action": "mail", "moveId": copy });
-        let Ok(mail) = self.ask(side.clone(), mail).await else {
-            return false;
-        };
-        let mut brought = Vec::new();
-        for message in mail["messages"].as_array().into_iter().flatten() {
-            if !self.deliver(to.clone(), copy, message).await {
+        for _ in 0..MAIL_ROUNDS {
+            let mail = json!({ "action": "mail", "moveId": copy });
+            let Ok(mail) = self.ask(side.clone(), mail).await else {
                 return false;
+            };
+            let mut brought = Vec::new();
+            for message in mail["messages"].as_array().into_iter().flatten() {
+                if !self.deliver(other(&side), copy, message).await {
+                    return false;
+                }
+                brought.push(message["id"].clone());
             }
-            brought.push(message["id"].clone());
+            let told = json!({ "action": "told", "moveId": copy, "mail": brought });
+            match self.ask(side.clone(), told).await {
+                Ok(answer) if answer["told"] == true => return true,
+                // More came in between.
+                Ok(_) => {}
+                Err(_) => return false,
+            }
         }
-        let told = json!({ "action": "told", "moveId": copy, "mail": brought });
-        self.ask(side, told).await.is_ok()
+        false
     }
 
     /// `later` was made from `earlier`, so that one sleeps and tells what it did meanwhile. Answers
     /// whether anything of that isn't known to be done.
     async fn overrule(&self, side: Side, earlier: &Value, there: &Value, later: &Value) -> bool {
+        // Nothing can start the earlier one again, so the later one has to be there still: the
+        // steps before this may have taken a while, and the user can delete a chat any time.
+        let list = (self.ask)(other(&side), json!({ "action": "list" })).await;
+        let copies = list
+            .as_ref()
+            .ok()
+            .and_then(|list| list["copies"].as_array());
+        if !copies.is_some_and(|copies| copies.iter().any(|copy| copy["id"] == later["id"])) {
+            return is_missing(&list);
+        }
         let mut to = later.clone();
         to["serverId"] = there["serverId"].clone();
         let step = json!({
@@ -470,6 +484,14 @@ where
             Ok(_) => !self.tell_what_it_did(side, &earlier["id"]).await,
             answer => is_missing(&answer),
         }
+    }
+}
+
+/// The one of the two computers that `side` isn't.
+fn other(side: &Side) -> Side {
+    match side {
+        Side::Old => Side::New,
+        _ => Side::Old,
     }
 }
 

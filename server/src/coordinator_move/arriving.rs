@@ -201,7 +201,11 @@ fn whereabouts(db: &Connection, server_id: &str, move_id: &str) -> Result<Wherea
             left = Some(row);
             continue;
         }
-        let (_, session) = parcel::row(db, server_id, &key)?;
+        // The user may have deleted it since.
+        let repository = DomainRepository::new(db, server_id);
+        let Some(session) = repository.get_session(&key.0, &key.1)? else {
+            continue;
+        };
         let closed = crate::presentation::effective_lifecycle_state(&session) == "stopped";
         return match closed || ledger::open_move(db, &key)?.is_some() {
             true => Err(not_open()),
@@ -266,9 +270,16 @@ pub(super) fn deliver(
             let before = had["typed"].as_str().or(message["insteadOf"].as_str());
             type_on(step, &key, text, before)?;
             had["typed"] = json!(text);
-        } else if message["unlessThere"] != true || !waits(step, &key, text)? {
+            if from_the_old_one(step, move_id, &key)? {
+                afterwards::note_came(step, move_id, &[], Some(text))?;
+            }
+        } else if !text.is_empty() || !images.is_empty() {
             let paused = message["paused"] == true;
-            put_in_queue(Some(&state.paths), step, &key, text, &images, paused)?;
+            let paths = Some(&state.paths);
+            let put = put_in_queue(paths, step, &key, text, &images, paused)?;
+            if from_the_old_one(step, move_id, &key)? {
+                afterwards::note_came(step, move_id, &[(put, text.to_string())], None)?;
+            }
         }
         if let Some(workers) = message.get("workers") {
             let workers: Vec<Worker> = serde_json::from_value(workers.clone()).map_err(internal)?;
@@ -285,13 +296,16 @@ pub(super) fn deliver(
     Ok(json!({ "delivered": id }))
 }
 
-fn waits(db: &Connection, key: &Key, text: &str) -> Result<bool> {
-    let queue = crate::session_chat_queue::read_snapshot(db, &key.0, &key.1)?.queue;
-    Ok(queue.iter().any(|prompt| prompt.text == text))
+/// Whether what comes with `move_id` is from the computer the coordinator `key` came from with that
+/// very move, which keeps it until its row is closed. Not what a copy that lost brings.
+fn from_the_old_one(db: &Connection, move_id: &str, key: &Key) -> Result<bool> {
+    let row = ledger::find(db, move_id)?;
+    Ok(row.is_some_and(|row| row.side == "new" && row.key == *key))
 }
 
-/// Puts one message at the end of the coordinator's queue here. One the user paused stays so, in
-/// the same transaction: an agent with nothing to do would be sent it otherwise.
+/// Puts one message at the end of the coordinator's queue here and answers its id there. One the
+/// user paused stays so, in the same transaction: an agent with nothing to do would be sent it
+/// otherwise.
 fn put_in_queue(
     paths: Option<&crate::paths::GxserverPaths>,
     db: &Connection,
@@ -299,7 +313,7 @@ fn put_in_queue(
     text: &str,
     images: &[String],
     paused: bool,
-) -> Result<()> {
+) -> Result<String> {
     let (project_id, session_id) = (&key.0, &key.1);
     let prompt = crate::session_chat_queue::append_prompt(
         paths, db, project_id, session_id, text, false, images, None, None,
@@ -307,7 +321,7 @@ fn put_in_queue(
     if paused {
         crate::session_chat_queue::set_prompt_paused(db, project_id, session_id, &prompt.id, true)?;
     }
-    Ok(())
+    Ok(prompt.id)
 }
 
 /// Puts what was typed into the old box into the box here, for what came of it before (`before`).
@@ -534,13 +548,14 @@ fn put_in(
     update.insert("runtimeSettings".into(), Value::Object(runtime));
     repository.update_session(&update)?;
 
+    let mut came = Vec::new();
     for message in &chat.queue {
         let pictures: Vec<String> = (message.images.iter())
             .filter(|path| for_good && Path::new(path).is_file())
             .cloned()
             .collect();
         let paths = for_good.then_some(&state.paths);
-        put_in_queue(
+        let put = put_in_queue(
             paths,
             db,
             &row.key,
@@ -548,7 +563,9 @@ fn put_in(
             &pictures,
             message.paused,
         )?;
+        came.push((put, message.text.clone()));
     }
+    afterwards::note_came(db, &row.id, &came, chat.draft.as_deref())?;
     if let Some(draft) = &chat.draft {
         crate::session_chat_queue::put_moved_draft(db, project_id, session_id, draft)?;
     }

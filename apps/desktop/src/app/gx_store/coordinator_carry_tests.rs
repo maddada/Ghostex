@@ -379,6 +379,21 @@ fn what_was_left_half_done_is_finished_when_both_are_back() {
     assert_eq!(script.times("New deliver"), 1);
     assert_eq!(script.times("Old told"), 1);
 
+    // The user deleted the later one just now: the earlier one is the only one left.
+    script.answer(
+        "New list",
+        [
+            list("S2b", vec![], vec![copy("b", json!(["a"]))]),
+            list("S2b", vec![], vec![]),
+        ],
+    );
+    assert!(!finish(&script));
+    assert_eq!(script.times("Old overrule"), 1);
+    script.answer(
+        "New list",
+        [list("S2b", vec![], vec![copy("b", json!(["a"]))])],
+    );
+
     // It sleeps, and what it did couldn't be brought: that is still to do, and is done next time.
     script.answer("New deliver", [lost()]);
     assert!(finish(&script));
@@ -387,15 +402,20 @@ fn what_was_left_half_done_is_finished_when_both_are_back() {
     asleep["asleep"] = json!([{ "id": "a", "other": { "serverId": "S2b" } }]);
     script.answer("Old list", [Ok(asleep)]);
     script.answer("New deliver", [Ok(json!({ "delivered": "between" }))]);
+    // Something more came while that was brought.
+    script.answer(
+        "Old told",
+        [Ok(json!({ "told": false })), Ok(json!({ "told": true }))],
+    );
     assert!(!finish(&script));
-    assert_eq!(script.times("Old told"), 2);
+    assert_eq!(script.times("Old told"), 3);
     // Its agent still runs there: nothing is handed over before it has stopped.
     script.answer(
         "Old mail",
         [no("badRequest", "Its agent is still running here.")],
     );
     assert!(finish(&script));
-    assert_eq!(script.times("Old told"), 2);
+    assert_eq!(script.times("Old told"), 3);
 
     // Neither follows the other: the user decides.
     let script = Script::new();

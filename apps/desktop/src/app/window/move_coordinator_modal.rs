@@ -110,12 +110,7 @@ impl GpuiMoveCoordinatorModalWindow {
     }
 
     fn go(&mut self, cx: &mut Context<Self>) {
-        if self.state.start_here.take().is_some() {
-            (self.host)(MoveCoordinatorCommand::StartHere, cx);
-            cx.notify();
-            return;
-        }
-        if self.state.busy {
+        if self.state.busy || self.state.start_here.is_some() {
             return;
         }
         let Some(machine_id) = self.target().map(|row| row.machine_id.clone()) else {
@@ -126,6 +121,14 @@ impl GpuiMoveCoordinatorModalWindow {
         let stop = self.state.stops.is_some();
         (self.host)(MoveCoordinatorCommand::Move { machine_id, stop }, cx);
         cx.notify();
+    }
+
+    /// The other computer won't come back. Only a click on its own button says so.
+    fn start_here(&mut self, cx: &mut Context<Self>) {
+        if self.state.start_here.take().is_some() {
+            (self.host)(MoveCoordinatorCommand::StartHere, cx);
+            cx.notify();
+        }
     }
 
     /// Closing the window while the coordinator is on its way doesn't stop the move.
@@ -162,8 +165,7 @@ impl GpuiMoveCoordinatorModalWindow {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => self.cancel(window, cx),
-            // Starting it here all the same takes a click.
-            "enter" if !event.is_held && self.state.start_here.is_none() => self.go(cx),
+            "enter" if !event.is_held => self.go(cx),
             "down" => self.step(true, cx),
             "up" => self.step(false, cx),
             _ => return,
@@ -294,11 +296,26 @@ impl Render for GpuiMoveCoordinatorModalWindow {
             body = body.child(modal_error(&p, error));
         }
         if let Some(line) = self.state.start_here.clone() {
-            body = body.child(modal_hint(&p, line));
+            // Away from Move and Cancel, which the user may be about to press when this appears.
+            body = body.child(
+                v_flex()
+                    .w_full()
+                    .items_start()
+                    .gap(px(8.0))
+                    .child(modal_hint(&p, line))
+                    .child(modal_action_button(
+                        &p,
+                        "move-coordinator-start-here",
+                        "Start it here",
+                        None,
+                        ModalButtonTone::Neutral,
+                        false,
+                        |this: &mut Self, _, cx| this.start_here(cx),
+                        cx,
+                    )),
+            );
         }
-        let start_here = self.state.start_here.is_some();
         let go = match (self.state.busy, self.state.stops.is_some()) {
-            _ if start_here => "Start it here",
             (true, _) => "Moving…",
             (false, true) => "Stop and move",
             (false, false) => "Move",
@@ -320,7 +337,7 @@ impl Render for GpuiMoveCoordinatorModalWindow {
                 go,
                 None,
                 ModalButtonTone::Primary,
-                !start_here && (self.state.busy || self.target().is_none()),
+                self.state.busy || self.state.start_here.is_some() || self.target().is_none(),
                 |this: &mut Self, _, cx| this.go(cx),
                 cx,
             ),

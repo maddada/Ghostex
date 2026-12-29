@@ -257,11 +257,15 @@ pub(super) fn arrived(db: &Connection) -> Result<Vec<Move>> {
     rows.collect::<rusqlite::Result<_>>().map_err(internal)
 }
 
-/// The chats of this computer whose coordinator is a copy a move made or left.
+/// The chats of this computer whose coordinator is a copy a move made or left. Not one the user
+/// deleted or that leads nothing any more: the other copy would be put to sleep for one that is
+/// gone, and nothing could start it again.
 pub(super) fn copies(db: &Connection) -> Result<Vec<Key>> {
     let mut statement = db
         .prepare_cached(
-            "SELECT DISTINCT projectId, sessionId FROM coordinator_moves WHERE projectId <> ''",
+            "SELECT DISTINCT moves.projectId, moves.sessionId FROM coordinator_moves AS moves \
+             JOIN sessions USING (projectId, sessionId) \
+             JOIN coordinators USING (projectId, sessionId)",
         )
         .map_err(internal)?;
     let rows = statement
