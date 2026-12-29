@@ -54,6 +54,10 @@ impl DeletedAgent {
         for write in self.writes {
             gpui_apply_sidebar_agent_metadata_write(write, active_project_id.clone())?;
         }
+        // An older gxserver doesn't say the whole order.
+        if !self.order.contains(&self.agent_id) {
+            return Ok(());
+        }
         let hud = gpui_gxserver_rpc_result(
             "/api/readSidebarHud",
             &json!({ "includeAgentRoster": true }),
@@ -95,7 +99,9 @@ impl GhostexGpuiApp {
         let title = ghostex_i18n::tr_args("{name} deleted", &[("name", &agent.name)]);
         let app = cx.weak_entity();
         // Raised here, not by the page's `toast_with_undo`: the delete is known to have worked.
-        self.show_settings_toast(
+        // Each has its own, so two deleted right after each other can both come back.
+        self.show_settings_undo(
+            &format!("agent-deleted-{}", agent.agent_id),
             "success",
             title,
             String::new(),

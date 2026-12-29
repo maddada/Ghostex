@@ -771,7 +771,7 @@ fn title_width(view: &gpui::Entity<GpuiAppToastWindow>, window: &Window, cx: &Ap
     // The card's padding and border, the dot with its gap, the button with its.
     let around = GPUI_APP_TOAST_HORIZONTAL_PADDING * 2.0 + 2.0;
     let around = around + GPUI_APP_TOAST_DOT_SIZE + 10.0 + 10.0 + 19.0;
-    titles.fold(px(0.0), Pixels::max) + px(around) + text("Undo", 12.0) + px(1.0)
+    titles.fold(px(0.0), Pixels::max) + px(around) + text(ghostex_i18n::tr("Undo"), 12.0) + px(1.0)
 }
 
 /// CDXC:AppModal 2026-12-29 WHY:
@@ -837,9 +837,23 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_workspace_action_toast(level, &title, &description, cx);
             return;
         }
+        self.show_settings_undo("settings-undo", level, title, description, undo, cx);
+    }
+
+    /// The same under an `id` of its own: it stands beside the others instead of taking the last
+    /// one's place, so that one can still be undone.
+    pub(crate) fn show_settings_undo(
+        &mut self,
+        id: &str,
+        level: &str,
+        title: String,
+        description: String,
+        undo: Option<NoticeUndo>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.upsert_gpui_app_toast(
             GpuiAppToast {
-                id: "settings-undo".to_string(),
+                id: id.to_string(),
                 level: GpuiAppToastLevel::from_raw(Some(level)),
                 title,
                 description: (!description.is_empty()).then_some(description),
