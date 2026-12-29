@@ -232,23 +232,41 @@ impl GhostexGpuiApp {
     ) {
         match result {
             Ok(arrived) => {
-                let its_window = (self.gx_store.coordinator_move.as_ref())
+                let about_it = (self.gx_store.coordinator_move.as_ref())
                     .is_some_and(|about| about.session == *session);
-                if its_window {
+                let its_window = about_it
+                    && self.native_app_modal_kind() == Some(GpuiAppModalKind::MoveCoordinator);
+                if about_it {
                     self.gx_store.coordinator_move = None;
-                    if self.native_app_modal_kind() == Some(GpuiAppModalKind::MoveCoordinator) {
-                        self.remove_native_app_modal_window(cx);
-                    }
                 }
+                if its_window {
+                    self.remove_native_app_modal_window(cx);
+                }
+                // Elsewhere by now, the user may be typing: that chat stays in front.
+                let waits_for_it =
+                    its_window || self.gx_store_focused_session().as_ref() == Some(session);
                 let now = SessionKey {
                     machine: machine.clone(),
                     project_id: arrived.project_id,
                     session_id: arrived.session_id,
                 };
-                self.dispatch_native_sidebar_command(
-                    json!({ "type": "focusSession", "sessionId": now.to_sidebar_session_id() }),
-                    cx,
-                );
+                if waits_for_it {
+                    let focus =
+                        json!({ "type": "focusSession", "sessionId": now.to_sidebar_session_id() });
+                    self.dispatch_native_sidebar_command(focus, cx);
+                } else {
+                    let title = tr_args(
+                        "{name} is on {computer} now",
+                        &[
+                            ("name", &self.coordinator_known_title(session)),
+                            ("computer", &self.computer_called(machine)),
+                        ],
+                    );
+                    self.receive_gpui_app_toast_bridge_message(
+                        &json!({ "type": "toast", "level": "success", "title": title }),
+                        cx,
+                    );
+                }
                 // Workers on a third computer hear of it, and a row that is still open closes.
                 self.finish_coordinator_moves(cx);
             }

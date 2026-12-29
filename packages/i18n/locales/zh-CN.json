@@ -10840,5 +10840,14 @@
  "There is no other computer yet.": "还没有其他电脑。",
  "This project isn't there": "那边没有此项目",
  "the other computer": "另一台电脑",
- "{name} didn't move": "{name} 未移动"
+ "{name} didn't move": "{name} 未移动",
+ "Update Ghostex on {computer} first.": "请先更新 {computer} 上的 Ghostex。",
+ "{computer} doesn't answer. Nothing moved.": "{computer} 没有响应。未移动任何内容。",
+ "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "与 {computer} 的连接已断开。协调器会在五分钟内在那边继续工作。",
+ "another computer": "另一台电脑",
+ "{computer} isn't connected to every computer this coordinator's workers run on. Connect it to them first.": "{computer} 未连接到此协调器的工作智能体所在的所有电脑。请先将它与这些电脑连接。",
+ "This coordinator has a worker on {other}. Turn on Agent access between {computer} and {other} first, so it can lead it from there.": "此协调器在 {other} 上有一个工作智能体。请先开启 {computer} 与 {other} 之间的智能体访问，以便它从那边领导该工作智能体。",
+ "{computer} couldn't read “{worker}” on {other}. Try again in a moment.": "{computer} 无法读取 {other} 上的“{worker}”。请稍后重试。",
+ "The other computer lost what it had of this coordinator.": "另一台电脑丢失了此协调器的数据。",
+ "{name} is on {computer} now": "{name} 现在位于 {computer}"
 }

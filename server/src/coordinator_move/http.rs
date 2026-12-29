@@ -154,7 +154,8 @@ fn at_once(state: &AppState, db: &Connection, action: &str, asked: &mut Asked) -
         }
         "receive" => {
             let pack = asked.take("pack");
-            arriving::receive(state, pack, &asked.text("projectId")?)
+            let chat = asked.text("sessionId").ok();
+            arriving::receive(state, pack, &asked.text("projectId")?, chat.as_deref())
         }
         "packAgain" => leaving::pack_again(state, db, &asked.text("moveId")?),
         "renew" => leaving::renew(db, &asked.text("moveId")?),

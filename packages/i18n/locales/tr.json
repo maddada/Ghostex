@@ -10835,5 +10835,14 @@
  "There is no other computer yet.": "Henüz başka bilgisayar yok.",
  "This project isn't there": "Bu proje orada yok",
  "the other computer": "diğer bilgisayar",
- "{name} didn't move": "{name} taşınmadı"
+ "{name} didn't move": "{name} taşınmadı",
+ "Update Ghostex on {computer} first.": "Önce {computer} üzerindeki Ghostex'i güncelleyin.",
+ "{computer} doesn't answer. Nothing moved.": "{computer} yanıt vermiyor. Hiçbir şey taşınmadı.",
+ "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "{computer} bağlantısı koptu. Koordinatör beş dakika içinde orada devam eder.",
+ "another computer": "başka bir bilgisayar",
+ "{computer} isn't connected to every computer this coordinator's workers run on. Connect it to them first.": "{computer}, bu koordinatörün çalışanlarının bulunduğu tüm bilgisayarlara bağlı değil. Önce onu bunlara bağlayın.",
+ "This coordinator has a worker on {other}. Turn on Agent access between {computer} and {other} first, so it can lead it from there.": "Bu koordinatörün {other} üzerinde bir çalışanı var. Onu oradan yönetebilmesi için önce {computer} ile {other} arasında ajan erişimini açın.",
+ "{computer} couldn't read “{worker}” on {other}. Try again in a moment.": "{computer}, {other} üzerindeki “{worker}” sohbetini okuyamadı. Birazdan yeniden deneyin.",
+ "The other computer lost what it had of this coordinator.": "Diğer bilgisayar bu koordinatöre ait verileri kaybetti.",
+ "{name} is on {computer} now": "{name} artık {computer} üzerinde"
 }

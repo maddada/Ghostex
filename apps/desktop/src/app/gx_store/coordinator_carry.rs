@@ -10,6 +10,7 @@
 use std::time::Duration;
 
 use futures::future::{Either, select};
+use ghostex_i18n::{tr, tr_args};
 use serde_json::{Value, json};
 
 use super::GxRpcError;
@@ -97,9 +98,15 @@ fn is_older(error: &GxRpcError) -> bool {
 
 fn why(error: GxRpcError, computer: &str) -> String {
     if is_older(&error) {
-        format!("Update Ghostex on {computer} first.")
+        tr_args(
+            "Update Ghostex on {computer} first.",
+            &[("computer", computer)],
+        )
     } else if error.unanswered {
-        format!("{computer} doesn't answer. Nothing moved.")
+        tr_args(
+            "{computer} doesn't answer. Nothing moved.",
+            &[("computer", computer)],
+        )
     } else {
         error.message
     }
@@ -177,16 +184,16 @@ where
         });
         let packed = (self.ask)(Side::Old, pack).await.map_err(|error| {
             stays(match error.unanswered {
-                true => format!(
-                    "The connection to {} was lost. The coordinator goes on there within five minutes.",
-                    trip.from_name
+                true => tr_args(
+                    "The connection to {computer} was lost. The coordinator goes on there within five minutes.",
+                    &[("computer", &trip.from_name)],
                 ),
                 false => why(error, &trip.from_name),
             })
         })?;
         let move_id = text(&packed, "moveId");
         let received = match self
-            .bring(&move_id, &packed["pack"], &trip.to_project)
+            .bring(&move_id, &packed["pack"], &trip.to_project, None)
             .await
         {
             Ok(received) => received,
@@ -221,8 +228,11 @@ where
         move_id: &str,
         pack: &Value,
         to_project: &str,
+        chat: Option<&str>,
     ) -> Result<Value, GxRpcError> {
-        let receive = json!({ "action": "receive", "projectId": to_project, "pack": pack });
+        let receive = json!({
+            "action": "receive", "projectId": to_project, "sessionId": chat, "pack": pack,
+        });
         let mut bringing = std::pin::pin!(self.ask(Side::New, receive));
         loop {
             let minute = std::pin::pin!((self.wait)(RENEW_EVERY));
@@ -280,11 +290,21 @@ where
             let Ok(packed) = self.ask(Side::Old, again).await else {
                 return Err(on_its_way());
             };
-            let project = text(place, "projectId");
-            if (self.bring(move_id, &packed["pack"], &project).await).is_err() {
-                return Err(on_its_way());
-            }
-            opened = self.ask(Side::New, open).await;
+            // As the chat it was: the old computer closes and tells its workers for that one.
+            let [project, chat] = ["projectId", "sessionId"].map(|key| text(place, key));
+            let brought = self
+                .bring(move_id, &packed["pack"], &project, Some(&chat))
+                .await;
+            opened = match brought {
+                Ok(there) if reference(&there) == reference(place) => {
+                    self.ask(Side::New, open).await
+                }
+                Ok(_) => Err(GxRpcError::transport(
+                    "/api/coordinatorMove",
+                    tr("The other computer lost what it had of this coordinator."),
+                )),
+                Err(error) => Err(error),
+            };
         }
         let Err(error) = opened else {
             return Ok(());
@@ -353,13 +373,15 @@ where
 
     /// Both are connected: goes on with every move from the old one to the new one that stopped
     /// after the key was out, ends those that can't go on, and puts a copy to sleep that another
-    /// one follows. Answers whether something is still left, to be tried again.
+    /// one follows. Answers whether something is still left, to be tried again: also when an
+    /// answer is missing, because nobody knows then.
     pub(super) async fn finish_what_was_left(&self, from_name: &str) -> bool {
         let list = || json!({ "action": "list" });
         // The new one first: whatever it got from a move under way is then in the old one's list.
         let new = (self.ask)(Side::New, list()).await;
-        let (Ok(new), Ok(old)) = (new, (self.ask)(Side::Old, list()).await) else {
-            return false;
+        let (new, old) = match (new, (self.ask)(Side::Old, list()).await) {
+            (Ok(new), Ok(old)) => (new, old),
+            (new, old) => return [new, old].iter().any(is_missing),
         };
         let rows = |of: &Value, name: &str| of[name].as_array().cloned().unwrap_or_default();
         let is = |row: &Value, side: &str, state: &str, other: &Value| {
@@ -384,24 +406,25 @@ where
             // Not one that is under way: a cancelled or dead one only says so again.
             let cancel = json!({ "action": "cancel", "moveId": row["moveId"] });
             let over = (self.ask)(Side::Old, cancel).await;
+            left |= is_missing(&over);
             if over
                 .is_ok_and(|answer| matches!(answer["state"].as_str(), Some("ended" | "takenBack")))
             {
                 let drop = json!({ "action": "drop", "moveId": row["moveId"] });
-                let _ = (self.ask)(Side::New, drop).await;
+                left |= is_missing(&(self.ask)(Side::New, drop).await);
             }
         }
         for (earlier, later) in earlier_and_later(&rows(&old, "copies"), &rows(&new, "copies")) {
-            self.overrule(Side::Old, earlier, &new, later).await;
+            left |= self.overrule(Side::Old, earlier, &new, later).await;
         }
         for (earlier, later) in earlier_and_later(&rows(&new, "copies"), &rows(&old, "copies")) {
-            self.overrule(Side::New, earlier, &old, later).await;
+            left |= self.overrule(Side::New, earlier, &old, later).await;
         }
         left
     }
 
-    /// `later` was made from `earlier`, so that one sleeps.
-    async fn overrule(&self, side: Side, earlier: &Value, there: &Value, later: &Value) {
+    /// `later` was made from `earlier`, so that one sleeps. Answers whether that isn't known.
+    async fn overrule(&self, side: Side, earlier: &Value, there: &Value, later: &Value) -> bool {
         let mut to = later.clone();
         to["serverId"] = there["serverId"].clone();
         let step = json!({
@@ -409,8 +432,13 @@ where
             "projectId": earlier["projectId"], "sessionId": earlier["sessionId"],
             "winner": later["id"], "winnerLine": later["line"], "to": to,
         });
-        let _ = (self.ask)(side, step).await;
+        is_missing(&(self.ask)(side, step).await)
     }
+}
+
+/// No answer came, so nobody knows what became of the step.
+pub(super) fn is_missing(answer: &Result<Value, GxRpcError>) -> bool {
+    answer.as_ref().is_err_and(|error| error.unanswered)
 }
 
 enum Failed {
@@ -445,19 +473,25 @@ fn earlier_and_later<'a>(here: &'a [Value], there: &'a [Value]) -> Vec<(&'a Valu
 fn not_reached(missing: &Value, computer: &str) -> Option<String> {
     let first = missing.as_array()?.iter().find(|it| it["why"] != "gone")?;
     let other = match text(first, "computer") {
-        name if name.is_empty() => "a computer".to_string(),
+        name if name.is_empty() => tr("another computer").to_string(),
         name => name,
     };
     Some(match first["why"].as_str() {
-        Some("notConnected") => format!(
-            "{computer} isn't connected to every computer this coordinator's workers run on. Connect it to them first."
+        Some("notConnected") => tr_args(
+            "{computer} isn't connected to every computer this coordinator's workers run on. Connect it to them first.",
+            &[("computer", computer)],
         ),
-        Some("noAccess") => format!(
-            "This coordinator has a worker on {other}. Turn on Agent access between {computer} and {other} first, so it can lead it from there."
+        Some("noAccess") => tr_args(
+            "This coordinator has a worker on {other}. Turn on Agent access between {computer} and {other} first, so it can lead it from there.",
+            &[("computer", computer), ("other", &other)],
         ),
-        _ => format!(
-            "{computer} couldn't read “{}” on {other}. Try again in a moment.",
-            text(&first["worker"], "title")
+        _ => tr_args(
+            "{computer} couldn't read “{worker}” on {other}. Try again in a moment.",
+            &[
+                ("computer", computer),
+                ("other", &other),
+                ("worker", &text(&first["worker"], "title")),
+            ],
         ),
     })
 }

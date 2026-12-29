@@ -10832,5 +10832,14 @@
  "There is no other computer yet.": "Es gibt noch keinen anderen Computer.",
  "This project isn't there": "Dieses Projekt ist dort nicht vorhanden",
  "the other computer": "der andere Computer",
- "{name} didn't move": "{name} wurde nicht verschoben"
+ "{name} didn't move": "{name} wurde nicht verschoben",
+ "Update Ghostex on {computer} first.": "Aktualisieren Sie zuerst Ghostex auf {computer}.",
+ "{computer} doesn't answer. Nothing moved.": "{computer} antwortet nicht. Es wurde nichts verschoben.",
+ "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "Die Verbindung zu {computer} ging verloren. Der Koordinator macht dort innerhalb von fünf Minuten weiter.",
+ "another computer": "ein anderer Computer",
+ "{computer} isn't connected to every computer this coordinator's workers run on. Connect it to them first.": "{computer} ist nicht mit jedem Computer verbunden, auf dem Worker dieses Koordinators laufen. Verbinden Sie ihn zuerst mit ihnen.",
+ "This coordinator has a worker on {other}. Turn on Agent access between {computer} and {other} first, so it can lead it from there.": "Dieser Koordinator hat einen Worker auf {other}. Schalten Sie zuerst den Agentenzugriff zwischen {computer} und {other} ein, damit er ihn von dort leiten kann.",
+ "{computer} couldn't read “{worker}” on {other}. Try again in a moment.": "{computer} konnte „{worker}“ auf {other} nicht lesen. Versuchen Sie es gleich noch einmal.",
+ "The other computer lost what it had of this coordinator.": "Der andere Computer hat verloren, was er von diesem Koordinator hatte.",
+ "{name} is on {computer} now": "{name} ist jetzt auf {computer}"
 }

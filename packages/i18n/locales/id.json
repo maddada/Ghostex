@@ -10833,5 +10833,14 @@
  "There is no other computer yet.": "Belum ada komputer lain.",
  "This project isn't there": "Proyek ini tidak ada di sana",
  "the other computer": "komputer lain",
- "{name} didn't move": "{name} tidak dipindahkan"
+ "{name} didn't move": "{name} tidak dipindahkan",
+ "Update Ghostex on {computer} first.": "Perbarui dulu Ghostex di {computer}.",
+ "{computer} doesn't answer. Nothing moved.": "{computer} tidak menjawab. Tidak ada yang dipindahkan.",
+ "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "Koneksi ke {computer} terputus. Koordinator akan lanjut di sana dalam lima menit.",
+ "another computer": "komputer lain",
+ "{computer} isn't connected to every computer this coordinator's workers run on. Connect it to them first.": "{computer} tidak terhubung ke semua komputer tempat worker koordinator ini berjalan. Hubungkan dulu ke komputer-komputer itu.",
+ "This coordinator has a worker on {other}. Turn on Agent access between {computer} and {other} first, so it can lead it from there.": "Koordinator ini punya worker di {other}. Aktifkan dulu akses agen antara {computer} dan {other}, agar ia bisa memimpinnya dari sana.",
+ "{computer} couldn't read “{worker}” on {other}. Try again in a moment.": "{computer} tidak bisa membaca “{worker}” di {other}. Coba lagi sebentar lagi.",
+ "The other computer lost what it had of this coordinator.": "Komputer lain itu kehilangan data koordinator ini.",
+ "{name} is on {computer} now": "{name} sekarang ada di {computer}"
 }

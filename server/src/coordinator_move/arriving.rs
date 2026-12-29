@@ -299,10 +299,11 @@ pub(super) fn deliver(
 
 /// Puts what was typed into the old box into the box here, for what came of it before (`before`).
 /// What the user typed here meanwhile stays, above it.
-fn type_on(db: &Connection, key: &Key, text: &str, before: Option<&str>) -> Result<()> {
+pub(super) fn type_on(db: &Connection, key: &Key, text: &str, before: Option<&str>) -> Result<()> {
     let here = crate::session_chat_queue::read_session_chat_draft_content(db, &key.0, &key.1)?;
     let whole = match here {
-        Some(here) if here.contains(text) => return Ok(()),
+        // Whole lines: "ok" isn't in "look".
+        Some(here) if format!("\n{here}\n").contains(&format!("\n{text}\n")) => return Ok(()),
         Some(here) if Some(here.as_str()) != before => format!("{here}\n\n{text}"),
         _ => text.to_string(),
     };
@@ -310,7 +311,14 @@ fn type_on(db: &Connection, key: &Key, text: &str, before: Option<&str>) -> Resu
 }
 
 /// Step 2. Takes everything in without opening it. The same move again answers what it has.
-pub(super) fn receive(state: &AppState, pack: Value, project_id: &str) -> Result<Value> {
+/// `chat` is the session it was given here before, when this computer lost all of it since: the old
+/// one gave its key for that chat, so it can be no other.
+pub(super) fn receive(
+    state: &AppState,
+    pack: Value,
+    project_id: &str,
+    chat: Option<&str>,
+) -> Result<Value> {
     let parcel = Parcel::of(pack)?;
     let server_id = state.metadata.server_id.as_str();
     let from = Place::of(&parcel.from);
@@ -343,7 +351,7 @@ pub(super) fn receive(state: &AppState, pack: Value, project_id: &str) -> Result
     };
     let row = durable::write(&db, |step| {
         ledger::receive(step, &incoming, |db| {
-            let id = DomainRepository::new(db, server_id).keep_session_id(project_id)?;
+            let id = DomainRepository::new(db, server_id).keep_session_id(project_id, chat)?;
             Ok((project_id.to_string(), id))
         })
     })?;

@@ -256,6 +256,16 @@ fn what_got_lost_there_is_sent_again() {
     script.carry(false).expect("arrived");
     assert_eq!(script.times("Old packAgain"), 1);
     assert_eq!(script.times("New receive"), 2);
+
+    // As another chat it isn't opened: the old computer gave its key for the first one.
+    let script = Script::new();
+    script.answer("New open", [no(NOT_KNOWN, "?")]);
+    let other = Ok(place("S2b", "G10"));
+    script.answer("New receive", [Ok(place("S2b", "G9")), other]);
+    assert!(matches!(script.carry(false), Err(Stopped::StaysThere(_))));
+    assert_eq!(script.times("New open"), 1);
+    assert_eq!(script.times("New drop"), 1);
+    assert_eq!(script.times("Old takeBack"), 1);
 }
 
 #[test]

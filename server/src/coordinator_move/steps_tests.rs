@@ -138,7 +138,7 @@ impl Computer {
     }
 
     fn receive(&self, parcel: &Parcel) -> Result<Value> {
-        arriving::receive(&self.state, json!(parcel), &self.project)
+        arriving::receive(&self.state, json!(parcel), &self.project, None)
     }
 
     fn let_go(&self, parcel: &Parcel, to: &Place) -> Result<String> {
@@ -494,4 +494,48 @@ async fn a_send_goes_through_after_a_start_ended_the_move() {
     assert!(send.try_lock().is_err(), "a send waits");
     assert!(old.may_start(&here));
     assert!(send.try_lock().is_ok(), "and goes through");
+}
+
+#[test]
+fn a_computer_that_lost_everything_gets_it_again_as_the_same_chat() {
+    let (old, lost) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &lost);
+    let there = place(&lost.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+
+    // Its database was put back to how it was before.
+    let mut new = Computer::new("S2b");
+    new.project = there.project_id.clone();
+    let folder = new.state.paths.app_data_dir.join("shop");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let row = params(json!({ "projectId": new.project, "name": "Shop", "path": folder }));
+    DomainRepository::new(&new.db(), "S2b")
+        .create_project(&row)
+        .expect("project");
+    let again = leaving::pack_again(&old.state, &old.db(), &parcel.move_id).expect("again");
+    let receive =
+        |chat: &str| arriving::receive(&new.state, again["pack"].clone(), &new.project, Some(chat));
+    // Another chat has the id by now: it can't be given to this one.
+    let taken = new.chat("Painter", json!({ "agentName": "claude" }));
+    assert!(receive(&taken.1).is_err());
+    assert_eq!(place(&receive(&there.session_id).expect("received")), there);
+    new.open(&parcel, &secret).expect("open");
+    old.close(&parcel, &there, &[]).expect("closed");
+}
+
+#[test]
+fn a_short_text_is_not_taken_for_a_part_of_a_word() {
+    let on = Computer::new("S1a");
+    let key = on.with_coordinator();
+    let db = on.db();
+    let typed = |text: &str| {
+        crate::session_chat_queue::put_moved_draft(&db, &key.0, &key.1, text).expect("typed");
+        arriving::type_on(&db, &key, "ok", None).expect("typed on");
+        crate::session_chat_queue::read_session_chat_draft_content(&db, &key.0, &key.1)
+            .expect("read")
+            .expect("some")
+    };
+    assert_eq!(typed("look"), "look\n\nok");
+    assert_eq!(typed("look\n\nok"), "look\n\nok");
 }

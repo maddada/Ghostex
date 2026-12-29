@@ -8,7 +8,8 @@ use std::time::Duration;
 use ghostex_gx_core::MachineId;
 use serde_json::{Value, json};
 
-use super::coordinator_carry::{Between, Side};
+use super::GxRpcError;
+use super::coordinator_carry::{Between, Side, is_missing};
 use super::coordinator_move::{ask_step, not_connected};
 use super::git::calls::Remote;
 use crate::GhostexGpuiApp;
@@ -25,19 +26,20 @@ pub(super) struct MovesLeft {
     again: bool,
 }
 
-struct Computer {
+/// A computer, and how it is asked.
+struct Computer<R> {
     name: String,
-    remote: Remote,
+    remote: R,
 }
 
 /// A computer and what it answered to `list`.
-struct Listed {
+struct Listed<R> {
     name: String,
-    remote: Remote,
+    remote: R,
     list: Value,
 }
 
-impl Listed {
+impl<R> Listed<R> {
     fn server_id(&self) -> &str {
         self.list["serverId"].as_str().unwrap_or_default()
     }
@@ -54,25 +56,32 @@ impl Listed {
 }
 
 /// Whether anything between the two may have to be done, with `old` the one a coordinator leaves.
-fn is_something(old: &Listed, new: &Listed) -> bool {
-    let copies = |of: &Listed| of.rows("copies").next().is_some();
+fn is_something<R>(old: &Listed<R>, new: &Listed<R>) -> bool {
+    let copies = |of: &Listed<R>| of.rows("copies").next().is_some();
     old.has("released", new) || new.has("received", old) || (copies(old) && copies(new))
 }
 
-/// Answers whether something is left for another time.
-async fn finish(computers: Vec<Computer>, executor: &gpui::BackgroundExecutor) -> bool {
+/// Answers whether something is left for another time. A computer that gives no answer now, as right
+/// after its connection was lost, may have any step of a move still to do.
+async fn finish<R: Clone>(
+    computers: Vec<Computer<R>>,
+    ask_step: &impl AsyncFn(R, Value) -> Result<Value, GxRpcError>,
+    wait: &impl AsyncFn(Duration),
+) -> bool {
     let mut listed = Vec::new();
+    let mut left = false;
     for Computer { name, remote } in computers {
-        // One without an answer, or from before coordinators could move, has nothing to finish now.
-        if let Ok(list) = ask_step(remote.clone(), json!({ "action": "list" })).await {
+        let list = ask_step(remote.clone(), json!({ "action": "list" })).await;
+        left |= is_missing(&list);
+        // One from before coordinators could move has none.
+        if let Ok(list) = list {
             listed.push(Listed { name, remote, list });
         }
     }
-    let by_server: HashMap<&str, &Remote> = listed
+    let by_server: HashMap<&str, &R> = listed
         .iter()
         .map(|computer| (computer.server_id(), &computer.remote))
         .collect();
-    let mut left = false;
     for old in &listed {
         for new in &listed {
             if old.server_id() == new.server_id() || !is_something(old, new) {
@@ -90,14 +99,14 @@ async fn finish(computers: Vec<Computer>, executor: &gpui::BackgroundExecutor) -
                         None => Err(not_connected()),
                     }
                 },
-                wait: async |time| executor.timer(time).await,
+                wait: async |time| wait(time).await,
             };
             left |= between.finish_what_was_left(&old.name).await;
         }
     }
     for home in &listed {
         for coordinator in home.rows("arrived") {
-            tell_workers(home.server_id(), coordinator, &by_server).await;
+            left |= tell_workers(home.server_id(), coordinator, &by_server, ask_step).await;
         }
     }
     left
@@ -109,8 +118,15 @@ fn chat_ref(server: &str, chat: &Value) -> String {
     format!("{server}:{project}:{session}")
 }
 
-/// Its workers on other computers name it as it is called now, where those are connected.
-async fn tell_workers(home: &str, coordinator: &Value, by_server: &HashMap<&str, &Remote>) {
+/// Its workers on other computers name it as it is called now, where those are connected. Answers
+/// whether one of them gave no answer.
+async fn tell_workers<R: Clone>(
+    home: &str,
+    coordinator: &Value,
+    by_server: &HashMap<&str, &R>,
+    ask_step: &impl AsyncFn(R, Value) -> Result<Value, GxRpcError>,
+) -> bool {
+    let mut left = false;
     let before = &coordinator["other"];
     let from = chat_ref(before["serverId"].as_str().unwrap_or_default(), before);
     let to = chat_ref(home, coordinator);
@@ -121,15 +137,15 @@ async fn tell_workers(home: &str, coordinator: &Value, by_server: &HashMap<&str,
                 "action": "follow", "from": from, "to": to,
                 "projectId": worker["projectId"], "sessionId": worker["sessionId"],
             });
-            // Told again the next time.
-            let _ = ask_step((*remote).clone(), follow).await;
+            left |= is_missing(&ask_step((*remote).clone(), follow).await);
         }
     }
+    left
 }
 
 impl GhostexGpuiApp {
     /// This computer and those connected to it now.
-    fn computers_for_moves(&self) -> Vec<Computer> {
+    fn computers_for_moves(&self) -> Vec<Computer<Remote>> {
         let others = self.gx_store.remote.clients.keys();
         let machines = others.map(|id| MachineId::Remote(id.clone()));
         std::iter::once(MachineId::Local)
@@ -166,7 +182,8 @@ impl GhostexGpuiApp {
                     return;
                 };
                 let alone = computers.len() < 2;
-                let left = !alone && finish(computers, &executor).await;
+                let wait = async |time| executor.timer(time).await;
+                let left = !alone && finish(computers, &ask_step, &wait).await;
                 let Ok(again) = this.update(cx, |this, _| {
                     let moves = &mut this.gx_store.coordinator_moves_left;
                     moves.running = left || moves.again;
@@ -189,10 +206,10 @@ impl GhostexGpuiApp {
 mod tests {
     use super::*;
 
-    fn listed(server: &str, unfinished: Value, copies: Value) -> Listed {
+    fn listed(server: &str, unfinished: Value, copies: Value) -> Listed<()> {
         Listed {
             name: server.to_string(),
-            remote: None,
+            remote: (),
             list: json!({ "serverId": server, "unfinished": unfinished, "copies": copies }),
         }
     }
@@ -227,5 +244,53 @@ mod tests {
             &listed("S1a", json!([]), copy()),
             &listed("S2b", json!([]), copy())
         ));
+    }
+
+    #[test]
+    fn a_move_is_finished_once_the_lost_computer_answers_again() {
+        use std::cell::{Cell, RefCell};
+
+        for silent in ["S1a", "S2b"] {
+            let connected = Cell::new(false);
+            let asked = RefCell::new(Vec::new());
+            let ask = async |server: &'static str, step: Value| {
+                let action = step["action"].as_str().unwrap_or_default().to_string();
+                if server == silent && !connected.get() {
+                    return Err(not_connected());
+                }
+                asked.borrow_mut().push(format!("{server} {action}"));
+                let closed = asked.borrow().iter().any(|step| step == "S1a close");
+                Ok(match (server, action.as_str()) {
+                    (_, "list") if closed => json!({ "serverId": server }),
+                    ("S1a", "list") => json!({ "serverId": server, "unfinished": [{
+                        "moveId": "m1", "side": "old", "state": "released", "seal": "s",
+                        "projectId": "P1", "sessionId": "G1", "counts": {},
+                        "other": { "serverId": "S2b", "projectId": "P1", "sessionId": "G9" },
+                    }] }),
+                    ("S2b", "list") => json!({ "serverId": server, "unfinished": [{
+                        "moveId": "m1", "side": "new", "state": "received",
+                        "projectId": "P1", "sessionId": "G9", "other": { "serverId": "S1a" },
+                    }] }),
+                    (_, "handOver") => json!({ "key": "the key" }),
+                    (_, "mail") => json!({ "messages": [] }),
+                    _ => json!({}),
+                })
+            };
+            let pass = || {
+                let computers = ["S1a", "S2b"].map(|server| Computer {
+                    name: server.to_string(),
+                    remote: server,
+                });
+                futures::executor::block_on(finish(computers.into(), &ask, &async |_| {}))
+            };
+            assert!(pass(), "{silent} is silent, so it is tried again");
+            assert!(!asked.borrow().iter().any(|step| step == "S2b open"));
+            connected.set(true);
+            assert!(!pass(), "{silent} is back, and it is finished");
+            let asked = asked.borrow();
+            for step in ["S2b open", "S1a close"] {
+                assert_eq!(asked.iter().filter(|it| *it == step).count(), 1, "{step}");
+            }
+        }
     }
 }

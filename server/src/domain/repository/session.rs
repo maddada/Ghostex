@@ -309,8 +309,24 @@ impl<'a> DomainRepository<'a> {
     }
 
     /// Gives out an id for a session whose row comes later ([`Self::insert_kept_session`]). Nothing else gets it. In the caller's transaction.
-    pub(crate) fn keep_session_id(&self, project_id: &str) -> DomainResult<String> {
-        let session_id = self.create_unique_session_id(project_id)?;
+    /// `wanted` is the one it has to be, refused when it isn't free.
+    pub(crate) fn keep_session_id(
+        &self,
+        project_id: &str,
+        wanted: Option<&str>,
+    ) -> DomainResult<String> {
+        let session_id = match wanted {
+            None => self.create_unique_session_id(project_id)?,
+            Some(id) => {
+                let given_out = self.given_out_session_ids(project_id)?.contains(id);
+                if given_out || self.session_id_in_use(id)? {
+                    return Err(DomainStateError::bad_request(
+                        "That session's id belongs to another one on this computer.",
+                    ));
+                }
+                id.to_string()
+            }
+        };
         self.record_id_allocation("session", project_id, &session_id, &now_iso())?;
         Ok(session_id)
     }

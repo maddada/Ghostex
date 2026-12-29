@@ -10837,5 +10837,14 @@
  "There is no other computer yet.": "Другого компьютера пока нет.",
  "This project isn't there": "Этого проекта там нет",
  "the other computer": "другой компьютер",
- "{name} didn't move": "{name}: не удалось переместить"
+ "{name} didn't move": "{name}: не удалось переместить",
+ "Update Ghostex on {computer} first.": "Сначала обновите Ghostex на компьютере {computer}.",
+ "{computer} doesn't answer. Nothing moved.": "{computer} не отвечает. Ничего не перемещено.",
+ "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "Соединение с {computer} потеряно. Координатор продолжит работу там в течение пяти минут.",
+ "another computer": "другой компьютер",
+ "{computer} isn't connected to every computer this coordinator's workers run on. Connect it to them first.": "{computer} подключён не ко всем компьютерам, где работают исполнители этого координатора. Сначала подключите его к ним.",
+ "This coordinator has a worker on {other}. Turn on Agent access between {computer} and {other} first, so it can lead it from there.": "У этого координатора есть исполнитель на компьютере {other}. Сначала включите доступ агентов между {computer} и {other}, чтобы он мог руководить им оттуда.",
+ "{computer} couldn't read “{worker}” on {other}. Try again in a moment.": "{computer} не может прочитать «{worker}» на компьютере {other}. Повторите попытку чуть позже.",
+ "The other computer lost what it had of this coordinator.": "Другой компьютер потерял данные этого координатора.",
+ "{name} is on {computer} now": "{name} теперь на компьютере {computer}"
 }
