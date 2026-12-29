@@ -1141,7 +1141,7 @@ mod tests {
             let mut lines = Vec::new();
             for idx in 1..=45 {
                 let parent = if idx == 1 {
-                    Value::Null
+                    serde_json::Value::Null
                 } else {
                     json!(format!("u-{}", idx - 1))
                 };
@@ -1216,7 +1216,7 @@ mod tests {
                 let mut lines = Vec::new();
                 for idx in 1..=45 {
                     let parent = if idx == 1 {
-                        Value::Null
+                        serde_json::Value::Null
                     } else {
                         json!(format!("u-{}", idx - 1))
                     };
