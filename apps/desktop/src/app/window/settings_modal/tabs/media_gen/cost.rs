@@ -46,7 +46,7 @@ impl MediaGenTab {
             EACH_FIELD,
             media.config.confirm_above_usd,
             MOST_EACH,
-            "each",
+            ghostex_i18n::tr("each"),
             |page: &mut Self, usd, cx| {
                 page.change_config(json!({ "confirmAboveUsd": usd }), cx);
             },

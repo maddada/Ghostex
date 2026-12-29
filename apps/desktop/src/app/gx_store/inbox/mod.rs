@@ -98,11 +98,70 @@ pub(crate) struct HeldInboxAnswer {
     /// What was done, and on the next line what it was done to (`done_words`).
     pub(crate) words: String,
     until: Instant,
-    /// What the reader wrote, when this was a reply or a comment, and in which box.
-    reply: Option<(InboxWrite, String)>,
+    /// What the reader wrote and ticked, when this was a reply or a comment, and in which box.
+    reply: Option<UnsentReply>,
     /// The word of a computer's list that says it can bring these back after their wait too:
     /// `restores` for what was only seen, `restoresClosed` for snoozed and dismissed.
     way_back: Option<&'static str>,
+}
+
+/// What was written and ticked on an item and reached nobody.
+#[derive(Clone, Debug)]
+pub(crate) struct UnsentReply {
+    /// The box it was written in.
+    pub(crate) write: InboxWrite,
+    pub(crate) words: String,
+    pub(crate) picks: Vec<String>,
+}
+
+impl UnsentReply {
+    /// What `command` carries of the reader's own: a picked answer has words of its own in `text`,
+    /// for the agent, and theirs in `note`.
+    fn of(command: &Value) -> Option<Self> {
+        let replies = command["type"] == ghostex_gx_chat_core::extras::inbox_catch_up::items::REPLY;
+        let picks = command["picks"].as_array().into_iter().flatten();
+        let picks: Vec<String> = picks
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        let words = &command[if replies { "text" } else { "note" }];
+        let words = words.as_str().unwrap_or_default().to_string();
+        let write = if replies && command["comment"] == true {
+            InboxWrite::Comment
+        } else if !words.is_empty() {
+            InboxWrite::Reply
+        } else if !picks.is_empty() {
+            InboxWrite::Ticks
+        } else {
+            return None;
+        };
+        Some(Self {
+            write,
+            words,
+            picks,
+        })
+    }
+}
+
+/// Marks a reply for an older Ghostex, which takes ticks or words but not both. Only this app reads
+/// it: until it goes out, the command keeps the two apart for an Undo.
+pub(crate) const AS_WORDS: &str = "asWords";
+
+/// `command` as its computer gets it.
+fn as_sent(mut command: Value) -> Value {
+    let Some(reply) = command.as_object_mut() else {
+        return command;
+    };
+    if reply.remove(AS_WORDS).is_some() {
+        let picks = reply.remove("picks").unwrap_or_default();
+        let picks: Vec<&str> = (picks.as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        let note = reply["text"].as_str().unwrap_or_default();
+        let words = ghostex_gx_protocol::answer_in_words(&picks.join(", "), note);
+        reply.insert("text".into(), json!(words));
+    }
+    command
 }
 
 /// The two lines of an Undo notice, "Sent: The street" and the item's title.
@@ -137,8 +196,8 @@ pub(crate) struct InboxHost {
     leaving: Vec<InboxItemRef>,
     asked: Vec<asked::AskedPage>,
     held: Vec<HeldInboxAnswer>,
-    /// The words of the replies that were taken back or did not go through, for their boxes.
-    unsent: Vec<(InboxItemRef, (InboxWrite, String))>,
+    /// The replies that were taken back or did not go through, for their items.
+    unsent: Vec<(InboxItemRef, UnsentReply)>,
     /// The items whose account this device can't sign in, and the words that say where to.
     sign_in_there: Vec<(InboxItemRef, String)>,
     /// The presses of Snooze all that were undone, for the ones still going out.
@@ -197,10 +256,10 @@ impl InboxHost {
         self.held.drain(..over);
     }
 
-    /// Keeps the words of a reply to `item` that nobody got.
-    fn keep_words(&mut self, item: &InboxItemRef, words: (InboxWrite, String)) {
+    /// Keeps a reply to `item` that nobody got.
+    fn keep_unsent(&mut self, item: &InboxItemRef, reply: UnsentReply) {
         self.unsent.retain(|(own, _)| own != item);
-        self.unsent.push((item.clone(), words));
+        self.unsent.push((item.clone(), reply));
     }
 
     /// What was done before the page was left is not named again.
@@ -475,17 +534,7 @@ impl GhostexGpuiApp {
         let wait_ms = if undo.is_some() { wait.as_millis() } else { 0 };
         let way_back = answers.iter().all(is_seen).then_some("restores");
         let reply = match answers.as_slice() {
-            // An answer that was picked carries words of its own, for the agent.
-            [answer]
-                if answer.command["type"]
-                    == ghostex_gx_chat_core::extras::inbox_catch_up::items::REPLY =>
-            {
-                let write = match answer.command["comment"] == true {
-                    true => InboxWrite::Comment,
-                    false => InboxWrite::Reply,
-                };
-                (answer.command["text"].as_str()).map(|words| (write, words.to_string()))
-            }
+            [answer] => UnsentReply::of(&answer.command),
             _ => None,
         };
         let mut held = Vec::new();
@@ -502,7 +551,7 @@ impl GhostexGpuiApp {
                 "sessionId": session.session_id,
                 "item": answer.item.item,
                 "offer": answer.offer,
-                "command": answer.command,
+                "command": as_sent(answer.command),
                 "answerId": answer_id,
                 "waitMs": wait_ms as u64,
             });
@@ -586,19 +635,19 @@ impl GhostexGpuiApp {
     fn gx_store_let_go_of_held(&mut self, item: &InboxItemRef, left: &[InboxItemRef]) {
         let host = &mut self.gx_store.inbox;
         let mut over = Vec::new();
-        let mut words = None;
+        let mut reply = None;
         // Several at once that still wait have sent none.
         for held in (host.held.iter_mut()).filter(|held| !held.answers.is_empty()) {
             held.answers
                 .retain(|(_, own)| own != item && !left.contains(own));
             if held.answers.is_empty() {
                 over.push(held.id.clone());
-                words = held.reply.take().or(words);
+                reply = held.reply.take().or(reply);
             }
         }
         host.held.retain(|held| !over.contains(&held.id));
-        if let Some(words) = words {
-            host.keep_words(item, words);
+        if let Some(reply) = reply {
+            host.keep_unsent(item, reply);
         }
         if let Some(open) = &mut host.run {
             for sent in &over {
@@ -636,8 +685,8 @@ impl GhostexGpuiApp {
         }
         host.leaving
             .retain(|leaving| !held.answers.iter().any(|(_, item)| item == leaving));
-        if let (Some(words), [(_, item)]) = (held.reply, held.answers.as_slice()) {
-            host.keep_words(item, words);
+        if let (Some(reply), [(_, item)]) = (held.reply, held.answers.as_slice()) {
+            host.keep_unsent(item, reply);
         }
         let mut undos: BTreeMap<MachineId, Vec<Value>> = BTreeMap::new();
         for (answer_id, item) in held.answers {
