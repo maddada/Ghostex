@@ -15,7 +15,7 @@
 //! SEE-ALSO: apps/desktop/src/app/native_chat/coordinator_board/ (the side panel),
 //! apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx (the phone's sheet).
 
-use ghostex_gx_protocol::{answer_in_words, answer_with_note, note_beside, out_of_words};
+use ghostex_gx_protocol::{answer_in_words, answer_with_note, note_beside};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

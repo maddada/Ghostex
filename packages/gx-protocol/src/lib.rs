@@ -79,9 +79,7 @@ pub mod tri;
 pub mod worktree_name;
 pub mod year_sign_in;
 
-pub use answer_note::{
-    answer_in_words, answer_to_note, answer_with_note, note_beside, out_of_words, split_note,
-};
+pub use answer_note::{answer_in_words, answer_to_note, answer_with_note, note_beside, split_note};
 pub use chat::*;
 pub use client_message::*;
 pub use coordinator::*;

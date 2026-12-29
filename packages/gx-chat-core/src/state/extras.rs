@@ -197,6 +197,9 @@ pub struct PanelsState {
     /// of that same attempt and cleared once delivered (or rejected before recording) so a later
     /// completion after reopening gets a fresh delivery id.
     pub board_answer_delivery_ids: std::collections::BTreeMap<String, String>,
+    /// What the user wrote beside an answer that went to an older gxserver as one text, by its
+    /// card: refused, only this goes back in the Reply.
+    pub board_answer_notes: std::collections::BTreeMap<String, String>,
     /// The bubble each card's answer is drawn as from the press until its message is delivered:
     /// its id in `pending.sends`, or `None` for one that belongs in another chat
     /// (`coordinator_board::draw_answers`).
@@ -315,6 +318,7 @@ impl Default for PanelsState {
             board_answer_sends: Default::default(),
             board_answer_unsent: Default::default(),
             board_answer_delivery_ids: Default::default(),
+            board_answer_notes: Default::default(),
             board_answer_bubbles: Default::default(),
             board_answer_generation: 0,
             board_answer_calls: Default::default(),

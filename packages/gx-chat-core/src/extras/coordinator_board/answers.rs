@@ -91,7 +91,10 @@ pub fn answer(
             json!(format!("{} {}: {words}", field("item"), field("ask"))),
         );
         reply.insert("label".into(), json!(words));
-        return answer(state, &reply, request_id);
+        let sent = answer(state, &reply, request_id)?;
+        let notes = &mut state.extras.panels.board_answer_notes;
+        notes.insert(field("key").to_string(), note.to_string());
+        return Some(sent);
     }
     let several = format!("{} {}: {joined}", field("item"), field("ask"));
     let (key, item) = (field("key"), field("item"));
@@ -140,6 +143,7 @@ pub fn answer(
         answer_send_id(&state.identity.session_id, key, &answer, &salt)
     });
     let panels = &mut state.extras.panels;
+    panels.board_answer_notes.remove(key);
     panels
         .board_answers
         .insert(key.to_string(), label.to_string());
@@ -491,8 +495,6 @@ pub(in crate::extras) fn reply_failed(
     label: &str,
     message: &str,
 ) -> crate::effect::Effect {
-    // The picks are still ticked on the card.
-    let label = out_of_words(label).map_or(label, |(_, note)| note);
     crate::effect::Effect::HostAction {
         action: "workReplyFailed".to_string(),
         params: Box::new(json!({ "key": key, "text": label, "message": message })),
@@ -577,6 +579,9 @@ pub fn settle_answer(
                 message: message.clone(),
             }];
             let note = call.as_ref().and_then(|call| call["note"].as_str());
+            // The picks are still ticked on the card.
+            let joined = state.extras.panels.board_answer_notes.get(&key);
+            let note = note.or(joined.map(String::as_str));
             if let Some(words) = note.or(reply.then_some(label.as_str())) {
                 effects.push(reply_failed(&key, words, &message));
             }
@@ -610,7 +615,8 @@ fn settle_answer_message(
                 level: "error".to_string(),
                 message: message.clone(),
             }];
-            if let Some(words) = written {
+            let joined = panels.board_answer_notes.get(key).map(String::as_str);
+            if let Some(words) = joined.or(written) {
                 effects.push(reply_failed(key, words, &message));
             }
             effects
