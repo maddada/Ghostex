@@ -1,11 +1,11 @@
 use crate::json::opt;
-use crate::rows::{Page, Section, row, section};
+use crate::rows::{row, section, Page, Section};
 
 /// Every section of Settings > Devices with the name of the page that shows it, in page order.
 ///
 /// CDXC:Settings 2026-12-28 DECISION: User, of Settings > Devices: "if we can somehow look at the layout there to make it make more sense and the actions are clearer". From three drawings they picked one list of your devices instead of seven pages: Your devices (the map, the computers, the phones, this computer's screen), Ways to connect, and Remote screen once it is on. Supersedes the seven pages of 2026-12-24 (Overview, Pairing & access, Saved computers, This computer, Tailscale, Remote screen, Advanced). The sections keep their ids, so links, saved navigation and searches still land on what they name (`OLD_SETTINGS_PAGES`).
 /// SEE-ALSO: apps/desktop/src/app/window/settings_modal/model.rs (`SettingsTabId::devices_page_of`).
-pub const DEVICES_PAGES: [(&str, &str); 7] = [
+pub const DEVICES_PAGES: [(&str, &str); 8] = [
     ("yourComputers", YOUR_DEVICES),
     ("remoteMachines", YOUR_DEVICES),
     ("currentMachine", YOUR_DEVICES),
@@ -13,6 +13,7 @@ pub const DEVICES_PAGES: [(&str, &str); 7] = [
     ("tailscale", WAYS_TO_CONNECT),
     ("remoteAdvanced", WAYS_TO_CONNECT),
     ("remoteScreen", "Remote screen"),
+    ("outsideApps", "Apps"),
 ];
 const YOUR_DEVICES: &str = "Your devices";
 const WAYS_TO_CONNECT: &str = "Ways to connect";
@@ -37,6 +38,7 @@ pub(crate) fn page() -> Page {
             remote_machines(),
             remote_screen(),
             remote_advanced(),
+            outside_apps(),
         ],
     }
 }
@@ -136,6 +138,19 @@ pub(crate) fn remote_screen() -> Section {
             row("remoteScreenShareClipboard", "Share the clipboard", "Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both."),
             row("remoteScreenReverseMouseScroll", "Reverse mouse scrolling", "Flips the mouse wheel while you view another computer's screen from this one."),
             row("remoteScreenReverseTrackpadScroll", "Reverse trackpad scrolling", "Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad."),
+        ],
+    )
+}
+
+pub(crate) fn outside_apps() -> Section {
+    section(
+        "outsideApps",
+        "Apps that can use Ghostex",
+        vec![
+            row("outsideApps", "Your apps", "Claude, ChatGPT, Grok Bot, Poke, Muse, Instinct, OpenClaw, Hermes Agent or another app with MCP can look at your chats and, if you allow it, send messages and start chats. Each row says what the app may do; change it, switch it off or remove it there."),
+            row("outsideAppsOn", "Let other apps in", "Off closes the address for all connected apps. On again, they come back by themselves."),
+            row("outsideAppsWay", "Address", "How the apps reach this computer: Ghostex's tunnel or your own address."),
+            row("outsideAppsLog", "What apps did", "Every message an app sent, every chat it started and every change to its access is in the activity log."),
         ],
     )
 }

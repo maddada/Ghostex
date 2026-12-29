@@ -54,7 +54,7 @@ pub(crate) type ConnectAppCalls = Rc<dyn Fn(Value, &mut App) -> Task<ConnectAppA
 pub(crate) enum ConnectAppCommand {
     Copied,
     OpenUrl(String),
-    /// Settings > Devices, where the connected apps are.
+    /// Settings > Devices > Apps.
     OpenSettings,
     Closed,
 }
@@ -1009,7 +1009,10 @@ impl GpuiConnectAppWindow {
                     },
                     cx,
                 ))
-                .child(modal_hint(&p, what_it_may(self.level))),
+                .child(modal_hint(
+                    &p,
+                    ghostex_gx_core::outside_apps::what_it_may(LEVELS[self.level].0),
+                )),
         );
         body = body.child(
             v_flex()
@@ -1056,7 +1059,7 @@ impl GpuiConnectAppWindow {
             .child(self.line(what_to_ask(index.unwrap_or(0))))
             .child(modal_hint(
                 &p,
-                "Change what it may do, or remove it, in Settings > Devices.",
+                "Change what it may do, or remove it, in Settings > Devices > Apps.",
             ))
             .into_any_element()
     }
@@ -1159,23 +1162,6 @@ impl GpuiConnectAppWindow {
             ]),
             Stage::Finishing => modal_footer(vec![button("connect-app-close", "Close", cx)]),
             _ => modal_footer(vec![button("connect-app-cancel", "Cancel", cx)]),
-        }
-    }
-}
-
-/// What a level means, said before the user approves it.
-///
-/// CDXC:OutsideApps 2026-12-30 DECISION: the PM for the user: the window says in plain words that an app that may send messages can ask chats to do things, also to read files and tell it what is in them. The security review added that a chat can reach other projects.
-pub(crate) fn what_it_may(level: usize) -> &'static str {
-    match level {
-        0 => {
-            "See your projects and chats, read their latest messages and your Inbox. What it reads leaves this computer."
-        }
-        1 => {
-            "Also send messages to your chats and answer their questions. It can ask your chats to do things, also to read files and tell it what is in them. A chat can also reach other projects. Chats that skip permissions, or that Autopilot answers for, take a message only after your yes; chats on Auto take it right away."
-        }
-        _ => {
-            "Also start new chats, which ask you before they do something. It can ask your chats to do things, also to read files and tell it what is in them. A chat can also reach other projects."
         }
     }
 }

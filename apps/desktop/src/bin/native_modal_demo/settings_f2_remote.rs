@@ -57,6 +57,8 @@ struct RemoteFixture {
     screen: Value,
     /// `/api/remoteScreenMicStatus` (tabs/remote/remote_screen_mic.rs).
     mic_status: Value,
+    /// `/api/outsideApps` (tabs/remote/outside_apps.rs).
+    apps: Value,
 }
 
 thread_local! {
@@ -233,6 +235,7 @@ fn fixture_for(state: &str) -> RemoteFixture {
         _ => json!({ "phase": phase }),
     });
     RemoteFixture {
+        apps: outside_apps(state),
         screen: json!({
             "enabled": !is_screen_off(state),
             "helperInstalled": part.is_none(),
@@ -327,6 +330,30 @@ fn fixture_for(state: &str) -> RemoteFixture {
     }
 }
 
+/// The apps that may use Ghostex: `remote-apps`, `-none`, `-off`, `-lost`, `-own`, `-change`,
+/// `-remove`.
+fn outside_apps(state: &str) -> Value {
+    let now = chrono::Utc::now().timestamp_millis();
+    let apps = json!([
+        { "id": "claude", "name": "Claude", "kind": "claude", "level": "send", "projects": ["shop", "docs"], "enabled": true, "signedIn": true, "lastUsedAtMs": now - 120_000 },
+        { "id": "grok", "name": "Grok Bot", "kind": "grok-bot", "level": "look", "projects": "all", "enabled": true, "signedIn": true, "lastUsedAtMs": now - 7_200_000 },
+        { "id": "own", "name": "Home assistant", "kind": "other", "level": "start", "projects": ["shop"], "enabled": false, "signedIn": false, "lastUsedAtMs": null },
+    ]);
+    json!({
+        "on": state != "remote-apps-off" && state != "remote-apps-none",
+        "way": if state == "remote-apps-own" { "own" } else { "tunnel" },
+        "ownAddress": "https://ghostex.example.com",
+        "addressLost": state == "remote-apps-lost",
+        "apps": if state == "remote-apps-none" { json!([]) } else { apps },
+        "fromNewer": [],
+        "projects": [
+            { "id": "shop", "name": "Shop" },
+            { "id": "docs", "name": "Docs" },
+            { "id": "site", "name": "Website" },
+        ],
+    })
+}
+
 fn is_remote_state(state: &str) -> bool {
     state == "remote" || state.starts_with("remote-")
 }
@@ -399,6 +426,7 @@ fn page_of(state: &str) -> &'static str {
         {
             "remoteScreen"
         }
+        state if state.starts_with("remote-apps") => "outsideApps",
         _ => "remote",
     }
 }
@@ -481,6 +509,7 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                 Ok(json!({ "status": fixture.easy_connect }))
             }
             "/api/remoteAccessStatus" => Ok(fixture.access.clone()),
+            "/api/outsideApps" => Ok(fixture.apps.clone()),
             "/api/remoteScreenStatus" => Ok(fixture.screen.clone()),
             "/api/remoteScreenMicStatus" => Ok(fixture.mic_status.clone()),
             ep @ ("/api/remoteScreenMicInstall" | "/api/remoteScreenMicReload") => {

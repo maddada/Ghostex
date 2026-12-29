@@ -39,6 +39,7 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "remote",
     "easyConnect",
     "remoteScreen",
+    "outsideApps",
     "sync",
     "collab",
     "sharing",

@@ -47,6 +47,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("remote", "Click a computer to change its name, icon or settings."),
     ("easyConnect", "How your phones and other computers reach this one. Easy Connect is enough for most people."),
     ("remoteScreen", "See and control this computer's screen from your other devices."),
+    ("outsideApps", "Ask Claude, Grok Bot and other apps about your chats, or let them send messages and start chats."),
     ("sync", "Carry Spaces, settings, skills and agents between your computers."),
     ("projects", "How each project is set up, and what they all share."),
     ("about", "Your version, links and privacy."),

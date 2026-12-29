@@ -41,7 +41,7 @@ impl GhostexGpuiApp {
             }
             ConnectAppCommand::OpenSettings => {
                 app.release_native_app_modal_window(GpuiAppModalKind::ConnectApp, cx);
-                app.open_gpui_settings_remote_section(None, cx);
+                app.open_gpui_settings_remote_section(Some("outsideApps"), cx);
             }
             ConnectAppCommand::Closed => {
                 app.release_native_app_modal_window(GpuiAppModalKind::ConnectApp, cx);

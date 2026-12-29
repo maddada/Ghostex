@@ -52,6 +52,7 @@ pub mod menu_letters;
 pub mod navigation_history;
 mod notification_feed;
 mod notification_feeds;
+pub mod outside_apps;
 mod overlay;
 mod page_answer_notices;
 pub mod pending_actions;

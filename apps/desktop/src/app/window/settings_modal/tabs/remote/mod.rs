@@ -41,6 +41,7 @@ mod easy_connect;
 mod machine_dialog_list;
 mod machines;
 mod model;
+mod outside_apps;
 mod pair_again;
 mod paired_devices;
 mod reach;
@@ -255,6 +256,8 @@ pub(crate) struct RemoteTab {
     /// Each computer's server links (Paired computers, server_links.rs): `""` is this computer.
     computer_menu: Option<String>,
     server_links: HashMap<String, server_links::LinksView>,
+    /// The apps outside Ghostex that may use it (outside_apps.rs).
+    outside_apps: outside_apps::OutsideAppsView,
     /// This computer's Remote screen (remote_screen.rs).
     pub(super) remote_screen: remote_screen::RemoteScreenView,
     /// This computer's Remote screen virtual microphone row (remote_screen_mic.rs).
@@ -423,6 +426,7 @@ impl RemoteTab {
             machine_dialog: None,
             computer_menu: None,
             server_links: HashMap::new(),
+            outside_apps: Default::default(),
             remote_screen: Default::default(),
             remote_screen_mic: Default::default(),
             remote_screen_machines: HashSet::new(),
@@ -723,6 +727,7 @@ impl RemoteTab {
         }
         self.slow_in_flight = true;
         self.refresh_server_links(None, cx);
+        self.refresh_outside_apps(cx);
         self.refresh_remote_screen(cx);
         self.rpc(
             "/api/securityUpgradeNotice",
@@ -1210,6 +1215,7 @@ impl RemoteTab {
                 self.scroll_to("remoteAdvanced", cx);
             }
             "remote-add-machine" => self.open_machine_dialog(None, window, cx),
+            state if state.starts_with("remote-apps") => self.preview_outside_apps(state),
             "remote-edit-machine-advanced" => {
                 machines::preview_open_dialog_advanced(self);
             }
@@ -1282,6 +1288,14 @@ impl Render for RemoteTab {
                         sections
                             .into_iter()
                             .map(|section| PageBlock::section("remoteScreen", section)),
+                    );
+                }
+                SettingsTabId::DevicesApps => {
+                    let sections = outside_apps::outside_apps_sections(self, &t, cx);
+                    blocks.extend(
+                        sections
+                            .into_iter()
+                            .map(|section| PageBlock::section("outsideApps", section)),
                     );
                 }
                 // The app draws this one itself, so among several pages' results it is a line.
