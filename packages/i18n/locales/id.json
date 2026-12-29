@@ -10805,5 +10805,19 @@
  "Ask the agent for the file's full path, then download that.": "Minta jalur lengkap file kepada agen, lalu unduh dari situ.",
  "Ghostex can't play this kind of file": "Ghostex tidak dapat memutar jenis file ini",
  "Download it to play it on this computer.": "Unduh untuk memutarnya di komputer ini.",
- "Open it on {computer}.": "Buka di {computer}."
+ "Open it on {computer}.": "Buka di {computer}.",
+ "Check out Flow mode": "Lihat mode Flow",
+ "Classic goes away in a coming version.": "Klasik akan dihapus di versi mendatang.",
+ "Classic goes away in a coming version. Write what you still need it for.": "Klasik akan dihapus di versi mendatang. Tulis untuk apa Anda masih membutuhkannya.",
+ "From now on you find it here.": "Mulai sekarang Anda menemukannya di sini.",
+ "Hide it. It stays in the sidebar's menu.": "Sembunyikan. Tetap ada di menu bilah sisi.",
+ "It could not be sent. Your text is still here.": "Tidak dapat dikirim. Teks Anda masih ada di sini.",
+ "It is issue #{number} on GitHub now. You can follow it there.": "Sekarang menjadi issue #{number} di GitHub. Anda bisa mengikutinya di sana.",
+ "Something keeps me on Classic": "Ada yang membuat saya tetap di Klasik",
+ "Thank you, it is sent": "Terima kasih, sudah terkirim",
+ "What do you miss in Flow, or what does it do worse?": "Apa yang kurang di Flow, atau apa yang lebih buruk?",
+ "What keeps you on Classic?": "Apa yang membuat Anda tetap di Klasik?",
+ "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Chat Anda berdampingan, tidak lagi di balik tab, dengan file, perubahan, dan halaman web di sebelahnya.",
+ "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Teks Anda akan terbuka untuk umum di GitHub, dengan versi Ghostex dan sistem Anda. Tidak ada hal lain yang dikirim.",
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Saat beralih, chat, proyek, Space, sematan, dan pengaturan Anda tetap ada. Selama Klasik masih ada, Anda bisa kembali: matikan Flow di Pengaturan > Flow."
 }
