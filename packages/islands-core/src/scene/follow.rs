@@ -110,6 +110,7 @@ impl Scene {
     /// in view is not one of its own.
     pub fn show_space(&mut self, rows: &[Row], to: Option<LaneId>) {
         self.drag_cancel();
+        self.resize_drop();
         self.finish_swipe();
         self.put_in_rows(rows, false);
         self.lanes.end_walk();
@@ -194,6 +195,7 @@ impl Scene {
             return false;
         }
         self.drag_cancel();
+        self.resize_drop();
         self.finish_swipe();
         let focused = self.lanes.current().and_then(|l| l.focused());
         let focused = focused.map(|t| t.content().id);

@@ -413,6 +413,10 @@ impl Scene {
             self.relayout(true);
             return true;
         }
+        if self.lanes.current().is_some_and(|lane| lane.id == at) {
+            // While the numbers of the columns beside the gap still fit.
+            self.resize_drop();
+        }
         self.fade_out(id);
         let Some(lane) = self.lanes.get_mut(at) else {
             return false;

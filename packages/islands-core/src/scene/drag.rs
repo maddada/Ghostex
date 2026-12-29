@@ -744,6 +744,15 @@ impl Scene {
             return;
         };
         let columns = &mut lane.columns;
+        let there = match r {
+            Resize::Columns { left, right, .. } => left.max(right) < columns.len(),
+            Resize::Stack { col, above, .. } => columns
+                .get(col)
+                .is_some_and(|column| above + 1 < column.tiles.len()),
+        };
+        if !there {
+            return;
+        }
         // Columns that fill the view exactly share it (`lane_layout`). They keep what they got, or
         // these two would change what the others get.
         if let Resize::Columns { room, fits, .. } = r
