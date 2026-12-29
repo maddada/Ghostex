@@ -44,6 +44,7 @@ impl GhostexGpuiApp {
         &mut self,
         extension_id: &str,
         project_id: Option<&str>,
+        session_id: Option<&str>,
         mode: ExtensionViewOpenMode,
         switch_project: bool,
         cx: &mut gpui::Context<Self>,
@@ -69,6 +70,9 @@ impl GhostexGpuiApp {
             .or_else(|| active_project.clone())
             .ok_or_else(|| "No project is open in Ghostex.".to_string())?;
         let on_screen = active_project.as_deref() == Some(project_id.as_str());
+        let by = flow
+            .then(|| self.island_of_session(&project_id, session_id?, cx))
+            .flatten();
         let scope_key = extension_view_scope_key(id.as_str());
         let allowed_here = if on_screen {
             self.in_strip_project(|this| this.titlebar_mode_available(view))
@@ -95,7 +99,7 @@ impl GhostexGpuiApp {
             value
         };
         let showing = match flow {
-            true => self.islands_view_on_screen(view, &project_id),
+            true => self.islands_view_on_screen(view, &project_id, by, cx),
             false => on_screen && self.active_mode == view,
         };
         if showing {
@@ -104,7 +108,7 @@ impl GhostexGpuiApp {
         match mode {
             ExtensionViewOpenMode::Ask => Ok(answer(false, json!({ "needsAsk": true }))),
             ExtensionViewOpenMode::Background if flow => {
-                if !self.islands_open_view_unshown(view, &project_id, cx) {
+                if !self.islands_open_view_unshown(view, &project_id, by, cx) {
                     return Err("Nothing of that project is open in Ghostex.".to_string());
                 }
                 Ok(answer(false, json!({ "background": true })))
@@ -116,7 +120,11 @@ impl GhostexGpuiApp {
                 Ok(answer(false, json!({ "background": true })))
             }
             ExtensionViewOpenMode::Show if on_screen => {
-                if !self.activate_mode(view, cx) {
+                let opened = match flow {
+                    true => self.islands_show_view_beside(view, Some(project_id.clone()), by, cx),
+                    false => self.activate_mode(view, cx),
+                };
+                if !opened {
                     return Err(format!("{title} could not be opened."));
                 }
                 cx.notify();
@@ -128,6 +136,27 @@ impl GhostexGpuiApp {
                 if flow {
                     let key = ghostex_gx_core::ProjectKey::parse_workspace_project_id(&project_id);
                     if switch_project {
+                        if let Some(by) = by {
+                            let mut available = false;
+                            self.in_project_of_strip(project_id.clone(), cx, |this, _| {
+                                available = this.titlebar_mode_available(view);
+                            });
+                            if !available {
+                                return Err(format!("{title} could not be opened."));
+                            }
+                            if let Some(key) = &key {
+                                self.islands_opened_group(&key.to_sidebar_group_id());
+                            }
+                            if !self.islands_show_view_beside(
+                                view,
+                                Some(project_id.clone()),
+                                Some(by),
+                                cx,
+                            ) {
+                                return Err(format!("{title} could not be opened."));
+                            }
+                            return Ok(answer(true, json!({ "switchedProject": true })));
+                        }
                         if !key.is_some_and(|key| self.islands_focus_project(&key, cx))
                             || !self.activate_mode(view, cx)
                         {
@@ -135,7 +164,7 @@ impl GhostexGpuiApp {
                         }
                         return Ok(answer(true, json!({ "switchedProject": true })));
                     }
-                    if !self.islands_open_view_unshown(view, &project_id, cx) {
+                    if !self.islands_open_view_unshown(view, &project_id, by, cx) {
                         return Err("Nothing of that project is open in Ghostex.".to_string());
                     }
                 } else {

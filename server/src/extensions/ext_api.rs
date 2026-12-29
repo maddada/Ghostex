@@ -316,7 +316,7 @@ async fn open_view(
     };
     // Naming another extension is refused by open_view.rs (`extension_open_refusal`).
     let id = text("extension").unwrap_or_else(|| own.clone());
-    let project_id = match (text("session"), text("project")) {
+    let (project_id, session_id) = match (text("session"), text("project")) {
         (Some(session), _) => {
             let (project_id, session_id) = session.split_once(':').ok_or_else(|| {
                 ExtensionError::bad_request("session must be <projectId>:<sessionId>.")
@@ -324,13 +324,13 @@ async fn open_view(
             if crate::switch_requests::lookup_session(state, project_id, session_id).is_none() {
                 return Err(ExtensionError::not_found(format!("No session {session}.")));
             }
-            project_id.to_string()
+            (project_id.to_string(), Some(session_id.to_string()))
         }
         (None, Some(project)) => {
             if crate::switch_requests::lookup_project_name(state, &project).is_none() {
                 return Err(ExtensionError::not_found(format!("No project {project}.")));
             }
-            project
+            (project, None)
         }
         (None, None) => {
             return Err(ExtensionError::bad_request(
@@ -344,6 +344,7 @@ async fn open_view(
         super::open_view::OpenViewRequester::Extension { id: own.clone() },
         &id,
         &project_id,
+        session_id.as_deref(),
         background,
     )
     .await

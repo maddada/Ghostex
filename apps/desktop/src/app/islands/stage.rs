@@ -430,6 +430,22 @@ impl IslandsStage {
         self.announce(cx);
     }
 
+    /// Moves an open pane right of `by`, or focuses it when it is already there.
+    pub(super) fn move_beside(
+        &mut self,
+        content: ContentId,
+        by: ContentId,
+        go: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.held = None;
+        self.catch_up();
+        self.scene.move_beside(content, by, go);
+        self.note_change();
+        self.nudge(cx);
+        self.announce(cx);
+    }
+
     /// Puts it in a tab right behind the one of `by`.
     pub(super) fn open_tab_behind(
         &mut self,

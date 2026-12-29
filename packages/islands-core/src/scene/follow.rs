@@ -432,7 +432,7 @@ impl Scene {
 
     /// The lanes around the one in view changed; it was at `before`. Nothing of that shows at rest,
     /// and zoomed out they go to their new places in sight.
-    fn stay(&mut self, before: usize) {
+    pub(super) fn stay(&mut self, before: usize) {
         if self.overview.value != 0.0 {
             return;
         }

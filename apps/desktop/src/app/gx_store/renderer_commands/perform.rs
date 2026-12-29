@@ -525,6 +525,7 @@ impl GhostexGpuiApp {
             RendererVerb::OpenExtensionView {
                 extension_id,
                 project_id,
+                session_id,
                 mode,
                 switch_project,
             } => {
@@ -534,6 +535,7 @@ impl GhostexGpuiApp {
                     match self.open_extension_view_in_side_panel(
                         &extension_id,
                         Some(&project_id),
+                        session_id.as_deref(),
                         mode,
                         switch_project,
                         cx,
