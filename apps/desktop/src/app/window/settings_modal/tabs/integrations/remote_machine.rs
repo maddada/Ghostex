@@ -49,6 +49,18 @@ fn remote_skill<'a>(status: Option<&'a Value>, skill_name: &str) -> Option<&'a V
 }
 
 impl RemoteIntegrations {
+    /// What an earlier visit read of this computer (`None`) or `machine`.
+    pub(super) fn last_known(machine: Option<&str>) -> Self {
+        Self {
+            status: super::last_answer(super::PAGE, machine, "status"),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn unread(&self) -> bool {
+        self.status.is_none() && self.error.is_none()
+    }
+
     /// The machine's platform from its last answer (`windows`, `macos`, `linux`).
     pub(super) fn platform(&self) -> Option<String> {
         self.status
@@ -97,6 +109,12 @@ impl IntegrationsTab {
                     page.remote.loading = false;
                     match result {
                         Ok(status) => {
+                            super::keep_answer(
+                                super::PAGE,
+                                machine.as_deref(),
+                                "status",
+                                status.clone(),
+                            );
                             page.remote.status = Some(status);
                             page.remote.error = None;
                         }
