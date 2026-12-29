@@ -299,6 +299,13 @@ pub(crate) async fn wake_session(
     {
         return WakeOutcome::AlreadyWaking;
     }
+    #[cfg(test)]
+    if let Some(outcome) = stand_in::wake(state, session_id).await {
+        if let Ok(mut waking) = WAKING.lock() {
+            waking.remove(&key);
+        }
+        return outcome;
+    }
     let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
     let routed = crate::server::handle_zmx_lifecycle_http(
         state,
@@ -412,8 +419,12 @@ pub(crate) fn wake_session_holding_startup_send(
         // The scheduler's call is for a held message: once the stale ones are retired, wake only
         // if one is left. The send's own call (no prompt id) is for the message it is sending.
         retire_stale_startup_sends(&state, &project_id, &session_id);
-        if prompt_id.is_some() && !startup_send_held(&state, &project_id, &session_id) {
-            return;
+        if let Some(prompt_id) = prompt_id.as_deref() {
+            if !startup_send_held(&state, &project_id, &session_id)
+                && !hold_queued_head_for_wake(&state, &project_id, &session_id, prompt_id)
+            {
+                return;
+            }
         }
         let outcome = wake_session(&state, &project_id, &session_id).await;
         record_wake(
@@ -435,7 +446,7 @@ pub(crate) fn wake_session_holding_startup_send(
                 forget_held_wake_failures(&project_id, &session_id);
                 // Every message it holds stops waiting, or the next one would start the count
                 // over and launch it again.
-                let mut held = held_startup_send_ids(&state, &project_id, &session_id);
+                let mut held = waiting_message_ids(&state, &project_id, &session_id);
                 if !held.contains(&prompt_id) {
                     held.push(prompt_id);
                 }
@@ -483,8 +494,48 @@ fn held_wake_failures_exhausted(project_id: &str, session_id: &str) -> bool {
     *count >= MAX_FAILED_HELD_MESSAGE_WAKES
 }
 
-/// The session's messages still held for its agent to start.
-fn held_startup_send_ids(state: &AppState, project_id: &str, session_id: &str) -> Vec<String> {
+/// CDXC:SessionChat 2026-12-29 WHY:
+/// A Native chat whose daemon ended without the chat being put to sleep (a crash, a computer that restarted) stays "running", so the scheduler's sleeping branch never saw it. It called the wake above for the head row all the same, and that wake left because no startup send was held: messages queued with Tab or `--queue` and queued suggestions waited until the next message sent with Enter, with no backstop. Such a head row now becomes a startup send first, as a sleeping session's does (2026-10-29 above), under the same limits: not in a chat closed meanwhile, not when paused or taken back meanwhile, and not a row older than [`STARTUP_SEND_WAKE_MAX_AGE_HOURS`]. Seen on Windows before 15.0.0.
+fn hold_queued_head_for_wake(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> bool {
+    let may_wake = open_gxserver_database(&state.paths).is_ok_and(|db| {
+        let running = DomainRepository::new(&db, state.metadata.server_id.as_str())
+            .get_session(project_id, session_id)
+            .ok()
+            .flatten()
+            .is_some_and(|session| session["lifecycleState"] == "running");
+        running
+            && crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+                &db, project_id, session_id,
+            )
+            .deliverable_head()
+            .is_some_and(|head| {
+                head.id == prompt_id && wakes_sleeping_session_for(&head.created_at)
+            })
+    });
+    if !may_wake
+        || !crate::session_chat_queue::hold_queued_prompt_for_wake(
+            &state.paths,
+            project_id,
+            session_id,
+            prompt_id,
+        )
+    {
+        return false;
+    }
+    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+        state, project_id, session_id,
+    );
+    true
+}
+
+/// The session's messages that wait for its agent to start: the held ones, and the queued ones
+/// that would each be held next. Paused ones wait for the user.
+fn waiting_message_ids(state: &AppState, project_id: &str, session_id: &str) -> Vec<String> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
@@ -492,7 +543,7 @@ fn held_startup_send_ids(state: &AppState, project_id: &str, session_id: &str) -
         .queue
         .into_iter()
         .filter(|prompt| {
-            prompt.startup_send
+            (prompt.startup_send || !prompt.paused)
                 && prompt.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_QUEUED
         })
         .map(|prompt| prompt.id)
@@ -869,6 +920,10 @@ fn starting(message: &str) -> DomainStateError {
 }
 
 async fn provider_missing(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    #[cfg(test)]
+    if let Some(missing) = stand_in::missing(state, session_id) {
+        return missing;
+    }
     let paths = state.paths.clone();
     let server_id = state.metadata.server_id.clone();
     let lifecycle = crate::zmx::LifecycleParams {
@@ -1158,4 +1213,60 @@ fn held_startup_send_with_text(
             && prompt.text == text
     })
     .map(|prompt| prompt.id)
+}
+
+/// A stand-in for a session's zmx daemon, for tests: gone until a wake brings it up.
+#[cfg(test)]
+pub(crate) mod stand_in {
+    use super::*;
+    use std::time::Duration;
+
+    #[derive(Clone, Default)]
+    pub(crate) struct Daemon {
+        pub(crate) up: bool,
+        /// Wakes that got as far as starting it.
+        pub(crate) wakes: u32,
+        /// How long a start takes.
+        pub(crate) slow: Duration,
+        pub(crate) cannot_start: bool,
+    }
+
+    /// By database folder and session: every test has a folder of its own.
+    static DAEMONS: LazyLock<Mutex<HashMap<String, Daemon>>> = LazyLock::new(Default::default);
+
+    fn key(state: &AppState, session_id: &str) -> String {
+        format!("{}|{session_id}", state.paths.app_state_dir.display())
+    }
+
+    pub(crate) fn set(state: &AppState, session_id: &str, daemon: Daemon) {
+        DAEMONS
+            .lock()
+            .unwrap()
+            .insert(key(state, session_id), daemon);
+    }
+
+    pub(crate) fn get(state: &AppState, session_id: &str) -> Option<Daemon> {
+        DAEMONS
+            .lock()
+            .unwrap()
+            .get(&key(state, session_id))
+            .cloned()
+    }
+
+    pub(super) fn missing(state: &AppState, session_id: &str) -> Option<bool> {
+        get(state, session_id).map(|daemon| !daemon.up)
+    }
+
+    pub(super) async fn wake(state: &AppState, session_id: &str) -> Option<WakeOutcome> {
+        let daemon = get(state, session_id)?;
+        tokio::time::sleep(daemon.slow).await;
+        let mut daemons = DAEMONS.lock().unwrap();
+        let daemon = daemons.get_mut(&key(state, session_id))?;
+        daemon.wakes += 1;
+        if daemon.cannot_start {
+            return Some(WakeOutcome::Failed("no such program".to_string()));
+        }
+        daemon.up = true;
+        Some(WakeOutcome::Woke)
+    }
 }
