@@ -8,7 +8,7 @@ pub(crate) mod transcript;
 
 mod account_switch_card;
 mod account_switch_card_view;
-mod actions;
+pub(crate) mod actions;
 mod agent_fleet;
 mod agent_message_bubble;
 mod agent_reply_bubble;

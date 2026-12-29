@@ -72,6 +72,36 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
     row
 }
 
+/// The View menu's Always use this view: `opensIn` is the view chats open in from now on (saved by
+/// session_chat/host_actions.rs, on the web by apps/gpui-web/src/app/chat_host.rs).
+pub(crate) const ALWAYS_USE_VIEW: &str = "alwaysUseView";
+
+/// The switch under the View menu's three views: on while New chats open in is this chat's view.
+/// Off goes back to Normal, so a chat in Normal shows it only while the setting says another view.
+///
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User, on the New chats open in page (Q3691): "add toggle in the picker to always use a view setting". The switch sets New chats open in from the chat's own View menu; chats whose view was picked by hand keep it, this one included.
+fn always_use_view_row(level: &str) -> Option<Value> {
+    use ghostex_settings_catalog::new_chats_open_in::{NORMAL, SETTING_KEY, from_setting};
+    let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+    let settings = settings.object();
+    // A web page whose settings have not arrived can't say.
+    if settings.is_empty() {
+        return None;
+    }
+    let always = from_setting(settings.get(SETTING_KEY)) == level;
+    if always && level == NORMAL {
+        return None;
+    }
+    Some(json!({
+        "label":"Always use this view","toggle":true,"checked":always,
+        "command":{
+            "type":ALWAYS_USE_VIEW,"level":level,
+            "opensIn":if always { NORMAL } else { level },
+        },
+    }))
+}
+
 impl NativeChatView {
     /// The View row: one choice of Summary, Normal and Detailed (gx-chat-core
     /// transcript/view_level.rs has the user's words); picking one turns the others off. Summary
@@ -98,6 +128,10 @@ impl NativeChatView {
             row
         })
         .collect();
+        if let Some(always) = always_use_view_row(level) {
+            modes.push(json!({"separator":true}));
+            modes.push(always);
+        }
         // Quiet View, for any chat, under the three levels (gx-chat-core
         // `transcript/quiet_view.rs` has the user's words): the chat remembers its own choice.
         let quiet = &self.snapshot["quietView"];
@@ -843,6 +877,17 @@ impl NativeChatView {
         } else if action.command["type"] == super::page_card::PAGE_CARD_IMPORT_COMMAND {
             #[cfg(not(ghostex_web))]
             self.pick_exported_answers(cx);
+        } else if action.command["type"] == ALWAYS_USE_VIEW {
+            // This chat stays in its view whichever way the switch goes.
+            self.invoke(
+                json!({"type":"setDetailLevel","level":action.command["level"]}),
+                cx,
+            );
+            self.host(
+                ALWAYS_USE_VIEW,
+                json!({"opensIn":action.command["opensIn"]}),
+                cx,
+            );
         } else if action.command["type"] == "host" {
             self.host(
                 action.command["action"].as_str().unwrap_or_default(),
