@@ -24,7 +24,7 @@ pub(crate) const START_RATIO: f64 = 0.65;
 /// The title the copy carries, so Claude's own session list and Ghostex can tell it apart.
 pub(crate) const COPY_TITLE: &str = "Ghostex (background compaction)";
 
-const CHAIN_TYPES: [&str; 4] = ["user", "assistant", "attachment", "system"];
+pub(super) const CHAIN_TYPES: [&str; 4] = ["user", "assistant", "attachment", "system"];
 
 /// What the message about to be sent is, for [`apply_decision`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,11 +101,11 @@ pub(crate) fn apply_decision(
     }
 }
 
-fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
-fn uuid_of(entry: &Value) -> Option<&str> {
+pub(super) fn uuid_of(entry: &Value) -> Option<&str> {
     str_field(entry, "uuid")
 }
 
@@ -113,7 +113,7 @@ fn is_sidechain(entry: &Value) -> bool {
     entry.get("isSidechain") == Some(&Value::Bool(true))
 }
 
-fn is_chain_entry(entry: &Value) -> bool {
+pub(super) fn is_chain_entry(entry: &Value) -> bool {
     uuid_of(entry).is_some()
         && str_field(entry, "type").is_some_and(|kind| CHAIN_TYPES.contains(&kind))
         && !is_sidechain(entry)
@@ -148,6 +148,7 @@ fn block_ids(entry: &Value, result: bool) -> Vec<String> {
 }
 
 /// A tool result, or an assistant message that ended without calling a tool.
+#[cfg_attr(not(test), allow(dead_code))]
 fn is_completed_entry(entry: &Value) -> bool {
     match str_field(entry, "type") {
         Some("user") => !block_ids(entry, true).is_empty(),
@@ -159,6 +160,7 @@ fn is_completed_entry(entry: &Value) -> bool {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn assistant_message_id(entry: &Value) -> Option<&str> {
     (str_field(entry, "type") == Some("assistant"))
         .then(|| entry.pointer("/message/id").and_then(Value::as_str))
@@ -248,6 +250,11 @@ fn compacted_after(entries: &[Value], uuid: &str) -> bool {
 /// The newest completed row on the session's active branch, where a copy can be cut: every tool
 /// call up to it has its result, so the rows after it never carry a result whose call the summary
 /// replaced. `None` when there is none, or the chat compacted after it.
+///
+/// Reference in-memory version kept for unit-test parity checks alongside [`copy_rows`],
+/// [`is_unused_compacted_copy_entries`], and [`holds_only_the_copy`]; production Quick Compact
+/// uses the streaming equivalents in `claude_prepared_compaction_stream.rs`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn cut_point(transcript: &str) -> Option<String> {
     let entries = parse_transcript(transcript, true)?;
     let chain = active_chain(&entries)?;
@@ -312,6 +319,7 @@ pub(crate) fn cut_point(transcript: &str) -> Option<String> {
 /// The copy's rows: every conversation row of the source up to and including `cut`, renamed to
 /// `copy_session_id`, with background tasks the source owns detached (only the source session
 /// can still be told how they ended), then the copy's title. `None` when the cut is not there.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn copy_rows(source: &str, cut: &str, copy_session_id: &str) -> Option<String> {
     let entries = parse_transcript(source, true)?;
     let cut_index = entries
@@ -342,13 +350,11 @@ pub(crate) fn copy_rows(source: &str, cut: &str, copy_session_id: &str) -> Optio
     Some(out)
 }
 
-/// Whether the copy holds a finished compaction after the cut and nothing else: no reply, no
-/// queued message. A copy something else wrote to is never adopted or deleted.
-pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
-    let Some(entries) = parse_transcript(copy, false) else {
-        return false;
-    };
-    let Some(after) = rows_after_cut(&entries, cut) else {
+/// Whether already-parsed copy rows hold a finished compaction after the cut and nothing else:
+/// no reply, no queued message. A copy something else wrote to is never adopted or deleted.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn is_unused_compacted_copy_entries(entries: &[Value], cut: &str) -> bool {
+    let Some(after) = rows_after_cut(entries, cut) else {
         return false;
     };
     let Some(boundary) = after.iter().rposition(|entry| {
@@ -360,11 +366,21 @@ pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
     let summarized = after[boundary + 1..].iter().any(|entry| {
         is_chain_entry(entry) && entry.get("isCompactSummary") == Some(&Value::Bool(true))
     });
-    summarized && is_untouched_copy(&entries, after)
+    summarized && is_untouched_copy(entries, after)
+}
+
+/// Whether the copy holds a finished compaction after the cut and nothing else: no reply, no
+/// queued message. A copy something else wrote to is never adopted or deleted.
+pub(crate) fn is_unused_compacted_copy(copy: &str, cut: &str) -> bool {
+    let Some(entries) = parse_transcript(copy, false) else {
+        return false;
+    };
+    is_unused_compacted_copy_entries(&entries, cut)
 }
 
 /// Whether the file is still only what Ghostex and the copy's own /compact wrote, compacted or
 /// not, so it can be deleted. The process compacting it may have been cut off mid-line.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn holds_only_the_copy(copy: &str, cut: &str) -> bool {
     parse_transcript(copy, true).is_some_and(|entries| {
         rows_after_cut(&entries, cut).is_some_and(|after| is_untouched_copy(&entries, after))
@@ -378,51 +394,54 @@ fn rows_after_cut<'a>(entries: &'a [Value], cut: &str) -> Option<&'a [Value]> {
     Some(&entries[index + 1..])
 }
 
-fn is_copy_title(entry: &Value) -> bool {
+pub(super) fn is_copy_title(entry: &Value) -> bool {
     str_field(entry, "type") == Some("custom-title")
         && str_field(entry, "customTitle") == Some(COPY_TITLE)
 }
 
 /// How Claude tells a copy that the chat's background command or agent is not running in it.
-const LOST_TASK: &str = "<task-notification>";
+pub(super) const LOST_TASK: &str = "<task-notification>";
 
 fn is_untouched_copy(entries: &[Value], after: &[Value]) -> bool {
-    entries.iter().any(is_copy_title)
-        && after.iter().all(|entry| {
-            if is_sidechain(entry) {
-                return true;
+    entries.iter().any(is_copy_title) && is_untouched_after(after)
+}
+
+pub(super) fn is_untouched_after(after: &[Value]) -> bool {
+    after.iter().all(|entry| {
+        if is_sidechain(entry) {
+            return true;
+        }
+        match str_field(entry, "type") {
+            Some("assistant") => {
+                entry.pointer("/message/model").and_then(Value::as_str) == Some("<synthetic>")
             }
-            match str_field(entry, "type") {
-                Some("assistant") => {
-                    entry.pointer("/message/model").and_then(Value::as_str) == Some("<synthetic>")
+            Some("user") => {
+                if entry.get("isCompactSummary") == Some(&Value::Bool(true))
+                    || entry.get("isMeta") == Some(&Value::Bool(true))
+                {
+                    return true;
                 }
-                Some("user") => {
-                    if entry.get("isCompactSummary") == Some(&Value::Bool(true))
-                        || entry.get("isMeta") == Some(&Value::Bool(true))
-                    {
-                        return true;
-                    }
-                    entry
-                        .pointer("/message/content")
-                        .and_then(Value::as_str)
-                        .is_some_and(|text| {
-                            text.starts_with("<local-command")
-                                || text.starts_with("<command-name>/compact</command-name>")
-                                || text.starts_with("<command-message>")
-                                || text.starts_with(LOST_TASK)
-                        })
-                }
-                // Claude in stream-json mode records the copy's own /compact as an enqueue with
-                // no text, and the notice of a lost task with its text; any other queued text is
-                // someone else's message.
-                Some("queue-operation") => {
-                    str_field(entry, "operation") != Some("enqueue")
-                        || str_field(entry, "content")
-                            .is_none_or(|text| text == "/compact" || text.starts_with(LOST_TASK))
-                }
-                _ => true,
+                entry
+                    .pointer("/message/content")
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| {
+                        text.starts_with("<local-command")
+                            || text.starts_with("<command-name>/compact</command-name>")
+                            || text.starts_with("<command-message>")
+                            || text.starts_with(LOST_TASK)
+                    })
             }
-        })
+            // Claude in stream-json mode records the copy's own /compact as an enqueue with
+            // no text, and the notice of a lost task with its text; any other queued text is
+            // someone else's message.
+            Some("queue-operation") => {
+                str_field(entry, "operation") != Some("enqueue")
+                    || str_field(entry, "content")
+                        .is_none_or(|text| text == "/compact" || text.starts_with(LOST_TASK))
+            }
+            _ => true,
+        }
+    })
 }
 
 /// The compacted copy's file as the chat takes it over: the source's rows after the cut added,
@@ -562,3 +581,7 @@ pub(crate) fn tail_lines(
     }
     Some(lines)
 }
+
+#[cfg(test)]
+#[path = "claude_prepared_compaction_tests.rs"]
+mod tests;
