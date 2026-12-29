@@ -2,6 +2,26 @@
 
 use super::*;
 
+/// Two crashes of the shared Codex this close together end the sharing for a chat
+/// (`CodexSpawnConfig::stop_sharing`).
+const SHARED_CRASH_WINDOW: Duration = Duration::from_secs(600);
+
+/// A host that is told to end lets its conversation go first, so the next one can open it: a
+/// Codex of its own is killed for that, a shared one needs a moment to stop the turn.
+#[cfg(unix)]
+fn wait_until_shared_codex_let_go(state: &Mutex<CodexState>) {
+    let until = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < until {
+        {
+            let s = state.lock().unwrap_or_else(|p| p.into_inner());
+            if s.shared_agent.is_none() || s.child_exited {
+                return;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// CDXC:AgentProviders 2026-12-13 WHY: Codex 0.177.3 holds an exclusive writer from thread/resume until its app-server exits, even when idle. Restoring the host to show history must neither block ChatGPT's Archive nor unarchive a thread. Send, steer and rewind open it on demand. Fresh sessions and explicit forks still need their new identity immediately.
 pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let cwd_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -30,10 +50,14 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         super::host::report_driver_startup_error(endpoint.as_ref(), spec.family, msg, false);
         return 1;
     };
+    // What follows is this chat's alone; a shared Codex starts with what stands here.
+    let common = argv.len();
+    let mut connector_envs = Vec::new();
     // Synthesize Ghostex's own server-side Codex flags strictly from `parsed.profile` and Ghostex
     // settings (never from untrusted command strings).
     for (k, v) in &parsed.profile.connector_envs {
         if is_allowed_connector_env_key(k) {
+            connector_envs.push((k.clone(), v.clone()));
             argv.push("-c".to_string());
             argv.push(format!(
                 "shell_environment_policy.set.{k}={}",
@@ -114,13 +138,18 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     }
     // Last, so what is read from the normal Codex folder above is, and the flags win.
     let chat = parsed.resume_session_id.as_deref();
+    let mut shared_argv = argv[..common].to_vec();
+    let chat_flags = argv[common..].to_vec();
     if argv.first().is_some_and(|word| word == "run") {
         for (key, value) in crate::codex_workers::through_account(chat, account_codex_bin()) {
             acp_envs.retain(|(name, _)| *name != key);
             acp_envs.push((key, value));
         }
     } else {
+        let before = argv.len();
         crate::codex_workers::apply(&mut acp_envs, &prog, &mut argv, chat);
+        // The workers' history is the program's: it says where Codex keeps its database.
+        shared_argv.extend_from_slice(&argv[before..]);
     }
 
     let use_cli_default = parsed.approval_level.is_none() && !parsed.read_only;
@@ -168,8 +197,20 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let record_target = endpoint
         .as_ref()
         .map(super::child_lifetime::ChildRecordTarget::from_endpoint);
+    let share = share_of_chat(
+        &codex_share::ChatFacts {
+            prog: &prog,
+            argv: &shared_argv,
+            envs: &acp_envs,
+            deny_profile: deny_chat.is_some(),
+            gbot_api_chat: parsed.profile.gbot_api_chat,
+        },
+        &chat_flags,
+        &connector_envs,
+    );
     let spawn_cfg = CodexSpawnConfig {
         prog,
+        share,
         argv,
         acp_envs,
         cwd: cwd.clone(),
@@ -268,6 +309,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         let down_sig = shutting_down.clone();
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
+        let state_sig = state.clone();
         thread::spawn(move || {
             if super::host::wait_for_termination(&down_sig) {
                 down_sig.store(true, Ordering::Release);
@@ -279,6 +321,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     t.close_stdin();
                 }
                 let pid = pid_sig.swap(0, Ordering::AcqRel);
+                wait_until_shared_codex_let_go(&state_sig);
                 super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
                 if let Some(ep) = ep_sig.as_ref() {
                     ep.close_channel();
@@ -323,6 +366,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
     let mut crash_restarts: VecDeque<Instant> = VecDeque::new();
+    let mut last_shared_crash: Option<Instant> = None;
 
     'host: loop {
         if shutting_down.load(Ordering::Acquire) {
@@ -330,23 +374,42 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
         if state.lock().unwrap_or_else(|p| p.into_inner()).child_exited {
             let now = Instant::now();
-            while crash_restarts
-                .front()
-                .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
+            let goodbye = state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .goodbye
+                .clone();
+            let on_purpose = goodbye.is_some();
+            if !on_purpose || goodbye.as_deref() == Some(codex_share::ENDED_BY_KERNEL) {
+                while crash_restarts
+                    .front()
+                    .is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60))
+                {
+                    crash_restarts.pop_front();
+                }
+                if crash_restarts.len() >= 3 {
+                    println!("\r\n[Codex Native] Agent process exited repeatedly; stopping host.");
+                    break;
+                }
+                crash_restarts.push_back(now);
+            }
+            let crashed = !on_purpose
+                && proc_opt
+                    .as_ref()
+                    .is_some_and(|proc| proc.agent.shared_codex_ended());
+            if crashed
+                && last_shared_crash
+                    .replace(now)
+                    .is_some_and(|before| now.duration_since(before) < SHARED_CRASH_WINDOW)
             {
-                crash_restarts.pop_front();
+                spawn_cfg.stop_sharing();
             }
-            if crash_restarts.len() >= 3 {
-                println!("\r\n[Codex Native] Agent process exited repeatedly; stopping host.");
-                break;
-            }
-            crash_restarts.push_back(now);
             println!("\r\n[Codex Native] Agent process exited unexpectedly; restarting...");
             let _ = std::io::stdout().flush();
             thread::sleep(Duration::from_millis(500));
             let ending = proc_opt
                 .as_mut()
-                .map(|proc| crate::acp::out_of_memory::ending(&mut proc.child))
+                .map(|proc| proc.agent.ending(goodbye.as_deref()))
                 .unwrap_or_default();
             match restart_codex_process(
                 &mut proc_opt,
@@ -371,6 +434,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     );
                     continue;
                 }
+                // The chat says so, and its next message tries again.
+                Err(err) if err == codex_share::NOT_STOPPED => continue,
                 Err(err) => {
                     eprintln!("[Codex Native] Failed to restart crashed agent process: {err}");
                     ending.report(
@@ -523,18 +588,22 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             // hand the queued prompt to the normal sign-in flow, then stop polling
             // (another poll would clear the startup error).
             let first_open = process_gen.load(Ordering::Acquire) == 0;
-            let mut open_failed = |err: &str| {
-                if first_open {
+            // Whether the host ends. Not while the chat's last reply still runs in the shared Codex:
+            // the chat says so, and its next message tries again.
+            let mut open_failed = |err: &str| -> bool {
+                let ends = first_open && err != codex_share::NOT_STOPPED;
+                if ends {
                     let auth = super::startup_error::looks_like_auth_error(err);
                     ep.close_channel();
                     ep.report_startup_error(spec.family, err, auth);
                     ep.defer_batched_commands_on_restart(cmd_iter.by_ref());
                     if auth && matches!(kind, "send" | "steer") {
                         ep.ack(id, false, Value::Null, Some("ACP_AGENT_RESTARTING"));
-                        return;
+                        return ends;
                     }
                 }
                 ep.ack(id, false, Value::Null, Some(err));
+                ends
             };
             match kind {
                 "state" => {
@@ -552,12 +621,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
                         if let Some(mut old) = proc_opt.take() {
                             cancel_all_pending_codex(&old.transport, &state);
-                            stop_codex_gracefully(
-                                &old.transport,
-                                &mut old.child,
-                                &mut old.lifetime,
-                                &child_pid,
-                            );
+                            stop_codex_gracefully(&old.transport, &mut old.agent, &child_pid);
                         }
                         {
                             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -567,7 +631,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             s.last_turn_interrupted = true;
                             s.last_error = None;
                             s.last_turn_stop_error = None;
-                            s.child_pid = 0;
+                            s.no_agent();
                             s.awaiting_turn_start = false;
                             s.active_turn_id = None;
                             s.file_change_items.clear();
@@ -905,8 +969,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            open_failed(&err);
-                            if first_open {
+                            if open_failed(&err) {
                                 break 'host;
                             }
                             continue;
@@ -1044,8 +1107,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            open_failed(&err);
-                            if first_open {
+                            if open_failed(&err) {
                                 break 'host;
                             }
                             continue;
@@ -1070,8 +1132,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            open_failed(&err);
-                            if first_open {
+                            if open_failed(&err) {
                                 break 'host;
                             }
                             continue;
@@ -1292,8 +1353,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             &active_transport,
                             &process_gen,
                         ) {
-                            open_failed(&err);
-                            if first_open {
+                            if open_failed(&err) {
                                 break 'host;
                             }
                             continue;
@@ -1466,12 +1526,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     shutting_down.store(true, Ordering::Release);
                     process_gen.fetch_add(1, Ordering::AcqRel);
                     if let Some(mut old) = proc_opt.take() {
-                        stop_codex_gracefully(
-                            &old.transport,
-                            &mut old.child,
-                            &mut old.lifetime,
-                            &child_pid,
-                        );
+                        stop_codex_gracefully(&old.transport, &mut old.agent, &child_pid);
                     }
                     ep.ack(
                         id,
@@ -1528,12 +1583,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
     shutting_down.store(true, Ordering::Release);
     process_gen.fetch_add(1, Ordering::AcqRel);
     if let Some(mut old) = proc_opt.take() {
-        stop_codex_gracefully(
-            &old.transport,
-            &mut old.child,
-            &mut old.lifetime,
-            &child_pid,
-        );
+        stop_codex_gracefully(&old.transport, &mut old.agent, &child_pid);
     }
     if let Some(ep) = endpoint.as_ref() {
         ep.close_channel();

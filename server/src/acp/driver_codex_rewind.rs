@@ -215,6 +215,7 @@ done
             cwd: dir.to_string_lossy().to_string(),
             spool_session_id: spool_id.clone(),
             record_target: None,
+            share: None,
             deny: None,
         };
         let state = Arc::new(Mutex::new(CodexState::new(
@@ -336,12 +337,7 @@ done
         assert!(!after_turn2["working"].as_bool().unwrap_or(true));
         assert!(after_turn2["lastError"].is_null());
 
-        stop_codex_gracefully(
-            &proc.transport,
-            &mut proc.child,
-            &mut proc.lifetime,
-            &child_pid,
-        );
+        stop_codex_gracefully(&proc.transport, &mut proc.agent, &child_pid);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_file(
             crate::paths::get_gxserver_paths(None)

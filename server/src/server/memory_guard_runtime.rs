@@ -15,8 +15,9 @@
 use super::*;
 
 use crate::memory_guard::{
-    self as guard, alive_members, session_usage, signal_processes, snapshot_user_processes,
-    snapshot_user_processes_fresh, ChildGroup, PressureLevel, SessionUsage, Step, StopSignal,
+    self as guard, alive_members, session_usage, shared_codex_usage, signal_processes,
+    snapshot_user_processes, snapshot_user_processes_fresh, ChildGroup, PressureLevel,
+    SessionUsage, SharedCodexUsage, Step, StopSignal,
 };
 use crate::session_chat_notice::{
     set_session_chat_watchdog_notice, SessionChatTerminalNoticeSeverity,
@@ -54,6 +55,7 @@ struct Book {
     last_step: Option<Instant>,
     /// Sessions the guard already acted on in this stretch: the next step on one is a stop.
     acted: HashSet<Key>,
+    /// A shared Codex is in here under its group ([`shared_codex_key`]).
     restarted: HashMap<Key, Instant>,
     /// When an agent that Linux ended was last asked to carry on ([`may_carry_on`]).
     carried_on: HashMap<Key, Instant>,
@@ -94,16 +96,32 @@ pub(crate) fn start_memory_guard_runtime(state: Arc<AppState>) {
 }
 
 /// An agent session of this computer the guard may act on, with its usage.
+#[derive(Clone)]
 struct Candidate {
     key: Key,
     agent: String,
+    session: Value,
     usage: SessionUsage,
+}
+
+/// What one scan found, each biggest first.
+#[derive(Default)]
+struct Measured {
+    sessions: Vec<Candidate>,
+    shared_codexes: Vec<SharedCodexUsage>,
+}
+
+/// A chat in a shared Codex; `working`: Codex is in the middle of a reply there.
+struct SharedChat {
+    candidate: Candidate,
+    working: bool,
 }
 
 enum Plan {
     StopCommand(Candidate, ChildGroup),
     RestartAgent(Candidate),
     StopSession(Candidate),
+    RestartSharedCodex(SharedCodexUsage, Vec<SharedChat>),
 }
 
 fn text_field(session: &Value, key: &str) -> Option<String> {
@@ -114,16 +132,17 @@ fn text_field(session: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Every running agent session in a zmx daemon here, with what it uses, biggest first. BLOCKING.
+/// Every running agent session in a zmx daemon here and every Codex they share, with what it uses.
+/// BLOCKING.
 /// Pass `fresh = true` right before selecting a critical-pressure intervention so newly spawned
 /// memory-heavy children are never omitted by a cached process snapshot.
-fn measure(state: &AppState, fresh: bool) -> Vec<Candidate> {
+fn measure(state: &AppState, fresh: bool) -> Measured {
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return Vec::new();
+        return Measured::default();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let Ok(sessions) = repository.running_sessions() else {
-        return Vec::new();
+        return Measured::default();
     };
     let sessions = sessions
         .iter()
@@ -144,7 +163,7 @@ fn measure(state: &AppState, fresh: bool) -> Vec<Candidate> {
         })
         .collect::<Vec<_>>();
     if sessions.is_empty() {
-        return Vec::new();
+        return Measured::default();
     }
     let names = sessions
         .iter()
@@ -172,15 +191,58 @@ fn measure(state: &AppState, fresh: bool) -> Vec<Candidate> {
             let agent = guard::agent_name(
                 crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref(),
             );
-            Some(Candidate { key, agent, usage })
+            Some(Candidate {
+                key,
+                agent,
+                session,
+                usage,
+            })
         })
         .collect::<Vec<_>>();
     candidates.sort_by(|a, b| b.usage.total.cmp(&a.usage.total));
-    candidates
+    Measured {
+        sessions: candidates,
+        shared_codexes: shared_codex_usage(&rows),
+    }
 }
 
-fn sizes(candidates: &[Candidate]) -> Value {
-    json!(candidates
+/// The chats of a shared Codex, out of `sessions`, and whether one of `sessions` that may be such a
+/// chat did not say. BLOCKING (asks each chat's host).
+fn chats_of(codex: &SharedCodexUsage, sessions: &[Candidate]) -> (Vec<SharedChat>, bool) {
+    let mut unsure = false;
+    let chats = sessions
+        .iter()
+        .filter_map(|candidate| {
+            if !crate::acp::session_is_acp(&candidate.session) {
+                return None;
+            }
+            let (project, session) = &candidate.key;
+            crate::acp::channel::live(project, session, "state")?;
+            let Some(host) = crate::acp::channel::channel_state(project, session) else {
+                unsure = true;
+                return None;
+            };
+            let pid = host.pointer("/sharedAgent/codexPid")?.as_u64()?;
+            let is_its = codex
+                .members
+                .iter()
+                .any(|member| u64::from(member.pid) == pid);
+            is_its.then(|| SharedChat {
+                working: host["working"] == true,
+                candidate: candidate.clone(),
+            })
+        })
+        .collect();
+    (chats, unsure)
+}
+
+fn shared_codex_key(codex: &SharedCodexUsage) -> Key {
+    ("shared-codex".to_string(), codex.group.clone())
+}
+
+fn sizes(measured: &Measured) -> Value {
+    json!(measured
+        .sessions
         .iter()
         .take(5)
         .map(|candidate| json!({
@@ -271,7 +333,7 @@ fn plan(state: &AppState) -> Option<Plan> {
         (should_log, hold_over, settled)
     };
     if should_log {
-        let candidates = measure(state, false);
+        let measured = measure(state, false);
         log(
             state,
             if level == PressureLevel::Critical {
@@ -280,17 +342,49 @@ fn plan(state: &AppState) -> Option<Plan> {
                 "memoryGuardWarning"
             },
             LogLevel::Warn,
-            json!({ "level": level.as_str(), "sessions": sizes(&candidates) }),
+            json!({
+                "level": level.as_str(),
+                "sessions": sizes(&measured),
+                "sharedCodexBytes": measured
+                    .shared_codexes
+                    .iter()
+                    .map(|codex| codex.total)
+                    .collect::<Vec<_>>(),
+            }),
         );
     }
     if !hold_over || !settled {
         return None;
     }
-    let candidates = measure(state, true);
-    let Some(heaviest) = candidates
-        .into_iter()
-        .find(|candidate| candidate.usage.total >= guard::min_session_bytes())
-    else {
+    let Measured {
+        mut sessions,
+        shared_codexes,
+    } = measure(state, true);
+    let heaviest = sessions
+        .iter()
+        .position(|candidate| candidate.usage.total >= guard::min_session_bytes());
+    // CDXC:MemoryGuard 2026-12-28 WHY: restarting a Codex that several chats share cuts off every reply it is working on, so while it works for one, a session that is big enough goes first, even a smaller one. Idle, it is restarted when it is the biggest: its chats come back by themselves and lose nothing.
+    let shared = shared_codexes.into_iter().find(|codex| {
+        codex.total >= guard::min_session_bytes()
+            && book()
+                .restarted
+                .get(&shared_codex_key(codex))
+                .is_none_or(|at| now.duration_since(*at) >= RESTART_WINDOW)
+    });
+    if let Some(codex) = shared {
+        let bigger = heaviest.is_some_and(|at| sessions[at].usage.total >= codex.total);
+        if !bigger {
+            let (chats, unsure) = chats_of(&codex, &sessions);
+            let works = unsure || chats.iter().any(|chat| chat.working);
+            if heaviest.is_none() || !works {
+                let mut book = book();
+                book.last_step = Some(now);
+                book.restarted.insert(shared_codex_key(&codex), now);
+                return Some(Plan::RestartSharedCodex(codex, chats));
+            }
+        }
+    }
+    let Some(heaviest) = heaviest.map(|at| sessions.swap_remove(at)) else {
         let mut book = book();
         if !book.reported_nothing {
             book.reported_nothing = true;
@@ -332,6 +426,7 @@ async fn act(state: &Arc<AppState>, plan: Plan) {
         Plan::StopCommand(candidate, group) => stop_command(state, candidate, group).await,
         Plan::RestartAgent(candidate) => restart_agent(state, candidate).await,
         Plan::StopSession(candidate) => stop_session(state, candidate).await,
+        Plan::RestartSharedCodex(codex, chats) => restart_shared_codex(state, codex, chats).await,
     }
 }
 
@@ -550,6 +645,72 @@ pub(crate) fn agent_ended_by_kernel(
             );
         }
     });
+}
+
+/// Only the program that owns it is asked to end: it tells its chats that this is no crash and
+/// takes Codex with it, and each of them starts it again and opens its conversation there.
+async fn restart_shared_codex(
+    state: &Arc<AppState>,
+    codex: SharedCodexUsage,
+    chats: Vec<SharedChat>,
+) {
+    let program = codex.program;
+    let _ =
+        tokio::task::spawn_blocking(move || signal_processes(&[program], StopSignal::Term)).await;
+    tokio::time::sleep(TERM_GRACE).await;
+    let members = codex.members.clone();
+    let killed = tokio::task::spawn_blocking(move || {
+        signal_processes(&alive_members(&members), StopSignal::Kill)
+    })
+    .await
+    .unwrap_or(0);
+    log(
+        state,
+        "memoryGuardRestartedSharedCodex",
+        LogLevel::Warn,
+        json!({
+            "bytes": codex.total,
+            "chats": chats.iter().map(|chat| &chat.candidate.key.1).collect::<Vec<_>>(),
+            "working": chats.iter().filter(|chat| chat.working).count(),
+            "leftoversKilled": killed,
+        }),
+    );
+    // Every chat says it; one notification is enough, for one that was working if there is one.
+    let told = chats
+        .iter()
+        .find(|chat| chat.working)
+        .or_else(|| chats.first());
+    if let Some(chat) = told {
+        let words = guard::restarted_shared_codex_card(&codex, chat.working);
+        notify(state, &chat.candidate.key, &words.detail).await;
+    }
+    for chat in &chats {
+        show_card(
+            state,
+            &chat.candidate.key,
+            &guard::restarted_shared_codex_card(&codex, chat.working),
+            SessionChatTerminalNoticeSeverity::Info,
+            false,
+        );
+        if !chat.working {
+            continue;
+        }
+        let sent = send(
+            state,
+            &chat.candidate.key,
+            &guard::restarted_shared_codex_message(&codex),
+            &Uuid::new_v4().to_string(),
+        )
+        .await;
+        if let Err(error) = sent {
+            log(
+                state,
+                "memoryGuardToldAgent",
+                LogLevel::Warn,
+                json!({ "projectId": chat.candidate.key.0, "sessionId": chat.candidate.key.1, "sent": false, "error": error }),
+            );
+        }
+    }
 }
 
 #[crate::one_copy]

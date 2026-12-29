@@ -107,6 +107,15 @@ fn killed(status: std::process::ExitStatus) -> bool {
 }
 
 impl Ending {
+    /// For an agent another program owns and watches (acp/codex_share/), as that one told it.
+    pub(super) fn told(by_kernel: bool) -> Self {
+        Self { by_kernel }
+    }
+
+    pub(super) fn was_by_kernel(self) -> bool {
+        self.by_kernel
+    }
+
     /// Reports it once it is known what the agent does next; nothing for any other ending. A
     /// gxserver older than this action answers 400, and the chat says what it said before.
     pub(super) fn report(self, endpoint: Option<&GxserverEndpoint>, family: &str, next: Next) {

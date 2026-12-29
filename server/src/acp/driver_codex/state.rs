@@ -103,6 +103,13 @@ pub(super) struct CodexState {
     pub(super) session_title: Option<String>,
     pub(super) last_event_at_ms: i64,
     pub(super) child_pid: u32,
+    /// The shared Codex this chat runs in; `child_pid` is 0 then, because nothing may stop or
+    /// measure the shared program as this chat's own.
+    pub(super) shared_agent: Option<Value>,
+    /// Codex ended while it worked on this chat.
+    pub(super) cut_off: bool,
+    /// Why the shared Codex is ended on purpose, once it said so (`codex_share::EndReason`).
+    pub(super) goodbye: Option<String>,
     pub(super) child_exited: bool,
 }
 
@@ -167,6 +174,9 @@ impl CodexState {
             session_title: None,
             last_event_at_ms: now_ms(),
             child_pid: 0,
+            shared_agent: None,
+            cut_off: false,
+            goodbye: None,
             child_exited: false,
         }
     }
@@ -239,11 +249,29 @@ impl CodexState {
         Value::Object(obj)
     }
 
+    /// Says that the reply Codex was working on is not complete.
+    ///
+    /// The message is never sent again: Codex may have acted on it already.
+    pub(super) fn tell_cut_off(&mut self) {
+        let why = match self.goodbye.as_deref() {
+            Some("memory" | super::codex_share::ENDED_BY_KERNEL) => CUT_OFF_FOR_MEMORY_MESSAGE,
+            _ => CUT_OFF_MESSAGE,
+        };
+        self.last_turn_stop_error = Some("error".to_string());
+        self.last_error = Some((None, why.to_string()));
+    }
+
+    /// This chat has no Codex right now.
+    pub(super) fn no_agent(&mut self) {
+        self.child_pid = 0;
+        self.shared_agent = None;
+    }
+
     pub(super) fn snapshot_json(&self) -> Value {
         let transcript_path = self.thread_path.clone().or_else(|| {
             // A deferred host has no new path to publish. Keep the server's saved
             // profile path instead of replacing it with a global ID search.
-            if self.child_pid == 0 {
+            if self.child_pid == 0 && self.shared_agent.is_none() {
                 return None;
             }
             self.thread_id
@@ -295,6 +323,7 @@ impl CodexState {
             "lastEventAtMs": self.last_event_at_ms,
             "transcriptPath": transcript_path,
             "childPid": self.child_pid,
+            "sharedAgent": self.shared_agent,
             "childExited": self.child_exited,
             "fatalError": self.fatal_error,
             "lastError": last_error,
@@ -302,6 +331,10 @@ impl CodexState {
         })
     }
 }
+
+/// What a chat says when Codex stopped while it worked there.
+const CUT_OFF_MESSAGE: &str = "Codex stopped unexpectedly while it was working, so this reply is not complete. Codex is running again: send a message to go on.";
+const CUT_OFF_FOR_MEMORY_MESSAGE: &str = "Ghostex started Codex again because this computer was running out of memory, so this reply is not complete.";
 
 #[derive(Clone)]
 pub(super) struct CodexActivityReporter {
@@ -382,6 +415,7 @@ impl Drop for CodexExitGuard {
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
         crate::acp::out_of_memory::agent_output_ended(s.working);
         s.child_exited = true;
+        s.cut_off = s.working;
         s.working = false;
     }
 }

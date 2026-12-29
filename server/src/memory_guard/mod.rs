@@ -6,7 +6,8 @@
 //!   MemAvailable).
 //! - `processes.rs` (+ `processes_macos.rs`, `processes_linux.rs`): this user's processes, each
 //!   session's process tree, how much memory each process uses, and the signals that stop them.
-//! - `usage.rs`: one session's usage (the agent, each command it started) and the step to take.
+//! - `usage.rs`: one session's usage (the agent, each command it started) and the step to take, and
+//!   the usage of a Codex several chats share.
 //! - `words.rs`: what the chat card, the notification and the agent are told.
 //! - `kernel_order.rs`: Linux ends an agent before the desktop when memory is gone anyway.
 //! - `card.rs`: the chat card, and the record a stopped session keeps (its red dot and card).
@@ -39,7 +40,10 @@ pub(crate) use processes::{
     alive_members, signal_processes, snapshot_user_processes, snapshot_user_processes_fresh,
     supported, Member, StopSignal,
 };
-pub(crate) use usage::{min_session_bytes, session_usage, ChildGroup, SessionUsage, Step};
+pub(crate) use usage::{
+    min_session_bytes, session_usage, shared_codex_usage, ChildGroup, SessionUsage,
+    SharedCodexUsage, Step,
+};
 pub(crate) use words::*;
 
 /// The settings switch (on by default): the guard acts only while it is on.

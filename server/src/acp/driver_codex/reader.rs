@@ -80,8 +80,14 @@ fn extract_codex_change_locations(changes: &Value) -> Vec<Value> {
     locations
 }
 
+fn is_about_a_conversation(message: &Value) -> bool {
+    ["threadId", "conversationId", "thread"]
+        .iter()
+        .any(|name| message["params"].get(name).is_some())
+}
+
 pub(super) fn spawn_codex_stdout_reader(
-    stdout: std::process::ChildStdout,
+    stdout: impl std::io::Read + Send + 'static,
     t_out: Arc<CodexTransport>,
     st_out: Arc<Mutex<CodexState>>,
     act_out: CodexActivityReporter,
@@ -112,12 +118,13 @@ pub(super) fn spawn_codex_stdout_reader(
                 if gen_out.load(Ordering::Acquire) != my_gen {
                     return;
                 }
-                {
+                let has_method = msg.get("method").and_then(Value::as_str).is_some();
+                let has_id = msg.get("id").is_some();
+                // CDXC:AgentProviders 2026-12-28 WHY: what a shared Codex says about the account reaches every chat in it, so while one worked none of the others ever counted as idle (they were not released, session_native_release.rs) or as stuck. Only an answer to this chat, or word of a conversation, is a sign of this chat.
+                if !has_method || is_about_a_conversation(&msg) {
                     let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                     s.last_event_at_ms = now_ms();
                 }
-                let has_method = msg.get("method").and_then(Value::as_str).is_some();
-                let has_id = msg.get("id").is_some();
 
                 // RPC response to our call.
                 if !has_method && has_id {
@@ -491,6 +498,11 @@ pub(super) fn spawn_codex_stdout_reader(
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let params = msg.get("params").unwrap_or(&Value::Null);
+                if method == super::codex_share::GOODBYE {
+                    let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                    s.goodbye = params["why"].as_str().map(str::to_string);
+                    return;
+                }
                 // Codex settled one of its requests itself (the turn moved on, the item was
                 // cancelled, another client answered): drop its card, for any thread, so a stale
                 // Allow cannot answer a request Codex no longer waits for.
@@ -871,6 +883,9 @@ pub(super) fn spawn_codex_stdout_reader(
         // stdout closed (Codex exited) or this process generation was replaced: no reply can
         // come any more. Dropping the waiters' senders makes every pending `call` return at
         // once instead of waiting out its full timeout.
+        if gen_out.load(Ordering::Acquire) == my_gen {
+            t_out.set_ended();
+        }
         t_out
             .pending
             .lock()
