@@ -338,6 +338,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "2943c781c75d8d28",
         changes: "- **v2-to-v2 handoff carries everything except finished work:** moving a v2 coordinator to a fresh v2 successor on the same computer now carries its goal, standing instructions, memory notes, standing rules (unconfirmed rules stay unconfirmed), Control panel settings, item targets, open work keeping its `W<n>` numbers, and automations on `commit`, while finished work stays in the old chat; from v1 stays open-work only. `handoff cancel` before `commit` undoes a fresh-successor transfer cleanly, and receipts and summary pages list everything left behind.",
     },
+    CoordinatorRelease {
+        version: "2.54",
+        instructions: "c28fe6143886679f",
+        changes: "- **Main coordinator takeover (`ghostex coordinator import`):** when a project's main v2 coordinator imports another v2 coordinator of the same project, it keeps its own goal and Control panel settings while adding the other's goal, standing instructions, memory notes, and standing rules whole with attribution (deduplicated, with unconfirmed rules staying unconfirmed). When started by an agent, Ghostex posts a 1-click confirmation card for the user and moves nothing until they click Take over. From v1 or into a non-main coordinator moves open work only.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
