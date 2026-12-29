@@ -27,7 +27,8 @@ const RELEASE_DOWNLOAD_URL_PREFIX: &str = "https://github.com/maddada/Ghostex/re
 const APPIMAGE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Free space kept beyond the download and a second copy of the install.
 const SPACE_MARGIN_BYTES: u64 = 128 * 1024 * 1024;
-/// Where the AppImage launcher was started from, recorded by `record_appimage_source`.
+/// The AppImage file the user starts Ghostex from, recorded by `record_appimage_source` and, when an
+/// update puts the new version in its place, by `SWAP_SCRIPT`.
 const APPIMAGE_SOURCE_FILE: &str = "appimage-source";
 const UPDATE_DIRECTORY: &str = "appimage-update";
 const UPDATE_LOCK_FILE: &str = "appimage-update.lock";
@@ -167,12 +168,17 @@ pub(crate) fn appimage_install() -> Option<AppImageInstall> {
 
 /// Remembers the AppImage file the launcher was started from (`$APPIMAGE`, set by the AppImage
 /// runtime), so an update can replace that file too. A start from the launcher entry, which runs
-/// the install copy directly, has none and keeps the last one recorded.
+/// the install copy directly, has none and keeps the last one recorded. So does the start at the
+/// end of an update: it runs the update's own download, which is deleted right after.
 pub(crate) fn record_appimage_source(install: &AppImageInstall) {
     let Some(source) = std::env::var_os("APPIMAGE").map(PathBuf::from) else {
         return;
     };
-    if source.is_absolute() && source.is_file() && !source.starts_with(&install.install_dir) {
+    if source.is_absolute()
+        && source.is_file()
+        && !source.starts_with(&install.install_dir)
+        && !source.starts_with(install.data_dir.join(UPDATE_DIRECTORY))
+    {
         let _ = std::fs::write(
             install.data_dir.join(APPIMAGE_SOURCE_FILE),
             source.as_os_str().as_encoded_bytes(),
@@ -183,8 +189,22 @@ pub(crate) fn record_appimage_source(install: &AppImageInstall) {
 fn recorded_appimage_source(install: &AppImageInstall) -> Option<PathBuf> {
     let bytes = std::fs::read(install.data_dir.join(APPIMAGE_SOURCE_FILE)).ok()?;
     let text = String::from_utf8(bytes).ok()?;
-    let path = PathBuf::from(text.trim());
-    (path.is_absolute() && path.is_file()).then_some(path)
+    let recorded = text.trim();
+    let is_there = |path: &str| {
+        let path = PathBuf::from(path);
+        (path.is_absolute() && path.is_file()).then_some(path)
+    };
+    is_there(recorded).or_else(|| {
+        // Updates up to 15.0.2 renamed the file and kept its old name recorded, so the update after
+        // it left the file behind on that version. Their log has the name it got.
+        let log = std::fs::read(install.data_dir.join(UPDATE_LOG_FILE)).ok()?;
+        let renamed = format!("replaced {recorded} with ");
+        String::from_utf8_lossy(&log)
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix(&renamed))
+            .and_then(is_there)
+    })
 }
 
 /// The release asset for this machine: `ghostex-<version>-linux-x64.AppImage` or `-arm64`.
@@ -376,6 +396,7 @@ pub(crate) fn apply_appimage_update_after_exit(appimage: &Path) -> Result<(), St
         .arg(install.data_dir.join(UPDATE_LOCK_FILE))
         .arg(crate::go_back::keep::kept_appimage_location())
         .arg(crate::go_back::THIS_VERSION)
+        .arg(install.data_dir.join(APPIMAGE_SOURCE_FILE))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -419,17 +440,18 @@ pub(crate) fn prepare_relaunch_environment(command: &mut std::process::Command) 
 
 /// Runs detached after Ghostex quits: `$1` Ghostex's pid, `$2` the verified AppImage, `$3` the
 /// install copy, `$4` the AppImage file the user started (empty when unknown), `$5` a log, `$6` the
-/// update lock, `$7` where the old version is kept for going back, `$8` the version it is. The new AppImage's launcher copies its payload over the install copy with
+/// update lock, `$7` where the old version is kept for going back, `$8` the version it is, `$9` where
+/// `$4` is recorded. The new AppImage's launcher copies its payload over the install copy with
 /// `cp --remove-destination` and writes the payload stamp last, then starts Ghostex from it. The
 /// copy is snapshotted with hard links first (`cp -al`): unlinking a file leaves its old content in
 /// the snapshot, so it costs no space. If the launcher exits before a new stamp appears (a full
 /// disk, a missing FUSE, a copy that failed), the snapshot goes back and the previous version
 /// starts again. A writable original AppImage file is replaced by the new one, under the new
-/// version's name when it had a release name.
+/// version's name when it had a release name, and recorded again so the next update finds it too.
 #[cfg(target_os = "linux")]
 const SWAP_SCRIPT: &str = r#"
 set -u
-pid=$1 new=$2 install=$3 source=$4 log=$5 lock=$6 kept=$7 old_version=$8
+pid=$1 new=$2 install=$3 source=$4 log=$5 lock=$6 kept=$7 old_version=$8 record=$9
 exec >>"$log" 2>&1
 echo "$(date '+%F %T') update to $(basename "$new")"
 if command -v flock >/dev/null 2>&1; then
@@ -474,6 +496,7 @@ if [ -n "$source" ] && [ -f "$source" ]; then
 	esac
 	if [ -w "$dir" ] && cp "$new" "$dir/.ghostex-update.part" && chmod 755 "$dir/.ghostex-update.part" && mv -f "$dir/.ghostex-update.part" "$target"; then
 		[ "$target" = "$source" ] || rm -f "$source"
+		printf '%s' "$target" >"$record"
 		echo "replaced $source with $target"
 	else
 		rm -f "$dir/.ghostex-update.part"
