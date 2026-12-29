@@ -13021,7 +13021,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": false,
       "agentWritable": true,
