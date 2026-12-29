@@ -33,7 +33,7 @@ pub(super) struct Worker {
     pub(super) project_id: String,
     pub(super) session_id: String,
     pub(super) title: String,
-    task: String,
+    pub(super) task: String,
     pub(super) resolved_at: Option<String>,
     observed_working: bool,
     reported_at: Option<String>,

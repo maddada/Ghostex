@@ -242,11 +242,7 @@ impl Records {
                     table.name, table.owner[0], table.owner[1]
                 ))
                 .map_err(internal)?;
-            let names: Vec<String> = statement
-                .column_names()
-                .into_iter()
-                .map(str::to_string)
-                .collect();
+            let names: Vec<String> = statement.column_names().map(str::to_string).collect();
             let mut found = statement.query(params![key.0, key.1]).map_err(internal)?;
             let mut rows = Vec::new();
             while let Some(row) = found.next().map_err(internal)? {

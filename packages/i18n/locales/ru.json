@@ -10851,6 +10851,7 @@
  "This project isn't there": "Этого проекта там нет",
  "the other computer": "другой компьютер",
  "{name} didn't move": "{name}: не удалось переместить",
+ "{name} is still moving": "{name}: перенос ещё идёт",
  "Update Ghostex on {computer} first.": "Сначала обновите Ghostex на компьютере {computer}.",
  "{computer} doesn't answer. Nothing moved.": "{computer} не отвечает. Ничего не перемещено.",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "Соединение с {computer} потеряно. Координатор продолжит работу там в течение пяти минут.",

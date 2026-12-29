@@ -623,6 +623,8 @@ fn it_never_does_more_without_asking_than_it_did() {
     let key = on.with_coordinator();
     let db = on.db();
     let (look, _) = look::about(&on.state, &db, &key).expect("look");
+    // The window names the worker the other computer can't read.
+    assert_eq!(look["workers"][0]["title"], "Painter");
     let chat = serde_json::from_value(look["chat"].clone()).expect("chat");
     asks(&on, "skip-permissions");
     for level in AcpApprovalLevel::ALL {

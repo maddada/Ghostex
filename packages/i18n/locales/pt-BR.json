@@ -10848,6 +10848,7 @@
  "This project isn't there": "Este projeto não está lá",
  "the other computer": "o outro computador",
  "{name} didn't move": "{name} não foi movido",
+ "{name} is still moving": "A mudança de {name} ainda está em andamento",
  "Update Ghostex on {computer} first.": "Atualize primeiro o Ghostex em {computer}.",
  "{computer} doesn't answer. Nothing moved.": "{computer} não responde. Nada foi movido.",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "A conexão com {computer} caiu. O coordenador continua lá em até cinco minutos.",

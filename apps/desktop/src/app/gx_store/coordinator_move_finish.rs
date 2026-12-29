@@ -16,6 +16,8 @@ use crate::GhostexGpuiApp;
 
 /// A computer that just connected answers what the window needs first.
 const AFTER_CONNECTING: Duration = Duration::from_secs(5);
+/// Until the sidebar has heard what the last step changed.
+const UNTIL_LISTED: Duration = Duration::from_secs(2);
 /// How long what couldn't be finished waits for the next try.
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
@@ -194,7 +196,16 @@ impl GhostexGpuiApp {
                 pause = match (again, left) {
                     (true, _) => AFTER_CONNECTING,
                     (false, true) => TRY_AGAIN_AFTER,
-                    (false, false) => return,
+                    (false, false) => {
+                        executor.timer(UNTIL_LISTED).await;
+                        let _ = this.update(cx, |this, cx| {
+                            // Meanwhile another pass may have begun, which says it then.
+                            if !this.gx_store.coordinator_moves_left.running {
+                                this.coordinator_moves_are_finished(cx);
+                            }
+                        });
+                        return;
+                    }
                 };
             }
         })

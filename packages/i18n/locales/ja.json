@@ -10852,6 +10852,7 @@
  "This project isn't there": "このプロジェクトがありません",
  "the other computer": "もう一方のコンピューター",
  "{name} didn't move": "{name} は移動しませんでした",
+ "{name} is still moving": "{name} はまだ移動中です",
  "Update Ghostex on {computer} first.": "先に {computer} の Ghostex を更新してください。",
  "{computer} doesn't answer. Nothing moved.": "{computer} が応答しません。何も移動していません。",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "{computer} への接続が切れました。コーディネーターは 5 分以内にそこで作業を続けます。",

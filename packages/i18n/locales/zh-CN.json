@@ -10854,6 +10854,7 @@
  "This project isn't there": "那边没有此项目",
  "the other computer": "另一台电脑",
  "{name} didn't move": "{name} 未移动",
+ "{name} is still moving": "{name} 仍在移动中",
  "Update Ghostex on {computer} first.": "请先更新 {computer} 上的 Ghostex。",
  "{computer} doesn't answer. Nothing moved.": "{computer} 没有响应。未移动任何内容。",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "与 {computer} 的连接已断开。协调器会在五分钟内在那边继续工作。",

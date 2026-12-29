@@ -36,6 +36,14 @@ pub(super) fn about(state: &AppState, db: &Connection, key: &Key) -> Result<(Val
     let mut open = workers::read(db, server_id, key, &Default::default())?;
     open.retain(Worker::is_open);
     let repository = DomainRepository::new(db, server_id);
+    for worker in open.iter_mut().filter(|worker| worker.title.is_empty()) {
+        let row = match worker.server_id == server_id {
+            true => repository.get_session(&worker.project_id, &worker.session_id)?,
+            false => None,
+        };
+        let title = row.and_then(|row| read_session_text(&row, "title"));
+        worker.title = title.unwrap_or_else(|| worker.task.clone());
+    }
     let main = coordinators::main_coordinator_of(db, &repository, &key.0);
     let look = json!({
         "refused": refused.map(|error| error.message),
