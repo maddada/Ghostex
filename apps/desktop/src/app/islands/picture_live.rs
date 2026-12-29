@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use ghostex_islands_core::{ContentId, TileId};
 use gpui::{
-    AnyElement, App, Bounds, Context, EntityId, GroupPicture, IntoElement as _, Pixels, Size,
+    AnyElement, App, Bounds, Context, EntityId, GroupPicture, Hsla, IntoElement as _, Pixels, Size,
     StyleRefinement, Styled as _, Subscription, Task, Window, canvas, div,
 };
 
@@ -29,7 +29,8 @@ use super::bar::BarLook;
 use super::body::Body;
 use super::stage::IslandsStage;
 use crate::GhostexGpuiApp;
-use crate::app::helpers::workspace_column_background;
+use crate::app::helpers::{chrome_ink, workspace_column_background};
+use crate::app::screenshot_mode::screenshot_mode_on;
 
 /// How long a picture stands before what its chat said since is worth another.
 const FRESH: Duration = Duration::from_millis(250);
@@ -87,8 +88,29 @@ impl Picture {
     }
 }
 
+/// What changes how chats draw without any of them saying so: Broadcast mode, which hides private
+/// text, and the theme.
+#[derive(PartialEq)]
+struct Looks {
+    broadcast: bool,
+    ink: Hsla,
+    background: Hsla,
+}
+
+impl Looks {
+    fn now() -> Self {
+        Self {
+            broadcast: screenshot_mode_on(),
+            ink: chrome_ink().into(),
+            background: workspace_column_background(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pictures {
+    /// What the pictures were taken with.
+    looks: Option<Looks>,
     kept: HashMap<ContentId, Picture>,
     /// What was drawn live in the last frame and in this one, and at what size.
     live: HashMap<ContentId, Size<Pixels>>,
@@ -150,6 +172,13 @@ fn is_worth_showing(body: &Body, cx: &App) -> bool {
 impl Pictures {
     pub(super) fn begin(&mut self, _: bool, _: Option<ContentId>, _: &[Coming]) {
         self.live = std::mem::take(&mut self.live_now);
+        let looks = Some(Looks::now());
+        if self.looks != looks {
+            // Not kept until there are new ones: they could show what is hidden now.
+            self.looks = looks;
+            self.kept.clear();
+            self.live.clear();
+        }
         self.shown.clear();
         self.still = false;
         self.spent = false;
