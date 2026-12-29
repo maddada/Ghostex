@@ -170,6 +170,7 @@
 - **Some parts load the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. You only see a small spinner. If a part doesn't load, a red i says why when you point at it, and a click tries again.
 - **Many open chats take far less memory.** Ghostex's own tools for 30 chats took 300 MB and now take 10.
 - **Idle chats give their memory back sooner.** A Native chat without work stops its agent after 2 minutes instead of 10, and starts it again while you type.
+- **Terminals handle a lot of output faster,** for example long builds and logs, and use less processor time while they do. Programs that redraw their whole screen, such as coding agents, run at the same speed as before.
 - **Long lists and files scroll smoothly:** the Inbox with a thousand rows, long documents, Changes, the Work board, Hotkeys and long chats with code. Dragging in the sidebar is smooth with thousands of chats.
 - **Ghostex does less in the background** while your agents work or wait.
 - **On a Mac, what you drag stays closer to the pointer.** It shows about a hundredth of a second sooner than before.
@@ -206,6 +207,8 @@
 - **Mac: a web page that crashes no longer takes Ghostex with it.**
 - **Antigravity installed with mise or asdf shows its usage.**
 - **Connectors come back by themselves** when a check at the start of a busy computer took too long.
+- **Rare crashes are fixed** when you resize a terminal full of links or combined characters.
+- **If OpenCode is open during the update,** its screen can open one row too high when it shows a hand or person emoji with a skin tone, such as ✌🏻. Make the window a little wider or narrower once and it is right again; no text is lost.
 - **An agent's state no longer gets stuck** when Ghostex was busy saving at that moment.
 - **A Codex chat shows its first answer at once** after it slept or moved to another project.
 - **Changing the reasoning effort for this session works again** in terminal Codex chats on Codex 0.178 and newer, also after the first turn. When Codex applies a Default model or effort only to that chat, Ghostex says so instead of showing an error.
