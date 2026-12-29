@@ -162,6 +162,7 @@ pub(crate) fn settings_tab_holds_unsaved_input(view: &AnyView, cx: &App) -> bool
         || holds::<extensions::ExtensionsTab>(view, cx)
         || holds::<hotkeys::HotkeysTab>(view, cx)
         || holds::<integrations::IntegrationsTab>(view, cx)
+        || holds::<media_gen::MediaGenTab>(view, cx)
         || holds::<open_targets::OpenTargetsTab>(view, cx)
         || holds::<projects::ProjectsTab>(view, cx)
         || holds::<remote::RemoteTab>(view, cx)

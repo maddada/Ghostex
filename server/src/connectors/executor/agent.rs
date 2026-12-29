@@ -321,13 +321,19 @@ fn settle(snapshot: &Snapshot, mut result: Value) -> Result<Step, String> {
 /// `audio/*` binary `resource` blobs) returned by an Executor app stay in Codex's thread history
 /// and break every later message under plans or models that reject audio input; text, images,
 /// non-audio resources, and `structuredContent` stay untouched.
+///
+/// The sound itself is kept as a file here and named after the word (`[audio](/path)`), which the
+/// chat plays and the agent can use (session_chat_sounds.rs).
 pub(crate) fn flatten_audio_content(mut result: Value) -> Value {
     let Some(blocks) = result.get_mut("content").and_then(Value::as_array_mut) else {
         return result;
     };
     for block in blocks {
         if is_raw_audio_content_block(block) {
-            *block = json!({ "type": "text", "text": "[audio]" });
+            *block = json!({
+                "type": "text",
+                "text": crate::session_chat_sounds::kept_sound_words(block),
+            });
         }
     }
     result
@@ -444,7 +450,12 @@ mod tests {
             content[0],
             json!({ "type": "text", "text": "Transcript ready." })
         );
-        assert_eq!(content[1], json!({ "type": "text", "text": "[audio]" }));
+        // The first one holds a real sound's head, so it is kept and named by its file.
+        let kept = content[1]["text"].as_str().unwrap_or_default();
+        assert!(
+            kept.starts_with("[audio](") && kept.ends_with(".wav)"),
+            "{kept}"
+        );
         assert_eq!(content[2], json!({ "type": "text", "text": "[audio]" }));
         assert_eq!(content[3]["type"], "image");
         assert_eq!(content[3]["data"], "iVBORw0KGgo=");

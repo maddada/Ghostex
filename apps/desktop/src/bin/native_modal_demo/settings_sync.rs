@@ -5,7 +5,8 @@
 //! settings; `sync-import-confirm-list` with its list shown), `sync-transfer` (Sync searched for its Export and
 //! import rows), `autopilot`, `autopilot-supervisor`, `collab`, `security`. Environment: `GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_URL` (`http://127.0.0.1:<port>`)
 //! and `GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_TOKEN_FILE` (that server's `auth/token`). Without them
-//! the page shows the service as unreachable.
+//! the page shows the service as unreachable. `security` also takes `GHOSTEX_NATIVE_MODAL_DEMO_SECTION`
+//! (a section a link names, `log`) and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY` (a Settings search).
 use serde_json::{Value, json};
 
 pub(super) fn owns(state: &str) -> bool {
@@ -31,7 +32,20 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
     if state.starts_with("sync-import-confirm") {
         return Some(json!({ "initialTab": "sync" }));
     }
-    owns(state).then(|| json!({ "initialTab": state }))
+    let mut open = json!({ "initialTab": state });
+    // `security` is Agent Permissions: at the section a link names, or searched.
+    if state == "security" {
+        for (key, name) in [
+            ("initialSection", "GHOSTEX_NATIVE_MODAL_DEMO_SECTION"),
+            ("initialSearchQuery", "GHOSTEX_NATIVE_MODAL_DEMO_QUERY"),
+        ] {
+            let value = super::super::env(name);
+            if !value.is_empty() {
+                open[key] = json!(value);
+            }
+        }
+    }
+    owns(state).then_some(open)
 }
 
 /// The `collab` state with Collab installed and nothing shared or logged yet, whether or not the
@@ -86,7 +100,14 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
     .map_err(|error| error.to_string())?;
     let body = json!({ "protocolVersion": 1, "params": params });
     let output = std::process::Command::new("curl")
-        .args(["-s", "-X", "POST", &format!("{base}{path}")])
+        .args([
+            "-s",
+            "--max-time",
+            "15",
+            "-X",
+            "POST",
+            &format!("{base}{path}"),
+        ])
         .args(["-H", &format!("authorization: Bearer {}", token.trim())])
         .args(["-H", "content-type: application/json"])
         .args(["-H", "x-gxserver-protocol-version: 1"])

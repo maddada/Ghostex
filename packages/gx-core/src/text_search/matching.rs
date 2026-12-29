@@ -3,7 +3,7 @@
 
 use memchr::memmem::Finder;
 
-use super::fold::Folded;
+use super::fold::{is_unspaced, Folded};
 
 /// Longer queries are cut to this.
 const QUERY_MAX_CHARS: usize = 200;
@@ -61,6 +61,10 @@ pub fn folded_terms(query: &str) -> Vec<String> {
         .collect()
 }
 
+/// What a word scores that only starts a longer one, and that only stands inside one.
+pub const STARTS_A_WORD: f64 = 0.8;
+pub const INSIDE_A_WORD: f64 = 0.3;
+
 /// How well a folded text matches: 1 when every word is found as a whole word, 0.8 when one only
 /// starts a word, 0.3 when one only appears inside a word, plus 0.25 when the words appear
 /// together as typed.
@@ -97,8 +101,8 @@ impl<'a> Scorer<'a> {
                 let ends = after.is_none_or(|c| !c.is_alphanumeric());
                 let score = match (starts, ends) {
                     (true, true) => 1.0,
-                    (true, false) => 0.8,
-                    _ => 0.3,
+                    (true, false) => STARTS_A_WORD,
+                    _ => INSIDE_A_WORD,
                 };
                 if best.is_none_or(|(known, _)| score > known) {
                     best = Some((score, at));
@@ -151,4 +155,15 @@ pub fn highlights(text: &str, terms: &[String]) -> Vec<[usize; 2]> {
         }
     }
     merged
+}
+
+/// The [`highlights`] that begin a word, for what is found by how its words begin: "on" is not
+/// marked in "icon".
+pub fn word_start_highlights(text: &str, terms: &[String]) -> Vec<[usize; 2]> {
+    let mut marks = highlights(text, terms);
+    marks.retain(|[start, _]| {
+        let before = text[..*start].chars().next_back();
+        before.is_none_or(|c| !c.is_alphanumeric() || is_unspaced(c))
+    });
+    marks
 }

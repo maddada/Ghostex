@@ -434,6 +434,7 @@ impl GhostexGpuiApp {
             | TakeoverPage::Storage
             | TakeoverPage::MediaGen
             | TakeoverPage::Achievements
+            | TakeoverPage::LivePages
             | TakeoverPage::Inbox => {
                 if self.takeover_page_on() == Some(page) {
                     self.turn_claude_off(cx);
@@ -482,6 +483,9 @@ impl GhostexGpuiApp {
         }
         if page != TakeoverPage::Achievements {
             self.achievements_takeover = None;
+        }
+        if page != TakeoverPage::LivePages {
+            self.live_pages_takeover = None;
         }
         if page != TakeoverPage::Inbox {
             self.inbox_takeover = None;
@@ -572,6 +576,7 @@ impl GhostexGpuiApp {
         self.storage_takeover = None;
         self.media_gen_takeover = None;
         self.achievements_takeover = None;
+        self.live_pages_takeover = None;
         self.inbox_takeover = None;
         self.focus_default_surface_for_active_mode(cx);
         self.reconcile_agents_pane_surfaces(cx);

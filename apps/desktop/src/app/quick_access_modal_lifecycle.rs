@@ -132,6 +132,7 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        crate::app::page_pictures::ask_through(cx.weak_entity());
         let host = self.native_app_modal_host(cx, move |app, command: serde_json::Value, cx| {
             app.handle_gpui_quick_access_command(&command, cx);
         });

@@ -1,11 +1,8 @@
-//! `useAccountHelperTools` and `AccountHelperToolRow` (accounts/helper-tools.tsx (deleted 2026-10-01)): Claude Swap and
-//! Codex Swap as installed on this computer, one quiet line each under the account manager: its
-//! version and Update (or Check for updates), a ⋯ menu with Reinstall and Uninstall whose items
-//! carry the versions, a confirmation before Uninstall, a poll while one runs, and its result as
-//! a toast.
-//!
-//! CDXC:AgentProviders 2026-10-14 DECISION:
-//! User picked "Claude Swap / Codex Swap as one quiet line at the end": each helper is one line under the account manager with its version, an Update button when a newer release exists (otherwise Check for updates), and a ⋯ menu holding Reinstall and Uninstall. Uninstall still asks first. Supersedes the 2026-09-28 row of three icon buttons.
+//! Claude Swap and Codex Swap as installed on the shown computer: reading them, running an install,
+//! update or uninstall (with a poll while one runs and its result as a toast), the setup row while
+//! saved accounts wait for a missing one, and the confirmation before Uninstall. Their page is
+//! `render_tools_view` in views.rs, behind Accounts' More rows (CDXC:Settings 2026-12-28 in
+//! overview.rs).
 //! SEE-ALSO: server/src/accounts/helper_tools.rs, the Trycua row (Computer use on your screen) in tabs/integrations.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
@@ -38,8 +35,6 @@ pub(crate) struct HelperToolsState {
     pub(crate) poll: Option<Task<()>>,
     /// The provider whose Uninstall confirmation shows.
     pub(crate) confirm_uninstall: Option<String>,
-    /// The provider whose ⋯ menu is open.
-    pub(crate) menu: Option<String>,
     /// Goes up each time the page shows another computer: an answer to a question asked before
     /// that is the last computer's, and is dropped.
     pub(super) computer_epoch: u64,
@@ -424,135 +419,6 @@ impl AccountsTab {
         )
     }
 
-    /// The Accounts header's ⋯ menu: Refresh accounts, How accounts work, and Claude Swap's and
-    /// Codex Swap's own actions.
-    ///
-    /// CDXC:Settings 2026-11-05 DECISION:
-    /// User picked "In the page's ⋯ menu" for Claude Swap and Codex Swap (Q1333), and wants one Updates page for everything later, so their update UI here stays minimal: each helper is a quiet version line in this menu with Update (or Check for updates), Reinstall and Uninstall…, and only a running action or the Uninstall confirmation shows on the page. Supersedes the 2026-10-14 "one quiet line at the end" footer.
-    /// Since 2026-11-17 (Q3727 "Keep Install, one plain line") a missing helper's Install keeps its row here with one plain line instead of the install plan, and the page also shows the setup row (`render_helper_setup_rows`) while saved accounts wait for it.
-    pub(crate) fn render_page_menu(
-        &mut self,
-        p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        use super::menus::MenuRow;
-        let (busy, refreshing) = {
-            let client = self.client.read(cx);
-            (client.busy, client.refreshing)
-        };
-        let mut rows = vec![
-            MenuRow::action(
-                if refreshing {
-                    "Refreshing…"
-                } else {
-                    "Refresh accounts"
-                },
-                |page, cx| {
-                    let this = cx.weak_entity();
-                    page.account_request(
-                        json!({ "operation": "list", "refresh": true }),
-                        Some(Box::new(move |ok, cx| {
-                            if ok {
-                                let _ = this.update(cx, |page, cx| {
-                                    page.flow_toast(
-                                        "Accounts refreshed",
-                                        "Saved accounts and usage are up to date.",
-                                        cx,
-                                    )
-                                });
-                            }
-                        })),
-                        cx,
-                    );
-                },
-            )
-            .enabled(!busy && !refreshing),
-            MenuRow::action("How accounts work", |page, cx| {
-                page.guide = Some("claude".into());
-                cx.notify();
-            }),
-        ];
-        for provider in super::data::PROVIDERS {
-            let Some(tool) = self
-                .helpers
-                .tools
-                .iter()
-                .find(|tool| tool.provider() == provider)
-                .cloned()
-            else {
-                continue;
-            };
-            let name = helper_label(provider);
-            let running = tool.running_action();
-            if tool.offers_install() {
-                rows.push(
-                    MenuRow::action(format!("Install {name}"), move |page, cx| {
-                        page.run_helper_action(provider.to_string(), "install", cx)
-                    })
-                    .detail(tool.unavailable_reason().unwrap_or_else(|| {
-                        format!(
-                            "Needed for more than one {} account.",
-                            provider_label(provider)
-                        )
-                    }))
-                    .enabled(running.is_none() && tool.unavailable_reason().is_none())
-                    .group(),
-                );
-                continue;
-            }
-            if !tool.installed() {
-                continue;
-            }
-            let version = tool
-                .version()
-                .map(|version| format!(" {version}"))
-                .unwrap_or_default();
-            let state = match (&running, tool.update_available()) {
-                (Some(action), _) => format!("{} {name}…", action_words(action).0),
-                (None, Some(true)) => format!(
-                    "{name}{version} · {} is available",
-                    tool.latest_version().unwrap_or_default()
-                ),
-                (None, Some(false)) => format!("{name}{version} · up to date"),
-                (None, None) => format!("{name}{version}"),
-            };
-            rows.push(MenuRow::note(state).group());
-            let idle = running.is_none() && !self.helpers.checking;
-            if tool.update_available() == Some(true) {
-                rows.push(
-                    MenuRow::action(
-                        format!("Update to {}", tool.latest_version().unwrap_or_default()),
-                        move |page, cx| page.run_helper_action(provider.to_string(), "update", cx),
-                    )
-                    .enabled(idle && tool.can("update")),
-                );
-            } else {
-                rows.push(
-                    MenuRow::action("Check for updates", move |page, cx| {
-                        page.check_helper_updates(provider.to_string(), cx)
-                    })
-                    .enabled(idle),
-                );
-            }
-            rows.push(
-                MenuRow::action("Reinstall", move |page, cx| {
-                    page.run_helper_action(provider.to_string(), "reinstall", cx)
-                })
-                .enabled(idle && tool.can("reinstall")),
-            );
-            rows.push(
-                MenuRow::action("Uninstall…", move |page, cx| {
-                    page.helpers.confirm_uninstall = Some(provider.to_string());
-                    cx.notify();
-                })
-                .detail("Keeps saved logins and shared conversations")
-                .destructive()
-                .enabled(idle && tool.can("uninstall")),
-            );
-        }
-        self.render_more_menu(p, "page", "More account actions", rows, cx)
-    }
-
     /// The missing helper of `provider` and how many saved accounts (paused ones aside) wait for
     /// it, while the Accounts section shows its setup row.
     pub(crate) fn helper_setup_needed(
@@ -818,7 +684,7 @@ impl AccountsTab {
             "Codex"
         };
         if tool.offers_install() && running.is_none() {
-            // Installing is in the setup row, the page's ⋯ menu and Add account.
+            // Installing is in the setup row, on its own page and in Add account.
             return Vec::new();
         }
         if !tool.installed() && self.helper_setup_needed(provider, cx).is_some() {

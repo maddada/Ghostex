@@ -55,6 +55,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         allocated
     }));
     state.core.next_request_id = allocated;
+    effects.extend(crate::extras::suggestion_queue::run_presses(state, context));
     effects
 }
 
@@ -74,6 +75,11 @@ fn settle_with_ids(
                 RpcOutcome::Ok { result } => Ok(result),
                 RpcOutcome::Err { message, .. } => Err(message.clone()),
             };
+            crate::session::sends::settle_press_message(
+                state,
+                *request_id,
+                answer.as_ref().map(|result| *result).map_err(|_| ()),
+            );
             if let Some(more) = crate::extras::session_details::settle::settle_rpc(
                 state,
                 *request_id,
@@ -414,6 +420,8 @@ pub(super) fn reconcile_inbox_optimistic(state: &mut ChatState) {
             state.extras.panels.status_note_reopening.remove(&id);
         }
     }
+
+    super::suggestion_rating::settle(state);
 
     // 3. Reconcile `work_snoozed` once RPC finished and server confirms this specific operation
     // (never letting an old wire `snoozedUntil` confirm a newer snooze after an intervening

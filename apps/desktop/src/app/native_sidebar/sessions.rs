@@ -185,14 +185,11 @@ impl GhostexGpuiApp {
         let dim_sleeping = sleeping
             && !buttons_shown
             && hud["settings"]["dimSleepingSessions"].as_bool() == Some(true);
-        // CDXC:Chief 2026-11-27 DECISION: User (Q5287 B): each computer's Ghostex AI row under the
-        // Ghostex AI header reads that computer's name (gx-core `name_home_chief_rows`) and draws
-        // that computer's icon, like an unfolded other-computer row; the header keeps the flower.
-        // Each computer's named Autopilot supervisor row does the same (CDXC:Chief 2026-11-29 at
-        // gx-core `order_home_machine_rows`).
-        let chief_machine = (machine_fold_child.is_none()
-            && (session.is_chief || session.named_by_computer))
-            .then(|| {
+        // Each computer's named Autopilot supervisor row draws that computer's icon (CDXC:Chief
+        // 2026-11-29 at gx-core `order_home_machine_rows`). Ghostex AI's one row has its own flower
+        // (CDXC:Chief 2026-12-28 at gx-core `one_ghostex_ai_row`).
+        let chief_machine =
+            (machine_fold_child.is_none() && session.named_by_computer).then(|| {
                 ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
                     .and_then(|key| key.machine.remote_id().map(str::to_string))
                     .unwrap_or_else(|| ghostex_gx_core::LOCAL_MACHINE_ID.to_string())
@@ -211,6 +208,8 @@ impl GhostexGpuiApp {
                 appearance.muted
             };
             icon.element(13.0 * scale, scale, color)
+        } else if session.is_chief {
+            super::chief_row_view::flower(16.0 * scale, appearance.muted).into_any_element()
         } else {
             super::icons::session_icon(session, hud, appearance, buttons_shown, hovered)
         };
@@ -299,8 +298,9 @@ impl GhostexGpuiApp {
             None => tooltip,
         };
         // CDXC:Tooltips 2026-10-29 DECISION: User: "please let me disable the tooltip for sessions in the sidebar with a toggle (advanced setting)". `showSidebarSessionTooltips` (on unless saved off) gates only this title tooltip; this one row renderer draws every sidebar session row (project lists, a coordinator's thread rows, the peek), and the Running Agents panel has no session tooltip. Chip, badge, hover-button and project-row tooltips stay.
-        let session_tooltips =
-            hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false);
+        let session_tooltips = hud["settings"]["showSidebarSessionTooltips"].as_bool() != Some(false)
+                // Resting on Ghostex AI's row opens its card (chief.rs `with_main_hub_card`).
+                && !session.is_chief;
         // A worker's row draws no status dot but the yellow working one while its thread works
         // (`worker_working_dot`, CDXC:Coordinators 2026-12-07 in gx-core view.rs
         // `SessionRow::is_worker`): its coordinator's row shows what needs the user.
@@ -390,7 +390,8 @@ impl GhostexGpuiApp {
             .to_owned();
         let hide_computer_icon = super::computer_mark::hide_computer_icon_until_hover(hud);
         let merged_offer = super::work_chips::row_merged_offer(session);
-        // CDXC:Chief 2026-11-29 DECISION: User (Q242 "hide"): with several computers, a Ghostex AI or
+        // Ghostex AI's one row names no computer; its tooltip does.
+        // CDXC:Chief 2026-11-29 DECISION: User (Q242 "hide"): with several computers, an
         // Autopilot row that already starts with its computer's icon (`icon_machine`) draws no
         // computer icon at its end, so the computer shows once, as on the phone.
         // CDXC:Coordinators 2026-12-07 DECISION:
@@ -399,6 +400,7 @@ impl GhostexGpuiApp {
         let computer_badge = (machine_fold_child.is_none()
             && machine_fold_lead.is_none()
             && icon_machine.is_none()
+            && !session.is_chief
             && (!buttons_shown || hide_computer_icon || always_computer_icon))
             .then(|| {
                 self.session_computer_badge(
@@ -414,6 +416,7 @@ impl GhostexGpuiApp {
             && machine_fold_child.is_none()
             && machine_fold_lead.is_none()
             && icon_machine.is_none()
+            && !session.is_chief
             && (computer_badge.is_some()
                 || self
                     .session_computer_badge(session, appearance, true)
@@ -591,7 +594,7 @@ impl GhostexGpuiApp {
                 .when_some(self.native_sidebar.reveal_flash.as_ref().filter(|(id, _)| id == &session.session_id).map(|(_, start)| *start), |row, start| row.child(super::scroll::reveal_flash(start, scale)))
                 // Line 1 is the whole card of every row without work links, and the absolute
                 // decorations above keep their tops because it starts at the card's top.
-                .child(h_flex().h(px(SESSION_HEIGHT * scale)).flex_shrink_0().w_full().min_w_0().pl(px(indent * scale)).pr(px(6.0 * scale)).gap(px(6.0 * scale))
+                .child(h_flex().h(px(SESSION_HEIGHT * scale)).flex_shrink_0().w_full().min_w_0().pl(px(indent * scale)).pr(px(6.0 * scale)).gap(px(if session.is_chief { 10.0 } else { 6.0 } * scale))
                 .child(self.render_native_session_identity(session, icon, hovered, appearance, cx))
                 .children(super::threads::thread_apart_mark(session, appearance))
                 .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx))))

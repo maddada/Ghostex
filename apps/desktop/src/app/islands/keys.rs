@@ -472,7 +472,15 @@ impl GhostexGpuiApp {
             self.islands_act(action, cx);
             return true;
         }
-        if free && !overview && self.island_types_ahead(event) {
+        // From the key press that opened the pane on, which the window follows a frame later. Until
+        // then Enter would send what stands in the chat from before.
+        let moves_next = self.keyboard_moves_next();
+        let takes = match moves_next {
+            true if overview => false,
+            true => self.island_takes_key(event) || self.island_keeps_key(event, window, cx),
+            false => free && !overview && self.island_types_ahead(event),
+        };
+        if takes {
             return true;
         }
         // Typing goes to the island that last had the focus.

@@ -1,4 +1,4 @@
-//! What Ghostex reads, inside Settings › Accounts › Privacy: Allow or Don't allow for the
+//! Settings › Accounts › What Ghostex reads: Allow or Don't allow for the
 //! Claude and Codex sign-ins, and the Read chats from outside Ghostex switch
 //! (CDXC:AgentDataAccess 2026-11-29 DECISION in server/src/agent_data_access.rs). Both settings sync
 //! to every computer even with Settings › Sync off
@@ -44,6 +44,15 @@ impl AccountsTab {
         choice(&self.store.read(cx).value(SIGN_INS)) == Some(false)
     }
 
+    /// The choice in a word or two, for the row that opens it.
+    pub(super) fn sign_ins_choice_words(&self, cx: &App) -> &'static str {
+        match choice(&self.store.read(cx).value(SIGN_INS)) {
+            Some(true) => "Allowed",
+            Some(false) => "Not allowed",
+            None => "Not chosen yet",
+        }
+    }
+
     /// Claude and Codex, which the accounts list and Add account offer unless Don't allow is
     /// chosen (Cursor, Copilot and Antigravity read no Claude or Codex sign-in, so they stay).
     pub(crate) fn sign_in_providers(&self, cx: &App) -> &'static [&'static str] {
@@ -68,8 +77,8 @@ impl AccountsTab {
             self.sign_ins_row(p, picked, cx),
             self.outside_chats_row(p, outside_chats, cx),
         ];
-        settings_section(p, "What Ghostex reads", None, None, rows)
-            .map(IntoElement::into_any_element)
+        // The page's title says what these are.
+        settings_section(p, "", None, None, rows).map(IntoElement::into_any_element)
     }
 
     /// Allow / Don't allow. Before a choice: one sentence, Details and both buttons; after it: one

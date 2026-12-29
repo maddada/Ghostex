@@ -52,6 +52,7 @@ pub mod navigation_history;
 mod notification_feed;
 mod notification_feeds;
 mod overlay;
+mod page_answer_notices;
 pub mod pending_actions;
 mod presentation_store;
 mod project_activation;
@@ -146,6 +147,7 @@ pub use crate::overlay::{
     build_pending_presentation_session, is_pending_session_id, PendingSession, SessionPatch,
     PENDING_SESSION_ID_PREFIX, PENDING_SESSION_KEPT, RENAME_PATCH_TTL_MS,
 };
+pub use crate::page_answer_notices::{page_answer_notices, PageAnswerNotice};
 pub use crate::presentation_store::{
     json_stringify, snapshot_storage_json, LoadedPresentation, MachinePresentation,
     PresentationState, PresentationStore, SideState, SideStateUpdate, SnapshotOrigin,
@@ -170,14 +172,14 @@ pub use crate::quick_access::{
     QuickAccessCollection, QuickAccessContext, QuickAccessController, QuickAccessData,
     QuickAccessEffect, QuickAccessExtension, QuickAccessHiddenItems, QuickAccessInboxItem,
     QuickAccessMachine, QuickAccessOpenTarget, QuickAccessRecoveredDraft, QuickAccessRemoteScreen,
-    QuickAccessRunState, QuickAccessSession, QuickAccessStorage, QuickAccessStoreGroup,
-    QuickAccessTab, QuickAccessUpdate,
+    QuickAccessRunState, QuickAccessSession, QuickAccessSpace, QuickAccessStorage,
+    QuickAccessStoreGroup, QuickAccessTab, QuickAccessUpdate,
 };
 pub use crate::renderer_commands::*;
 pub use crate::row_work::RowWork;
 pub use crate::selectors::{
-    Loadable, TabDirection, TabSession, DEFAULT_TERMINAL_SESSION_TITLE, NO_PROJECT_NAME,
-    QUICK_AUTOMATIONS_PROJECT_ID, TAB_SESSION_TITLE_MAX_UTF16,
+    Loadable, TabDirection, TabSession, CHATS_NAME, CHATS_TOOLTIP, DEFAULT_TERMINAL_SESSION_TITLE,
+    NO_PROJECT_NAME, QUICK_AUTOMATIONS_PROJECT_ID, TAB_SESSION_TITLE_MAX_UTF16,
 };
 pub use crate::session_create::*;
 pub use crate::session_deep_link::*;
@@ -323,7 +325,7 @@ pub use crate::sidebar_view::{
     DelayedSendView, DropLanding, DropWrites, EmptyState, ExtensionDock, FocusedRowSpace,
     FoldedStatus, FoldedWorktree, GroupActionTarget, GroupCore, GroupSummary, GroupView,
     LabelDeadline, LanePlan, LaneView, MachineChip, MachineFold, MachineNotice, MachineSummary,
-    MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou, OrderItem, OrderKind,
+    MachineTabInput, MachineTabLayout, MachineTabView, NeedsYou, OpenedLast, OrderItem, OrderKind,
     PinnedSessionOrder, ProjectContextView, ProjectCopy, ProjectDiffStats, ProjectDropLanding,
     ProjectDropRow, ProjectSessionOrder, ProjectSlotPlan, ProjectTooltip, ProjectTooltipPart,
     ProjectTooltipRow, ProjectTooltipTone, RemoteMachineView, RetiredSidebarCache, RowNesting,
@@ -354,6 +356,9 @@ pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
 pub use crate::sidebar_view::{
+    is_ghostex_own_project, project_sidebar_icon_data_url, project_sidebar_icon_tile,
+};
+pub use crate::sidebar_view::{
     keep_status_entries, with_status_entries, without_status_entries, StatusGroup,
 };
 pub use crate::sidebar_view::{
@@ -361,7 +366,6 @@ pub use crate::sidebar_view::{
     DraftRow, DRAFT_ARRIVAL_WINDOW_MS, DRAFT_CLOCK_SLACK_MS, DRAFT_FOCUS_WAIT_MS,
 };
 pub use crate::sidebar_view::{own_row_count, own_rows_by_project, ListedSession};
-pub use crate::sidebar_view::{project_sidebar_icon_data_url, project_sidebar_icon_tile};
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
 pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};
 pub use crate::sidebar_view::{FolderProblemCause, FolderProblemPath, FolderProblemView};

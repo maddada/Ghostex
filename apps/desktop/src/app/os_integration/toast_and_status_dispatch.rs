@@ -111,7 +111,7 @@ impl GhostexGpuiApp {
     /// The sidebar's outer edge this frame, from the window content's left: where the work area
     /// starts (render/root.rs), past the docked sidebar (sliding or at rest) or beside the rail
     /// while it is hidden, or the right end of the floating sidebar while that is out.
-    fn sidebar_outer_edge(&self) -> f32 {
+    pub(crate) fn sidebar_outer_edge(&self) -> f32 {
         let docked = self.panel_motion.sidebar.frame().extent;
         let gutter =
             self.work_area_frame_left_gutter(docked > 0.0 || !self.sidebar_layout_collapsed());

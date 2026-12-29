@@ -1,7 +1,10 @@
 //! The runtime of share links: brings back those the user has not ended when gxserver starts, ends
 //! them on time, and keeps the tunnel up under them (CDXC:Sharing 2026-12-26 in links.rs).
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use tokio::sync::broadcast;
 
@@ -23,6 +26,7 @@ impl ShareManager {
             let manager = state.share_manager.clone();
             let unreadable = manager.restore(&state).await;
             manager.restored.send_replace(true);
+            manager.clone().look_after_copies(state.clone()).await;
             tell_lost(&state, unreadable).await;
             let mut interval = crate::ticks::steady_interval(SWEEP_INTERVAL);
             let mut offline = HashMap::new();
@@ -42,6 +46,39 @@ impl ShareManager {
                             broadcast_sharing_changed(&state);
                         }
                     }
+                }
+            }
+        });
+    }
+
+    /// Puts copies online and takes them offline in the background until each one worked
+    /// (online/mod.rs), first those whose link ended while Ghostex was closed.
+    async fn look_after_copies(self: Arc<Self>, state: Arc<AppState>) {
+        let (kept, links): (Vec<String>, Vec<String>) = (self.inner.lock().await.shares.values())
+            .filter_map(|share| Some((share.copy_id()?, share.share_id.clone())))
+            .unzip();
+        let manager = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            manager.online.keep_only(&kept);
+            manager.answer_boxes.keep_only(&links);
+        })
+        .await;
+        tokio::spawn(self.answer_boxes.clone().look_after(state.clone()));
+        tokio::spawn(async move {
+            loop {
+                let manager = self.clone();
+                let (changed, next) = tokio::task::spawn_blocking(move || manager.online.work())
+                    .await
+                    .unwrap_or((false, None));
+                if changed {
+                    broadcast_sharing_changed(&state);
+                }
+                let woken = self.online.wake.notified();
+                match next {
+                    Some(wait) => {
+                        let _ = tokio::time::timeout(wait, woken).await;
+                    }
+                    None => woken.await,
                 }
             }
         });
@@ -101,6 +138,7 @@ impl ShareManager {
                         proxy_target(&share.target, &share.title, guard.clone()),
                         share.expires_at_ms,
                         share.passcode.clone(),
+                        share.answer_key().map(|key| Arc::new(OnceLock::from(key))),
                     )
                     .await
                 }

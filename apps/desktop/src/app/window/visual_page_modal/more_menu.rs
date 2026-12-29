@@ -406,9 +406,12 @@ impl GpuiVisualPageModalWindow {
             // refused this window's `<page>/export` as "That is not a page address", so Export
             // page in the window saved nothing for any page.
             PageAction::Export => {
-                let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
-                let url = self.url[..end].trim_end_matches('/').to_string();
+                let url = self.page_address();
                 (self.host)(VisualPageModalCommand::ExportPage { url }, cx);
+            }
+            PageAction::SendToClaude => {
+                let url = self.page_address();
+                (self.host)(VisualPageModalCommand::SendToClaude { url }, cx);
             }
             PageAction::ExportPdf => {
                 let surface = self.surface.clone();
@@ -443,6 +446,12 @@ impl GpuiVisualPageModalWindow {
             PageAction::Reload => self.reload_page(cx),
             PageAction::Snooze | PageAction::More => {}
         }
+    }
+
+    /// The page's address without what the window adds to it.
+    fn page_address(&self) -> String {
+        let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
+        self.url[..end].trim_end_matches('/').to_string()
     }
 
     /// Turns the page light, or dark again.

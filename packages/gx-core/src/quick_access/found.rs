@@ -156,7 +156,7 @@ impl QuickAccessController {
         })));
     }
 
-    /// Enter on a page, Inbox item, GBot, automation or setting.
+    /// Enter on a page, Inbox item, work item, Space, GBot, automation or setting.
     pub(crate) fn activate_other(
         &mut self,
         found: &str,
@@ -174,23 +174,28 @@ impl QuickAccessController {
                 QuickAccessEffect::Post(json!({ "itemId": id, "type": "openSearchInboxItem" }))
             }
             "page" => {
-                let Some(names) = self.search.names.get(first) else {
+                let Some((url, session_ref)) = self.page_link(first, second) else {
                     return;
                 };
-                let session_ref = names
-                    .pages
-                    .iter()
-                    .find(|page| page.id == second)
-                    .map_or("", |page| page.session_ref.as_str());
                 QuickAccessEffect::Post(for_machine(
                     json!({
                         "sessionRef": session_ref,
                         "type": "openSearchPage",
-                        "url": format!("{}{second}", names.visual_base),
+                        "url": url,
                     }),
                     first,
                 ))
             }
+            // The chat that worked on it, or the one that asked.
+            "work" | "answered" => QuickAccessEffect::Post(for_machine(
+                json!({
+                    "projectId": second,
+                    "sessionId": parts.next().unwrap_or(""),
+                    "type": "openSearchChat",
+                }),
+                first,
+            )),
+            "space" => QuickAccessEffect::Post(json!({ "spaceId": id, "type": "openSearchSpace" })),
             "bot" => QuickAccessEffect::Post(for_machine(
                 json!({ "botId": second, "type": "openSearchBot" }),
                 first,
@@ -298,6 +303,9 @@ impl QuickAccessController {
         let (label, icon) = match found.split_once(':').map_or("", |(kind, _)| kind) {
             "page" => ("Open Page", "file-type-html"),
             "inbox" => ("Open", "inbox"),
+            "work" => ("Open Its Chat", "message"),
+            "answered" => ("Open the Chat That Asked", "message"),
+            "space" => ("Go to Space", "stack"),
             "bot" => ("Open GBot", "robot"),
             "automation" => ("Open Automation", "settings-automation"),
             "setting" => ("Open Settings", "settings"),

@@ -913,7 +913,8 @@ const MAX_OUTSIDE_ANSWER_RECORDS: usize = 50;
 
 /// Records answers submitted by an outside visitor through a shared Live page link, without
 /// marking `answeredAt` on the page so the owner can still answer or override and multiple
-/// outside visitors can each submit their own answers.
+/// outside visitors can each submit their own answers. Returns when they were stored, and whether
+/// that was now: one sent again is not stored twice.
 pub(super) fn store_outside_answers(
     gxserver_state_dir: &Path,
     id: &str,
@@ -921,7 +922,7 @@ pub(super) fn store_outside_answers(
     answers: &serde_json::Value,
     delivery_id: &str,
     delivery: &super::delivery::Delivery,
-) -> Result<String, StoreAnswersError> {
+) -> Result<(String, bool), StoreAnswersError> {
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -931,10 +932,8 @@ pub(super) fn store_outside_answers(
             .iter()
             .find(|entry| entry["deliveryId"].as_str() == Some(delivery_id))
     }) {
-        return Ok(previous["answeredAt"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string());
+        let at = previous["answeredAt"].as_str().unwrap_or_default();
+        return Ok((at.to_string(), false));
     }
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let entry = json!({
@@ -970,7 +969,7 @@ pub(super) fn store_outside_answers(
     }
     record["answerDeliveries"][delivery_id] = json!(delivery);
     write_answers_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;
-    Ok(now)
+    Ok((now, true))
 }
 
 /// Edits one job alongside the answers, under the same lock used by drafts and submissions.
@@ -1075,6 +1074,13 @@ pub(super) fn store_scroll(
     }
     record["scrollY"] = json!(y);
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Whether the reader has had page `id` on screen and scrolled it ([`store_scroll`]). A page closed
+/// before it knew its place may have saved 0, which proves nothing.
+pub(crate) fn was_scrolled(gxserver_state_dir: &Path, id: &str) -> bool {
+    read_record(gxserver_state_dir, id)
+        .is_some_and(|record| record.get("scrollY").and_then(serde_json::Value::as_u64) > Some(0))
 }
 
 /// Notes on the record that the reader closed the old-layout notice (notice.rs). Closing it again

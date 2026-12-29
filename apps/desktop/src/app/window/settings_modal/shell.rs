@@ -201,6 +201,13 @@ impl GpuiSettingsModalWindow {
                 cx,
                 |_, _, _| {},
             ));
+        // A field that closes under the caret (a row's Save, Cancel or Escape) takes the keyboard
+        // with it: the window takes it back, so Escape still closes Settings.
+        shell
+            ._subscriptions
+            .push(cx.on_focus_lost(window, |shell: &mut Self, window, cx| {
+                shell.focus_handle.focus(window, cx);
+            }));
         shell._subscriptions.push(cx.observe_window_bounds(
             window,
             |shell: &mut Self, window, cx| {
@@ -650,9 +657,8 @@ impl Render for GpuiSettingsModalWindow {
         let rail = render_rail(self, &p, pages, active_tab, window, cx);
         let search = self.render_search(&p, window, cx);
         let title = self.render_computer_title(&p, active_tab, window, cx);
-        // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
-        // at the foot of the result pane, aligned with the search field.
-        let hidden_hits = self.render_hidden_search_hits(&p, window, cx).map(|hits| {
+        // Aligned with the search field.
+        let beside_results = |hits: AnyElement| {
             h_flex()
                 .w_full()
                 .flex_shrink_0()
@@ -666,7 +672,16 @@ impl Render for GpuiSettingsModalWindow {
                         .px(px(CONTENT_GUTTER))
                         .child(hits),
                 )
-        });
+        };
+        // Above the results: the row the search names that is hidden with agents in the terminal.
+        let hidden_row = self
+            .render_hidden_terminal_row(&p, cx)
+            .map(|row| beside_results(row).mt(px(12.0)));
+        // At their foot: extensions that are off whose page or rows the search matches
+        // (search_hits.rs).
+        let hidden_hits = self
+            .render_hidden_search_hits(&p, window, cx)
+            .map(beside_results);
         settings_surface("settings-modal", &p)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -685,6 +700,7 @@ impl Render for GpuiSettingsModalWindow {
                     .min_w_0()
                     .h_full()
                     .child(search)
+                    .children(hidden_row)
                     .children(title)
                     .child(div().flex_1().min_h_0().w_full().children(page))
                     .children(hidden_hits),

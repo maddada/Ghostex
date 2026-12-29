@@ -120,7 +120,7 @@ pub(crate) use primary_launcher::{
     read_agent_choices, read_primary_agent_launcher_id, write_agent_choices,
 };
 #[allow(unused_imports)]
-pub(crate) use quick_access_search::QUICK_ACCESS_SEARCH_TYPES;
+pub(crate) use quick_access_search::{QUICK_ACCESS_SEARCH_TYPES, why_unanswered};
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
 #[allow(unused_imports)]
 pub(crate) use rpc_types::GxRpcError;

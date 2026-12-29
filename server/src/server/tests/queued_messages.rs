@@ -60,6 +60,31 @@ async fn a_message_the_agent_got_before_a_restart_is_not_sent_again() {
     assert!(chat.waiting().is_empty());
 }
 
+/// A reply from Recent: gxserver stopped right after its queue row went in, and the chat asks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_that_is_in_line_is_known_as_sent_after_a_restart() {
+    use crate::session_chat_queue::{enqueue_session_chat_prompt, with_write_tx};
+    use crate::session_chat_send_requests::{begin, Begin, SendRequestKey};
+    let chat = Chat::new("claude", json!({}));
+    let paths = &chat.state.paths;
+    let db = crate::storage::open_gxserver_database(paths).unwrap();
+    let key = SendRequestKey::new(&chat.project, &chat.session, "reply-1");
+    let again = || begin(paths, &key, "/api/coordinatorBoard", &[]).unwrap();
+    let Begin::Send(attempt) = again() else {
+        panic!("a new reply goes out")
+    };
+    with_write_tx(&db, |db| {
+        let row = enqueue_session_chat_prompt(db, &chat.project, &chat.session, "fix this", false)?;
+        attempt.sent_with(db, &json!({ "queuedPromptId": row.id }))
+    })
+    .unwrap();
+    drop(attempt);
+    let Begin::Sent(answer) = again() else {
+        panic!("its row is in line, so it was sent")
+    };
+    assert_eq!(answer["queuedPromptId"], json!(chat.waiting()[0].id));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_a_restart_cut_off_goes_out_first_and_once() {
     let chat = Chat::new("claude", json!({}));

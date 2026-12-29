@@ -238,6 +238,52 @@ pub(crate) fn hidden_search_hits(store: &SettingsStore) -> Vec<HiddenSearchHit> 
     hits
 }
 
+/// The row a search names that is hidden because agents in the terminal are (CDXC:Settings
+/// 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs): its name, for one line that
+/// says why. `nothing_else` is a search without any other result; with others only a row the words
+/// name counts, so an everyday word brings no line.
+pub(crate) fn hidden_terminal_row(store: &SettingsStore, nothing_else: bool) -> Option<String> {
+    use ghostex_settings_catalog::agents_in_terminal;
+    if !store.is_searching()
+        || agents_in_terminal::answer(Some(&store.string(agents_in_terminal::KEY)))
+            .shows_agents_in_terminal()
+    {
+        return None;
+    }
+    let query = store.search_query();
+    let hidden: Vec<&str> = store
+        .general_search()
+        .hidden_keys
+        .iter()
+        .copied()
+        .filter(|key| !agents_in_terminal::ROW_KEYS.contains(key))
+        .collect();
+    let words = query.trim().to_lowercase();
+    let names_it =
+        |name: &str| name == words || (words.contains(' ') && name.contains(words.as_str()));
+    let mut other = None;
+    for key in agents_in_terminal::ROW_KEYS {
+        let Some(found) = keys_match(query, &[*key], &hidden) else {
+            continue;
+        };
+        if names_it(&found.title.to_lowercase()) {
+            return Some(found.title);
+        }
+        // Found by the name it had before: the line says that one, the words the user knows.
+        if let Some(name) = ghostex_settings_catalog::earlier_names(key)
+            .iter()
+            .find(|name| names_it(name))
+        {
+            let mut letters = name.chars();
+            return letters
+                .next()
+                .map(|first| first.to_uppercase().chain(letters).collect());
+        }
+        other.get_or_insert(found.title);
+    }
+    other.filter(|_| nothing_else)
+}
+
 /// First matching row among the extension’s keys, wherever they are listed.
 fn keys_match(query: &str, keys: &[&str], hidden: &[&str]) -> Option<Detail> {
     let catalog = settings_catalog();
@@ -261,6 +307,75 @@ fn keys_match(query: &str, keys: &[&str], hidden: &[&str]) -> Option<Detail> {
 }
 
 impl GpuiSettingsModalWindow {
+    /// The line for a search that names a row hidden with agents in the terminal, with a button
+    /// to the one setting that shows it.
+    pub(crate) fn render_hidden_terminal_row(
+        &mut self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let name = self
+            .store
+            .read(cx)
+            .cached_hidden_terminal_row()?
+            .to_string();
+        let open = settings_sized_button(
+            p,
+            "search-open-agents-in-terminal",
+            "Open General",
+            None,
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            |shell: &mut Self, _window, cx| {
+                shell.store.update(cx, |store, cx| {
+                    store.set_search_query(String::new(), cx);
+                    store.set_active_tab(SettingsTabId::Experience, cx);
+                });
+            },
+            cx,
+        );
+        Some(
+            h_flex()
+                .id("search-hidden-terminal-row")
+                .w_full()
+                .px(px(20.0))
+                .py(px(12.0))
+                .gap(px(12.0))
+                .items_center()
+                .rounded(px(MODAL_RADIUS_SECTION))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.raised))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .line_height(px(20.0))
+                                .text_color(hsla(p.foreground))
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .line_height(px(18.0))
+                                .text_color(hsla(p.muted))
+                                .child(ghostex_i18n::tr(
+                                    ghostex_settings_catalog::agents_in_terminal::SEARCH_LINE,
+                                )),
+                        ),
+                )
+                .child(open)
+                .into_any_element(),
+        )
+    }
+
     /// The fold at the bottom of the results, or `None` when nothing hidden matches.
     pub(crate) fn render_hidden_search_hits(
         &mut self,

@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
-    Event, Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, SessionKey, SessionPatch,
-    close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
+    Event, Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, RowWork, SessionKey,
+    SessionPatch, close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
     provider_transition_committed, session_is_restorable_on_close,
     terminal_lifecycle_fallback_focus,
 };
@@ -109,8 +109,14 @@ impl GhostexGpuiApp {
             "close" => {
                 self.gx_store_close_tab_session(session, replacement, &request.close_source, cx)
             }
-            "sleep" => self.gx_store_sleep_tab_session(request, session, replacement, cx),
-            _ => self.gx_store_wake_tab_session(request, session, cx),
+            "sleep" => {
+                self.gx_store_say_row_work(&session, Some(RowWork::GoingToSleep), cx);
+                self.gx_store_sleep_tab_session(request, session, replacement, cx)
+            }
+            _ => {
+                self.gx_store_say_row_work(&session, Some(RowWork::WakingUp), cx);
+                self.gx_store_wake_tab_session(request, session, cx)
+            }
         }
         true
     }
@@ -191,6 +197,7 @@ impl GhostexGpuiApp {
                         this.gx_store_focus_replacement_session(&replacement, cx);
                     }
                 }
+                this.gx_store_say_row_work(&session, None, cx);
                 this.gx_store_finish_tab_lifecycle(request.request_id, committed, cx);
             });
         })
@@ -219,6 +226,7 @@ impl GhostexGpuiApp {
                 if ok {
                     this.gx_store_patch_tab_lifecycle(&session, LifecycleState::Running, cx);
                 }
+                this.gx_store_say_row_work(&session, None, cx);
                 this.gx_store_finish_tab_lifecycle(request.request_id, ok, cx);
             });
         })
@@ -331,9 +339,21 @@ impl GhostexGpuiApp {
             cx,
         );
         let sleeping = request.action == "sleep";
+        let session = SessionKey {
+            machine: ghostex_gx_core::MachineId::Remote(machine_id),
+            project_id,
+            session_id: request.session_id.clone(),
+        };
+        let work = if sleeping {
+            RowWork::GoingToSleep
+        } else {
+            RowWork::WakingUp
+        };
+        self.gx_store_say_row_work(&session, Some(work), cx);
         cx.spawn(async move |this, cx| {
             let ok = task.await.is_ok();
             let _ = this.update(cx, |this, cx| {
+                this.gx_store_say_row_work(&session, None, cx);
                 if ok
                     && sleeping
                     && let Some(replacement) = replacement

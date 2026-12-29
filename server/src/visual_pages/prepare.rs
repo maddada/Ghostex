@@ -973,7 +973,7 @@ fn clean_title(raw: &str) -> Option<String> {
     (!collapsed.is_empty()).then(|| clip_chars(&collapsed, VISUAL_PAGE_TITLE_MAX_CHARS))
 }
 
-fn decode_entities(text: &str) -> String {
+pub(super) fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(ampersand) = rest.find('&') {

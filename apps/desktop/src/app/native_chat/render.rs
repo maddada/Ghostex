@@ -122,7 +122,7 @@ impl NativeChatView {
     fn hold_text_width_while_sliding(&mut self, p: &ChatAppearance) {
         /// A split pane's share of what is to come is off by a part of the dividers' width.
         const SLACK: f32 = 4.0;
-        let pane = self.bounds.get().size.width.as_f32();
+        let pane = self.pane_width();
         let natural = self.transcript_text_width(pane, p);
         self.frame_text_width = natural;
         let inside =
@@ -299,7 +299,12 @@ impl Render for NativeChatView {
         self.sync_session_details(&p, window, cx);
         self.sync_coordinator_board(&p, window, cx);
         self.sync_window_width(&p, window);
+        // The rows' width in the frame before.
+        let before = (self.frame_text_width > 0.0)
+            .then(|| self.held_text_width.unwrap_or(self.frame_text_width));
+        self.note_pane_width();
         self.hold_text_width_while_sliding(&p);
+        self.sync_glide(before, window);
         self.sync_search_scroll();
         self.sync_files_links_jump();
         self.sync_sent_history_jump();
@@ -401,6 +406,10 @@ impl Render for NativeChatView {
             };
             let row_motion = in_place(indicator_overlay::ROW_MOTION, self.row_motion_layer());
             if can_overlay {
+                // Beside Classic's sidebar a chat box with a width of its own goes along with the pane,
+                // which Flow gives its last size at once.
+                let glides = p.composer_matches_transcript || self.config.in_flow;
+                let glide = glides.then(|| self.glide.clone());
                 let rows_and_stack = TranscriptStage {
                     rows: Box::new(move |stack_height| {
                         div()
@@ -417,7 +426,10 @@ impl Render for NativeChatView {
                             .children(row_motion.as_ref().map(|layer| layer()))
                             .into_any_element()
                     }),
-                    stack: composer,
+                    stack: match glide {
+                        Some(glide) => Box::new(move || glide.chat_box(composer())),
+                        None => composer,
+                    },
                     stack_height: self.composer_outer_height.clone(),
                     rows_end: self.rows_end.clone(),
                     stack_room: self.stack_room.clone(),
@@ -526,6 +538,7 @@ impl Render for NativeChatView {
             .role(gpui::Role::Group)
             .aria_label("Session chat")
             .child(crate::app::window::menu_press::watch_presses())
+            .child(self.watch_composer_menu_presses(cx))
             /*
             CDXC:SessionChat 2026-09-28 WHY:
             User: clicking the chat transcript and then typing must send the keys to the chat box (the 2026-09-22 background typing decision in edit_shortcuts.rs). A press on empty transcript space hit nothing focusable, so focus stayed wherever it was and the keys never passed this view's capture listener, which is what hands them to the composer. The view takes focus itself; GPUI gives a press to the innermost focusable element, so the composer, the answer fields and the transcript text keep their own clicks.
@@ -537,7 +550,8 @@ impl Render for NativeChatView {
             .min_h_0()
             .flex()
             .flex_col()
-            .overflow_hidden()
+            // Rows on their way may reach over the pane in Flow, whose card ends them (glide.rs).
+            .when(self.glide.reach().is_none(), |chat| chat.overflow_hidden())
             .on_action(cx.listener(Self::handle_action))
             .font_family(p.font.clone())
             .text_size(px(14.0 * s))

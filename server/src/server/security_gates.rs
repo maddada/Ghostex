@@ -1133,14 +1133,33 @@ fn coordinator_refusal(
                 ("coordinatorProjectId", "coordinatorSessionId")
             }
         }
+        // CDXC:Coordinators 2026-12-27 WK-5: allow read-only inspection of sibling coordinators
+        // in the same project (`item list|show|ready|search|requests`, `board list|read`), while
+        // keeping every mutation and every cross-project call strictly refused.
+        "/api/coordinatorWork" => {
+            let op = text(params, "op").unwrap_or("list");
+            if text(params, "projectId") == Some(project_id.as_str())
+                && matches!(op, "list" | "show" | "ready" | "search" | "requests")
+            {
+                return None;
+            }
+            ("projectId", "sessionId")
+        }
+        "/api/coordinatorBoard" => {
+            let op = text(params, "op").unwrap_or("list");
+            if text(params, "projectId") == Some(project_id.as_str())
+                && matches!(op, "list" | "read")
+            {
+                return None;
+            }
+            ("projectId", "sessionId")
+        }
         "/api/updateCoordinator"
         | "/api/setCoordinatorPlaybook"
         | "/api/promoteCoordinator"
         | "/api/convertCoordinatorToV2"
         | "/api/importCoordinatorWork"
-        | "/api/tellCoordinatorReread"
-        | "/api/coordinatorWork"
-        | "/api/coordinatorBoard" => ("projectId", "sessionId"),
+        | "/api/tellCoordinatorReread" => ("projectId", "sessionId"),
         _ => return None,
     };
     let own = text(params, project_key) == Some(project_id.as_str())

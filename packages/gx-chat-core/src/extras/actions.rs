@@ -657,14 +657,21 @@ pub fn handle_with_ids(
         }
         // gxserver resumes a closed thread first; the host's focus follows its answer.
         ActionKind::OpenCoordinatorThread => {
-            let effect = crate::extras::coordinator_threads::open_thread(
+            let mut effect = crate::extras::coordinator_threads::open_thread(
                 &mut state.extras.panels,
                 text(action, "serverId"),
                 text(action, "projectId"),
                 text(action, "sessionId"),
                 next_request_id(),
             );
-            state.extras.panels.threads_open_at = action.param("at").and_then(Value::as_i64);
+            let visit = crate::extras::inbox_sender::visit_of(action);
+            // Opened to be read: gxserver leaves a closed one asleep.
+            if let (true, Some(Effect::SendRpc { params, .. })) =
+                (visit["read"] == true, effect.as_mut())
+            {
+                params["read"] = json!(true);
+            }
+            state.extras.panels.threads_open_visit = visit;
             effect.into_iter().collect()
         }
 

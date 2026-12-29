@@ -113,6 +113,18 @@ pub struct QuickAccessInboxItem {
     pub waiting: bool,
     /// The Live page it shows, if it is one.
     pub page_id: String,
+    pub snoozed: bool,
+}
+
+/// One Space of the sidebar's row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QuickAccessSpace {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    /// The logo the user uploaded for it, as a data URL.
+    pub logo: Option<String>,
 }
 
 /// Everything the model reads that the host owns, read at the moment the model asks.
@@ -151,6 +163,7 @@ pub struct QuickAccessData {
     /// The connected computers, in the sidebar's order.
     pub machines: Vec<QuickAccessMachine>,
     pub inbox: Vec<QuickAccessInboxItem>,
+    pub spaces: Vec<QuickAccessSpace>,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.

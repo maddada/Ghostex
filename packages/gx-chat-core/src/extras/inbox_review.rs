@@ -17,6 +17,9 @@
 //! CDXC:Coordinators 2026-12-25 DECISION:
 //! User, of the label on every Review row: "can we please not say "pictures" on each of the ones that have pictures in review? also what other labels we have there? i wanna see if we need to keep any because feels like no need". So Pictures, Page and To check are gone, and only "Not merged" is left, because an Approve means something else there: the work isn't in the app yet. The icon still says which it is.
 //!
+//! CDXC:Inbox 2026-12-28 DECISION:
+//! User: "pls tell me which ask me to merge and which dont need my ok". A status whose pull request is ready waits for a yes: it stands first in Review with the mark Merge? (`row_asks`), and its button says Merge, since that is what pressing it does. Everything else there shows only its time.
+//!
 //! gxserver says it keeps the section with `needsYou.review` ({opened, clearedPages}); against one
 //! that does not, nothing is for review and the Inbox reads as it did before.
 //! SEE-ALSO: server/src/session_needs_you/review.rs (why an item is for review, the message),
@@ -146,7 +149,11 @@ pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
         row["open"].clone()
     };
     let on_open = json!({ "type": "inboxReview", "op": "opened", "id": id });
-    let approve = json!({ "label": "Approve", "command": approve_command(&[&*row]) });
+    let asks_merge = note.is_some_and(|note| note["awaitsMerge"] == true);
+    let approve = json!({
+        "label": if asks_merge { "Merge" } else { "Approve" },
+        "command": approve_command(&[&*row]),
+    });
     row["review"] = json!({
         "why": why,
         "pill": pill,
@@ -159,6 +166,9 @@ pub fn mark(state: &ChatState, row: &mut Value, note: Option<&Value>) {
         "onOpen": if opened { Value::Null } else { on_open },
         "approve": approve,
     });
+    if asks_merge {
+        row["asksMerge"] = json!(true);
+    }
     // An opened one stays, dimmed, until its button is pressed.
     row["opened"] = json!(opened);
     row["unread"] = json!(!opened);

@@ -7,6 +7,7 @@ mod embed;
 mod fetch;
 mod ffmpeg;
 pub(super) mod files;
+pub(super) mod inside;
 #[cfg(target_os = "macos")]
 mod native;
 pub(super) mod scan;

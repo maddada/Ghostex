@@ -628,13 +628,13 @@ impl AccountsTab {
             step(vec![
                 heading("4. Connect Ghostex on each machine"),
                 paragraph(
-                    "Enable the CLIProxyAPI extension in Ghostex, then click Add a hub in Settings > Accounts and enter your hub address (for example http://my-server.ts.net:8317 or http://127.0.0.1:8317), your client key, and your management key. Ghostex enables session affinity automatically when you connect with a management key.",
+                    "Enable the CLIProxyAPI extension in Ghostex, then click Add a hub in Settings > Accounts > Hubs and enter your hub address (for example http://my-server.ts.net:8317 or http://127.0.0.1:8317), your client key, and your management key. Ghostex enables session affinity automatically when you connect with a management key.",
                 ),
             ]),
             step(vec![
                 heading("5. Sign in Claude and Codex accounts and route new sessions"),
                 paragraph(
-                    "Open the hub in Settings > Accounts and click Add Claude account or Add Codex account to sign in through your browser. Then open Claude rules or Codex rules and set New sessions start on to On the hub. Hub sessions automatically share your ~/.claude/CLAUDE.md, skills/, projects/, and history.jsonl.",
+                    "Open the hub in Settings > Accounts > Hubs and click Add Claude account or Add Codex account to sign in through your browser. Then go back to Accounts and set New chats start on to On the hub. Hub sessions automatically share your ~/.claude/CLAUDE.md, skills/, projects/, and history.jsonl.",
                 ),
             ]),
         ];

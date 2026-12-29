@@ -49,10 +49,14 @@ impl GhostexGpuiApp {
 
     /// Whether one of them fills the work area column in place of the open chat.
     pub(crate) fn web_hub_page_open(&self) -> bool {
-        self.inbox_open || self.storage_open || self.media_gen_open || self.achievements_open
+        self.inbox_open
+            || self.storage_open
+            || self.media_gen_open
+            || self.achievements_open
+            || self.live_pages_open
     }
 
-    /// The Inbox, Storage, Media Gen and Achievements share the work area column: one of them shows at a time.
+    /// The Inbox, Storage, Media Gen, Achievements and Live pages share the work area column: one of them shows at a time.
     pub(crate) fn close_web_hub_pages(&mut self) {
         self.inbox_open = false;
         self.inbox_takeover = None;
@@ -62,6 +66,8 @@ impl GhostexGpuiApp {
         self.media_gen_takeover = None;
         self.achievements_open = false;
         self.achievements_takeover = None;
+        self.live_pages_open = false;
+        self.live_pages_takeover = None;
         // The page they open, or the chat they leave for, is behind a narrow window's sidebar.
         self.web_put_away_narrow_sidebar();
     }

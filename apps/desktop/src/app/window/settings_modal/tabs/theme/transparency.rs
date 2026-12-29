@@ -201,6 +201,8 @@ pub(in super::super) fn windows_blur_field<V: super::super::super::fields::Setti
 /// The Live gallery's cards per row: five small posters, so the gallery under Artwork stays about
 /// as tall as two strip rows.
 const LIVE_COLUMNS: usize = 5;
+/// The same in the narrow Themes pop-up.
+const LIVE_COLUMNS_NARROW: usize = 3;
 
 fn number(name: &str) -> f64 {
     settings_catalog().number(module::SETTINGS, name)
@@ -282,6 +284,10 @@ impl ThemeTab {
             && !t.searching
         {
             rows.push(self.paused_row(&p, &name, dark, cx));
+            // In Settings it stands in the Power User Flags fold, which the pop-up has not.
+            if self.pop_up.is_some() {
+                rows.extend(self.menu_blur_row(t, window, cx));
+            }
             return super::customize::GroupBody::of(None, rows);
         }
         // The store shows `windowGlass` as the setup's own On (frosted) or Off (opaque), and saves
@@ -459,7 +465,7 @@ impl ThemeTab {
         h_flex()
             .w_full()
             .gap(px(16.0))
-            .px(px(20.0))
+            .px(px(super::controls::card_inset_x(p)))
             .py(px(14.0))
             .child(
                 div()
@@ -890,11 +896,16 @@ impl ThemeTab {
                 cx,
             ));
         }
+        let columns = if p.narrow {
+            LIVE_COLUMNS_NARROW
+        } else {
+            LIVE_COLUMNS
+        };
         let mut grid_rows: Vec<AnyElement> = Vec::new();
         let mut cards = cards.into_iter().peekable();
         while cards.peek().is_some() {
-            let mut row: Vec<AnyElement> = cards.by_ref().take(LIVE_COLUMNS).collect();
-            while row.len() < LIVE_COLUMNS {
+            let mut row: Vec<AnyElement> = cards.by_ref().take(columns).collect();
+            while row.len() < columns {
                 row.push(div().flex_1().min_w_0().into_any_element());
             }
             grid_rows.push(
