@@ -144,19 +144,31 @@ fn own_environment() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Detects whether this process runs inside Claude Code's background daemon using `inspector`.
+pub fn detect_hosted_context_with_inspector(inspector: &dyn ProcessInspector) -> HostedContext {
+    let own_env = own_environment();
+    detect_hosted_context_in(inspector, &own_env)
+}
+
 /// Detects whether this process runs inside Claude Code's background daemon.
 pub fn detect_hosted_context() -> HostedContext {
     let inspector = os::OsInspector::new();
-    let own_env = own_environment();
-    detect_hosted_context_in(&inspector, &own_env)
+    detect_hosted_context_with_inspector(&inspector)
+}
+
+/// Resolves the current process's Claude daemon context and attached Ghostex chat using
+/// `inspector`.
+pub fn resolve_current_daemon_session_with_inspector(
+    inspector: &dyn ProcessInspector,
+) -> DaemonResolution {
+    let context = detect_hosted_context_with_inspector(inspector);
+    resolve_context_in(inspector, &context)
 }
 
 /// Resolves the current process's Claude daemon context and attached Ghostex chat.
 pub fn resolve_current_daemon_session() -> DaemonResolution {
     let inspector = os::OsInspector::new();
-    let own_env = own_environment();
-    let context = detect_hosted_context_in(&inspector, &own_env);
-    resolve_context_in(&inspector, &context)
+    resolve_current_daemon_session_with_inspector(&inspector)
 }
 
 /// Resolves the attached Ghostex chat for an already-detected [`HostedContext`].

@@ -134,7 +134,7 @@ pub fn run() -> i32 {
     if argv.first().map(String::as_str) == Some(crate::acp::SHARE_COMMAND) {
         return crate::acp::run_share_command(&argv[1..]);
     }
-    adopt_caller_session_from_process_tree();
+    adopt_caller_session_from_process_tree(&argv);
     if let Some(warning) = crate::paths::migrate_legacy_storage() {
         eprintln!("{warning}");
     }
@@ -186,8 +186,8 @@ fn reset_sigpipe() {}
 /// its session, as one from an ordinary pane does (agent_hooks/ancestor_session.rs). A plain
 /// terminal has no such pane above it and is left alone, on the token file.
 /// SEE-ALSO: server/src/ghostex_cli/rpc.rs `caller_session_from_env`, `read_local_gxserver_auth_token`.
-fn adopt_caller_session_from_process_tree() {
-    crate::agent_hooks::adopt_ancestor_session_for_cli();
+fn adopt_caller_session_from_process_tree(argv: &[String]) {
+    crate::agent_hooks::adopt_ancestor_session_for_cli(argv);
 }
 
 /// The command whose help `-h`/`--help` further along asks for, when that command reads the flag
