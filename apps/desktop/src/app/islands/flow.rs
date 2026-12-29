@@ -157,7 +157,7 @@ impl GhostexGpuiApp {
         // First in the sidebar too.
         let home = [
             (GHOSTEX_AI_STRIP, "Ghostex AI", ai_everywhere),
-            (NO_PROJECT_STRIP, "No project", false),
+            (NO_PROJECT_STRIP, ghostex_gx_core::CHATS_NAME, false),
         ];
         let home = home.map(|(id, name, everywhere)| {
             let name = ghostex_i18n::tr(name).to_string();
