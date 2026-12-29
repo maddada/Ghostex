@@ -603,6 +603,7 @@ fn settle_answer_message(
         Ok(_) => {
             panels.board_answer_unsent.remove(key);
             panels.board_answer_delivery_ids.remove(key);
+            panels.board_answer_notes.remove(key);
             Vec::new()
         }
         Err(message) => {
