@@ -49,6 +49,8 @@ mod cloud_providers;
 mod cloud_spend;
 mod cloud_state;
 mod first_visit;
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod kept_tests;
 mod last_answers;
 mod model;
 mod notices;

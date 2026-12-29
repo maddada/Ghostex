@@ -1,0 +1,85 @@
+//! What an earlier visit knew is only drawn (`fields/steady.rs` `keep_answer`), and a change made
+//! here isn't taken back by a read from before it.
+use super::super::super::model::GxserverRpcReply;
+use super::super::sync::tests::{Host, settings};
+use super::*;
+use gpui::{TestAppContext, VisualTestContext};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// The requests that have no answer yet, oldest first, by route and action.
+struct Requests {
+    host: Rc<RefCell<Host>>,
+    open: Vec<(String, GxserverRpcReply)>,
+}
+
+impl Requests {
+    fn of(host: Rc<RefCell<Host>>) -> Self {
+        Self {
+            host,
+            open: Vec::new(),
+        }
+    }
+
+    fn collect(&mut self) {
+        let mut host = self.host.borrow_mut();
+        let sent = std::mem::take(&mut host.sent);
+        let asked = std::mem::take(&mut host.asked);
+        assert_eq!(sent.len(), asked.len());
+        for (params, (path, reply)) in sent.into_iter().zip(asked) {
+            let action = params["action"].as_str().unwrap_or_default();
+            let route = path.trim_start_matches("/api/");
+            self.open.push((format!("{route} {action}"), reply));
+        }
+    }
+
+    fn count(&mut self, name: &str) -> usize {
+        self.collect();
+        self.open.iter().filter(|(open, _)| open == name).count()
+    }
+
+    /// Answers the oldest request of that name.
+    fn answer(&mut self, name: &str, result: Result<Value, String>, cx: &mut VisualTestContext) {
+        self.collect();
+        let at = self.open.iter().position(|(open, _)| open == name);
+        let (_, reply) = self.open.remove(at.expect("the request was sent"));
+        cx.update(|_, cx| reply(result, cx));
+        cx.run_until_parked();
+    }
+}
+
+/// The page as it opens: its reads are on their way.
+fn open(store: &Entity<SettingsStore>, cx: &mut VisualTestContext) -> Entity<CloudBoxesTab> {
+    let page = cx.update(|window, cx| cx.new(|cx| CloudBoxesTab::new(store.clone(), window, cx)));
+    cx.run_until_parked();
+    page
+}
+
+#[gpui::test]
+fn the_page_of_a_sign_in_ends_with_the_visit(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let first = open(&store, cx);
+    let logins = json!({ "logins": [{
+        "accountId": "main",
+        "agent": "claude",
+        "state": "waiting",
+        "authUrl": "https://claude.example/approve",
+    }] });
+    requests.answer("cloudBoxes agentLogins", Ok(logins), cx);
+    let boxes = json!({ "boxes": [{ "name": "shop", "webUrl": "https://shop.example/?key=1" }] });
+    requests.answer("agentbox list", Ok(boxes), cx);
+    let addresses = |page: &CloudBoxesTab| {
+        let login = page.cloud.logins.as_ref().expect("known")[0].clone();
+        let row = page.boxes.as_ref().expect("known")[0].clone();
+        (login.auth_url.is_some(), row.web_url.is_some())
+    };
+    assert_eq!(first.read_with(cx, |page, _| addresses(page)), (true, true));
+
+    let again = open(&store, cx);
+    assert_eq!(
+        again.read_with(cx, |page, _| addresses(page)),
+        (false, false)
+    );
+}
