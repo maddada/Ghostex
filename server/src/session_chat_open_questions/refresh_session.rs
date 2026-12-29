@@ -399,13 +399,11 @@ pub(super) fn refresh_with_session(
         }
         let expired_until = !ended.is_empty();
         if expired_until {
-            let _guard = lock_later();
-            let mut next_until = read_until(db, project_id, session_id);
             let now = now_ms();
-            if let Some(map) = next_until.as_object_mut() {
-                map.retain(|_, at| at.as_i64().is_some_and(|at| at > now));
-            }
-            if write_until(db, project_id, session_id, &next_until).is_ok() {
+            let pruned = change_later(state, db, project_id, session_id, |_, ends| {
+                ends.retain(|_, at| at.as_i64().is_some_and(|at| at > now));
+            });
+            if pruned.is_ok() {
                 wrote_session = true;
             } else {
                 retry_needed = true;

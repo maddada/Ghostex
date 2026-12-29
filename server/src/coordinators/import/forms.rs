@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use ghostex_gx_chat_core::questions::form_links::{link_runs, plain_words, shown_label};
 use ghostex_gx_chat_core::questions::resource_index::ResourceEntry;
+use ghostex_gx_chat_core::transcript::links::{classify_link_href, LinkTarget};
 use ghostex_gx_chat_core::transcript::question_forms::{
     FormQuestion, QuestionForm, DEFAULT_FORM_TITLE,
 };
@@ -304,9 +305,11 @@ fn words_html(text: &str, pictures: Option<&Path>) -> String {
             html.push_str(&format!("<a href=\"{}\">{words}</a>", esc_html(href)));
             continue;
         }
-        let picture = href
-            .zip(pictures)
-            .and_then(|(href, folder)| crate::visual_pages::picture_source(href, folder));
+        let picture =
+            (href.map(classify_link_href).zip(pictures)).and_then(|(link, folder)| match link {
+                LinkTarget::File(path) => crate::visual_pages::picture_source(&path, folder),
+                _ => None,
+            });
         let Some(picture) = picture else {
             html.push_str(&esc_html(&with_path(run.text, run.href.as_deref())));
             continue;

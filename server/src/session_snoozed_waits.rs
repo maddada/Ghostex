@@ -461,6 +461,13 @@ pub(crate) fn start_wakes(state: Arc<AppState>) {
                     return;
                 };
                 for (project_id, session_id) in due {
+                    // The sweep that would count a question again looks at running sessions only.
+                    crate::session_chat_open_questions::refresh(
+                        &state,
+                        &project_id,
+                        &session_id,
+                        None,
+                    );
                     crate::session_chat_open_questions::emit_id_list_changed(
                         &state,
                         &db,

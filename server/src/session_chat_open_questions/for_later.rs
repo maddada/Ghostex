@@ -6,16 +6,42 @@ use super::*;
 /// answerable but leave the count, so no pink dot, no `answer requested (n)` and no notification
 /// (the SessionStatus 2026-10-27 DECISION in gx-chat-core's questions/later.rs).
 pub(super) const LATER_KEY: &str = "sessionChatQuestionsForLater";
-/// Serializes the read-modify-writes of `LATER_KEY` and `LATER_UNTIL_KEY`, so a refresh that
-/// started before a click never writes the click away. Taken after the database checkout, as
-/// `REMOVED_WRITE_LOCK` is.
-static LATER_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-pub(super) fn lock_later() -> std::sync::MutexGuard<'static, ()> {
-    LATER_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// Lets `change` edit the For later list and the snoozes' ends as they are now.
+///
+/// CDXC:SessionChat 2026-12-29 WHY:
+/// Both are read inside the write transaction that writes them back, so a refresh or an import never writes a click away, nor a click them. No lock of its own beside it: an import, which holds the database for its whole move, would wait for a click that holds the lock, and the click for the database.
+pub(super) fn change_later(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    change: impl FnOnce(&mut Vec<String>, &mut Map<String, Value>),
+) -> anyhow::Result<()> {
+    let transaction = (db.is_autocommit())
+        .then(|| rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate))
+        .transpose()?;
+    let before = read_id_list(db, project_id, session_id, LATER_KEY);
+    let ends_before = read_until(db, project_id, session_id);
+    let mut ids = before.clone();
+    let mut ends = ends_before.as_object().cloned().unwrap_or_default();
+    change(&mut ids, &mut ends);
+    let ends = Value::Object(ends);
+    if ends != ends_before {
+        write_until(db, project_id, session_id, &ends)?;
+    }
+    if ids != before {
+        write_later(state, db, project_id, session_id, &ids)?;
+    }
+    if let Some(transaction) = transaction {
+        transaction.commit()?;
+        if ids != before {
+            emit_id_list_changed(state, db, project_id, session_id);
+        }
+    }
+    Ok(())
 }
+
 /// When each snoozed form or page comes back (epoch ms), by id; one put off For later with no end
 /// is not in it.
 ///
@@ -131,7 +157,7 @@ pub(super) fn read_until(db: &rusqlite::Connection, project_id: &str, session_id
         .unwrap_or_else(|| json!({}))
 }
 
-pub(super) fn write_until(
+fn write_until(
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
@@ -176,22 +202,29 @@ pub(crate) fn set_later(
             anyhow::bail!(why);
         }
     }
-    let guard = lock_later();
     // A snooze's end, or none for For later with no end; back to unanswered forgets it.
-    let mut until = read_until(&db, project_id, session_id);
     let ends_at = snooze_end.filter(|_| later);
-    if let Some(map) = until.as_object_mut() {
-        map.retain(|_, at| at.as_i64().is_some_and(|at| at > now_ms()));
+    let mut known = false;
+    change_later(state, &db, project_id, session_id, |ids, ends| {
+        ends.retain(|_, at| at.as_i64().is_some_and(|at| at > now_ms()));
         match ends_at {
             Some(at) => {
-                map.insert(id.to_string(), json!(at));
+                ends.insert(id.to_string(), json!(at));
             }
             None => {
-                map.remove(id);
+                ends.remove(id);
             }
         }
-    }
-    write_until(&db, project_id, session_id, &until)?;
+        known = ids.iter().any(|known| known == id);
+        if !later {
+            ids.retain(|known| known != id);
+        } else if !known {
+            ids.push(id.to_string());
+            if ids.len() > LATER_LIMIT {
+                ids.drain(..ids.len() - LATER_LIMIT);
+            }
+        }
+    })?;
     crate::session_chat_queue::bump_inbox_version(project_id, session_id);
     if let Some(at) = ends_at.filter(|at| !snooze::is_indefinite(*at)) {
         // Also after a restart, or when the computer slept through this timer.
@@ -240,37 +273,12 @@ pub(crate) fn set_later(
             });
         }
     }
-    let mut ids = read_id_list(&db, project_id, session_id, LATER_KEY);
-    let known = ids.iter().any(|known| known == id);
-    if known == later {
-        drop(guard);
-        crate::notification_feed::broadcast_notification_feed_changed(state);
-        // A snooze again on one already put off still updates its end above; tell the clients.
-        if ends_at.is_some() {
-            let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-            let _ = crate::server::schedule_presentation_session_delta(
-                state,
-                &db,
-                &repository,
-                project_id,
-                session_id,
-            );
-            refresh(state, project_id, session_id, None);
-        }
-        return Ok(());
-    }
-    if later {
-        ids.push(id.to_string());
-        if ids.len() > LATER_LIMIT {
-            ids.drain(..ids.len() - LATER_LIMIT);
-        }
-    } else {
-        ids.retain(|known| known != id);
-    }
-    write_later(state, &db, project_id, session_id, &ids)?;
-    drop(guard);
     // The bell and the app icon count without what is snoozed.
     crate::notification_feed::broadcast_notification_feed_changed(state);
+    // A snooze again on one already put off still updates its end above; tell the clients.
+    if known == later && ends_at.is_none() {
+        return Ok(());
+    }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let _ = crate::server::schedule_presentation_session_delta(
         state,
@@ -314,10 +322,9 @@ pub(super) fn forget_later(
     session_id: &str,
     dropped: &HashSet<String>,
 ) -> anyhow::Result<()> {
-    let _guard = lock_later();
-    let mut ids = read_id_list(db, project_id, session_id, LATER_KEY);
-    ids.retain(|id| !dropped.contains(id));
-    write_later(state, db, project_id, session_id, &ids)
+    change_later(state, db, project_id, session_id, |ids, _| {
+        ids.retain(|id| !dropped.contains(id));
+    })
 }
 
 /// Every session that put page `id` off For later (page ids are 32 random hex characters).
@@ -349,21 +356,17 @@ pub(crate) fn carry_later(
     old: &str,
     newest: &str,
 ) -> anyhow::Result<()> {
-    let _guard = lock_later();
-    let mut ids = read_later_ids(db, project_id, session_id);
-    if !ids.iter().any(|id| id == old) || ids.iter().any(|id| id == newest) {
-        return Ok(());
-    }
-    let mut until = read_until(db, project_id, session_id);
-    if let Some(map) = until.as_object_mut() {
-        if let Some(end) = map.remove(old) {
-            map.insert(newest.to_string(), end);
-            write_until(db, project_id, session_id, &until)?;
+    change_later(state, db, project_id, session_id, |ids, ends| {
+        let over = (ends.get(old).and_then(Value::as_i64)).is_some_and(|at| at <= now_ms());
+        if over || !ids.iter().any(|id| id == old) || ids.iter().any(|id| id == newest) {
+            return;
         }
-    }
-    ids.retain(|id| id != old);
-    ids.push(newest.to_string());
-    write_later(state, db, project_id, session_id, &ids)
+        if let Some(end) = ends.remove(old) {
+            ends.insert(newest.to_string(), end);
+        }
+        ids.retain(|id| id != old);
+        ids.push(newest.to_string());
+    })
 }
 
 /// A form or page the user put off.
@@ -393,9 +396,6 @@ pub(crate) fn put_offs(
 
 /// Puts forms and pages that came from another chat off here as they were there. The caller tells
 /// the clients once its transaction is through ([`emit_id_list_changed`]).
-///
-/// CDXC:SessionChat 2026-12-28 WHY:
-/// It takes no `LATER_WRITE_LOCK`: it runs inside a write transaction, and a click that holds that lock while it waits for the database would then wait for this, and this for it.
 pub(crate) fn put_off_here(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -406,18 +406,16 @@ pub(crate) fn put_off_here(
     if put_offs.is_empty() {
         return Ok(());
     }
-    let mut ids = read_id_list(db, project_id, session_id, LATER_KEY);
-    let mut until = read_until(db, project_id, session_id);
-    for put_off in put_offs {
-        if !ids.contains(&put_off.id) {
-            ids.push(put_off.id.clone());
+    change_later(state, db, project_id, session_id, |ids, ends| {
+        for put_off in put_offs {
+            if !ids.contains(&put_off.id) {
+                ids.push(put_off.id.clone());
+            }
+            if let Some(at) = put_off.until {
+                ends.insert(put_off.id.clone(), json!(at));
+            }
         }
-        if let (Some(map), Some(at)) = (until.as_object_mut(), put_off.until) {
-            map.insert(put_off.id.clone(), json!(at));
-        }
-    }
-    write_until(db, project_id, session_id, &until)?;
-    write_later(state, db, project_id, session_id, &ids)
+    })
 }
 
 /// The ids whose snooze has not ended yet, from a `LATER_UNTIL_KEY` object.

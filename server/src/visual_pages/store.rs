@@ -302,10 +302,15 @@ pub(super) fn write_page_marked(
         record[*key] = value.clone();
     }
     let record_file = dir.join(format!("{id}.json"));
-    fs::write(
+    let written = fs::write(
         &record_file,
         serde_json::to_vec_pretty(&record).unwrap_or_default(),
-    )?;
+    );
+    if let Err(error) = written {
+        let _ = fs::remove_file(&record_file);
+        let _ = fs::remove_file(&html_path);
+        return Err(error);
+    }
     store_record_cache(&record_file, Arc::new(record));
     Ok(id)
 }

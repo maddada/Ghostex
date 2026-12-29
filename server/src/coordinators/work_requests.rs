@@ -1266,7 +1266,9 @@ impl TransferTagState {
             return;
         };
         let upper = format!("Q{num}");
-        if upper != known {
+        if upper == known {
+            self.remap.remove(&upper);
+        } else {
             self.remap.insert(upper.clone(), known.to_string());
         }
         self.assigned.insert(upper, known.to_string());
@@ -1831,4 +1833,23 @@ fn transfer_items_with_exclusions_inner(
         request_map,
         attached_threads,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wait follows `remap`: a number the question no longer goes by would never be answered.
+    #[test]
+    fn a_question_the_destination_already_asks_takes_its_number_back() {
+        let mut tags = TransferTagState {
+            taken: HashSet::from(["Q1".to_string()]),
+            floor: 1,
+            ..Default::default()
+        };
+        assert_eq!(tags.assign("Q1"), "Q2");
+        tags.same_as("Q1", "Q1");
+        assert_eq!(tags.assign("Q1"), "Q1");
+        assert!(tags.remap.is_empty());
+    }
 }

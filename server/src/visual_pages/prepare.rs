@@ -64,9 +64,11 @@ pub(crate) fn prepare_written_page(source: &str) -> Result<String, String> {
     Ok(html)
 }
 
-/// The picture at `path` as the `src` of an `<img>` on such a page, `None` when it is none.
+/// The picture at `path`, which may be relative to `base_dir`, as the `src` of an `<img>` on such
+/// a page, `None` when it is none.
 pub(crate) fn picture_source(path: &str, base_dir: &Path) -> Option<String> {
-    let (mime, bytes) = load_image(path, &KeptOut::for_page_in(base_dir)).ok()?;
+    let path = base_dir.join(path);
+    let (mime, bytes) = load_image(path.to_str()?, &KeptOut::for_page_in(base_dir)).ok()?;
     Some(format!(
         "data:{mime};base64,{}",
         BASE64_STANDARD.encode(bytes)
