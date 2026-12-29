@@ -243,7 +243,8 @@ mod tests {
     #[gpui::test]
     fn an_answer_from_before_a_click_does_not_move_the_switch(cx: &mut TestAppContext) {
         let (store, host) = settings(cx);
-        open(&store, cx);
+        // Held until its answer came: a page that is gone keeps nothing for the next one.
+        let _first = open(&store, cx);
         answer(&host, &[], cx);
         let page = open(&store, cx);
         page.update(cx, |page, cx| page.set_leads("P1".to_string(), true, cx));
