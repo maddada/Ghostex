@@ -495,12 +495,17 @@ impl AccountsTab {
         let windows = overview_windows(account);
         if windows.is_empty() {
             let why = account.usage_error();
+            let words = if why.is_some() {
+                "Usage can't be read"
+            } else {
+                "No usage yet"
+            };
             let note = div()
                 .id(SharedString::from(format!("account-{id}-no-usage")))
                 .text_size(px(12.0))
                 .text_color(hsla(p.muted))
                 .when_some(why, |note, why| note.tooltip(tooltip_text(why)))
-                .child(tr_text("No usage yet"))
+                .child(tr_text(words))
                 .into_any_element();
             return vec![Some(note), None];
         }
