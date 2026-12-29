@@ -209,12 +209,10 @@ def exercise(a, b, c, d):
         ready = d.mesh("prepare")
         return ready["nonce"], c.click("add", ready=ready, on=True)
 
+    older, replaced = signed()
     nonce, genuine = signed()
-    expect_refused("Joining with another approval's nonce is refused",
-                   lambda: d.mesh("join", bundle=genuine["full"], nonce=[0] * 32))
-    expect_refused("and that used the approval up: the right one is late",
-                   lambda: d.mesh("join", bundle=genuine["full"], nonce=nonce))
-    nonce, genuine = signed()
+    expect_refused("A newer approval replaces the one before it",
+                   lambda: d.mesh("join", bundle=replaced["full"], nonce=older))
     forged = json.loads(json.dumps(genuine["bundle"]))
     record = forged["records"][0]
     record["signature"] = d.ask("sign", status=c.status(), click=dict(
@@ -230,6 +228,8 @@ def exercise(a, b, c, d):
     # The refusals above are worth something only if the very same record, untouched, gets in.
     nonce, genuine = signed()
     c.mesh("apply", bundle=genuine["bundle"])
+    expect_refused("A wrong nonce is refused and leaves the right one alone",
+                   lambda: d.mesh("join", bundle=genuine["full"], nonce=[0] * 32))
     d.mesh("join", bundle=genuine["full"], nonce=nonce)
     until("The same record with C's own signature and nonce: D reaches A and B",
           lambda: reaches(d, a) and reaches(d, b) and reaches(a, d))
