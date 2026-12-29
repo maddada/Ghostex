@@ -17,6 +17,8 @@ use crate::server::AppState;
 
 use super::super::composio;
 use super::super::executor::agent as executor;
+use super::super::gate::connectors_enabled;
+use super::super::list_retry::RETRIES;
 use super::super::workspace::connector_workspaces;
 use super::link::{self, Failed};
 use super::peer::SETTINGS_PATHS;
@@ -34,10 +36,22 @@ const LONG: Duration = Duration::from_secs(7 * 60);
 /// The tools a workspace's agents get from this computer's own connectors. Blocking.
 pub(crate) fn local_workspace_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
     let mut tools = composio::agents_mcp_tools(paths, workspace);
+    if composio::list_missing(paths, workspace) {
+        let (paths, workspace) = (paths.clone(), workspace.to_string());
+        RETRIES.ask_again(&format!("composio {workspace}"), move || {
+            !connectors_enabled(&paths) || composio::retry_list(&paths, &workspace)
+        });
+    }
     if executor::enabled() {
         // A workspace whose Executor can't answer still gets its Composio tools.
-        if let Ok(executor_tools) = executor::agent_tools() {
-            tools.extend(executor_tools);
+        match executor::agent_tools() {
+            Ok(executor_tools) => tools.extend(executor_tools),
+            Err(_) => {
+                let paths = paths.clone();
+                RETRIES.ask_again("executor", move || {
+                    !connectors_enabled(&paths) || executor::retry_list()
+                });
+            }
         }
     }
     tools

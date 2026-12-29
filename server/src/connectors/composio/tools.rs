@@ -167,6 +167,20 @@ pub(crate) fn agents_mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Va
     listed_tools(paths, workspace)
 }
 
+/// One more try at a list that failed; `true` once there is nothing left to try. [`refresh`]
+/// announces the tools itself.
+pub(crate) fn retry_list(paths: &GxserverPaths, workspace: &str) -> bool {
+    if !list_missing(paths, workspace) {
+        return true;
+    }
+    list_due(paths, workspace) && refresh(paths, workspace).is_ok()
+}
+
+/// Signed in, and Composio hasn't given its tools since gxserver started.
+pub(crate) fn list_missing(paths: &GxserverPaths, workspace: &str) -> bool {
+    account::signed_in(paths, workspace) && !with_live(paths, workspace, |live| live.listed)
+}
+
 fn listed_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
     if !account::signed_in(paths, workspace) {
         return Vec::new();
