@@ -178,6 +178,9 @@ pub(crate) struct AccountsTab {
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
+    /// The rows drawn in an account's Sign-ins since its page opened. They stay until it is opened
+    /// again, whatever the answers say (`computers.rs`, `long_token.rs`).
+    pub(crate) sign_in_rows: HashSet<String>,
     /// The Claude accounts' one-year tokens, one account at a time (`long_token.rs`).
     long_tokens: long_token::LongTokens,
     /// Sign in to Claude once a year, all accounts and computers at once (`year_sign_in.rs`).
@@ -324,6 +327,7 @@ impl AccountsTab {
             rules_provider: "claude",
             install_then_sign_in: HashSet::new(),
             computer_reads: HashMap::new(),
+            sign_in_rows: HashSet::new(),
             long_tokens: Default::default(),
             year: year_state::YearSignIn::remembered(),
         };
@@ -532,6 +536,7 @@ impl AccountsTab {
             return;
         }
         self.settled.forget();
+        self.sign_in_rows.clear();
         sign_in_watch::stop();
         // The machine picker and the can't-reach line need the machines' connection states.
         super::machine_picker::request_machine_states(&self.store, cx);

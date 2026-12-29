@@ -40,7 +40,8 @@ enum Standing {
     NotUsed,
     TurnedOff,
     CantReach,
-    Checking,
+    Reading,
+    NotAdded,
 }
 
 impl Standing {
@@ -63,7 +64,8 @@ impl Standing {
             Standing::NotUsed => "Not used, so nothing asks you to sign in",
             Standing::TurnedOff => "Paused",
             Standing::CantReach => "Can't reach it right now",
-            Standing::Checking => "Checking…",
+            Standing::Reading => "Reading…",
+            Standing::NotAdded => "Not added",
         }
     }
 }
@@ -82,7 +84,9 @@ pub(super) fn device_icon(name: &str) -> &'static str {
 }
 
 impl AccountsTab {
-    /// A row for the shown computer, then one for each other computer the account is saved on.
+    /// A row for the shown computer, then one for each other computer the account is saved on. One
+    /// that hasn't answered yet has its row too, and a row that was drawn stays until the page is
+    /// opened again, so nothing under it moves.
     pub(super) fn computer_rows(
         &mut self,
         p: &SettingsPalette,
@@ -107,19 +111,13 @@ impl AccountsTab {
                 continue;
             }
             let standing = match self.computer_read(choice.machine_id.as_deref(), cx) {
-                ComputerRead::Reading => Standing::Checking,
+                ComputerRead::Reading => Standing::Reading,
                 ComputerRead::Failed => Standing::CantReach,
-                ComputerRead::Read(state) => {
-                    match state
-                        .accounts()
-                        .into_iter()
-                        .find(|other| other.id() == id && other.registered())
-                    {
-                        Some(other) => Standing::of(&other),
-                        // Not saved on that computer: nothing to say about it.
-                        None => continue,
-                    }
-                }
+                ComputerRead::Read(state) => state
+                    .accounts()
+                    .into_iter()
+                    .find(|other| other.id() == id && other.registered())
+                    .map_or(Standing::NotAdded, |other| Standing::of(&other)),
             };
             rows.push((choice.machine_id, name, standing));
         }
@@ -130,20 +128,31 @@ impl AccountsTab {
                 .unwrap_or_else(|| "This computer".to_string());
             rows.insert(0, (shown.clone(), name, Standing::of(account)));
         }
-        // A computer still being read, or whose read failed, says nothing unless the account is
-        // known on another.
+        // A computer whose read failed says nothing unless the account is known on another, and one
+        // without the account says nothing at all.
         let saved = rows
             .iter()
             .filter(|(_, _, standing)| {
-                !matches!(standing, Standing::CantReach | Standing::Checking)
+                !matches!(
+                    standing,
+                    Standing::CantReach | Standing::Reading | Standing::NotAdded
+                )
             })
             .count();
         let not_used = rows
             .iter()
             .any(|(_, _, standing)| *standing == Standing::NotUsed);
-        if saved < 2 && !not_used {
-            rows.retain(|(machine, _, _)| *machine == shown);
-        }
+        let told = saved >= 2 || not_used;
+        let drawn =
+            |machine: &Option<String>| format!("{id}:{}", machine.as_deref().unwrap_or("local"));
+        rows.retain(|(machine, _, standing)| {
+            *machine == shown
+                || *standing == Standing::Reading
+                || self.sign_in_rows.contains(&drawn(machine))
+                || (told && *standing != Standing::NotAdded)
+        });
+        self.sign_in_rows
+            .extend(rows.iter().map(|(machine, _, _)| drawn(machine)));
         // Paused, the page says so already.
         if account.user_disabled() && rows.len() == 1 {
             return Vec::new();
@@ -185,8 +194,11 @@ impl AccountsTab {
                     )
                 });
                 let button = button.or_else(|| {
-                    here.then(|| self.sign_in_again_button(p, account, cx))
-                        .flatten()
+                    if here {
+                        return self.sign_in_again_button(p, account, cx);
+                    }
+                    (standing == Standing::CantReach)
+                        .then(|| self.read_again_button(p, machine.clone(), cx))
                 });
                 settings_list_item(
                     p,
@@ -200,18 +212,35 @@ impl AccountsTab {
             .collect()
     }
 
-    /// Whether every connected computer has said how its accounts stand, or didn't answer.
-    pub(super) fn computers_known(&mut self, cx: &mut Context<Self>) -> bool {
-        let shown = self.client.read(cx).machine().map(str::to_string);
-        let choices = store_choices(self.store.read(cx));
-        choices
-            .into_iter()
-            .filter(|choice| choice.unavailable.is_none() && choice.machine_id != shown)
-            .map(|choice| self.computer_read(choice.machine_id.as_deref(), cx))
-            // All of them are asked at once.
-            .fold(true, |known, read| {
-                known && !matches!(read, ComputerRead::Reading)
-            })
+    fn read_again_button(
+        &self,
+        p: &SettingsPalette,
+        machine: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = machine.clone().unwrap_or_else(|| "local".into());
+        settings_sized_button(
+            p,
+            SharedString::from(format!("account-read-{key}-again")),
+            "Try again",
+            None,
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            move |page: &mut Self, _window, cx| {
+                page.computer_reads
+                    .insert(key.clone(), (ComputerRead::Reading, Instant::now()));
+                page.read_computer(
+                    machine.clone(),
+                    json!({ "operation": "list", "cachedOnly": true }),
+                    cx,
+                );
+                cx.notify();
+            },
+            cx,
+        )
     }
 
     /// `machine`'s accounts as last read, starting a read when there is none or it is old.

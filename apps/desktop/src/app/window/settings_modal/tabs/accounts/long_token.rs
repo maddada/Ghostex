@@ -57,8 +57,10 @@ pub(crate) struct LongTokens {
     /// The computer whose accounts these are; `None` is this one.
     machine: Option<String>,
     tokens: Vec<LongToken>,
-    /// They are known, or gxserver said why they aren't.
+    /// The tokens are gxserver's, now or the last time.
     known: bool,
+    /// It answered since the page opened, or said why it can't.
+    answered: bool,
     read_at: Option<Instant>,
     /// Newest request; an older one's answer is dropped.
     asked: u64,
@@ -138,7 +140,7 @@ impl AccountsTab {
                         cx.notify();
                         return;
                     }
-                    page.long_tokens.known = true;
+                    page.long_tokens.answered = true;
                     match result {
                         Ok(value) => {
                             if let Ok(answer) = serde_json::from_value::<LongTokensResult>(value) {
@@ -148,6 +150,7 @@ impl AccountsTab {
                                 }
                                 keep_answer(PAGE, machine.as_deref(), TOKENS, kept);
                                 page.long_tokens.tokens = answer.long_tokens;
+                                page.long_tokens.known = true;
                             }
                         }
                         // The form says it.
@@ -287,14 +290,6 @@ impl AccountsTab {
         (!account.user_disabled() || token.state != LongTokenState::None).then(|| token.clone())
     }
 
-    /// Whether its row in Sign-ins can be drawn as it stays.
-    pub(super) fn year_row_known(&mut self, account: &Account, cx: &mut Context<Self>) -> bool {
-        account.provider() != "claude" || {
-            self.long_token(account, cx);
-            self.long_tokens.known
-        }
-    }
-
     /// The account's row in Sign-ins: how it stands, and the way to change it.
     pub(super) fn year_row(
         &mut self,
@@ -337,7 +332,26 @@ impl AccountsTab {
         {
             return Some(held_token_row(p, held));
         }
-        let token = self.long_token(account, cx)?;
+        let token = self.long_token(account, cx);
+        let (known, drawn) = (self.long_tokens.known, format!("{id}:year"));
+        let reading = !known && !self.long_tokens.answered;
+        if reading {
+            self.sign_in_rows.insert(drawn.clone());
+        }
+        let Some(token) = token else {
+            // Its place while it is read, and for as long as the page is open.
+            let words = if reading {
+                "Reading…"
+            } else if !self.sign_in_rows.contains(&drawn) {
+                return None;
+            } else if known {
+                "Not set up"
+            } else {
+                "Couldn't read it"
+            };
+            let detail = div().child(tr_text(words)).into_any_element();
+            return Some(settings_list_item(p, None, None, TITLE, Some(detail), None));
+        };
         let ends = day(token.ends_at.as_deref()).map(|ends| format!("Until {ends}"));
         let (detail, value) = match &token.state {
             LongTokenState::Ready if token.night_cover => {

@@ -71,6 +71,7 @@ impl AccountsTab {
         self.change_access = false;
         self.sign_ins_details = false;
         self.settled.forget();
+        self.sign_in_rows.clear();
         self.open_menu = None;
         self.store.update(cx, |store, cx| {
             if store.is_searching() {
