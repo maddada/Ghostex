@@ -20,7 +20,7 @@ use std::time::Duration;
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
-use crate::app::os_integration::gxserver_start_step::start_step;
+use crate::app::os_integration::gxserver_start_step::{start_pause, start_step};
 
 impl GhostexGpuiApp {
     /// Explicit user gxserver Stop/Restart (macOS `stopGxserverFromUserAction`
@@ -63,9 +63,7 @@ impl GhostexGpuiApp {
                 // Bounded wait for the control plane to actually drop, like
                 // macOS stopRunningGxserverControlPlane's 5s health poll.
                 for _ in 0..20 {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(250))
-                        .await;
+                    start_pause(Duration::from_millis(250)).await;
                     let health = start_step(gpui_probe_local_gxserver_health).await;
                     if matches!(health, GpuiLocalGxserverHealthState::Unreachable) {
                         break;

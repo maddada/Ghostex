@@ -36,7 +36,7 @@ use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::telemetry::*;
 #[cfg(target_os = "windows")]
 use crate::app::model::windows_first_run_setup::*;
-use crate::app::os_integration::gxserver_start_step::start_step;
+use crate::app::os_integration::gxserver_start_step::{start_pause, start_step};
 #[cfg(target_os = "windows")]
 use crate::prelude::*;
 use crate::shared_settings;
@@ -367,7 +367,7 @@ impl GhostexGpuiApp {
                                 } else {
                                     Duration::from_millis(500)
                                 };
-                                cx.background_executor().timer(poll_wait).await;
+                                start_pause(poll_wait).await;
                             }
                             GpuiLocalGxserverHealthState::Starting { .. } => {
                                 startup_diagnostics.push(format!("+{}ms gave up waiting: {detail}", startup_started.elapsed().as_millis()));
@@ -546,7 +546,7 @@ impl GhostexGpuiApp {
                 } else {
                     Duration::from_secs(2)
                 };
-                cx.background_executor().timer(interval).await;
+                start_pause(interval).await;
                 let (health, detail) = start_step(gpui_probe_local_gxserver_health_with_diagnostics).await;
                 if !failure_shown {
                     startup_diagnostics.push(format!("+{}ms probe {attempt}: {detail}", startup_started.elapsed().as_millis()));
