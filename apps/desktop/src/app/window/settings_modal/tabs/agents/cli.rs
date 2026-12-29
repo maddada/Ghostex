@@ -1888,6 +1888,7 @@ fn cli_quiet_link(
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
     let fills = neutral_button_fills(p.light);
+    let label = ghostex_i18n::tr(label);
     h_flex()
         .id(id)
         .role(gpui::Role::Button)
