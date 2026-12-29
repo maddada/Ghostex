@@ -3,7 +3,7 @@
 # The part isn't published yet, so this Mac serves it to itself over https, with a certificate made here that only curl is told about. No signing key, no keychain, nothing published.
 set -uo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "only on GitHub's Mac: it uses the normal Applications and data folders"; exit 2; }
-HERE="$(cd "$(dirname "$0")" && pwd)"; W="$RUNNER_TEMP/w14"; OUT="$W/out"; APP=/Applications/Ghostex.app; S="$HOME/Library/Application Support/Ghostex"; LG="$HOME/Library/Logs/Ghostex"; TEAM=KTKP595G3B
+HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/run.env"; W="$RUNNER_TEMP/w14"; OUT="$W/out"; APP=/Applications/Ghostex.app; S="$HOME/Library/Application Support/Ghostex"; LG="$HOME/Library/Logs/Ghostex"; TEAM=KTKP595G3B
 cli() { "$APP/Contents/Resources/Web/gxserver/bin/ghostex" "$@"; }; mkdir -p "$OUT" "$W/www" "$W/tls" "$S/State"; bad=0
 say() { echo "$*" | tee -a "$OUT/report.txt"; }; ok() { if [ "$1" = 0 ]; then say "PASS  $2"; else say "FAIL  $2"; bad=1; fi; }
 [ ! -e "$APP" ] || { say "STOP: there is a Ghostex on this Mac already"; exit 1; }
@@ -57,5 +57,19 @@ echo gone >"$W/mode"; up; front; cli browser open "http://127.0.0.1:58993/?chang
 ! grep -q 'GET /shown-changed?' "$OUT/page-requests.txt"; ok $? "5b no page runs with the changed CEF (changed.png shows what people see)"
 [ -z "$(lsof -p "$(apid)" 2>/dev/null | grep -F 'Chromium Embedded Framework')" ]; ok $? "5c the changed CEF isn't loaded"
 grep -h "cefRuntime.startFailed" "$LG"/*host-lifecycle*.log* 2>/dev/null | grep -q "failed macOS code-signature verification"; ok $? "5d the app names the reason in its log: the signature check"
+# 6. a download that fails at the server: the reason must be the server, never this computer's internet connection (#3161). The CEF part by its log, the prompt editor's red i by log and picture
+HL() { cat "$LG"/*host-lifecycle*.log* 2>/dev/null; }
+hand() { "$W/hand" "$(apid)" "$@"; }; pic() { local id; read -r id _ <<<"$(hand frame)"; screencapture -x -o -l "$id" "$OUT/$1.png"; }
+if [ -n "${FAILURES:-}" ]; then
+xcrun swiftc -O -o "$W/hand" "$HERE/hand.swift" 2>&1 | grep error; "$W/hand" 0 mode 1920 1080 || say "NOTE  no 1920x1080 here"; sleep 2; cli settings set promptEditorBackend monaco | tail -1
+for c in github404 gone cut reset; do
+	down; find "$S" "$HOME/Library/Caches/Ghostex" "$HOME/.local/share/ghostex" -type d \( -path '*components/cef' -o -path '*components/prompt-editor' \) -prune -exec rm -rf {} + 2>/dev/null
+	echo "$c" >"$W/mode"; n=$(HL | wc -l); up; hand place 200 30 1440 900; sleep 1; cli focus "$T" >/dev/null 2>&1; sleep 1; hand key 5 ctrl; sleep 6
+	for i in $(seq 20); do HL | tail -n +$((n + 1)) >"$OUT/log-$c.txt"; grep -q 'cefRuntime.installFailed' "$OUT/log-$c.txt" && grep -q '"prompt-editor","line":"try 1 failed' "$OUT/log-$c.txt" && break; sleep 1; done
+	l=$(grep -m1 'cefRuntime.installFailed' "$OUT/log-$c.txt"); [ -n "$l" ] && grep -q '"noConnection":false' <<<"$l" && ! grep -q '(no connection)' <<<"$l"; ok $? "6 $c: the Browser part's failure isn't blamed on the connection: $(grep -oE '"error":"[^"]*"|"noConnection":[a-z]*' <<<"$l" | tail -c 330 | tr '\n' ' ')"
+	l=$(grep -m1 '"prompt-editor","line":"try 1 failed' "$OUT/log-$c.txt"); grep -q 'try 1 failed (server)' <<<"$l"; ok $? "6 $c: the prompt editor's failure names the server: $(grep -oE 'try 1 failed.*' <<<"$l" | cut -c1-60)"
+	pic "$c-1"; read -r id x y w h _ <<<"$(hand frame)"; sips --resampleWidth "$w" -s format bmp "$OUT/$c-1.png" --out "$W/r.bmp" >/dev/null 2>&1; read -r rx ry _ <<<"$(/usr/bin/python3 -I "$HERE/redbmp.py" "$W/r.bmp" 500 890 | head -1)"
+	if [ -n "${ry:-}" ]; then hand move $((x + rx)) $((y + ry)); sleep 1.5; pic "$c-2-hover"; ok 0 "6 $c: the red i is there (read its words in $c-2-hover.png)"; else ok 1 "6 $c: no red i found in $c-1.png"; fi
+done; fi
 down; launchctl unsetenv GHOSTEX_ON_DEMAND_BASE_URL; cp "$LG"/*host-lifecycle*.log* "$OUT/" 2>/dev/null; say "crash reports: $(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -ci ghostex)"
 [ "$bad" = 0 ] && say "ALL PASSED" || say "NOT PASSED"; exit "$bad"
