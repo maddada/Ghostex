@@ -110,7 +110,7 @@ pub(crate) fn from_before_the_change(session: &Value, message_id: &str) -> bool 
     let Some((agent, path)) = current_transcript(session) else {
         return false;
     };
-    rows(agent, &path, true).is_ok_and(|rows| {
+    rows_with_pictures(agent, &path, true, DecodePictures::Skip).is_ok_and(|rows| {
         rows.iter().any(|row| {
             row.id == message_id
                 && row

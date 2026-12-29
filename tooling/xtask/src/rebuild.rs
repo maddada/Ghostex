@@ -52,6 +52,7 @@ pub fn run(args: &[String]) -> Res<i32> {
         bail!("cargo xtask rebuild runs on macOS and Linux; use cargo xtask start elsewhere.");
     }
     let opts = parse_options(args)?;
+    crate::start::refuse_test_shell()?;
     let began = Instant::now();
     let kept_app = kept_app_summary(&opts.start_args);
 

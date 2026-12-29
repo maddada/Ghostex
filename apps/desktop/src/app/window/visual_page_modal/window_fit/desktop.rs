@@ -86,6 +86,8 @@ pub(super) fn before_opening(
 #[cfg(target_os = "linux")]
 pub(super) use os::{ask_again, shown_on_screen};
 pub(super) use os::{look, place};
+#[cfg(target_os = "linux")]
+pub(crate) use os::{stand_on_its_screen, stand_where_left};
 
 #[cfg(target_os = "macos")]
 mod os {
@@ -302,7 +304,8 @@ mod os {
 #[cfg(target_os = "linux")]
 mod os {
     use super::*;
-    use crate::app::window::visual_page_modal::glass;
+    use crate::app::ghostex_capture::grab_wayland::monitors;
+    use crate::app::window::visual_page_modal::{frame as kept, glass};
     use crate::linux_hyprland::usable_areas;
     use gpui::AppContext as _;
 
@@ -314,6 +317,9 @@ mod os {
 
     /// How long a window may take to show on a busy computer.
     const SHOWS_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
+    const LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(60);
+    /// How many looks a window that shows may take to become the active one.
+    const ACTIVE_WITHIN: usize = 15;
 
     pub(in super::super) fn frame(window: &Window, _: bool) -> Bounds<Pixels> {
         let scale = window.scale_factor();
@@ -400,6 +406,85 @@ mod os {
         .await;
     }
 
+    /// Puts a window that opens or comes back where the reader left it on the screens there are now:
+    /// GPUI knows them only as they were when the app started, and Hyprland may show the window
+    /// somewhere else than it was asked to (CDXC:PlatformSupport 2026-12-29 on
+    /// `usable_areas::take_active_window_to`). Other desktops place it as asked.
+    pub(crate) fn stand_where_left(window: &mut Window, cx: &mut App) {
+        if !crate::linux_hyprland::running_on_hyprland() {
+            return;
+        }
+        let (unit, left) = (window.scale_factor(), frame(window, false));
+        let Some(native) = native(window) else {
+            return;
+        };
+        window
+            .spawn(cx, async move |cx| {
+                shown_on_screen(cx).await;
+                // Not before: the main window can't be asked while it opens this one.
+                let Ok(main) = cx.update(|_, cx| main_frame(cx)) else {
+                    return;
+                };
+                let settled = cx.background_spawn(async move {
+                    let points = |frame: Bounds<Pixels>| frame.map(|side| side / unit);
+                    let screens = screens_now().into_iter().map(points).collect::<Vec<_>>();
+                    // Without an answer from the X server, or a main window to go over, it stays.
+                    let main = points(main.filter(|_| !screens.is_empty())?);
+                    let screens = kept::Screens::of(main, screens);
+                    let pixels = |frame: Bounds<Pixels>| frame.map(|side| side * unit);
+                    let left = points(left);
+                    Some((
+                        kept::settle(main, left, &screens).map(pixels),
+                        pixels(screens.over_main(main, left.size)),
+                    ))
+                });
+                let (settled, over_main) = settled.await.unzip();
+                let settled = settled.flatten();
+                if let Some(settled) = settled {
+                    platform::set_window_frame(native, settled, 1.0);
+                }
+                stand_on_its_screen(native, settled.unwrap_or(left), over_main, cx).await;
+            })
+            .detach();
+    }
+
+    /// The whole of every screen there is now, in the X server's pixels.
+    fn screens_now() -> Vec<Bounds<Pixels>> {
+        let side = |side: f32| gpui::px(side);
+        monitors()
+            .into_iter()
+            .map(|screen| {
+                Bounds::new(
+                    gpui::point(side(screen.x as f32), side(screen.y as f32)),
+                    gpui::size(side(screen.width as f32), side(screen.height as f32)),
+                )
+            })
+            .collect()
+    }
+
+    /// Has Hyprland show the window at `frame`, or else at `over_main`, as soon as it is the active
+    /// one (`usable_areas::keep_active_window_at`).
+    pub(crate) async fn stand_on_its_screen(
+        native: usize,
+        frame: Bounds<Pixels>,
+        over_main: Option<Bounds<Pixels>>,
+        cx: &mut AsyncWindowContext,
+    ) {
+        if !crate::linux_hyprland::running_on_hyprland() {
+            return;
+        }
+        for _ in 0..ACTIVE_WITHIN {
+            let done = cx.background_spawn(async move {
+                usable_areas::keep_active_window_at(native as u32, frame, over_main)
+            });
+            // Closed meanwhile, its view is gone.
+            if done.await || cx.update(|_, _| ()).is_err() {
+                return;
+            }
+            cx.background_executor().timer(LOOKS_EVERY).await;
+        }
+    }
+
     /// Waits until the window is on screen, or can't be expected to be any more.
     pub(in super::super) async fn shown_on_screen(cx: &mut AsyncWindowContext) {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
@@ -412,9 +497,7 @@ mod os {
             if shows.await {
                 return;
             }
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(60))
-                .await;
+            cx.background_executor().timer(LOOKS_EVERY).await;
         }
     }
 

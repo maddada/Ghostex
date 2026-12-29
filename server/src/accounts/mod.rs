@@ -10,6 +10,8 @@ pub(crate) mod claude_resets;
 pub(crate) mod claude_swap_build;
 pub(crate) mod claude_swap_switch;
 mod cli;
+pub(crate) use cli::account_named;
+pub(crate) use model::Provider;
 mod codex_blockers;
 pub(crate) mod codex_identity;
 mod codex_identity_migration;

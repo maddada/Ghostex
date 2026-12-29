@@ -47,6 +47,9 @@ pub fn enable_ssh_access(port: u16, install: bool) -> SshEnableResult {
     if ssh_port_accepts_connections(port) {
         return enabled();
     }
+    if crate::config::is_test_server() {
+        return failed("A test server does not change SSH access on this computer.".to_string());
+    }
     let result = run_privileged_enable(install);
     if result.outcome != SshEnableOutcome::Enabled {
         return result;
