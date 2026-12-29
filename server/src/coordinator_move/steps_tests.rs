@@ -341,15 +341,157 @@ fn what_would_change_it_is_refused_until_it_is_there() {
     assert!(refused("/api/coordinatorWork", "done"));
     assert!(refused("/api/killSession", ""));
     assert!(!refused("/api/coordinatorWork", "list"));
-    // A worker's word changes its coordinator too.
+    // Also when it is only the one something is taken from.
+    let taken = json!({ "params": {
+        "projectId": "P1", "sessionId": "G1", "fromProjectId": here.0, "fromSessionId": here.1,
+    }});
+    for path in ["/api/importCoordinatorWork", "/api/roleHandoff"] {
+        assert!(
+            limits::refused(&old.state, path, &taken).is_some(),
+            "{path}"
+        );
+    }
+    // A worker's word changes its coordinator too, but its own chat is its own.
     let worker = coordinators::list_open_threads(&old.db()).expect("workers")[0].key();
     let its = json!({ "params": { "projectId": worker.0, "sessionId": worker.1, "op": "now" }});
     assert!(limits::refused(&old.state, "/api/coordinatorWork", &its).is_some());
+    assert!(limits::refused(&old.state, "/api/answerSessionChatPrompt", &its).is_none());
 
     let there = place(&new.receive(&parcel).expect("received"));
     let secret = old.let_go(&parcel, &there).expect("the key");
+    let late = limits::refused(&old.state, "/api/importCoordinatorWork", &taken);
+    assert!(late
+        .expect("refused")
+        .message
+        .contains("once it has arrived"));
     new.open(&parcel, &secret).expect("open");
     old.close(&parcel, &there, &[]).expect("closed");
     // The closed row can't bring a second one back.
     assert!(refused("/api/restorePreviousSession", ""));
+}
+
+/// What the old computer still has for the coordinator, brought to `to` as the app does.
+fn bring(old: &Computer, to: &Computer, move_id: &str) -> Result<(Vec<String>, Vec<Value>)> {
+    let mail = leaving::mail(&old.state, &old.db(), move_id)?;
+    let (mut ids, mut answers) = (Vec::new(), Vec::new());
+    for message in mail["messages"].as_array().expect("messages") {
+        ids.push(message["id"].as_str().expect("id").to_string());
+        answers.push(arriving::deliver(&to.state, &to.db(), move_id, message)?);
+    }
+    Ok((ids, answers))
+}
+
+#[test]
+fn what_was_typed_on_the_way_is_in_the_box_there() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let types = |on: &Computer, key: &Key, text: &str| {
+        crate::session_chat_queue::put_moved_draft(&on.db(), &key.0, &key.1, text).expect("typed");
+    };
+    let typed = |on: &Computer, key: &Key| {
+        crate::session_chat_queue::read_session_chat_draft_content(&on.db(), &key.0, &key.1)
+            .expect("read")
+    };
+    types(&old, &here, "Paint it");
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    assert_eq!(typed(&new, &key(&there)).as_deref(), Some("Paint it"));
+
+    types(&old, &here, "Paint it green");
+    let error = old.close(&parcel, &there, &[]).expect_err("it waits");
+    assert_eq!(error.code, leaving::MAIL_WAITS_CODE);
+    bring(&old, &new, &parcel.move_id).expect("brought");
+    assert_eq!(typed(&new, &key(&there)).as_deref(), Some("Paint it green"));
+
+    // Typed on both: neither goes.
+    types(&new, &key(&there), "And the window");
+    types(&old, &here, "Paint it blue");
+    let (ids, _) = bring(&old, &new, &parcel.move_id).expect("brought");
+    assert_eq!(
+        typed(&new, &key(&there)).as_deref(),
+        Some("And the window\n\nPaint it blue")
+    );
+    old.close(&parcel, &there, &ids).expect("closed");
+}
+
+#[test]
+fn a_late_message_follows_a_coordinator_that_went_on() {
+    let (old, new, third) = (
+        Computer::new("S1a"),
+        Computer::new("S2b"),
+        Computer::new("S3c"),
+    );
+    let here = old.with_coordinator();
+    let first = old.pack(&here, &new);
+    let there = place(&new.receive(&first).expect("received"));
+    let secret = old.let_go(&first, &there).expect("the key");
+    new.open(&first, &secret).expect("open");
+    old.queue(&here, "The door is dry");
+
+    // On its way again: the message waits.
+    let second = new.pack(&key(&there), &third);
+    let error = bring(&old, &new, &first.move_id).expect_err("it isn't open");
+    assert_eq!(error.code, arriving::NOT_OPEN_CODE);
+    let on = place(&third.receive(&second).expect("received"));
+    let secret = new.let_go(&second, &on).expect("the key");
+    third.open(&second, &secret).expect("open");
+    new.close(&second, &on, &[]).expect("closed");
+
+    let (_, answers) = bring(&old, &new, &first.move_id).expect("asked");
+    assert_eq!(key(&Place::of(&answers[0]["movedOn"])), key(&on));
+    assert!(new.queued(&key(&there)).is_empty());
+    let (ids, _) = bring(&old, &third, &first.move_id).expect("brought");
+    assert_eq!(
+        third.queued(&key(&on)),
+        ["What about the door?", "The door is dry"]
+    );
+    old.close(&first, &there, &ids).expect("closed");
+}
+
+#[test]
+fn a_copy_that_lost_takes_no_message_and_gives_its_pages_away() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    // The user took the old one up again, and then decided for it.
+    durable::write(&old.db(), |step| ledger::force(step, &parcel.move_id)).expect("forced");
+    let winner = ledger::Lineage {
+        id: format!("S1a:{}:{}", here.0, here.1),
+        line: Vec::new(),
+    };
+    let mut to = place(&json!({}));
+    to.server_id = "S1a".into();
+    (to.project_id, to.session_id) = here.clone();
+    leaving::put_to_sleep(&new.state, &new.db(), &key(&there), &winner, &to).expect("asleep");
+    assert!(!new.may_start(&key(&there)));
+    let message = json!({ "id": "m1", "text": "Hello" });
+    let answer = arriving::deliver(&new.state, &new.db(), &parcel.move_id, &message);
+    assert_eq!(
+        answer.expect("it knows where")["movedOn"]["serverId"],
+        "S1a"
+    );
+    assert_eq!(new.queued(&key(&there)), ["What about the door?"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_send_goes_through_after_a_start_ended_the_move() {
+    let old = Computer::new("S1a");
+    let here = old.with_coordinator();
+    let db = old.db();
+    // Its app went silent a while ago.
+    let found = durable::write(&db, |step| {
+        let long_ago = now_ms() - 600_000;
+        ledger::pack(step, old.id(), &here, "S2b", long_ago, long_ago + 1)
+    })
+    .expect("packed");
+    leaving::hold(&found.id, &here).await.expect("held");
+    let send = crate::acp::channel::session_switch_lock(&here.0, &here.1);
+    assert!(send.try_lock().is_err(), "a send waits");
+    assert!(old.may_start(&here));
+    assert!(send.try_lock().is_ok(), "and goes through");
 }

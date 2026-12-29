@@ -1,6 +1,7 @@
 //! Before anything stops: what a move would do, on both computers.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -12,10 +13,24 @@ use crate::connected_computers::ConnectedComputer;
 use crate::coordinators;
 use crate::domain::DomainRepository;
 use crate::joined_chat::computer::Pack;
+use crate::joined_chat::switch;
 use crate::server::{read_session_text, AppState};
 
-/// On the computer it leaves. The answer goes to [`there`] on the other one.
-pub(super) fn here(state: &AppState, db: &Connection, key: &Key) -> Result<Value> {
+/// On the computer it leaves. The answer goes to [`there`] on the other one. `stops` is what its
+/// agent is in the middle of, which the move ends.
+pub(super) async fn here(state: &Arc<AppState>, key: Key) -> Result<Value> {
+    let worker = state.clone();
+    let (mut look, session) = switch::blocking(move || {
+        let db = switch::open(&worker)?;
+        about(&worker, &db, &key)
+    })
+    .await?;
+    look["stops"] = json!(switch::work_a_move_ends(state, &session).await);
+    Ok(look)
+}
+
+/// What it is, whether it can go, and its session's row.
+pub(super) fn about(state: &AppState, db: &Connection, key: &Key) -> Result<(Value, Value)> {
     let server_id = state.metadata.server_id.as_str();
     let (project, session) = parcel::row(db, server_id, key)?;
     let refused = leaving::not_movable(db, &session, key).err();
@@ -23,16 +38,17 @@ pub(super) fn here(state: &AppState, db: &Connection, key: &Key) -> Result<Value
     open.retain(Worker::is_open);
     let repository = DomainRepository::new(db, server_id);
     let main = coordinators::main_coordinator_of(db, &repository, &key.0);
-    Ok(json!({
+    let look = json!({
         "refused": refused.map(|error| error.message),
         "chat": Pack::about(db, &project, &session)?,
         "approval": parcel::approval(db, &project, &session)?.as_str(),
         "isMain": main.as_ref() == Some(key),
         "workers": open.iter().map(worker).collect::<Vec<_>>(),
-    }))
+    });
+    Ok((look, session))
 }
 
-fn worker(worker: &Worker) -> Value {
+pub(super) fn worker(worker: &Worker) -> Value {
     json!({
         "serverId": worker.server_id,
         "projectId": worker.project_id,

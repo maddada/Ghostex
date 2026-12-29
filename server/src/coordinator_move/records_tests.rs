@@ -95,6 +95,16 @@ fn a_whole_one(db: &Connection, key: &Key) {
             json!([]),
         ),
         (
+            format!("coordinatorAfterApprovalWaiting/v1/{}/{}", key.0, key.1),
+            json!({ "cards": [{
+                "tag": "Q1", "coordinator": key,
+                "waiting": [
+                    { "key": format!("{}:{}:Q5", key.0, key.1), "reference": "Q5", "title": "Door" },
+                    { "key": "P1:G77:Q5", "reference": "Q5", "title": "Its worker's" },
+                ],
+            }] }),
+        ),
+        (
             format!("coordinatorLeftOverPoints:{}:{}", key.0, key.1),
             json!([]),
         ),
@@ -303,4 +313,70 @@ fn a_rule_that_waits_for_a_yes_asks_in_the_new_chat() {
     let store: Value = serde_json::from_str(&records.own[&name]).expect("rules");
     assert_eq!(store["rules"][0]["confirmSessionId"], "G9");
     assert_eq!(store["rules"][1]["confirmSessionId"], "G4");
+}
+
+#[test]
+fn what_waits_for_a_yes_starts_the_rules_of_the_new_chat() {
+    let db = database();
+    let key = chat("G1");
+    a_whole_one(&db, &key);
+    let mut records = Records::read(&db, &key).expect("read");
+    records.name_chat(&key, &("P9".into(), "G9".into()));
+    let store = &records.own["coordinatorAfterApprovalWaiting/v1/{}"];
+    let store: Value = serde_json::from_str(store).expect("cards");
+    let card = &store["cards"][0];
+    assert_eq!(card["coordinator"], json!(["P9", "G9"]));
+    assert_eq!(card["waiting"][0]["key"], "P9:G9:Q5");
+    assert_eq!(card["waiting"][1]["key"], "P1:G77:Q5");
+}
+
+/// The metadata rows a coordinator has of its own are made from texts like
+/// `"coordinatorDrift:{}:{}"` and prefixes like `"coordinatorDigest"`, so the source says which
+/// there are.
+#[test]
+fn every_metadata_row_of_a_coordinator_goes_along_or_says_why_not() {
+    fn texts(folder: &std::path::Path, found: &mut std::collections::BTreeSet<String>) {
+        for entry in std::fs::read_dir(folder).expect("folder") {
+            let path = entry.expect("entry").path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if name.contains("test") || name == "coordinator_move" {
+                continue;
+            }
+            if path.is_dir() {
+                texts(&path, found);
+            } else if name.ends_with(".rs") {
+                let source = std::fs::read_to_string(&path).expect("source");
+                for line in source.lines().map(str::trim) {
+                    let is_prefix = line.starts_with("const ") && line.contains("KEY_PREFIX");
+                    for text in line.split('"').skip(1).step_by(2) {
+                        let row = text.split_once('{').map(|(before, _)| before);
+                        let row = row.filter(|row| row.ends_with([':', '/']));
+                        let row = row.or(is_prefix.then_some(text));
+                        let row = row.map(|row| row.trim_end_matches([':', '/']));
+                        found.extend(
+                            row.filter(|row| row.starts_with("coordinator") && !row.contains(' '))
+                                .map(str::to_string),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    texts(&source, &mut found);
+    assert!(found.contains("coordinatorDrift"), "{found:?}");
+    let known: Vec<&str> = OWN
+        .iter()
+        .map(|own| own.before)
+        .chain(OWN_LEFT.iter().map(|(row, _)| *row))
+        .map(|row| row.trim_end_matches([':', '/']))
+        .collect();
+    let forgotten: Vec<_> = (found.iter())
+        .filter(|row| !known.contains(&row.as_str()))
+        .collect();
+    assert!(
+        forgotten.is_empty(),
+        "add {forgotten:?} to OWN, or to OWN_LEFT with the reason"
+    );
 }

@@ -3,17 +3,18 @@
 use std::collections::HashSet;
 
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::ledger::{self, State};
 use super::{leaving, refuse, Key, Result};
+use crate::agent_hooks::probing::parse_global_session_ref;
 use crate::domain::DomainStateError;
 use crate::joined_chat::switch;
 use crate::server::AppState;
 
-/// The requests that change a coordinator, its workers or its chat. A change after it was packed
-/// would stay behind; the hand-over finds one that is missing here (parcel.rs `seal`), but after it
-/// nothing does.
+/// The requests that change what a coordinator keeps, also when a worker sends them. A change after
+/// it was packed would stay behind; the hand-over finds one that is missing here (parcel.rs
+/// `seal`), but after it nothing does.
 const CHANGES: &[&str] = &[
     "/api/coordinatorBoard",
     "/api/coordinatorWork",
@@ -26,6 +27,7 @@ const CHANGES: &[&str] = &[
     "/api/renameCoordinatorThread",
     "/api/linkRemoteCoordinatorThread",
     "/api/updateRemoteCoordinatorThread",
+    "/api/repointRemoteCoordinatorThread",
     "/api/sendCoordinatorThreadNote",
     "/api/setMainCoordinator",
     "/api/promoteCoordinator",
@@ -36,9 +38,14 @@ const CHANGES: &[&str] = &[
     "/api/setCoordinatorPlaybook",
     "/api/setCoordinatorSetup",
     "/api/sessionNeedsYou",
-    "/api/agentReminders",
-    "/api/cancelAgentReminder",
     "/api/createAgentSession",
+    crate::coordinators::ROLE_HANDOFF_ENDPOINT,
+];
+
+/// The requests that change only the chat they are about. A worker's goes on being answered,
+/// closed and rewound while its coordinator is away.
+const CHAT_CHANGES: &[&str] = &[
+    "/api/cancelAgentReminder",
     "/api/killSession",
     "/api/removeSession",
     "/api/transitionSession",
@@ -46,11 +53,15 @@ const CHANGES: &[&str] = &[
     "/api/switchSessionAgent",
     "/api/moveSessionToProject",
     "/api/packChatMove",
+    "/api/answerSessionChatPrompt",
+    "/api/updateSessionChatQueuedPrompt",
+    "/api/removeSessionChatQueuedPrompt",
+    "/api/reorderSessionChatQueue",
+    "/api/takeBackSessionChatQueuedMessage",
     "/api/rewindSessionChat",
     "/api/clearSessionConversation",
     "/api/compactSessionConversation",
     "/api/restorePreviousSession",
-    crate::coordinators::ROLE_HANDOFF_ENDPOINT,
 ];
 
 /// What those that also read are asked with when they only do that.
@@ -58,40 +69,56 @@ const READS: &[&str] = &[
     "read", "list", "show", "status", "search", "history", "preview", "changes", "ruleList",
 ];
 
-/// The chats a request is about: the one it names, and the coordinator it names.
+/// Whether a request with this `op` only reads.
+fn only_reads(path: &str, op: Option<&str>) -> bool {
+    match (path, op) {
+        // Its "status" writes a card.
+        ("/api/sessionNeedsYou", op) => op == Some("list"),
+        (_, Some(op)) => READS.contains(&op),
+        (
+            "/api/coordinatorBoard" | "/api/coordinatorWork" | "/api/coordinatorControlPanel",
+            None,
+        ) => true,
+        _ => false,
+    }
+}
+
+/// Every chat a request names, under whatever name: the one it is about, the one it takes from
+/// (`fromProjectId` with `fromSessionId`), the one it gives to, and one named by its whole ref.
 fn named(body: &Value) -> Vec<Key> {
+    let mut all = Vec::new();
     let params = &body["params"];
-    [
-        (&params["projectId"], &params["sessionId"]),
-        (
-            &params["coordinatorProjectId"],
-            &params["coordinatorSessionId"],
-        ),
-        (
-            &params["coordinator"]["projectId"],
-            &params["coordinator"]["sessionId"],
-        ),
-        (&params["threadProjectId"], &params["threadSessionId"]),
-    ]
-    .into_iter()
-    .filter_map(|(project, session)| {
-        Some((project.as_str()?.to_string(), session.as_str()?.to_string()))
-    })
-    .collect()
+    let inside = params.as_object().into_iter().flat_map(Map::values);
+    for part in std::iter::once(params).chain(inside) {
+        for (name, value) in part.as_object().into_iter().flatten() {
+            let Some(text) = value.as_str() else {
+                continue;
+            };
+            let session = match name.strip_suffix("ProjectId") {
+                Some(whose) => Some(format!("{whose}SessionId")),
+                None => (name == "projectId").then(|| "sessionId".to_string()),
+            };
+            if let Some(session) = session {
+                all.extend(
+                    part[&session]
+                        .as_str()
+                        .map(|id| (text.to_string(), id.to_string())),
+                );
+            } else if let (Some(project), Some(session)) = parse_global_session_ref(text) {
+                all.push((project, session));
+            }
+        }
+    }
+    all
 }
 
 /// Why this request doesn't go through now, when it would change a coordinator that is on its way,
 /// or bring one back that left.
 pub(crate) fn refused(state: &AppState, path: &str, body: &Value) -> Option<DomainStateError> {
-    if !CHANGES.contains(&path) {
+    if !CHANGES.contains(&path) && !CHAT_CHANGES.contains(&path) {
         return None;
     }
-    let op = body["params"]["op"].as_str();
-    let has_op = matches!(
-        path,
-        "/api/coordinatorBoard" | "/api/coordinatorWork" | "/api/coordinatorControlPanel"
-    );
-    if op.map_or(has_op, |op| READS.contains(&op)) {
+    if only_reads(path, body["params"]["op"].as_str()) {
         return None;
     }
     let named = named(body);
@@ -124,15 +151,23 @@ fn why_not(db: &Connection, path: &str, named: Vec<Key>) -> Result<Option<Domain
                 return Ok(Some(refuse(reason)));
             }
         }
-        // A worker's request changes its coordinator.
-        let leads = crate::coordinators::read_thread(db, &key.0, &key.1)?
-            .map(|thread| thread.coordinator_key());
+        let leads = match CHANGES.contains(&path) {
+            true => crate::coordinators::read_thread(db, &key.0, &key.1)?
+                .map(|thread| thread.coordinator_key()),
+            false => None,
+        };
         for key in [Some(key), leads].into_iter().flatten() {
             if let Some(row) = ledger::open_move(db, &key)? {
-                return Ok(Some(refuse(format!(
-                    "This coordinator is moving to {}. Try again in a minute.",
-                    row.other.computer
-                ))));
+                let computer = &row.other.computer;
+                return Ok(Some(refuse(match row.state {
+                    State::Released => format!(
+                        "This coordinator is on its way to {computer}. Do this there once it has arrived."
+                    ),
+                    State::Received => {
+                        format!("This coordinator is on its way here from {computer}.")
+                    }
+                    _ => format!("This coordinator is moving to {computer}. Try again in a minute."),
+                })));
             }
         }
     }
@@ -151,4 +186,66 @@ pub(crate) fn still_takes_messages(state: &AppState, project_id: &str, session_i
     switch::open(state)
         .and_then(|db| ledger::open_move(&db, &key))
         .is_ok_and(|row| row.is_some_and(|row| row.state == State::Released))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Requests that name a coordinator and change nothing it keeps.
+    const OTHERS: [(&str, &str); 6] = [
+        ("/api/coordinatorMove", "the move itself"),
+        ("/api/coordinatorThreadTitleReminder", "only answers a text"),
+        ("/api/coordinatorWorkMenu", "the project's, which stays"),
+        ("/api/copyCoordinatorSettings", "the project's, which stays"),
+        ("/api/setCoordinatorSettings", "the project's, which stays"),
+        ("/api/openCoordinatorThread", "only shows it"),
+    ];
+
+    #[test]
+    fn every_request_about_coordinators_is_refused_or_says_why_not() {
+        let known: HashSet<&str> = include_str!("../protocol.rs")
+            .split('"')
+            .filter(|text| text.starts_with("/api/"))
+            .collect();
+        for path in CHANGES.iter().chain(CHAT_CHANGES) {
+            assert!(known.contains(path), "{path} doesn't exist");
+        }
+        for path in known {
+            let reads = path.starts_with("/api/read") || path.starts_with("/api/list");
+            let kept = CHANGES.contains(&path) || OTHERS.iter().any(|(other, _)| *other == path);
+            assert!(
+                !path.contains("oordinator") || reads || kept,
+                "add {path} to CHANGES, or to OTHERS with the reason"
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_names_a_chat_in_many_ways() {
+        let of = |params: Value| named(&serde_json::json!({ "params": params }));
+        let key = |session: &str| ("P1".to_string(), session.to_string());
+        let params = serde_json::json!({
+            "projectId": "P1", "sessionId": "G1",
+            "fromProjectId": "P1", "fromSessionId": "G2",
+            "coordinator": { "projectId": "P1", "sessionId": "G3" },
+            "to": "S1a:P1:G4",
+            "text": "see: this",
+        });
+        let named = of(params);
+        assert_eq!(named.len(), 4);
+        for session in ["G1", "G2", "G3", "G4"] {
+            assert!(named.contains(&key(session)), "{session}");
+        }
+        assert!(of(serde_json::json!({ "projectId": "P1" })).is_empty());
+    }
+
+    #[test]
+    fn a_status_card_is_a_change_and_a_list_is_none() {
+        assert!(!only_reads("/api/sessionNeedsYou", Some("status")));
+        assert!(only_reads("/api/sessionNeedsYou", Some("list")));
+        assert!(only_reads("/api/coordinatorWork", Some("list")));
+        assert!(!only_reads("/api/coordinatorWork", Some("transfer")));
+        assert!(!only_reads("/api/killSession", None));
+    }
 }

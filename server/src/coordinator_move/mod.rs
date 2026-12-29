@@ -74,6 +74,7 @@ pub(crate) fn start_refusal(db: &Connection, key: &Key) -> Result<Option<String>
             }));
         }
         durable::write(db, |step| ledger::end(step, &found.id))?;
+        leaving::sends_go_on(&found.id);
     }
     Ok(ledger::not_here(db, key)?.map(|found| {
         let computer = &found.other.computer;

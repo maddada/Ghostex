@@ -105,13 +105,14 @@ const fn own(before: &'static str, between: char) -> Own {
     }
 }
 
-const OWN: [Own; 10] = [
+const OWN: [Own; 11] = [
     own("coordinatorControl/v1/", '/'),
     Own {
         before: "coordinatorControl/v1/",
         between: '/',
         after: "/changes",
     },
+    own("coordinatorAfterApprovalWaiting/v1/", '/'),
     own("coordinatorItemOutcome/v1/", '/'),
     own("coordinatorMemoryNextId/v1/", '/'),
     own("coordinatorStandingRules/v1/", '/'),
@@ -135,6 +136,19 @@ impl Own {
         format!("{}{{}}{}", self.before, self.after)
     }
 }
+
+/// Metadata rows of its own that stay behind.
+#[cfg(test)]
+const OWN_LEFT: [(&str, &str); 2] = [
+    (
+        "coordinatorDrift:",
+        "how far its conversation here went from its guide; the agent there starts a new one",
+    ),
+    (
+        "coordinatorAutoPage:",
+        "which of its last replies here was made into a page; no such reply is there",
+    ),
+];
 
 /// A metadata row all coordinators share, with an entry per chat under `project:session`: the
 /// row's key, and the field the entries are in ("" when the row itself holds them).
@@ -441,18 +455,42 @@ impl Records {
     /// The chat has another id there. Only a rule that still waits for the user's yes names it, for
     /// the card it asked on.
     pub(super) fn name_chat(&mut self, from: &Key, to: &Key) {
-        let Some(text) = self.own.get_mut("coordinatorStandingRules/v1/{}") else {
-            return;
-        };
-        let Ok(mut store) = serde_json::from_str::<Value>(text) else {
-            return;
-        };
-        for rule in store["rules"].as_array_mut().into_iter().flatten() {
-            if rule["confirmSessionId"].as_str() == Some(from.1.as_str()) {
-                rule["confirmSessionId"] = json!(to.1);
+        self.edit("coordinatorStandingRules/v1/{}", |store| {
+            for rule in store["rules"].as_array_mut().into_iter().flatten() {
+                if rule["confirmSessionId"].as_str() == Some(from.1.as_str()) {
+                    rule["confirmSessionId"] = json!(to.1);
+                }
             }
+        });
+        // Whose rules a Start button starts, and what was answered in this chat. An answer in a
+        // worker's chat keeps that chat's name, as the worker does.
+        let (was, now) = (json!(from), json!(to));
+        let answered = format!("{}:{}:", from.0, from.1);
+        self.edit("coordinatorAfterApprovalWaiting/v1/{}", |store| {
+            for card in store["cards"].as_array_mut().into_iter().flatten() {
+                if card["coordinator"] == was {
+                    card["coordinator"] = now.clone();
+                }
+                for waiting in card["waiting"].as_array_mut().into_iter().flatten() {
+                    let reference = waiting["key"].as_str();
+                    let reference = reference.and_then(|key| key.strip_prefix(&answered));
+                    if let Some(reference) = reference.map(str::to_string) {
+                        waiting["key"] = json!(format!("{}:{}:{reference}", to.0, to.1));
+                    }
+                }
+            }
+        });
+    }
+
+    /// Changes the metadata row `name`, when it is there and can be read.
+    fn edit(&mut self, name: &str, change: impl FnOnce(&mut Value)) {
+        let Some(text) = self.own.get_mut(name) else {
+            return;
+        };
+        if let Ok(mut store) = serde_json::from_str::<Value>(text) {
+            change(&mut store);
+            *text = store.to_string();
         }
-        *text = store.to_string();
     }
 
     /// How much there is of each kind: what the new computer has to have before the old one lets

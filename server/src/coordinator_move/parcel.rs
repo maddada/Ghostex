@@ -63,9 +63,11 @@ pub(super) struct Parcel {
     /// The messages of its queue that are in it. One that comes later is sent after it
     /// (leaving.rs `late_messages`).
     pub(super) queued: Vec<String>,
+    /// The unsent text of its box that is in it.
+    pub(super) typed: Option<String>,
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     hex::encode(sha2::Sha256::digest(bytes))
 }
 
@@ -153,6 +155,7 @@ pub(super) struct Packed {
     pub(super) seal: String,
     pub(super) counts: Value,
     pub(super) queued: Vec<String>,
+    pub(super) typed: Option<String>,
 }
 
 /// Everything of the coordinator in the chat `key`, all of one moment.
@@ -193,6 +196,8 @@ pub(super) fn pack(
             images: Vec::new(),
         });
     }
+    let typed =
+        crate::session_chat_queue::read_session_chat_draft_content(&moment, &key.0, &key.1)?;
     let contents = Contents {
         chat,
         questions,
@@ -207,6 +212,7 @@ pub(super) fn pack(
         seal,
         counts,
         queued,
+        typed,
     })
 }
 
@@ -245,8 +251,8 @@ impl Contents {
 /// ways and more will come. So the hand-over looks once more: one that was forgotten costs a second
 /// try, not a lost note.
 ///
-/// Messages that came after it was packed don't count: they are taken along later. `queued` are the
-/// ones that were packed; `None` is all there are.
+/// Messages that came after it was packed, and what was typed into its box, don't count: they are
+/// taken along later. `queued` are the ones that were packed; `None` is all there are.
 pub(super) fn seal(
     state: &AppState,
     db: &Connection,
@@ -287,7 +293,6 @@ pub(super) fn seal(
         "needsYou": runtime.get(crate::session_needs_you::RUNTIME_KEY),
         "held": held,
         "queue": queue.iter().map(|prompt| (&prompt.text, &prompt.image_paths)).collect::<Vec<_>>(),
-        "draft": crate::session_chat_queue::read_session_chat_draft_content(db, &key.0, &key.1)?,
         "reminders": crate::automations::pending_reminders(db, &key.0, &key.1)?,
         "pages": crate::joined_chat::open_asks::open_page_ids(state, db, key),
         "transcript": transcript,

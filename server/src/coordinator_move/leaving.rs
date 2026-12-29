@@ -1,6 +1,7 @@
 //! The computer a coordinator leaves: it packs it, gives its key away, and closes it here.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -68,6 +69,14 @@ pub(super) async fn pack(
     names: (String, String),
     may_stop: bool,
 ) -> Result<Value> {
+    // An earlier move of it whose app went silent still holds its sends, which the next line
+    // would wait for.
+    let (worker, wanted) = (state.clone(), key.clone());
+    let earlier =
+        switch::blocking(move || ledger::open_move(&*switch::open(&worker)?, &wanted)).await?;
+    if let Some(earlier) = earlier.filter(|earlier| earlier.is_over(now_ms())) {
+        end(state, &earlier.id).await?;
+    }
     let quiet = computer::quiet(&key).await?;
     let (worker, wanted) = (state.clone(), key.clone());
     let session = switch::blocking(move || {
@@ -149,6 +158,7 @@ pub(super) fn wrap_with(
         seal: packed.seal,
         counts: packed.counts,
         queued: packed.queued,
+        typed: packed.typed,
         line: found.line.clone(),
         from: here.to_value(),
         to_name: to,
@@ -186,10 +196,17 @@ pub(crate) async fn hold_again(state: Arc<AppState>) {
         if row.state != State::Released || held().contains_key(&row.id) {
             continue;
         }
-        if let Ok(still) = Still::again(&row.key).await {
-            held().insert(row.id, still);
+        if hold(&row.id, &row.key).await.is_ok() {
+            tokio::spawn(watch(state.clone(), row.id));
         }
     }
+}
+
+/// Holds the sends of a chat that is on its way already.
+pub(super) async fn hold(move_id: &str, key: &Key) -> Result<()> {
+    let still = Still::again(key).await?;
+    held().insert(move_id.to_string(), still);
+    Ok(())
 }
 
 /// The move as this computer's, which the coordinator leaves.
@@ -201,14 +218,30 @@ fn leaving(db: &Connection, move_id: &str) -> Result<Move> {
     }
 }
 
-/// Ends the move by itself once its app was silent for too long.
+/// The sends of that move's chat go on. The move is over on the disk.
+pub(super) fn sends_go_on(move_id: &str) {
+    let still = held().remove(move_id);
+    if still.is_some() {
+        drop(still);
+        crate::session_chat_queue_runtime::kick_session_chat_queue();
+    }
+}
+
+/// Ends the move by itself once its app was silent for too long, and lets go of its chat however
+/// the move ended.
 async fn watch(state: Arc<AppState>, move_id: String) {
     loop {
         tokio::time::sleep(LOOK_EVERY).await;
         let (worker, id) = (state.clone(), move_id.clone());
         let row = switch::blocking(move || ledger::known(&*switch::open(&worker)?, &id)).await;
         match row {
-            Ok(row) if row.state != State::Packed => return,
+            Ok(row) if !matches!(row.state, State::Packed | State::Released) => {
+                sends_go_on(&move_id);
+                if row.state == State::Ended {
+                    forget_file(&state, &move_id);
+                }
+                return;
+            }
             Ok(row) if row.is_over(now_ms()) => {
                 let _ = end(&state, &move_id).await;
                 return;
@@ -327,26 +360,32 @@ pub(super) fn let_go(
         ledger::may_release(&row, now)?;
         let seal = parcel::seal(state, step, &row.key, Some(&packed.queued))?;
         let secret = ledger::release(step, &row, to, seal_there, &seal, now)?;
-        mark(step, state, &row, Some(to))?;
+        mark(step, state, &row.key, &row.id, Some(to))?;
         Ok(secret)
     })
 }
 
 /// Says on the chat's row where it is, or that it is here again.
-fn mark(step: &Step<'_>, state: &AppState, row: &Move, to: Option<&Place>) -> Result<()> {
+fn mark(
+    step: &Step<'_>,
+    state: &AppState,
+    key: &Key,
+    move_id: &str,
+    to: Option<&Place>,
+) -> Result<()> {
     let server_id = state.metadata.server_id.as_str();
-    let (_, session) = parcel::row(step, server_id, &row.key)?;
+    let (_, session) = parcel::row(step, server_id, key)?;
     let mut runtime = crate::agents::object_field(&session, "runtimeSettings");
     match to {
         Some(to) => runtime.insert(
             computer::MOVED_TO_KEY.to_string(),
-            computer::moved_to(&row.id, &parcel::elsewhere(to)),
+            computer::moved_to(move_id, &parcel::elsewhere(to)),
         ),
         None => runtime.remove(computer::MOVED_TO_KEY),
     };
     let mut update = Map::new();
-    update.insert("projectId".into(), json!(row.key.0));
-    update.insert("sessionId".into(), json!(row.key.1));
+    update.insert("projectId".into(), json!(key.0));
+    update.insert("sessionId".into(), json!(key.1));
     update.insert("runtimeSettings".into(), Value::Object(runtime));
     DomainRepository::new(step, server_id).update_session(&update)?;
     Ok(())
@@ -357,21 +396,36 @@ struct Late {
     id: String,
     text: String,
     images: Vec<String>,
+    /// It isn't sent: it is what the box held before this, when it holds something else now.
+    instead_of: Option<Option<String>>,
 }
 
-/// What came into its queue here after it was packed, such as an automation's report. The app takes
-/// it along before it closes the row.
+/// What came into its queue here after it was packed, such as an automation's report, and what was
+/// typed into its box. The app takes it along before it closes the row.
 fn late_messages(state: &AppState, db: &Connection, row: &Move) -> Result<Vec<Late>> {
-    let packed = parcel_of(state, &row.id)?.queued;
-    let queue = crate::session_chat_queue::read_snapshot(db, &row.key.0, &row.key.1)?.queue;
-    let late = (queue.into_iter()).filter(|prompt| !packed.contains(&prompt.id));
-    Ok(late
+    let packed = parcel_of(state, &row.id)?;
+    let (project_id, session_id) = (&row.key.0, &row.key.1);
+    let queue = crate::session_chat_queue::read_snapshot(db, project_id, session_id)?.queue;
+    let late = (queue.into_iter()).filter(|prompt| !packed.queued.contains(&prompt.id));
+    let mut late: Vec<Late> = late
         .map(|prompt| Late {
             id: prompt.id,
             text: prompt.text,
             images: prompt.image_paths,
+            instead_of: None,
         })
-        .collect())
+        .collect();
+    let typed =
+        crate::session_chat_queue::read_session_chat_draft_content(db, project_id, session_id)?;
+    if let Some(text) = typed.filter(|text| packed.typed.as_ref() != Some(text)) {
+        late.push(Late {
+            id: format!("typed:{}", parcel::hash(text.as_bytes())),
+            text,
+            images: Vec::new(),
+            instead_of: Some(packed.typed),
+        });
+    }
+    Ok(late)
 }
 
 /// The late messages, for the computer the coordinator is on now.
@@ -384,12 +438,24 @@ pub(super) fn mail(state: &AppState, db: &Connection, move_id: &str) -> Result<V
     let messages: Vec<Value> = late
         .into_iter()
         .map(|late| {
-            let images = late.images.iter().filter_map(|path| {
-                let bytes = std::fs::read(path).ok()?;
-                let name = std::path::Path::new(path).file_name()?.to_string_lossy();
-                Some(json!({ "name": name, "base64": BASE64.encode(bytes) }))
-            });
-            json!({ "id": late.id, "text": late.text, "images": images.collect::<Vec<_>>() })
+            let mut text = late.text;
+            let mut images = Vec::new();
+            for path in &late.images {
+                let name = Path::new(path).file_name().unwrap_or_default();
+                let name = name.to_string_lossy();
+                match std::fs::read(path) {
+                    Ok(bytes) => {
+                        images.push(json!({ "name": name, "base64": BASE64.encode(bytes) }));
+                    }
+                    Err(_) => text.push_str(&format!(
+                        "\n\n(Its picture {name} could not be read and didn't come along.)"
+                    )),
+                }
+            }
+            json!({
+                "id": late.id, "text": text, "images": images,
+                "typed": late.instead_of.is_some(), "insteadOf": late.instead_of.flatten(),
+            })
         })
         .collect();
     Ok(json!({ "messages": messages }))
@@ -505,6 +571,14 @@ pub(super) fn leave(
         all_carried(state, step, &row, mail)?;
         let to = parcel::elsewhere(&row.other);
         computer::leave_row(state, step, &row.key, &row.id, &to)?;
+        // What was typed here is there now.
+        let (project_id, session_id) = (&row.key.0, &row.key.1);
+        let typed = crate::session_chat_queue::read_session_chat_draft_content(
+            step, project_id, session_id,
+        )?;
+        if typed.is_some() {
+            crate::session_chat_queue::put_moved_draft(step, project_id, session_id, "")?;
+        }
         workers::let_go(step, server_id, &row.key, &row.other)?;
         coordinators::repoint_roles_for_handoff(
             step,
@@ -546,7 +620,7 @@ pub(super) async fn take_back(
                 false => ledger::take_back(step, &id)?,
             };
             if here {
-                mark(step, &worker, &row, None)?;
+                mark(step, &worker, &row.key, &row.id, None)?;
             }
             Ok(here)
         })?;
@@ -563,6 +637,27 @@ pub(super) async fn take_back(
     Ok(json!({ "here": true }))
 }
 
+/// The part of [`overrule`] that is on the disk. Answers the move this copy was on.
+pub(super) fn put_to_sleep(
+    state: &AppState,
+    db: &Connection,
+    key: &Key,
+    winner: &Lineage,
+    place: &Place,
+) -> Result<Option<String>> {
+    let server_id = state.metadata.server_id.as_str();
+    parcel::row(db, server_id, key)?;
+    durable::write(db, |step| {
+        let going = ledger::open_move(step, key)?.map(|row| row.id);
+        ledger::overrule(step, key, winner, place)?;
+        mark(step, state, key, &winner.id, Some(place))?;
+        workers::let_go(step, server_id, key, place)?;
+        // Its open pages and reminders are the other one's, so a page can come back with it.
+        open_asks::let_go(state, step, key, &parcel::elsewhere(place));
+        Ok(going)
+    })
+}
+
 /// Another copy of this coordinator goes on instead, the later one or the one the user picked:
 /// this one sleeps, and its workers here report there.
 pub(super) async fn overrule(
@@ -572,18 +667,14 @@ pub(super) async fn overrule(
     place: Place,
 ) -> Result<Value> {
     let (worker, wanted) = (state.clone(), key.clone());
-    switch::blocking(move || {
+    let going = switch::blocking(move || {
         let db = switch::open(&worker)?;
-        let server_id = worker.metadata.server_id.as_str();
-        parcel::row(&db, server_id, &wanted)?;
-        durable::write(&db, |step| {
-            ledger::overrule(step, &wanted, &winner, &place)?;
-            let row = ledger::known(step, &winner.id)?;
-            mark(step, &worker, &row, Some(&place))?;
-            workers::let_go(step, server_id, &wanted, &place)
-        })
+        put_to_sleep(&worker, &db, &wanted, &winner, &place)
     })
     .await?;
+    if let Some(going) = going {
+        sends_go_on(&going);
+    }
     // From here on it can't start again, so this may be late.
     let _ = switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1).await;
     tell_clients(state, key).await;

@@ -9,7 +9,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::ledger::{self, Incoming, Move, Place, State, With};
+use super::ledger::{self, Incoming, Lineage, Move, Place, State, With};
 use super::parcel::{self, Contents, Parcel};
 use super::records::Records;
 use super::{durable, internal, look, refuse, workers, Key, Result};
@@ -94,6 +94,7 @@ fn plan(
         json!(coordinators::COORDINATOR_ROLE_SKILL),
     );
     let mut failed = None;
+    let mut asks_nobody = None;
     for (agent, model, effort) in chat.launches() {
         let mut asked = Map::new();
         for (name, value) in [
@@ -129,6 +130,13 @@ fn plan(
             agents::create_agent_session_params_for_project(db, &project, &asked)
         });
         match planned {
+            // A switch in the agent's own command, which Ghostex can't take off.
+            Ok(params) if allowed != AcpApprovalLevel::FullAccess && skips_asking(&params) => {
+                asks_nobody = Some(refuse(format!(
+                    "On {} the command of {agent} in Settings > Agents runs without asking, and this coordinator asks first. Take that option out of the command there.",
+                    chat.to_name
+                )));
+            }
             Ok(params) => {
                 return Ok(Plan {
                     project,
@@ -146,7 +154,15 @@ fn plan(
             error.message
         );
     }
-    Err(chat.cannot_start())
+    Err(asks_nobody.unwrap_or_else(|| chat.cannot_start()))
+}
+
+/// Whether the command its agent starts with here never asks.
+fn skips_asking(params: &Map<String, Value>) -> bool {
+    params
+        .get("launchSettings")
+        .and_then(|settings| settings["agentLaunchPlan"]["command"].as_str())
+        .is_some_and(agents::command_skips_asking)
 }
 
 /// Before anything stops: whether the agent of `chat` can start in that project here, and what it
@@ -165,18 +181,64 @@ pub(super) fn can_start(
     parcel::approval(db, &plan.project, &Value::Object(plan.params))
 }
 
+/// The code of a message whose coordinator can't take it now: it isn't open, or on its way again.
+/// The message stays where it is and is brought later.
+pub(super) const NOT_OPEN_CODE: &str = "coordinatorNotOpen";
+
+/// Where the coordinator of a move is now, as far as this computer knows.
+enum Whereabouts {
+    Here(Key),
+    On(Place),
+}
+
+/// Finds the coordinator that came with the move `move_id`, or with a later one of the same
+/// coordinator, which has the first in its line.
+fn whereabouts(db: &Connection, server_id: &str, move_id: &str) -> Result<Whereabouts> {
+    let came = ledger::find(db, move_id)?.filter(|row| row.side == "new");
+    let mut chats: Vec<Key> = came.map(|row| row.key).into_iter().collect();
+    for key in ledger::copies(db)? {
+        let line = Lineage::here(db, server_id, &key)?.line;
+        if line.iter().any(|id| id == move_id) && !chats.contains(&key) {
+            chats.push(key);
+        }
+    }
+    let mut left = None;
+    for key in chats {
+        if let Some(row) = ledger::not_here(db, &key)? {
+            left = Some(row);
+            continue;
+        }
+        let (_, session) = parcel::row(db, server_id, &key)?;
+        let closed = crate::presentation::effective_lifecycle_state(&session) == "stopped";
+        return match closed || ledger::open_move(db, &key)?.is_some() {
+            true => Err(not_open()),
+            false => Ok(Whereabouts::Here(key)),
+        };
+    }
+    match left {
+        Some(row) if matches!(row.state, State::Closed | State::Overruled) => {
+            Ok(Whereabouts::On(row.other))
+        }
+        _ => Err(not_open()),
+    }
+}
+
+fn not_open() -> DomainStateError {
+    DomainStateError {
+        code: NOT_OPEN_CODE,
+        message: "The coordinator isn't open there now, so its message waits.".to_string(),
+    }
+}
+
 /// A message that came to the old computer after the coordinator was packed. Each goes into its
-/// queue once, however often it is brought.
+/// queue once, however often it is brought. A coordinator that went on to another computer
+/// meanwhile answers with that one (`movedOn`), and the message is brought there.
 pub(super) fn deliver(
     state: &AppState,
     db: &Connection,
     move_id: &str,
     message: &Value,
 ) -> Result<Value> {
-    let row = coming(db, move_id)?;
-    if !matches!(row.state, State::Opened | State::Forced) {
-        return Err(refuse("The coordinator isn't open here yet."));
-    }
     let (Some(id), Some(text)) = (message["id"].as_str(), message["text"].as_str()) else {
         return Err(DomainStateError::bad_request("That message is not whole."));
     };
@@ -189,35 +251,62 @@ pub(super) fn deliver(
             .as_str()
             .and_then(|name| Path::new(name).file_name());
         let bytes = BASE64.decode(image["base64"].as_str().unwrap_or_default());
-        if let (Some(name), Ok(bytes)) = (name, bytes) {
-            let path = folder
-                .path()
-                .join(format!("{}-{}", images.len(), name.to_string_lossy()));
-            std::fs::write(&path, bytes).map_err(internal)?;
-            images.push(path.to_string_lossy().into_owned());
-        }
+        let (Some(name), Ok(bytes)) = (name, bytes) else {
+            return Err(DomainStateError::bad_request("That message is not whole."));
+        };
+        let path = folder
+            .path()
+            .join(format!("{}-{}", images.len(), name.to_string_lossy()));
+        std::fs::write(&path, bytes).map_err(internal)?;
+        images.push(path.to_string_lossy().into_owned());
     }
-    durable::write(db, |step| {
+    let went_on = durable::write(db, |step| {
         let mut had = coordinators::read_metadata(step, &got)?;
         if had.get(id).is_some() {
-            return Ok(());
+            return Ok(None);
         }
-        crate::session_chat_queue::append_prompt(
-            Some(&state.paths),
-            step,
-            &row.key.0,
-            &row.key.1,
-            text,
-            false,
-            &images,
-            None,
-            None,
-        )?;
+        let key = match whereabouts(step, &state.metadata.server_id, move_id)? {
+            Whereabouts::Here(key) => key,
+            Whereabouts::On(place) => return Ok(Some(place)),
+        };
+        if message["typed"] == true {
+            let before = had["typed"].as_str().or(message["insteadOf"].as_str());
+            type_on(step, &key, text, before)?;
+            had["typed"] = json!(text);
+        } else {
+            crate::session_chat_queue::append_prompt(
+                Some(&state.paths),
+                step,
+                &key.0,
+                &key.1,
+                text,
+                false,
+                &images,
+                None,
+                None,
+            )?;
+        }
         had[id] = json!(true);
-        coordinators::write_metadata(step, &got, &had)
+        coordinators::write_metadata(step, &got, &had)?;
+        Ok(None)
     })?;
+    if let Some(place) = went_on {
+        return Ok(json!({ "movedOn": place.to_value() }));
+    }
     crate::session_chat_queue_runtime::kick_session_chat_queue();
     Ok(json!({ "delivered": id }))
+}
+
+/// Puts what was typed into the old box into the box here, for what came of it before (`before`).
+/// What the user typed here meanwhile stays, above it.
+fn type_on(db: &Connection, key: &Key, text: &str, before: Option<&str>) -> Result<()> {
+    let here = crate::session_chat_queue::read_session_chat_draft_content(db, &key.0, &key.1)?;
+    let whole = match here {
+        Some(here) if here.contains(text) => return Ok(()),
+        Some(here) if Some(here.as_str()) != before => format!("{here}\n\n{text}"),
+        _ => text.to_string(),
+    };
+    crate::session_chat_queue::put_moved_draft(db, &key.0, &key.1, &whole)
 }
 
 /// Step 2. Takes everything in without opening it. The same move again answers what it has.
@@ -321,6 +410,7 @@ fn take_in(
         "You run on {} now. Start new workers here, unless the user says otherwise.",
         contents.chat.to_name
     );
+    contents.chat.asks.check_pages(state)?;
     let arrived = Arrived {
         said: lead_in::with_line(said, &line),
         joined: landed.joined,

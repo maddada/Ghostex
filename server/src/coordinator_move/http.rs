@@ -103,6 +103,7 @@ async fn step(state: &Arc<AppState>, params: Map<String, Value>) -> Result<Value
     let mut asked = Asked(params);
     let action = asked.text("action")?;
     match action.as_str() {
+        "look" => look::here(state, asked.key()?).await,
         "pack" => {
             let names = (asked.text("fromName")?, asked.text("toName")?);
             leaving::pack(state, asked.key()?, names, asked.yes("stopWorking")).await
@@ -147,7 +148,6 @@ async fn step(state: &Arc<AppState>, params: Map<String, Value>) -> Result<Value
 fn at_once(state: &AppState, db: &Connection, action: &str, asked: &mut Asked) -> Result<Value> {
     let server_id = state.metadata.server_id.as_str();
     match action {
-        "look" => look::here(state, db, &asked.key()?),
         "lookThere" => {
             let look = asked.take("look");
             look::there(state, db, &asked.text("projectId")?, &look)
@@ -176,7 +176,7 @@ fn at_once(state: &AppState, db: &Connection, action: &str, asked: &mut Asked) -
     }
 }
 
-/// The moves that aren't over, the ones that arrived here, and every copy of a coordinator here
+/// The moves that aren't over, the workers that weren't told of one that is, and every copy of a coordinator here
 /// that came to be by one: an app that is connected to two computers finds with it what was left
 /// unfinished between them, and two copies that both go on.
 fn list(db: &Connection, server_id: &str) -> Result<Value> {
@@ -211,19 +211,25 @@ fn list(db: &Connection, server_id: &str) -> Result<Value> {
             "sessionId": key.1,
         }));
     }
-    let arrived: Vec<Value> = ledger::arrived(db)?
-        .into_iter()
-        .map(|row| {
-            json!({
-                "moveId": row.id,
-                "projectId": row.key.0,
-                "sessionId": row.key.1,
-                "other": row.other.to_value(),
-                "state": row.state.name(),
-                "counts": row.counts,
-            })
-        })
-        .collect();
+    let mut arrived = Vec::new();
+    for row in ledger::arrived(db)? {
+        // The ones on a third computer, which still name the coordinator as it was called before.
+        let mut elsewhere = workers::read(db, server_id, &row.key, &Default::default())?;
+        elsewhere.retain(|worker| {
+            worker.is_open()
+                && worker.server_id != server_id
+                && worker.server_id != row.other.server_id
+        });
+        if elsewhere.is_empty() {
+            continue;
+        }
+        arrived.push(json!({
+            "projectId": row.key.0,
+            "sessionId": row.key.1,
+            "other": row.other.to_value(),
+            "workers": elsewhere.iter().map(look::worker).collect::<Vec<_>>(),
+        }));
+    }
     Ok(json!({
         "serverId": server_id,
         "unfinished": unfinished,

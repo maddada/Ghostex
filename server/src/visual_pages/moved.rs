@@ -93,23 +93,30 @@ pub(crate) fn open_pages(state_dir: &Path, ids: &[String], chat_ref: &str) -> Ve
         .collect()
 }
 
+/// Whether [`place`] would store it.
+pub(crate) fn can_place(state_dir: &Path, page: &CarriedPage) -> std::io::Result<()> {
+    if !is_page_id(&page.id) || !page.record.is_object() {
+        return Err(std::io::Error::other("a page of the chat is damaged"));
+    }
+    // Written over only is what a move left here: the copy of a chat that went and comes back, or
+    // of a move that did not finish.
+    if read_record(state_dir, &page.id)
+        .is_some_and(|known| known[MOVED_TO].is_null() && known[MOVED_IN].is_null())
+    {
+        return Err(std::io::Error::other("another page here has its address"));
+    }
+    Ok(())
+}
+
 /// Stores a page that came with its chat, under its own id, so the chat's links still open it.
+/// It is on the disk when this returns: the computer it left forgets it soon after.
 pub(crate) fn place(state_dir: &Path, page: CarriedPage, chat_ref: &str) -> std::io::Result<()> {
+    can_place(state_dir, &page)?;
     let CarriedPage {
         id,
         mut record,
         html,
     } = page;
-    if !is_page_id(&id) || !record.is_object() {
-        return Err(std::io::Error::other("a page of the chat is damaged"));
-    }
-    // Written over only is what a move left here: the copy of a chat that went and comes back, or
-    // of a move that did not finish.
-    if read_record(state_dir, &id)
-        .is_some_and(|known| known[MOVED_TO].is_null() && known[MOVED_IN].is_null())
-    {
-        return Err(std::io::Error::other("another page here has its address"));
-    }
     record["sessionRef"] = json!(chat_ref);
     record[MOVED_IN] = json!(true);
     write_moved_page(state_dir, &id, record, &html)

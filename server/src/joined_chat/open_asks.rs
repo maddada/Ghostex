@@ -168,6 +168,12 @@ impl OpenAsks {
         self.pages.iter().map(|page| page.id.clone()).collect()
     }
 
+    /// Whether the pages can be stored here, before anything is.
+    pub(crate) fn check_pages(&self, state: &AppState) -> Result<(), DomainStateError> {
+        let check = |page| moved::can_place(&state.paths.root_dir, page);
+        self.pages.iter().try_for_each(check).map_err(not_placed)
+    }
+
     /// Writes the pages' files, which show nowhere before [`note`](Self::note) names them on the
     /// chat's row. Answers their ids.
     pub(crate) fn place_pages(
@@ -179,8 +185,7 @@ impl OpenAsks {
         let mut ids = Vec::new();
         for page in std::mem::take(&mut self.pages) {
             ids.push(page.id.clone());
-            moved::place(&state.paths.root_dir, page, &chat_ref)
-                .map_err(|error| refuse(format!("Its Live page could not be moved: {error}")))?;
+            moved::place(&state.paths.root_dir, page, &chat_ref).map_err(not_placed)?;
         }
         Ok(ids)
     }
@@ -209,6 +214,10 @@ impl OpenAsks {
         }
         Ok(())
     }
+}
+
+fn not_placed(error: std::io::Error) -> DomainStateError {
+    refuse(format!("Its Live page could not be moved: {error}"))
 }
 
 /// The chat is on the other computer: what went along no longer waits here.
