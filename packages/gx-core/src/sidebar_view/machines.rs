@@ -73,6 +73,15 @@ pub fn ghostex_ai_status(store: &PresentationStore, machine: &MachineId) -> Opti
         false,
     )
     .filter(|status| *status != TileStatus::Working)
+    // Its finished turn waits for its workers here too, as on its own row (`hold_finished_turn`).
+    .filter(|status| {
+        let key = SessionKey {
+            machine: machine.clone(),
+            project_id: session.project_id.clone(),
+            session_id: session.session_id.clone(),
+        };
+        *status != TileStatus::Attention || !finished_turn_waits_for_crew(store, &key, &session)
+    })
 }
 
 /// Marks each row whose computer can be reached while its group's can't, or the other way round
