@@ -594,9 +594,16 @@ fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
         "coordinatorProjectId": there.0, "coordinatorSessionId": there.1,
     } });
     let refuses = || limits::refused(&new.state, "/api/linkCoordinatorThread", &link).is_some();
-    assert!(!refuses());
+    let edit = json!({ "params": { "projectId": there.0, "sessionId": there.1 } });
+    let keeps_words =
+        || limits::refused(&new.state, "/api/updateSessionChatQueuedPrompt", &edit).is_none();
+    assert!(!refuses() && keeps_words());
     sleeps(&new, &there, &old, &here);
     assert!(refuses(), "it starts and changes nothing more");
+    assert!(
+        !keeps_words(),
+        "the other one may have that message already"
+    );
     // A worker it was only just starting, and the overrule asked twice.
     let second = helper(&new, "Paint", &there);
     sleeps(&new, &there, &old, &here);

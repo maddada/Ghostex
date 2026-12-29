@@ -158,9 +158,11 @@ fn why_not(db: &Connection, path: &str, named: Vec<Key>) -> Result<Option<Domain
         };
         for key in [Some(key), leads].into_iter().flatten() {
             // One that lost against another copy (afterwards.rs): what it was still changing or
-            // starting would be nobody's.
+            // starting would be nobody's. The other one may have the message already that is
+            // edited here, and wouldn't get the new words.
+            let nobodys = CHANGES.contains(&path) || path == "/api/updateSessionChatQueuedPrompt";
             let lost = ledger::not_here(db, &key)?.filter(|row| row.state == State::Overruled);
-            if let Some(row) = lost.filter(|_| CHANGES.contains(&path)) {
+            if let Some(row) = lost.filter(|_| nobodys) {
                 return Ok(Some(refuse(super::whereabouts(&row))));
             }
             if let Some(row) = ledger::open_move(db, &key)? {
