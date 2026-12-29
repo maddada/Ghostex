@@ -340,8 +340,10 @@ pub fn plan_settings_import(
             plan.wrong_type.push(key.clone());
             continue;
         }
+        // A hand-written file may name New chats open in's choices in words.
+        let value = new_chats_open_in::as_saved(key, value.clone());
         let from = current_value(settings, key);
-        if from.as_ref().is_some_and(|from| same_value(from, value)) {
+        if from.as_ref().is_some_and(|from| same_value(from, &value)) {
             plan.unchanged += 1;
             continue;
         }
@@ -349,7 +351,7 @@ pub fn plan_settings_import(
             key: key.clone(),
             title: setting.title.clone(),
             from,
-            to: value.clone(),
+            to: value,
         });
     }
     // Settings order, so the list reads like the Settings window.
@@ -479,5 +481,27 @@ pub fn describe_transfer_value(key: &str, value: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Number(number)) => number.to_string(),
         Some(Value::Object(_)) | Some(Value::Array(_)) => "a different set".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A word a hand-written file gives New chats open in is saved in the form 15.0 reads, and
+    /// one that names the view already set is no change for sync to carry.
+    #[test]
+    fn an_imported_view_word_is_saved_as_the_settings_file_holds_it() {
+        let key = new_chats_open_in::SETTING_KEY;
+        let import = |word: &str| {
+            let text = json!({ "format": SETTINGS_EXPORT_FORMAT, "settings": { key: word } });
+            let settings = json!({ key: false }).as_object().cloned().unwrap();
+            plan_settings_import(&text.to_string(), &settings).unwrap()
+        };
+        assert_eq!(import("detailed").patch().get(key), Some(&json!(true)));
+        assert_eq!(import("summary").patch().get(key), Some(&json!("summary")));
+        let normal = import("normal");
+        assert!(normal.changes.is_empty());
+        assert_eq!(normal.unchanged, 1);
     }
 }
