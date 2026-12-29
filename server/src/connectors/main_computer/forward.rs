@@ -171,13 +171,14 @@ pub(crate) mod source {
         // Everything else is Composio's own; `call_tool` below shadows its namesake.
         pub(crate) use crate::connectors::composio::*;
 
-        /// Runs one Composio tool here or on the main computer. Blocking.
+        /// Runs one Composio tool here or on the main computer, returning the answer text and
+        /// `Some(main_computer_name)` when a remote main computer answered. Blocking.
         pub(crate) fn call_tool(
             paths: &GxserverPaths,
             workspace: &str,
             tool: &str,
             arguments: &Value,
-        ) -> Result<String, String> {
+        ) -> Result<(String, Option<String>), String> {
             if let Some((computer, name)) = super::super::remote()? {
                 let params = json!({
                     "workspace": super::super::workspace_ref(paths, workspace),
@@ -191,10 +192,14 @@ pub(crate) mod source {
                     params,
                     super::super::LONG,
                 )? {
-                    return Ok(answer["text"].as_str().unwrap_or_default().to_string());
+                    return Ok((
+                        answer["text"].as_str().unwrap_or_default().to_string(),
+                        Some(name),
+                    ));
                 }
             }
             crate::connectors::composio::call_tool(paths, workspace, tool, arguments)
+                .map(|text| (text, None))
         }
     }
 

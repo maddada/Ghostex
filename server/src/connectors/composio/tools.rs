@@ -9,7 +9,6 @@ use crate::paths::GxserverPaths;
 
 use super::account::{self, with_live, RpcFailure};
 use super::connections::list_connected;
-use super::http::clip;
 use super::names::{logo_url, pretty_name};
 use super::SUGGESTED_APPS;
 
@@ -24,7 +23,6 @@ const HIDDEN_TOOLS: &[&str] = &[
 ];
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const OUTPUT_LIMIT: usize = 30_000;
 /// How long a failed `tools/list` waits before a read tries again on its own.
 const LIST_RETRY_AFTER: Duration = Duration::from_secs(60);
 
@@ -215,7 +213,7 @@ pub(crate) fn apps(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
         .collect()
 }
 
-/// `text` parts as text, anything else as `[type]`; "(no output)" when empty; clipped; "Error: "
+/// `text` parts as text, anything else as `[type]`; "(no output)" when empty; "Error: "
 /// first when the tool failed.
 fn tool_result_text(result: &Value) -> String {
     let text = result
@@ -245,11 +243,7 @@ fn tool_result_text(result: &Value) -> String {
         text
     };
     let is_error = result.get("isError").and_then(Value::as_bool) == Some(true);
-    format!(
-        "{}{}",
-        if is_error { "Error: " } else { "" },
-        clip(&text, OUTPUT_LIMIT)
-    )
+    format!("{}{}", if is_error { "Error: " } else { "" }, text)
 }
 
 /// Calls one of Composio's tools (5 minute limit).

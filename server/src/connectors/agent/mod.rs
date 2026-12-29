@@ -7,6 +7,7 @@ mod api;
 mod calls;
 mod cards;
 mod launch;
+mod long_answer;
 mod managed;
 mod own_connectors;
 mod revision;
@@ -43,6 +44,14 @@ pub(crate) use launch::{
     acp_connector_mcp_servers, cli_connector_tool_args, full_gbot_terminal,
     native_connector_tool_args, opencode_connector_config_content, with_connector_tools,
     CODEX_GBOT_CONNECTOR_APPROVAL, CONNECTORS_MCP_SERVER_NAME,
+};
+#[cfg(test)]
+pub(crate) use long_answer::save_for_test as save_long_answer_for_test;
+pub(crate) use long_answer::{
+    remove_project_answers as remove_project_connector_answers,
+    remove_session_answers as remove_session_connector_answers,
+    session_dir_if_present as connector_answers_dir_if_present, CONNECTOR_ANSWERS_DIR,
+    MAX_FILE_MIB as CONNECTOR_ANSWER_MAX_MIB,
 };
 pub(crate) use revision::{bump_tools_revision, tools_revision};
 pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;
