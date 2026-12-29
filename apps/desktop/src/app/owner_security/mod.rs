@@ -45,6 +45,8 @@ use ghostex_gx_protocol::approval::{
 };
 use serde_json::{Value, json};
 
+#[cfg(not(ghostex_web))]
+pub(crate) use places::{HeldBack, held_back};
 use places::{approver_places, owner_refusal};
 
 use crate::app::helpers::{

@@ -5,7 +5,41 @@ use super::{
     OWN_OWNER_KEY_IDS, TEST_COPY_LABEL, Transport, in_security_flow, machine_and_host,
     offered_unlock_title, re_added, rpc, text, this_computer_name, with_session,
 };
+#[cfg(not(ghostex_web))]
+use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use serde_json::{Value, json};
+
+/// An answer that keeps this app from asking on another computer until the user presses again.
+#[cfg(not(ghostex_web))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldBack {
+    /// It takes no more asks for now.
+    TooMany,
+    Denied,
+    /// Nobody answered the ask there in time.
+    Lapsed,
+}
+
+/// What `target`'s computer last answered this app's ask, when that ended it. Only for the words
+/// on a page: reading it asks nothing and changes nothing.
+#[cfg(not(ghostex_web))]
+pub(crate) fn held_back(target: &GpuiRemoteGxserverRequestTarget) -> Option<HeldBack> {
+    with_session(&Transport::Remote(target.clone()).key(), |session| {
+        if session.token.is_some() || session.waiting_approval.is_some() {
+            None
+        } else if session.flooded.is_some() {
+            Some(HeldBack::TooMany)
+        } else if session.gave_up {
+            Some(if session.lapsed {
+                HeldBack::Lapsed
+            } else {
+                HeldBack::Denied
+            })
+        } else {
+            None
+        }
+    })
+}
 
 /// Why this app can't make a code or approve on `transport`'s gxserver yet: its owner key waits
 /// for an Approve there, or that Approve was denied or lapsed. `None` when neither.
