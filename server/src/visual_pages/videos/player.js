@@ -261,7 +261,7 @@
         }
         if (answer === 'down') return connectionLost();
         // Never start with sound where the reader isn't looking.
-        if (answer === 'repaired' && !inView()) return ready();
+        if (answer !== 'gone' && !inView()) return ready();
         show('playing');
       }
       if (answer === 'gone' && copies[copy] !== films[copy]) {

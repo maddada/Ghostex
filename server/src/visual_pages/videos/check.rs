@@ -92,6 +92,12 @@ async fn playable_copy(video: String, reader: Reader) -> Copy {
             };
             let link =
                 normal_range_copy(&converter, &file).and_then(|copy| files::stream_link(&copy));
+            // The other line may have made it meanwhile: a failure here never replaces that copy.
+            if link.is_none() {
+                if let Some(copy @ Copy::Ready(_)) = made(&video) {
+                    return copy;
+                }
+            }
             MADE.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(video, (Instant::now(), link.clone()));
