@@ -26,6 +26,21 @@ pub fn display_command(raw: &str) -> String {
     trimmed.to_string()
 }
 
+/// The one line an Inbox row shows of a command of several lines (its first, with "…"), or `None`
+/// for a command of one line.
+///
+/// CDXC:SessionChat 2026-12-29 DECISION:
+/// Issue #3212: the user picked "Repair it" (Q3570). A command of several lines opens up on the opened card, so all of it can be read before it is run, and Copy copies all of it; Inbox rows stay exactly one line. Before, the row drew every line of the script and pushed the other rows out of sight, while the card cut each wide line.
+pub fn first_line(command: &str) -> Option<String> {
+    let mut lines = command
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    lines.next()?;
+    Some(format!("{first} \u{2026}"))
+}
+
 /// Whether `raw` is a Ghostex command allowed to run via the Needs you "Run it" button.
 pub fn can_run_command(raw: &str) -> bool {
     parse_runnable_command(raw).is_some()

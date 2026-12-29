@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value};
 
 use super::endpoint::session_title_of;
 use super::import::{run_coordinator_import, ImportOptions, OldCoordinatorNote};
-use super::main_coordinator::{main_coordinator_of, set_main_coordinator};
+use super::main_coordinator::{hand_over_main_coordinator, main_coordinator_of};
 use super::records::{
     list_coordinators, list_threads_for, now_iso, read_coordinator, sql_error, SessionKey,
 };
@@ -249,7 +249,7 @@ fn move_map_entry<T>(map: &mut BTreeMap<String, T>, from_key: &str, to_key: &str
     let Some(value) = map.remove(from_key) else {
         return false;
     };
-    map.entry(to_key.to_string()).or_insert(value);
+    map.insert(to_key.to_string(), value);
     true
 }
 
@@ -1362,7 +1362,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
     // Transfer main coordinator status if old v1 held it.
     let mut changed_main: Vec<SessionKey> = Vec::new();
     if was_main {
-        if let Ok(keys) = set_main_coordinator(db, repository, &new_key) {
+        if let Ok(keys) = hand_over_main_coordinator(db, repository, old_key, &new_key) {
             changed_main = keys;
         }
     }

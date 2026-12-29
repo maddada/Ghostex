@@ -792,7 +792,7 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "id": id,
         "kind": "suggestion",
         "suggestionType": row["suggestionType"],
-        // "3 times +1", when other agents came across it too.
+        // "x3 +1", when other agents came across it too.
         "count": row["count"],
         // Its rating ("p1", or empty), and the choices of its menu: `updateInbox` `op: "rate"`.
         "priority": row["priority"],
