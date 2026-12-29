@@ -30,12 +30,11 @@ use std::fs;
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
-use crate::acp::claude_in_place_compaction::{
-    summary_text_from_entries, with_background_running_note, InPlace, Offer,
-};
+use crate::acp::claude_in_place_compaction::{with_background_running_note, InPlace, Offer};
 use crate::acp::claude_prepared_compaction as rules;
+use crate::acp::claude_prepared_compaction_stream as stream_rules;
 use crate::acp::claude_quick_compact_lease::{
-    acquire_prepare_lease, default_lock_dir, LeaseError, DISK_RESERVE_BYTES,
+    acquire_chat_lock, default_lock_dir, LeaseError, DISK_RESERVE_BYTES,
 };
 
 /// The built-in extension id of the switch.
@@ -106,6 +105,9 @@ pub(super) struct PreparedCopy {
     tokens_at_cut: u64,
     /// Handed to the plugin: Claude moves onto it by itself, and the copy's file is gone.
     in_place: bool,
+    /// True when the copy omitted pre-compaction history and therefore may only supply an
+    /// in-place summary (never adopted as the chat's transcript on restart).
+    in_place_only: bool,
     /// Base summary text extracted outside the session lock (without the running-tasks note).
     summary: Option<String>,
 }
@@ -249,7 +251,7 @@ fn claude_opted_out(
 /// Deletes a copy nobody uses. A file something else wrote to (the copy shows in Claude's own
 /// session list, so a user can resume it) is left alone.
 fn delete_copy(path: &Path, cut: &str) {
-    if fs::read_to_string(path).is_ok_and(|text| rules::holds_only_the_copy(&text, cut)) {
+    if stream_rules::holds_only_the_copy_file(path, cut) {
         let _ = fs::remove_file(path);
     }
 }
@@ -625,8 +627,9 @@ fn finish_summary_locked(
         );
     }
     let to_delete = hand_over(&s.background, &mut ready);
-    // The copy says background work was lost, which is only true of a chat that restarts.
-    if !ready.in_place && s.background.running_tasks > 0 {
+    // A shortened copy omits pre-compaction history so it must never be adopted on restart; and
+    // the copy says background work was lost, which is only true of a chat that restarts.
+    if !ready.in_place && (ready.in_place_only || s.background.running_tasks > 0) {
         let to_delete =
             to_delete.unwrap_or_else(|| s.background.schedule_delete(ready.path, ready.cut));
         return (None, Some(to_delete));
@@ -679,27 +682,22 @@ fn prepare(
     read_only: bool,
     level: Option<AcpApprovalLevel>,
 ) -> Result<Option<PreparedCopy>, String> {
-    let cancelled = lock(&watcher.state).background.cancelled.clone();
+    let (cancelled, scope) = {
+        let s = lock(&watcher.state);
+        let scope = if s.background.in_place_loaded() {
+            stream_rules::CopyScope::FromLastCompaction
+        } else {
+            stream_rules::CopyScope::Full
+        };
+        (s.background.cancelled.clone(), scope)
+    };
     if cancelled.load(Ordering::Acquire) {
         return Ok(None);
     }
     let source_path = crate::agent_transcripts::find_claude_transcript(source)
         .ok_or_else(|| "the chat's transcript was not found".to_string())?;
-    let source_bytes = fs::metadata(&source_path)
-        .map(|meta| meta.len())
-        .map_err(|err| err.to_string())?;
-    let copy = uuid::Uuid::new_v4().to_string();
-    let copy_path = source_path.with_file_name(format!("{copy}.jsonl"));
     let lock_dir = default_lock_dir();
-    let _lease = match acquire_prepare_lease(
-        &lock_dir,
-        source,
-        &source_path,
-        &copy_path,
-        source_bytes,
-        DISK_RESERVE_BYTES,
-        None,
-    ) {
+    let mut lease = match acquire_chat_lock(&lock_dir, source) {
         Ok(lease) => Some(lease),
         Err(LeaseError::AlreadyPreparing) => {
             return Err("another Quick Compact is already preparing this chat".to_string());
@@ -715,9 +713,53 @@ fn prepare(
             ));
         }
         Err(LeaseError::Io(err)) => {
-            // Some network filesystems do not support file locking; keep the disk-space guard and
-            // continue without the cross-host lock rather than disabling Quick Compact.
-            let required = source_bytes.saturating_add(DISK_RESERVE_BYTES);
+            eprintln!(
+                "[Claude Native] Quick Compact lock unavailable ({err}); continuing without cross-host lock."
+            );
+            None
+        }
+    };
+    let Some(plan) = stream_rules::plan_copy_file(&source_path, scope) else {
+        return Ok(None);
+    };
+    if lock(&watcher.state).background.tried_cut.as_deref() == Some(plan.cut.as_str()) {
+        return Ok(None);
+    }
+    let copy = uuid::Uuid::new_v4().to_string();
+    let copy_path = source_path.with_file_name(format!("{copy}.jsonl"));
+    let reserve_result = if let Some(lease) = lease.as_mut() {
+        lease.reserve_disk_space(
+            &source_path,
+            &copy_path,
+            plan.estimated_copy_bytes,
+            DISK_RESERVE_BYTES,
+            None,
+        )
+    } else {
+        Err(LeaseError::Io("lock unavailable".to_string()))
+    };
+    match reserve_result {
+        Ok(()) => {}
+        Err(LeaseError::NotEnoughSpace {
+            available,
+            required,
+        }) => {
+            return Err(format!(
+                "not enough free disk space ({} MiB available, {} MiB needed)",
+                available / (1024 * 1024),
+                required.div_ceil(1024 * 1024),
+            ));
+        }
+        Err(LeaseError::AlreadyPreparing) => {
+            return Err("another Quick Compact is already preparing this chat".to_string());
+        }
+        Err(LeaseError::Io(err)) => {
+            if lease.is_some() {
+                eprintln!(
+                    "[Claude Native] Quick Compact budget lock unavailable ({err}); checking free space directly."
+                );
+            }
+            let required = plan.estimated_copy_bytes.saturating_add(DISK_RESERVE_BYTES);
             if let Some(available) = crate::platform::disk_space::available_bytes(&source_path) {
                 if available < required {
                     return Err(format!(
@@ -727,25 +769,15 @@ fn prepare(
                     ));
                 }
             }
-            eprintln!(
-                "[Claude Native] Quick Compact lock unavailable ({err}); continuing without cross-host lock."
-            );
-            None
         }
-    };
-    let source_text = fs::read_to_string(&source_path).map_err(|err| err.to_string())?;
-    let Some(cut) = rules::cut_point(&source_text) else {
-        return Ok(None);
-    };
+    }
     {
         let mut s = lock(&watcher.state);
-        if s.background.tried_cut.as_deref() == Some(cut.as_str()) {
+        if s.background.tried_cut.as_deref() == Some(plan.cut.as_str()) {
             return Ok(None);
         }
-        s.background.tried_cut = Some(cut.clone());
+        s.background.tried_cut = Some(plan.cut.clone());
     }
-    let rows = rules::copy_rows(&source_text, &cut, &copy)
-        .ok_or_else(|| "the chat's transcript could not be copied".to_string())?;
     let launch = claude_launch(
         &watcher.spec,
         &watcher.parsed,
@@ -763,40 +795,33 @@ fn prepare(
     {
         return Ok(None);
     }
-    if let Err(err) = fs::write(&copy_path, rows) {
-        let _ = fs::remove_file(&copy_path);
-        return Err(err.to_string());
-    }
+    stream_rules::write_copy_from_plan(&source_path, &copy_path, &plan, &copy)
+        .map_err(|err| err.to_string())?;
     let compacted = compact_copy(&watcher.cwd, launch, &copy, &cancelled);
     let (after_tokens, tokens_at_cut) = match compacted {
         Ok(tokens) => tokens,
         Err(err) => {
-            delete_copy(&copy_path, &cut);
+            delete_copy(&copy_path, &plan.cut);
             return Err(err);
         }
     };
-    let copy_text = fs::read_to_string(&copy_path).unwrap_or_default();
-    let copy_entries = rules::parse_transcript(&copy_text, false);
-    let valid = copy_entries
-        .as_deref()
-        .is_some_and(|entries| rules::is_unused_compacted_copy_entries(entries, &cut));
-    if !valid {
-        delete_copy(&copy_path, &cut);
+    let Some(summary) =
+        stream_rules::inspect_compacted_copy_file(&copy_path, &plan.cut, &copy, source)
+    else {
+        delete_copy(&copy_path, &plan.cut);
         return Err("Claude did not compact the copy".to_string());
-    }
-    let summary = copy_entries
-        .as_deref()
-        .and_then(|entries| summary_text_from_entries(entries, &cut, &copy, source, false));
+    };
     Ok(Some(PreparedCopy {
         source: source.to_string(),
         copy,
-        cut,
+        cut: plan.cut,
         path: copy_path,
         model,
         effort,
         after_tokens,
         tokens_at_cut,
         in_place: false,
+        in_place_only: plan.shortened,
         summary,
     }))
 }
@@ -1047,9 +1072,9 @@ pub(super) fn apply_before_send(
             && s.fresh_session_id.is_none();
         if !current || !enabled() {
             (None, drop_ready(&mut s.background))
-        } else if ready.in_place || s.background.running_tasks > 0 {
-            // Claude moves onto an in-place summary by itself, and restarting would end
-            // running background tasks.
+        } else if ready.in_place || ready.in_place_only || s.background.running_tasks > 0 {
+            // Claude moves onto an in-place summary by itself, a shortened copy cannot replace
+            // the full transcript, and restarting would end running background tasks.
             (None, None)
         } else {
             let usage = &s.background.usage;
@@ -1100,11 +1125,9 @@ pub(super) fn apply_before_send(
     }
     let ready = {
         let mut s = lock(state);
-        let still_ready = s
-            .background
-            .ready
-            .as_ref()
-            .is_some_and(|ready| ready.copy == candidate.copy && !ready.in_place);
+        let still_ready = s.background.ready.as_ref().is_some_and(|ready| {
+            ready.copy == candidate.copy && !ready.in_place && !ready.in_place_only
+        });
         let current = s.native_session_id.as_deref() == Some(candidate.source.as_str())
             && s.current_model == candidate.model
             && s.current_effort == candidate.effort

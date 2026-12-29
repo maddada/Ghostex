@@ -64,7 +64,13 @@ fn copy(root: &Path, start: &Start) -> PreparedCopy {
     let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
     let entries = rules::parse_transcript(&text, false).unwrap();
     assert!(rules::is_unused_compacted_copy_entries(&entries, "r1"));
-    let summary = summary_text_from_entries(&entries, "r1", "copy", &start.source, false);
+    let summary = crate::acp::claude_in_place_compaction::summary_text_from_entries(
+        &entries,
+        "r1",
+        "copy",
+        &start.source,
+        false,
+    );
     fs::write(&path, text).unwrap();
     PreparedCopy {
         source: start.source.clone(),
@@ -76,6 +82,7 @@ fn copy(root: &Path, start: &Start) -> PreparedCopy {
         after_tokens: 5_000,
         tokens_at_cut: 65_000,
         in_place: false,
+        in_place_only: false,
         summary,
     }
 }
@@ -341,4 +348,24 @@ fn shut_down_waits_for_deferred_copy_deletion_after_finish_summary() {
     shutdown_thread.join().unwrap();
     assert!(finished.load(Ordering::Acquire));
     assert!(!path.exists(), "copy is deleted before shut_down returns");
+}
+
+#[test]
+fn shortened_copy_is_never_kept_for_restart_adoption_if_plugin_is_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 70_000);
+    let start = look(&mut s).expect("a summary is due");
+    // Simulate Claude restarting without the plugin while a shortened copy was being prepared.
+    s.background.starting(false);
+    assert!(!s.background.in_place_loaded());
+    let mut done = copy(root.path(), &start);
+    done.in_place_only = true;
+    let path = done.path.clone();
+
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
+    assert!(
+        s.background.ready.is_none(),
+        "a shortened copy must never be kept for restart adoption"
+    );
+    assert!(!path.exists(), "dropped shortened copy is cleaned up");
 }

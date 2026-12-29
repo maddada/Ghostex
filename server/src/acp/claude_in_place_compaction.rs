@@ -33,7 +33,8 @@ use serde_json::{json, Map, Value};
 pub(crate) const FOLDER_ENV: &str = "GHOSTEX_QUICK_COMPACT_DIR";
 
 /// How Claude Code opens every compaction summary.
-const SUMMARY_LEAD: &str = "This session is being continued from a previous conversation";
+pub(crate) const SUMMARY_LEAD: &str =
+    "This session is being continued from a previous conversation";
 
 /// Share of the compaction point the summary and the kept messages may fill. The rest is for the
 /// system prompt and tools, which the plugin cannot measure, and for the job to go on.
@@ -185,24 +186,17 @@ pub(crate) fn with_background_running_note(summary: &str, background_running: bo
     text
 }
 
-/// What Claude reads in place of the summarized messages: the summary of the compacted copy, the
-/// reminders Claude's own compaction left after it (files it had read, skills in use, its plan),
-/// and, with `background_running`, that the copy says nothing about work still running.
-pub(crate) fn summary_text_from_entries(
-    rows: &[Value],
-    cut: &str,
+/// Extracts the summary and kept post-compaction attachments from the rows strictly after `cut`.
+pub(crate) fn summary_text_from_after_cut(
+    after_cut: &[Value],
     copy_session_id: &str,
     source_session_id: &str,
     background_running: bool,
 ) -> Option<String> {
-    let after = rows
+    let at = after_cut
         .iter()
-        .position(|row| row.get("uuid").and_then(Value::as_str) == Some(cut))?;
-    let at = rows
-        .iter()
-        .rposition(|row| row.get("isCompactSummary") == Some(&Value::Bool(true)))
-        .filter(|at| *at > after)?;
-    let mut text = match rows[at].pointer("/message/content")? {
+        .rposition(|row| row.get("isCompactSummary") == Some(&Value::Bool(true)))?;
+    let mut text = match after_cut[at].pointer("/message/content")? {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => blocks
             .iter()
@@ -214,7 +208,7 @@ pub(crate) fn summary_text_from_entries(
     if !text.starts_with(SUMMARY_LEAD) {
         return None;
     }
-    for row in &rows[at + 1..] {
+    for row in &after_cut[at + 1..] {
         let kept = matches!(
             row.pointer("/attachment/type").and_then(Value::as_str),
             Some("compact_file_reference" | "file" | "invoked_skills" | "plan_file_reference")
@@ -232,6 +226,28 @@ pub(crate) fn summary_text_from_entries(
     }
     // The copy is deleted; the full history is in the chat's own transcript.
     Some(text.replace(copy_session_id, source_session_id))
+}
+
+/// What Claude reads in place of the summarized messages: the summary of the compacted copy, the
+/// reminders Claude's own compaction left after it (files it had read, skills in use, its plan),
+/// and, with `background_running`, that the copy says nothing about work still running.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn summary_text_from_entries(
+    rows: &[Value],
+    cut: &str,
+    copy_session_id: &str,
+    source_session_id: &str,
+    background_running: bool,
+) -> Option<String> {
+    let after = rows
+        .iter()
+        .position(|row| row.get("uuid").and_then(Value::as_str) == Some(cut))?;
+    summary_text_from_after_cut(
+        &rows[after + 1..],
+        copy_session_id,
+        source_session_id,
+        background_running,
+    )
 }
 
 /// What Claude reads in place of the summarized messages: the summary of the compacted copy, the

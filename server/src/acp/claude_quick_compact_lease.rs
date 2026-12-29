@@ -46,6 +46,7 @@ pub(crate) enum LeaseError {
 /// serializing opens and unlinks under `budget.lock` avoids the Unix flock-unlink inode race.
 pub(crate) struct PrepareLease {
     dir: PathBuf,
+    key: String,
     lock_path: PathBuf,
     meta_path: PathBuf,
     lock_file: Option<File>,
@@ -72,18 +73,10 @@ pub(crate) fn default_lock_dir() -> PathBuf {
         .join(PREPARING_SUBDIR)
 }
 
-/// Acquires the per-chat Quick Compact lock for `source` and checks that the volume holding
-/// `target_path` has enough free space for `expected_bytes`, any sibling in-flight Quick Compacts
-/// on the same volume, and `reserve_bytes`.
-pub(crate) fn acquire_prepare_lease(
-    lock_dir: &Path,
-    source: &str,
-    target_path: &Path,
-    copy_path: &Path,
-    expected_bytes: u64,
-    reserve_bytes: u64,
-    free_space_override: Option<u64>,
-) -> Result<PrepareLease, LeaseError> {
+/// Acquires the exclusive per-chat Quick Compact lock for `source` before scanning the transcript,
+/// so two hosts never prepare the same chat concurrently. Call [`PrepareLease::reserve_disk_space`]
+/// once the expected copy size is known, before writing the copy.
+pub(crate) fn acquire_chat_lock(lock_dir: &Path, source: &str) -> Result<PrepareLease, LeaseError> {
     let budget = open_lock_file(&lock_dir.join(BUDGET_LOCK_FILE))
         .map_err(|err| LeaseError::Io(err.to_string()))?;
     budget
@@ -101,102 +94,146 @@ pub(crate) fn acquire_prepare_lease(
         Err(TryLockError::Error(err)) => return Err(LeaseError::Io(err.to_string())),
     }
 
-    let my_volume = crate::platform::disk_space::volume_key(target_path);
-    let mut in_flight_bytes: u64 = 0;
-    let mut active_keys: HashSet<String> = HashSet::new();
-    active_keys.insert(key.clone());
-    let mut json_files: Vec<(String, PathBuf)> = Vec::new();
-
-    if let Ok(entries) = fs::read_dir(lock_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if let Some(stem) = name
-                .strip_prefix("chat-")
-                .and_then(|s| s.strip_suffix(".json"))
-            {
-                json_files.push((stem.to_string(), path));
-                continue;
-            }
-            let Some(stem) = name
-                .strip_prefix("chat-")
-                .and_then(|s| s.strip_suffix(".lock"))
-            else {
-                continue;
-            };
-            if stem == key {
-                continue;
-            }
-            let peer_meta_path = lock_dir.join(format!("chat-{stem}.json"));
-            let Ok(peer_file) = OpenOptions::new().read(true).write(true).open(&path) else {
-                continue;
-            };
-            match peer_file.try_lock() {
-                Ok(()) => {
-                    // Stale lock left by a crashed host: release before unlinking for Windows.
-                    drop(peer_file);
-                    let _ = fs::remove_file(&peer_meta_path);
-                    let _ = fs::remove_file(&path);
-                }
-                Err(TryLockError::WouldBlock) => {
-                    active_keys.insert(stem.to_string());
-                    if let Ok(text) = fs::read_to_string(&peer_meta_path) {
-                        if let Ok(meta) = serde_json::from_str::<PrepareMeta>(&text) {
-                            if same_volume(my_volume.as_deref(), meta.volume.as_deref()) {
-                                let written =
-                                    fs::metadata(&meta.copy_path).map(|m| m.len()).unwrap_or(0);
-                                in_flight_bytes = in_flight_bytes
-                                    .saturating_add(meta.expected_bytes.saturating_sub(written));
-                            }
-                        }
-                    }
-                }
-                Err(TryLockError::Error(_)) => {}
-            }
-        }
-    }
-    for (stem, path) in json_files {
-        if !active_keys.contains(&stem) {
-            let _ = fs::remove_file(path);
-        }
-    }
-
-    let available =
-        free_space_override.or_else(|| crate::platform::disk_space::available_bytes(target_path));
-    let required = expected_bytes
-        .saturating_add(in_flight_bytes)
-        .saturating_add(reserve_bytes);
-    if let Some(free) = available {
-        if free < required {
-            drop(chat_file);
-            let _ = fs::remove_file(&meta_path);
-            let _ = fs::remove_file(&lock_path);
-            return Err(LeaseError::NotEnoughSpace {
-                available: free,
-                required,
-            });
-        }
-    }
-
-    let meta = PrepareMeta {
-        pid: std::process::id(),
-        volume: my_volume,
-        expected_bytes,
-        copy_path: copy_path.to_path_buf(),
-    };
-    if let Ok(payload) = serde_json::to_vec(&meta) {
-        let _ = write_private_file(&meta_path, &payload);
-    }
-
     drop(budget);
     Ok(PrepareLease {
         dir: lock_dir.to_path_buf(),
+        key,
         lock_path,
         meta_path,
         lock_file: Some(chat_file),
     })
+}
+
+impl PrepareLease {
+    /// Verifies the volume holding `target_path` has enough free space for `expected_bytes`, any
+    /// sibling in-flight Quick Compacts on the same volume, and `reserve_bytes`, then records this
+    /// preparation's reservation metadata for peers.
+    pub(crate) fn reserve_disk_space(
+        &mut self,
+        target_path: &Path,
+        copy_path: &Path,
+        expected_bytes: u64,
+        reserve_bytes: u64,
+        free_space_override: Option<u64>,
+    ) -> Result<(), LeaseError> {
+        let budget = open_lock_file(&self.dir.join(BUDGET_LOCK_FILE))
+            .map_err(|err| LeaseError::Io(err.to_string()))?;
+        budget
+            .lock()
+            .map_err(|err| LeaseError::Io(err.to_string()))?;
+
+        let my_volume = crate::platform::disk_space::volume_key(target_path);
+        let mut in_flight_bytes: u64 = 0;
+        let mut active_keys: HashSet<String> = HashSet::new();
+        active_keys.insert(self.key.clone());
+        let mut json_files: Vec<(String, PathBuf)> = Vec::new();
+
+        if let Ok(entries) = fs::read_dir(&self.dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if let Some(stem) = name
+                    .strip_prefix("chat-")
+                    .and_then(|s| s.strip_suffix(".json"))
+                {
+                    json_files.push((stem.to_string(), path));
+                    continue;
+                }
+                let Some(stem) = name
+                    .strip_prefix("chat-")
+                    .and_then(|s| s.strip_suffix(".lock"))
+                else {
+                    continue;
+                };
+                if stem == self.key {
+                    continue;
+                }
+                let peer_meta_path = self.dir.join(format!("chat-{stem}.json"));
+                let Ok(peer_file) = OpenOptions::new().read(true).write(true).open(&path) else {
+                    continue;
+                };
+                match peer_file.try_lock() {
+                    Ok(()) => {
+                        // Stale lock left by a crashed host: release before unlinking for Windows.
+                        drop(peer_file);
+                        let _ = fs::remove_file(&peer_meta_path);
+                        let _ = fs::remove_file(&path);
+                    }
+                    Err(TryLockError::WouldBlock) => {
+                        active_keys.insert(stem.to_string());
+                        if let Ok(text) = fs::read_to_string(&peer_meta_path) {
+                            if let Ok(meta) = serde_json::from_str::<PrepareMeta>(&text) {
+                                if same_volume(my_volume.as_deref(), meta.volume.as_deref()) {
+                                    let written =
+                                        fs::metadata(&meta.copy_path).map(|m| m.len()).unwrap_or(0);
+                                    in_flight_bytes = in_flight_bytes.saturating_add(
+                                        meta.expected_bytes.saturating_sub(written),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(TryLockError::Error(_)) => {}
+                }
+            }
+        }
+        for (stem, path) in json_files {
+            if !active_keys.contains(&stem) {
+                let _ = fs::remove_file(path);
+            }
+        }
+
+        let available = free_space_override
+            .or_else(|| crate::platform::disk_space::available_bytes(target_path));
+        let required = expected_bytes
+            .saturating_add(in_flight_bytes)
+            .saturating_add(reserve_bytes);
+        if let Some(free) = available {
+            if free < required {
+                return Err(LeaseError::NotEnoughSpace {
+                    available: free,
+                    required,
+                });
+            }
+        }
+
+        let meta = PrepareMeta {
+            pid: std::process::id(),
+            volume: my_volume,
+            expected_bytes,
+            copy_path: copy_path.to_path_buf(),
+        };
+        if let Ok(payload) = serde_json::to_vec(&meta) {
+            let _ = write_private_file(&self.meta_path, &payload);
+        }
+
+        drop(budget);
+        Ok(())
+    }
+}
+
+/// Acquires the per-chat Quick Compact lock for `source` and immediately reserves disk space.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn acquire_prepare_lease(
+    lock_dir: &Path,
+    source: &str,
+    target_path: &Path,
+    copy_path: &Path,
+    expected_bytes: u64,
+    reserve_bytes: u64,
+    free_space_override: Option<u64>,
+) -> Result<PrepareLease, LeaseError> {
+    let mut lease = acquire_chat_lock(lock_dir, source)?;
+    lease.reserve_disk_space(
+        target_path,
+        copy_path,
+        expected_bytes,
+        reserve_bytes,
+        free_space_override,
+    )?;
+    Ok(lease)
 }
 
 fn prepare_lock_key(source: &str) -> String {
