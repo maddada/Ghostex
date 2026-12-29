@@ -23,7 +23,7 @@ use ghostex_gx_core::{
 use serde_json::{Value, json};
 
 use super::super::host::now_ms;
-use super::super::sidebar_lifecycle::log_failed_call;
+use super::super::sidebar_lifecycle::close_local_session;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::gpui_remote_project_reference_from_project_id;
@@ -159,25 +159,44 @@ impl GhostexGpuiApp {
             "sessionId": session.session_id,
         });
         cx.spawn(async move |this, cx| {
-            let result = gx_rpc(None, "/api/transitionSession", params).await;
+            let result = close_local_session(params).await;
             if result.is_ok() && restorable {
                 let _ = this.update(cx, |this, _| {
                     this.gx_store_record_closed_session(session);
                 });
-            } else if let Err(error) = result
-                && !keeps_row
-            {
+            } else if let Err(error) = result {
                 let _ = this.update(cx, |this, cx| {
-                    let unhide = Intent::UnhideSession {
-                        session: session.clone(),
-                    };
-                    this.gx_store_tab_lifecycle_intent(unhide, cx);
-                    log_failed_call("/api/transitionSession", &error.to_string());
-                    this.gx_store_say_close_failed(&session, true, "", cx);
+                    this.gx_store_take_back_close(&session, keeps_row, true, &error, cx);
                 });
             }
         })
         .detach();
+    }
+
+    /// A Close that did not happen: the row shows again as it was, and a notice says why.
+    /// `showed_asleep` is a Claude cloud row, which Close leaves in the list asleep.
+    pub(in crate::app::gx_store) fn gx_store_take_back_close(
+        &mut self,
+        session: &SessionKey,
+        showed_asleep: bool,
+        reached: bool,
+        error: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session_key = session.clone();
+        let intent = if showed_asleep {
+            // Its time is not compared: only the value it showed goes.
+            Intent::TakeBackSessionPatch {
+                session: session_key,
+                refused: SessionPatch::lifecycle(LifecycleState::Sleeping, 0),
+            }
+        } else {
+            Intent::UnhideSession {
+                session: session_key,
+            }
+        };
+        self.gx_store_tab_lifecycle_intent(intent, cx);
+        self.gx_store_say_close_failed(session, reached, error, cx);
     }
 
     fn gx_store_sleep_tab_session(
@@ -320,15 +339,9 @@ impl GhostexGpuiApp {
                     let _ = this.update(cx, |this, _| {
                         this.gx_store_record_closed_session(closed_key);
                     });
-                } else if let Err(error) = result
-                    && !keeps_row
-                {
+                } else if let Err(error) = result {
                     let _ = this.update(cx, |this, cx| {
-                        let unhide = Intent::UnhideSession {
-                            session: closed_key.clone(),
-                        };
-                        this.gx_store_tab_lifecycle_intent(unhide, cx);
-                        this.gx_store_say_close_failed(&closed_key, reached, &error, cx);
+                        this.gx_store_take_back_close(&closed_key, keeps_row, reached, &error, cx);
                     });
                 }
             })
