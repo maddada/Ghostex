@@ -1202,11 +1202,42 @@ async fn unbound_default_claude_chat_moves_to_another_ready_account_without_mark
         "agentSessionPath",
         json!(default_transcript.to_string_lossy()),
     );
+    let now = Utc::now().to_rfc3339();
+    let ready_row = |selector: &str| DiscoveredAccount {
+        provider: Provider::Claude,
+        selector: selector.to_string(),
+        identity: format!("user-{selector}@example.com:org-{selector}"),
+        name: format!("Account {selector}"),
+        email: format!("user-{selector}@example.com"),
+        status: "ready".to_string(),
+        shared_history: true,
+        usage: vec![UsageWindow {
+            id: "fiveHour".to_string(),
+            label: "5h".to_string(),
+            used_percent: 10.0,
+            limit_window_seconds: Some(5 * 3600),
+            resets_at: Some((Utc::now() + ChronoDuration::hours(3)).to_rfc3339()),
+            model: None,
+        }],
+        reset_credits: None,
+        reset_credit_details: None,
+        reset_credits_error: None,
+        usage_updated_at: Some(now.clone()),
+        usage_error: None,
+        usage_stale: false,
+        plan: None,
+        login_ends_at: None,
+        long_token: false,
+    };
+    let row1 = ready_row("1");
+    let row2 = ready_row("2");
+    let id1 = crate::accounts::endpoint::account_id(&row1);
+    let id2 = crate::accounts::endpoint::account_id(&row2);
     write_registry(
         &chat.state,
         vec![
-            saved_claude_account("claude:1", "1", None, None),
-            saved_claude_account("claude:2", "2", None, None),
+            saved_claude_account(&id1, "1", None, None),
+            saved_claude_account(&id2, "2", None, None),
         ],
         true,
     );
@@ -1238,39 +1269,12 @@ async fn unbound_default_claude_chat_moves_to_another_ready_account_without_mark
         },
     );
 
-    let now = Utc::now().to_rfc3339();
-    let ready_row = |selector: &str| DiscoveredAccount {
-        provider: Provider::Claude,
-        selector: selector.to_string(),
-        identity: format!("user-{selector}@example.com:org-{selector}"),
-        name: format!("Account {selector}"),
-        email: format!("user-{selector}@example.com"),
-        status: "ready".to_string(),
-        shared_history: true,
-        usage: vec![UsageWindow {
-            id: "fiveHour".to_string(),
-            label: "5h".to_string(),
-            used_percent: 10.0,
-            limit_window_seconds: Some(5 * 3600),
-            resets_at: Some((Utc::now() + ChronoDuration::hours(3)).to_rfc3339()),
-            model: None,
-        }],
-        reset_credits: None,
-        reset_credit_details: None,
-        reset_credits_error: None,
-        usage_updated_at: Some(now.clone()),
-        usage_error: None,
-        usage_stale: false,
-        plan: None,
-        login_ends_at: None,
-        long_token: false,
-    };
     let snapshot_with_two = Snapshot {
-        accounts: vec![ready_row("1"), ready_row("2")],
+        accounts: vec![row1.clone(), row2],
         ..Default::default()
     };
     let snapshot_only_one = Snapshot {
-        accounts: vec![ready_row("1")],
+        accounts: vec![row1],
         ..Default::default()
     };
 
@@ -1335,7 +1339,7 @@ async fn unbound_default_claude_chat_moves_to_another_ready_account_without_mark
             &stored,
             &home,
         ),
-        Some("claude:2".to_string())
+        Some(id2)
     );
     let owned = login_expired::recover(
         &chat.state,
