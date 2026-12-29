@@ -471,7 +471,7 @@ fn promote(parsed: &ParsedArgs) -> CliResult<()> {
 }
 
 /// `make-main <session-ref> [--computer <name>]`: makes that coordinator its project's main
-/// coordinator on its computer, taking the label from the one that had it (right-click > Make main
+/// coordinator, taking the label from the one that had it (right-click > Make main
 /// coordinator on the desktop, and the phone's long-press item, which runs this verb). See
 /// server/src/coordinators/main_coordinator.rs.
 fn make_main(parsed: &ParsedArgs) -> CliResult<()> {
@@ -485,18 +485,14 @@ fn make_main(parsed: &ParsedArgs) -> CliResult<()> {
     let mut params =
         json!({ "projectId": session["projectId"], "sessionId": session["sessionId"] });
     // The pick made last leads a project that is on several computers, also when that computer's
-    // clock is behind.
-    if let Some(at) = joined_mains(&Flags::default())
+    // clock is behind. Later than every project's does no harm, and the ids of a coordinator on
+    // another computer name no project here.
+    let picked = joined_mains(&Flags::default());
+    let last = picked
         .iter()
-        .find(|project| {
-            let of = agents::text(&session, "globalRef");
-            ["main", "writeTo"]
-                .iter()
-                .any(|key| agents::text(&project[key], "globalRef") == of)
-                || project["projectId"] == session["projectId"]
-        })
-        .and_then(|project| project["pickedAt"].as_str())
-    {
+        .filter_map(|project| project["pickedAt"].as_str())
+        .max();
+    if let Some(at) = last {
         params["pickedAfter"] = json!(at);
     }
     let result = call_gxserver_rpc("/api/setMainCoordinator", &params, &flags)
@@ -509,9 +505,14 @@ fn make_main(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&result);
     } else {
         println!(
-            "\"{}\" ({}) is now the main coordinator of its project, on every computer the project is on.",
+            "\"{}\" ({}) is now the main coordinator of its project{}",
             agents::text(&session, "title"),
-            agents::text(&result, "globalRef")
+            agents::text(&result, "globalRef"),
+            if result["pickedAt"].is_string() {
+                "."
+            } else {
+                " on its computer. Ghostex there needs an update (15.1 or newer) before it can lead a project that is on several computers."
+            }
         );
     }
     Ok(())

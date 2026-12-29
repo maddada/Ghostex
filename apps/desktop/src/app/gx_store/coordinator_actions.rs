@@ -1018,8 +1018,7 @@ impl GhostexGpuiApp {
                 );
                 self.gx_store_fetch_coordinator_playbook(session, remote, true, cx);
             }
-            // Coordinator > Make Main Coordinator: takes the label from the project's main one on
-            // that computer (server/src/coordinators/main_coordinator.rs); both rows redraw from
+            // Coordinator > Make Main Coordinator: takes the label from the project's main one (server/src/coordinators/main_coordinator.rs); both rows redraw from
             // the presentation deltas gxserver sends.
             Some("makeMain") => {
                 // The pick made last leads a project that is on several computers, also when this
@@ -1033,17 +1032,25 @@ impl GhostexGpuiApp {
                 if let Some(at) = presentation.main_coordinator_picked_at(&project) {
                     params["pickedAfter"] = json!(at);
                 }
+                let is_joined = presentation.has_main_on_another_computer(&project);
                 cx.spawn(async move |this, cx| {
                     let answer = gx_rpc(remote, "/api/setMainCoordinator", params).await;
                     let _ = this.update(cx, |this, cx| {
-                        if let Err(error) = answer {
-                            this.dispatch_gpui_app_modal_toast(
-                                "warning",
-                                "Not made main coordinator",
-                                &error.message,
-                                cx,
-                            );
-                        }
+                        let problem = match &answer {
+                            Err(error) => error.message.as_str(),
+                            // A gxserver from before 15.1 keeps no pick time, so its pick can't
+                            // lead a project that is on several computers.
+                            Ok(answer) if is_joined && !answer["pickedAt"].is_string() => {
+                                "Update Ghostex on its computer first. This project is on several computers."
+                            }
+                            Ok(_) => return,
+                        };
+                        this.dispatch_gpui_app_modal_toast(
+                            "warning",
+                            "Not made main coordinator",
+                            problem,
+                            cx,
+                        );
                     });
                 })
                 .detach();

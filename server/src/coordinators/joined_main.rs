@@ -1,7 +1,8 @@
 //! The one main coordinator of a project that is on several computers, as gxserver sees it: for
 //! `ghostex agents send --main-coordinator`, `ghostex coordinator list` and the reviews an
 //! extension sends. gx-core's own rule (packages/gx-core/src/main_coordinators.rs) works it out from
-//! what each connected computer says, so it is the one with the gold crown in the apps.
+//! what each connected computer says, so it is the one with the gold crown in the apps, except that
+//! gxserver leaves out a computer whose Agent access is off, which the apps still show.
 //!
 //! CDXC:Coordinators 2026-12-29 WHY:
 //! A computer that is away can't be asked, so its last answer stays in memory: without it the crown
@@ -9,6 +10,7 @@
 //! restart of gxserver that is forgotten, and until it is back the ones that answer count.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -93,7 +95,14 @@ pub(crate) fn joined_mains(
 /// [`joined_mains`] from what the computers said last, without waiting: they are asked again
 /// meanwhile, for the next look. For a list that is only drawn.
 pub(crate) fn remembered_mains(state: &AppState, only: Option<&str>) -> Vec<ProjectsMain> {
-    std::thread::spawn(ask_computers);
+    static ASKING: AtomicBool = AtomicBool::new(false);
+    // One round at a time, however often a page is looked at.
+    if !ASKING.swap(true, Ordering::AcqRel) {
+        std::thread::spawn(|| {
+            ask_computers();
+            ASKING.store(false, Ordering::Release);
+        });
+    }
     let in_reach: Vec<String> = answers().keys().cloned().collect();
     from_answers(state, only, &in_reach).unwrap_or_default()
 }
@@ -188,7 +197,7 @@ fn work_out(
         .collect()
 }
 
-/// Asks every connected computer at once and keeps what it says. Answers the ones that did.
+/// Asks every connected computer at once and keeps what it says. Answers the ones that did in time.
 fn ask_computers() -> Vec<String> {
     let mut in_reach = Vec::new();
     let (tell, told) = mpsc::channel();
@@ -208,38 +217,45 @@ fn ask_computers() -> Vec<String> {
         let tell = tell.clone();
         std::thread::spawn(move || {
             let snapshot = read_computer(&computer);
-            let _ = tell.send((computer.server_id.clone(), snapshot));
+            let answered = snapshot.is_some();
+            // Kept here, so what a slow computer says after the wait counts at the next look.
+            if let Some(snapshot) = snapshot {
+                let at = Instant::now();
+                answers().insert(computer.server_id.clone(), Answer { at, snapshot });
+            }
+            let _ = tell.send(answered.then_some(computer.server_id));
         });
     }
     let until = Instant::now() + ANSWER_WITHIN;
     for _ in 0..asked {
         let left = until.saturating_duration_since(Instant::now());
-        let Ok((server_id, snapshot)) = told.recv_timeout(left) else {
+        let Ok(answered) = told.recv_timeout(left) else {
             break;
         };
-        if let Some(snapshot) = snapshot {
-            let at = Instant::now();
-            answers().insert(server_id.clone(), Answer { at, snapshot });
-            in_reach.push(server_id);
-        }
+        in_reach.extend(answered);
     }
     in_reach
 }
 
-/// That computer's projects with its main coordinators only: its whole list can be megabytes. An
-/// approved link between two computers doesn't let the first call through (`pairs::allowed`), so
-/// there its whole list is read and the rest dropped.
+/// That computer's projects with its main coordinators only: its whole list can be megabytes. One
+/// that is reached only over an approved link lets just the list through (`pairs::allowed`), so
+/// there all of it is read and the rest dropped.
 fn read_computer(computer: &ConnectedComputer) -> Option<PresentationSnapshot> {
+    const LIST: &str = "/api/readPresentationSnapshot";
     let mut wanted = json!({ "iconRefs": true, "slim": true });
-    if let Ok(listed) = crate::gbots::call_computer(computer, "/api/listCoordinators", json!({})) {
-        let mains = listed["coordinators"].as_array()?.iter();
-        wanted["onlySessions"] = mains
-            .filter(|row| row["isMainCoordinator"] == json!(true))
-            .map(|row| json!({ "projectId": row["projectId"], "sessionId": row["sessionId"] }))
-            .collect();
-    }
-    let mut answer =
-        crate::gbots::call_computer(computer, "/api/readPresentationSnapshot", wanted).ok()?;
+    let mut answer = if computer.base_url.is_empty() {
+        crate::connected_computers::read_over_link(&computer.server_id, LIST, wanted)?
+    } else {
+        let ask = |path, params| crate::gbots::call_computer(computer, path, params);
+        if let Ok(listed) = ask("/api/listCoordinators", json!({})) {
+            let mains = listed["coordinators"].as_array()?.iter();
+            wanted["onlySessions"] = mains
+                .filter(|row| row["isMainCoordinator"] == json!(true))
+                .map(|row| json!({ "projectId": row["projectId"], "sessionId": row["sessionId"] }))
+                .collect();
+        }
+        ask(LIST, wanted).ok()?
+    };
     let mut snapshot: PresentationSnapshot =
         serde_json::from_value(answer.get_mut("snapshot")?.take()).ok()?;
     snapshot

@@ -699,10 +699,8 @@ pub(crate) async fn handle_panel_action_rpc(
             let answer =
                 crate::server::send_to_other_computer(&computer, path, message, true).await;
             return match answer {
-                Some((status, answer))
-                    if status.is_success()
-                        && answer.pointer("/result/notSent") != Some(&json!(true)) =>
-                {
+                // Also when it waits there as a message that wasn't sent (`notSent`), as here.
+                Some((status, answer)) if status.is_success() => {
                     let result = answer.get("result").cloned().unwrap_or(Value::Null);
                     crate::session_chat_send::passed_on_response(
                         endpoint_path,

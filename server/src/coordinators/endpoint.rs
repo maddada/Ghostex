@@ -412,6 +412,9 @@ pub fn handle_coordinator_endpoint(
                     "projectId": key.0,
                     "sessionId": key.1,
                     "globalRef": create_global_session_ref(repository.server_id.as_str(), &key.0, &key.1),
+                    // From before 15.1 nothing: such a computer's pick can't lead a project that
+                    // is on several computers.
+                    "pickedAt": super::main_coordinator::picked_at(db, &key),
                 }),
                 changed_sessions: changed,
             })

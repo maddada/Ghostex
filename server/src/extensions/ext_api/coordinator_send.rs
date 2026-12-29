@@ -116,20 +116,34 @@ pub(super) fn prepare(state: &AppState, params: &Value) -> ExtensionResult<Tap> 
     let (project, _) = own(None)?;
     // The project's one main coordinator, which can be on another computer; no database
     // connection is held while the computers are asked.
-    let joined = crate::coordinators::joined_main::joined_mains(state, Some(&project))
+    let here = &state.metadata.server_id;
+    let found = crate::coordinators::joined_main::joined_mains(state, Some(&project))
         .ok()
         .and_then(|mut found| found.pop())
         .map(|found| found.write_to);
+    // An approved link carries no message as the user's own (sender_mark.rs), so a tap goes only
+    // to a computer that is connected itself, else to this one's own coordinator.
+    let takes_users_message = |main: &crate::coordinators::joined_main::MainCoordinator| {
+        main.server_id == *here || crate::connected_computers::find(&main.server_id).is_some()
+    };
+    let is_only_linked = found
+        .as_ref()
+        .is_some_and(|main| !takes_users_message(main));
+    let joined = found.filter(takes_users_message);
     let (elsewhere, project, session) = match joined {
         Some(main) => (
-            (main.server_id != state.metadata.server_id).then_some(main.server_id),
+            (main.server_id != *here).then_some(main.server_id),
             main.project_id,
             main.session_id,
         ),
         None => {
             let (project, session) = own(Some(&project))?;
             let session = session.ok_or_else(|| {
-                ExtensionError::not_found("Start a coordinator in this project first.")
+                ExtensionError::not_found(if is_only_linked {
+                    "This project's coordinator is on a computer a review can't be sent to from here. Send it from that computer."
+                } else {
+                    "Start a coordinator in this project first."
+                })
             })?;
             (None, project, session)
         }

@@ -90,7 +90,7 @@ fn leader<'a>(mains: impl Iterator<Item = &'a ComputersMain>) -> Option<&'a Comp
 /// User, with two gold crowns in one project of the sidebar: "how is there 2 main coordinators here in sidebar for ghostex project this is wrong". A project the sidebar shows as one, whichever computers and folders it is on, has exactly one main coordinator, and everything that shows or uses the main one goes by it. This supersedes the "for that machine" of 2026-11-10 (server/src/coordinators/main_coordinator.rs) for those projects.
 ///
 /// CDXC:Coordinators 2026-12-29 WHY:
-/// Each gxserver still keeps its own main one and nothing is written to another computer: the one main is worked out from what each computer says, by the same rule in every app, on the phone and in gxserver. So a computer that is away, or on an older version, can't flip it back, and none loses its coordinator. The one the user made main last leads. One that Ghostex filled in never beats it, and between those the oldest leads, as on a single computer; "used last" would move the crown with every message. A computer that is away counts with its last seen rows, or its crown would jump each time a laptop sleeps.
+/// Each gxserver still keeps its own main one and nothing is written to another computer: the one main is worked out from what each computer says, by the same rule in every app, on the phone and in gxserver. So a computer that is away, or on an older version, can't flip it back, and none loses its coordinator. Two apps agree as long as they see the same computers with the same settings. The one the user made main last leads. One that Ghostex filled in never beats it, and between those the oldest leads, as on a single computer; "used last" would move the crown with every message. A computer that is away counts with its last seen rows, or its crown would jump each time a laptop sleeps.
 /// SEE-ALSO: apps/mobile/app/src/contract/oneMainCoordinator.ts (the same rule), server/src/coordinators/joined_main.rs.
 impl PresentationStore {
     /// Works the one main of every project out again after `changes`, and adds the rows whose mark
@@ -179,6 +179,14 @@ impl PresentationStore {
             .filter(|main| main.group == group)
             .filter_map(|main| main.picked_at.clone())
             .max_by_key(|at| parse_iso_ms(at))
+    }
+
+    /// Whether another computer names a main coordinator for the same project too.
+    pub fn has_main_on_another_computer(&self, project: &ProjectKey) -> bool {
+        let group = self.group_of(project);
+        self.mains
+            .iter()
+            .any(|main| Some(&main.group) == group.as_ref() && main.key.machine != project.machine)
     }
 
     fn lead_of<'a>(&self, mains: &'a [ComputersMain], group: &Group) -> Option<&'a ComputersMain> {
