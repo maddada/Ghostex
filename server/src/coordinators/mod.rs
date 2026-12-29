@@ -37,6 +37,7 @@ mod idle_compaction;
 mod idle_progress;
 mod idle_wait;
 mod import;
+pub(crate) mod joined_main;
 mod kept;
 mod last_line;
 mod later_hygiene;

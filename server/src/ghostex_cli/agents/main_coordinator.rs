@@ -4,7 +4,10 @@
 //!
 //! CDXC:Coordinators 2026-11-10 DECISION:
 //! User: the main coordinator "should be default one to contact in cli tool basically when any agent wants to reach out to another project basically or chief of staff wants to send something to be done in a thread in a project on a specific machine. (if there's no main coordinator on a [project] and user asked for main coordinator then create one, otherwise if user requested just some work to be done then it can be a regular thread to be created in that [project] to do this work and this thread gets communicated with by chief of staff or whoever launched it". With no main coordinator the caller picks one of two explicit choices, never a guess from its wording: `--if-none create` starts the project's coordinator (the agent and model `ghostex coordinator create` picks) with the message as its first request; `--if-none session` starts a regular session there with the message as its task, which reports to the caller (a coordinator's thread when the caller is a coordinator, else a session whose message says whom to reply to). Without `--if-none` it stops and names both.
-//! SEE-ALSO: server/src/coordinators/main_coordinator.rs (which coordinator is main).
+//!
+//! CDXC:Coordinators 2026-12-29 WHY:
+//! A project the sidebar shows as one has one main coordinator (packages/gx-core/src/main_coordinators.rs), so without `--computer` the message goes to that one, on whichever computer it is, or to this computer's own while that one is away. `--computer <name>` names a computer, so it still reaches that computer's own.
+//! SEE-ALSO: server/src/coordinators/main_coordinator.rs (which coordinator is main), server/src/coordinators/joined_main.rs.
 
 use serde_json::{json, Value};
 
@@ -108,12 +111,34 @@ fn title_from(body: &str) -> String {
         .to_string()
 }
 
+/// The one main coordinator of a project of this computer, on whichever computer it is, and
+/// whether another one stands in for it now. `None` with `--computer`, and from a gxserver that
+/// can't say.
+fn find_joined_main(args: &Arguments, project_id: &str) -> Option<(Value, Option<Value>)> {
+    if args.flags.string_value("computer").is_some() {
+        return None;
+    }
+    let answer = call_gxserver_rpc(
+        crate::coordinators::joined_main::JOINED_MAIN_ENDPOINT,
+        &json!({ "projectId": project_id }),
+        &args.flags,
+    )
+    .ok()?;
+    let found = answer["projects"].as_array()?.first()?;
+    let away = (found["main"] != found["writeTo"]).then(|| found["main"].clone());
+    Some((found["writeTo"].clone(), away))
+}
+
 pub(super) fn send(args: &Arguments) -> CliResult<Value> {
     let body = message_body(args)?;
     let project_id = project_of(args)?;
-    let main = match &project_id {
-        Some(project_id) => find_main(args, project_id)?,
-        None => None,
+    let joined = project_id
+        .as_deref()
+        .and_then(|project_id| find_joined_main(args, project_id));
+    let (main, away) = match (joined, &project_id) {
+        (Some((main, away)), _) => (Some(main), away),
+        (None, Some(project_id)) => (find_main(args, project_id)?, None),
+        (None, None) => (None, None),
     };
     let project_label = project_id
         .clone()
@@ -129,6 +154,14 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
             "title": main["title"],
             "projectId": main["projectId"],
         });
+        if let Some(away) = away {
+            result["mainCoordinator"]["standsInFor"] = away.clone();
+            result["note"] = json!(format!(
+                "The project's main coordinator, \"{}\" ({}), is on a computer that can't be reached now, so this went to the one here.",
+                text(&away, "title"),
+                text(&away, "globalRef")
+            ));
+        }
         return Ok(result);
     }
     match args.if_none {

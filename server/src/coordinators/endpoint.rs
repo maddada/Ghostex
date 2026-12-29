@@ -400,7 +400,12 @@ pub fn handle_coordinator_endpoint(
         // Right-click > Make main coordinator (desktop, web build, phone).
         "/api/setMainCoordinator" => {
             let key = required_ids(params, "projectId", "sessionId")?;
-            let changed = super::main_coordinator::set_main_coordinator(db, repository, &key)?;
+            let changed = super::main_coordinator::set_main_coordinator(
+                db,
+                repository,
+                &key,
+                text(params, "pickedAfter").as_deref(),
+            )?;
             Ok(CoordinatorEndpointOutput {
                 result: json!({
                     "ok": true,

@@ -688,16 +688,42 @@ pub(crate) async fn handle_panel_action_rpc(
             coordinator_send::prepare(&blocking_state, &params)
         })
         .await;
-        let body = match body {
-            Ok(Ok(body)) => body,
+        let tap = match body {
+            Ok(Ok(tap)) => tap,
             Ok(Err(error)) => return error_response(error),
             Err(_) => return error_response(ExtensionError::internal("Could not read the panel.")),
         };
+        if let Some(computer) = tap.elsewhere {
+            let path = "/api/sendSessionChatMessage";
+            let message = tap.body["params"].clone();
+            let answer =
+                crate::server::send_to_other_computer(&computer, path, message, true).await;
+            return match answer {
+                Some((status, answer))
+                    if status.is_success()
+                        && answer.pointer("/result/notSent") != Some(&json!(true)) =>
+                {
+                    let result = answer.get("result").cloned().unwrap_or(Value::Null);
+                    crate::session_chat_send::passed_on_response(
+                        endpoint_path,
+                        request_id,
+                        Ok(result),
+                    )
+                }
+                Some((_, answer)) => error_response(ExtensionError::internal(format!(
+                    "The coordinator's computer did not take the message: {}",
+                    answer["message"].as_str().unwrap_or("it gave no reason.")
+                ))),
+                None => error_response(ExtensionError::internal(
+                    "The coordinator's computer didn't answer. Look in its chat before you send it again.",
+                )),
+            };
+        }
         return crate::session_chat_send::handle_send_session_chat_message_http(
             &state,
             endpoint_path,
             request_id,
-            &body,
+            &tap.body,
         )
         .await;
     }

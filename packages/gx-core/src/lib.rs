@@ -47,6 +47,7 @@ mod inbox_run;
 pub mod indicators;
 mod keys;
 pub mod machine_short_names;
+mod main_coordinators;
 pub mod menu_letters;
 pub mod navigation_history;
 mod notification_feed;
@@ -134,6 +135,7 @@ pub use crate::keys::{
     decode_uri_component, encode_uri_component, encode_workspace_subgroup_id,
     parse_workspace_subgroup_id, MachineId, ProjectKey, SessionKey,
 };
+pub use crate::main_coordinators::ProjectJoining;
 pub use crate::notification_feed::{
     blocks_work, counts_in_bell, notification_feed_jump_target, notification_feed_state_message,
     NotificationFeedCommand, NOTIFICATION_FEED_READ_ENDPOINT, NOTIFICATION_FEED_STATE_MESSAGE_TYPE,

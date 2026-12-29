@@ -69,7 +69,14 @@ fn tapped_message(
     Ok(message)
 }
 
-pub(super) fn prepare(state: &AppState, params: &Value) -> ExtensionResult<Value> {
+/// A checked tap: the message, and the other computer its coordinator is on, if it is on one.
+#[derive(Debug)]
+pub(super) struct Tap {
+    pub(super) elsewhere: Option<String>,
+    pub(super) body: Value,
+}
+
+pub(super) fn prepare(state: &AppState, params: &Value) -> ExtensionResult<Tap> {
     let registry = &state.extension_registry;
     let id = params["extension"].as_str().unwrap_or_default();
     let extension = registry.sidebar_extension(id)?;
@@ -84,24 +91,51 @@ pub(super) fn prepare(state: &AppState, params: &Value) -> ExtensionResult<Value
         .panels()
         .read(&extension.manifest, &extension.payload_dir, &surface)?;
     let message = tapped_message(&record, params)?;
-    let db = crate::storage::open_gxserver_database(&state.paths)
-        .map_err(|_| ExtensionError::internal("Could not open the project list."))?;
-    let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
-    let project = repository
-        .with_projects(|projects| {
-            ghostex_gx_core::extension_panel::resolve_panel_project(
-                &message.project,
-                projects
-                    .iter()
-                    .filter_map(|p| Some((p["projectId"].as_str()?, p["path"].as_str()))),
-                crate::resume_lookup::home_dir().to_str(),
-            )
-        })
-        .map_err(|_| ExtensionError::internal("Could not read the project list."))?
-        .ok_or_else(|| ExtensionError::not_found("This project is no longer available."))?;
-    let (_, session) = crate::coordinators::main_coordinator_of(&db, &repository, &project)
-        .ok_or_else(|| ExtensionError::not_found("Start a coordinator in this project first."))?;
-    send_body(&project, &session, &message.draft, &params["sendRequestId"])
+    let own = |project: Option<&str>| -> ExtensionResult<(String, Option<String>)> {
+        let db = crate::storage::open_gxserver_database(&state.paths)
+            .map_err(|_| ExtensionError::internal("Could not open the project list."))?;
+        let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
+        let project = match project {
+            Some(project) => project.to_string(),
+            None => repository
+                .with_projects(|projects| {
+                    ghostex_gx_core::extension_panel::resolve_panel_project(
+                        &message.project,
+                        projects
+                            .iter()
+                            .filter_map(|p| Some((p["projectId"].as_str()?, p["path"].as_str()))),
+                        crate::resume_lookup::home_dir().to_str(),
+                    )
+                })
+                .map_err(|_| ExtensionError::internal("Could not read the project list."))?
+                .ok_or_else(|| ExtensionError::not_found("This project is no longer available."))?,
+        };
+        let main = crate::coordinators::main_coordinator_of(&db, &repository, &project);
+        Ok((project, main.map(|(_, session)| session)))
+    };
+    let (project, _) = own(None)?;
+    // The project's one main coordinator, which can be on another computer; no database
+    // connection is held while the computers are asked.
+    let joined = crate::coordinators::joined_main::joined_mains(state, Some(&project))
+        .ok()
+        .and_then(|mut found| found.pop())
+        .map(|found| found.write_to);
+    let (elsewhere, project, session) = match joined {
+        Some(main) => (
+            (main.server_id != state.metadata.server_id).then_some(main.server_id),
+            main.project_id,
+            main.session_id,
+        ),
+        None => {
+            let (project, session) = own(Some(&project))?;
+            let session = session.ok_or_else(|| {
+                ExtensionError::not_found("Start a coordinator in this project first.")
+            })?;
+            (None, project, session)
+        }
+    };
+    let body = send_body(&project, &session, &message.draft, &params["sendRequestId"])?;
+    Ok(Tap { elsewhere, body })
 }
 
 fn send_body(project: &str, session: &str, text: &str, request: &Value) -> ExtensionResult<Value> {
@@ -194,9 +228,9 @@ mod tests {
         let first = add();
         let second = add();
         for key in [second, first] {
-            crate::coordinators::set_main_coordinator(&db, &repo, &key).unwrap();
+            crate::coordinators::set_main_coordinator(&db, &repo, &key, None).unwrap();
             assert_eq!(
-                prepare(&state, &params).unwrap(),
+                prepare(&state, &params).unwrap().body,
                 send_body(
                     project_id,
                     &key.1,
@@ -208,7 +242,7 @@ mod tests {
         }
         // A sleeping coordinator receives a startup queue row. Preserve even an identical
         // draft from a phone that predates versioned sends.
-        let mut send = prepare(&state, &params).unwrap()["params"].clone();
+        let mut send = prepare(&state, &params).unwrap().body["params"].clone();
         let queue = |route: &str, value: &Value| {
             crate::session_chat_queue::handle_session_chat_queue_endpoint(
                 &state.paths,

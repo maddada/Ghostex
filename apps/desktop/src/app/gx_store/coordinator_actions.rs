@@ -1022,8 +1022,19 @@ impl GhostexGpuiApp {
             // that computer (server/src/coordinators/main_coordinator.rs); both rows redraw from
             // the presentation deltas gxserver sends.
             Some("makeMain") => {
+                // The pick made last leads a project that is on several computers, also when this
+                // one's clock is behind.
+                let mut params = ids;
+                let project = ghostex_gx_core::ProjectKey {
+                    machine: session.machine.clone(),
+                    project_id: session.project_id.clone(),
+                };
+                let presentation = self.gx_store.core.presentation();
+                if let Some(at) = presentation.main_coordinator_picked_at(&project) {
+                    params["pickedAfter"] = json!(at);
+                }
                 cx.spawn(async move |this, cx| {
-                    let answer = gx_rpc(remote, "/api/setMainCoordinator", ids).await;
+                    let answer = gx_rpc(remote, "/api/setMainCoordinator", params).await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(error) = answer {
                             this.dispatch_gpui_app_modal_toast(
