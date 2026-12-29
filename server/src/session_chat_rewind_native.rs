@@ -179,6 +179,17 @@ pub(crate) mod test_wake {
     }
 }
 
+fn reload_target(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> Result<SessionChatSendTarget, DomainStateError> {
+    let mut reload_params = Map::new();
+    reload_params.insert("projectId".to_string(), json!(project_id));
+    reload_params.insert("sessionId".to_string(), json!(session_id));
+    resolve_session_chat_send_target(state, &reload_params, "rewindSessionChat")
+}
+
 /// Ensures the Native host for `target` is running and connected with the `"rewind"` capability,
 /// waking a stopped session or healing an exited host first when needed.
 async fn ensure_connected(
@@ -186,34 +197,40 @@ async fn ensure_connected(
     target: SessionChatSendTarget,
     label: &str,
 ) -> Result<SessionChatSendTarget, DomainStateError> {
-    let (pid, sid) = (&target.project_id, &target.session_id);
+    let (pid, sid) = (target.project_id.clone(), target.session_id.clone());
+    // Re-read the row fresh after `validate_before_wake` so a concurrent wake (a send or another
+    // device) that already brought the session to `running` with a live host is never treated as
+    // sleeping.
+    let target = reload_target(state, &pid, &sid)?;
     let running = crate::presentation::effective_lifecycle_state(&target.session) == "running";
-    if running && crate::acp::channel::live(pid, sid, "rewind").is_some() {
+    if running && crate::acp::channel::live(&pid, &sid, "rewind").is_some() {
         return Ok(target);
     }
-    if running && crate::acp::channel::live(pid, sid, "state").is_some() {
+    if running && crate::acp::channel::live(&pid, &sid, "state").is_some() {
         return Err(older_ghostex_error(label));
     }
-    if crate::acp::channel::is_switching(pid, sid) {
+    if crate::acp::channel::is_switching(&pid, &sid) {
         return Err(agent_busy(
             "This chat is switching between Terminal and Native mode. Try again in a moment.",
         ));
     }
-    // A session that just slept may still have its dying host's channel within `LIVE_GRACE` (or a
-    // final in-flight poll); close it before waking so the wait loop only accepts the new host.
+    // Forget any cached channel without banning its instance: if a fresh host just registered
+    // concurrently it will reconnect on its next poll, while a sleeping session proceeds to wake.
     if !running {
-        crate::pi_chat_channel::close_for_session(pid, sid);
+        crate::pi_chat_channel::close_for_session(&pid, &sid);
     }
     #[cfg(test)]
-    let hooked = test_wake::invoke(pid, sid);
+    let hooked = test_wake::invoke(&pid, &sid);
     #[cfg(not(test))]
     let hooked: Option<crate::session_chat_send_wake::WakeOutcome> = None;
 
     if let Some(outcome) = hooked {
-        crate::acp::startup_error::clear(pid, sid);
+        crate::acp::startup_error::clear(&pid, &sid);
         match outcome {
-            crate::session_chat_send_wake::WakeOutcome::Woke
-            | crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
+            crate::session_chat_send_wake::WakeOutcome::Woke => {
+                crate::pi_chat_channel::close_for_session(&pid, &sid);
+            }
+            crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
             crate::session_chat_send_wake::WakeOutcome::Blocked(reason) => {
                 return Err(session_not_running(format!(
                     "This chat is stopped and couldn't start ({reason})."
@@ -225,11 +242,15 @@ async fn ensure_connected(
                 )));
             }
         }
-    } else if crate::session_chat_send_wake::provider_missing(state, pid, sid).await {
-        crate::acp::startup_error::clear(pid, sid);
-        match crate::session_chat_send_wake::wake_session(state, pid, sid).await {
-            crate::session_chat_send_wake::WakeOutcome::Woke
-            | crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
+    } else if crate::session_chat_send_wake::provider_missing(state, &pid, &sid).await {
+        crate::acp::startup_error::clear(&pid, &sid);
+        match crate::session_chat_send_wake::wake_session(state, &pid, &sid).await {
+            crate::session_chat_send_wake::WakeOutcome::Woke => {
+                // Teardown is over once wake finishes; forget any unbanned dying channel (e.g.
+                // from an internal cycle) without banning so only a live host reconnects.
+                crate::pi_chat_channel::close_for_session(&pid, &sid);
+            }
+            crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
             crate::session_chat_send_wake::WakeOutcome::Blocked(reason) => {
                 return Err(session_not_running(format!(
                     "This chat is stopped and couldn't start ({reason})."
@@ -248,9 +269,9 @@ async fn ensure_connected(
                 .await
                 .unwrap_or(true);
         if !host_running {
-            crate::acp::startup_error::clear(pid, sid);
+            crate::acp::startup_error::clear(&pid, &sid);
             if let Some(reason) =
-                crate::session_chat_agent_restart::heal_failed_start(state, pid, sid).await
+                crate::session_chat_agent_restart::heal_failed_start(state, &pid, &sid).await
             {
                 return Err(session_not_running(reason));
             }
@@ -258,28 +279,19 @@ async fn ensure_connected(
     }
     let started = std::time::Instant::now();
     loop {
-        if crate::acp::channel::live(pid, sid, "rewind").is_some() {
-            let mut reload_params = Map::new();
-            reload_params.insert("projectId".to_string(), json!(pid));
-            reload_params.insert("sessionId".to_string(), json!(sid));
-            let reloaded =
-                resolve_session_chat_send_target(state, &reload_params, "rewindSessionChat")?;
+        if crate::acp::channel::live(&pid, &sid, "rewind").is_some() {
+            let reloaded = reload_target(state, &pid, &sid)?;
             if crate::presentation::effective_lifecycle_state(&reloaded.session) == "running" {
                 return Ok(reloaded);
             }
-        } else if crate::acp::channel::live(pid, sid, "state").is_some() {
-            let mut reload_params = Map::new();
-            reload_params.insert("projectId".to_string(), json!(pid));
-            reload_params.insert("sessionId".to_string(), json!(sid));
-            if resolve_session_chat_send_target(state, &reload_params, "rewindSessionChat")
-                .is_ok_and(|reloaded| {
-                    crate::presentation::effective_lifecycle_state(&reloaded.session) == "running"
-                })
-            {
+        } else if crate::acp::channel::live(&pid, &sid, "state").is_some() {
+            if reload_target(state, &pid, &sid).is_ok_and(|reloaded| {
+                crate::presentation::effective_lifecycle_state(&reloaded.session) == "running"
+            }) {
                 return Err(older_ghostex_error(label));
             }
         }
-        if let Some(err) = crate::acp::startup_error::get(pid, sid) {
+        if let Some(err) = crate::acp::startup_error::get(&pid, &sid) {
             return Err(session_not_running(err.message));
         }
         if started.elapsed() >= NATIVE_REWIND_WAKE_TIMEOUT {

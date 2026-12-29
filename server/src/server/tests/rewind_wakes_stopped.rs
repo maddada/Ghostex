@@ -347,7 +347,8 @@ async fn rewind_immediately_after_sleep_clears_stale_channel_and_wakes() {
         }
     });
 
-    // Wait until the stale channel is live while the session itself is already `sleeping`.
+    // Wait until the pre-sleep host is registered, then run sleep's own close+ban (as
+    // `zmx_http.rs` does on non-declined `/api/sleepSession`), while the dying host keeps polling.
     for _ in 0..100 {
         if crate::acp::channel::live(&chat.project, &chat.session, "rewind").is_some() {
             break;
@@ -355,6 +356,13 @@ async fn rewind_immediately_after_sleep_clears_stale_channel_and_wakes() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(crate::acp::channel::live(&chat.project, &chat.session, "rewind").is_some());
+    crate::pi_chat_channel::close_and_ban_for_session(&chat.project, &chat.session);
+    // Give the dying host a moment to try re-polling; it must stay rejected.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        crate::acp::channel::live(&chat.project, &chat.session, "rewind").is_none(),
+        "banned dying host must not re-register after sleep's close"
+    );
 
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_for_hook = wakes.clone();
@@ -441,4 +449,98 @@ async fn rewind_immediately_after_sleep_clears_stale_channel_and_wakes() {
         "stale pre-sleep channel must never receive the rewind"
     );
     assert_eq!(*new_rewinds.lock().unwrap(), vec![Some("a1".to_string())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fresh_host_registered_while_snapshot_was_sleeping_is_not_refused() {
+    let chat = StoppedNativeChat::new(&[
+        user_row("u1", None, "first prompt"),
+        assistant_row("a1", "u1", "first reply"),
+        user_row("u2", Some("a1"), "second prompt"),
+        assistant_row("a2", "u2", "second reply"),
+    ]);
+
+    // A fresh host registers while the session row in SQLite still says `sleeping` (e.g. a
+    // concurrent wake from another send/device is mid-flight).
+    let rewinds = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+    let rewinds_clone = rewinds.clone();
+    let host_state = chat.state.clone();
+    let host_ref = json!(format!(
+        "{}:{}:{}",
+        host_state.metadata.server_id, chat.project, chat.session
+    ));
+    let host = tokio::spawn(async move {
+        loop {
+            let poll = json!({
+                "action": "poll",
+                "sessionRef": host_ref,
+                "agent": "acp:claude",
+                "pid": 3,
+                "instance": "i-fresh-concurrent-wake",
+                "version": 1,
+                "capabilities": ["state", "send", "rewind"],
+                "holdMs": 200,
+            });
+            let Ok(answer) =
+                crate::pi_chat_channel::dispatch(&host_state, poll.as_object().unwrap()).await
+            else {
+                break;
+            };
+            for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                let result = if command["kind"] == "rewind" {
+                    let leaf = command["params"]["leafId"].as_str().map(str::to_string);
+                    rewinds_clone.lock().unwrap().push(leaf.clone());
+                    json!({ "sessionId": "restarted", "leafId": leaf, "childPid": 333 })
+                } else {
+                    json!({ "family": "claude", "working": false, "childExited": false })
+                };
+                let ack = json!({
+                    "action": "ack",
+                    "sessionRef": host_ref,
+                    "id": command["id"],
+                    "ok": true,
+                    "result": result,
+                });
+                let _ =
+                    crate::pi_chat_channel::dispatch(&host_state, ack.as_object().unwrap()).await;
+            }
+        }
+    });
+
+    for _ in 0..100 {
+        if crate::acp::channel::live(&chat.project, &chat.session, "rewind").is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(crate::acp::channel::live(&chat.project, &chat.session, "rewind").is_some());
+
+    // The wake hook simulates `AlreadyWaking` finishing its DB transition to `running` right
+    // after `ensure_connected` forgets (without banning!) the channel; the SAME fresh host
+    // reconnects on its next poll and receives the rewind.
+    let state_for_wake = chat.state.clone();
+    let project_for_wake = chat.project.clone();
+    let session_for_wake = chat.session.clone();
+    test_wake::set(&chat.project, &chat.session, move || {
+        let db = open_gxserver_database(&state_for_wake.paths).unwrap();
+        let repo = DomainRepository::new(&db, state_for_wake.metadata.server_id.as_str());
+        repo.update_session(
+            json!({
+                "projectId": project_for_wake,
+                "sessionId": session_for_wake,
+                "lifecycleState": "running",
+            })
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap();
+        WakeOutcome::AlreadyWaking
+    });
+
+    let (status, payload) = chat.rewind("u2").await;
+    host.abort();
+    assert!(status.is_success(), "{status} {payload}");
+    assert_eq!(payload["result"]["ok"], true, "{payload}");
+    assert_eq!(payload["result"]["leafId"], "a1");
+    assert_eq!(*rewinds.lock().unwrap(), vec![Some("a1".to_string())]);
 }
