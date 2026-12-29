@@ -100,6 +100,9 @@ func read(_ level: VNRequestTextRecognitionLevel) throws -> [VNRecognizedText] {
 // GitHub's macOS 27 can't load the accurate reading (seen on 27.0.1, 2026-12-28).
 let texts = try (try? read(.accurate)) ?? read(.fast)
 
+// The fast reading takes i, l, I and 1 for one another ("Mlcrophone" on macOS 27, 2026-12-29).
+func alike(_ word: String) -> String { String(word.map { "lI1".contains($0) ? "i" : $0 }) }
+
 func middle(_ text: VNRecognizedText, _ part: Range<String.Index>) -> CGPoint? {
 	guard let box = try? text.boundingBox(for: part)?.boundingBox else { return nil }
 	return CGPoint(x: box.midX * screen.width, y: (1 - box.midY) * screen.height)
@@ -110,7 +113,7 @@ if arguments.count < 4 {
 		if let at = middle(text, text.string.startIndex..<text.string.endIndex) { print("\(Int(at.x)) \(Int(at.y)) \(text.string)") }
 	}
 } else {
-	let row = texts.lazy.filter { $0.string.hasPrefix(arguments[2]) }
+	let row = texts.lazy.filter { alike($0.string).hasPrefix(alike(arguments[2])) }
 		.compactMap { middle($0, $0.string.startIndex..<$0.string.endIndex) }.first
 	let buttons = texts.compactMap { text in
 		text.string.range(of: arguments[3], options: .backwards).flatMap { middle(text, $0) }
@@ -131,7 +134,8 @@ microphone() {
 	local started=$SECONDS state=""
 	while ((SECONDS - started < 60)); do
 		state="$(words | awk '
-			$3 == "Microphone" { row = $2 }
+			{ name = $3; gsub(/[lI1]/, "i", name) } # as in alike above
+			name == "Microphone" { row = $2 }
 			{ line[NR] = $2; text[NR] = $0 }
 			END {
 				for (i = 1; i <= NR; i++)
