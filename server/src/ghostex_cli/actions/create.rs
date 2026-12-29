@@ -67,7 +67,7 @@ fn remove_refused_quick_terminal(created: &Value, error: &CliError, flags: &Flag
     let CliError::Rpc { response, .. } = error else {
         return;
     };
-    if response.pointer("/error/code").and_then(Value::as_str) != Some("forbidden") {
+    if response.get("error").and_then(Value::as_str) != Some("forbidden") {
         return;
     }
     let session = json!({
