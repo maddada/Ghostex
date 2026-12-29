@@ -243,7 +243,19 @@ fn native_claude_job_runs(session: &Value) -> bool {
     {
         return false;
     }
-    any_job_runs(&tasks, native_job_outputs(state.as_ref()).as_ref())
+    let key = (
+        session
+            .get("projectId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        session
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    );
+    any_job_runs(&tasks, native_job_outputs(&key, state.as_ref()).as_ref())
 }
 
 /// Whether a job the session's agent keeps in its own list still runs: a Native Claude chat's
@@ -290,16 +302,40 @@ fn any_job_runs(
     })
 }
 
-/// The task outputs held open below a Native chat's running Claude, from its host's `state`.
-fn native_job_outputs(state: Option<&Value>) -> Option<HashMap<String, PathBuf>> {
+type OpenOutputsEntry = (Instant, Option<i64>, HashMap<String, PathBuf>);
+type OpenOutputsCache = Mutex<HashMap<SessionKey, OpenOutputsEntry>>;
+
+fn open_outputs_cache() -> &'static OpenOutputsCache {
+    static CACHE: OnceLock<OpenOutputsCache> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+
+/// The task outputs held open below a Native chat's running Claude, from its host's `state`,
+/// reusing the 5-second per-session cache shared with `open_task_outputs` (invalidated if
+/// `childPid` changes).
+fn native_job_outputs(key: &SessionKey, state: Option<&Value>) -> Option<HashMap<String, PathBuf>> {
     if cfg!(not(unix)) {
         return None;
     }
-    state?
+    let pid = state?
         .get("childPid")
         .and_then(Value::as_i64)
-        .filter(|pid| *pid > 0)
-        .map(find_task_output_paths)
+        .filter(|pid| *pid > 0)?;
+    let cache = open_outputs_cache();
+    if let Some((read_at, cached_pid, paths)) =
+        cache.lock().ok().and_then(|cache| cache.get(key).cloned())
+    {
+        if read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR && cached_pid == Some(pid) {
+            return Some(paths);
+        }
+    }
+    let paths = find_task_output_paths(pid);
+    remember_task_folders(key, &paths);
+    if let Ok(mut cache) = cache.lock() {
+        cache.retain(|_, (read_at, _, _)| read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR);
+        cache.insert(key.clone(), (Instant::now(), Some(pid), paths.clone()));
+    }
+    Some(paths)
 }
 
 fn is_task_output(path: &Path, task_id: &str) -> bool {
@@ -339,22 +375,20 @@ fn open_task_outputs(
     session_id: &str,
     session: &Value,
 ) -> HashMap<String, PathBuf> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String), (Instant, HashMap<String, PathBuf>)>>> =
-        OnceLock::new();
-    let cache = CACHE.get_or_init(Mutex::default);
     let key = (project_id.to_string(), session_id.to_string());
-    if let Some((read_at, paths)) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
+    let cache = open_outputs_cache();
+    if let Some((read_at, _, paths)) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned())
+    {
         if read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR {
             return paths;
         }
     }
-    let paths = agent_pid_for_session(home, project_id, session_id, session)
-        .map(find_task_output_paths)
-        .unwrap_or_default();
+    let pid = agent_pid_for_session(home, project_id, session_id, session);
+    let paths = pid.map(find_task_output_paths).unwrap_or_default();
     remember_task_folders(&key, &paths);
     if let Ok(mut cache) = cache.lock() {
-        cache.retain(|_, (read_at, _)| read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR);
-        cache.insert(key, (Instant::now(), paths.clone()));
+        cache.retain(|_, (read_at, _, _)| read_at.elapsed() < OPEN_OUTPUTS_FRESH_FOR);
+        cache.insert(key, (Instant::now(), pid, paths.clone()));
     }
     paths
 }
