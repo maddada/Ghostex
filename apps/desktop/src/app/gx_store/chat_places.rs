@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use ghostex_gx_core::flow_lanes::{FlowDocument, FlowEditContext};
 use ghostex_gx_core::{
-    SessionPlace, SessionPlaceLands, SidebarUndoStep, plan_session_drop, plan_session_home,
-    session_place_back_to,
+    ProjectKey, RowWork, SessionKey, SessionPlace, SessionPlaceLands, SidebarUndoStep,
+    plan_session_drop, plan_session_home, plan_session_under, session_place_back_to,
 };
 use serde_json::{Value, json};
 
@@ -20,6 +20,10 @@ pub(crate) struct ChatPlacesHost {
     request: u64,
     /// gxserver has answered, also when it has none to give.
     answered: bool,
+    /// The places as gxserver has them.
+    saved: Option<FlowDocument>,
+    /// The chats on their way to another project, each shown there already.
+    moving: Vec<(SessionKey, SessionPlace)>,
 }
 
 /// The notice a change to the places is undone from.
@@ -88,6 +92,66 @@ impl GhostexGpuiApp {
         places: Option<FlowDocument>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.gx_store.chat_places.saved = places.clone();
+        self.gx_store_show_chat_places(places, cx);
+    }
+
+    /// Shows a chat that is being moved under its new project, still saying "Moving…"
+    /// (CDXC:SessionStatus 2026-12-24 in packages/gx-core/src/row_work.rs). Its own project has it
+    /// until gxserver is done, so nothing of an open chat changes.
+    pub(crate) fn gx_store_chat_moves(
+        &mut self,
+        session: &SessionKey,
+        project: &ProjectKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.gx_store_say_row_work(session, Some(RowWork::Moving), cx);
+        let list = &self.gx_store.sidebar_list;
+        let row = session.to_sidebar_session_id();
+        let place = plan_session_under(
+            &self.gx_store.core,
+            &list.last_inputs,
+            list.model(),
+            &row,
+            project,
+        );
+        if let Some(place) = place {
+            let places = &mut self.gx_store.chat_places;
+            places.moving.push((session.clone(), place));
+            let saved = places.saved.clone();
+            self.gx_store_show_chat_places(saved, cx);
+        }
+    }
+
+    /// That move is done or failed.
+    pub(crate) fn gx_store_chat_move_over(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.gx_store_say_row_work(session, None, cx);
+        let places = &mut self.gx_store.chat_places;
+        places.moving.retain(|(moving, _)| moving != session);
+        let saved = places.saved.clone();
+        self.gx_store_show_chat_places(saved, cx);
+    }
+
+    fn gx_store_show_chat_places(
+        &mut self,
+        saved: Option<FlowDocument>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let context = FlowEditContext {
+            token: "moving",
+            ..FlowEditContext::default()
+        };
+        let places = saved.map(|saved| {
+            let moving = self.gx_store.chat_places.moving.iter();
+            moving.fold(saved, |places, (_, place)| {
+                let applied = places.apply(&place.edits, &place.names, &context);
+                applied.map_or(places, |applied| applied.document)
+            })
+        });
         let host = &mut self.gx_store.sidebar_list.last_inputs.host;
         if host.chat_places.as_deref() == places.as_ref() {
             return;
@@ -118,7 +182,7 @@ impl GhostexGpuiApp {
         stays: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(places) = self.gx_store_chat_places() else {
+        let Some(places) = self.gx_store.chat_places.saved.clone() else {
             return;
         };
         let context = FlowEditContext {

@@ -15,7 +15,7 @@
 use std::time::Duration;
 
 use ghostex_gx_chat_core::extras::chat_move::MoveQuestion;
-use ghostex_gx_core::{CloseConfirmation, ProjectKey, RowWork, SessionKey, resolve_sidebar_agent};
+use ghostex_gx_core::{CloseConfirmation, ProjectKey, SessionKey, resolve_sidebar_agent};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
@@ -182,7 +182,7 @@ impl GhostexGpuiApp {
             "stopWorking": go.stop_working,
             "undo": go.undo,
         });
-        self.gx_store_say_row_work(&go.session, Some(RowWork::Moving), cx);
+        self.gx_store_chat_moves(&go.session, &go.target, cx);
         cx.spawn(async move |this, cx| {
             let result = calls::call(
                 remote,
@@ -191,13 +191,11 @@ impl GhostexGpuiApp {
                 Some(MOVE_TIMEOUT),
             )
             .await;
-            let _ = this.update(cx, |this, cx| {
-                this.gx_store_say_row_work(&go.session, None, cx);
-            });
             let (moved, answer) = match result {
                 Ok(answer) => (moved_session(&answer, &go), answer),
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
+                        this.gx_store_chat_move_over(&go.session, cx);
                         if error.code.as_deref() == Some("agentWorking") && !go.stop_working {
                             this.ask_before_moving_working_session(go, &error.message, cx);
                             return;
@@ -213,6 +211,7 @@ impl GhostexGpuiApp {
                 .timer(Duration::from_millis(400))
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.gx_store_chat_move_over(&go.session, cx);
                 this.dispatch_native_sidebar_command(
                     json!({
                         "type": "focusSession",
