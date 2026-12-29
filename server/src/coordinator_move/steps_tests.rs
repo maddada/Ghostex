@@ -717,7 +717,12 @@ fn what_an_agent_got_in_its_last_moment_waits_in_the_queue_again() {
     .expect("noted");
     sleeps(&new, &there, &old, &here);
     let before = new.queued(&there).len();
-    gives(&new, &there, "Merge the paint");
+    let with_notes = ghostex_gx_chat_core::session::appended_notes::with_system_notes(
+        "Merge the paint",
+        &["Work items check."],
+    );
+    assert_ne!(with_notes, "Merge the paint");
+    gives(&new, &there, &with_notes);
     let session = gives(&new, &there, "The door is in");
     afterwards::put_back(&new.state, &new.db(), &parcel.move_id, &session).expect("put back");
     let waiting = new.queued(&there);

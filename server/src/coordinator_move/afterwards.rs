@@ -280,11 +280,13 @@ pub(super) async fn stop(state: &Arc<AppState>, id: &str) -> Result<()> {
 /// had that itself.
 pub(super) fn put_back(state: &AppState, db: &Connection, id: &str, session: &Value) -> Result<()> {
     let came = coordinators::read_metadata(db, &format!("{CAME}{id}"))?;
-    let had = |text: &str| {
+    let is_in = |text: &str| {
         let words = json!(parcel::hash(text.as_bytes()));
         came.as_object()
             .is_some_and(|came| came.values().any(|came| *came == words))
     };
+    // It is followed as it was sent, with Ghostex's notes under it.
+    let had = |text: &str| is_in(text) || is_in(&without_added_notes(text));
     let paused = leaving::was_stopped_by_user(session);
     session_chat_native_watch::put_back(state, db, session, paused, had, || true).map(|_| ())
 }
