@@ -351,7 +351,7 @@ async fn set(
         audit(
             caller,
             on,
-            by_default,
+            false,
             crate::audit::Outcome::Refused(REFUSAL.to_string()),
         );
         return Err(DomainStateError {
