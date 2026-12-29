@@ -575,7 +575,11 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                 };
                 Ok(json!({ "check": check, "entries": entries }))
             }
-            other => Err(format!("Story gxserver has no handler for {other}.")),
+            other => {
+                // In the log too: a film of a page that only got this proves nothing about it.
+                eprintln!("no made-up answer: {other}");
+                Err(format!("Story gxserver has no handler for {other}."))
+            }
         }
     })
 }
