@@ -1089,7 +1089,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Install / Connect gxserver** `installGxserver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, or connect gxserver on a saved remote machine.
 ### Remote screen
 
-- **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Off by default; each new device asks first.
+- **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.
 - **Screen capture permission** `remoteScreenCapture` (Settings UI row without a settings key; use `ghostex settings open`): Whether this computer can share its screen, and the permission it needs.
 - **Picture while things move** `remoteScreenQuality` (one of sharp | balanced | smooth; default balanced): How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 60 on a fast connection and 30 on a slower one, Smooth always up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once. Option labels: sharp = Sharp, balanced = Balanced, smooth = Smooth.
 - **Sound** `remoteScreenSound` (boolean, default true) [not agent-writable]: Let viewers hear this computer. Nothing is captured until one turns sound on.

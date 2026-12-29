@@ -9,7 +9,10 @@ re-appliable on the next upstream sync.
 
 Everything not covered by a patch here is pristine upstream. If you change a
 file under `.dependencies/ghostty/`, regenerate the affected patch (see below)
-in the same commit, or the next sync will silently drop your change.
+in the same commit. A sync stops and names the files when a change is in no
+patch file, and so does `--regen` when a changed file is missing from the
+script's manifest. `tooling/sync-ghostty.sh --check-patches` runs only that
+check.
 
 ## Sync procedure
 
@@ -35,15 +38,20 @@ After a sync always:
    `ghostty_action_tag_e`) renumber when upstream inserts entries, and Rust
    FFI decls are trusted blindly by the compiler.** The 2026-08-14 sync
    caught a silent +2 shift in every action tag this way.
-4. Refresh the web build's cached wasm archive
-   (`apps/gpui-web/target/libghostty-vt-wasm/`): `apps/gpui-web/build-wasm.mjs`
-   only builds it when it is missing, so after a sync delete it (or build a new
-   one with the flags in that script and swap it in) or the browser build keeps
-   the old Ghostty.
+4. Nothing to do for the web build: `cargo xtask` rebuilds its cached wasm
+   archive (`apps/gpui-web/target/libghostty-vt-wasm/`) by itself when
+   `UPSTREAM` or a patch file here has changed.
 5. Check `copy-on-select` and any other Ghostty config key whose values
    `apps/desktop/src/terminal_ghostty_surface.rs` parses from the finalized
    config string: upstream renames values there (Ghostty 1.4 did for
    `copy-on-select`), and the parse matches on literal strings.
+6. Move the zmx fork's pin (`build.zig.zon` in the zmx repository) to the same
+   engine. zmx can only pin a repository, so a patch it needs (`src/terminal/`
+   fixes like `0012`) goes on a new branch and tag in maddada/ghostty; use
+   `zig fetch` for the content hash. **Never delete or move a branch
+   `ghostex/vt-…` or a tag `ghostex-vt-…` there**, also not after the pin has
+   moved on: every zmx and Ghostex version that pins the commit can only be
+   built while it can be fetched. The zmx fork's README lists them.
 
 ## The series
 
@@ -56,13 +64,47 @@ After a sync always:
 - **0006-mouse-cmd-click-encode-and-mod-dedupe** — encode macOS Cmd as the
   Ctrl bit in terminal mouse protocols (Cmd-click opens paths/links in
   TUIs) and include binding modifiers in same-cell motion dedupe so
-  pressing Cmd over a cell still reaches the TUI (`last_mods` plumbing).
-  Ships two regression tests.
+  pressing Cmd over a cell still reaches the TUI (`last_mods` plumbing, in
+  the shared encoder and in libghostty-vt's C encoder, which the GPUI terminal
+  uses). Ships two regression tests.
 - **0009-translate-c-windows-cross-libc** — when lib-vt is cross-compiled for
   Windows MSVC on another OS (the winvm cross-build on Linux), translate-c runs
   get the Zig libc file named by `GHOSTTY_WINDOWS_LIBC`, the same file
   `zig build --libc` gives the compile steps, so the wuffs translation finds
-  the Windows SDK headers. Builds on Windows are unchanged.
+  the Windows SDK headers. The DLL's `ucrt` folder comes from that file too:
+  since libghostty-vt 1.1.0 the build stops when it finds no installed SDK.
+  Builds on Windows are unchanged.
+- **0010-hold-bundled-themes** — keeps the `iterm2_themes` package at the
+  version Ghostex already ships. The one libghostty-vt 1.1.0 pins recolors 50
+  themes, removes `Zenbones Light` (which Settings offers) and adds 385 that
+  Settings does not list. Move the package on its own, together with
+  `GHOSTTY_THEME_SETTING_OPTIONS`, and drop this patch then.
+- **0012-hyperlink-capacity-adds-no-room** — upstream `078c188f0` unchanged:
+  a page's link, style or string storage no longer "grows" to a size that holds
+  no more than before. Without it, narrowing a terminal with about 1,660
+  different links stops the program with `unreachable`. Ships its own tests.
+  Drop it with the first sync that contains the commit.
+
+## Rebased in the 2026-12-28 sync (libghostty-vt 1.1.0)
+
+- Upstream `66af4c74` to `58deb5fb`, the tag `vt-1.1.0` (485 commits). A tagged
+  release instead of the newest commit: the terminal changes after it (Kitty
+  image cleanup, `DECCOLM` as a window request) were a week old at the time.
+- `0006` now also covers `src/terminal/c/mouse_encode.zig`. The C encoder used
+  to forget the last cell on every sync, so Ghostex, which syncs before each
+  event, reported every pointer movement. It now keeps the cell while nothing
+  changed, which drops repeats as intended, but without `last_mods` it would
+  also drop a Ctrl or Cmd press over the same cell.
+- `0010` and `0012` are new. Every other patch applied unchanged apart from
+  line offsets.
+- FFI audit (step 3): every function, constant and struct in
+  `apps/desktop/src/ghostty_vt/ffi.rs` has the same signature, value and layout
+  in the 1.1.0 headers. New values are additions, and mode 9001
+  (win32-input-mode) never changes key encoding unless the host turns it on.
+- The root `.gitignore` gained exceptions for `dist/`, where upstream added its
+  documentation pages.
+- The zmx fork's `build.zig.zon` pins the same commit plus `0012`: commit
+  `39d7b642` of maddada/ghostty, by commit and content hash.
 
 ## Dropped on 2026-12-26 (terminal shaders and GhosttyKit removed)
 

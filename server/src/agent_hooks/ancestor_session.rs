@@ -1,6 +1,9 @@
 //! The Ghostex session a hook belongs to, read from the hook's process tree.
 
 use std::env;
+use std::path::PathBuf;
+
+use ghostex_agent_tools::claude_daemon::{self, DaemonResolution};
 
 /// CDXC:AgentHooks 2026-10-06 WHY:
 /// Empryo 3.9.0-beta runs every hook with a filtered environment (its `*_PROJECT_DIR` variables plus a fixed safe list), so no GHOSTEX_* routing variable reaches a hook in `~/.empryo/hooks.json`. Instead, an Empryo hook finds its session by walking up its process tree to the `zmx run S60-<project>-<session>` daemon that owns the pane, and reaches gxserver at the machine-wide local address and token file the `ghostex` CLI uses. Routing variables already in the environment win, so this retires on its own once Empryo passes host variables through (the upstream ask). Native Windows (wmx) has no lookup yet: an Empryo hook there reports nothing.
@@ -30,6 +33,9 @@ const SESSION_VARIABLES: [&str; 4] = [
 /// - a session variable but no token (a Codex that drops only `*TOKEN*` variables): that token, only
 ///   when this tree's pane is the session the variable names. The variable's routing stays.
 pub fn adopt_ancestor_session_for_cli() {
+    if adopt_claude_daemon_session_for_cli() {
+        return;
+    }
     let has_token = has_session_token();
     let named = SESSION_VARIABLES.into_iter().find_map(|key| {
         env::var(key)
@@ -50,6 +56,113 @@ pub fn adopt_ancestor_session_for_cli() {
     };
     if same_session && !has_token {
         adopt_agent_session_token(agent, &zmx_name);
+    }
+}
+
+/// When the CLI runs inside Claude Code's background daemon, re-bind the process to the single
+/// live Ghostex chat attached to that job when one is proven.
+///
+/// CDXC:Connectors 2026-12-29 DECISION (Q3515):
+/// The user chose "Leave it as today" for background Claudes without an open Ghostex chat using
+/// `ghostex` commands: nothing that works today is refused, and such a process gets no more rights
+/// than today. When a single Ghostex chat is proven attached and has an active `gxs_` token, the
+/// CLI re-binds to that chat; otherwise the existing process environment stays untouched.
+/// Returns `true` when daemon-hosted.
+fn adopt_claude_daemon_session_for_cli() -> bool {
+    let marked_bound = env::var("GHOSTEX_DAEMON_TARGET_BOUND").ok().as_deref() == Some("1");
+    env::remove_var("GHOSTEX_DAEMON_TARGET_BOUND");
+    // When `ghostex-mcp tools mcp` (or `ghostex tools mcp`) already resolved the target chat and
+    // got approval for it before spawning this child, keep that bound target even if the user
+    // switched or detached the background chat while waiting on the approval card. Checking the
+    // immediate parent avoids accidental reuse by ordinary shell commands; a process still needs a
+    // valid `gxs_` session token for whatever chat it speaks as.
+    if marked_bound
+        && claude_daemon::parent_is_ghostex_tools_mcp()
+        && has_session_token()
+        && env::var("GHOSTEX_GLOBAL_SESSION_REF")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty())
+    {
+        return true;
+    }
+    let resolution = claude_daemon::resolve_current_daemon_session();
+    match resolution {
+        DaemonResolution::NotDaemonHosted => false,
+        DaemonResolution::Attached(attached) => {
+            let daemon_server_id = env::var("GHOSTEX_GLOBAL_SESSION_REF")
+                .ok()
+                .and_then(|v| v.split(':').next().map(|s| s.trim().to_string()))
+                .or_else(|| {
+                    env::var("GHOSTEX_SESSION_ID")
+                        .ok()
+                        .and_then(|v| v.split('-').next().map(|s| s.trim().to_string()))
+                });
+            let same_server = daemon_server_id.as_deref() == Some(attached.server_id.as_str());
+            let auth_file = attached.auth_token_file.clone().or_else(|| {
+                same_server
+                    .then(|| {
+                        env::var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
+                            .ok()
+                            .map(PathBuf::from)
+                    })
+                    .flatten()
+            });
+            let token = attached.session_token.clone().or_else(|| {
+                auth_file.as_deref().and_then(|file| {
+                    claude_daemon::read_session_token_from_security_json(
+                        file,
+                        &attached.project_id,
+                        &attached.session_id,
+                    )
+                })
+            });
+            let Some(token) = token else {
+                // Keep existing env untouched rather than stripping a session token or refusing.
+                return true;
+            };
+
+            env::set_var("GHOSTEX_GLOBAL_SESSION_REF", attached.global_ref());
+            env::set_var("GHOSTEX_SESSION_ID", attached.zmx_name());
+            env::remove_var("GHOSTEX_NATIVE_SESSION_ID");
+            env::remove_var("ZMX_SESSION");
+            env::remove_var("GHOSTEX_SESSION_STATE_FILE");
+
+            if let Some(home) = &attached.ghostex_home {
+                env::set_var("GHOSTEX_HOME", home);
+            } else if !same_server {
+                env::remove_var("GHOSTEX_HOME");
+            }
+            if let Some(base_url) = &attached.base_url {
+                env::set_var("GHOSTEX_GXSERVER_BASE_URL", base_url);
+                let port = attached.dev_port.clone().or_else(|| {
+                    base_url
+                        .strip_prefix("http://")
+                        .and_then(|rest| rest.split('/').next())
+                        .and_then(|host_port| host_port.rsplit_once(':'))
+                        .map(|(_, port)| port.to_string())
+                });
+                if let Some(port) = port {
+                    env::set_var(crate::constants::GXSERVER_DEV_LOCAL_API_PORT_ENV, port);
+                }
+            } else if !same_server {
+                env::remove_var("GHOSTEX_GXSERVER_BASE_URL");
+                env::remove_var(crate::constants::GXSERVER_DEV_LOCAL_API_PORT_ENV);
+            }
+            if let Some(file) = &auth_file {
+                env::set_var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", file);
+            } else if !same_server {
+                env::remove_var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE");
+            }
+            env::set_var(crate::security::SESSION_TOKEN_ENV, token);
+            true
+        }
+        DaemonResolution::Unattached { .. }
+        | DaemonResolution::OutsideGhostex { .. }
+        | DaemonResolution::Ambiguous { .. } => {
+            // Q3515: leave existing env untouched so background Claudes without one open Ghostex
+            // chat keep using `ghostex` commands as today without gaining extra rights.
+            true
+        }
     }
 }
 

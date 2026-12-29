@@ -16725,7 +16725,7 @@
     {
       "key": "remoteScreenEnabled",
       "title": "Allow remote screen",
-      "subtitle": "Let your other computers and phone view and control this screen. Off by default; each new device asks first.",
+      "subtitle": "Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -20624,7 +20624,7 @@
     {
       "id": "findInFocusedView",
       "title": "Find",
-      "description": "Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
+      "description": "Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
       "defaultKey": "cmd+f",
       "terminalDefaultKey": "cmd+f",
       "windowsLinuxTerminalDefaultKey": "cmd+shift+f"
