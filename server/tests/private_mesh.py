@@ -13,6 +13,8 @@ import signal
 import subprocess
 import time
 
+ADDRESS = subprocess.check_output(["tailscale", "ip", "-4"], text=True).split()[0]
+
 ISOLATED_ENV_VARS = (
     "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
     "APPDATA", "LOCALAPPDATA",
@@ -37,6 +39,7 @@ ISOLATED_ENV_VARS = (
 def _clean_env(server):
     env = {k: v for k, v in os.environ.items() if k not in ISOLATED_ENV_VARS}
     env["GX_MESH_TEST_ID"] = server
+    env["GX_MESH_TEST_ADDRESS"] = ADDRESS
     return env
 
 
@@ -198,6 +201,28 @@ def exercise(a, b, c, d):
     c.change("access", server="SMc", on=True)
     until("On again", lambda: reaches(b, c) and reaches(c, a))
 
+    old = dict(id="remote-old", name="Old VM", sshHost="192.0.2.7", disabled=True)
+    b.ask("save", rows=[old])
+    until("A switched-off saved computer that is none of them blocks none of them",
+          lambda: reaches(b, c) and reaches(c, b) and reaches(b, a) and reaches(a, b), 5)
+    b.ask("save", rows=[dict(old, computerServerId="SMc")])
+    until("One that is C blocks C, both ways", lambda: refused(b, c) and refused(c, b))
+    assert reaches(b, a) and reaches(a, b)
+    about = b.members()
+    assert about["SMc"]["blockedBy"] == "Old VM" and about["SMa"]["blockedBy"] is None
+    passed("and only C, and B says which entry does it")
+    # All four have this computer's one address, so an entry with nothing but that is each of them.
+    records = [json.loads(r["body"]) for r in b.status()["mesh"]["records"]["records"]]
+    first = next(r for r in records if "member" in r)
+    address = first["member"]["end"]["address"].rsplit(":", 1)[0]
+    b.ask("save", rows=[dict(old, sshHost=address)])
+    until("One that matches only by address blocks who is there",
+          lambda: refused(b, c) and refused(c, b) and refused(b, a))
+    b.ask("save", rows=[dict(old, id=7)])
+    until("One with a broken id blocks everyone", lambda: refused(b, c) and refused(a, b))
+    b.ask("save", rows=[])
+    until("Entry removed: C is back", lambda: reaches(b, c) and reaches(c, b))
+
     a.sleep()
     assert reaches(b, c, "Direct") and reaches(c, b, "Direct")
     passed("Hub asleep: B and C carry on directly")
@@ -211,12 +236,10 @@ def exercise(a, b, c, d):
         ready = d.mesh("prepare")
         return ready["nonce"], c.click("add", ready=ready, on=True)
 
+    older, replaced = signed()
     nonce, genuine = signed()
-    expect_refused("Joining with another approval's nonce is refused",
-                   lambda: d.mesh("join", bundle=genuine["full"], nonce=[0] * 32))
-    expect_refused("and that used the approval up: the right one is late",
-                   lambda: d.mesh("join", bundle=genuine["full"], nonce=nonce))
-    nonce, genuine = signed()
+    expect_refused("A newer approval replaces the one before it",
+                   lambda: d.mesh("join", bundle=replaced["full"], nonce=older))
     forged = json.loads(json.dumps(genuine["bundle"]))
     record = forged["records"][0]
     record["signature"] = d.ask("sign", status=c.status(), click=dict(
@@ -232,6 +255,8 @@ def exercise(a, b, c, d):
     # The refusals above are worth something only if the very same record, untouched, gets in.
     nonce, genuine = signed()
     c.mesh("apply", bundle=genuine["bundle"])
+    expect_refused("A wrong nonce is refused and leaves the right one alone",
+                   lambda: d.mesh("join", bundle=genuine["full"], nonce=[0] * 32))
     d.mesh("join", bundle=genuine["full"], nonce=nonce)
     until("The same record with C's own signature and nonce: D reaches A and B",
           lambda: reaches(d, a) and reaches(d, b) and reaches(a, d))

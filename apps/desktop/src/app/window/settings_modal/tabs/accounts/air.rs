@@ -203,8 +203,7 @@ impl AccountsTab {
             let press = bind_press(cx, move |page: &mut Self, _, cx| {
                 page.select_pane(Pane::Account(signed_out.id()), cx);
                 if signed_out.usage_only() {
-                    let id = Some(signed_out.id());
-                    page.start_usage_sign_in(&signed_out.provider(), id, cx);
+                    page.reconnect_usage_account(&signed_out, cx);
                 } else {
                     page.start_reconnect(&signed_out, cx);
                 }

@@ -1580,3 +1580,53 @@ fn an_install_on_first_run_launcher_is_not_an_installed_cli() {
         CliPresence::Installed
     );
 }
+
+#[test]
+fn uninstall_agent_hooks_forgets_fallback_record_and_keeps_user_hooks() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let hook_paths = HookPaths::from_paths(&paths);
+    let claude = super::config::HOOK_DEFINITIONS
+        .iter()
+        .find(|definition| definition.agent_id == "claude")
+        .expect("claude definition");
+    let ghostex_cmd = command_for_agent(claude, &hook_paths.notify_hook_path);
+    let settings_path = temp.path().join(".claude").join("settings.json");
+    let user_hook = json!({ "type": "command", "command": "~/bin/user-stop-hook.sh" });
+    write_test_file(
+        &settings_path,
+        &serde_json::to_string_pretty(&json!({
+            "hooks": {
+                "Stop": [
+                    { "hooks": [user_hook.clone()] },
+                    { "hooks": [{ "type": "command", "command": ghostex_cmd }] },
+                ],
+            },
+        }))
+        .unwrap(),
+    );
+
+    super::hook_free::record_fallback(&paths, "claude", "P1", "G1", "noSessionRecord");
+    super::hook_free::record_fallback(&paths, "codex", "P1", "G2", "noRollout");
+    assert!(super::hook_free::session_fell_back(&paths, "P1", "G1"));
+    assert!(super::hook_free::fallback_agents(&paths).contains("claude"));
+
+    uninstall_agent_hooks(
+        &paths,
+        json!({ "agentIds": ["claude"] })
+            .as_object()
+            .expect("params"),
+    )
+    .expect("uninstall claude");
+
+    // Fallback record forgot claude and its session, while codex stays.
+    assert!(!super::hook_free::session_fell_back(&paths, "P1", "G1"));
+    assert!(!super::hook_free::fallback_agents(&paths).contains("claude"));
+    assert!(super::hook_free::session_fell_back(&paths, "P1", "G2"));
+    assert!(super::hook_free::fallback_agents(&paths).contains("codex"));
+
+    // User hook stayed intact; Ghostex hook was removed.
+    let after: Value = serde_json::from_str(&read_file_text(&settings_path)).expect("json");
+    assert_eq!(after["hooks"]["Stop"], json!([{ "hooks": [user_hook] }]));
+    assert!(!after.to_string().contains("agent-shell-notify"));
+}

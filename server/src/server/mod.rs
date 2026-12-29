@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::{
     agent_hooks::{
         install_agent_hooks, read_agent_hook_status, read_codex_hook_session_identities,
-        uninstall_agent_hooks,
+        uninstall_agent_hooks_for_server,
     },
     agents::{
         agent_metadata_title_revision, apply_created_session_identity,
@@ -162,7 +162,8 @@ mod machine_settings;
 mod sent_agent_messages;
 mod title_agent_menu;
 pub(crate) use coordinator_remote_runtime::{
-    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, sync_moved_remote_thread_peer,
+    deliver_remote_page_answers, remote_rpc, send_to_moved_chat, send_to_other_computer,
+    sync_moved_remote_thread_peer,
 };
 mod coordinator_report_retry;
 mod coordinator_resolve;

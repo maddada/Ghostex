@@ -71,7 +71,7 @@ fn age_words(verb: &str, now_ms: i64, at_ms: i64) -> String {
     }
 }
 
-/// The short age at a row's title line: "now", "33m", "26h", "3d".
+/// The short age at a row's title line: "now", "33m", "23h", "3d".
 fn short_age(now_ms: i64, at_ms: i64) -> String {
     crate::transcript::message_time::age_label(now_ms, at_ms)
 }

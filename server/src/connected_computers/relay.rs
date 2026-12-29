@@ -1140,6 +1140,20 @@ pub(super) fn send_over_link(
     })
 }
 
+/// The `result` of a read over the approved link to `server_id`; `None` when it isn't linked, didn't
+/// answer or refused.
+pub(crate) fn read_over_link(
+    server_id: &str,
+    path: &str,
+    params: serde_json::Value,
+) -> Option<serde_json::Value> {
+    let version = crate::constants::GXSERVER_PROTOCOL_VERSION;
+    let body = serde_json::json!({ "params": params, "protocolVersion": version }).to_string();
+    let (status, _, answer) = send_over_link(server_id, path, body.as_bytes()).ok()?;
+    let mut answer: serde_json::Value = serde_json::from_slice(&answer).ok()?;
+    (status == 200).then(|| answer["result"].take())
+}
+
 // A busy agent can take three five-minute waits to accept a message.
 // Keep the extra minute the native chat client budgets for the answer.
 fn post_timeout(url: &str) -> Duration {

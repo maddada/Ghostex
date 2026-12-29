@@ -449,6 +449,9 @@ fn main() {
         // A running turn shows as one line with the agent's newest thought
         // (shared_settings/working_line_default.rs).
         shared_settings::working_line_default::show_one_working_line_once();
+        // Start connectors only when used starts on; turn it on once where 15.0.0 saved false
+        // (shared_settings/connectors_when_used_default.rs).
+        shared_settings::connectors_when_used_default::enable_connectors_when_used_once();
         // The 2026-11-21 dark look is the default for a new install; an existing, set-up settings file
         // keeps the look it had (shared_settings/dark_look_default.rs). Before the first settings read too.
         shared_settings::dark_look_default::keep_old_dark_look_once();
