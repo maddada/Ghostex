@@ -1450,6 +1450,18 @@ pub(super) async fn route_sessions_http(
                 },
             ).await
         }
+        crate::agents::lead_links::PROJECT_LEADS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                body_json,
+                move |_, db, params, _| {
+                    crate::agents::lead_links::handle_project_leads_endpoint(&caller, db, params)
+                },
+            ).await
+        }
         crate::coordinators::FINISHED_WORKERS_ENDPOINT => {
             let (worker_state, caller) = (state.clone(), caller.clone());
             match tokio::task::spawn_blocking(move || {

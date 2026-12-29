@@ -45,6 +45,7 @@ mod page_owner_clicks;
 mod presentation_snapshot_cache;
 mod project_chat;
 mod project_directories;
+mod project_leads;
 mod protocol_and_routes;
 mod push;
 mod push_delivery;
