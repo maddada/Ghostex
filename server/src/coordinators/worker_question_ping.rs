@@ -1054,7 +1054,7 @@ pub(crate) fn take_worker_question_answer(
         .asks
         .iter()
         .find(|ping| ping.tag.eq_ignore_ascii_case(ask.tag()))
-        .and_then(|ping| ping.answer.clone())
+        .and_then(|ping| Some(answer_with_note(ping.answer.as_deref()?, &ping.note)))
         .unwrap_or_default();
     if !answered.is_empty() {
         super::record_forwarded_ask_echo(&wait.coordinator, ask.item_ref(), ask.tag(), &answered);

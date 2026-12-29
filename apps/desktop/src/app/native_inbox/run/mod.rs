@@ -940,7 +940,6 @@ impl InboxPage {
             false => self.run_reply_words(cx),
         };
         if !note.is_empty() {
-            let mut goes = true;
             if answer["takesNote"] == true {
                 command["note"] = json!(note);
             } else if answers_question(row, answer) && row["reply"]["command"].is_object() {
@@ -950,10 +949,19 @@ impl InboxPage {
                 command["picks"] = json!([label]);
                 command[AS_WORDS] = json!(true);
             } else {
-                goes = false;
+                // An Approve or Allow takes no words, and they may say what has to come first.
+                if !self.too_soon() {
+                    let words = format!(
+                        "\u{201c}{label}\u{201d} can't take your reply along. Send the reply instead, or clear it and press again."
+                    );
+                    self.with_app(cx, move |app, cx| {
+                        app.dispatch_gpui_app_modal_toast("warning", "Nothing sent yet", &words, cx)
+                    });
+                }
+                return true;
             }
             // Gone with the answer: an Undo gives back what was sent, not a draft of it.
-            if goes && !self.too_soon() {
+            if !self.too_soon() {
                 let draft = (on.0.clone(), InboxWrite::Reply);
                 self.run_view.drafts.remove(&draft);
                 self.run_view.reply = None;
