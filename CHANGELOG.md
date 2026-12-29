@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-- **Live pages and Settings open on the right screen** (Linux with Hyprland). With two or more screens, one that you had left on another screen could open outside all of them: a short flicker, then nothing. Now it opens where you left it, and over the main window if that screen is gone ([#3243](https://github.com/maddada/Ghostex/issues/3243)).
+## 15.0.1 - 2026-12-29
+
+**Ghostex 15.0.1 is out.** On Hyprland with more than one screen, Live pages and Settings open where you can see them again.
+
+### 🩹 Fixes
+
+- **On Hyprland with more than one screen, a Live page or the Settings window you left on another screen no longer opens out of sight.** It opens on the screen you left it on. If that screen is gone, it opens over the main window ([#3243](https://github.com/maddada/Ghostex/issues/3243)).
+
+On Windows, the update ends running terminals and what runs in them. Your projects, chats and settings stay, so update when nothing important is running.
 
 ## 15.0.0 - 2026-12-29
 
