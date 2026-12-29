@@ -1,0 +1,10 @@
+#!/bin/bash
+# ask.sh   does the published FROM make macOS ask about the local network? Started and closed 6 times, with a terminal and a working chat; then the app is exchanged for TO by hand (no feed) and started 4 times more. The question is never answered. System log: who asked
+HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/chat-rig.sh"; . "$HERE/rig.sh"; mkdir -p "$S/State" "$S/Config"; cp "$HERE/seed.json" "$S/Config/native-sidebar-settings.json"; echo seen >"$S/State/flow-hello-v1"; cp "$HERE/onb.json" "$S/State/gpui-first-run-onboarding-state.json"
+put() { fetch "$1"; hdiutil attach -quiet -nobrowse -readonly -mountpoint "$W/mnt" "$W/ghostex-$1-arm64.dmg" </dev/null; rm -rf "$APP"; ditto "$W/mnt/Ghostex.app" "$APP"; hdiutil detach -quiet "$W/mnt"; }
+round() { local i q p; open "$APP"; ready; sleep 14; q=$(eye prompts | sort | comm -13 "$W/prompts-before" - | tr '\n' ';'); say "      $1: $(ver), $(date +%T), $([ -n "$q" ] && echo "macOS ASKS" || echo quiet)"; [ -z "$q" ] || [ -e "$OUT/asks-$(ver).png" ] || { pic "asks-$(ver)"; eye see 3 | cut -d' ' -f3- >"$OUT/asks-$(ver).txt"; who "$(ver)"; }; [ "${2:-}" = stay ] || { p=$(apid); kill "$p"; for i in $(seq 60); do kill -0 "$p" 2>/dev/null || break; sleep .25; done; }; }
+who() { log show --last 5m --style compact --info --predicate 'process == "nehelper" OR process == "networkserviceproxy" OR subsystem == "com.apple.networkextension" OR eventMessage CONTAINS[c] "local network" OR eventMessage CONTAINS[c] "LocalNetwork"' 2>/dev/null >"$OUT/log-$1.txt"; say "      the log on $1: $(grep -iE 'local ?network|prompt|alert' "$OUT/log-$1.txt" | grep -iE "ghostex|helper" | head -3 | cut -c1-260 | tr '\n' '|')"; }
+put "$FROM"; open "$APP"; ready; sleep 4; cli add-project "$PROJ" >/dev/null 2>&1; P=$(cli projects | grep -oE '\bP[0-9a-z]{3,5}\b' | head -1); t=$(newterm Shell); B=$(newchat Loaves); sleep 4; tell "$B" "Count the loaves"; round "start 1"
+for n in 2 3 4 5 6; do round "start $n"; done; [ -e "$OUT/log-$FROM.txt" ] || who "$FROM"
+[ "$FROM" = "$TO" ] || { put "$TO"; for n in 1 2 3 4; do round "after the exchange, start $n"; done; [ -e "$OUT/log-$TO.txt" ] || who "$TO"; }
+finish
