@@ -61,15 +61,14 @@ grep -h "cefRuntime.startFailed" "$LG"/*host-lifecycle*.log* 2>/dev/null | grep 
 HL() { cat "$LG"/*host-lifecycle*.log* 2>/dev/null; }
 hand() { "$W/hand" "$(apid)" "$@"; }; pic() { local id; read -r id _ <<<"$(hand frame)"; screencapture -x -o -l "$id" "$OUT/$1.png"; }
 if [ -n "${FAILURES:-}" ]; then
-xcrun swiftc -O -o "$W/hand" "$HERE/hand.swift" 2>&1 | grep error; "$W/hand" 0 mode 1920 1080 || say "NOTE  no 1920x1080 here"; sleep 2; cli settings set promptEditorBackend monaco | tail -1
+xcrun swiftc -O -o "$W/hand" "$HERE/hand.swift" 2>&1 | grep error; xcrun swiftc -O -o "$W/words" "$HERE/words.swift" 2>&1 | grep error; "$W/hand" 0 mode 1920 1080 || say "NOTE  no 1920x1080 here"; sleep 2; cli settings set promptEditorBackend monaco | tail -1
 for c in github404 gone cut reset; do
 	down; find "$S" "$HOME/Library/Caches/Ghostex" "$HOME/.local/share/ghostex" -type d \( -path '*components/cef' -o -path '*components/prompt-editor' \) -prune -exec rm -rf {} + 2>/dev/null
-	echo "$c" >"$W/mode"; n=$(HL | wc -l); up; hand place 200 30 1440 900; sleep 1; cli focus "$T" >/dev/null 2>&1; sleep 1; hand key 5 ctrl; sleep 6
-	for i in $(seq 20); do HL | tail -n +$((n + 1)) >"$OUT/log-$c.txt"; grep -q 'cefRuntime.installFailed' "$OUT/log-$c.txt" && grep -q '"prompt-editor","line":"try 1 failed' "$OUT/log-$c.txt" && break; sleep 1; done
-	l=$(grep -m1 'cefRuntime.installFailed' "$OUT/log-$c.txt"); [ -n "$l" ] && grep -q '"noConnection":false' <<<"$l" && ! grep -q '(no connection)' <<<"$l"; ok $? "6 $c: the Browser part's failure isn't blamed on the connection: $(grep -oE '"error":"[^"]*"|"noConnection":[a-z]*' <<<"$l" | tail -c 330 | tr '\n' ' ')"
-	l=$(grep -m1 '"prompt-editor","line":"try 1 failed' "$OUT/log-$c.txt"); grep -q 'try 1 failed (server)' <<<"$l"; ok $? "6 $c: the prompt editor's failure names the server: $(grep -oE 'try 1 failed.*' <<<"$l" | cut -c1-60)"
+	echo "$c" >"$W/mode"; n=$(HL | wc -l); up; hand place 200 30 1440 900; sleep 1; cli focus "$T" >/dev/null 2>&1; sleep 1; hand key 5 ctrl; sleep 3
 	pic "$c-1"; read -r id x y w h _ <<<"$(hand frame)"; sips --resampleWidth "$w" -s format bmp "$OUT/$c-1.png" --out "$W/r.bmp" >/dev/null 2>&1; read -r rx ry _ <<<"$(/usr/bin/python3 -I "$HERE/redbmp.py" "$W/r.bmp" 500 890 | head -1)"
-	if [ -n "${ry:-}" ]; then hand move $((x + rx)) $((y + ry)); sleep 1.5; pic "$c-2-hover"; ok 0 "6 $c: the red i is there (read its words in $c-2-hover.png)"; else ok 1 "6 $c: no red i found in $c-1.png"; fi
+	if [ -n "${ry:-}" ]; then hand move $((x + rx)) $((y + ry)); sleep 1.5; screencapture -x "$OUT/$c-2-hover.png"; "$W/words" "$OUT/$c-2-hover.png" >"$OUT/$c-words.txt" 2>&1; t=$(tr '\n' ' ' <"$OUT/$c-words.txt"); grep -q "server answered with an error" <<<"$t" && ! grep -qi "reach the download server" <<<"$t"; ok $? "6 $c: the prompt editor's red i names the server: $(grep -oiE "prompt editor didn.t download.{0,130}" <<<"$t" | head -1)"; else ok 1 "6 $c: no red i found in $c-1.png"; fi
+	for i in $(seq 20); do HL | tail -n +$((n + 1)) >"$OUT/log-$c.txt"; grep -q 'cefRuntime.installFailed' "$OUT/log-$c.txt" && break; sleep 1; done
+	l=$(grep -m1 'cefRuntime.installFailed' "$OUT/log-$c.txt"); [ -n "$l" ] && grep -q '"noConnection":false' <<<"$l" && ! grep -q '(no connection)' <<<"$l"; ok $? "6 $c: the Browser part's failure isn't blamed on the connection: $(grep -oE '"error":"[^"]*"|"noConnection":[a-z]*' <<<"$l" | tail -c 330 | tr '\n' ' ')"
 done; fi
 down; launchctl unsetenv GHOSTEX_ON_DEMAND_BASE_URL; cp "$LG"/*host-lifecycle*.log* "$OUT/" 2>/dev/null; say "crash reports: $(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -ci ghostex)"
 [ "$bad" = 0 ] && say "ALL PASSED" || say "NOT PASSED"; exit "$bad"
