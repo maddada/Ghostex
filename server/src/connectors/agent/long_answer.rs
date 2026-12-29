@@ -317,6 +317,25 @@ fn format_count(count: usize) -> String {
     out
 }
 
+/// Drops Windows' `\\?\` verbatim prefix from a canonicalized path shown to an agent so tools
+/// receive a normal path (`C:\…` or `\\host\share\…`). Comparisons still resolve both sides.
+fn without_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    match path.strip_prefix(r"\\?\") {
+        Some(rest)
+            if rest.len() >= 3
+                && rest.as_bytes()[0].is_ascii_alphabetic()
+                && rest.as_bytes()[1] == b':'
+                && rest.as_bytes()[2] == b'\\' =>
+        {
+            rest.to_string()
+        }
+        _ => path.to_string(),
+    }
+}
+
 fn looks_like_json(text: &str) -> bool {
     let trimmed = text.trim();
     (trimmed.starts_with('{') || trimmed.starts_with('['))
@@ -455,6 +474,7 @@ pub(crate) fn save_for_test(
         session_id: session_id.to_string(),
         workspace: "default".to_string(),
         reads_only: false,
+        api_chat: false,
     };
     fit(paths, &session, answer, None)
 }
@@ -484,6 +504,7 @@ fn fit_with_limits(
 
     let mut full_text = extracted.text;
     let mut total_chars = full_text.chars().count();
+    let mut appended_structured = false;
     if total_chars <= INLINE_LIMIT_CHARS {
         // Handle an Executor answer whose text summary is short while `structuredContent` is huge.
         if extracted.has_structured_content {
@@ -502,6 +523,35 @@ fn fit_with_limits(
         } else {
             return answer;
         }
+    } else if extracted.has_structured_content {
+        // When `content` text is already long and `structuredContent` holds something different,
+        // keep both in the saved file instead of silently dropping `structuredContent`.
+        if let Some(structured) = answer.get("structuredContent") {
+            let same_as_text = serde_json::from_str::<Value>(full_text.trim())
+                .ok()
+                .as_ref()
+                == Some(structured);
+            if !same_as_text {
+                if let Ok(pretty) = serde_json::to_string_pretty(structured) {
+                    full_text = format!("{full_text}\n\n--- structuredContent ---\n{pretty}");
+                    total_chars = full_text.chars().count();
+                    appended_structured = true;
+                }
+            }
+        }
+    }
+
+    // Bot API chats are denied `gxserver_private_paths()` (including `connector-answers`) by
+    // their sandbox, so they must not be handed a file path they cannot read.
+    if session.api_chat {
+        let preview = slice_chars(&full_text, INLINE_LIMIT_CHARS);
+        let shown_chars = preview.chars().count();
+        let replacement = format!(
+            "[Only the first {} of {} characters are shown below. Bot API chats can't read saved connector answer files, so the rest isn't available here. Ask for fewer items or a smaller range.]\n\n{preview}",
+            format_count(shown_chars),
+            format_count(total_chars),
+        );
+        return rebuild_answer(replacement, extracted.non_text_blocks, extracted.is_error);
     }
 
     let capped = full_text.len() > max_file_bytes;
@@ -511,7 +561,7 @@ fn fit_with_limits(
     } else {
         full_text.as_str()
     };
-    let ext = if !capped && looks_like_json(to_save) {
+    let ext = if !capped && !appended_structured && looks_like_json(to_save) {
         "json"
     } else {
         "txt"
@@ -524,7 +574,7 @@ fn fit_with_limits(
         Ok(path) => {
             let preview = slice_chars(&full_text, PREVIEW_LIMIT_CHARS);
             let shown_chars = preview.chars().count();
-            let path_display = path.display();
+            let path_display = without_verbatim_prefix(&path.display().to_string());
             if capped {
                 let saved_chars = to_save.chars().count();
                 format!(
@@ -573,6 +623,7 @@ mod tests {
             session_id: session_id.to_string(),
             workspace: "default".to_string(),
             reads_only: false,
+            api_chat: false,
         }
     }
 
@@ -780,5 +831,57 @@ mod tests {
         let path2 = extract_saved_path(out2["content"][0]["text"].as_str().unwrap());
         assert!(!path1.exists());
         assert!(path2.exists());
+    }
+
+    #[test]
+    fn api_gbot_chat_gets_30000_chars_without_file_or_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let paths = test_paths(tmp.path());
+        let mut session = test_session("proj-api", "sess-api");
+        session.api_chat = true;
+
+        let body = "b".repeat(45_000);
+        let out = fit(&paths, &session, text_result(body, true), None);
+        assert_eq!(out["isError"], Value::Bool(true));
+        let out_text = out["content"][0]["text"].as_str().expect("text");
+        assert!(out_text.contains("30,000 of 45,000 characters"));
+        assert!(out_text.contains("Bot API chats can't read saved connector answer files"));
+        assert!(!out_text.contains("saved in "));
+        assert!(out_text.ends_with(&"b".repeat(INLINE_LIMIT_CHARS)));
+        assert!(session_dir_if_present(&paths, "proj-api", "sess-api").is_none());
+    }
+
+    #[test]
+    fn distinct_structured_content_is_saved_with_long_text() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let paths = test_paths(tmp.path());
+        let session = test_session("proj-1", "sess-struct");
+
+        let answer = json!({
+            "content": [{ "type": "text", "text": "t".repeat(31_000) }],
+            "structuredContent": { "extraKey": "must-not-be-lost" },
+            "isError": false
+        });
+        let out = fit(&paths, &session, answer, None);
+        let out_text = out["content"][0]["text"].as_str().expect("text");
+        let saved_path = extract_saved_path(out_text);
+        let on_disk = fs::read_to_string(&saved_path).unwrap();
+        assert!(on_disk.contains("must-not-be-lost"));
+    }
+
+    #[test]
+    fn without_verbatim_prefix_strips_windows_prefixes_only() {
+        assert_eq!(
+            without_verbatim_prefix(r"\\?\C:\Users\me\answer.json"),
+            r"C:\Users\me\answer.json"
+        );
+        assert_eq!(
+            without_verbatim_prefix(r"\\?\UNC\host\share\answer.json"),
+            r"\\host\share\answer.json"
+        );
+        assert_eq!(
+            without_verbatim_prefix("/home/me/answer.json"),
+            "/home/me/answer.json"
+        );
     }
 }

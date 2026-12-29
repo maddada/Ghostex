@@ -184,6 +184,7 @@ pub(crate) mod source {
                     "workspace": super::super::workspace_ref(paths, workspace),
                     "tool": tool,
                     "arguments": arguments,
+                    "wholeAnswer": true,
                 });
                 if let Some(answer) = super::super::ask_main(
                     &computer,

@@ -9,6 +9,7 @@ use crate::paths::GxserverPaths;
 
 use super::account::{self, with_live, RpcFailure};
 use super::connections::list_connected;
+use super::http::clip;
 use super::names::{logo_url, pretty_name};
 use super::SUGGESTED_APPS;
 
@@ -244,6 +245,16 @@ fn tool_result_text(result: &Value) -> String {
     };
     let is_error = result.get("isError").and_then(Value::as_bool) == Some(true);
     format!("{}{}", if is_error { "Error: " } else { "" }, text)
+}
+
+/// Clips a Composio tool answer at the legacy 30,000-character limit (preserving any `"Error: "`
+/// prefix), for connected computers running an older Ghostex that expects the main computer to
+/// bound `composioCall` answers.
+pub(crate) fn clip_legacy_output(text: &str) -> String {
+    match text.strip_prefix("Error: ") {
+        Some(body) => format!("Error: {}", clip(body, 30_000)),
+        None => clip(text, 30_000),
+    }
 }
 
 /// Calls one of Composio's tools (5 minute limit).

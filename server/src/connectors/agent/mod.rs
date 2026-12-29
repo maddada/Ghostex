@@ -51,7 +51,7 @@ pub(crate) use long_answer::{
     remove_project_answers as remove_project_connector_answers,
     remove_session_answers as remove_session_connector_answers,
     session_dir_if_present as connector_answers_dir_if_present, CONNECTOR_ANSWERS_DIR,
-    MAX_FILE_MIB as CONNECTOR_ANSWER_MAX_MIB,
+    INLINE_LIMIT_CHARS as CONNECTOR_INLINE_LIMIT_CHARS, MAX_FILE_MIB as CONNECTOR_ANSWER_MAX_MIB,
 };
 pub(crate) use revision::{bump_tools_revision, tools_revision};
 pub(crate) use rules::forget_with_prefix as forget_rules_with_prefix;
