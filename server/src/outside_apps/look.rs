@@ -131,6 +131,7 @@ pub(super) async fn read_chat(
         &body,
         false,
         false,
+        false,
     )
     .await;
     let failed = || "Ghostex couldn't read this chat. Try again.".to_string();
