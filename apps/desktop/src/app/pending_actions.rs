@@ -1,9 +1,9 @@
 //! The desktop's pending actions (`ghostex_gx_core::pending_actions`): what the user did that the
 //! app showed as done at once, on its way to gxserver. Each action is kept in client storage
 //! (`pendingActions`) from the moment it is queued until it landed or was dismissed, so an app
-//! restart sends it again; it is posted off the app's thread, tried again on its own while gxserver
-//! is unreachable or busy, and shown in the sidebar (native_sidebar/pending_actions.rs) while it is
-//! on its way or after it failed.
+//! restart sends it again (a share link waits for a new press: `needs_a_new_click`); it is posted
+//! off the app's thread, tried again on its own while gxserver is unreachable or busy, and shown in
+//! the sidebar (native_sidebar/pending_actions.rs) while it is on its way or after it failed.
 //!
 //! CDXC:PendingActions 2026-12-28 DECISION:
 //! User: "If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did on a live page or on something like this. Undo is very important to me." What a page's Send, Archive or Ask for changes hands over waits here as long as Unsend is set to (Settings > Chat) before its first try, under a toast with Undo, and nothing says "Sending" until then. Undo drops it and shows the page again with its picks, which it saved before it handed over. The page still closes on the press.
@@ -838,10 +838,11 @@ pub(crate) fn attach(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
             .unwrap_or_default()
             .into_iter()
             .filter_map(|(_, raw)| serde_json::from_str::<PendingAction>(&raw).ok())
-            .collect::<Vec<_>>()
+            .partition::<Vec<_>, _>(PendingAction::needs_a_new_click)
     });
     cx.spawn(async move |cx| {
-        let kept = read.await;
+        let (left, kept) = read.await;
+        cx.update(|cx| drop_unfinished(left, cx));
         cx.update(|cx| {
             let mut start = Vec::new();
             let mut notify_pending = Vec::new();
@@ -875,6 +876,27 @@ pub(crate) fn attach(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// Drops kept actions that wait for a new press, and says so for a share link. One the user
+/// pressed again meanwhile keeps its own copy.
+fn drop_unfinished(mut left: Vec<PendingAction>, cx: &mut App) {
+    left.retain(|action| queued_action(&action.id, cx).is_none());
+    // One that had failed already said so then.
+    let link = (left.iter())
+        .any(|action| action.kind == PendingActionKind::ShareLink && action.failure.is_none());
+    left.into_iter().for_each(|action| forget(action.id, cx));
+    let Some(app) = first_app(cx).filter(|_| link) else {
+        return;
+    };
+    app.update(cx, |app, cx| {
+        app.dispatch_gpui_app_modal_toast(
+            "warning",
+            "A share link may be missing",
+            "Ghostex closed while it was being created. Open Share link on that page to check.",
+            cx,
+        )
+    });
 }
 
 /// Queues `action`, replacing a failed one with the same id, and starts sending it. Returns at

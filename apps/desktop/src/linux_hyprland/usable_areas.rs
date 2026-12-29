@@ -76,19 +76,136 @@ impl Panels {
     }
 }
 
-/// Gives the window `native`, the active one, to the monitor `frame` is on and that frame with it.
-/// Nothing on a monitor with the same scale.
+/// How Hyprland places the X11 windows it counts on one monitor.
+struct Counted {
+    /// The monitor's corner as the X server places it, and as Hyprland does.
+    x11: (f64, f64),
+    desktop: (f64, f64),
+    /// The monitor's size in Hyprland's units.
+    size: (f64, f64),
+    /// The X server's pixels in one of those.
+    pixels: f64,
+}
+
+/// A place and size on Hyprland's desktop.
+type Shown = [f64; 4];
+
+impl Counted {
+    /// `known` is one of Hyprland's `j/monitors`, `x11` are the same monitors as the X server's.
+    fn on(known: &serde_json::Value, x11: &[Monitor]) -> Option<Self> {
+        let x11 = x11.iter().find(|x11| known["name"] == x11.name.as_str())?;
+        let (mut width, mut height) = (known["width"].as_f64()?, known["height"].as_f64()?);
+        if known["transform"].as_i64().unwrap_or_default() % 2 == 1 {
+            std::mem::swap(&mut width, &mut height);
+        }
+        let scale = known["scale"].as_f64()?.max(0.1);
+        Some(Self {
+            x11: (x11.x.into(), x11.y.into()),
+            desktop: (known["x"].as_f64()?, known["y"].as_f64()?),
+            size: (width / scale, height / scale),
+            pixels: f64::from(x11.width) * scale / width.max(1.0),
+        })
+    }
+
+    /// Where a window that has `frame` in the X server's pixels is on the desktop.
+    fn shows(&self, frame: Bounds<Pixels>) -> Shown {
+        let units = |side: Pixels| f64::from(f32::from(side)) / self.pixels;
+        [
+            units(frame.origin.x) - self.x11.0 / self.pixels + self.desktop.0,
+            units(frame.origin.y) - self.x11.1 / self.pixels + self.desktop.1,
+            units(frame.size.width),
+            units(frame.size.height),
+        ]
+    }
+
+    /// Whether enough of the top of a window that is there lies on this monitor to drag it.
+    fn holds([x, y, width, _]: Shown, monitor: &Self) -> bool {
+        let (left, top) = monitor.desktop;
+        let across = (x + width).min(left + monitor.size.0) - x.max(left);
+        across >= width.min(160.0) && y >= top - 1.0 && y + 40.0 <= top + monitor.size.1
+    }
+}
+
+/// What a window needs that has `frame` on the monitor `to` and that Hyprland counts on `from`.
+#[derive(Debug, PartialEq)]
+enum Needs {
+    Nothing,
+    /// To be counted on `to`.
+    Move,
+    /// To be counted on `to`, which changes its size: a pixel is worth something else there.
+    MoveAndSize {
+        lost: bool,
+    },
+}
+
+fn needs(
+    frame: Bounds<Pixels>,
+    to: &serde_json::Value,
+    from: &serde_json::Value,
+    known: &[serde_json::Value],
+    x11: &[Monitor],
+) -> Option<Needs> {
+    let on = |known| Counted::on(known, x11);
+    let (there, here) = (on(to)?, on(from)?);
+    let (wanted, shown) = (there.shows(frame), here.shows(frame));
+    if wanted.iter().zip(shown).all(|(a, b)| (a - b).abs() <= 2.0) {
+        return Some(Needs::Nothing);
+    }
+    if (there.pixels - here.pixels).abs() < 0.01 {
+        return Some(Needs::Move);
+    }
+    let lost = !known
+        .iter()
+        .filter_map(on)
+        .any(|on| Counted::holds(shown, &on));
+    Some(Needs::MoveAndSize { lost })
+}
+
+/// Gives the window `native`, the active one, to the monitor `frame` is on and that frame with it,
+/// where Hyprland counts it on another one and that shows.
 ///
 /// CDXC:PlatformSupport 2026-12-27 WHY:
 /// Hyprland divides the size an X11 window asks for by the scale of the monitor it counts the window on, and a window that moves itself to another monitor stays counted on the first one (0.57.2). So a window told to fill a monitor with a scale of 1.5 came out half as large again as the monitor, its right edge out of sight. Only Hyprland's own move to a workspace of that monitor changes the count.
+///
+/// CDXC:PlatformSupport 2026-12-29 WHY:
+/// GitHub issue #3243: Hyprland lays the monitors out in one row for X11 windows, in the order they appeared, wherever they really stand. A Live page left on the upper of two monitors opened from a main window on the lower one, which Hyprland counts it on, so the page's place was read with the lower monitor's shift: 5120 to the left of both. It showed for a moment and was gone, at every open. So the count matters between monitors of one scale too, wherever their places differ.
 pub(crate) fn take_active_window_to(native: u32, frame: Bounds<Pixels>) {
-    let moved = || {
+    give_active_window(native, frame, |_| Some(frame));
+}
+
+/// The same for a window that is where the reader left it. Returns false while that can't be told
+/// yet: the window is not the active one.
+///
+/// A window on a monitor of another scale stays as it is while it can be seen: its place and size
+/// were kept in points, which are worth something else on each monitor, so giving it to the other
+/// one made a page larger at every open. One that can't be seen goes to `over_main`.
+pub(crate) fn keep_active_window_at(
+    native: u32,
+    frame: Bounds<Pixels>,
+    over_main: Option<Bounds<Pixels>>,
+) -> bool {
+    give_active_window(native, frame, |needs| match needs {
+        Needs::MoveAndSize { lost: false } => None,
+        Needs::MoveAndSize { lost: true } => over_main.or(Some(frame)),
+        _ => Some(frame),
+    })
+}
+
+/// `takes` says which frame the window gets for what it needs, `None` to leave it alone. Returns
+/// whether the window was the active one.
+fn give_active_window(
+    native: u32,
+    frame: Bounds<Pixels>,
+    takes: impl Fn(&Needs) -> Option<Bounds<Pixels>>,
+) -> bool {
+    let settled = || {
         let shown = |whole: Bounds<Pixels>| {
             let shown = whole.intersect(&frame).size;
             f32::from(shown.width).max(0.0) * f32::from(shown.height).max(0.0)
         };
-        let to = monitors()
-            .into_iter()
+        let x11 = monitors();
+        let to = x11
+            .iter()
             .max_by(|a, b| shown(bounds(a)).total_cmp(&shown(bounds(b))))?;
         let window = ask_hyprland("j/activewindow")?;
         // Asked after Hyprland was: once the window closes, the active one is the main window.
@@ -105,20 +222,23 @@ pub(crate) fn take_active_window_to(native: u32, frame: Bounds<Pixels>) {
         let from = known
             .iter()
             .find(|known| known["id"] == window["monitor"])?;
-        if to["scale"] == from["scale"] {
-            return None;
+        let needs = needs(frame, to, from, known, &x11)?;
+        let Some(gets) = takes(&needs).filter(|_| needs != Needs::Nothing) else {
+            return Some(());
+        };
+        if gets == frame {
+            let address = window["address"].as_str()?;
+            // Shown on the monitor's workspace but not counted there, it has to leave it first.
+            if window["workspace"]["id"] == to["activeWorkspace"]["id"] {
+                move_to_workspace(address, from["activeWorkspace"]["id"].as_i64()?);
+            }
+            move_to_workspace(address, to["activeWorkspace"]["id"].as_i64()?);
         }
-        let address = window["address"].as_str()?;
-        // Shown on the monitor's workspace but not counted there, it has to leave it first.
-        if window["workspace"]["id"] == to["activeWorkspace"]["id"] {
-            move_to_workspace(address, from["activeWorkspace"]["id"].as_i64()?);
-        }
-        move_to_workspace(address, to["activeWorkspace"]["id"].as_i64()?);
         // At once from here: until it has the frame, the window is off the monitor's edge.
-        crate::app::ghostex_capture::platform::set_window_frame(native as usize, frame, 1.0);
+        crate::app::ghostex_capture::platform::set_window_frame(native as usize, gets, 1.0);
         Some(())
     };
-    moved();
+    settled().is_some()
 }
 
 /// Moves the window there and keeps it the active one, with the mouse left where it is (0.56 and
@@ -299,4 +419,78 @@ pub(crate) fn window_put_away(window: u64, native: u32) -> bool {
         Some(hidden != 0 && state.contains(&hidden))
     };
     minimised().unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn monitor(name: &str, x: i32) -> Monitor {
+        Monitor {
+            name: name.to_string(),
+            x,
+            y: 0,
+            width: 5120,
+            height: 2160,
+        }
+    }
+
+    fn known(name: &str, x: i32, y: i32, scale: f64) -> Value {
+        json!({ "name": name, "x": x, "y": y, "width": 5120, "height": 2160, "scale": scale })
+    }
+
+    fn page(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    fn needs_from(known: &[Value; 2], x11: &[Monitor; 2], page: Bounds<Pixels>) -> Needs {
+        needs(page, &known[0], &known[1], known, x11).unwrap()
+    }
+
+    /// GitHub issue #3243: two monitors one above the other, which X11 windows see in a row. The
+    /// main window is on the lower one.
+    #[test]
+    fn a_page_left_on_the_upper_monitor_is_given_to_it() {
+        let x11 = [monitor("A", 0), monitor("B", 5120)];
+        let both = [known("A", 0, 0, 1.0), known("B", 0, 2160, 1.0)];
+        let left = page(136.0, 131.0, 2054.0, 1967.0);
+        // Where the report found it.
+        assert_eq!(
+            Counted::on(&both[1], &x11).unwrap().shows(left),
+            [-4984.0, 2291.0, 2054.0, 1967.0]
+        );
+        assert_eq!(needs_from(&both, &x11, left), Needs::Move);
+    }
+
+    #[test]
+    fn monitors_x11_places_as_hyprland_does_need_no_move() {
+        let x11 = [monitor("A", 0), monitor("B", 5120)];
+        let left = page(136.0, 131.0, 2054.0, 1967.0);
+        let both = [known("A", 0, 0, 1.0), known("B", 5120, 0, 1.0)];
+        assert_eq!(needs_from(&both, &x11, left), Needs::Nothing);
+        // Hyprland's units are twice as large here as X11's pixels, on both.
+        let both = [known("A", 0, 0, 2.0), known("B", 2560, 0, 2.0)];
+        assert_eq!(needs_from(&both, &x11, left), Needs::Nothing);
+    }
+
+    #[test]
+    fn a_page_on_a_monitor_of_another_scale_is_lost_only_when_no_monitor_shows_it() {
+        // Side by side, the main window on the scaled one: seen, if not quite where it was.
+        let x11 = [monitor("A", 5120), monitor("B", 0)];
+        let both = [known("A", 3200, 0, 1.0), known("B", 0, 0, 1.6)];
+        let seen = page(8667.0, 278.0, 2240.0, 1440.0);
+        assert_eq!(
+            needs_from(&both, &x11, seen),
+            Needs::MoveAndSize { lost: false }
+        );
+        // The scaled one above the main window's.
+        let x11 = [monitor("A", 0), monitor("B", 5120)];
+        let both = [known("A", 0, 0, 1.6), known("B", 0, 1350, 1.0)];
+        let lost = page(2056.0, 147.0, 1400.0, 900.0);
+        assert_eq!(
+            needs_from(&both, &x11, lost),
+            Needs::MoveAndSize { lost: true }
+        );
+    }
 }

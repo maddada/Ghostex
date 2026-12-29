@@ -79,6 +79,25 @@ pub struct PendingAction {
     pub waits: Option<PendingWait>,
 }
 
+impl PendingAction {
+    /// Whether an action kept from before a restart is dropped, so the user presses again: a share
+    /// link always, and a page's Dismiss or Snooze that isn't what its menu sends.
+    pub fn needs_a_new_click(&self) -> bool {
+        let body = serde_json::from_str::<serde_json::Value>(&self.body).unwrap_or_default();
+        let is_menu_call = |kind: &str, flag: &str| {
+            self.url == "/api/answerSessionChatPrompt" && body["kind"] == kind && body[flag] == true
+        };
+        match self.kind {
+            PendingActionKind::ShareLink => true,
+            PendingActionKind::PageDismiss => !is_menu_call("questionRemove", "dismissed"),
+            PendingActionKind::PageSnooze => !is_menu_call("questionForLater", "later"),
+            PendingActionKind::PageSend
+            | PendingActionKind::PageArchive
+            | PendingActionKind::PageChange => false,
+        }
+    }
+}
+
 /// The wait of an action that can be taken back before it goes out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

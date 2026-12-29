@@ -222,7 +222,7 @@ impl GhostexGpuiApp {
             }
             ConnectDeviceCommand::BringIn { remote_machine_id } => {
                 self.connecting_from_window();
-                self.join_after_connecting(&remote_machine_id, cx);
+                self.join_after_signing_in(&remote_machine_id, cx);
             }
             ConnectDeviceCommand::EasyFallback(easy) => self.easy_picked_connecting(easy, cx),
             ConnectDeviceCommand::AskToManage {
@@ -293,7 +293,7 @@ impl GhostexGpuiApp {
             command.insert("password".into(), json!(password));
             self.handle_gpui_save_remote_machine_password_message(&command, cx);
         }
-        self.join_after_connecting(&id, cx);
+        self.join_after_connecting(&id, std::time::Instant::now(), cx);
     }
 
     fn reconnect_saved_machine(&mut self, remote_machine_id: &str, cx: &mut gpui::Context<Self>) {
