@@ -156,7 +156,19 @@ fn pick_agent(agents: &[Value], usual: &str, asked: Option<&str>) -> Result<Valu
     })
 }
 
+/// In a task of its own, so that an app that hangs up doesn't leave a chat without its message.
 pub(super) async fn start_chat(
+    state: &Arc<AppState>,
+    app: &OutsideApp,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let (state, app, arguments) = (state.clone(), app.clone(), arguments.clone());
+    let started = tokio::spawn(async move { start(&state, &app, &arguments).await });
+    let started = started.await;
+    started.unwrap_or_else(|_| Err("Something went wrong in Ghostex. Try again.".into()))
+}
+
+async fn start(
     state: &Arc<AppState>,
     app: &OutsideApp,
     arguments: &Value,

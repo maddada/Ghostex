@@ -77,21 +77,22 @@ pub(super) fn list_chats(
     Ok(json!({ "chats": chats, "leftOut": more }))
 }
 
-/// A message's words, without tool calls, pictures and what Ghostex or the agent's own program
-/// added.
-fn said(message: &Value) -> Option<Value> {
-    let from = match crate::ghostex_cli::session_chat_transcript::effective_role(message) {
-        "user" => "user",
-        "assistant" => "agent",
+/// A message's words as the chat shows them: the user's own and the agent's, without tool calls,
+/// pictures, another agent's messages and everything Ghostex put under the user's words. Notes and
+/// quotes there can come from chats the app doesn't reach.
+fn said(row: &Value) -> Option<Value> {
+    use ghostex_gx_chat_core::protocol::{ChatMessage, ChatRole};
+    use ghostex_gx_chat_core::transcript::message_numbers::{is_own_prompt, shown_text};
+    use ghostex_gx_chat_core::transcript::{noise::is_hidden_message, prose::prose_markdown};
+    let message: ChatMessage = serde_json::from_value(row.clone()).ok()?;
+    let (from, words) = match message.role {
+        ChatRole::User if is_own_prompt(&message) => ("user", shown_text(&message)),
+        ChatRole::Assistant if !is_hidden_message(&message) => {
+            ("agent", prose_markdown(&message.blocks))
+        }
         _ => return None,
     };
-    let blocks = message["blocks"].as_array()?;
-    let words: Vec<&str> = blocks
-        .iter()
-        .filter(|block| block["type"] == "text")
-        .filter_map(|block| text(block, "text"))
-        .collect();
-    let words = words.join("\n\n");
+    let words = words.trim().to_string();
     let long = words.chars().count();
     let words = if long > MESSAGE_CHARS {
         let end: String = words.chars().skip(long - MESSAGE_CHARS).collect();
@@ -99,7 +100,7 @@ fn said(message: &Value) -> Option<Value> {
     } else {
         words
     };
-    let at = message["timestamp"]
+    let at = row["timestamp"]
         .as_i64()
         .and_then(chrono::DateTime::from_timestamp_millis)
         .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
@@ -200,7 +201,14 @@ pub(super) fn search_chats(
         })
         .take(count)
         .collect();
-    Ok(json!({ "found": found }))
+    let mut answer = json!({ "found": found });
+    let own = reach.projects.len();
+    if places.len() == SEARCHES_MAX && own > SEARCHES_MAX {
+        answer["note"] = json!(format!(
+            "Only {SEARCHES_MAX} of {own} projects were searched. Name a project to search another one."
+        ));
+    }
+    Ok(answer)
 }
 
 /// Whether an Inbox row is a question an app may answer in its own name: no approval, no request
@@ -289,4 +297,27 @@ pub(super) fn list_automations(
         }));
     }
     Ok(json!({ "automations": automations }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_chat_shows_as_its_own_goes_out() {
+        let row = |role: &str, text: &str| {
+            json!({
+                "id": "m", "role": role, "source": "transcript", "timestamp": 1_798_000_000_000_i64,
+                "blocks": [{ "type": "text", "text": text }],
+            })
+        };
+        let words = |row: Value| said(&row).map(|said| said["text"].as_str().unwrap().to_string());
+        let held = "Go on with the checkout.\n\n<ghostex-system>\nHeld for you: the diary project is done.\n</ghostex-system>";
+        let shown = words(row("user", held));
+        assert_eq!(shown.as_deref(), Some("Go on with the checkout."));
+        let note = "<ghostex-system>\nHeld for you: the diary project is done.\n</ghostex-system>";
+        assert_eq!(words(row("user", note)), None);
+        let reply = words(row("assistant", "All tests pass."));
+        assert_eq!(reply.as_deref(), Some("All tests pass."));
+    }
 }

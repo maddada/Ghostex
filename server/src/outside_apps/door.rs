@@ -111,6 +111,8 @@ pub(crate) struct Runtime {
     counts: Mutex<Counts>,
     tell: Box<dyn Fn(Note) + Send + Sync>,
     pub(super) messages: super::send::Messages,
+    /// Each app's turn to read something (`turn_to_look`).
+    turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The gxserver the tools work in, once it runs.
     state: OnceLock<Weak<AppState>>,
 }
@@ -129,8 +131,16 @@ impl Runtime {
             counts: Mutex::new(Counts::default()),
             tell,
             messages: super::send::Messages::default(),
+            turns: Mutex::default(),
             state: OnceLock::new(),
         }
+    }
+
+    pub(super) fn turn_to_look(&self, app_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        locked(&self.turns)
+            .entry(app_id.to_string())
+            .or_default()
+            .clone()
     }
 
     pub(crate) fn work_in(&self, state: &Arc<AppState>) {

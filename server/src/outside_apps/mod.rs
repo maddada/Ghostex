@@ -22,5 +22,5 @@ mod tools;
 
 pub(crate) use door::is_door_port;
 pub(crate) use http::{handle_outside_apps_http, OUTSIDE_APPS_ENDPOINT};
-pub(crate) use send::{approved, denied, is_moot, native_takes, terminal_takes};
+pub(crate) use send::{approved, denied, is_moot, may_go_on, native_takes, terminal_takes};
 pub(crate) use service::{Service, CHANGED_EVENT_TYPE};

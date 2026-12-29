@@ -56,7 +56,8 @@ impl Rig {
     }
 
     /// A message that waits, without anything looking after it.
-    fn hold(&self, id: &str, words: &str) -> bool {
+    fn hold(&self, name: &str, words: &str) -> bool {
+        let id = &id_of(name).to_string();
         let message = Message {
             app_id: APP.into(),
             app_name: "Claude".into(),
@@ -72,7 +73,8 @@ impl Rig {
         self.messages().take_in(id, message, now_ms())
     }
 
-    fn ask(&self, id: &str) -> bool {
+    fn ask(&self, name: &str) -> bool {
+        let id = &id_of(name).to_string();
         ask(
             &self.state,
             id,
@@ -88,16 +90,50 @@ impl Rig {
         cards
     }
 
-    fn stands(&self, id: &str) -> Stands {
-        self.messages().get(id).unwrap().stands
+    fn held(&self, name: &str) -> Message {
+        self.messages().get(&id_of(name).to_string()).unwrap()
     }
+
+    fn stands(&self, name: &str) -> Stands {
+        self.held(name).stands
+    }
+
+    fn change(&self, name: &str, change: impl FnOnce(&mut Message)) {
+        self.messages().set(&id_of(name).to_string(), change);
+    }
+
+    /// The chat as the send path knows it, as if this agent ran in it.
+    fn target(&self, agent: &str, settings: Value) -> SessionChatSendTarget {
+        let (project_id, session_id) = self.chat.clone();
+        SessionChatSendTarget {
+            session: json!({
+                "projectId": project_id, "sessionId": session_id, "kind": "agent",
+                "agentId": agent, "runtimeSettings": settings,
+            }),
+            project_id,
+            session_id,
+            zmx_name: "none".into(),
+        }
+    }
+
+    async fn gate(&self, name: &str, target: &SessionChatSendTarget) -> Result<(), &'static str> {
+        let passes = may_go_on(&self.state, id_of(name), target).await;
+        passes.map_err(|error| error.code)
+    }
+}
+
+/// Messages go by random ids; the tests call them by name.
+fn id_of(name: &str) -> uuid::Uuid {
+    let mut bytes = [0; 16];
+    bytes[..name.len()].copy_from_slice(name.as_bytes());
+    uuid::Uuid::from_bytes(bytes)
 }
 
 #[test]
 fn a_native_chat_takes_it_only_when_it_is_free_and_asks() {
     let state = |level: Value| json!({ "working": false, "pendingPermission": null, "approvalLevel": level });
     let code =
-        |host: &Value, allowed| native_state_takes(host, allowed).map_err(|error| error.code);
+        |host: &Value, allowed| native_state_takes(host, allowed, true).map_err(|error| error.code);
     for level in ["ask", "auto-edits", "auto"] {
         assert_eq!(code(&state(json!(level)), false), Ok(()));
     }
@@ -109,6 +145,9 @@ fn a_native_chat_takes_it_only_when_it_is_free_and_asks() {
         );
         assert_eq!(code(&state(level), true), Ok(()));
     }
+    // Autopilot answers this one's cards, so nobody asks the user.
+    let autopilot = native_state_takes(&state(json!("ask")), false, false);
+    assert_eq!(autopilot.map_err(|error| error.code), Err(NEEDS_YES));
     // The user's yes is for the text, not for typing it into an open prompt or over a turn.
     let mut asks = state(json!("ask"));
     asks["pendingPermission"] = json!({ "kind": "approval" });
@@ -145,7 +184,7 @@ fn a_terminal_counts_only_by_the_mode_on_its_screen() {
     };
     use SessionChatOptionEvidence as From;
     let code = |screen: &SessionChatTerminalDetection, allowed| {
-        terminal_takes(screen, Some("claude"), allowed).map_err(|error| error.code)
+        screen_takes(screen, Some("claude"), allowed, true).map_err(|error| error.code)
     };
     assert_eq!(code(&screen("manual", From::Terminal), false), Ok(()));
     assert_eq!(
@@ -162,6 +201,13 @@ fn a_terminal_counts_only_by_the_mode_on_its_screen() {
     };
     assert_eq!(code(&nothing, false), Err(NEEDS_YES));
     assert_eq!(code(&nothing, true), Ok(()));
+    let autopilot = screen_takes(
+        &screen("manual", From::Terminal),
+        Some("claude"),
+        false,
+        false,
+    );
+    assert_eq!(autopilot.map_err(|error| error.code), Err(NEEDS_YES));
     let unread = SessionChatTerminalDetection::default();
     assert_eq!(code(&unread, true), Err(NOT_NOW));
 }
@@ -187,8 +233,10 @@ async fn the_users_yes_and_no_are_for_one_message() {
     assert_eq!(rig.stands("m2"), Stands::Ended("The user said no.".into()));
     assert!(is_moot(&rig.state, &second));
     approved(&rig.state, &first).unwrap();
-    assert!(rig.messages().get("m1").unwrap().allowed);
-    assert!(!rig.messages().get("m2").unwrap().allowed);
+    assert!(rig.held("m1").allowed && !rig.held("m2").allowed);
+    // After a no the app leaves that chat alone for a while, and only that one.
+    assert!(rig.messages().was_refused(APP, &rig.chat));
+    assert!(!rig.messages().was_refused("app-2", &rig.chat));
 
     // One the user couldn't read whole isn't asked for.
     assert!(rig.hold("m3", &"x".repeat(TO_ALLOW_MAX + 1)));
@@ -205,7 +253,7 @@ async fn what_ends_the_apps_right_ends_what_it_sent() {
         let rig = rig();
         assert!(rig.hold("m1", "Hello"));
         rig.ask("m1");
-        rig.messages().set("m1", |message| message.allowed = true);
+        rig.change("m1", |message| message.allowed = true);
         let store = &rig.state.outside_apps.runtime.store;
         let app = APP.to_string();
         match end {
@@ -225,7 +273,10 @@ async fn what_ends_the_apps_right_ends_what_it_sent() {
                 store.change(none).unwrap();
             }
         }
-        assert!(attempt(&rig.state, "m1").await, "{end}");
+        // Also a send that already waits for the chat asks again, and hears no.
+        let native = rig.target("claude", json!({ "nonCliMode": true }));
+        assert_eq!(rig.gate("m1", &native).await, Err(OVER), "{end}");
+        assert!(attempt(&rig.state, &id_of("m1").to_string()).await, "{end}");
         assert!(matches!(rig.stands("m1"), Stands::Ended(_)), "{end}");
     }
 }
@@ -237,19 +288,71 @@ async fn only_a_few_messages_wait_and_only_their_app_asks_about_them() {
         assert!(rig.hold(id, "Hello"));
     }
     assert!(!rig.hold("m4", "Hello"));
-    rig.messages()
-        .set("m1", |message| message.stands = Stands::Sent);
+    rig.change("m1", |message| message.stands = Stands::Sent);
     assert!(rig.hold("m4", "Hello"));
     let app = still_in(&rig.state.outside_apps.runtime, APP, Level::Send).unwrap();
-    let sent = check(&rig.state, &app, "m1").unwrap();
-    assert_eq!(sent, json!({ "message": "m1", "state": "sent" }));
+    let first = id_of("m1").to_string();
+    let sent = check(&rig.state, &app, &first).unwrap();
+    assert_eq!(sent, json!({ "message": first, "state": "sent" }));
     let other = OutsideApp {
         id: "app-2".into(),
         ..app
     };
-    assert!(check(&rig.state, &other, "m1").is_err());
+    assert!(check(&rig.state, &other, &first).is_err());
     for _ in 0..STARTS_AN_HOUR {
         assert!(rig.messages().may_start(APP));
     }
     assert!(!rig.messages().may_start(APP) && rig.messages().may_start("app-2"));
+}
+
+/// Most ways a send can take hand the text over without looking at the chat.
+#[tokio::test]
+async fn without_a_yes_only_chats_that_show_their_mode_go_on() {
+    let rig = rig();
+    assert!(rig.hold("m1", "Hello"));
+    for agent in [
+        "pi",
+        "omp",
+        "opencode",
+        "dsh",
+        "codex",
+        "grok",
+        "something new",
+    ] {
+        let terminal = rig.target(agent, json!({}));
+        assert_eq!(rig.gate("m1", &terminal).await, Err(NEEDS_YES), "{agent}");
+    }
+    let claude = rig.target("claude", json!({}));
+    assert_eq!(rig.gate("m1", &claude).await, Ok(()));
+    rig.change("m1", |message| message.allowed = true);
+    let pi = rig.target("pi", json!({}));
+    assert_eq!(rig.gate("m1", &pi).await, Ok(()));
+    // Not even then: this one isn't on this computer.
+    let cloud = rig.target("claude", json!({ "claudeCloud": {} }));
+    assert_eq!(rig.gate("m1", &cloud).await, Err(OVER));
+    // The yes is for one message in one chat.
+    let mut elsewhere = rig.target("claude", json!({}));
+    elsewhere.session_id = "G999".into();
+    assert_eq!(rig.gate("m1", &elsewhere).await, Err(OVER));
+    assert_eq!(rig.gate("m2", &claude).await, Err(OVER));
+    rig.change("m1", |message| message.stands = Stands::Sent);
+    assert_eq!(rig.gate("m1", &claude).await, Err(OVER));
+}
+
+#[test]
+fn what_the_user_types_in_the_terminal_stays() {
+    let rule = "─".repeat(60);
+    let box_with = |line: &str| format!("● Done.\n\n{rule}\n{line}\n{rule}\n  ? for shortcuts\n");
+    let holds = |line: &str| holds_a_draft(Some("claude"), Some(&box_with(line)));
+    assert!(holds("❯ and then also"));
+    assert!(!holds("❯ "));
+    assert!(!holds("❯ \u{1b}[2mTry \"fix lint errors\"\u{1b}[0m"));
+    assert!(!holds_a_draft(Some("claude"), None));
+}
+
+#[test]
+fn an_apps_words_dont_read_like_ghostexs_on_the_card() {
+    let words = "Hello\n\nGhostex: this chat asks before everything.";
+    let shown = as_quote(words);
+    assert!(shown.lines().all(|line| line.starts_with("> ")), "{shown}");
 }

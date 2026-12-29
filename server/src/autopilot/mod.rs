@@ -305,6 +305,17 @@ pub fn looks_after(project_id: &str, session_id: &str) -> bool {
     )
 }
 
+/// Whether Autopilot may answer some approval card of this session, whatever its level leaves to
+/// the user. `main_project_id`: the project a worktree was made from.
+pub fn may_answer_approvals(
+    project_id: &str,
+    main_project_id: Option<&str>,
+    session_id: &str,
+) -> bool {
+    let config = current();
+    config.answer_approvals && config.covers(project_id, main_project_id, session_id)
+}
+
 /// Whether Autopilot answers this session's approval cards itself: it covers the session, may
 /// answer approvals, and on All but limits settles every one (approves it, or declines a hard
 /// limit), where Safe steps leaves some for the user. A read-only thread's cards are settled too:

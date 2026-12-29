@@ -8,6 +8,7 @@
 //!
 //! CDXC:OutsideApps 2026-12-30 WHY:
 //! A queued message would go out later, when the chat may skip permissions that it still asked for when the message came. So what counts is the mode at the moment the text is handed over: a Native chat's agent is asked for it, a terminal's own mode line is read from the same screen the text is typed on, and what a chat was started with, or last reported, counts as unknown.
+//! A send has more ways out than those two (OpenCode's own server, Pi's and DeepSeek's channels, boxes, Claude cloud), and none of the others looks at the chat. So `may_go_on` stands before all of them and refuses by default: without the user's yes only a Native chat and Claude Code's screen go on, each to its own closer look. A chat whose approvals Autopilot answers counts as one that doesn't ask, because nobody asks the user there.
 //! SEE-ALSO: server/src/session_chat_queue_runtime/send.rs (`SessionChatMessageSource::OutsideApp`).
 
 use std::collections::HashMap;
@@ -37,19 +38,35 @@ const STARTS_AN_HOUR: usize = 10;
 /// How long one waits, and how long its end can be asked for after that.
 const WAITS_MS: i64 = 10 * 60 * 1000;
 const LOOK_EVERY: Duration = Duration::from_secs(2);
-/// How long a call waits for a message to arrive before it answers "waiting".
-const FIRST_LOOKS: u32 = 3;
+/// How long a call watches a message before it answers "waiting".
+const WATCHES: Duration = Duration::from_secs(5);
+/// After "Don't send" nothing of that app goes to that chat for so long.
+const NO_COUNTS_MS: i64 = 10 * 60 * 1000;
 /// The longest text the user is asked to allow: they have to read it whole.
 const TO_ALLOW_MAX: usize = 4_000;
+
+const NOT_CONFIRMED: &str = "The chat didn't confirm it. Read the chat before you send it again.";
 
 const RESUME: &str = "outsideAppMessage";
 /// A chat that has to be asked for the user's yes first.
 const NEEDS_YES: &str = "outsideAppNeedsYes";
 /// A chat that doesn't take the text right now.
 const NOT_NOW: &str = "outsideAppNotNow";
+/// The message is over: the app may not send there any more, or the chat never takes it.
+const OVER: &str = "outsideAppOver";
+/// What a send answers when nothing of the text left Ghostex yet, so it may be tried again. Every
+/// other error may come after some of it was typed.
+const NOTHING_SENT: [&str; 5] = [
+    NOT_NOW,
+    crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
+    crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY,
+    crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT,
+    "composerNotReady",
+];
 
 const WAITS_FOR_CHAT: &str = "It waits until the chat is free.";
 const WAITS_FOR_PROMPT: &str = "The chat waits for an answer of the user. It goes in after that.";
+const WAITS_FOR_DRAFT: &str = "The user is typing in the chat's terminal. It goes in after that.";
 const WAITS_FOR_YES: &str = "The user has to allow this message first: they were asked in Ghostex.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +101,8 @@ pub(crate) struct Messages {
     all: Mutex<HashMap<String, Message>>,
     /// When which app started a chat, for the last hour.
     starts: Mutex<Vec<(String, i64)>>,
+    /// Which app the user said no to in which chat, and when.
+    refused: Mutex<Vec<(String, (String, String), i64)>>,
 }
 
 impl Messages {
@@ -116,6 +135,17 @@ impl Messages {
         true
     }
 
+    fn note_no(&self, app_id: &str, chat: (String, String)) {
+        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+        refused.push((app_id.to_string(), chat, now_ms()));
+    }
+
+    fn was_refused(&self, app_id: &str, chat: &(String, String)) -> bool {
+        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+        refused.retain(|(.., at)| now_ms() < at + NO_COUNTS_MS);
+        refused.iter().any(|(id, of, _)| id == app_id && of == chat)
+    }
+
     /// Takes the message in unless too many of its app wait already.
     fn take_in(&self, id: &str, message: Message, now: i64) -> bool {
         let mut all = self.lock();
@@ -131,6 +161,10 @@ impl Messages {
     }
 }
 
+fn chat_of(message: &Message) -> (String, String) {
+    (message.project_id.clone(), message.session_id.clone())
+}
+
 fn error(code: &'static str, message: &str) -> DomainStateError {
     DomainStateError {
         code,
@@ -143,26 +177,87 @@ fn level_asks(level: Option<&str>) -> bool {
     matches!(level, Some("ask" | "auto-edits" | "auto"))
 }
 
+/// The message as it is held now and the chat it is for, when it may still go there.
+async fn as_of_now(
+    state: &AppState,
+    id: uuid::Uuid,
+    target: &SessionChatSendTarget,
+) -> Result<(Message, Look), DomainStateError> {
+    let over = |why: &str| error(OVER, why);
+    let message = state.outside_apps.runtime.messages.get(&id.to_string());
+    let message = message
+        .filter(|message| matches!(message.stands, Stands::Waiting(_)))
+        .filter(|message| {
+            (&message.project_id, &message.session_id) == (&target.project_id, &target.session_id)
+        })
+        .ok_or_else(|| over("This message is over."))?;
+    let (known, one) = (state.clone(), message.clone());
+    let looked = tokio::task::spawn_blocking(move || look(&known, &one)).await;
+    let chat = looked.map_err(|_| error(NOT_NOW, WAITS_FOR_CHAT))?;
+    Ok((message, chat.map_err(|why| over(&why))?))
+}
+
+/// The gate before every way a send can take. Without the user's yes only a Native chat and Claude
+/// Code's screen pass, for a closer look of their own right before the text goes over.
+pub(crate) async fn may_go_on(
+    state: &AppState,
+    id: uuid::Uuid,
+    target: &SessionChatSendTarget,
+) -> Result<(), DomainStateError> {
+    let (message, chat) = as_of_now(state, id, target).await?;
+    let row = &target.session;
+    // Their first message makes the computer they run on, or goes to Claude's own servers.
+    if crate::agentbox::pending_session_agentbox(row).is_some()
+        || row["runtimeSettings"]["claudeCloud"].is_object()
+    {
+        return Err(error(OVER, "This chat doesn't take messages from apps."));
+    }
+    if chat.prompt_open {
+        return Err(error(NOT_NOW, WAITS_FOR_PROMPT));
+    }
+    if chat.working {
+        return Err(error(NOT_NOW, WAITS_FOR_CHAT));
+    }
+    let native = crate::acp::session_is_acp(row)
+        || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some();
+    let agent = crate::session_chat_composer::session_chat_composer_agent_id(row)
+        .or_else(|| crate::session_chat_follower::session_chat_agent_for_session(row));
+    if message.allowed || passes_by_itself(&chat, native, agent.as_deref()) {
+        Ok(())
+    } else {
+        Err(error(NEEDS_YES, WAITS_FOR_YES))
+    }
+}
+
+/// Whether a chat may show by its own mode that it asks the user.
+fn passes_by_itself(chat: &Look, native: bool, agent: Option<&str>) -> bool {
+    !chat.coordinates && !chat.on_autopilot && (native || agent == Some("claude"))
+}
+
 /// Whether a Native chat takes an app's text now. Its agent answers for itself.
 pub(crate) async fn native_takes(
+    state: &AppState,
+    id: uuid::Uuid,
     target: &SessionChatSendTarget,
-    allowed: bool,
 ) -> Result<(), DomainStateError> {
+    let (message, chat) = as_of_now(state, id, target).await?;
     let (project, session) = (target.project_id.clone(), target.session_id.clone());
     let look = move || crate::acp::channel::channel_state_fresh(&project, &session);
     let host = tokio::task::spawn_blocking(look).await.ok().flatten();
     let host = host.ok_or_else(|| error(NOT_NOW, WAITS_FOR_CHAT))?;
-    native_state_takes(&host, allowed)
+    let asks = passes_by_itself(&chat, true, None);
+    native_state_takes(&host, message.allowed, asks)
 }
 
-fn native_state_takes(host: &Value, allowed: bool) -> Result<(), DomainStateError> {
+/// `asks`: nobody but the user answers what the chat asks.
+fn native_state_takes(host: &Value, allowed: bool, asks: bool) -> Result<(), DomainStateError> {
     if !host["pendingPermission"].is_null() {
         return Err(error(NOT_NOW, WAITS_FOR_PROMPT));
     }
     if host["working"] != json!(false) {
         return Err(error(NOT_NOW, WAITS_FOR_CHAT));
     }
-    if !allowed && !level_asks(host["approvalLevel"].as_str()) {
+    if !allowed && !(asks && level_asks(host["approvalLevel"].as_str())) {
         return Err(error(NEEDS_YES, WAITS_FOR_YES));
     }
     Ok(())
@@ -170,10 +265,36 @@ fn native_state_takes(host: &Value, allowed: bool) -> Result<(), DomainStateErro
 
 /// The same for a terminal, from the screen the text is about to be typed on. Only Claude Code
 /// shows its mode there all the time; every other agent counts as unknown.
-pub(crate) fn terminal_takes(
+pub(crate) async fn terminal_takes(
+    state: &AppState,
+    id: uuid::Uuid,
+    target: &SessionChatSendTarget,
+    screen: &SessionChatTerminalDetection,
+    agent: Option<&str>,
+) -> Result<(), DomainStateError> {
+    let (message, chat) = as_of_now(state, id, target).await?;
+    let asks = passes_by_itself(&chat, false, agent);
+    screen_takes(screen, agent, message.allowed, asks)?;
+    // Typing the text clears the input box first, also what the user is writing in it.
+    let shown = crate::session_chat_send::capture_session_terminal_text_vt(&target.zmx_name).await;
+    if holds_a_draft(agent, shown.as_deref()) {
+        return Err(error(NOT_NOW, WAITS_FOR_DRAFT));
+    }
+    Ok(())
+}
+
+fn holds_a_draft(agent: Option<&str>, screen: Option<&str>) -> bool {
+    let input = agent.zip(screen).and_then(|(agent, screen)| {
+        crate::session_chat_composer::session_chat_composer_input(agent, screen)
+    });
+    input.is_some_and(|input| !input.is_empty())
+}
+
+fn screen_takes(
     screen: &SessionChatTerminalDetection,
     agent: Option<&str>,
     allowed: bool,
+    asks: bool,
 ) -> Result<(), DomainStateError> {
     if screen.prompt.is_some() || screen.composer.waits_on_question() {
         return Err(error(NOT_NOW, WAITS_FOR_PROMPT));
@@ -183,14 +304,14 @@ pub(crate) fn terminal_takes(
     }
     let options = screen.options.as_ref();
     let mode = options.and_then(|options| options.selection.mode.as_ref());
-    let asks = mode.is_some_and(|mode| {
+    let mode_asks = mode.is_some_and(|mode| {
         mode.source == SessionChatOptionEvidence::Terminal
             && matches!(
                 mode.value.as_str(),
                 "manual" | "plan" | "accept-edits" | "auto"
             )
     });
-    if allowed || asks {
+    if allowed || (asks && mode_asks) {
         Ok(())
     } else {
         Err(error(NEEDS_YES, WAITS_FOR_YES))
@@ -204,6 +325,8 @@ struct Look {
     prompt_open: bool,
     /// A coordinator hands what it is told on to other chats, whatever its own mode is.
     coordinates: bool,
+    /// Autopilot answers its approval cards, so it asks nobody.
+    on_autopilot: bool,
     title: String,
 }
 
@@ -219,7 +342,16 @@ fn look(state: &AppState, message: &Message) -> Result<Look, String> {
     let now = chrono::Utc::now().to_rfc3339();
     let coordinator =
         crate::coordinators::read_coordinator(&reach.db, &message.project_id, &message.session_id);
+    let main = reach
+        .project(&message.project_id)
+        .and_then(crate::autopilot::main_project_of);
+    let on_autopilot = crate::autopilot::may_answer_approvals(
+        &message.project_id,
+        main.as_deref(),
+        &message.session_id,
+    );
     Ok(Look {
+        on_autopilot,
         asleep: lifecycle != "running",
         working: crate::presentation::presentation_activity(&row, &now) == "working",
         prompt_open: crate::session_approval::session_awaits_answer(&row)
@@ -259,7 +391,7 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
     if chat.prompt_open {
         return wait(WAITS_FOR_PROMPT);
     }
-    if chat.coordinates && !message.allowed {
+    if (chat.coordinates || chat.on_autopilot) && !message.allowed {
         return ask(state, id, &message, &chat.title);
     }
     if chat.asleep {
@@ -276,9 +408,10 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
     if chat.working {
         return wait(WAITS_FOR_CHAT);
     }
-    let source = SessionChatMessageSource::OutsideApp {
-        allowed: message.allowed,
+    let Ok(known) = uuid::Uuid::parse_str(id) else {
+        return true;
     };
+    let source = SessionChatMessageSource::OutsideApp(known);
     let sent = send_session_chat_message_internal(
         state,
         &message.project_id,
@@ -294,14 +427,17 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
             true
         }
         Err(error) if error.code == NEEDS_YES => ask(state, id, &message, &chat.title),
-        // It may have arrived, so it isn't sent a second time.
-        Err(error) if error.code == "deliveryUnconfirmed" => {
-            end("The chat didn't confirm it. Read the chat before you send it again.".into())
-        }
+        Err(error) if error.code == OVER => end(error.message),
         Err(error) if error.code == crate::session_chat_send::SESSION_CHAT_PROMPT_WAITING_CODE => {
             wait(WAITS_FOR_PROMPT)
         }
-        Err(_) => wait(WAITS_FOR_CHAT),
+        Err(error) if NOTHING_SENT.contains(&error.code) => wait(match error.message.as_str() {
+            WAITS_FOR_PROMPT => WAITS_FOR_PROMPT,
+            WAITS_FOR_DRAFT => WAITS_FOR_DRAFT,
+            _ => WAITS_FOR_CHAT,
+        }),
+        // It may have arrived, or the user stopped it, so it isn't sent a second time.
+        Err(_) => end(NOT_CONFIRMED.into()),
     }
 }
 
@@ -324,8 +460,8 @@ fn ask(state: &AppState, id: &str, message: &Message, title: &str) -> bool {
     if message.card.is_none() {
         let summary = format!("Let the app \"{}\" write in \"{title}\"?", message.app_name);
         let detail = format!(
-            "What this chat does then may happen without asking you. The message:\n\n{}",
-            message.words
+            "What this chat does then may happen without asking you. The app wrote:\n\n{}",
+            as_quote(&message.words)
         );
         let left = (message.until_ms - now_ms()).max(1_000) as u64;
         let mut action = ActionRequest::new(SensitiveAction::OutsideAppMessage, summary)
@@ -352,6 +488,12 @@ fn ask(state: &AppState, id: &str, message: &Message, title: &str) -> bool {
     false
 }
 
+/// Every line behind a mark, so that no words of an app read like Ghostex's own.
+fn as_quote(words: &str) -> String {
+    let lines: Vec<String> = words.lines().map(|line| format!("> {line}")).collect();
+    lines.join("\n")
+}
+
 fn message_of(state: &AppState, request: &ApprovalRequest) -> Option<String> {
     let kept = state.security.approvals.resume_of(&request.id, RESUME)?;
     kept["message"].as_str().map(str::to_string)
@@ -369,9 +511,12 @@ pub(crate) fn approved(state: &AppState, request: &ApprovalRequest) -> Result<()
 
 pub(crate) fn denied(state: &AppState, request: &ApprovalRequest) {
     if let Some(id) = message_of(state, request) {
+        let messages = &state.outside_apps.runtime.messages;
+        if let Some(message) = messages.get(&id) {
+            messages.note_no(&message.app_id, chat_of(&message));
+        }
         let no = Stands::Ended("The user said no.".into());
-        let runtime = &state.outside_apps.runtime;
-        runtime.messages.set(&id, |message| message.stands = no);
+        messages.set(&id, |message| message.stands = no);
     }
 }
 
@@ -383,10 +528,10 @@ pub(crate) fn is_moot(state: &AppState, request: &ApprovalRequest) -> bool {
     !message.is_some_and(|message| matches!(message.stands, Stands::Waiting(_)))
 }
 
-/// Looks after a message until it is over.
+/// Looks after a message until it is over. In a task of its own from the start: the app's call may
+/// end at any moment, and a send cut off in the middle leaves half a text in the chat.
 async fn see_through(state: Arc<AppState>, id: String) {
     let mut every = crate::ticks::steady_interval(LOOK_EVERY);
-    every.tick().await;
     loop {
         every.tick().await;
         if attempt(&state, &id).await {
@@ -409,7 +554,8 @@ fn say(id: &str, stands: &Stands) -> Value {
 }
 
 /// Takes an app's words for a chat it reaches, and answers how they stand a moment later. `first`:
-/// the first message of a chat the app just started, whose agent takes a while to come up.
+/// the first message of a chat the app just started, whose agent takes longer to come up than a
+/// call should.
 pub(super) async fn hand_over(
     state: &Arc<AppState>,
     app: &OutsideApp,
@@ -432,24 +578,24 @@ pub(super) async fn hand_over(
         allowed: false,
     };
     let messages = &state.outside_apps.runtime.messages;
+    if messages.was_refused(&message.app_id, &chat_of(&message)) {
+        return Err("The user said no to a message of yours in this chat. Don't send there for the next 10 minutes.".into());
+    }
     if !messages.take_in(&id, message, now) {
         return Err(format!(
             "{WAITING_MAX} of your messages wait already. Look at them with check_message first."
         ));
     }
-    let mut over = false;
-    for _ in 0..if first { 0 } else { FIRST_LOOKS } {
-        over = attempt(state, &id).await;
-        let asked = messages
-            .get(&id)
-            .is_none_or(|message| message.card.is_some());
-        if over || asked {
+    tokio::spawn(see_through(state.clone(), id.clone()));
+    let began = std::time::Instant::now();
+    while !first && began.elapsed() < WATCHES {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let settled = messages.get(&id).is_none_or(|message| {
+            message.card.is_some() || !matches!(message.stands, Stands::Waiting(_))
+        });
+        if settled {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(700)).await;
-    }
-    if !over {
-        tokio::spawn(see_through(state.clone(), id.clone()));
     }
     let stands = messages.get(&id).map(|message| message.stands);
     stands.map_or_else(|| Err("Try again.".into()), |stands| Ok(say(&id, &stands)))

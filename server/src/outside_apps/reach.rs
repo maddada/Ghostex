@@ -25,6 +25,29 @@ fn is_normal(project: &Value) -> bool {
         || crate::gbots::gbots_project_bot_id(project).is_some())
 }
 
+/// The normal projects of this computer, for the window that offers them. Blocking.
+pub(super) fn offered(state: &AppState) -> Result<Vec<Value>, String> {
+    let failed = "Ghostex couldn't read its projects. Try again.";
+    let db = open_gxserver_database(&state.paths).map_err(|_| failed.to_string())?;
+    let projects = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .list_projects_without_session_history()
+        .map_err(|_| failed.to_string())?;
+    let normal = projects.iter().filter(|project| is_normal(project));
+    let rows = normal.filter(|project| project["isRecentProject"] != Value::Bool(true));
+    Ok(rows
+        .map(|row| serde_json::json!({ "id": text(row, "projectId"), "name": name_of(row) }))
+        .collect())
+}
+
+fn name_of(project: &Value) -> Option<&str> {
+    let name = text(project, "name");
+    if name.is_empty() {
+        text(project, "path").rsplit(['/', '\\']).next()
+    } else {
+        Some(name)
+    }
+}
+
 /// The database and what the app reaches in it, read anew for every call.
 pub(super) struct Reach<'a> {
     pub(super) db: GxserverDatabase,
@@ -58,14 +81,7 @@ impl<'a> Reach<'a> {
     }
 
     pub(super) fn project_name(&self, id: &str) -> Option<&str> {
-        let project = self.project(id)?;
-        let name = text(project, "name");
-        let folder = || text(project, "path").rsplit(['/', '\\']).next();
-        if name.is_empty() {
-            folder()
-        } else {
-            Some(name)
-        }
+        name_of(self.project(id)?)
     }
 
     /// Whether a chat (its row) is one the app may see: in a project it reaches, and neither

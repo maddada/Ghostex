@@ -238,6 +238,12 @@ async fn dispatch(
     name: &str,
     arguments: &Value,
 ) -> Result<Value, String> {
+    // One look at a time for each app. One that takes too long keeps its turn until it is done.
+    let turn = state.outside_apps.runtime.turn_to_look(&app.id);
+    let turn = match level_of(name) {
+        Some(Level::Look) => Some(turn.lock_owned().await),
+        _ => None,
+    };
     match name {
         "read_chat" => return look::read_chat(state, app, arguments).await,
         "list_inbox" => return look::list_inbox(state, app, arguments).await,
@@ -252,12 +258,15 @@ async fn dispatch(
         _ => {}
     }
     let (state, name, arguments) = (state.clone(), name.to_string(), arguments.clone());
-    tokio::task::spawn_blocking(move || match name.as_str() {
-        "list_projects" => look::list_projects(&state, &app),
-        "list_chats" => look::list_chats(&state, &app, &arguments),
-        "search_chats" => look::search_chats(&state, &app, &arguments),
-        "list_automations" => look::list_automations(&state, &app, &arguments),
-        _ => Err("Unknown tool".into()),
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        match name.as_str() {
+            "list_projects" => look::list_projects(&state, &app),
+            "list_chats" => look::list_chats(&state, &app, &arguments),
+            "search_chats" => look::search_chats(&state, &app, &arguments),
+            "list_automations" => look::list_automations(&state, &app, &arguments),
+            _ => Err("Unknown tool".into()),
+        }
     })
     .await
     .unwrap_or_else(|_| Err("Something went wrong in Ghostex. Try again.".into()))

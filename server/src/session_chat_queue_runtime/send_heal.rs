@@ -1145,7 +1145,8 @@ async fn record_with_screen(
 
 /// The refusals the heal takes on: the terminal refused or never showed the message, or the
 /// input box could not be cleared. Account switches and their recovery sends run their own
-/// restart, and Empryo's uncleared box is an attached image only the user can remove.
+/// restart, an app's words are typed once (outside_apps/send.rs), and Empryo's uncleared box is an
+/// attached image only the user can remove.
 pub(super) fn heals_refused_send(
     error: &crate::session_chat_send::SessionChatSendError,
     source: SessionChatMessageSource,
@@ -1153,7 +1154,9 @@ pub(super) fn heals_refused_send(
 ) -> bool {
     if matches!(
         source,
-        SessionChatMessageSource::AutomaticRecovery | SessionChatMessageSource::AccountSwitch(_)
+        SessionChatMessageSource::AutomaticRecovery
+            | SessionChatMessageSource::AccountSwitch(_)
+            | SessionChatMessageSource::OutsideApp(_)
     ) || error.cancelled()
     {
         return false;
@@ -1318,7 +1321,7 @@ fn hold_as_startup_send(
     // An app's words wait outside the queue (outside_apps/send.rs).
     if matches!(
         source,
-        SessionChatMessageSource::AccountSwitch(_) | SessionChatMessageSource::OutsideApp { .. }
+        SessionChatMessageSource::AccountSwitch(_) | SessionChatMessageSource::OutsideApp(_)
     ) {
         return Err(restarting());
     }

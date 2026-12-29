@@ -158,7 +158,11 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
     }
     let op = params["op"].as_str().unwrap_or("read");
     match op {
-        "read" => return Ok(service.read()),
+        "read" => {
+            let mut answer = service.read();
+            answer["projects"] = offered(service).await?;
+            return Ok(answer);
+        }
         "off" => {
             let closed = service.switch_off().await;
             log(
@@ -231,6 +235,7 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
                 return Err(refused);
             }
             let mut answer = service.read();
+            answer["projects"] = offered(service).await?;
             answer["windowId"] = json!(id);
             // It was off: these come in again too, and the window says so.
             answer["letsInAgain"] = json!(again);
@@ -292,6 +297,16 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
         _ => return Err(bad(format!("Unknown operation '{op}'."))),
     }
     Ok(service.read())
+}
+
+/// The projects an app can be given.
+async fn offered(service: &Service) -> Result<Value, Not> {
+    let offered = service.off_thread(|runtime| {
+        let state = runtime.state();
+        state.map_or(Ok(Vec::new()), |state| super::reach::offered(&state))
+    });
+    let offered = offered.await.and_then(|offered| offered);
+    offered.map(Value::Array).map_err(failed)
 }
 
 fn not_opened(why: NotOpened) -> Not {
