@@ -13,6 +13,15 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
+/// [`when`] with its day or month in the app's language: "Fri 21:29".
+fn when_in_words(at: Option<&str>) -> String {
+    let at = when(at);
+    match at.split_once(' ') {
+        Some((day, time)) => format!("{} {time}", ghostex_i18n::tr(day)),
+        None => at,
+    }
+}
+
 impl AutopilotTab {
     /// Four numbers since Autopilot went on: what it did, how many sessions it kept moving, what
     /// it left for the user, and what failed. Shown once it has done something.
@@ -87,7 +96,11 @@ impl AutopilotTab {
             p,
             "Summary",
             Some(if on {
-                format!("Since Autopilot went on, {}.", when(since)).into()
+                ghostex_i18n::tr_args(
+                    "Since Autopilot went on, {time}.",
+                    &[("time", &when_in_words(since))],
+                )
+                .into()
             } else {
                 "The last 24 hours.".into()
             }),
@@ -107,12 +120,7 @@ impl AutopilotTab {
         let log = list(&view, "log");
         let summary = match log.first() {
             Some(entry) => {
-                let at = when(entry["at"].as_str());
-                // "Fri 21:29": the day in the app's language.
-                let at = match at.split_once(' ') {
-                    Some((day, time)) => format!("{} {time}", ghostex_i18n::tr(day)),
-                    None => at,
-                };
+                let at = when_in_words(entry["at"].as_str());
                 let title = format!("{} \u{b7} {at}", text(entry, "title"));
                 ghostex_i18n::tr_args("Latest: {title}", &[("title", &title)])
             }

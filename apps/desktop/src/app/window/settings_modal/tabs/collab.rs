@@ -480,14 +480,14 @@ impl CollabTab {
 
 fn ago(at_ms: i64) -> String {
     let minutes = (chrono::Utc::now().timestamp_millis() - at_ms).max(0) / 60_000;
+    let counted =
+        |text: &str, count: i64| ghostex_i18n::tr_args(text, &[("count", &count.to_string())]);
     match minutes {
-        0 => "just now".to_string(),
-        1..=59 => format!("{minutes} min ago"),
-        60..=1439 => format!("{} h ago", minutes / 60),
-        _ => format!(
-            "{} ago",
-            ghostex_gx_protocol::plural(minutes / 1440, "day", "days")
-        ),
+        0 => ghostex_i18n::tr("just now").to_string(),
+        1..=59 => counted("{count} min ago", minutes),
+        60..=1439 => counted("{count} h ago", minutes / 60),
+        1440..=2879 => ghostex_i18n::tr("1 day ago").to_string(),
+        _ => counted("{count} days ago", minutes / 1440),
     }
 }
 
@@ -532,7 +532,11 @@ impl CollabTab {
                     },
                 ),
                 (Some("joined"), _) => (named("{guest} joined"), ListItemStatus::Neutral, "Joined"),
-                (Some("left"), _) => (named("{guest} left"), ListItemStatus::Neutral, "Left"),
+                (Some("left"), _) => (
+                    named("{guest} left"),
+                    ListItemStatus::Neutral,
+                    "Left the chat",
+                ),
                 (Some("removed"), _) => (
                     named("{guest} was removed"),
                     ListItemStatus::Neutral,
@@ -541,8 +545,11 @@ impl CollabTab {
                 _ => continue,
             };
             let detail = format!(
-                "{what} \u{b7} {} \u{b7} {}",
-                entry["title"].as_str().unwrap_or("A chat"),
+                "{} \u{b7} {} \u{b7} {}",
+                ghostex_i18n::tr(what),
+                entry["title"]
+                    .as_str()
+                    .unwrap_or(ghostex_i18n::tr("A chat")),
                 ago(entry["atMs"].as_i64().unwrap_or_default())
             );
             out.push((title, detail, status));
