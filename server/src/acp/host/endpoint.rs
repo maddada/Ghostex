@@ -239,13 +239,14 @@ impl GxserverEndpoint {
             }
             params["sessionChatPrompt"] = prompt;
         }
-        self.held_id.report(params, |params| {
-            let body = json!({
-                "requestId": format!("acp-act-{}", now_ms()),
-                "params": params,
-            });
-            self.post_json("/api/ingestAgentHookEvent", body, Duration::from_secs(5))
-        })
+        self.held_id
+            .report(params, super::signals::told_to_end, |params| {
+                let body = json!({
+                    "requestId": format!("acp-act-{}", now_ms()),
+                    "params": params,
+                });
+                self.post_json("/api/ingestAgentHookEvent", body, Duration::from_secs(5))
+            })
     }
 
     pub(in crate::acp) fn ack(&self, id: &str, ok: bool, result: Value, error: Option<&str>) {
