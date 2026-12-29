@@ -497,6 +497,37 @@ async fn source_branch(context: &ProjectWorktreeOperationContext) -> Option<Stri
         .and_then(normalize_branch_name)
 }
 
+/// Whether the empty new chat a client left (`unused`) is empty still. `shownBy`: the keep-awake ids
+/// of that client, now and before each start since it made the chat. `cameBack`: there was such a
+/// start, so the agent has long been up, and words may wait in its terminal that no hook and no
+/// draft tells of. A chat made just now is not read: its agent often still starts, and it would
+/// never close.
+pub(in crate::server) async fn left_draft_is_unused(
+    state: &AppState,
+    params: &Map<String, Value>,
+    project_id: &str,
+    session_id: &str,
+) -> std::result::Result<bool, DomainStateError> {
+    let came_back = params.get("cameBack").and_then(Value::as_bool) == Some(true);
+    if came_back {
+        let (_, session) = read_draft(state, project_id, session_id)?;
+        if !empty_session_cleanup_runtime::agent_input_is_empty(&session).await {
+            return Ok(false);
+        }
+    }
+    let shown_by = params.get("shownBy").and_then(Value::as_array);
+    let shown_by = shown_by.into_iter().flatten().filter_map(Value::as_str);
+    let db = open_repository(state)?;
+    Ok(crate::empty_session_cleanup::draft_is_unused(
+        &db,
+        &DomainRepository::new(&db, state.metadata.server_id.as_str()),
+        project_id,
+        session_id,
+        &shown_by.collect::<Vec<_>>(),
+        came_back,
+    ))
+}
+
 /// `/api/draftWorktree {projectId, sessionId, targetProjectId?, light?, remember?, start?, finish?, folderBranch?}`.
 ///
 /// The answer is `{available, currentBranch, branches, worktrees, remembered, move}`; a `light`
@@ -525,6 +556,12 @@ pub(crate) async fn draft_worktree(
         // `moved`: the host started this draft's replacement in another project or machine, which
         // no move on this gxserver knows about.
         let moved = params.get("moved").and_then(Value::as_bool) == Some(true);
+        // `unused`: a client closes an empty new chat that was left, and nothing replaces it.
+        if params.get("unused").and_then(Value::as_bool) == Some(true)
+            && !left_draft_is_unused(state, params, &project_id, &session_id).await?
+        {
+            return Ok(json!({ "closed": false, "ownChat": false }));
+        }
         // What the chat box still holds, so the last letters need no save of their own first.
         let typed = params.get("typed").and_then(Value::as_object);
         let end = finish_draft_move(state, &project_id, &session_id, moved, typed);

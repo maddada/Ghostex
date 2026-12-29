@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::{
     agent_hooks::{
         install_agent_hooks, read_agent_hook_status, read_codex_hook_session_identities,
-        uninstall_agent_hooks,
+        uninstall_agent_hooks_for_server,
     },
     agents::{
         agent_metadata_title_revision, apply_created_session_identity,

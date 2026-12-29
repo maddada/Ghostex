@@ -132,6 +132,7 @@ pub mod multi_repo;
 pub(crate) mod native_mode_default;
 pub mod navigation_history;
 pub(crate) mod network_status;
+mod new_chat_openers;
 pub mod notification_feed;
 mod one_copy;
 pub(crate) use one_copy::one_copy;

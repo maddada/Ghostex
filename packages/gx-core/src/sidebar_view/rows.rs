@@ -413,6 +413,7 @@ pub(crate) fn session_row(
             .is_some_and(|attention| attention.handover_needs_you),
         agent_icon: agent_icon.map(str::to_string),
         session_kind: Some(session_kind),
+        is_plain_terminal: matches!(session.kind, SessionKind::Terminal) && agent_icon.is_none(),
         lifecycle_state: lifecycle_state.to_string(),
         is_native_chat: session.non_cli_mode,
         is_pinned: session.is_pinned || session.is_chief,

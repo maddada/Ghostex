@@ -17,6 +17,7 @@ pub(crate) mod reachability;
 mod registry;
 mod relay;
 mod relay_watch;
+mod saved_computers;
 mod scope;
 mod thread_scope;
 

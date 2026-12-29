@@ -350,7 +350,10 @@ page and the chat box, the Settings pages an extension hides (5.5: Shared
 Chats and Default Apps are hidden on a fresh home by design, so a release's
 smoke brief never lists them among the pages Settings shows), a model change
 on both, and (once their text lands) a phone step and a Windows and Linux
-pass. On a test server, Claude runs on one of the user's saved cswap accounts
+pass. **On m7-arch, `scripts/linux/screens-check.py` is required for every
+release** (step 8.1, user decision 2026-12-29): it runs the built Linux app on
+hidden Hyprland and KDE desktops with two screens and stops the release when a
+Live page or Settings opens out of sight. On a test server, Claude runs on one of the user's saved cswap accounts
 through `scripts/cswap-bridge.sh` (user decision 2026-12-08). It may restart the app itself. A
 crash or a typing failure **stops** the release (fix, rebuild, run every step
 again); every other failed step is a **warning** in the report, and a warning
