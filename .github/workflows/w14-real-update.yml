@@ -9,10 +9,10 @@ jobs:
   try:
     strategy:
       fail-fast: false
-      max-parallel: 1 # one Mac at a time: the release may need the others
       matrix:
         include:
           - { part: parts, os: macos-26 }
+          - { part: apart, os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
