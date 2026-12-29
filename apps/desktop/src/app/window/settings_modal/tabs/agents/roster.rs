@@ -50,10 +50,39 @@ fn custom_tag_color(p: &SettingsPalette) -> gpui::Rgba {
     }
 }
 
-/// Below this width of the list the two dropdowns take a line of their own.
-const WIDE_LIST: f32 = 760.0;
+/// Below this width of the list the two dropdowns take a line of their own: beside them and Update
+/// a version needs what is left.
+const WIDE_LIST: f32 = 820.0;
 /// The logo tile of a row and what is left of it, which the second line starts under.
 const NARROW_INDENT: f32 = 94.0;
+
+/// A row's second line, and what its tooltip says.
+pub(super) struct RowNote {
+    pub(super) line: String,
+    pub(super) words: String,
+}
+
+impl From<String> for RowNote {
+    fn from(line: String) -> Self {
+        Self {
+            words: line.clone(),
+            line,
+        }
+    }
+}
+
+impl RowNote {
+    /// `note` with `more` behind it, or `more` alone.
+    fn joined(note: Option<Self>, more: &str) -> Self {
+        match note {
+            Some(note) => Self {
+                line: format!("{} · {more}", note.line),
+                words: format!("{} · {more}", note.words),
+            },
+            None => more.to_string().into(),
+        }
+    }
+}
 
 /// A phrase in the middle of a line; only its first letter, since German nouns keep theirs.
 fn lower_first(text: &str) -> String {
@@ -269,7 +298,7 @@ impl AgentsTab {
         name: &str,
         icon: Option<&str>,
         tag: Option<AnyElement>,
-        note: Option<String>,
+        note: Option<RowNote>,
         faded: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -319,13 +348,13 @@ impl AgentsTab {
                             .id(SharedString::from(format!("agent-row-subtitle-{agent_id}")))
                             .min_w_0()
                             .overflow_hidden()
-                            .whitespace_nowrap()
+                            .line_clamp(2)
                             .text_ellipsis()
                             .text_size(px(13.0))
                             .line_height(px(18.5714))
                             .text_color(hsla(p.muted))
-                            .tooltip(wrapped_tooltip_text(note.clone()))
-                            .child(tr_text(note))
+                            .tooltip(wrapped_tooltip_text(note.words))
+                            .child(tr_text(note.line))
                     })),
             )
             .into_any_element()
@@ -386,24 +415,27 @@ impl AgentsTab {
         agent: &AgentButton,
         cli_agent: &str,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) -> Option<RowNote> {
         if !agent.enabled {
-            return Some(match &agent.last_used_at {
+            let off = match &agent.last_used_at {
                 Some(at) => format!(
                     "{} · {}",
                     ghostex_i18n::tr("Off"),
                     lower_first(&last_used_label(at))
                 ),
                 None => "Off".to_string(),
-            });
+            };
+            return Some(off.into());
         }
         if !agent.is_default {
             if agent.terminal_only && !self.terminal_agents_shown(cx) {
                 return Some(
-                    "Runs only in a terminal, and Settings > General hides those".to_string(),
+                    "Runs only in a terminal, and Settings > General hides those"
+                        .to_string()
+                        .into(),
                 );
             }
-            return Some(match agent.icon.as_deref() {
+            let works_like = match agent.icon.as_deref() {
                 Some("acp") => "Any ACP agent".to_string(),
                 icon => match super::model::default_agent_by_icon(icon) {
                     Some(default) => {
@@ -415,24 +447,19 @@ impl AgentsTab {
                         .filter(|command| !command.trim().is_empty())
                         .unwrap_or_else(|| "No command yet".to_string()),
                 },
-            });
+            };
+            return Some(works_like.into());
         }
         let mut note = self.cli_version_note(cli_agent);
         if agent.terminal_only {
-            note = Some(match note {
-                Some(note) => format!("{note} · {}", ghostex_i18n::tr("Terminal only")),
-                None => "Terminal only".to_string(),
-            });
+            note = Some(RowNote::joined(note, ghostex_i18n::tr("Terminal only")));
         }
         let memory_on = super::memory::memory_agent(&agent.agent_id).is_some_and(|memory_agent| {
             self.ensure_memory_status(cx);
             self.memory_warning(memory_agent)
         });
         if memory_on {
-            note = Some(match note {
-                Some(note) => format!("{note} · {}", ghostex_i18n::tr("Memory is on")),
-                None => "Memory is on".to_string(),
-            });
+            note = Some(RowNote::joined(note, ghostex_i18n::tr("Memory is on")));
         }
         note
     }
@@ -501,7 +528,8 @@ impl AgentsTab {
                 && supports_accept_all(&agent.agent_id, agent.icon.as_deref()))
             .then(|| self.permission_control(p, agent, ROW_PERMISSION_WIDTH, window, cx));
             let empty = model.is_none() && permission.is_none();
-            // With neither, the version line gets their room.
+            // Without a model the version line gets its room; What it may do keeps its own, so a
+            // model stays under its column's name. With neither, the line gets both.
             (!empty).then(|| {
                 h_flex()
                     .gap(px(ROW_CONTROL_GAP))
@@ -509,8 +537,10 @@ impl AgentsTab {
                         this.w_full().flex_wrap().pl(px(NARROW_INDENT)).pb(px(12.0))
                     })
                     .when(!narrow, |this| this.flex_shrink_0())
-                    .child(slot(ROW_MODEL_WIDTH, model))
-                    .child(slot(ROW_PERMISSION_WIDTH, permission))
+                    .children(model.map(|model| slot(ROW_MODEL_WIDTH, Some(model))))
+                    .when(!narrow || permission.is_some(), |this| {
+                        this.child(slot(ROW_PERMISSION_WIDTH, permission))
+                    })
             })
         });
         let pickers = pickers.flatten();

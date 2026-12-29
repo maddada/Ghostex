@@ -493,7 +493,7 @@ impl AgentsTab {
             &agent.name,
             agent.icon.as_deref(),
             super::roster::custom_tag(p, agent),
-            Some(note),
+            Some(note.into()),
             false,
             cx,
         );
