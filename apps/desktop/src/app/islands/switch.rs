@@ -127,7 +127,7 @@ pub(crate) struct Islands {
     /// Classic came back and the keyboard is still with what the strip last drew.
     keyboard_left_behind: bool,
     /// The new chats that were still unused when Ghostex quit, until the strip is there.
-    unused_at_quit: Vec<(SessionKey, String)>,
+    unused_at_quit: Vec<(SessionKey, Vec<String>)>,
 }
 
 /// Off on every system it isn't ready on (`READY_ON` in packages/settings-catalog/src/flow.rs).
@@ -224,10 +224,9 @@ impl GhostexGpuiApp {
 
     /// Ghostex quits, and what is saved now is the strip of the next start.
     pub(crate) fn islands_name_unused_drafts(&mut self, cx: &App) {
-        let held_as = self.gx_store.shown_sessions.holder_id.clone();
-        if let Some(held_as) = held_as.filter(|_| self.islands_on()) {
+        if self.islands_on() {
             let unused = self.gx_store_unused_drafts(cx);
-            saved::name_unused(&mut self.islands.saved, &unused, &held_as);
+            saved::name_unused(&mut self.islands.saved, &unused);
         }
     }
 

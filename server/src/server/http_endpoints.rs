@@ -80,6 +80,7 @@ not resolve is reported back as `unknown` rather than failing the whole renewal 
 a tab whose session was killed elsewhere must not stop the other tabs' holds.
 */
 pub(crate) fn hold_sessions_awake(
+    db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     params: &Map<String, Value>,
 ) -> std::result::Result<Value, DomainStateError> {
@@ -140,6 +141,8 @@ pub(crate) fn hold_sessions_awake(
             unknown.push(json!({ "projectId": project_id, "sessionId": session_id }));
             continue;
         }
+        // One that lets go had it open too. What fails is tried again with the next renewal.
+        let _ = crate::new_chat_openers::note(db, repository, &project_id, &session_id, &holder_id);
         if release {
             session_keep_awake::release(&project_id, &session_id, &holder_id);
             held.push(json!({

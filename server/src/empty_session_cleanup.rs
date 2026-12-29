@@ -208,10 +208,10 @@ fn presentation_is_empty(session: &Value) -> bool {
 
 /// Whether nothing of the user's is in this draft as far as gxserver knows, asked right before a
 /// client closes a new chat it holds for unused. What can't be read counts as used. `shown_by` are
-/// the keep-awake ids of that client.
+/// the keep-awake ids of that client, `came_back` that it had the chat open before its last start.
 ///
 /// CDXC:Drafts 2026-12-29 WHY:
-/// The client judges by its own copy of the row and its own message box. Text on the phone or another computer reaches gxserver a second after typing pauses, and never while it looks like a key, is dictated or is a picture that uploads, so a chat that another device shows is in use. The client's own hold doesn't count: its release may arrive after this, and no empty chat would close.
+/// The client judges by its own copy of the row and its own message box, so what it can't see is asked here: whether anyone else ever opened the chat (new_chat_openers.rs), and what the row holds by now.
 /// The draft mark can outlive a prompt typed in the terminal when the agent's hook never came (issue #204). `has_ever_been_active` is no proof of one here: a slow start sets it on an empty chat.
 pub(crate) fn draft_is_unused(
     db: &Connection,
@@ -219,13 +219,15 @@ pub(crate) fn draft_is_unused(
     project_id: &str,
     session_id: &str,
     shown_by: &[&str],
+    came_back: bool,
 ) -> bool {
     let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
         return false;
     };
-    if crate::session_keep_awake::is_held_by_another(project_id, session_id, shown_by)
-        || crate::agents::agent_recorded_a_prompt(&session)
-    {
+    // One made just now may be left before the client's own report of it is here.
+    let only_here =
+        crate::new_chat_openers::only_opened_by(db, project_id, session_id, shown_by, came_back);
+    if !only_here || crate::agents::agent_recorded_a_prompt(&session) {
         return false;
     }
     let row = crate::presentation::build_presentation_session_delta(

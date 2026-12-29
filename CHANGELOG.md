@@ -4,7 +4,7 @@
 
 ### 🌊 Ghostex Flow
 
-- **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it.
+- **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
 
 ## 15.0.0 - 2026-12-28
 

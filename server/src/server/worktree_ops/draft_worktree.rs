@@ -498,16 +498,18 @@ async fn source_branch(context: &ProjectWorktreeOperationContext) -> Option<Stri
 }
 
 /// Whether the empty new chat a client left (`unused`) is empty still. `shownBy`: the keep-awake ids
-/// of that client, now and before its last start. `cameBack`: the chat was open at that start, so
-/// its agent has long been up, and words may wait in its terminal that no hook and no draft tells
-/// of. A chat made just now is not read: its agent often still starts, and it would never close.
+/// of that client, now and before each start since it made the chat. `cameBack`: there was such a
+/// start, so the agent has long been up, and words may wait in its terminal that no hook and no
+/// draft tells of. A chat made just now is not read: its agent often still starts, and it would
+/// never close.
 async fn left_draft_is_unused(
     state: &AppState,
     params: &Map<String, Value>,
     project_id: &str,
     session_id: &str,
 ) -> std::result::Result<bool, DomainStateError> {
-    if params.get("cameBack").and_then(Value::as_bool) == Some(true) {
+    let came_back = params.get("cameBack").and_then(Value::as_bool) == Some(true);
+    if came_back {
         let (_, session) = read_draft(state, project_id, session_id)?;
         if !empty_session_cleanup_runtime::agent_input_is_empty(&session).await {
             return Ok(false);
@@ -522,6 +524,7 @@ async fn left_draft_is_unused(
         project_id,
         session_id,
         &shown_by.collect::<Vec<_>>(),
+        came_back,
     ))
 }
 

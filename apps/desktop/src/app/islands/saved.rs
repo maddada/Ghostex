@@ -320,8 +320,8 @@ const PANE: &str = "pane";
 /// The session a page or view was opened from.
 const OPENER: &str = "openedFrom";
 
-/// Marks a new chat that was still unused when Ghostex quit, with the id gxserver knew the window by
-/// (`gx_store_unused_draft_came_back`).
+/// Marks a new chat that was still unused when Ghostex quit, with the ids gxserver knew the window
+/// by since it made the chat (`gx_store_unused_draft_came_back`).
 const UNUSED: &str = "unusedHeldAs";
 
 fn mode_from_slug(slug: &str) -> Option<TitlebarMode> {
@@ -487,20 +487,23 @@ fn each_pane(saved: &mut Value, mut each: impl FnMut(&mut Value)) {
 }
 
 /// Names these in the strip as it is saved at the quit.
-pub(super) fn name_unused(saved: &mut Value, unused: &[SessionKey], held_as: &str) {
+pub(super) fn name_unused(saved: &mut Value, unused: &[(SessionKey, Vec<String>)]) {
     each_pane(saved, |pane| {
-        if session(Some(pane)).is_some_and(|session| unused.contains(&session)) {
-            pane[UNUSED] = held_as.into();
+        let session = session(Some(pane));
+        let unused = unused.iter().find(|(key, _)| Some(key) == session.as_ref());
+        if let Some((_, held_as)) = unused {
+            pane[UNUSED] = held_as.clone().into();
         }
     });
 }
 
 /// Those that were named. Their names go, so a crash doesn't bring them back later.
-pub(super) fn take_unused(saved: &mut Value) -> Vec<(SessionKey, String)> {
+pub(super) fn take_unused(saved: &mut Value) -> Vec<(SessionKey, Vec<String>)> {
     let mut unused = Vec::new();
     each_pane(saved, |pane| {
         let named = pane.as_object_mut().and_then(|pane| pane.remove(UNUSED));
-        if let Some(Value::String(held_as)) = named {
+        let held_as = named.and_then(|ids| serde_json::from_value::<Vec<String>>(ids).ok());
+        if let Some(held_as) = held_as.filter(|ids| !ids.is_empty()) {
             unused.extend(session(Some(pane)).map(|session| (session, held_as)));
         }
     });
@@ -743,8 +746,9 @@ mod tests {
         let mut saved = json!({ "on": true, "lanes": [lane] });
         let before = saved.clone();
 
-        name_unused(&mut saved, &[empty.clone(), chat("G3")], "desktop-1");
-        assert_eq!(take_unused(&mut saved), [(empty, "desktop-1".to_string())]);
+        let ids = || vec!["desktop-1".to_string(), "desktop-2".to_string()];
+        name_unused(&mut saved, &[(chat("G3"), ids()), (empty.clone(), ids())]);
+        assert_eq!(take_unused(&mut saved), [(empty, ids())]);
         assert_eq!(saved, before);
         assert!(take_unused(&mut saved).is_empty());
     }

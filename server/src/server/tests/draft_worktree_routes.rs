@@ -257,93 +257,141 @@ async fn an_existing_worktree_is_opened_as_its_project_with_no_new_branch() {
     assert_eq!(project_count(state.clone(), &token).await, 2);
 }
 
-/// A new chat of Claude's that nobody used, as `P-new`/`<session>`.
-fn new_chat(state: &AppState, session_id: &str) {
+/// The project of [`new_chat`].
+const NEW: &str = "P1new";
+/// The window that leaves the chat: its keep-awake ids now and before its restart.
+const OWN: [&str; 2] = ["desktop-now", "desktop-before"];
+
+/// A new chat of Claude's that nobody used.
+fn new_chat(state: &AppState) -> Value {
     let db = open_gxserver_database(&state.paths).expect("open db");
     db.execute(
         "INSERT OR IGNORE INTO projects (projectId, name, path, createdAt, updatedAt) \
-         VALUES ('P-new', 'Alpha', '/nowhere', '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z')",
-        [],
+         VALUES (?1, 'Alpha', '/nowhere', '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z')",
+        [NEW],
     )
     .expect("insert project");
-    db.execute(
-        "INSERT INTO sessions (projectId, sessionId, kind, title, lifecycleState, \
-         providerStateJson, zmxName, cwd, agentId, launchSettingsJson, runtimeSettingsJson, \
-         createdAt, updatedAt, lastActiveAt) \
-         VALUES ('P-new', ?1, 'agent', 'Claude Session', 'running', \
-         '{\"lifecycleState\":\"exists\",\"provider\":\"zmx\"}', 'S7k-P-new-' || ?1, '/nowhere', 'claude', \
-         '{}', '{\"draftStatus\":\"draft\"}', '2026-12-29T00:00:00.000Z', \
-         '2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.000Z')",
-        [session_id],
-    )
-    .expect("insert session");
+    let chat = json!({
+        "projectId": NEW, "kind": "agent", "agentId": "claude", "title": "Claude Session",
+        "lifecycleState": "running", "runtimeSettings": { "draftStatus": "draft" },
+    });
+    DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .create_session(chat.as_object().expect("chat"), false)
+        .expect("create chat")
 }
 
-fn is_unused(state: &AppState, session_id: &str) -> bool {
+fn id_of(chat: &Value) -> &str {
+    chat["sessionId"].as_str().expect("sessionId")
+}
+
+/// Runs `sql` for the chat, which is its `?1`.
+fn change(state: &AppState, chat: &Value, sql: &str) {
+    let db = open_gxserver_database(&state.paths).expect("open db");
+    assert_eq!(db.execute(sql, [id_of(chat)]).expect(sql), 1, "{sql}");
+}
+
+fn is_unused(state: &AppState, chat: &Value, came_back: bool) -> bool {
     let db = open_gxserver_database(&state.paths).expect("open db");
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let own = ["desktop-now", "desktop-before"];
-    crate::empty_session_cleanup::draft_is_unused(&db, &repository, "P-new", session_id, &own)
+    let chat = id_of(chat);
+    crate::empty_session_cleanup::draft_is_unused(&db, &repository, NEW, chat, &OWN, came_back)
+}
+
+async fn call(state: &Arc<AppState>, path: &str, params: Value) -> Value {
+    let request = rpc_request(path, &state.auth_token, json!({ "params": params }));
+    let answer = route_http(state.clone(), request, "request-new-chat".to_string()).await;
+    response_json(answer.response).await["result"].clone()
+}
+
+/// A client with this keep-awake id shows the chat, or lets go of it.
+async fn holds(state: &Arc<AppState>, chat: &Value, holder: &str, release: bool) {
+    let sessions = json!([{ "projectId": NEW, "sessionId": id_of(chat) }]);
+    let params = json!({ "holderId": holder, "release": release, "sessions": sessions });
+    let held = call(state, "/api/holdSessionsAwake", params).await;
+    assert_eq!(held["unknownSessions"], json!([]));
 }
 
 /// Leaves the chat as a client does, and says whether it was closed.
-async fn leave(state: &Arc<AppState>, session_id: &str, came_back: bool) -> Value {
-    let answer = route_http(
-        state.clone(),
-        rpc_request(
-            "/api/draftWorktree",
-            &state.auth_token,
-            json!({ "params": {
-                "projectId": "P-new",
-                "sessionId": session_id,
-                "finish": true,
-                "moved": true,
-                "unused": true,
-                "cameBack": came_back,
-                "shownBy": ["desktop-now", null],
-            } }),
-        ),
-        "request-left-as-unused".to_string(),
-    )
-    .await;
-    response_json(answer.response).await["result"]["closed"].clone()
+async fn leave(state: &Arc<AppState>, chat: &Value, came_back: bool) -> Value {
+    let params = json!({
+        "projectId": NEW, "sessionId": id_of(chat), "finish": true, "moved": true,
+        "unused": true, "cameBack": came_back, "shownBy": OWN,
+    });
+    call(state, "/api/draftWorktree", params).await["closed"].clone()
 }
 
 #[tokio::test]
 async fn a_new_chat_left_as_unused_stays_when_something_is_in_it() {
     let temp = tempfile::tempdir().expect("tempdir");
     let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
-    for chat in ["G-text", "G-shown", "G-prompted"] {
-        new_chat(&state, chat);
-        assert!(is_unused(&state, chat), "{chat}");
-    }
-    {
-        let db = open_gxserver_database(&state.paths).expect("open db");
-        db.execute(
-            "INSERT INTO session_chat_drafts (projectId, sessionId, content, originClientId, updatedAt) \
-             VALUES ('P-new', 'G-text', 'typed on the phone', 'phone', '2026-12-29T00:01:00.000Z')",
-            [],
-        )
-        .expect("insert text");
-        db.execute(
-            "UPDATE sessions SET runtimeSettingsJson = \
-             '{\"draftStatus\":\"draft\",\"firstUserMessage\":\"typed in the terminal\"}' \
-             WHERE sessionId = 'G-prompted'",
-            [],
-        )
-        .expect("record a prompt");
-    }
-    // What the client that leaves it holds itself doesn't count, also from before its restart.
-    use crate::session_keep_awake::hold;
-    hold("P-new", "G-shown", "desktop-now", 60_000);
-    hold("P-new", "G-shown", "desktop-before", 60_000);
-    assert!(is_unused(&state, "G-shown"));
-    hold("P-new", "G-shown", "gxphone-1", 60_000);
-
-    for chat in ["G-text", "G-shown", "G-prompted", "G-nowhere"] {
-        assert!(!is_unused(&state, chat), "{chat}");
+    let (text, prompted) = (new_chat(&state), new_chat(&state));
+    assert!(is_unused(&state, &text, false) && is_unused(&state, &prompted, false));
+    change(
+        &state,
+        &text,
+        "INSERT INTO session_chat_drafts (projectId, sessionId, content, originClientId, updatedAt) \
+         VALUES ('P1new', ?1, 'typed on the phone', 'phone', '2026-12-29T00:01:00.000Z')",
+    );
+    change(
+        &state,
+        &prompted,
+        "UPDATE sessions SET runtimeSettingsJson = \
+         json_set(runtimeSettingsJson, '$.firstUserMessage', 'typed in the terminal') \
+         WHERE sessionId = ?1",
+    );
+    for chat in [&text, &prompted] {
+        assert!(!is_unused(&state, chat, false), "{chat}");
         assert_eq!(leave(&state, chat, false).await, json!(false), "{chat}");
     }
+}
+
+#[tokio::test]
+async fn a_new_chat_that_anyone_else_ever_opened_stays() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+
+    // The window's own reports are no reason, also those from before its restart. One that came
+    // back must have them: without any, nobody's reports may have arrived.
+    let chat = new_chat(&state);
+    assert!(is_unused(&state, &chat, false));
+    assert!(!is_unused(&state, &chat, true));
+    holds(&state, &chat, "desktop-before", false).await;
+    holds(&state, &chat, "desktop-now", false).await;
+    assert!(is_unused(&state, &chat, false) && is_unused(&state, &chat, true));
+    // A phone that opened it and was put away.
+    holds(&state, &chat, "gxphone-1", false).await;
+    holds(&state, &chat, "gxphone-1", true).await;
+    assert!(!is_unused(&state, &chat, false) && !is_unused(&state, &chat, true));
+    assert_eq!(leave(&state, &chat, false).await, json!(false));
+
+    // Someone looked at its terminal.
+    let chat = new_chat(&state);
+    let server = &state.metadata.server_id;
+    use crate::new_chat_openers::{note_in, TERMINAL};
+    note_in(&state.paths, server, NEW, id_of(&chat), TERMINAL);
+    assert!(!is_unused(&state, &chat, false));
+
+    // An older gxserver made it: who opened it is not known.
+    let chat = new_chat(&state);
+    holds(&state, &chat, "desktop-now", false).await;
+    change(
+        &state,
+        &chat,
+        "DELETE FROM new_chat_openers WHERE openedBy = '' AND sessionId = ?1",
+    );
+    assert!(!is_unused(&state, &chat, false) && !is_unused(&state, &chat, true));
+
+    // The record goes with the chat.
+    change(&state, &chat, "DELETE FROM sessions WHERE sessionId = ?1");
+    let db = open_gxserver_database(&state.paths).expect("open db");
+    let left: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM new_chat_openers WHERE sessionId = ?1",
+            [id_of(&chat)],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(left, 0);
 }
 
 #[tokio::test]
@@ -362,26 +410,21 @@ async fn words_in_the_terminal_keep_a_new_chat_that_came_back() {
         screen: Some(None),
         ..TestTerminal::default()
     };
-    for (chat, terminal, empty) in [
-        ("G-empty", terminal(""), true),
-        ("G-words", terminal("half a thought"), false),
-        ("G-unreadable", unreadable, false),
+    // The last one: whether it counts as empty once its row says it sleeps. It has no screen then,
+    // but the row may be wrong about that.
+    for (what, terminal, empty, asleep) in [
+        ("empty", terminal(""), true, true),
+        ("words", terminal("half a thought"), false, false),
+        ("unreadable", unreadable, false, true),
     ] {
-        new_chat(&state, chat);
-        test_terminal::open(&format!("S7k-P-new-{chat}"), terminal);
-        let session = {
-            let db = open_gxserver_database(&state.paths).expect("open db");
-            let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-            repository.get_session("P-new", chat).expect("read")
-        };
-        let mut session = session.expect("the chat");
-        assert_eq!(agent_input_is_empty(&session).await, empty, "{chat}");
+        let mut chat = new_chat(&state);
+        holds(&state, &chat, "desktop-before", false).await;
+        test_terminal::open(chat["zmxName"].as_str().expect("zmxName"), terminal);
+        assert_eq!(agent_input_is_empty(&chat).await, empty, "{what}");
         if !empty {
-            assert_eq!(leave(&state, chat, true).await, json!(false), "{chat}");
+            assert_eq!(leave(&state, &chat, true).await, json!(false), "{what}");
         }
-        // A sleeping one has no screen, but its row may be wrong about that.
-        session["lifecycleState"] = json!("sleeping");
-        let asleep = chat != "G-words";
-        assert_eq!(agent_input_is_empty(&session).await, asleep, "{chat}");
+        chat["lifecycleState"] = json!("sleeping");
+        assert_eq!(agent_input_is_empty(&chat).await, asleep, "{what}");
     }
 }
