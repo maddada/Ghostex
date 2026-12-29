@@ -186,24 +186,40 @@ pub(crate) fn record_appimage_source(install: &AppImageInstall) {
     }
 }
 
+/// The recorded AppImage file. Updates up to 15.0.2 left a path here that is no longer the user's
+/// file: its old name after they renamed it, or their own download when the new version started
+/// before that was deleted. Their log has the name the user's file got.
 fn recorded_appimage_source(install: &AppImageInstall) -> Option<PathBuf> {
     let bytes = std::fs::read(install.data_dir.join(APPIMAGE_SOURCE_FILE)).ok()?;
     let text = String::from_utf8(bytes).ok()?;
-    let recorded = text.trim();
-    let is_there = |path: &str| {
-        let path = PathBuf::from(path);
-        (path.is_absolute() && path.is_file()).then_some(path)
-    };
-    is_there(recorded).or_else(|| {
-        // Updates up to 15.0.2 renamed the file and kept its old name recorded, so the update after
-        // it left the file behind on that version. Their log has the name it got.
-        let log = std::fs::read(install.data_dir.join(UPDATE_LOG_FILE)).ok()?;
-        let renamed = format!("replaced {recorded} with ");
-        String::from_utf8_lossy(&log)
-            .lines()
-            .rev()
-            .find_map(|line| line.strip_prefix(&renamed))
-            .and_then(is_there)
+    let recorded = Path::new(text.trim());
+    let downloads = install.data_dir.join(UPDATE_DIRECTORY);
+    let is_download = recorded.starts_with(&downloads);
+    if !is_download && recorded.is_absolute() && recorded.is_file() {
+        return Some(recorded.to_path_buf());
+    }
+    let log = std::fs::read(install.data_dir.join(UPDATE_LOG_FILE)).ok()?;
+    String::from_utf8_lossy(&log)
+        .lines()
+        .rev()
+        .filter_map(replaced_appimage)
+        .find(|(old, new)| !new.starts_with(&downloads) && (is_download || old == recorded))
+        .map(|(_, new)| new)
+        .filter(|new| new.is_file())
+}
+
+/// The old and new path in a `replaced <old> with <new>` line of `SWAP_SCRIPT`, which keeps the
+/// folder and gives only a release name to a renamed file.
+fn replaced_appimage(line: &str) -> Option<(PathBuf, PathBuf)> {
+    let paths = line.strip_prefix("replaced ")?;
+    paths.match_indices(" with ").find_map(|(at, separator)| {
+        let old = Path::new(&paths[..at]);
+        let new = Path::new(&paths[at + separator.len()..]);
+        let name = new.file_name()?.to_str()?;
+        let has_release_name =
+            name.starts_with("ghostex-") && name.contains("-linux-") && name.ends_with(".AppImage");
+        (old.is_absolute() && (old == new || (old.parent() == new.parent() && has_release_name)))
+            .then(|| (old.to_path_buf(), new.to_path_buf()))
     })
 }
 
@@ -468,7 +484,7 @@ stamp="$install/.ghostex-appimage"
 old_id=$(cat "$stamp" 2>/dev/null || true)
 snapshot="$install.previous"
 rm -rf "$snapshot"
-cp -al "$install" "$snapshot" || { echo "could not snapshot the install copy; nothing changed"; rm -rf "$snapshot"; exec "$install/Ghostex" >/dev/null 2>&1; }
+cp -al "$install" "$snapshot" || { echo "could not snapshot the install copy; nothing changed"; rm -rf "$snapshot"; exec 9>&-; exec "$install/Ghostex" >/dev/null 2>&1; }
 # Ghostex writes its own logs; only the update's lines go to this one.
 "$new" >/dev/null 2>&1 &
 launcher=$!
@@ -478,6 +494,8 @@ while ! installed; do
 		installed && break
 		echo "the new version did not install; putting $old_id back"
 		rm -rf "$install" && mv "$snapshot" "$install"
+		# Or the Ghostex put back holds the update lock and can't start another update.
+		exec 9>&-
 		exec "$install/Ghostex" >/dev/null 2>&1
 	fi
 	sleep 0.3
@@ -495,9 +513,10 @@ if [ -n "$source" ] && [ -f "$source" ]; then
 	*) target="$source" ;;
 	esac
 	if [ -w "$dir" ] && cp "$new" "$dir/.ghostex-update.part" && chmod 755 "$dir/.ghostex-update.part" && mv -f "$dir/.ghostex-update.part" "$target"; then
-		[ "$target" = "$source" ] || rm -f "$source"
-		printf '%s' "$target" >"$record"
+		# Moved into place, and before the old file goes: a full disk must not empty the record.
+		printf '%s' "$target" >"$record.part" && mv -f "$record.part" "$record" || rm -f "$record.part"
 		echo "replaced $source with $target"
+		[ "$target" = "$source" ] || rm -f "$source"
 	else
 		rm -f "$dir/.ghostex-update.part"
 		echo "left $source as it was"
