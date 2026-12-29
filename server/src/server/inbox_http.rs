@@ -50,8 +50,12 @@ enum Undoable {
     /// out, decides.
     Waiting(Answering),
     Undone(Instant),
-    Sent(Instant),
+    /// It went out, and what came of that once it is known.
+    Sent(Instant, Option<Went>),
 }
+
+/// The message an answer became, as far as it became one, or why it was refused.
+type Went = Result<Value, String>;
 
 /// CDXC:Inbox 2026-12-24 WHY: the client offers Undo at the click, and each call travels on its
 /// own. An Undo that got here before its answer, or while the answer's chat was still being read,
@@ -65,7 +69,7 @@ fn undoable() -> std::sync::MutexGuard<'static, HashMap<String, Undoable>> {
         .unwrap_or_else(|held| held.into_inner());
     undoable.retain(|_, answer| match answer {
         Undoable::Waiting(_) => true,
-        Undoable::Undone(at) | Undoable::Sent(at) => at.elapsed() < REMEMBERED_FOR,
+        Undoable::Undone(at) | Undoable::Sent(at, _) => at.elapsed() < REMEMBERED_FOR,
     });
     undoable
 }
@@ -76,7 +80,7 @@ fn undo(answer_id: &str) -> bool {
         return false;
     }
     let mut undoable = undoable();
-    if matches!(undoable.get(answer_id), Some(Undoable::Sent(_))) {
+    if matches!(undoable.get(answer_id), Some(Undoable::Sent(..))) {
         return false;
     }
     let taken = undoable.insert(answer_id.to_string(), Undoable::Undone(Instant::now()));
@@ -92,9 +96,46 @@ fn take_to_send(answer_id: &str) -> Option<Answering> {
     if !matches!(undoable.get(answer_id), Some(Undoable::Waiting(_))) {
         return None;
     }
-    match undoable.insert(answer_id.to_string(), Undoable::Sent(Instant::now())) {
+    match undoable.insert(answer_id.to_string(), Undoable::Sent(Instant::now(), None)) {
         Some(Undoable::Waiting(mark)) => Some(mark),
         _ => None,
+    }
+}
+
+/// Keeps what came of an answer that went out, for [`outcome`].
+fn note_went(answer_id: &str, went: Went) {
+    if let Some(Undoable::Sent(_, known)) = undoable().get_mut(answer_id) {
+        *known = Some(went);
+    }
+}
+
+/// What became of an answer, for the app that gave it: it keeps the answer until it knows, and
+/// shows its message in the chat meanwhile. Waits a while for one on its way. `unknown` for one
+/// this gxserver never had, or had before it was started again: that one is to be given again.
+///
+/// CDXC:Inbox 2026-12-29 WHY: an answer waits in memory here, so one a restart lost used to be gone
+/// without a word, while its app had long shown it as sent.
+async fn outcome(answer_id: &str) -> Value {
+    const LOOK_EVERY: Duration = Duration::from_millis(50);
+    const LONGEST: Duration = Duration::from_secs(8);
+    let asked = Instant::now();
+    loop {
+        let known = match undoable().get(answer_id) {
+            None => Some(json!({ "answer": "unknown" })),
+            Some(Undoable::Undone(_)) => Some(json!({ "answer": "undone" })),
+            Some(Undoable::Sent(_, Some(Ok(message)))) => {
+                Some(json!({ "answer": "sent", "message": message }))
+            }
+            Some(Undoable::Sent(_, Some(Err(words)))) => {
+                Some(json!({ "answer": "refused", "words": words }))
+            }
+            Some(Undoable::Waiting(_) | Undoable::Sent(_, None)) => None,
+        };
+        match known {
+            Some(known) => return known,
+            None if asked.elapsed() >= LONGEST => return json!({ "answer": "waiting" }),
+            None => tokio::time::sleep(LOOK_EVERY).await,
+        }
     }
 }
 
@@ -117,6 +158,8 @@ struct Answer {
     item: String,
     offer: String,
     command: Value,
+    /// What the client calls it; empty for one that can't be undone or asked after.
+    id: String,
 }
 
 pub(super) async fn route(
@@ -282,8 +325,8 @@ fn text(params: &Value, name: &str) -> String {
 /// `{op: "mute", projectId, muted}`, `{op: "projects", leftOut: {id: bool}}`, `{op:
 /// "markPingsRead", projectId}`, `{op: "rate", projectId, sessionId, item, priority}` (the user's own
 /// rating of a suggestion), `{op: "removeAnswers", items, removed}`, `{op: "answer",
-/// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", answerId}` and
-/// `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
+/// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", answerId}`, `{op:
+/// "outcome", answerId}` ([`outcome`], which gives no list) and `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
 /// `restores`), or a snoozed or dismissed one open again (`restoresClosed`); each gives the list as it is then.
 async fn update(
     state: &Arc<AppState>,
@@ -341,6 +384,7 @@ async fn update(
                     item: String::new(),
                     offer: String::new(),
                     command: json!({ "type": "inboxPings", "op": "read", "keys": keys }),
+                    id: String::new(),
                 };
                 match inbox_list::chat_of(state, &answer.project_id, &answer.session_id).await {
                     Some(chat) => mark_read(chat, state, headers, body_json, &answer).await?,
@@ -360,6 +404,7 @@ async fn update(
                 return Err("Too late to undo. Your answer was already sent.".to_string());
             }
         }
+        "outcome" => return Ok(outcome(&text(params, "answerId")).await),
         "answer" => {
             return answer(state, headers, body_json, params).await;
         }
@@ -385,14 +430,15 @@ async fn answer(
         item: text(params, "item"),
         offer: text(params, "offer"),
         command: params["command"].clone(),
+        id: text(params, "answerId"),
     };
-    let answer_id = text(params, "answerId");
+    let answer_id = answer.id.clone();
     let wait = Duration::from_millis(params["waitMs"].as_u64().unwrap_or(0)).min(MAX_WAIT);
     let mark = || {
         inbox_list::mark_answered(&answer.project_id, &answer.session_id, &answer.item)
             .ok_or("This is already answered.")
     };
-    if wait.is_zero() || answer_id.is_empty() {
+    if answer_id.is_empty() {
         let mark = mark()?;
         still_offered(state, &answer).await?;
         send(state, headers, body_json, &answer).await?;
@@ -422,6 +468,16 @@ async fn answer(
         drop(mark);
         return Err(words);
     }
+    if wait.is_zero() {
+        let Some(mark) = take_to_send(&answer_id) else {
+            return inbox_list::refresh(state).await;
+        };
+        let went = send(state, headers, body_json, &answer).await;
+        note_went(&answer_id, went.clone());
+        went?;
+        tokio::spawn(let_go(state.clone(), answer, mark));
+        return inbox_list::refresh(state).await;
+    }
     let (state_later, headers, body_json) = (state.clone(), headers.clone(), body_json.clone());
     tokio::spawn(async move {
         let state = state_later;
@@ -429,8 +485,10 @@ async fn answer(
         let Some(mark) = take_to_send(&answer_id) else {
             return;
         };
-        match send(&state, &headers, &body_json, &answer).await {
-            Ok(()) => let_go(state, answer, mark).await,
+        let went = send(&state, &headers, &body_json, &answer).await;
+        note_went(&answer_id, went.clone());
+        match went {
+            Ok(_) => let_go(state, answer, mark).await,
             Err(words) => {
                 inbox_list::note_refusal(&mark, &words);
                 drop(mark);
@@ -454,6 +512,7 @@ async fn restore(
         item: text(params, "item"),
         offer: String::new(),
         command: Value::Null,
+        id: String::new(),
     };
     if let Some(page) = inbox_list::answered_page(&answer.item) {
         let (of, page) = (state.clone(), page.to_string());
@@ -552,21 +611,48 @@ async fn still_offered(state: &Arc<AppState>, answer: &Answer) -> Result<(), Str
     }
 }
 
+/// The ids of the calls the answer `answer_id` makes.
+///
+/// CDXC:Inbox 2026-12-29 WHY: an app that does not hear what became of an answer gives it again, and
+/// by then this gxserver may have forgotten it (a restart, or `REMEMBERED_FOR`). A Recent item can
+/// always be answered, so its reply would reach the agent twice. Under the same ids the send ledger
+/// (session_chat_send_requests.rs), which is on disk, sends it once.
+fn ids_of(answer_id: &str) -> [u128; 2] {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(answer_id.as_bytes());
+    let half = |from: usize| {
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&hash[from..from + 16]);
+        u128::from_be_bytes(bytes)
+    };
+    [half(0), half(16)]
+}
+
+/// The calls gxserver sends once for each `sendRequestId`.
+const SENT_ONCE: [&str; 3] = [
+    "answerSessionChatPrompt",
+    "sendSessionChatMessage",
+    "queueSessionChatPrompt",
+];
+
 async fn send(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     body_json: &Value,
     answer: &Answer,
-) -> Result<(), String> {
+) -> Went {
     if let Some(page) = checked_page(state, answer).await {
         let (state, page) = (state.clone(), page?);
         crate::server::blocking_section(move || {
             crate::visual_pages::note_answers_seen(&state, &page);
         })
         .await;
-        return Ok(());
+        return Ok(Value::Null);
     }
-    let chat = checked_chat(state, answer).await?;
+    let mut chat = checked_chat(state, answer).await?;
+    if !answer.id.is_empty() {
+        chat.named_by(ids_of(&answer.id));
+    }
     run_on(chat, state, headers, body_json, answer).await
 }
 
@@ -602,7 +688,7 @@ async fn mark_read(
     if calls.is_empty() && chat.refusal().is_none() {
         return Ok(());
     }
-    carry_on(chat, calls, state, headers, body_json, answer).await
+    (carry_on(chat, calls, state, headers, body_json, answer).await).map(drop)
 }
 
 async fn run_on(
@@ -611,13 +697,14 @@ async fn run_on(
     headers: &HeaderMap,
     body_json: &Value,
     answer: &Answer,
-) -> Result<(), String> {
+) -> Went {
     let command = answer.command.clone();
     let (chat, calls) = apart(chat, move |chat| chat.run(&command)).await?;
     carry_on(chat, calls, state, headers, body_json, answer).await
 }
 
-/// Makes the calls a command asked for, and the ones their answers ask for.
+/// Makes the calls a command asked for, and the ones their answers ask for. Gives the message they
+/// became.
 #[crate::one_copy]
 async fn carry_on(
     mut chat: Box<headless::HeadlessChat>,
@@ -626,23 +713,33 @@ async fn carry_on(
     headers: &HeaderMap,
     body_json: &Value,
     answer: &Answer,
-) -> Result<(), String> {
+) -> Went {
     let mut calls: std::collections::VecDeque<headless::Call> = calls.into();
     if calls.is_empty() {
         return Err(chat.refusal().unwrap_or(FAILED).to_string());
     }
     let mut made = 0;
     let mut failed = None;
+    let mut message = Value::Null;
     while let Some(call) = calls.pop_front() {
         made += 1;
         if made > MAX_CALLS {
             break;
         }
-        let outcome = carry_out(state, headers, body_json, answer, &call).await;
+        let outcome = carry_out(state, headers, body_json, answer, &call, made).await;
         // Only quiets the dots, which a computer with an older Ghostex can't: the row is snoozed.
         let quiets = call.params["kind"] == crate::session_snoozed_waits::SNOOZE_WAIT_KIND;
         if let (RpcOutcome::Err { message, .. }, false) = (&outcome, quiets) {
             failed = Some(message.clone());
+        }
+        if let RpcOutcome::Ok { result } = &outcome {
+            if result["message"].is_string() || result["queuedPromptId"].is_string() {
+                message = json!({
+                    "message": result["message"],
+                    "queuedPromptId": result["queuedPromptId"],
+                    "toThread": result["toThread"],
+                });
+            }
         }
         let id = call.id;
         let (settled, next) = apart(chat, move |chat| chat.settle(id, outcome)).await?;
@@ -653,7 +750,7 @@ async fn carry_on(
         (Some(words), _) => Err(words.to_string()),
         (None, Some(words)) if !words.trim().is_empty() => Err(words),
         (None, Some(_)) => Err(FAILED.to_string()),
-        (None, None) => Ok(()),
+        (None, None) => Ok(message),
     }
 }
 
@@ -663,6 +760,7 @@ async fn carry_out(
     body_json: &Value,
     answer: &Answer,
     call: &headless::Call,
+    nth: usize,
 ) -> RpcOutcome {
     let refused = |code: Option<String>, message: String| RpcOutcome::Err {
         code,
@@ -673,6 +771,10 @@ async fn carry_out(
     // As a chat's own host stamps them on every call.
     params.insert("projectId".to_string(), json!(answer.project_id));
     params.insert("sessionId".to_string(), json!(answer.session_id));
+    if !answer.id.is_empty() && SENT_ONCE.contains(&call.method.as_str()) {
+        (params.entry("sendRequestId"))
+            .or_insert_with(|| json!(format!("inbox-{}-{nth}", answer.id)));
+    }
     let Some(request) = super::held_answers::request_for(headers, &call.method, body_json, params)
     else {
         return refused(None, FAILED.to_string());

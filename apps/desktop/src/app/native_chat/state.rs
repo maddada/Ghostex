@@ -872,6 +872,12 @@ impl NativeChatView {
             }
             crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
         }
+        if config.page_box.is_none() {
+            let chat = cx.weak_entity();
+            for action in crate::app::gx_store::inbox_chat_opened(config, chat, cx) {
+                runtime.call("action", vec![action]);
+            }
+        }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
                 wake_pending.store(false, std::sync::atomic::Ordering::Release);

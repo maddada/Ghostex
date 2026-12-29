@@ -398,7 +398,7 @@ pub(crate) fn hold(
 
 /// The messages in the chat of `probe` that are not among those `before`. Never told by the number
 /// in their ids: one an earlier run of this chat sent keeps the number it had there.
-fn messages_since(probe: &ChatState, before: &[String]) -> Vec<String> {
+pub(super) fn messages_since(probe: &ChatState, before: &[String]) -> Vec<String> {
     (probe.pending.sends.iter())
         .filter(|entry| !entry.id.starts_with("startup:") && !before.contains(&entry.id))
         .map(|entry| entry.text.clone())
@@ -627,11 +627,13 @@ pub(crate) fn picks_given_back(state: &ChatState, item: &str) -> Vec<String> {
 /// Whether an answer to `item` waits.
 pub(crate) fn is_held(state: &ChatState, item: &str) -> bool {
     (state.extras.panels.inbox_catch_up.held.iter()).any(|held| held.item == item)
+        || super::elsewhere::is_on_its_way(state, item)
 }
 
 /// Whether the row `item` is out of the Inbox while its answer waits.
 pub(crate) fn hides(state: &ChatState, item: &str) -> bool {
     (state.extras.panels.inbox_catch_up.held.iter()).any(|held| held.leaves && held.item == item)
+        || super::elsewhere::hides(state, item)
 }
 
 /// The waiting answers for this device's record, each with its bubble: without a connection
