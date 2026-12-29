@@ -7,6 +7,8 @@ use super::*;
 use crate::accounts::{login_expired, model::*, recovery, store};
 use crate::session_chat_queue_runtime as queue;
 use chrono::{Duration as ChronoDuration, Utc};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex as StdMutex;
 use std::time::Duration;
 
 static OWN_LOGIN_TEST_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> =
@@ -65,14 +67,198 @@ fn login_expired_hold(updated_at: chrono::DateTime<Utc>) -> Value {
     })
 }
 
-async fn first_waits_for_sign_in(chat: &Chat) {
-    chat.until("waiting row shows Sign in to send this.", |chat| {
-        chat.waiting().first().is_some_and(|row| {
-            row.wait_label.as_deref() == Some("Not signed in")
-                && row.wait_reason.as_deref() == Some("Sign in to send this.")
-        })
-    })
+async fn write_for(state: &Arc<AppState>, project: &str, session: &str, text: &str) -> Value {
+    crate::session_chat_send::sender_mark::note_user_send(&state.paths, project, session, text);
+    let body = json!({
+        "params": {
+            "projectId": project,
+            "sessionId": session,
+            "text": text,
+            "interrupt": false,
+        }
+    });
+    let routed = crate::session_chat_send::handle_send_session_chat_message_http(
+        state,
+        "/api/sendSessionChatMessage".to_string(),
+        "r1".to_string(),
+        &body,
+    )
     .await;
+    response_json(routed.response).await["result"].clone()
+}
+
+fn waiting_for(
+    state: &Arc<AppState>,
+    project: &str,
+    session: &str,
+) -> Vec<crate::session_chat_queue::SessionChatQueuedPrompt> {
+    let db = open_gxserver_database(&state.paths).unwrap();
+    crate::session_chat_queue::read_session_chat_queue_snapshot_with(&db, project, session).queue
+}
+
+fn runtime_for(state: &Arc<AppState>, project: &str, session: &str, pointer: &str) -> Value {
+    let db = open_gxserver_database(&state.paths).unwrap();
+    DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(project, session)
+        .unwrap()
+        .unwrap()["runtimeSettings"]
+        .pointer(pointer)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+async fn first_waits_for_sign_in_on(state: &Arc<AppState>, project: &str, session: &str) {
+    for _ in 0..300 {
+        if waiting_for(state, project, session)
+            .first()
+            .is_some_and(|row| {
+                row.wait_label.as_deref() == Some("Not signed in")
+                    && row.wait_reason.as_deref() == Some("Sign in to send this.")
+            })
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!(
+        "never waited for sign-in on {project}:{session}; {:?}",
+        waiting_for(state, project, session)
+    );
+}
+
+async fn first_waits_for_sign_in(chat: &Chat) {
+    first_waits_for_sign_in_on(&chat.state, &chat.project, &chat.session).await;
+}
+
+/// Stand-in lifecycle for one running chat: `sleepSession` stops the old ACP host (so nothing
+/// can be delivered to the old process afterwards) and `wakeSession` opens a fresh ACP host.
+struct RestartableHost {
+    project: String,
+    session: String,
+    old_taken: Arc<StdMutex<Vec<String>>>,
+    new_taken: Arc<StdMutex<Vec<String>>>,
+    sleeps: Arc<AtomicUsize>,
+    wakes: Arc<AtomicUsize>,
+    holder: Arc<StdMutex<Option<tokio::task::JoinHandle<()>>>>,
+}
+
+impl RestartableHost {
+    fn open(state: Arc<AppState>, project: &str, session: &str) -> Self {
+        let old_taken = Arc::new(StdMutex::new(Vec::new()));
+        let new_taken = Arc::new(StdMutex::new(Vec::new()));
+        let sleeps = Arc::new(AtomicUsize::new(0));
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let old_host =
+            Self::spawn_host(state.clone(), project, session, "i-old", old_taken.clone());
+        let holder = Arc::new(StdMutex::new(Some(old_host)));
+        let hook_holder = holder.clone();
+        let hook_sleeps = sleeps.clone();
+        let hook_wakes = wakes.clone();
+        let hook_new_taken = new_taken.clone();
+        let hook_state = state.clone();
+        let pid = project.to_string();
+        let sid = session.to_string();
+        login_expired::test_lifecycle::set(project, session, move |path| {
+            if path == "/api/sleepSession" {
+                hook_sleeps.fetch_add(1, Ordering::SeqCst);
+                if let Some(task) = hook_holder.lock().unwrap().take() {
+                    task.abort();
+                }
+                true
+            } else if path == "/api/wakeSession" {
+                let n = hook_wakes.fetch_add(1, Ordering::SeqCst) + 1;
+                let fresh = Self::spawn_host(
+                    hook_state.clone(),
+                    &pid,
+                    &sid,
+                    &format!("i-new-{n}"),
+                    hook_new_taken.clone(),
+                );
+                if let Some(prev) = hook_holder.lock().unwrap().replace(fresh) {
+                    prev.abort();
+                }
+                true
+            } else {
+                true
+            }
+        });
+        Self {
+            project: project.to_string(),
+            session: session.to_string(),
+            old_taken,
+            new_taken,
+            sleeps,
+            wakes,
+            holder,
+        }
+    }
+
+    fn spawn_host(
+        state: Arc<AppState>,
+        project: &str,
+        session: &str,
+        instance: &str,
+        taken: Arc<StdMutex<Vec<String>>>,
+    ) -> tokio::task::JoinHandle<()> {
+        let reference = json!(format!(
+            "{}:{}:{}",
+            state.metadata.server_id, project, session
+        ));
+        let instance = instance.to_string();
+        tokio::spawn(async move {
+            loop {
+                let poll = json!({
+                    "action": "poll",
+                    "sessionRef": reference,
+                    "agent": "acp:claude",
+                    "pid": 1,
+                    "instance": instance,
+                    "version": 1,
+                    "capabilities": ["state", "send"],
+                    "holdMs": 300,
+                });
+                let Ok(answer) =
+                    crate::pi_chat_channel::dispatch(&state, poll.as_object().unwrap()).await
+                else {
+                    break;
+                };
+                for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                    let result = if command["kind"] == "state" {
+                        json!({
+                            "family": "claude",
+                            "working": false,
+                            "childExited": false,
+                            "nativeSessionId": "x",
+                        })
+                    } else {
+                        if command["kind"] == "send" {
+                            let text = command["params"]["text"].as_str().unwrap_or_default();
+                            taken.lock().unwrap().push(text.to_string());
+                        }
+                        json!({ "accepted": true })
+                    };
+                    let ack = json!({
+                        "action": "ack",
+                        "sessionRef": reference,
+                        "id": command["id"],
+                        "ok": true,
+                        "result": result,
+                    });
+                    let _ =
+                        crate::pi_chat_channel::dispatch(&state, ack.as_object().unwrap()).await;
+                }
+            }
+        })
+    }
+}
+
+impl Drop for RestartableHost {
+    fn drop(&mut self) {
+        login_expired::test_lifecycle::clear(&self.project, &self.session);
+        if let Some(task) = self.holder.lock().unwrap().take() {
+            task.abort();
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -128,7 +314,7 @@ async fn hold_and_reconnect_sends_waiting_messages_once_in_order_across_restart(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn recovery_pass_frees_stuck_login_expired_hold_when_account_works_again() {
+async fn recovery_pass_restarts_running_chat_so_old_process_gets_nothing_and_frees_sleeping_chat() {
     let hold_at = Utc::now() - ChronoDuration::minutes(10);
     let chat = Chat::new(
         "claude",
@@ -175,7 +361,11 @@ async fn recovery_pass_frees_stuck_login_expired_hold_when_account_works_again()
         )],
         true,
     );
-    let host = Host::open(&chat, None);
+    let host = RestartableHost::open(chat.state.clone(), &chat.project, &chat.session);
+    chat.until("old host live", |chat| {
+        crate::acp::channel::live(&chat.project, &chat.session, "send").is_some()
+    })
+    .await;
     let _queue = chat.runs_queue();
     for text in ["one", "two"] {
         let answer = chat.write(text).await;
@@ -186,26 +376,167 @@ async fn recovery_pass_frees_stuck_login_expired_hold_when_account_works_again()
     // While the account is still marked expired, the pass keeps the hold.
     recovery::collect(&chat.state, false, None).unwrap();
     assert_eq!(chat.runtime("/accountRecovery/status"), "needsAttention");
-    nothing_taken(&host).await;
+    assert_eq!(host.sleeps.load(Ordering::SeqCst), 0);
+    assert!(host.old_taken.lock().unwrap().is_empty());
 
-    // Sign in succeeds: the recovery pass frees both the running chat and the sleeping chat.
+    // Sign in succeeds while a card/Settings restart is in flight: the recovery pass leaves the
+    // running chat alone until that sign-in finishes, while still freeing the sleeping chat.
     {
         let db = open_gxserver_database(&chat.state.paths).unwrap();
         login_expired::signed_in(&chat.state, &db, Provider::Claude, "1").unwrap();
     }
-    recovery::collect(&chat.state, false, None).unwrap();
-    assert!(chat.runtime("/accountRecovery").is_null());
     {
-        let db = open_gxserver_database(&chat.state.paths).unwrap();
-        let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
-        let sleeping = repo
-            .get_session(&chat.project, &sleeping_id)
-            .unwrap()
-            .unwrap();
-        assert!(sleeping["runtimeSettings"]["accountRecovery"].is_null());
+        let _in_flight = crate::session_chat_account_sign_in::hold_sign_in_for_test("claude:1");
+        recovery::collect(&chat.state, false, None).unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(chat.runtime("/accountRecovery/status"), "needsAttention");
+        assert_eq!(host.sleeps.load(Ordering::SeqCst), 0);
+        assert!(host.old_taken.lock().unwrap().is_empty());
     }
-    all_taken(&host, &["one", "two"]).await;
+
+    // Once no sign-in is in flight, the recovery pass restarts the running chat before lifting its
+    // hold so the old process gets NOTHING, and delivers waiting messages once in order.
+    recovery::collect(&chat.state, false, None).unwrap();
+
+    chat.until("running chat restarted and hold cleared", |chat| {
+        chat.runtime("/accountRecovery").is_null()
+            && host.sleeps.load(Ordering::SeqCst) == 1
+            && host.wakes.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    chat.until(
+        "new host received both waiting messages once in order",
+        |_| host.new_taken.lock().unwrap().len() == 2,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        host.old_taken.lock().unwrap().is_empty(),
+        "old process must receive nothing: {:?}",
+        host.old_taken.lock().unwrap()
+    );
+    assert_eq!(
+        *host.new_taken.lock().unwrap(),
+        vec!["one".to_string(), "two".to_string()]
+    );
     assert!(chat.waiting().is_empty());
+
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let sleeping = repo
+        .get_session(&chat.project, &sleeping_id)
+        .unwrap()
+        .unwrap();
+    assert!(sleeping["runtimeSettings"]["accountRecovery"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn card_sign_in_with_two_held_chats_restarts_both_and_skips_busy_chat() {
+    let hold_at = Utc::now() - ChronoDuration::minutes(10);
+    let chat1 = Chat::new(
+        "claude",
+        json!({
+            "accountId": "claude:1",
+            "accountSlot": "1",
+            "accountRecovery": login_expired_hold(hold_at),
+        }),
+    );
+    let db = open_gxserver_database(&chat1.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat1.state.metadata.server_id.as_str());
+    let create_sibling = |title: &str, activity: &str| {
+        repo.create_session(
+            json!({
+                "projectId": chat1.project,
+                "kind": "agent",
+                "agentId": "claude",
+                "title": title,
+                "lifecycleState": "running",
+                "runtimeSettings": {
+                    "agentName": "claude",
+                    "agentActivity": { "activity": activity, "lastChangedAt": Utc::now().to_rfc3339() },
+                    "nonCliMode": true,
+                    "acpMode": true,
+                    "acpFamily": "claude",
+                    "accountId": "claude:1",
+                    "accountSlot": "1",
+                    "accountRecovery": login_expired_hold(hold_at),
+                },
+            })
+            .as_object()
+            .unwrap(),
+            false,
+        )
+        .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let sid2 = create_sibling("Second held idle chat", "idle");
+    let sid3 = create_sibling("Third held busy chat", "working");
+    drop(db);
+
+    let account = saved_claude_account("claude:1", "1", None, Some(Utc::now().to_rfc3339()));
+    write_registry(&chat1.state, vec![account.clone()], true);
+
+    let host1 = RestartableHost::open(chat1.state.clone(), &chat1.project, &chat1.session);
+    let host2 = RestartableHost::open(chat1.state.clone(), &chat1.project, &sid2);
+    let host3 = RestartableHost::open(chat1.state.clone(), &chat1.project, &sid3);
+    chat1
+        .until("hosts live", |_| {
+            crate::acp::channel::live(&chat1.project, &chat1.session, "send").is_some()
+                && crate::acp::channel::live(&chat1.project, &sid2, "send").is_some()
+                && crate::acp::channel::live(&chat1.project, &sid3, "send").is_some()
+        })
+        .await;
+    let _queue = chat1.runs_queue();
+
+    assert_eq!(chat1.write("c1-a").await["queuedReason"], "accountRecovery");
+    assert_eq!(chat1.write("c1-b").await["queuedReason"], "accountRecovery");
+    assert_eq!(
+        write_for(&chat1.state, &chat1.project, &sid2, "c2-a").await["queuedReason"],
+        "accountRecovery"
+    );
+    first_waits_for_sign_in(&chat1).await;
+    first_waits_for_sign_in_on(&chat1.state, &chat1.project, &sid2).await;
+
+    crate::session_chat_account_sign_in::restart_for_test(
+        &chat1.state,
+        Some((chat1.project.clone(), chat1.session.clone())),
+        &account,
+    )
+    .await;
+
+    chat1
+        .until("both idle chats delivered once in order", |_| {
+            host1.new_taken.lock().unwrap().len() == 2 && host2.new_taken.lock().unwrap().len() == 1
+        })
+        .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(host1.sleeps.load(Ordering::SeqCst), 1);
+    assert_eq!(host2.sleeps.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        host3.sleeps.load(Ordering::SeqCst),
+        0,
+        "busy chat must not be put to sleep mid-turn"
+    );
+    assert!(host1.old_taken.lock().unwrap().is_empty());
+    assert!(host2.old_taken.lock().unwrap().is_empty());
+    assert_eq!(
+        *host1.new_taken.lock().unwrap(),
+        vec!["c1-a".to_string(), "c1-b".to_string()]
+    );
+    assert_eq!(*host2.new_taken.lock().unwrap(), vec!["c2-a".to_string()]);
+    assert!(chat1.runtime("/accountRecovery").is_null());
+    assert!(runtime_for(&chat1.state, &chat1.project, &sid2, "/accountRecovery").is_null());
+    assert_eq!(
+        runtime_for(
+            &chat1.state,
+            &chat1.project,
+            &sid3,
+            "/accountRecovery/status"
+        ),
+        "needsAttention"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -225,20 +556,25 @@ async fn dead_login_or_older_confirmation_keeps_the_hold() {
     );
     write_registry(
         &chat.state,
-        vec![saved_claude_account("claude:1", "1", None, Some(older))],
+        vec![saved_claude_account(
+            "claude:1",
+            "1",
+            None,
+            Some(older.clone()),
+        )],
         true,
     );
     recovery::collect(&chat.state, false, None).unwrap();
     assert_eq!(chat.runtime("/accountRecovery/status"), "needsAttention");
 
-    // Still marked login_expired_at even with a newer confirmation timestamp.
+    // Still marked login_expired_at AFTER its last confirmation: hold stays.
     write_registry(
         &chat.state,
         vec![saved_claude_account(
             "claude:1",
             "1",
-            Some(hold_at.to_rfc3339()),
             Some(newer.clone()),
+            Some(older),
         )],
         true,
     );
@@ -269,7 +605,11 @@ async fn own_login_stuck_hold_is_freed_only_when_claude_signed_in_since_hold() {
     );
     // No saved accounts and Continue automatically turned off: stuck holds must still be freed.
     write_registry(&chat.state, vec![], false);
-    let host = Host::open(&chat, None);
+    let host = RestartableHost::open(chat.state.clone(), &chat.project, &chat.session);
+    chat.until("old host live", |chat| {
+        crate::acp::channel::live(&chat.project, &chat.session, "send").is_some()
+    })
+    .await;
     let _queue = chat.runs_queue();
     let answer = chat.write("after own login").await;
     assert_eq!(answer["queuedReason"], "accountRecovery", "{answer}");
@@ -286,15 +626,22 @@ async fn own_login_stuck_hold_is_freed_only_when_claude_signed_in_since_hold() {
     ));
     recovery::collect(&chat.state, false, None).unwrap();
     assert_eq!(chat.runtime("/accountRecovery/status"), "needsAttention");
-    nothing_taken(&host).await;
+    assert!(host.old_taken.lock().unwrap().is_empty());
 
-    // Signed in after the hold: hold clears and the message drains once.
+    // Signed in after the hold: running chat restarts, old process gets nothing, new process gets message once.
     crate::session_chat_own_login::set_claude_signed_in_for_test(Some(
         (hold_at + ChronoDuration::seconds(30)).timestamp_millis(),
     ));
     recovery::collect(&chat.state, false, None).unwrap();
-    assert!(chat.runtime("/accountRecovery").is_null());
-    all_taken(&host, &["after own login"]).await;
+    chat.until("own-login chat restarted and delivered", |chat| {
+        chat.runtime("/accountRecovery").is_null() && host.new_taken.lock().unwrap().len() == 1
+    })
+    .await;
+    assert!(host.old_taken.lock().unwrap().is_empty());
+    assert_eq!(
+        *host.new_taken.lock().unwrap(),
+        vec!["after own login".to_string()]
+    );
 
     crate::session_chat_own_login::set_claude_signed_in_for_test(None);
 }
@@ -682,4 +1029,236 @@ async fn native_own_login_chat_with_auth_error_holds_waiting_messages_after_rest
     );
     assert!(chat.waiting().is_empty());
     host_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unbound_default_claude_chat_moves_to_another_ready_account_without_marking_saved_account()
+{
+    use crate::session_chat_notice::{
+        SessionChatTerminalNotice, SessionChatTerminalNoticeSeverity,
+        SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+    };
+
+    let _lock = own_login_test_lock().lock().await;
+    crate::session_chat_own_login::set_claude_signed_in_for_test(None);
+    let chat = Chat::new("claude", json!({}));
+    let home = chat.state.paths.home_dir.clone();
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"user-1@example.com","organizationUuid":"org-1"}}"#,
+    )
+    .unwrap();
+    let default_transcript = home.join(".claude/projects/demo/own-login-move.jsonl");
+    std::fs::create_dir_all(default_transcript.parent().unwrap()).unwrap();
+    let expired_row = json!({
+        "type": "assistant",
+        "timestamp": Utc::now().to_rfc3339(),
+        "isApiErrorMessage": true,
+        "error": "authentication_failed",
+        "message": {
+            "model": "<synthetic>",
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Login expired · Please run /login"}],
+        }
+    });
+    std::fs::write(&default_transcript, format!("{expired_row}\n")).unwrap();
+    chat.set(
+        "agentSessionPath",
+        json!(default_transcript.to_string_lossy()),
+    );
+    write_registry(
+        &chat.state,
+        vec![
+            saved_claude_account("claude:1", "1", None, None),
+            saved_claude_account("claude:2", "2", None, None),
+        ],
+        true,
+    );
+
+    let notice = SessionChatTerminalNotice::new(
+        SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+        SessionChatTerminalNoticeSeverity::Error,
+        SessionChatTerminalNoticeSource::Watchdog,
+        "Claude Code is signed out",
+    )
+    .with_input_blocking(false);
+    chat.state.session_chat_option_cache.lock().unwrap().insert(
+        crate::server::session_observer_key(&chat.project, &chat.session),
+        crate::session_chat_options::SessionChatOptionCacheEntry {
+            fetched_at: std::time::Instant::now(),
+            projected_compacting: None,
+            projected_fleet: None,
+            projected_monitor: None,
+            projected_screen_approval: None,
+            unpublished_screen_approval: None,
+            model_grace_started: None,
+            retired_notice: None,
+            value: crate::session_chat_options::SessionChatTerminalDetection {
+                notice: Some(notice),
+                captured: true,
+                attempted: true,
+                ..Default::default()
+            },
+        },
+    );
+
+    let now = Utc::now().to_rfc3339();
+    let ready_row = |selector: &str| DiscoveredAccount {
+        provider: Provider::Claude,
+        selector: selector.to_string(),
+        identity: format!("user-{selector}@example.com:org-{selector}"),
+        name: format!("Account {selector}"),
+        email: format!("user-{selector}@example.com"),
+        status: "ready".to_string(),
+        shared_history: true,
+        usage: vec![UsageWindow {
+            id: "fiveHour".to_string(),
+            label: "5h".to_string(),
+            used_percent: 10.0,
+            limit_window_seconds: Some(5 * 3600),
+            resets_at: Some((Utc::now() + ChronoDuration::hours(3)).to_rfc3339()),
+            model: None,
+        }],
+        reset_credits: None,
+        reset_credit_details: None,
+        reset_credits_error: None,
+        usage_updated_at: Some(now.clone()),
+        usage_error: None,
+        usage_stale: false,
+        plan: None,
+        login_ends_at: None,
+        long_token: false,
+    };
+    let snapshot_with_two = Snapshot {
+        accounts: vec![ready_row("1"), ready_row("2")],
+        ..Default::default()
+    };
+    let snapshot_only_one = Snapshot {
+        accounts: vec![ready_row("1")],
+        ..Default::default()
+    };
+
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let project = repo.get_project(&chat.project).unwrap().unwrap();
+    let registry = store::read(&db).unwrap();
+    let stored = chat.stored();
+
+    // With only account 1 (same identity as ~/.claude), no replacement is picked so the chat stays
+    // on its own-login Sign in card and never marks account 1.
+    assert_eq!(
+        login_expired::own_login_replacement(
+            &db,
+            &project,
+            &registry,
+            &snapshot_only_one,
+            Provider::Claude,
+            &stored,
+            &home,
+        ),
+        None
+    );
+    assert!(!login_expired::recover(
+        &chat.state,
+        &db,
+        &repo,
+        &snapshot_only_one,
+        &project,
+        &stored,
+        Provider::Claude,
+    )
+    .unwrap());
+
+    // With account 2 also ready, replacement picks account 2 (skipping account 1), recover owns
+    // the chat to move it, and saved account 1 stays unmarked.
+    assert_eq!(
+        login_expired::own_login_replacement(
+            &db,
+            &project,
+            &registry,
+            &snapshot_with_two,
+            Provider::Claude,
+            &stored,
+            &home,
+        ),
+        Some("claude:2".to_string())
+    );
+    let owned = login_expired::recover(
+        &chat.state,
+        &db,
+        &repo,
+        &snapshot_with_two,
+        &project,
+        &stored,
+        Provider::Claude,
+    )
+    .unwrap();
+    assert!(
+        owned,
+        "unbound chat with another ready automatic account must be handled by recovery"
+    );
+    let registry_after = store::read(&db).unwrap();
+    assert!(
+        registry_after.accounts[0].login_expired_at.is_none(),
+        "saved account 1 must stay unmarked when ~/.claude expires and the chat moves to account 2"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_own_login_old_hold_shows_sign_in_card_after_restart_and_frees_on_sign_in() {
+    use crate::session_chat_notice::{
+        SessionChatTerminalNotice, SessionChatTerminalNoticeSeverity,
+        SessionChatTerminalNoticeSource, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+    };
+
+    let _lock = own_login_test_lock().lock().await;
+    crate::session_chat_own_login::set_codex_signed_in_for_test(None);
+    let hold_at = Utc::now() - ChronoDuration::minutes(5);
+    let chat = Chat::new(
+        "codex",
+        json!({
+            "accountRecovery": login_expired_hold(hold_at),
+        }),
+    );
+    write_registry(&chat.state, vec![], false);
+
+    // After a restart, a Codex own-login chat with an old hold shows the own-login Sign in card.
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
+    let mut notice = SessionChatTerminalNotice::new(
+        SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
+        SessionChatTerminalNoticeSeverity::Error,
+        SessionChatTerminalNoticeSource::Watchdog,
+        "Codex is signed out",
+    )
+    .with_input_blocking(false);
+    crate::session_chat_account_sign_in::enrich_notice_in(
+        &repo,
+        &chat.state.paths.home_dir,
+        &chat.project,
+        &chat.session,
+        &mut notice,
+    );
+    assert!(notice.sign_in.is_some(), "{notice:?}");
+    assert_eq!(
+        notice.actions.first().map(|action| action.id.as_str()),
+        Some(crate::session_chat_agent_sign_in::ACTION_SIGN_IN)
+    );
+    drop(db);
+
+    // Once Codex on the computer's own login is proven signed in since the hold, recovery frees it.
+    let host = RestartableHost::open(chat.state.clone(), &chat.project, &chat.session);
+    chat.until("codex host live", |chat| {
+        crate::acp::channel::live(&chat.project, &chat.session, "send").is_some()
+    })
+    .await;
+    crate::session_chat_own_login::set_codex_signed_in_for_test(Some(
+        (hold_at + ChronoDuration::seconds(30)).timestamp_millis(),
+    ));
+    recovery::collect(&chat.state, false, None).unwrap();
+    chat.until("codex own-login old hold freed", |chat| {
+        chat.runtime("/accountRecovery").is_null() && host.sleeps.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    crate::session_chat_own_login::set_codex_signed_in_for_test(None);
 }

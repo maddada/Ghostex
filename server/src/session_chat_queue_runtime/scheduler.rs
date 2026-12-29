@@ -1040,14 +1040,13 @@ impl SessionChatQueueRuntime {
         */
         if account_recovery_waiting(&session) {
             self.reset_gate(key);
+            let recovery = &session["runtimeSettings"]["accountRecovery"];
             return hold(
                 head,
                 if crate::accounts::limit_hold::waits_at_limit(&session) {
                     WaitReason::AtLimit(crate::accounts::limit_hold::RowWaitsFor::Account)
-                } else if session
-                    .pointer("/runtimeSettings/accountRecovery/trigger")
-                    .and_then(Value::as_str)
-                    == Some("loginExpired")
+                } else if recovery["trigger"].as_str() == Some("loginExpired")
+                    && recovery["status"].as_str() != Some("retrying")
                 {
                     WaitReason::MissingLogin
                 } else {
@@ -1530,9 +1529,10 @@ fn startup_notice_wait(
     }
 }
 
-/// What a row waits for while the agent's account has to be ready again, or `None`. After any
-/// sign-in problem (saved account or the computer's own login) the row says "Sign in to send this."
-/// instead of "Sends when the agent's account is ready."
+/// What a row waits for while the agent's account has to be ready again, or `None`. Once a chat
+/// waits on the user's own sign-in (own-login card, `needsAttention`, or auto-switch off) the row
+/// says "Sign in to send this."; while Ghostex is moving a saved-account chat by itself it stays
+/// `AccountRecovery`.
 fn sign_in_wait(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -1542,7 +1542,18 @@ fn sign_in_wait(
         return None;
     }
     if notice.sign_in_error() {
-        Some(WaitReason::MissingLogin)
+        let needs_user_sign_in = notice.sign_in.is_some()
+            || crate::session_chat_own_login::uses_own_claude_login(repository, session)
+            || session
+                .pointer("/runtimeSettings/accountRecovery/status")
+                .and_then(Value::as_str)
+                == Some("needsAttention")
+            || !crate::accounts::recovery::recovery_retries(repository, session, true);
+        Some(if needs_user_sign_in {
+            WaitReason::MissingLogin
+        } else {
+            WaitReason::AccountRecovery
+        })
     } else if notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_USAGE_LIMIT {
         Some(WaitReason::AtLimit(
             crate::accounts::limit_hold::RowWaitsFor::Account,
