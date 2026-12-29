@@ -251,6 +251,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::InboxReview
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
+        | ActionKind::InboxAnswer
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
         | ActionKind::TakeBackAnswer
@@ -502,6 +503,7 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::InboxReview
         | ActionKind::InboxPings
         | ActionKind::InboxCatchUp
+        | ActionKind::InboxAnswer
         | ActionKind::WithdrawPage
         | ActionKind::UndoWithdrawPage
         | ActionKind::TakeBackAnswer
@@ -601,6 +603,7 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::InboxReview
             | ActionKind::InboxPings
             | ActionKind::InboxCatchUp
+            | ActionKind::InboxAnswer
             | ActionKind::RunNeedsYouCommand
             | ActionKind::StopNeedsYouCommand
             | ActionKind::ShowInChat
