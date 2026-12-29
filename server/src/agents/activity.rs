@@ -887,10 +887,19 @@ fn coordinator_session_start_context_for_key(
     } else {
         super::NoteRole::of_launch(coordinator)
     };
+    let skips_permissions = match repository.get_project(project_id)? {
+        Some(project) => super::own_terminal::saved_level_skips(
+            &project,
+            session,
+            &super::read_agent_settings(repository.connection())?,
+        ),
+        None => false,
+    };
     let note = super::note_text_with_workspace(
         &paths,
         marked,
         note_role,
+        skips_permissions,
         workspace_instructions.as_deref(),
     );
     let standing_role = crate::agents::standing_role::read_standing_role(

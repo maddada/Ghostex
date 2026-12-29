@@ -206,6 +206,20 @@ pub(crate) fn session_failed(session: &PresentationSession) -> bool {
                 .is_some_and(|status| status.governs && status.state == "error"))
 }
 
+/// The title of the chat that opened this terminal, while that chat is still listed.
+fn opened_by_title(
+    session: &PresentationSession,
+    machine: &MachineId,
+    store: &PresentationStore,
+) -> Option<String> {
+    let opener = store.loaded(machine)?.server_session(
+        session.opened_by_project_id.as_deref()?,
+        session.opened_by_session_id.as_deref()?,
+    )?;
+    let title = js_trim(opener.display_title.as_deref().unwrap_or(&opener.title));
+    (!title.is_empty()).then(|| title.to_string())
+}
+
 pub(crate) fn session_row(
     key: SessionKey,
     session: &PresentationSession,
@@ -334,6 +348,11 @@ pub(crate) fn session_row(
             Some((heading, rest)) => format!("{heading}\n{line}\n{rest}"),
             None => format!("{tooltip}\n{line}"),
         },
+        None => tooltip,
+    };
+    // An agent's terminal names the chat that opened it, on the card's last line.
+    let tooltip = match opened_by_title(session, &key.machine, context.store) {
+        Some(title) => format!("{tooltip}\nOpened by {title}"),
         None => tooltip,
     };
     let program_status_failed = program_status.is_some_and(|status| status.state == "error")

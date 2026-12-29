@@ -50,7 +50,7 @@ pub(crate) use notify::install_notifier;
 #[cfg(test)]
 pub(crate) use notify::{is_quiet_agent_action, notifies};
 pub(crate) use notify::{
-    CHAIN_NOTIFICATION_SESSION_ID, DEVICE_PAIRING_SUMMARIES, PHONE_CAME, PHONE_KEY_LEFT,
+    AGENT_TERMINAL, CHAIN_NOTIFICATION_SESSION_ID, DEVICE_PAIRING_SUMMARIES, PHONE_CAME, PHONE_KEY_LEFT,
     SERVER_LINK_SUMMARY,
 };
 pub use types::{Action, Actor, ApprovalRef, Outcome};

@@ -605,14 +605,20 @@ pub(super) async fn route_agents_http(
                         .get("startupText")
                         .and_then(Value::as_str)
                         .is_some_and(|s| !s.trim().is_empty());
-                    if has_startup_text {
+                    // An agent on Skip permissions may start its own new terminal with a command.
+                    if has_startup_text
+                        && !(endpoint.path == "/api/startSessionProvider"
+                            && crate::agents::own_terminal::may_start_command(
+                                &state, &caller, &params,
+                            )
+                            .await)
+                    {
                         return Ok(domain_error_response(
                             endpoint.path,
                             request_id,
                             DomainStateError {
                                 code: "forbidden",
-                                message: "Only your own devices can pass a custom startup command."
-                                    .to_string(),
+                                message: crate::agents::own_terminal::REFUSED.to_string(),
                             },
                         ));
                     }

@@ -39,6 +39,8 @@ pub(crate) mod merged;
 pub(crate) mod merged_order;
 mod model;
 pub(crate) mod narrow_column;
+#[cfg(test)]
+mod opened_by_tests;
 pub(crate) mod ordering;
 mod own_rows;
 mod placed_chats;

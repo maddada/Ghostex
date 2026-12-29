@@ -645,6 +645,21 @@ impl SidebarViewModel {
             (Some(previous), false) => std::mem::take(&mut previous.rows),
             _ => BTreeMap::new(),
         };
+        // An agent's terminal names the chat that opened it, so it is rebuilt with that chat's row.
+        let opened: Vec<(&str, &str)> = store
+            .loaded(&machine)
+            .into_iter()
+            .flat_map(|loaded| loaded.server_sessions())
+            .filter(|session| {
+                session
+                    .opened_by_project_id
+                    .as_deref()
+                    .zip(session.opened_by_session_id.as_deref())
+                    .is_some_and(|opener| dirty_rows.contains(&opener))
+            })
+            .map(|session| (session.project_id.as_str(), session.session_id.as_str()))
+            .collect();
+        dirty_rows.extend(opened);
         for (project_id, session_id) in &dirty_rows {
             if let Some(sessions) = rows.get_mut(*project_id) {
                 sessions.remove(*session_id);

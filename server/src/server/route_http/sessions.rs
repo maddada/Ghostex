@@ -137,6 +137,7 @@ pub(super) async fn route_sessions_http(
                     caller.is_user_device(),
                     true,
                 )?;
+                crate::agents::own_terminal::note_opener(&caller, &mut params);
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
                 crate::no_project::place_create_alias(
                     &state,
