@@ -919,6 +919,6 @@ impl Render for AboutTab {
 impl super::HoldsUnsavedInput for AboutTab {
     /// The Reset all settings? confirmation or "View what's sent" dialog is open.
     fn holds_unsaved_input(&self, _cx: &App) -> bool {
-        self.confirming_reset || self.telemetry_preview_open
+        self.reset_question.is_some() || self.telemetry_preview_open
     }
 }
