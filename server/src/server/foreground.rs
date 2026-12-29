@@ -794,6 +794,15 @@ pub async fn run_gxserver_foreground(
             &metadata.server_id,
             live_zmx_sessions.as_ref(),
         );
+    // Settle any sessions left `"working"` whose daemon died before this server started so they
+    // show "Agent was interrupted" instead of staying stuck on "Thinking...". Runs after
+    // `find_sessions_to_resume_after_restart_with_live` so computer-startup still sees their
+    // pre-settlement `providerState` and `was_working` flags.
+    super::session_state_sync::settle_interrupted_dead_sessions_at_startup(
+        &paths,
+        &metadata.server_id,
+        live_zmx_sessions.as_ref(),
+    );
     // Daemons of isolated gxservers whose state folder was deleted; their own server can never end
     // them (zmx/stranded_daemons.rs). Foreign daemons cannot be attached here, so run off-thread
     // instead of blocking `startup_gate.open()` on a full `ps` + env scan.

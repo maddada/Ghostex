@@ -147,7 +147,41 @@ pub(crate) fn sync_zmx_provider_existence(
                     }),
                 );
                 update.insert("providerState".to_string(), Value::Object(provider_state));
+                let is_real_agent = current.get("kind").and_then(Value::as_str) == Some("agent")
+                    && current.get("surface").and_then(Value::as_str) != Some("commands")
+                    && !crate::agents::session_is_draft(&current);
+                let settle_working_interrupt = next_provider_state == "missing"
+                    && crate::agents::stored_activity_is_working(&current)
+                    && !crate::session_self_heal::was_seen_alive(&(
+                        candidate_project_id.clone(),
+                        candidate_session_id.clone(),
+                    ));
+                let was_background_only = settle_working_interrupt
+                    && crate::session_status::is_background_only_working(
+                        current.pointer("/runtimeSettings/agentActivity"),
+                    );
+                if settle_working_interrupt {
+                    apply_dead_session_idle_activity(
+                        &current,
+                        &candidate_project_id,
+                        &candidate_session_id,
+                        &mut update,
+                    );
+                }
                 repository.update_session_for_lifecycle(&update)?;
+                if settle_working_interrupt && is_real_agent && !was_background_only {
+                    let _ = crate::session_chat_agent_restarts::record_agent_restarted_mid_turn(
+                        db,
+                        &candidate_project_id,
+                        &candidate_session_id,
+                        chrono::Utc::now().timestamp_millis(),
+                    );
+                    crate::session_chat_agent_restart::note_agent_restarted(
+                        state,
+                        &candidate_project_id,
+                        &candidate_session_id,
+                    );
+                }
                 changed_any = true;
                 sessions_updated_here
                     .insert((candidate_project_id.clone(), candidate_session_id.clone()));
@@ -241,6 +275,179 @@ pub(crate) fn sync_zmx_provider_existence(
         )?;
     }
     Ok(changed_any)
+}
+
+/// Builds the settled `"idle"` `runtimeSettings` patch for a session whose daemon/agent died
+/// without sending a Stop hook, clearing stale working/fleet/compacting markers while preserving
+/// any stored prompt card.
+fn apply_dead_session_idle_activity(
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+    update: &mut Map<String, Value>,
+) {
+    let mut activity_params = Map::new();
+    activity_params.insert("projectId".to_string(), json!(project_id));
+    activity_params.insert("sessionId".to_string(), json!(session_id));
+    let mut activity_update = crate::session_status::compute_activity_update(
+        session,
+        &activity_params,
+        Some("terminalExited"),
+    );
+    crate::agents::activity::carry_session_chat_prompt(session, &mut activity_update.activity);
+    let mut runtime_settings = session
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    runtime_settings.insert("agentActivity".to_string(), activity_update.activity);
+    runtime_settings.remove("sessionChatFleetDetectedAt");
+    runtime_settings.remove("sessionChatCompactingDetectedAt");
+    runtime_settings.remove("sessionChatMonitorDetectedAt");
+    update.insert(
+        "runtimeSettings".to_string(),
+        Value::Object(runtime_settings),
+    );
+    if let Some(last_active_at) = activity_update.last_active_at {
+        update.insert("lastActiveAt".to_string(), json!(last_active_at));
+    }
+}
+
+/// Confirms a session's zmx/wmx daemon and (for Native sessions) `acp-host` are truly absent so
+/// startup settlement never interrupts an agent that survived the server restart.
+fn session_daemon_confirmed_dead(
+    paths: &crate::paths::GxserverPaths,
+    session: &Value,
+    zmx_name: &str,
+    live_daemons: &HashSet<String>,
+) -> bool {
+    if live_daemons.contains(zmx_name) {
+        return false;
+    }
+    if crate::zmx::zmx_session_daemon_socket_present(zmx_name) != Some(false) {
+        return false;
+    }
+    if !matches!(
+        crate::zmx::settled_session_daemon_process_id(zmx_name),
+        Ok(None)
+    ) {
+        return false;
+    }
+    #[cfg(windows)]
+    if crate::zmx::wmx_lock_held(zmx_name) {
+        return false;
+    }
+    if crate::acp::session_is_acp(session)
+        && crate::acp::host_lock::is_host_lock_held(paths, zmx_name).is_some()
+    {
+        return false;
+    }
+    true
+}
+
+/// Settles agent sessions that were stored `"working"` when gxserver stopped and whose terminal
+/// daemon is confirmed dead at startup (e.g. Windows updates where `Update.exe` ends `wmx.exe`,
+/// crashes, reboots, or wire-generation cycles), marking their cut-off turn interrupted so the
+/// chat shows "Agent was interrupted" instead of staying stuck on "Thinking...".
+///
+/// CDXC:SessionStatus 2026-12-29 WHY:
+/// Runs once at startup right after `find_sessions_to_resume_after_restart_with_live` (which
+/// needs the pre-settlement `providerState: "exists"` and `was_working` flags) and before
+/// `startup_gate.open()` so no client ever reads stale `"working"` for a dead daemon, even when
+/// the session is younger than `sync_zmx_provider_existence`'s 30-second creation grace. Sessions
+/// whose daemon survived the restart are left untouched so their live agent can continue its turn.
+pub(crate) fn settle_interrupted_dead_sessions_at_startup(
+    paths: &crate::paths::GxserverPaths,
+    server_id: &str,
+    live_zmx_sessions: Option<&HashSet<String>>,
+) -> usize {
+    let Some(live_daemons) = live_zmx_sessions else {
+        return 0;
+    };
+    let Ok(db) = open_gxserver_database(paths) else {
+        return 0;
+    };
+    // Filter in SQLite before hydrating full rows so startups with thousands of sleeping sessions
+    // avoid hydrating idle rows (cf. wire_cycle.rs).
+    let keys: Vec<(String, String)> = {
+        let Ok(mut stmt) = db.prepare(
+            "SELECT projectId, sessionId \
+             FROM sessions \
+             WHERE lifecycleState IN ('running', 'sleeping') \
+               AND kind = 'agent' \
+               AND (json_extract(runtimeSettingsJson, '$.agentActivity.activity') = 'working' \
+                 OR json_extract(runtimeSettingsJson, '$.activity') = 'working')",
+        ) else {
+            return 0;
+        };
+        let Ok(rows) = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))) else {
+            return 0;
+        };
+        rows.filter_map(Result::ok).collect()
+    };
+    if keys.is_empty() {
+        return 0;
+    }
+    let repository = DomainRepository::new(&db, server_id);
+    let now = now_iso();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut settled = 0usize;
+    for (project_id, session_id) in keys {
+        let Ok(Some(session)) = repository.get_session(&project_id, &session_id) else {
+            continue;
+        };
+        if session.get("kind").and_then(Value::as_str) != Some("agent")
+            || session.get("surface").and_then(Value::as_str) == Some("commands")
+            || read_session_persistence_provider(&session).as_deref() != Some("zmx")
+            || crate::agentbox::is_agentbox_session(&session)
+            || crate::agents::session_is_draft(&session)
+            || !crate::agents::stored_activity_is_working(&session)
+        {
+            continue;
+        }
+        let Some(zmx_name) = read_session_text(&session, "zmxName") else {
+            continue;
+        };
+        if !session_daemon_confirmed_dead(paths, &session, &zmx_name, live_daemons) {
+            continue;
+        }
+        let was_background_only = crate::session_status::is_background_only_working(
+            session.pointer("/runtimeSettings/agentActivity"),
+        );
+        let mut update = Map::new();
+        update.insert("projectId".to_string(), json!(project_id));
+        update.insert("sessionId".to_string(), json!(session_id));
+        if session
+            .pointer("/providerState/lifecycleState")
+            .and_then(Value::as_str)
+            == Some("exists")
+        {
+            let mut provider_state = session
+                .get("providerState")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            provider_state.remove("killError");
+            provider_state.remove("probeError");
+            provider_state.insert("lifecycleState".to_string(), json!("missing"));
+            provider_state.insert("probedAt".to_string(), json!(now));
+            provider_state.insert("zmxName".to_string(), json!(zmx_name));
+            update.insert("providerState".to_string(), Value::Object(provider_state));
+        }
+        apply_dead_session_idle_activity(&session, &project_id, &session_id, &mut update);
+        if repository.update_session_for_lifecycle(&update).is_ok() {
+            if !was_background_only {
+                let _ = crate::session_chat_agent_restarts::record_agent_restarted_mid_turn(
+                    &db,
+                    &project_id,
+                    &session_id,
+                    now_ms,
+                );
+            }
+            settled += 1;
+        }
+    }
+    settled
 }
 
 pub(crate) fn should_sleep_unrestorable_missing_zmx_agent(

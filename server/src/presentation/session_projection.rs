@@ -796,6 +796,9 @@ pub(crate) fn session_effective_working_started_at(
     session: &Value,
     generated_at: &str,
 ) -> Option<String> {
+    if effective_lifecycle_state(session) != "running" {
+        return None;
+    }
     let generated_at_ms = parse_iso_ms(generated_at).unwrap_or_else(now_ms);
     effective_working_started_at(session_agent_activity(session), generated_at_ms).or_else(|| {
         (presentation_activity(session, generated_at) == "working")

@@ -55,6 +55,7 @@ mod queued_wake;
 mod remote_screen_switch;
 mod remote_thread_stall;
 mod renderer_and_titles;
+mod restart_interrupted_thinking;
 mod session_chat_agent_gone;
 mod sessions_list_stream;
 mod settings_sync_appearance;

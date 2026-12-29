@@ -520,13 +520,41 @@ fn acp_host_exited_in_live_daemon(
     live_acp_host_evidence(state, key, zmx_name).is_none()
 }
 
+static DEAD_ACP_CLEARING: std::sync::LazyLock<Mutex<HashSet<SessionKey>>> =
+    std::sync::LazyLock::new(Default::default);
+
+struct DeadAcpClearGuard(SessionKey);
+
+impl Drop for DeadAcpClearGuard {
+    fn drop(&mut self) {
+        DEAD_ACP_CLEARING
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.0);
+    }
+}
+
 /// Immediately clears a stale `"working"` activity claim when a Native host died mid-turn so the
 /// sidebar, coordinators, and interrupt button never sit stuck on `"working"` while self-heal
-/// confirms and restarts the host.
+/// confirms and restarts the host. When this gxserver never saw the host alive (it died while
+/// gxserver was down, so self-heal will not restart it and record its own mark), also records an
+/// interrupted-turn mark so the chat shows "Agent was interrupted" instead of an open turn.
 fn clear_dead_acp_working_activity(state: &AppState, session: &Value, key: &SessionKey) {
     if !crate::agents::stored_activity_is_working(session) {
         return;
     }
+    if !DEAD_ACP_CLEARING
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key.clone())
+    {
+        return;
+    }
+    let clear_guard = DeadAcpClearGuard(key.clone());
+    let record_interrupted = !crate::session_self_heal::was_seen_alive(key)
+        && !crate::session_status::is_background_only_working(
+            session.pointer("/runtimeSettings/agentActivity"),
+        );
     let agent_name = session
         .pointer("/runtimeSettings/acpFamily")
         .or_else(|| session.get("agentId"))
@@ -537,19 +565,51 @@ fn clear_dead_acp_working_activity(state: &AppState, session: &Value, key: &Sess
     let project_id = key.0.clone();
     let session_id = key.1.clone();
     tokio::task::spawn_blocking(move || {
+        let _clear_guard = clear_guard;
+        // Re-check SQLite so concurrent ticks never double-record an interruption mark.
+        let still_working = open_gxserver_database(&state.paths)
+            .ok()
+            .and_then(|db| {
+                DomainRepository::new(&db, state.metadata.server_id.as_str())
+                    .get_session(&project_id, &session_id)
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|current| crate::agents::stored_activity_is_working(&current));
+        if !still_working {
+            return;
+        }
+        let at_ms = now_ms();
+        if record_interrupted {
+            if let Ok(db) = open_gxserver_database(&state.paths) {
+                let _ = crate::session_chat_agent_restarts::record_agent_restarted_mid_turn(
+                    &db,
+                    &project_id,
+                    &session_id,
+                    at_ms,
+                );
+            }
+        }
         let mut params = Map::new();
         params.insert("projectId".to_string(), json!(project_id));
         params.insert("sessionId".to_string(), json!(session_id));
         params.insert("agentName".to_string(), json!(agent_name));
         params.insert("eventName".to_string(), json!("Interrupt"));
         params.insert("status".to_string(), json!("idle"));
-        params.insert("timestamp".to_string(), json!(now_ms()));
+        params.insert("timestamp".to_string(), json!(at_ms));
         let _ = crate::server::dispatch_agent_http_blocking(
             &state,
             "/api/ingestAgentHookEvent".to_string(),
             format!("acp-host-exited-{project_id}-{session_id}"),
             params,
         );
+        if record_interrupted {
+            crate::session_chat_agent_restart::note_agent_restarted(
+                &state,
+                &project_id,
+                &session_id,
+            );
+        }
     });
 }
 

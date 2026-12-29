@@ -317,6 +317,17 @@ pub fn daemon_lost(project_id: &str, session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether this gxserver process has ever observed `key`'s daemon alive. Used so startup/sync
+/// dead-session settlement only records an interrupted-turn mark when self-heal did not watch
+/// the daemon live (and therefore will not heal it and record its own mark).
+pub fn was_seen_alive(key: &SessionKey) -> bool {
+    book()
+        .lock()
+        .ok()
+        .and_then(|book| book.watched.get(key).map(|watched| watched.seen_alive))
+        .unwrap_or(false)
+}
+
 /// Every session Ghostex gave up on, with when: the red dot's "needs attention".
 pub fn gave_up_sessions() -> HashMap<SessionKey, i64> {
     book()
