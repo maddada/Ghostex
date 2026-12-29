@@ -105,6 +105,11 @@ fn test_app_state_on_with_push(
     );
     let live_activity = closed_live_activity(&paths, &metadata.server_id);
     let sharing_root = paths.root_dir.clone();
+    let outside_apps = Arc::new(crate::outside_apps::Service::on_port(
+        &paths.auth_dir,
+        paths.root_dir.clone(),
+        0,
+    ));
     Arc::new(AppState {
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
@@ -135,6 +140,7 @@ fn test_app_state_on_with_push(
         ),
         settings_patch_queue: Default::default(),
         share_manager: Arc::new(crate::sharing::ShareManager::new(sharing_root, 58744)),
+        outside_apps,
         shutdown_tx,
         stale_activity_timers: Arc::new(Mutex::new(HashMap::new())),
         tailcat_runtime: crate::tailcat::TailcatRuntime::new(),

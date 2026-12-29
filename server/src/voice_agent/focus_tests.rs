@@ -117,6 +117,11 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
             std::env::temp_dir(),
             58744,
         )),
+        outside_apps: Arc::new(crate::outside_apps::Service::on_port(
+            &std::env::temp_dir().join("ghostex-no-outside-apps"),
+            std::env::temp_dir(),
+            0,
+        )),
         shutdown_tx,
         stale_activity_timers: Arc::new(Mutex::new(HashMap::new())),
         tailcat_runtime: crate::tailcat::TailcatRuntime::new(),

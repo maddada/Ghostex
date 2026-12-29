@@ -59,6 +59,12 @@ const OPENING_ACTIONS: &[&str] = &[
     PHONE_CAME,
     // Remote screen (remote_screen/switch.rs)
     "remoteScreen.enable",
+    // Apps outside Ghostex (outside_apps/): the door opened, an app let in or given more, and one
+    // signed out because somebody used an old copy of its sign-in
+    "outsideApps.on",
+    "outsideApps.connect",
+    "outsideApps.widen",
+    "outsideApps.copyUsed",
     // Connected computers (`computers.grant` only when a signed approval let it in, below)
     "computerRegister",
     "computerChangeAccess",

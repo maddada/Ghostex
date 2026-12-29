@@ -236,6 +236,8 @@ fn is_door_call(path: &str, params: &Value) -> bool {
             params.get("action").and_then(Value::as_str) == Some("runLimit")
                 && params.get("raise") == Some(&Value::Bool(true))
         }
+        // Its other calls carry it too: one of them may give an app more.
+        "/api/outsideApps" => params.get("op").and_then(Value::as_str) != Some("read"),
         "/api/approveApprovalRequest"
         | "/api/removePairedDevice"
         | "/api/signComputerConnectBack"
@@ -304,6 +306,20 @@ fn is_page_click(path: &str, params: &Value) -> bool {
         // Settings > Projects: Enable leads for this project, which gxserver takes from the owner
         // session alone (server/src/agents/lead_links/project_switch.rs).
         "/api/projectLeads" => params.get("op").and_then(Value::as_str) == Some("set"),
+        // Connecting an app outside Ghostex (server/src/outside_apps/http.rs). Reading and closing
+        // work without the owner session.
+        "/api/outsideApps" => matches!(
+            params.get("op").and_then(Value::as_str),
+            Some(
+                "switchOn"
+                    | "newAddress"
+                    | "openWindow"
+                    | "closeWindow"
+                    | "pick"
+                    | "look"
+                    | "decide"
+            )
+        ),
         _ => false,
     }
 }

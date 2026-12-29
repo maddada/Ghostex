@@ -379,6 +379,10 @@ pub async fn run_gxserver_foreground(
             paths.root_dir.clone(),
             local_port,
         )),
+        outside_apps: Arc::new(crate::outside_apps::Service::new(
+            &paths.auth_dir,
+            paths.root_dir.clone(),
+        )),
         shutdown_tx: shutdown_tx.clone(),
         stale_activity_timers: Arc::new(Mutex::new(HashMap::new())),
         tailcat_runtime: TailcatRuntime::with_logger(logger.clone()),
@@ -703,6 +707,7 @@ pub async fn run_gxserver_foreground(
     crate::collab_shim::sidecar::start_supervisor(state.clone());
     crate::tray::start_supervisor(state.clone());
     crate::sharing::ShareManager::start_runtime(state.clone(), shutdown_tx.subscribe());
+    crate::outside_apps::Service::start(state.clone());
     coordinator_remote_runtime::start_coordinator_remote_runtime(state.clone());
     tokio::spawn(peer_http::start_peer_listener(state.clone()));
     crate::extensions::ext_api::watch_extension_stops(state.clone());

@@ -9,6 +9,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,6 +24,7 @@ use tokio::time::timeout;
 
 use super::oauth::{self, Params, Refusal, SignInError};
 use super::page::{self, Page};
+use super::service::now_ms;
 use super::sign_in::{NotBegun, PageAnswer, Redeemed, SignIns};
 use super::store::{Closing, NewTokens, OutsideApp, Refreshed, Store, Tokens, ACCESS_MS};
 
@@ -147,6 +149,13 @@ impl Runtime {
     }
 }
 
+/// The port the door listens on now, 0 while it is closed. It is never shared as a link.
+static PORT: AtomicU16 = AtomicU16::new(0);
+
+pub(crate) fn is_door_port(port: u16) -> bool {
+    port == super::service::OWN_ADDRESS_PORT || (port != 0 && port == PORT.load(Ordering::Relaxed))
+}
+
 /// The running listener. Dropped, it ends soon; [`Door::close`] also waits until its port is free.
 pub(crate) struct Door {
     pub(crate) address: SocketAddr,
@@ -176,6 +185,7 @@ pub(crate) fn serve(
     listener: TcpListener,
 ) -> Result<Door, String> {
     let address = listener.local_addr().map_err(|error| error.to_string())?;
+    PORT.store(address.port(), Ordering::Relaxed);
     let (open, closed) = watch::channel(());
     let served: Arc<str> = origin.as_str().into();
     let listening = tokio::spawn(async move {
@@ -225,12 +235,6 @@ pub(crate) fn serve(
         open,
         listening,
     })
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
 }
 
 /// The request as the routes read it.

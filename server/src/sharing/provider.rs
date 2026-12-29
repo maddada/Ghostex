@@ -221,11 +221,32 @@ pub(crate) struct OpenTunnelProvider {
     runtime: Arc<Mutex<OpenTunnelRuntime>>,
     /// One identity check or route change at a time.
     changing: Mutex<()>,
+    /// An identity the relay refuses is kept until somebody asks for a new one
+    /// ([`Self::forget_identity`]).
+    keeps_identity: bool,
 }
 
 impl OpenTunnelProvider {
     pub(crate) fn new(state_dir: PathBuf, relay_url: String) -> Self {
         let profile = profile_name_for_relay(&relay_url);
+        Self::with_profile(state_dir, relay_url, profile, false)
+    }
+
+    /// The tunnel of the apps outside Ghostex (`outside_apps/service.rs`): an identity of its own,
+    /// beside the share links' one. A new address would cut off every connected app, so it never
+    /// takes one by itself. It follows no setting: an agent may change the one for share links.
+    pub(crate) fn for_outside_apps(state_dir: PathBuf) -> Self {
+        let relay_url = super::config::SharingConfig::default().effective_relay_url();
+        let profile = format!("outside-apps-{}", profile_name_for_relay(&relay_url));
+        Self::with_profile(state_dir, relay_url, profile, true)
+    }
+
+    fn with_profile(
+        state_dir: PathBuf,
+        relay_url: String,
+        profile: String,
+        keeps_identity: bool,
+    ) -> Self {
         let storage_root = sharing_dir(&state_dir).join("opentunnel");
         Self {
             storage_root,
@@ -248,7 +269,22 @@ impl OpenTunnelProvider {
                 network: NetworkWatch::default(),
             })),
             changing: Mutex::new(()),
+            keeps_identity,
         }
+    }
+
+    /// Throws this computer's address away; the next route gets a new one. Stop the routes first.
+    pub(crate) async fn forget_identity(&self) -> Result<(), String> {
+        let _changing = self.changing.lock().await;
+        let mut rt = self.runtime.lock().await;
+        self.client(&rt.relay_url)?
+            .storage()
+            .remove(&rt.profile)
+            .map_err(|error| format!("Could not remove the old address: {error}"))?;
+        rt.hostname = None;
+        rt.checked_at = None;
+        rt.refusals = 0;
+        Ok(())
     }
 
     fn client(&self, relay_url: &str) -> Result<opentunnel::Client, String> {
@@ -278,6 +314,12 @@ impl OpenTunnelProvider {
         };
         let client = self.client(&relay_url)?;
         let mut result = client.ensure(&profile).await;
+        if self.keeps_identity && result.as_ref().is_err_and(is_refused) {
+            self.runtime.lock().await.refusals = REFUSALS_UNTIL_LOST;
+            return Err(
+                "The tunnel's service no longer knows this computer's address.".to_string(),
+            );
+        }
         if result.as_ref().is_err_and(is_refused) {
             // The relay does not know this computer's address any more. With no link left on it, a
             // new one takes its place; otherwise the user ends the dead links first.

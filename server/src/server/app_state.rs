@@ -83,6 +83,8 @@ pub(crate) struct AppState {
     pub(crate) settings_patch_queue: crate::settings_sync::AppPatchQueue,
     /// Built-in tunnel sharing for Live pages and localhost ports (`crate::sharing`).
     pub(crate) share_manager: Arc<crate::sharing::ShareManager>,
+    /// The apps outside Ghostex that may use it, and their door (`crate::outside_apps`).
+    pub(crate) outside_apps: Arc<crate::outside_apps::Service>,
     pub(crate) shutdown_tx: broadcast::Sender<()>,
     pub(crate) stale_activity_timers: Arc<Mutex<HashMap<String, tokio::task::JoinHandle<()>>>>,
     pub(crate) tailcat_runtime: TailcatRuntime,

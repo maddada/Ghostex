@@ -1,15 +1,19 @@
 //! Apps outside Ghostex (Grok Bot, Claude, ChatGPT and others) that may use it over MCP.
 //!
-//! CDXC:OutsideApps 2026-12-30 DECISION:
-//! The user: an app may at most look, send messages and start chats; the way in is the built-in tunnel or the user's own address; for everyone, in 15.1. An app never approves a permission, a merge or a secret, lets nobody in, changes no settings, opens no files or terminal and closes no chats.
-//!
-//! Nothing opens the door yet: no route or setting calls it (W1467, waiting for the review).
+//! `service.rs` opens the door and gives it its address, `http.rs` answers the owner's calls,
+//! `door.rs` answers the apps. What an app may do once it is in (the tools) isn't here yet.
 #![allow(dead_code)]
 
 mod apps;
 mod door;
+mod http;
 mod label;
 mod oauth;
 mod page;
+mod service;
 mod sign_in;
 mod store;
+
+pub(crate) use door::is_door_port;
+pub(crate) use http::{handle_outside_apps_http, OUTSIDE_APPS_ENDPOINT};
+pub(crate) use service::{Service, CHANGED_EVENT_TYPE};

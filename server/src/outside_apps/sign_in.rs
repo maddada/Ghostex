@@ -195,6 +195,13 @@ impl SignIns {
             .ok_or(Refused::Closed)
     }
 
+    /// Whether no window is open and no sign-in is under way.
+    pub(crate) fn is_idle(&mut self, now_ms: i64) -> bool {
+        self.tidy(now_ms);
+        let answered = self.ended.iter().all(|ended| ended.answer.is_none());
+        self.window.is_none() && answered && self.grants.is_empty()
+    }
+
     pub(crate) fn pick(&mut self, id: &str, picked: Picked, now_ms: i64) -> Result<(), Refused> {
         self.window(id, now_ms)?.picked = picked;
         Ok(())

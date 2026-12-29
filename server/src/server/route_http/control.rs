@@ -401,6 +401,16 @@ pub(super) async fn route_control_http(
             )
             .await
         }
+        crate::outside_apps::OUTSIDE_APPS_ENDPOINT => {
+            crate::outside_apps::handle_outside_apps_http(
+                state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         path if crate::sharing::SHARING_ENDPOINTS.contains(&path) => {
             crate::sharing::handle_sharing_http(
                 state,
