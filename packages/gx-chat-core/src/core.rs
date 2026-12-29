@@ -137,7 +137,8 @@ impl TickSnapshot {
     }
 
     /// True only when this tick fired at most an idle `TIMER_STALL`, emitted no effect but the
-    /// saved copy's write, requested neither publish nor render, and left every clock-driven state field untouched.
+    /// saved copy's write, requested neither publish nor render, and left every clock-driven state
+    /// field untouched.
     fn is_noop(&self, core: &ChatCore, effects: &[Effect]) -> bool {
         let state = &core.state;
         let published_now_ms = core.published_context.now_millis();

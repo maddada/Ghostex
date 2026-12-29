@@ -311,9 +311,9 @@ impl<K: Eq + Hash + 'static, V: 'static> Drop for Reader<K, V> {
 }
 
 /// A chat's page as `readSessionChat` answers it: where its live stream stood before the read
-/// began, and the page, or `None` when the transcript could not be read. The position travels with the rows, because one who joined a running read
-/// must not report a newer position than the rows it got (CDXC:SessionChat 2026-08-01 in
-/// session_chat_read.rs).
+/// began, and the page, or `None` when the transcript could not be read. The position travels with
+/// the rows, because one who joined a running read must not report a newer position than the rows
+/// it got (CDXC:SessionChat 2026-08-01 in session_chat_read.rs).
 pub(crate) type PageRead = (
     (i64, i64),
     Option<crate::session_chat_fork_stitch::SessionChatStitchedPage>,
