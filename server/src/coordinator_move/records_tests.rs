@@ -335,6 +335,32 @@ fn what_waits_for_a_yes_starts_the_rules_of_the_new_chat() {
 /// there are.
 #[test]
 fn every_metadata_row_of_a_coordinator_goes_along_or_says_why_not() {
+    /// Rows, or texts that look like one, that aren't a coordinator's own.
+    const OTHERS: [(&str, &str); 8] = [
+        (
+            "coordinatorProjectMemory/v1",
+            "the project's: `take_along_shared`",
+        ),
+        (
+            "coordinatorProjectStandingRules/v1",
+            "the project's: `take_along_shared`",
+        ),
+        (
+            "coordinatorActiveSend",
+            "a message on its way: a worker's reaches it from here, a wake is made anew there",
+        ),
+        ("coordinatorActiveSend:cloud-run-ended", "one of those"),
+        (
+            "coordinatorCloudBoxStayOnNoted",
+            "whether it heard a hint about this computer",
+        ),
+        (
+            "coordinator/playbook/project",
+            "a name in the settings sync",
+        ),
+        ("coordinator/playbook/folder", "a name in the settings sync"),
+        ("coordinator", "a name in the clean-up"),
+    ];
     fn texts(folder: &std::path::Path, found: &mut std::collections::BTreeSet<String>) {
         for entry in std::fs::read_dir(folder).expect("folder") {
             let path = entry.expect("entry").path();
@@ -347,7 +373,7 @@ fn every_metadata_row_of_a_coordinator_goes_along_or_says_why_not() {
             } else if name.ends_with(".rs") {
                 let source = std::fs::read_to_string(&path).expect("source");
                 for line in source.lines().map(str::trim) {
-                    let is_prefix = line.starts_with("const ") && line.contains("KEY_PREFIX");
+                    let is_prefix = line.starts_with("const ") && line.contains("_PREFIX");
                     for text in line.split('"').skip(1).step_by(2) {
                         let row = text.split_once('{').map(|(before, _)| before);
                         let row = row.filter(|row| row.ends_with([':', '/']));
@@ -369,7 +395,7 @@ fn every_metadata_row_of_a_coordinator_goes_along_or_says_why_not() {
     let known: Vec<&str> = OWN
         .iter()
         .map(|own| own.before)
-        .chain(OWN_LEFT.iter().map(|(row, _)| *row))
+        .chain(OWN_LEFT.iter().chain(&OTHERS).map(|(row, _)| *row))
         .map(|row| row.trim_end_matches([':', '/']))
         .collect();
     let forgotten: Vec<_> = (found.iter())
@@ -379,4 +405,44 @@ fn every_metadata_row_of_a_coordinator_goes_along_or_says_why_not() {
         forgotten.is_empty(),
         "add {forgotten:?} to OWN, or to OWN_LEFT with the reason"
     );
+}
+
+#[test]
+fn what_the_project_shares_goes_along_as_its_own() {
+    let (old, new) = (database(), database());
+    let (here, there) = (chat("G1"), ("P9".to_string(), "G9".to_string()));
+    a_whole_one(&old, &here);
+    let notes = ["The door is green", "Mail is read at noon"].map(str::to_string);
+    coordinators::save_owner_shared_memory(&old, "P1", &notes).expect("notes");
+    let share = |when: RuleTrigger, text: &str, by_user: bool| {
+        coordinators::add_shared_standing_rule(&old, "P1", when, text, by_user).expect("rule");
+    };
+    share(RuleTrigger::AfterMerge, "Tell the team", true);
+    // It has this one itself, and nobody said yes to that one.
+    share(RuleTrigger::default(), "Push at night", true);
+    share(RuleTrigger::AfterDone, "Ring a bell", false);
+
+    let mut records = Records::read(&old, &here).expect("read");
+    records.take_along_shared(&old, &here);
+    let once = records.clone();
+    records.take_along_shared(&old, &here);
+    assert_eq!(records, once, "twice is the same as once");
+    records.write(&new, &there).expect("written");
+    assert_eq!(
+        Records::read(&new, &there).expect("read").counts(),
+        records.counts()
+    );
+
+    let coordinator = coordinators::read_coordinator(&new, &there.0, &there.1).expect("read");
+    let memory = coordinator.expect("a coordinator").memory;
+    let texts: Vec<&str> = memory.iter().map(|note| note.text.as_str()).collect();
+    assert_eq!(texts, ["The door is green", "Mail is read at noon"]);
+    // Number 9 was given out before.
+    assert_eq!(memory[0].id, "M10");
+    let rules = coordinators::active_standing_rules(&new, &there);
+    let texts: Vec<&str> = rules.iter().map(|rule| rule.text.as_str()).collect();
+    assert_eq!(texts, ["Push at night", "Tell the team"]);
+    // Nobody else there follows them.
+    assert!(coordinators::read_shared_memory(&new, "P9").is_empty());
+    assert!(coordinators::read_shared_standing_rules(&new, "P9").is_empty());
 }

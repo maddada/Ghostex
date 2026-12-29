@@ -68,21 +68,38 @@ pub(crate) fn start_refusal(db: &Connection, key: &Key) -> Result<Option<String>
     // Again after ending one: the chat may have been packed anew in between.
     while let Some(found) = ledger::open_move(db, key)? {
         if !found.is_over(now_ms()) {
-            return Ok(Some(match found.state {
-                ledger::State::Received => "This coordinator hasn't arrived here yet.".to_string(),
-                _ => format!("This coordinator is moving to {}.", found.other.computer),
-            }));
+            return Ok(Some(whereabouts(&found)));
         }
         durable::write(db, |step| ledger::end(step, &found.id))?;
         leaving::sends_go_on(&found.id);
     }
-    Ok(ledger::not_here(db, key)?.map(|found| {
-        let computer = &found.other.computer;
-        match found.state {
-            ledger::State::Refused => "This coordinator didn't come to this computer.".to_string(),
-            _ => format!("This coordinator is on {computer} now. Open it there."),
-        }
-    }))
+    Ok(ledger::not_here(db, key)?.map(|found| whereabouts(&found)))
+}
+
+fn whereabouts(found: &ledger::Move) -> String {
+    use ledger::State;
+    let computer = &found.other.computer;
+    match found.state {
+        State::Received => "This coordinator hasn't arrived here yet.".to_string(),
+        State::Refused => "This coordinator didn't come to this computer.".to_string(),
+        State::Packed | State::Released => format!("This coordinator is moving to {computer}."),
+        _ => format!("This coordinator is on {computer} now. Open it there."),
+    }
+}
+
+/// Refuses a change to what the coordinator `key` keeps while it isn't here. For what starts
+/// inside gxserver, such as an import after a yes: no request names it there ([`limits`]).
+pub(crate) fn refuse_away(db: &Connection, key: &Key) -> Result<()> {
+    let open = ledger::open_move(db, key)?;
+    // One that nothing holds any more can't leave (`start_refusal`).
+    let away = match open.filter(|found| !found.is_over(now_ms())) {
+        None => ledger::not_here(db, key)?,
+        open => open,
+    };
+    match away {
+        None => Ok(()),
+        Some(found) => Err(refuse(whereabouts(&found))),
+    }
 }
 
 /// Refuses to delete what may be the only whole copy of a coordinator: one chat, or with no

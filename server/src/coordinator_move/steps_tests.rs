@@ -354,6 +354,18 @@ fn what_would_change_it_is_refused_until_it_is_there() {
             "{path}"
         );
     }
+    // Nor what runs without a request that names it, after the user's yes on a card.
+    let import = |from: &Key| {
+        let db = old.db();
+        let repository = DomainRepository::new(&db, old.id());
+        let into = ("P1".to_string(), "G1".to_string());
+        let options = coordinators::ImportOptions::default();
+        coordinators::run_coordinator_import(&old.state, &db, &repository, from, &into, &options)
+            .err()
+            .expect("refused")
+            .message
+    };
+    assert!(import(&here).contains("is moving to"));
     // A worker's word changes its coordinator too, but its own chat is its own.
     let worker = coordinators::list_open_threads(&old.db()).expect("workers")[0].key();
     let its = json!({ "params": { "projectId": worker.0, "sessionId": worker.1, "op": "now" }});
@@ -369,6 +381,7 @@ fn what_would_change_it_is_refused_until_it_is_there() {
         .contains("once it has arrived"));
     new.open(&parcel, &secret).expect("open");
     old.close(&parcel, &there, &[]).expect("closed");
+    assert!(import(&here).contains("now. Open it there."));
     // The closed row can't bring a second one back.
     assert!(refused("/api/restorePreviousSession", ""));
 }

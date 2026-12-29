@@ -198,10 +198,12 @@ pub(super) fn pack(
     }
     let typed =
         crate::session_chat_queue::read_session_chat_draft_content(&moment, &key.0, &key.1)?;
+    let mut records = Records::read(&moment, key)?;
+    records.take_along_shared(&moment, key);
     let contents = Contents {
         chat,
         questions,
-        records: Records::read(&moment, key)?,
+        records,
         workers,
         approval: Allowed::of_chat(&moment, &project, &session)?,
     };

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::{internal, refuse, Key, Result};
-use crate::coordinators::now_iso;
+use crate::coordinators::{self, now_iso};
 
 /// A table whose rows go along.
 struct Table {
@@ -139,7 +139,7 @@ impl Own {
 
 /// Metadata rows of its own that stay behind.
 #[cfg(test)]
-const OWN_LEFT: [(&str, &str); 2] = [
+const OWN_LEFT: [(&str, &str); 3] = [
     (
         "coordinatorDrift:",
         "how far its conversation here went from its guide; the agent there starts a new one",
@@ -147,6 +147,10 @@ const OWN_LEFT: [(&str, &str); 2] = [
     (
         "coordinatorAutoPage:",
         "which of its last replies here was made into a page; no such reply is there",
+    ),
+    (
+        "coordinatorPendingMainImport/v1/",
+        "its card asks to take over a coordinator of this computer, which can't be done from there",
     ),
 ];
 
@@ -450,6 +454,76 @@ impl Records {
                 row.insert(server.to_string(), now);
             }
         }
+    }
+
+    /// Adds the notes and rules its whole project shares (coordinators/project_shared.rs) as its
+    /// own. They stay with the project here and the project there has others, so it goes on by the
+    /// same ones and no other coordinator there gets new ones.
+    pub(super) fn take_along_shared(&mut self, db: &Connection, key: &Key) {
+        self.add_notes(&coordinators::read_shared_memory(db, &key.0));
+        let mut rules = coordinators::read_shared_standing_rules(db, &key.0);
+        // One that waits for a yes goes with the coordinator that has its card.
+        rules.retain(|rule| rule.confirmed || rule.confirm_session_id == key.1);
+        self.add_rules(rules);
+    }
+
+    fn add_notes(&mut self, notes: &[coordinators::CoordinatorMemoryNote]) {
+        let given_out = self.own.get("coordinatorMemoryNextId/v1/{}");
+        let given_out = given_out
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|kept| kept["next"].as_u64().or_else(|| kept.as_u64()));
+        let row = (self.rows.get_mut("coordinators")).and_then(|rows| rows.first_mut());
+        let Some(Value::String(text)) = row.and_then(|row| row.get_mut("memoryJson")) else {
+            return;
+        };
+        let mut all: Vec<Value> = serde_json::from_str(text).unwrap_or_default();
+        let number = |note: &Value| {
+            let id = note["id"].as_str()?.trim().to_ascii_uppercase();
+            id.strip_prefix('M')?.parse::<u64>().ok()
+        };
+        let mut last = (all.iter().filter_map(number).max()).max(given_out);
+        let shared = coordinators::shared_memory_value(notes);
+        for note in shared.as_array().into_iter().flatten() {
+            let said = |note: &Value| note["text"].as_str().map(|text| text.trim().to_string());
+            if all.iter().any(|it| said(it) == said(note)) {
+                continue;
+            }
+            let next = last.unwrap_or_default() + 1;
+            last = Some(next);
+            let mut note = note.clone();
+            note["id"] = json!(format!("M{next}"));
+            all.push(note);
+        }
+        *text = json!(all).to_string();
+    }
+
+    fn add_rules(&mut self, rules: Vec<coordinators::StandingRule>) {
+        if rules.is_empty() {
+            return;
+        }
+        let name = "coordinatorStandingRules/v1/{}";
+        (self.own.entry(name.to_string())).or_insert_with(|| json!({ "rules": [] }).to_string());
+        self.edit(name, |store| {
+            let mut last = store["nextId"].as_u64().unwrap_or_default();
+            let Some(own) = store["rules"].as_array_mut() else {
+                return;
+            };
+            for mut rule in rules {
+                let when = json!(rule.when);
+                let has = own.iter().any(|it| {
+                    let text = it["text"].as_str().unwrap_or_default();
+                    // One nobody said yes to doesn't stand for one that holds.
+                    let holds = it["confirmed"] == true || !rule.confirmed;
+                    holds && it["when"] == when && text.eq_ignore_ascii_case(rule.text.trim())
+                });
+                if !has {
+                    last += 1;
+                    rule.id = format!("SR{last}");
+                    own.push(json!(rule));
+                }
+            }
+            store["nextId"] = json!(last);
+        });
     }
 
     /// The chat has another id there. Only a rule that still waits for the user's yes names it, for
