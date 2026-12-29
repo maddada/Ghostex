@@ -10,7 +10,7 @@ jobs:
   look:
     strategy:
       fail-fast: false
-      matrix: { part: [video] }
+      matrix: { part: [settings, terminal, chat] }
     runs-on: macos-15
     timeout-minutes: 25
     steps:

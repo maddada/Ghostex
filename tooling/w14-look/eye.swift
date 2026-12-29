@@ -7,10 +7,11 @@ let a = CommandLine.arguments
 struct Line { let text: String; let box: CGRect }
 let screen = CGDisplayBounds(CGMainDisplayID()).size
 // zoom 3 reads six overlapping parts of the screen, slower and better with small text
+var given: String? = nil
 func look(_ zoom: Int = 2) -> [Line] {
-  let file = NSTemporaryDirectory() + "eye-\(getpid()).png"
+  let file = given ?? NSTemporaryDirectory() + "eye-\(getpid()).png"
   let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", file]
-  try? p.run(); p.waitUntilExit()
+  if given == nil { try? p.run(); p.waitUntilExit() }
   guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil), let small = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return [] }
   let W = CGFloat(small.width), H = CGFloat(small.height)
   var parts: [CGRect] = []
@@ -87,6 +88,14 @@ case "wait", "tap":
     usleep(400000)
   } while Date() < end
   exit(1)
+case "read": given = a[2]; var all = ""; for z in [2, 3] { for l in look(z) { all += l.text + "\n" } }; print(all)
+case "asleep": print(CGDisplayIsAsleep(CGMainDisplayID()) != 0 ? "asleep" : "awake")
+case "type":   // real keys, small letters and spaces only
+  let codes: [Character: Int] = ["a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,"w":13,"e":14,"r":15,"y":16,"t":17,"o":31,"u":32,"i":34,"p":35,"l":37,"j":38,"k":40,"n":45,"m":46," ":49]
+  for ch in a[2] { guard let k = codes[ch] else { continue }; for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(k), keyDown: down); e?.flags = []; e?.post(tap: .cghidEventTap); usleep(25000) } }
+case "shown": print(onScreen().contains { ($0["kCGWindowOwnerPID"] as? Int ?? 0) == Int(a[2])! && ($0["kCGWindowLayer"] as? Int ?? 1) == 0 && (($0["kCGWindowBounds"] as? [String: Any])?["Width"] as? Double ?? 0) > 600 } ? "yes" : "no")
+case "minimised":
+  for w in (attr(AXUIElementCreateApplication(pid_t(a[2])!), kAXWindowsAttribute as String) as? [AXUIElement]) ?? [] { if a.count > 3 { AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, a[3] == "1" ? kCFBooleanTrue : kCFBooleanFalse) }; print(attr(w, kAXMinimizedAttribute as String) as? Bool ?? false, attr(w, kAXTitleAttribute as String) as? String ?? "") }
 case "move": for d in [30.0, 10.0, 0.0] { CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: Double(a[2])! + d, y: Double(a[3])!), mouseButton: .left)?.post(tap: .cghidEventTap); usleep(60000) }
 case "rclick": let q = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
   for t in [CGEventType.mouseMoved, .rightMouseDown, .rightMouseUp] { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: q, mouseButton: .right)?.post(tap: .cghidEventTap); usleep(90000) }
