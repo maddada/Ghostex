@@ -737,7 +737,7 @@ fn options_changed(
 }
 
 /// `/api/agentChatChannel`: `poll`, `ack`, `close`, `trust`, `readGrants`, `startupError`,
-/// `agentUpdating`, `rateLimits` and `optionsChanged`.
+/// `agentUpdating`, `rateLimits`, `optionsChanged` and `outOfMemory`.
 pub(crate) async fn dispatch(
     state: &crate::server::AppState,
     params: &Map<String, Value>,
@@ -751,6 +751,20 @@ pub(crate) async fn dispatch(
         Some("startupError") => startup_error(state, params),
         Some("agentUpdating") => agent_updating(params),
         Some("optionsChanged") => options_changed(state, params),
+        // Linux ended the agent because memory ran out (acp/out_of_memory.rs).
+        Some("outOfMemory") => {
+            let (project_id, session_id) = channel_key(params)?;
+            crate::acp::channel::invalidate_channel_state(&project_id, &session_id);
+            let is = |name: &str| params.get(name).and_then(Value::as_bool) == Some(true);
+            crate::server::agent_ended_by_kernel(
+                state,
+                (project_id, session_id),
+                read_string(params, "family"),
+                is("wasWorking"),
+                is("startedAgain"),
+            );
+            Ok(json!({ "recorded": true }))
+        }
         Some("screenInput") => {
             let (project_id, session_id) = channel_key(params)?;
             crate::free_computers::note_native_tool(&project_id, &session_id, params);

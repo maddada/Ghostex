@@ -17,7 +17,8 @@ pub(crate) struct ProcessRow {
     pub(crate) start: u64,
     /// argv joined by spaces; empty when it cannot be read.
     pub(crate) command: String,
-    /// `ZMX_SESSION` from its environment, read for processes outside any session tree (adopted
+    /// `ZMX_SESSION` from its environment, read for commands of the Codex that Native chats share
+    /// and for processes outside any session tree (adopted
     /// by launchd or init) where the system lets it be read.
     pub(crate) session_tag: Option<String>,
 }
@@ -35,6 +36,25 @@ pub(crate) enum StopSignal {
     Term,
     /// Ends it (SIGKILL), for what is still running after the grace period.
     Kill,
+}
+
+/// Gives each command a shared Codex runs to the chat it runs it for (acp/codex_share/processes.rs).
+#[cfg(unix)]
+pub(super) fn tag_shared_codex_commands(
+    rows: &mut [ProcessRow],
+    session_of: impl FnMut(u32) -> Option<String>,
+) {
+    let table: Vec<_> = rows
+        .iter()
+        .map(|row| (row.pid, row.ppid, row.command.as_str()))
+        .collect();
+    let mut commands =
+        crate::acp::shared_codex_processes::shared_codex_commands(&table, session_of);
+    for row in rows {
+        if let Some(session) = commands.remove(&row.pid) {
+            row.session_tag = Some(session);
+        }
+    }
 }
 
 /// Whether this system has the process scan and signals the guard needs.

@@ -155,8 +155,10 @@ pub(crate) fn agent_cli_session_identity_environment_keys() -> Vec<&'static str>
         "CLAUDE_CODE_MESSAGING_TOKEN",
         "CLAUDE_CODE_SESSION_ATTENDED",
         "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_SESSION_KIND",
         "CLAUDE_CODE_SSE_PORT",
         "CLAUDE_EFFORT",
+        "CLAUDE_JOB_DIR",
         "CLAUDE_PID",
         "EMPRYO_PROJECT_DIR",
     ]
@@ -197,6 +199,8 @@ mod tests {
         let keys = session_identity_environment_keys();
         assert!(keys.contains(&"GHOSTEX_SESSION_ID"));
         assert!(keys.contains(&"CLAUDE_CODE_CHILD_SESSION"));
+        assert!(keys.contains(&"CLAUDE_CODE_SESSION_KIND"));
+        assert!(keys.contains(&"CLAUDE_JOB_DIR"));
         assert!(keys.contains(&"GHOSTEX_COORDINATOR_ROLE"));
         assert!(keys.contains(&"GHOSTEX_COORDINATOR_SESSION"));
     }

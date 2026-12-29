@@ -188,9 +188,7 @@ comptime {
         }
 
         // Force-reference our memset override so its export is
-        // emitted. This must stay inside the root guard so that
-        // downstream Zig module consumers don't get the override
-        // injected into their binaries. See quirks_memset.zig.
+        // emitted when its needed. See quirks_memset.zig for lots of details.
         _ = @import("quirks_memset.zig");
 
         const c = terminal.c_api;
@@ -210,6 +208,8 @@ comptime {
         @export(&c.key_event_get_utf8, .{ .name = "ghostty_key_event_get_utf8" });
         @export(&c.key_event_set_unshifted_codepoint, .{ .name = "ghostty_key_event_set_unshifted_codepoint" });
         @export(&c.key_event_get_unshifted_codepoint, .{ .name = "ghostty_key_event_get_unshifted_codepoint" });
+        @export(&c.key_event_set_win32, .{ .name = "ghostty_key_event_set_win32" });
+        @export(&c.key_event_get_win32, .{ .name = "ghostty_key_event_get_win32" });
         @export(&c.key_encoder_new, .{ .name = "ghostty_key_encoder_new" });
         @export(&c.key_encoder_free, .{ .name = "ghostty_key_encoder_free" });
         @export(&c.key_encoder_set, .{ .name = "ghostty_key_encoder_set" });

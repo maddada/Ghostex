@@ -1306,6 +1306,14 @@ impl CefBrowser {
         );
     }
 
+    /// The address of the page's main frame, empty while it has none.
+    pub fn page_url(&self) -> String {
+        let frame = self.browser.borrow().main_frame();
+        frame.map_or_else(String::new, |frame| {
+            CefString::from(&frame.url()).to_string()
+        })
+    }
+
     /// Where Ctrl+F in the page and the find counts go for a page made without a page metadata
     /// handler (`BrowserFindCallbacks`); a page with one reports them through it.
     pub fn set_find_callbacks(&self, callbacks: Option<BrowserFindCallbacks>) {

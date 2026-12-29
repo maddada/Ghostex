@@ -215,6 +215,11 @@ impl InboxPage {
 
     pub(super) fn press_page(&mut self, _: &'static str, _: &mut Context<Self>) {}
 
+    /// Never: the browser's own finds in it.
+    pub(super) fn live_page_finds(&self) -> bool {
+        false
+    }
+
     pub(super) fn live_page_failed(&self) -> bool {
         false
     }

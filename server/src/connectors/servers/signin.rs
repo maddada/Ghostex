@@ -474,6 +474,17 @@ pub(super) fn connect(
                     if let Some(message) = unavailable {
                         return Err(format!("Couldn't renew the {who} sign-in: {message}"));
                     }
+                    // Refused, and nothing to renew it with: this sign-in is over, and lists
+                    // and the chat's Sign in row should say so.
+                    let over = connection
+                        .auth
+                        .tokens
+                        .as_ref()
+                        .is_some_and(|tokens| tokens.refresh_token.is_none());
+                    if over {
+                        connection.auth.tokens = None;
+                        save(paths, workspace, &connection)?;
+                    }
                     return Err(not_signed_in(&connection));
                 };
                 return start_authorization(

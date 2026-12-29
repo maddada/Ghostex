@@ -142,6 +142,19 @@ fn folder_key(folder: &Path) -> String {
     text
 }
 
+/// Claude Code keys its projects by the folder path, with forward slashes on Windows.
+pub(crate) fn claude_folder_key(folder: &Path) -> String {
+    as_claude_writes(&folder_key(folder))
+}
+
+fn as_claude_writes(key: &str) -> String {
+    if cfg!(windows) {
+        key.replace('\\', "/")
+    } else {
+        key.to_string()
+    }
+}
+
 fn existing_folder(path: &Path) -> Option<PathBuf> {
     path.is_dir().then(|| path.to_path_buf())
 }
@@ -220,12 +233,7 @@ fn claude_config_files(home: &Path) -> Vec<PathBuf> {
 /// Whether any Claude Code profile on this computer (see `claude_config_files`) records `folder`
 /// as trusted: the user answered Claude's folder-trust question with yes there.
 pub(super) fn claude_folder_trusted_in_any_profile(home: &Path, folder: &Path) -> bool {
-    let key = folder_key(folder);
-    let key = if cfg!(windows) {
-        key.replace('\\', "/")
-    } else {
-        key
-    };
+    let key = claude_folder_key(folder);
     claude_config_files(home).iter().any(|file| {
         read_json_object(file).ok().flatten().is_some_and(|config| {
             config
@@ -258,13 +266,8 @@ pub(super) fn codex_folder_trusted_in_any_profile(home: &Path, folder: &Path) ->
     })
 }
 
-/// Claude Code keys its projects by the folder path, with forward slashes on Windows.
 fn trust_in_claude_config(file: &Path, key: &str) -> io::Result<()> {
-    let key = if cfg!(windows) {
-        key.replace('\\', "/")
-    } else {
-        key.to_string()
-    };
+    let key = as_claude_writes(key);
     edit_json_object(file, |root| {
         let project = object_entry(object_entry(root, "projects"), &key);
         if project.get("hasTrustDialogAccepted") == Some(&Value::Bool(true)) {

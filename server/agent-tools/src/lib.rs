@@ -1,5 +1,6 @@
 //! The two MCP servers of Ghostex's own that run inside a chat: the connector tools
-//! (`connectors.rs`) and Ghostex's commands as tools (`tools.rs`). Chats start them as `ghostex
+//! (`connectors.rs`) and Ghostex's commands as tools (`tools.rs`), and the relay that starts one of
+//! the user's own connectors only when a chat uses it (`relay.rs`). Chats start them as `ghostex
 //! connectors mcp` and `ghostex tools mcp`, which turn into `ghostex-mcp` (main.rs), the small
 //! program here, and run the same code themselves where it is missing.
 //!
@@ -8,7 +9,13 @@
 //! SEE-ALSO: `become_agent_tools` in server/src/ghostex_cli/launchers.rs, server/src/connectors/agent/launch.rs and server/src/ghostex_tools/launch.rs (who starts them).
 
 pub mod catalog;
+pub mod claude_daemon;
 pub mod connectors;
 pub mod link;
+pub mod relay;
+mod relay_lists;
+mod relay_program;
 pub mod stdio;
 pub mod tools;
+#[cfg(windows)]
+pub mod windows_job;
