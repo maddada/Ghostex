@@ -333,6 +333,10 @@ pub(super) const UNCONFIRMED: &str =
 pub(super) const NOT_OWNER: &str = "Only a signed-in owner";
 /// `owner_security::owner_refusal`, whose next sentence speaks of pairing codes.
 const ASK_EXPIRED: &str = "The approval request expired.";
+/// Two more of it that are an answer: that computer is there, and takes no ask from here now
+/// (`OWNER_KEY_REQUESTS_PER_WINDOW` in server/src/security/policy.rs), or somebody said no there.
+const TOO_MANY_ASKS: &str = "Too many apps asked to ";
+const ASK_DENIED: &str = "The request to manage devices was denied.";
 const NOT_FROM_HERE: &str =
     "This can’t be changed on this computer. Use Settings › Devices on another one.";
 /// How often a computer gets a place it never takes, before a click has to ask again.
@@ -521,6 +525,16 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
                 too_old_there(name)
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
                 waiting(there.as_ref(), name).unwrap_or(approve)
+            } else if elsewhere && e.message.starts_with(TOO_MANY_ASKS) {
+                ghostex_i18n::tr_args(
+                    "{name} takes no more requests for now. Try again in 15 minutes.",
+                    &[("name", name)],
+                )
+            } else if elsewhere && e.message.starts_with(ASK_DENIED) {
+                ghostex_i18n::tr_args(
+                    "Your request was denied on {name}. Restart Ghostex to ask again.",
+                    &[("name", name)],
+                )
             } else if e.message.starts_with(ASK_EXPIRED) || elsewhere && e.unanswered {
                 no_answer(name)
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
