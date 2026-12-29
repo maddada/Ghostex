@@ -552,9 +552,8 @@ pub(crate) struct NativeDocsState {
     /// shown file's tab moving, without undoing a scroll by hand.
     pub(crate) tab_scroll: ScrollHandle,
     pub(crate) tab_revealed: Option<(String, usize)>,
-    /// What the browser area last showed (file, revision).
-    #[allow(clippy::type_complexity)]
-    pub(crate) browser_area_key: Option<Option<(SharedString, u64)>>,
+    /// What the browser area last synced for (file, revision, waiting on kept draft).
+    pub(crate) browser_area_key: Option<super::browser_area::DocsBrowserAreaKey>,
     /// The poll that watches the open file and the files list.
     pub(crate) watch_task: Option<Task<()>>,
     pub(crate) stat_in_flight: bool,
@@ -574,6 +573,7 @@ pub(crate) struct NativeDocsState {
     /// browser that shows pages.
     pub(crate) page_dictation: Option<crate::app::page_dictation::PageDictation>,
     /// Pages whose copy kept from before is being sent; their browser waits (page_kept_draft.rs).
+    /// App-wide: moves with the state across project switches (`carry_app_wide_from`).
     pub(crate) page_drafts_sending: std::collections::HashSet<String>,
     /// Reads what the page browser's page has not saved yet (page_kept_draft.rs).
     pub(crate) page_draft_watch: Option<gpui::Task<()>>,
@@ -767,6 +767,11 @@ impl NativeDocsState {
         remote_chat_files.extend(std::mem::take(&mut self.remote_chat_files));
         self.remote_chat_files = remote_chat_files;
         self.pending_page = from.pending_page.take();
+        // CDXC:Docs 2026-12-29 WHY:
+        // A Live page's kept-draft send runs in the background while the reader can switch projects, which swaps this state; left behind on the old project's state, the send removed the key from the new state instead, leaving it stuck in the old project's `page_drafts_sending` so that page stayed on "Loading file" until Ghostex restarted. Each key names its computer and page id, so the in-flight set is app-wide.
+        let mut page_drafts_sending = std::mem::take(&mut from.page_drafts_sending);
+        page_drafts_sending.extend(std::mem::take(&mut self.page_drafts_sending));
+        self.page_drafts_sending = page_drafts_sending;
         self.open_file_prompt = std::mem::take(&mut from.open_file_prompt);
         self.pending_origin = from.pending_origin.take();
         self.watch_task = from.watch_task.take();
@@ -790,5 +795,61 @@ impl NativeDocsState {
 
     pub(crate) fn active_document(&self) -> Option<&DocsDocument> {
         self.document(self.active.as_deref()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(id: &str) -> DocsProjectKey {
+        DocsProjectKey {
+            project_id: id.to_string(),
+            project_path: std::path::PathBuf::from(format!("/tmp/{id}")),
+            drawings: None,
+        }
+    }
+
+    #[test]
+    fn project_switch_carries_page_drafts_sending_so_completion_clears_it() {
+        let mut state = NativeDocsState {
+            project: Some(project("alpha")),
+            ..NativeDocsState::default()
+        };
+        let key = "ghostex.visualPage.keptDraft.local\u{1f}page-1".to_string();
+        state.page_drafts_sending.insert(key.clone());
+
+        let mut parked_alpha = state.reset_for_project(project("beta"));
+        parked_alpha.strip_for_parking();
+        assert!(!parked_alpha.page_drafts_sending.contains(&key));
+        assert!(state.page_drafts_sending.contains(&key));
+
+        // The background send finishes while beta is active.
+        assert!(state.page_drafts_sending.remove(&key));
+
+        let parked_beta = state.restore_parked(parked_alpha);
+        assert!(!state.page_drafts_sending.contains(&key));
+        assert!(!parked_beta.page_drafts_sending.contains(&key));
+    }
+
+    #[test]
+    fn switching_back_while_draft_still_sending_keeps_waiting_until_done() {
+        let mut state = NativeDocsState {
+            project: Some(project("alpha")),
+            ..NativeDocsState::default()
+        };
+        let key = "ghostex.visualPage.keptDraft.local\u{1f}page-2".to_string();
+        state.page_drafts_sending.insert(key.clone());
+
+        let mut parked_alpha = state.reset_for_project(project("beta"));
+        parked_alpha.strip_for_parking();
+        assert!(state.page_drafts_sending.contains(&key));
+
+        let parked_beta = state.restore_parked(parked_alpha);
+        assert!(state.page_drafts_sending.contains(&key));
+        assert!(!parked_beta.page_drafts_sending.contains(&key));
+
+        assert!(state.page_drafts_sending.remove(&key));
+        assert!(!state.page_drafts_sending.contains(&key));
     }
 }

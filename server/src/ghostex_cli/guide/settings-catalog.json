@@ -14242,7 +14242,7 @@
     {
       "key": "cloudBoxesPhoneStartEnabled",
       "title": "Start boxes from your phone",
-      "subtitle": "Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off.",
+      "subtitle": "Keep your provider key, the accounts your boxes may use, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudLifetime",

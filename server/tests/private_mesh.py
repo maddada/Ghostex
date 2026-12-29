@@ -15,6 +15,33 @@ import time
 
 ADDRESS = subprocess.check_output(["tailscale", "ip", "-4"], text=True).split()[0]
 
+ISOLATED_ENV_VARS = (
+    "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+    "APPDATA", "LOCALAPPDATA",
+    "GHOSTEX_HOME", "ghostex_SETTINGS_PATH", "GHOSTEX_GPUI_CEF_CACHE_DIR",
+    "GHOSTEX_COMPONENT_STORE_DIR", "GHOSTEX_ON_DEMAND_CACHE_DIR",
+    "GHOSTEX_AGENT_HOOK_STATE_DIR", "GHOSTEX_LIVE_PAGES_DIR", "GHOSTEX_TAILCAT_BIN",
+    "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE", "GHOSTEX_GXSERVER_BASE_URL", "GHOSTEX_GXSERVER_DEV_PORT",
+    "GHOSTEX_SESSION_TOKEN", "GHOSTEX_GLOBAL_SESSION_REF", "GHOSTEX_SESSION_ID",
+    "GHOSTEX_NATIVE_SESSION_ID", "GHOSTEX_SESSION_STATE_FILE",
+    "GHOSTEX_PROMPT_HANDSHAKE_DIR", "GHOSTEX_QUICK_COMPACT_DIR",
+    "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_JOB_DIR",
+    "XSWAP_HOME", "T3CODE_HOME", "HERMES_HOME", "GROK_HOME", "COPILOT_HOME", "CURSOR_CONFIG_DIR",
+    "OPENCODE_CONFIG_DIR", "KIRO_HOME", "CODEBUDDY_CONFIG_DIR", "QODER_CONFIG_DIR",
+    "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR", "VIBE_HOME", "AUTOHAND_HOME", "SARVAM_HOME",
+    "FREEBUFF_CONFIG_DIR", "DSH_HOME", "AMP_DATA_DIR", "AMP_CONFIG_DIR", "GOOSE_CONFIG_DIR",
+    "MUX_ROOT", "HEX_APPLICATION_SUPPORT_DIR", "GOOGLE_WORKSPACE_CLI_CONFIG_DIR",
+    "ZMX_DIR", "ZMX_ROOT", "ZDOTDIR", "MISE_DATA_DIR", "ASDF_DATA_DIR", "ASDF_DIR",
+    "UV_TOOL_DIR", "VOXL_TLS_DIR",
+)
+
+
+def _clean_env(server):
+    env = {k: v for k, v in os.environ.items() if k not in ISOLATED_ENV_VARS}
+    env["GX_MESH_TEST_ID"] = server
+    env["GX_MESH_TEST_ADDRESS"] = ADDRESS
+    return env
+
 
 class Participant:
     def __init__(self, server, executable):
@@ -23,7 +50,7 @@ class Participant:
             [executable, "private_mesh_participant", "--ignored", "--nocapture",
              "--test-threads=1"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, env=dict(os.environ, GX_MESH_TEST_ID=server, GX_MESH_TEST_ADDRESS=ADDRESS))
+            text=True, env=_clean_env(server))
 
     def ready(self):
         for line in self.child.stdout:

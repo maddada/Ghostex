@@ -4,3 +4,6 @@
 //! live in gxserver-core (ghostex_cli/shared.rs) to keep one copy of shared process state.
 pub use gxserver_core::*;
 pub mod ghostex_cli;
+
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("gxserver-cli");

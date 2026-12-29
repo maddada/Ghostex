@@ -86,7 +86,15 @@ fn selection_other(selection: Option<&SessionChatQuestionSelection>) -> &str {
         .trim()
 }
 
-fn answer_labels(
+/// A picked label and the words typed beside it as one string, for a question that takes a single
+/// value and has no field of its own for the words.
+pub(crate) fn one_value(label: &str, words: &str) -> String {
+    format!("{label}, {words}")
+}
+
+/// The picked labels, then the words typed beside them. A question that takes a single value gets
+/// them joined, as [`one_value`] joins one.
+pub(crate) fn answer_labels(
     question: &SessionChatQuestion,
     selection: Option<&SessionChatQuestionSelection>,
 ) -> Vec<String> {
