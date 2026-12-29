@@ -115,9 +115,7 @@ fn plan(
         }
         let family =
             agents::requested_agent_family_id(db, &project, &asked).unwrap_or_else(|| agent.into());
-        let grows = |params: &Map<String, Value>| {
-            parcel::starts_at(db, &project, params).grows_from(allowed)
-        };
+        let grows = |params: &Map<String, Value>| !allowed.lets_start(db, &project, params);
         let planned = agents::retired::refuse_new_session(Some(&family)).and_then(|()| {
             let params = agents::create_agent_session_params_for_project(db, &project, &asked)?;
             if !grows(&params) {
@@ -172,7 +170,7 @@ pub(super) fn can_start(
     let plan = plan(db, server_id, project_id, chat, &Map::new(), allowed)?;
     // Its folder is looked for too.
     DomainRepository::new(db, server_id).kept_session_row(&plan.project, &plan.params, "G0000")?;
-    Ok(parcel::starts_at(db, &plan.project, &plan.params))
+    Ok(Allowed::at_start(db, &plan.project, &plan.params))
 }
 
 /// The code of a message whose coordinator can't take it now: it isn't open, or on its way again.

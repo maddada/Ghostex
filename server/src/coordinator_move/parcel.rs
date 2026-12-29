@@ -16,13 +16,13 @@ use sha2::Digest as _;
 use super::ledger::Place;
 use super::records::Records;
 use super::workers::{self, Shown, Worker};
-use super::{internal, look, refuse, Key, Result};
+use super::{internal, refuse, Key, Result};
 use crate::agents::object_field;
 use crate::coordinators::Allowed;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::joined_chat::computer::{self, Pack};
 use crate::joined_chat::record::JoinedChat;
-use crate::server::{read_session_text, AppState};
+use crate::server::AppState;
 use crate::session_chat_open_questions::KEPT_WITH_THE_CHAT;
 
 /// After the two versions of an ordinary chat's pack, which a computer that knows no coordinator
@@ -203,7 +203,7 @@ pub(super) fn pack(
         questions,
         records: Records::read(&moment, key)?,
         workers,
-        approval: approval(&moment, &project, &session)?,
+        approval: Allowed::of_chat(&moment, &project, &session)?,
     };
     let seal = seal(state, &moment, key, None)?;
     let counts = contents.counts();
@@ -300,38 +300,6 @@ pub(super) fn seal(
     });
     seal.update(chat.to_string().as_bytes());
     Ok(hex::encode(seal.finalize()))
-}
-
-/// What the agent of the chat `session` does without asking. Its row's launch was written when the
-/// chat was made and a later wake goes by the settings of that day, so the lower of both counts.
-pub(super) fn approval(db: &Connection, project: &Value, session: &Value) -> Result<Allowed> {
-    let with_agents = crate::agents::project_with_global_agent_list(db, project);
-    let project = with_agents.as_ref().unwrap_or(project);
-    let agent_id = read_session_text(session, "agentId").unwrap_or_default();
-    let launch = object_field(session, "launchSettings");
-    let config = crate::agents::resolve_project_agent_config(project, &agent_id, Some(&launch));
-    let family = crate::agents::resume_agent_family_id(Some(agent_id.clone()), &config, &launch)
-        .unwrap_or(agent_id);
-    let today = crate::acp::approval::resolve_explicit_starting_level_in(
-        &family,
-        &object_field(session, "runtimeSettings"),
-        &config,
-        &launch,
-        &crate::agents::read_agent_settings(db)?,
-        Some(project),
-    )
-    .unwrap_or_default();
-    let by_row = crate::coordinators::source_saved_approval_level(project, session);
-    Ok(Allowed {
-        chat: by_row.map_or(today, |by_row| look::lower(by_row, today)),
-        command: crate::coordinators::own_command_level(project, session),
-    })
-}
-
-/// What an agent that starts with `params` does without asking.
-pub(super) fn starts_at(db: &Connection, project: &Value, params: &Map<String, Value>) -> Allowed {
-    let with_agents = crate::agents::project_with_global_agent_list(db, project);
-    Allowed::at_start(with_agents.as_ref().unwrap_or(project), params)
 }
 
 /// The other computer as `moved_away` names it.

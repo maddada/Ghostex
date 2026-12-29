@@ -571,7 +571,9 @@ fn it_never_does_more_without_asking_than_it_did() {
         };
         let starts = arriving::can_start(&on.state, &db, &on.project, &chat, before);
         let starts = starts.expect("it starts");
-        assert!(!starts.grows_from(before), "{starts:?} from {before:?}");
+        let at = |level: AcpApprovalLevel| AcpApprovalLevel::ALL.iter().position(|it| *it == level);
+        assert!(at(starts.chat) <= at(level), "{starts:?} from {before:?}");
+        assert_eq!(starts.command, AcpApprovalLevel::Ask);
     }
 }
 
@@ -589,7 +591,7 @@ fn a_level_that_was_lowered_since_counts() {
         "launchSettings": { "agentLaunchPlan": { "command": skips } },
     });
     let now = || {
-        parcel::approval(&db, &project, &made_with_all)
+        Allowed::of_chat(&db, &project, &made_with_all)
             .expect("level")
             .chat
     };
@@ -665,6 +667,66 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
         "runtimeSettings": { "acpMode": true, "acpFamily": "claude" },
     });
     let native = hand_over(native).expect("the same agent with the same command");
-    let starts = Allowed::at_start(&project, &native.create_params);
+    let starts = Allowed::at_start(&db, &project, &native.create_params);
     assert_eq!(json!(starts), same);
+
+    // Made when this computer skipped asking, and it asks since then.
+    let lowered = json!({
+        "agentId": "claude",
+        "launchSettings": {
+            "agentLaunchPlan": { "command": "claude --dangerously-skip-permissions" },
+        },
+    });
+    assert!(hand_over(lowered.clone()).is_err());
+    asks(&on, "skip-permissions");
+    assert!(hand_over(lowered).is_ok());
+}
+
+#[test]
+fn a_switch_typed_into_the_command_of_a_terminal_goes_along() {
+    let on = Computer::new("S1a");
+    let db = on.db();
+    asks(&on, "ask-everything");
+    let project = |command: &str| {
+        json!({
+            "projectId": on.project,
+            "customAgents": [{ "agentId": "claude", "icon": "claude", "command": command }],
+        })
+    };
+    let chat = |command: &str| {
+        params(json!({
+            "agentId": "claude", "runtimeSettings": { "acpMode": false },
+            "launchSettings": { "agentLaunchPlan": { "command": command } },
+        }))
+    };
+    let (auto, all) = (
+        "claude --permission-mode auto",
+        "claude --dangerously-skip-permissions",
+    );
+    let of = |typed: &str, row: &Map<String, Value>| {
+        Allowed::of_chat(&db, &project(typed), &json!(row)).expect("level")
+    };
+
+    let before = of(auto, &chat(auto));
+    let expected = Allowed {
+        chat: AcpApprovalLevel::Ask,
+        command: AcpApprovalLevel::Auto,
+    };
+    assert_eq!(before, expected);
+    assert!(before.lets_start(&db, &project(auto), &chat(auto)));
+    assert!(!before.lets_start(&db, &project(all), &chat(all)));
+
+    // Typed since it started: not what it did.
+    assert_eq!(of(all, &chat("claude")), Allowed::default());
+    // Set to ask in the chat, which takes the switch out of its next start.
+    let mut asking = chat(all);
+    asking["launchSettings"]["acceptAllMode"] = json!("disabled");
+    assert_eq!(of(all, &asking), Allowed::default());
+
+    // A Native chat whose Command skipped asking lands in a Terminal with the same Command.
+    let native = Allowed {
+        command: AcpApprovalLevel::FullAccess,
+        ..Allowed::default()
+    };
+    assert!(native.lets_start(&db, &project(all), &chat(all)));
 }

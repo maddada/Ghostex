@@ -241,10 +241,7 @@ pub(crate) use turns::read_turn_starts;
 pub use user_lists::*;
 pub use v2_numbers_page::*;
 pub use v2_rollout::*;
-pub(crate) use v2_rollout::{
-    create_successor_session_params, own_command_level, rollout_write_generation,
-    source_saved_approval_level, Allowed,
-};
+pub(crate) use v2_rollout::{create_successor_session_params, rollout_write_generation, Allowed};
 pub use version_upgrades::*;
 pub use versions::*;
 pub(crate) use waiting_asks::*;

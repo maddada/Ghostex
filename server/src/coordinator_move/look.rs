@@ -8,9 +8,8 @@ use serde_json::{json, Value};
 
 use super::workers::Worker;
 use super::{arriving, internal, leaving, parcel, workers, Key, Result};
-use crate::acp::AcpApprovalLevel;
 use crate::connected_computers::ConnectedComputer;
-use crate::coordinators;
+use crate::coordinators::{self, Allowed};
 use crate::domain::DomainRepository;
 use crate::joined_chat::computer::Pack;
 use crate::joined_chat::switch;
@@ -41,7 +40,7 @@ pub(super) fn about(state: &AppState, db: &Connection, key: &Key) -> Result<(Val
     let look = json!({
         "refused": refused.map(|error| error.message),
         "chat": Pack::about(db, &project, &session)?,
-        "approval": parcel::approval(db, &project, &session)?,
+        "approval": Allowed::of_chat(db, &project, &session)?,
         "isMain": main.as_ref() == Some(key),
         "workers": open.iter().map(worker).collect::<Vec<_>>(),
     });
@@ -142,14 +141,4 @@ fn on_another(server_id: &str, workers: &[&Value]) -> Vec<Value> {
     unread
         .map(|worker| json!({ "why": "noAnswer", "computer": name, "worker": worker }))
         .collect()
-}
-
-/// The least of two levels; what an agent may do never grows by a move.
-pub(super) fn lower(one: AcpApprovalLevel, other: AcpApprovalLevel) -> AcpApprovalLevel {
-    let at = |level: AcpApprovalLevel| AcpApprovalLevel::ALL.iter().position(|it| *it == level);
-    if at(one) <= at(other) {
-        one
-    } else {
-        other
-    }
 }
