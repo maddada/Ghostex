@@ -379,26 +379,35 @@ impl RemoteTab {
         }
     }
 
-    /// Nothing secret, and nothing that waits for an answer: it may have had one by the next time,
-    /// and would take its place away with it. The page then waits for what is true now.
+    /// Only what this computer said since the page opened, nothing secret, and nothing that waits
+    /// for an answer: it may have had one by the next time, and would take its place away with it.
+    /// The page then waits for what is true now.
     pub(super) fn keep_the_last_answers(&self) {
-        if let Some(devices) = &self.paired_devices {
+        let fresh = |answer| self.is_fresh(answer);
+        if let Some(devices) = self
+            .paired_devices
+            .as_ref()
+            .filter(|_| fresh(Answer::Paired))
+        {
             let none_waits = self.pending_devices.is_empty();
             let devices = none_waits.then(|| devices.clone());
             keep_answer(PAGE, None, "paired", devices);
             keep_answer(PAGE, None, "still open", self.still_open.clone());
             keep_answer(PAGE, None, "pair again", self.pair_again_waiting);
         }
-        if let Some(access) = &self.access {
+        if let Some(access) = self.access.as_ref().filter(|_| fresh(Answer::Access)) {
             keep_answer(PAGE, None, "access", access.clone());
         }
         if let Some(status) = &self.easy_connect {
             keep_answer(PAGE, None, "easy connect", status.without_secrets());
         }
-        if let Some(status) = &self.remote_screen.status {
+        let screen = self.remote_screen.status.as_ref();
+        if let Some(status) = screen.filter(|_| fresh(Answer::Screen)) {
             keep_answer(PAGE, None, "screen", remote_screen::status_to_keep(status));
         }
-        if let Some(links) = self.server_links.get("").filter(|links| links.loaded) {
+        // One that failed counts as loaded, too.
+        let links = self.server_links.get("");
+        if let Some(links) = links.filter(|_| fresh(Answer::Links)) {
             keep_answer(PAGE, None, "links", rows_to_keep(&links.rows));
         }
     }

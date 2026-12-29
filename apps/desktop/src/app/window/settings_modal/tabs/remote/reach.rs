@@ -219,7 +219,7 @@ pub(super) fn ssh_off_line(
 }
 
 /// Easy Connect as it answered, or as the last opening knew it until then.
-fn shown_status(tab: &RemoteTab) -> Option<&TailcatStatus> {
+pub(super) fn shown_status(tab: &RemoteTab) -> Option<&TailcatStatus> {
     tab.easy_connect.as_ref().or(tab.easy_before.as_ref())
 }
 
