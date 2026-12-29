@@ -123,6 +123,12 @@ impl GhostexGpuiApp {
         let others = ghostex.as_ref().map_or(badge, |ghostex| {
             badge.saturating_sub(ghostex.in_badge as usize)
         });
+        // The rail's square holds a count of one digit at the rail's size, of two at the header's.
+        let count = if ghostex_face { others } else { badge };
+        let scale = match place {
+            UpdateButtonPlace::Rail if count > 9 => 1.0,
+            _ => scale,
+        };
         let version = ghostex.as_ref().and_then(|ghostex| ghostex.latest.clone());
         let accent = titlebar_ghostex_update_accent();
         let button_bounds = self.titlebar_update_button_bounds.clone();

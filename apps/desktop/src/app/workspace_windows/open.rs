@@ -229,6 +229,31 @@ fn cascaded_workspace_window_bounds(
     )
 }
 
+/// The second look at menus that stayed open while `window` lost the focus
+/// (`floating_reveal_took_focus_along`): with no window of Ghostex active by then, the user went to
+/// another app, and they close as they would have.
+#[cfg(target_os = "linux")]
+fn close_menus_unless_focus_returns(window: &Window, cx: &mut gpui::Context<GhostexGpuiApp>) {
+    let window = gpui::Window::window_handle(window);
+    cx.spawn(async move |app, cx| {
+        cx.background_executor()
+            .timer(crate::app::floating_reveal::model::FLOATING_REVEAL_FOCUS_RETURNS)
+            .await;
+        let _ = window.update(cx, |_, window, cx| {
+            if cx.active_window().is_some() {
+                return;
+            }
+            let _ = app.update(cx, |app, cx| {
+                if !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+                    app.close_gpui_titlebar_popup(None, window, cx);
+                }
+                app.dismiss_native_sidebar_menu(cx);
+            });
+        });
+    })
+    .detach();
+}
+
 /// Opens one workspace window.
 pub(crate) fn open_workspace_window(
     options: WindowOptions,
@@ -409,6 +434,7 @@ pub(crate) fn open_workspace_window(
             cx.observe_window_activation(window, |app, window, cx| {
                 app.sync_client_viewed_sessions(window, cx);
                 if window.is_window_active() {
+                    app.floating_reveal.closed_at = None;
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                     // Scrollbars' System choice follows a system setting changed while away.
                     crate::app::scrollbar_system::refresh_system_scrollbars(cx);
@@ -430,6 +456,10 @@ pub(crate) fn open_workspace_window(
                     // macOS screenshot tools or inspecting a PID in a terminal); clicking back in
                     // the main Ghostex window or pressing Escape still closes it.
                     let menus_stay = app.floating_reveal_took_focus_along();
+                    #[cfg(target_os = "linux")]
+                    if menus_stay {
+                        close_menus_unless_focus_returns(window, cx);
+                    }
                     if !menus_stay
                         && !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources)
                     {

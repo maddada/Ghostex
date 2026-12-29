@@ -1000,7 +1000,7 @@ impl GhostexGpuiApp {
             )
             .child(spacer)
             .children(bottom_fold)
-            // Over the icons at the bottom, so only the empty middle gives it room.
+            // Over the icons at the bottom, which so keep their places.
             .children(update_sign)
             .when(!bottom.kept.is_empty(), |rail| {
                 rail.child(

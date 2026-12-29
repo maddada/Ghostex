@@ -92,6 +92,10 @@ pub(crate) struct FloatingRevealPanel {
     pub(crate) width: f32,
 }
 
+/// How long the main window's focus may take to come back once the panel's window has closed.
+pub(crate) const FLOATING_REVEAL_FOCUS_RETURNS: std::time::Duration =
+    std::time::Duration::from_millis(400);
+
 /// The slide, on the two backends that have to run it themselves.
 ///
 /// CDXC:Sidebar 2026-09-20 WHY:
@@ -144,7 +148,7 @@ pub(crate) struct FloatingRevealState {
     pub(crate) leaving: bool,
     /// The sidebar was closed, and nothing floats it back until the pointer has left its place.
     pub(crate) held: Option<super::pin::RevealHeld>,
-    /// When the panel's window was last taken away.
+    /// When the panel's window was taken away, until the main window has the focus again.
     pub(crate) closed_at: Option<Instant>,
     /// The docked sidebar has the pointer, which keeps a panel open beside it.
     #[cfg(not(target_os = "macos"))]
@@ -171,15 +175,16 @@ fn window_controls_state(fullscreen: bool) -> (bool, bool) {
 }
 
 impl GhostexGpuiApp {
-    /// The window is inactive only because the panel's own window just went.
+    /// Whether the window may be inactive only because the panel's own window just went.
     ///
     /// CDXC:Sidebar 2026-12-29 WHY:
-    /// On Linux the main window loses the focus for a moment when the panel's window closes. A press on the rail while the sidebar floats closes the panel and opens a menu, and that moment closed the menu again: the rail's right-click menus and Flow's Updates list needed a second click. It only looks inactive then, so menus stay (workspace_windows/open.rs).
+    /// On Linux the main window loses the focus for a moment when the panel's window closes. A press on the rail while the sidebar floats closes the panel and opens a menu, and that moment closed the menu again: the rail's right-click menus and Flow's Updates list needed a second click. Nothing tells that moment from the user leaving for another app, so menus stay at first and `close_menus_unless_focus_returns` (workspace_windows/open.rs) looks once more. The focus coming back clears `closed_at`, so the time is only the upper limit.
     pub(crate) fn floating_reveal_took_focus_along(&self) -> bool {
-        const FOCUS_COMES_BACK: std::time::Duration = std::time::Duration::from_millis(400);
-        self.floating_reveal
-            .closed_at
-            .is_some_and(|at| at.elapsed() < FOCUS_COMES_BACK)
+        cfg!(target_os = "linux")
+            && self
+                .floating_reveal
+                .closed_at
+                .is_some_and(|at| at.elapsed() < FLOATING_REVEAL_FOCUS_RETURNS)
     }
 
     /// The reveal exists while something is folded away: the collapsed sidebar, or the sessions
