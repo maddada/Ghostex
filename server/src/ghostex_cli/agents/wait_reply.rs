@@ -293,6 +293,7 @@ fn find_anchor(base: &Value, first: &Value, id: &str, flags: &Flags) -> CliResul
         request["beforeOffset"] = json!(before);
         request["limit"] = json!(ANCHOR_PAGE_LIMIT);
         request["historyMode"] = json!("detail");
+        request["omitPictures"] = json!(true);
         let next = call_gxserver_rpc("/api/readSessionChat", &request, flags)?;
         if next.get("beforeOffset").and_then(Value::as_u64) == Some(before) {
             page = next;
@@ -311,6 +312,7 @@ fn find_anchor(base: &Value, first: &Value, id: &str, flags: &Flags) -> CliResul
 fn read(base: &Value, fingerprint: Option<&str>, wait_ms: u64, flags: &Flags) -> CliResult<Value> {
     let mut params = base.clone();
     params["limit"] = json!(READ_LIMIT);
+    params["omitPictures"] = json!(true);
     let mut flags = flags.clone();
     if let Some(fingerprint) = fingerprint.filter(|_| wait_ms > 0) {
         params["fingerprint"] = json!(fingerprint);

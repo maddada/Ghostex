@@ -71,9 +71,41 @@ pub(super) struct Panel {
     polling: Option<u64>,
     pub(super) shown: Option<Shown>,
     pub(super) notice: String,
+    /// The notices said since the last press: a round that fails the same way again is quiet.
+    pub(super) told: Vec<String>,
+    /// `shown` is from the last time Devices was open: only for drawing, a press asks again.
+    old: bool,
     /// The question on the screen (mesh_dialog.rs).
     pub(super) ask: Option<Ask>,
     pub(super) focus: Option<gpui::FocusHandle>,
+}
+
+impl Panel {
+    /// The mesh as it is `now`. A question about connecting a computer goes once that one is in.
+    pub(super) fn show(&mut self, now: Shown) {
+        let came = matches!(&self.ask, Some(Ask::Add(new, ..)) if now.has(&new.server));
+        self.ask.take_if(|_| came && !self.busy);
+        self.old &= now.stale;
+        self.shown = Some(now);
+    }
+
+    /// What a page opened again starts with.
+    pub(super) fn known(self) -> Self {
+        Self {
+            shown: self.shown,
+            old: true,
+            ..Default::default()
+        }
+    }
+
+    /// The notice, when it wasn't said yet.
+    pub(super) fn take_new_notice(&mut self) -> Option<String> {
+        let new = !self.notice.is_empty() && !self.told.contains(&self.notice);
+        new.then(|| {
+            self.told.push(self.notice.clone());
+            self.notice.clone()
+        })
+    }
 }
 
 /// What the page's dialog asks before anything is signed.
@@ -324,6 +356,12 @@ pub(super) const UNCONFIRMED: &str =
 pub(super) const NOT_OWNER: &str = "Only a signed-in owner";
 /// `owner_security::owner_refusal`, whose next sentence speaks of pairing codes.
 const ASK_EXPIRED: &str = "The approval request expired.";
+/// It again, while the ask waits there and this app knows no other device that could approve it.
+const ASK_WAITS: &str = "Only approve on another device that already manages ";
+/// Two more of it that are an answer: that computer is there, and takes no ask from here now
+/// (`OWNER_KEY_REQUESTS_PER_WINDOW` in server/src/security/policy.rs), or somebody said no there.
+const TOO_MANY_ASKS: &str = "Too many apps asked to ";
+const ASK_DENIED: &str = "The request to manage devices was denied.";
 const NOT_FROM_HERE: &str =
     "This can’t be changed on this computer. Use Settings › Devices on another one.";
 /// How often a computer gets a place it never takes, before a click has to ask again.
@@ -477,6 +515,14 @@ pub(super) fn no_answer(name: &str) -> String {
     ghostex_i18n::tr_args("No answer on {name}. Try again.", &[("name", name)])
 }
 
+/// What a wished computer that gave no answer does next.
+pub(super) fn comes_back(name: &str) -> String {
+    ghostex_i18n::tr_args(
+        "{name} didn’t answer. It comes in by itself when it’s back.",
+        &[("name", name)],
+    )
+}
+
 pub(super) fn approve_there(name: &str, pin: &str) -> String {
     ghostex_i18n::tr_args(
         "Press Approve on {name}. PIN: {pin}",
@@ -510,8 +556,28 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
         .map_err(|e| {
             if too_old(e.code.as_deref(), &e.message) {
                 too_old_there(name)
+            } else if e.message == crate::app::owner_security::NOT_OWNER_IN_BACKGROUND {
+                // Nobody was asked, so this says nothing about that computer (mesh_join.rs).
+                e.message
             } else if let Some(approve) = crate::app::link_computers::approval_first(&e.message) {
                 waiting(there.as_ref(), name).unwrap_or(approve)
+            } else if elsewhere && e.message.starts_with(ASK_WAITS) {
+                waiting(there.as_ref(), name).unwrap_or(e.message)
+            } else if elsewhere && e.message.starts_with(TOO_MANY_ASKS) {
+                ghostex_i18n::tr_args(
+                    "{name} takes no more requests for now. Try again in 15 minutes.",
+                    &[("name", name)],
+                )
+            } else if elsewhere && e.message.starts_with(ASK_DENIED) {
+                ghostex_i18n::tr_args(
+                    "Your request was denied on {name}. Restart Ghostex to ask again.",
+                    &[("name", name)],
+                )
+            } else if elsewhere && e.message.starts_with(ASK_EXPIRED) {
+                ghostex_i18n::tr_args(
+                    "Nobody pressed Approve on {name}. Try again.",
+                    &[("name", name)],
+                )
             } else if e.message.starts_with(ASK_EXPIRED) || elsewhere && e.unanswered {
                 no_answer(name)
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
@@ -822,12 +888,6 @@ impl Change {
         let others = self.shown.mesh.iter().flat_map(|mesh| mesh.members());
         let others = others.filter(|m| m.member.end.server_id != new.server);
         let computers = others.count().max(1) + 1;
-        let comes_back = || {
-            ghostex_i18n::tr_args(
-                "{name} didn’t answer. It comes in by itself when it’s back.",
-                &[("name", &new.name)],
-            )
-        };
         let there = async |mut params: Value| {
             params["expected"] = json!(new.server);
             params["background"] = json!(self.background);
@@ -835,7 +895,7 @@ impl Change {
                 .await
                 .map_err(|error| {
                     if error == no_answer(&new.name) {
-                        comes_back()
+                        comes_back(&new.name)
                     } else {
                         with_count(error, computers)
                     }
@@ -1016,7 +1076,7 @@ impl Change {
                 log::warn!("a computer that was added didn't join: {error}");
             }
         }
-        Err(comes_back())
+        Err(comes_back(&new.name))
     }
 
     /// The same with the computers as they are now.
@@ -1288,6 +1348,7 @@ impl GhostexGpuiApp {
                     own = executor.spawn(async { read_own() }).await;
                     answer = status(true).await;
                 }
+                let answered = answer.is_ok();
                 let fresh = match answer {
                     Ok(answer)
                         if readable
@@ -1313,8 +1374,10 @@ impl GhostexGpuiApp {
                     if !checks.mesh.busy
                         && let Some(fresh) = fresh
                     {
-                        checks.mesh.shown = Some(fresh);
+                        checks.mesh.show(fresh);
                         cx.notify();
+                    } else if answered {
+                        checks.mesh.old = false;
                     }
                     if !checks.open {
                         checks.mesh.polling = None;
@@ -1336,11 +1399,14 @@ impl GhostexGpuiApp {
             return;
         }
         panel.notice.clear();
+        panel.told.clear();
         let confirmed = matches!(op, Operation::UseThisMesh(_));
+        let removing = matches!(op, Operation::Remove(_));
+        let adding = matches!(op, Operation::Add(..));
         if matches!(op, Operation::Easy(_)) {
             self.main_card.easy.said_elsewhere();
         }
-        let shown = panel.shown.clone();
+        let shown = panel.shown.clone().filter(|_| !panel.old);
         let executor = cx.background_executor().clone();
         let pressed = Instant::now();
         cx.notify();
@@ -1369,6 +1435,8 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| {
                 let panel = &mut app.native_sidebar.checks.mesh;
                 panel.busy = false;
+                let went = result.as_ref().map(|_| ()).map_err(String::clone);
+                let came = adding && matches!(result, Ok(Done::Said(_)));
                 match result {
                     Ok(Done::Said(done)) => {
                         panel.notice = done;
@@ -1386,7 +1454,14 @@ impl GhostexGpuiApp {
                     Err(error) => panel.notice = error,
                 }
                 if let Ok(answer) = answer {
-                    panel.shown = Some(answer);
+                    panel.show(answer);
+                }
+                if removing {
+                    app.left_the_group(went, cx);
+                }
+                if came {
+                    // The map shows its connection as checked too.
+                    app.recheck_remote_after_pairing(cx);
                 }
                 if confirmed {
                     let targets = app.collect_pair_remote_targets();

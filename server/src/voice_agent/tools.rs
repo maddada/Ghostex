@@ -1118,6 +1118,7 @@ pub(super) async fn read_chat(
             "sessionId": session.session_id,
             "limit": limit,
             "historyMode": "detail",
+            "omitPictures": true,
         }),
         Duration::from_secs(20),
     )

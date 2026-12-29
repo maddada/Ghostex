@@ -48,6 +48,22 @@ pub(crate) struct TailcatStatus {
     pub(super) raw: Value,
 }
 
+impl TailcatStatus {
+    /// What a page may remember to draw: no tokens, no client keys and nothing raw.
+    pub(super) fn without_secrets(&self) -> Self {
+        Self {
+            token: None,
+            allowed_client_keys: Vec::new(),
+            relay: TailcatRelay {
+                token: None,
+                ..self.relay.clone()
+            },
+            raw: Value::Null,
+            ..self.clone()
+        }
+    }
+}
+
 /// `TailcatRelayStatus`: the relay choice and the second helper's state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TailcatRelay {
@@ -286,6 +302,11 @@ pub(crate) struct PairedDevice {
     pub(super) out_everywhere: bool,
     /// On one of those it signs in with an SSH login of its own, which stays.
     pub(super) keeps_own_ssh: bool,
+    /// The server id pinned to a paired computer; `None` for a phone, and for a computer whose id
+    /// isn't known for sure.
+    pub(super) server_id: Option<String>,
+    /// The id of the key it pairs with.
+    pub(super) key_id: Option<String>,
 }
 
 /// `GxserverPendingDevice`: a phone that scanned the QR and waits for the owner's approval
@@ -423,6 +444,8 @@ pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevi
             all_computers: device.get("allComputers").and_then(Value::as_bool) == Some(true),
             out_everywhere: device.get("outEverywhere").and_then(Value::as_bool) == Some(true),
             keeps_own_ssh: device.get("keepsOwnSsh").and_then(Value::as_bool) == Some(true),
+            server_id: non_empty(device, "serverId"),
+            key_id: non_empty(device, "deviceKeyId"),
         })
         .collect())
 }
@@ -530,25 +553,30 @@ pub(super) fn format_paired_device_detail(device: &PairedDevice, now: i64) -> St
     if device.legacy {
         return "Paired before Ghostex 11.1.0, so it no longer connects. Pair it again from the phone, or remove it.".to_string();
     }
-    let paired = format!(
-        "{} {}",
-        if device.over_ssh {
-            "Signs in over SSH · paired"
-        } else {
-            "Paired"
-        },
-        format_paired_device_day(&device.paired_at, now)
-    );
+    let day = |iso: &str| {
+        let day = format_paired_device_day(iso, now);
+        match day.as_str() {
+            "today" => ghostex_i18n::tr("today").to_owned(),
+            "yesterday" => ghostex_i18n::tr("yesterday").to_owned(),
+            "unknown" => ghostex_i18n::tr("unknown").to_owned(),
+            _ => day,
+        }
+    };
+    let since = day(&device.paired_at);
+    let since = [("day", since.as_str())];
+    let paired = if device.over_ssh {
+        ghostex_i18n::tr_args("Signs in over SSH · paired {day}", &since)
+    } else {
+        ghostex_i18n::tr_args("Paired {day}", &since)
+    };
+    let paired = ("paired", paired.as_str());
     if is_paired_device_connected_now(device, now) {
-        return format!("{paired} · connected now");
+        return ghostex_i18n::tr_args("{paired} · connected now", &[paired]);
     }
     if let Some(seen) = device.last_seen_at.as_deref() {
-        return format!(
-            "{paired} · last seen {}",
-            format_paired_device_day(seen, now)
-        );
+        return ghostex_i18n::tr_args("{paired} · last seen {day}", &[paired, ("day", &day(seen))]);
     }
-    format!("{paired} · not connected yet")
+    ghostex_i18n::tr_args("{paired} · not connected yet", &[paired])
 }
 
 /// `isPhonePlatform`.

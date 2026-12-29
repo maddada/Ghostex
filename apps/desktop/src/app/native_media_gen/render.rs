@@ -154,7 +154,7 @@ impl MediaGenPage {
                     .px(px(10.0))
                     .text_size(px(11.5))
                     .text_color(hsla(p.destructive))
-                    .child("Generation failed")
+                    .child(tr("Generation failed"))
                     .into_any_element()
             } else {
                 div()
@@ -203,15 +203,21 @@ impl MediaGenPage {
                     .items_center()
                     .justify_between()
                     .gap(px(6.0))
-                    .child(div().text_size(px(11.0)).text_color(hsla(p.muted)).child(
-                        if dims.is_empty() {
-                            item.provider.clone()
-                        } else {
-                            format!("{} · {dims}", item.provider)
-                        },
-                    ))
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.0))
+                            .text_color(hsla(p.muted))
+                            .child(if dims.is_empty() {
+                                item.provider.clone()
+                            } else {
+                                format!("{} · {dims}", item.provider)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(999.0))
@@ -230,7 +236,10 @@ impl MediaGenPage {
                     div()
                         .text_size(px(11.0))
                         .text_color(hsla(p.muted))
-                        .child(format!("From {}", item.origin_computer)),
+                        .child(tr_args(
+                            "From {computer}",
+                            &[("computer", &item.origin_computer)],
+                        )),
                 )
             })
             .into_any_element()
@@ -269,12 +278,12 @@ impl MediaGenPage {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child("Details"),
+                            .child(tr("Details")),
                     )
                     .child(self.action_button(
                         p,
                         "mg-close-inspector",
-                        "Close",
+                        tr("Close"),
                         ModalButtonTone::Neutral,
                         false,
                         |this: &mut Self, _, cx| {
@@ -312,21 +321,30 @@ impl MediaGenPage {
                     .when(item.kind == "audio", |el| {
                         el.child(super::sound::sound_kind_words(item))
                     })
-                    .child(format!("Model: {}:{}", item.provider, item.model))
-                    .child(format!("Cost: {}", item.cost_text()))
-                    .child(format!("Origin computer: {}", item.origin_computer))
+                    .child(tr_args(
+                        "Model: {model}",
+                        &[("model", &format!("{}:{}", item.provider, item.model))],
+                    ))
+                    .child(tr_args("Cost: {cost}", &[("cost", &item.cost_text())]))
+                    .child(tr_args(
+                        "Origin computer: {computer}",
+                        &[("computer", &item.origin_computer)],
+                    ))
                     .when_some(item.fallback_from.clone(), |el, fb| {
-                        el.child(format!("The first model couldn't make it: {fb}"))
+                        el.child(tr_args(
+                            "The first model couldn't make it: {why}",
+                            &[("why", &fb)],
+                        ))
                     })
                     .when_some(item.error.clone(), |el, err| {
                         el.child(
                             div()
                                 .text_color(hsla(p.destructive))
-                                .child(format!("Error: {err}")),
+                                .child(tr_args("Error: {error}", &[("error", &err)])),
                         )
                     })
                     .when(!file_path.is_empty(), |el| {
-                        el.child(format!("Path: {file_path}"))
+                        el.child(tr_args("Path: {path}", &[("path", &file_path)]))
                     }),
             )
             .children(self.render_file_actions(p, item, cx))
@@ -337,7 +355,7 @@ impl MediaGenPage {
                     .child(self.action_button(
                         p,
                         "mg-reuse-prompt",
-                        "Reuse prompt",
+                        tr("Reuse prompt"),
                         ModalButtonTone::Neutral,
                         false,
                         move |this: &mut Self, window, cx| this.reuse_prompt(&reused, window, cx),
@@ -346,7 +364,7 @@ impl MediaGenPage {
                     .child(self.action_button(
                         p,
                         "mg-delete-item",
-                        "Delete",
+                        tr("Delete"),
                         ModalButtonTone::Danger,
                         false,
                         move |this: &mut Self, _, cx| this.delete_item(id_del.clone(), cx),

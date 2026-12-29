@@ -13,9 +13,9 @@
 //! The card never encodes or draws the Tailscale pairing payload: it reuses Easy Connect's clickable placeholder tile (`easy_connect::hidden_qr`), which opens the shared Show QR dialog with this card's code, and Copy as text under them.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    RowSpec, card_inset, reset_key, settings_icon, toggle_field_with,
+    RoomSide, RowSpec, card_inset, reset_key, room_for, settings_icon, toggle_field_with,
 };
-use super::easy_connect::{QR_PLACEHOLDER_SIZE, hidden_qr, qr_block, qr_meta, qr_pending};
+use super::easy_connect::{hidden_qr, pending_qr, qr_block, qr_meta};
 use super::model::{AccessStatus, read_remote_access_status_result};
 use super::style::*;
 use super::{PathCard, RemoteTab};
@@ -24,6 +24,9 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{h_flex, v_flex};
+
+/// The second step's words once it is done.
+const SSH_IS_ON: &str = "SSH access is on. Your phone signs in over SSH.";
 
 /// What the Tailscale row says while Tailscale is switched off.
 pub(crate) const TAILSCALE_OFF_NOTE: &str = "Tailscale is off. Turn it on to connect your phone over your tailnet; nothing is installed or changed on this machine.";
@@ -73,7 +76,7 @@ pub(crate) fn tailscale_checklist(access: Option<&AccessStatus>) -> [TailscaleCh
         TailscaleCheck {
             title: "Turn on SSH access",
             detail: if ssh_on {
-                "SSH access is on. Your phone signs in over SSH.".to_string()
+                SSH_IS_ON.to_string()
             } else {
                 "Your phone signs in over SSH.".to_string()
             },
@@ -124,10 +127,10 @@ pub(super) fn tailscale_sections(
         Vec::new()
     };
     [
-        devices_section(t, "", None, None, vec![toggle]),
+        devices_section(t, "If you use Tailscale", None, None, vec![toggle]),
         devices_section(
             t,
-            "Connect your phone",
+            "Connect a phone over Tailscale",
             Some("Your phone joins your tailnet and connects over SSH.".into()),
             None,
             steps,
@@ -144,7 +147,7 @@ fn step(
     number: usize,
     done: bool,
     title: &'static str,
-    detail_text: String,
+    line: AnyElement,
     children: Option<AnyElement>,
 ) -> AnyElement {
     let (background, border, color) = if done {
@@ -194,7 +197,7 @@ fn step(
                         .text_color(hsla(t.foreground))
                         .child(title),
                 )
-                .child(detail(t, detail_text, true))
+                .child(line)
                 .children(children),
         );
     card_inset(row)
@@ -229,10 +232,17 @@ fn tailscale_steps(
         .and_then(|code| code.user.clone())
         .or_else(|| access.as_ref().map(|access| access.username.clone()));
     let [running_check, ssh_check, phone_check, scan_check] = tailscale_checklist(access.as_ref());
+    let line = |text: String| detail(t, text, true).into_any_element();
     // SSH access is set behind the This computer row; the step links there
-    // (CDXC:RemotePairing 2026-11-08 in current_machine.rs).
-    let ssh_step_children = (!ssh_check.done)
-        .then(|| super::current_machine::ssh_status_line(tab, t, "tailscale-ssh", cx));
+    // (CDXC:RemotePairing 2026-11-08 in current_machine.rs). Its state stands where the step's
+    // words do once it is on, so the steps under it keep their place.
+    let ssh_line = if ssh_check.done {
+        line(ssh_check.detail)
+    } else {
+        let state = super::current_machine::ssh_status_line(tab, t, "tailscale-ssh", cx);
+        let on = line(SSH_IS_ON.to_string());
+        room_for(RoomSide::Start, Some(state), vec![on]).into_any_element()
+    };
     let qr_left = match &code {
         Some(_) => hidden_qr(
             tab,
@@ -242,14 +252,14 @@ fn tailscale_steps(
             PathCard::Tailscale,
             cx,
         ),
-        None => qr_pending(
+        None => pending_qr(
             t,
-            QR_PLACEHOLDER_SIZE,
             if running_check.done {
                 "Waiting for the address…"
             } else {
                 "Appears once Tailscale is running."
             },
+            cx,
         ),
     };
     let mut meta = qr_meta(t)
@@ -329,23 +339,16 @@ fn tailscale_steps(
             1,
             running_check.done,
             running_check.title,
-            running_check.detail,
+            line(running_check.detail),
             None,
         ),
-        step(
-            t,
-            2,
-            ssh_check.done,
-            ssh_check.title,
-            ssh_check.detail,
-            ssh_step_children,
-        ),
+        step(t, 2, ssh_check.done, ssh_check.title, ssh_line, None),
         step(
             t,
             3,
             phone_check.done,
             phone_check.title,
-            phone_check.detail,
+            line(phone_check.detail),
             None,
         ),
         step(
@@ -353,7 +356,7 @@ fn tailscale_steps(
             4,
             scan_check.done,
             scan_check.title,
-            scan_check.detail,
+            line(scan_check.detail),
             Some(qr_block(qr_left, meta.into_any_element())),
         ),
     ]

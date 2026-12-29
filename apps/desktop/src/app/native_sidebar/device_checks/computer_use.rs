@@ -4,6 +4,7 @@
 //!
 //! CDXC:FreeComputers 2026-12-23 DECISION:
 //! User, answering "Knowing which computers are free for agents": each line under Your computers gains "Free, away since 14:46" or "In use since 14:05", and opening a computer shows its processor, memory, storage, graphics card, power and what runs there. The line itself opens them: the rest of the row stays the Agent access switch (switch rows toggle from anywhere, 2026-11-06).
+use super::look::dot;
 use super::*;
 use crate::app::gx_store::gx_rpc_with_timeout;
 use crate::app::window::native_modal_kit::{PressExt as _, bind_press, stopping_press};
@@ -27,6 +28,14 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    /// What a page opened again starts with.
+    pub(super) fn known(self) -> Self {
+        Self {
+            states: self.states,
+            ..Default::default()
+        }
+    }
+
     /// The newest reading of a computer, when it is less than a minute old.
     fn current(&self, server: &str) -> Option<&Value> {
         self.states
@@ -59,7 +68,8 @@ impl Panel {
         let mut letters = state.chars();
         let first = letters.next().map(|c| c.to_ascii_lowercase());
         format!(
-            "{line} · {}{}",
+            "{} · {}{}",
+            ghostex_i18n::tr(&line),
             first.map(String::from).unwrap_or_default(),
             letters.as_str()
         )
@@ -106,23 +116,55 @@ impl GhostexGpuiApp {
                 if !matches!(open, Ok(true)) {
                     return;
                 }
+                Self::read_waiting_asks(&this, cx).await;
                 cx.background_executor().timer(READ_AGAIN_AFTER).await;
             }
         })
         .detach();
     }
 
-    /// A computer's name with its line, which opens its readings when it has any.
+    /// A computer's name with its line, which opens its readings when it has any, and the dot before
+    /// it. `main` marks the main computer.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn name_and_use(
         &self,
         c: &Checks,
         server: Option<&str>,
         name: &str,
         line: String,
+        color: Option<gpui::Hsla>,
+        main: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let title = || {
+            h_flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(crate::app::screenshot_mode::masked_string(name.to_owned())),
+                )
+                .when(main, |title| title.child(super::mesh_card::main_tag()))
+        };
+        let under = || {
+            h_flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(6.))
+                .children(color.map(dot))
+        };
         let Some(server) = server.filter(|server| c.uses.current(server).is_some()) else {
-            return name_and_status(name, c.uses.line(server, line), quiet_ink(), false);
+            let line = c.uses.line(server, line);
+            return v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(1.))
+                .child(title())
+                .child(under().child(muted(line).text_color(quiet_ink()).truncate()));
         };
         let open = c.uses.open.as_deref() == Some(server);
         let line = c.uses.line(Some(server), line);
@@ -137,14 +179,9 @@ impl GhostexGpuiApp {
             .flex_1()
             .min_w_0()
             .gap(px(1.))
+            .child(title())
             .child(
-                div()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::app::screenshot_mode::masked_string(name.to_owned())),
-            )
-            .child(
-                h_flex().child(
+                under().child(
                     h_flex()
                         .id(gpui::ElementId::Name(
                             format!("computer-use-{server}").into(),

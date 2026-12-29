@@ -64,13 +64,14 @@ pub enum QuietCard {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TranscriptViewState {
-    /// Whether the transcript is folded into one row per turn.
+    /// The chat's saved `summary` record. A chat with no level of its own can be in Summary without
+    /// it (`transcript::view_level::is_summary`).
     pub summary_mode: bool,
     /// The chat's saved `verbose` record. Verbose is retired: a chat saved on it reads as Detailed
     /// (`transcript::view_level`).
     pub verbose_override: Option<bool>,
     /// The chat's saved `simple` record: `true` is Normal, `false` Detailed, `None` follows the
-    /// Default to Detailed view setting (`transcript::view_level`).
+    /// New chats open in setting (`transcript::view_level`).
     pub simple_override: Option<bool>,
     /// The session's directory, which shortens the paths on file-change cards.
     ///
@@ -205,8 +206,9 @@ pub struct TranscriptViewState {
     /// Settings > Chat > Tool call cards (`chatToolCallCards`): each message's tool calls project
     /// as one card (`transcript/tool_card.rs`). A change throws the cached projections away.
     pub tool_cards: bool,
-    /// The Default to Detailed view setting, which a chat with no level of its own follows.
-    pub detailed_default: bool,
+    /// The New chats open in setting, which a chat with no level of its own follows
+    /// (`transcript::view_level`).
+    pub default_level: &'static str,
     /// The chat look settings (`transcript/chat_look.rs`), all Default unless the user picked one.
     /// A change throws the cached projections away.
     pub chat_look: crate::transcript::chat_look::ChatLook,
@@ -384,7 +386,7 @@ impl Default for TranscriptViewState {
             session_directory: Arc::new(Vec::new()),
             session_directory_revision: 0,
             tool_cards: false,
-            detailed_default: false,
+            default_level: crate::transcript::view_level::NORMAL,
             chat_look: Default::default(),
             chat_look_from_host: false,
             quiet_view_settings: None,

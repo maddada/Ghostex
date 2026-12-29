@@ -399,7 +399,7 @@ pub fn start_computer_pairing_with(
 ) -> Result<Value> {
     close_abandoned_pairings(Instant::now());
     let binary = crate::tailcat::resolve_client_tailcat_binary().ok_or_else(|| {
-        anyhow!("Install the Easy Connect helper first (Settings > Devices > Pairing & access).")
+        anyhow!("Install the Easy Connect helper first (Settings > Devices > Ways to connect).")
     })?;
     let tailcat_client_key = match &link {
         Some(link) => super::computer_link_keys::make_client_key(&binary, &link.key_file)?,

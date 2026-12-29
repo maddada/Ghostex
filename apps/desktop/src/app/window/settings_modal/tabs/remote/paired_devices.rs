@@ -3,9 +3,11 @@
 //! CDXC:RemotePairing 2026-09-03:
 //! The friendly face of the pairing registry: one row per device with its platform glyph, when it paired, and whether it checked in within the last three minutes. Remove asks for confirmation inline, naming the device, and then posts `/api/removePairedDevice`, which also drops the device's SSH key.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::settings_icon;
 use super::RemoteTab;
 use super::model::{
-    PendingDevice, format_paired_device_detail, is_paired_device_connected_now, is_phone_platform,
+    PairedDevice, PendingDevice, format_paired_device_detail, is_paired_device_connected_now,
+    is_phone_platform,
 };
 use super::style::*;
 use gpui::prelude::FluentBuilder as _;
@@ -62,194 +64,76 @@ pub(super) fn remote_row(main: AnyElement, value: Option<AnyElement>) -> AnyElem
         .into_any_element()
 }
 
-/// The waiting and paired devices, waiting first, whether Easy Connect is on or off: a phone that
+/// A device's row, the shape every row of Your devices has: its icon, its name, one quiet line (with
+/// a dot while it is connected or failing), and its buttons at the right edge.
+pub(super) fn device_row(
+    t: &RemoteTokens,
+    glyph: AnyElement,
+    name: AnyElement,
+    dot: Option<gpui::Rgba>,
+    line: impl Into<SharedString>,
+    buttons: AnyElement,
+) -> gpui::Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .min_h(px(ROW_HEIGHT))
+        .px(px(20.0))
+        .py(px(8.0))
+        .gap(px(12.0))
+        .items_center()
+        .child(super::machines::tile_frame(t).child(glyph))
+        .child(
+            v_flex().flex_1().min_w_0().gap(px(1.0)).child(name).child(
+                h_flex()
+                    .min_w_0()
+                    .gap(px(6.0))
+                    .items_center()
+                    .children(dot.map(|color| {
+                        div()
+                            .flex_shrink_0()
+                            .size(px(7.0))
+                            .rounded_full()
+                            .bg(hsla(color))
+                    }))
+                    .child(detail(t, line, false)),
+            ),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(8.0))
+                .items_center()
+                .child(buttons),
+        )
+}
+
+/// As tall as the app's computer rows (native_sidebar/device_checks/look.rs).
+const ROW_HEIGHT: f32 = 60.0;
+
+/// The name on a device's row.
+pub(super) fn row_name(t: &RemoteTokens, name: impl Into<SharedString>) -> AnyElement {
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(t.foreground))
+        .child(name.into())
+        .into_any_element()
+}
+
+/// Every phone and computer that waits to be let in, whether Easy Connect is on or off: a phone that
 /// signs in over Tailscale or SSH pairs too (06c0253b8, Gregg's report).
-pub(super) fn device_rows(
+pub(super) fn waiting_rows(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
     rpc: bool,
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
-    // A confirmation for a device that went away is dropped.
-    if let Some(confirming) = tab.confirming_device.clone()
-        && tab
-            .paired_devices
-            .as_ref()
-            .is_some_and(|devices| !devices.iter().any(|device| device.id == confirming))
-    {
-        tab.confirming_device = None;
-    }
-    let rows: Vec<AnyElement> = match tab.paired_devices.clone() {
-        None => vec![remote_row(
-            detail(t, "Loading paired devices…", false).into_any_element(),
-            None,
-        )],
-        Some(devices) if devices.is_empty() => vec![remote_row(
-            detail(
-                t,
-                "None yet. Click Connect a Phone and scan the code with the Ghostex app.",
-                false,
-            )
-            .into_any_element(),
-            None,
-        )],
-        Some(devices) => devices
-            .into_iter()
-            .enumerate()
-            .map(|(index, device)| {
-                let shown_name = shown_device_name(&device.name, &device.platform, Some(index));
-                let connected = is_paired_device_connected_now(&device, tab.now);
-                let glyph = if is_phone_platform(&device.platform) {
-                    ICON_DEVICE_MOBILE
-                } else {
-                    ICON_DEVICE_LAPTOP
-                };
-                let confirming = tab.confirming_device.as_deref() == Some(device.id.as_str());
-                let removing = tab.removing_device.as_deref() == Some(device.id.as_str());
-                let main = v_flex()
-                    .min_w_0()
-                    .gap(px(3.0))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .text_size(px(14.0))
-                            .line_height(px(20.0))
-                            .text_color(hsla(t.foreground))
-                            .child(super::super::super::fields::settings_icon(
-                                glyph,
-                                15.0,
-                                t.foreground,
-                            ))
-                            .child(shown_name.clone()),
-                    )
-                    .child(detail(
-                        t,
-                        if device.all_computers {
-                            format!(
-                                "{} · {}",
-                                format_paired_device_detail(&device, tab.now),
-                                ghostex_i18n::tr("uses all your computers")
-                            )
-                        } else {
-                            format_paired_device_detail(&device, tab.now)
-                        },
-                        false,
-                    ))
-                    .into_any_element();
-                let id: SharedString = device.id.clone().into();
-                let spinner_element = |suffix: &str| {
-                    removing.then(|| {
-                        spinner(
-                            SharedString::from(format!("remote-device-{id}-{suffix}")),
-                            14.0,
-                            t.muted,
-                            900,
-                        )
-                    })
-                };
-                let value = if confirming {
-                    let remove_id = device.id.clone();
-                    h_flex()
-                        .flex_shrink_0()
-                        .max_w_full()
-                        .flex_wrap()
-                        .justify_end()
-                        .items_center()
-                        .gap(px(6.0))
-                        .text_size(px(13.0))
-                        .text_color(hsla(t.muted))
-                        .child(detail(
-                            t,
-                            if device.out_everywhere {
-                                let asks = ghostex_i18n::tr_args(
-                                    "Remove {name} from all your computers?",
-                                    &[("name", &shown_name)],
-                                );
-                                match device.over_ssh || device.keeps_own_ssh {
-                                    true => format!(
-                                        "{asks} {}",
-                                        ghostex_i18n::tr("Its own SSH login stays.")
-                                    ),
-                                    false => asks,
-                                }
-                            } else {
-                                format!("Remove {shown_name}?")
-                            },
-                            false,
-                        ))
-                        .child(compact_button(
-                            &t.p,
-                            SharedString::from(format!("remote-device-{id}-confirm")),
-                            "Remove",
-                            spinner_element("confirm-spinner"),
-                            Look::Destructive,
-                            24.0,
-                            14.0,
-                            None,
-                            removing,
-                            None,
-                            move |tab: &mut RemoteTab, _window, cx| {
-                                tab.confirming_device = None;
-                                tab.remove_paired_device(remove_id.clone(), cx);
-                            },
-                            cx,
-                        ))
-                        .child(compact_button(
-                            &t.p,
-                            SharedString::from(format!("remote-device-{id}-cancel")),
-                            "Cancel",
-                            None,
-                            Look::Filled,
-                            24.0,
-                            14.0,
-                            Some(t.muted),
-                            false,
-                            None,
-                            |tab: &mut RemoteTab, _window, cx| {
-                                tab.confirming_device = None;
-                                cx.notify();
-                            },
-                            cx,
-                        ))
-                        .into_any_element()
-                } else {
-                    let confirm_id = device.id.clone();
-                    h_flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(div().size(px(8.0)).rounded_full().bg(hsla(if connected {
-                            t.success
-                        } else {
-                            css_fade(t.muted, 0.5)
-                        })))
-                        .child(compact_button(
-                            &t.p,
-                            SharedString::from(format!("remote-device-{id}-remove")),
-                            "Remove",
-                            spinner_element("remove-spinner"),
-                            Look::Filled,
-                            24.0,
-                            14.0,
-                            Some(t.muted),
-                            !rpc || removing,
-                            None,
-                            move |tab: &mut RemoteTab, _window, cx| {
-                                tab.confirming_device = Some(confirm_id.clone());
-                                cx.notify();
-                            },
-                            cx,
-                        ))
-                        .into_any_element()
-                };
-                remote_row(main, Some(value))
-            })
-            .collect(),
-    };
-    let mut rows = rows;
-    let pending: Vec<AnyElement> = tab
-        .pending_devices
+    tab.pending_devices
         .clone()
         .into_iter()
         .map(|device| {
@@ -259,14 +143,48 @@ pub(super) fn device_rows(
                 .child(pending_device_row(tab, t, rpc, device, cx))
                 .into_any_element()
         })
-        .collect();
-    if !pending.is_empty() {
-        // An empty-list placeholder makes no sense beside a phone that is pairing.
-        if tab.paired_devices.as_ref().is_some_and(Vec::is_empty) {
-            rows.clear();
+        .collect()
+}
+
+/// The paired phones. The computers that can open this one are in the list of computers.
+pub(super) fn phone_rows(
+    tab: &mut RemoteTab,
+    t: &RemoteTokens,
+    rpc: bool,
+    cx: &mut Context<RemoteTab>,
+) -> Vec<AnyElement> {
+    let line =
+        |text: &'static str| vec![remote_row(detail(t, text, true).into_any_element(), None)];
+    let mut rows = match tab.paired_devices.clone() {
+        // It stands in the list's place until an answer comes.
+        None => match tab.request_error.clone() {
+            Some(error) => vec![inset(error_line(t, error))],
+            None => line("Looking for your phones…"),
+        },
+        Some(devices) => {
+            // A confirmation for a device that went away is dropped.
+            if !devices
+                .iter()
+                .any(|device| Some(&device.id) == tab.confirming_device.as_ref())
+            {
+                tab.confirming_device = None;
+            }
+            // Its number in Broadcast mode is its place among all devices.
+            let phones: Vec<(usize, PairedDevice)> = devices
+                .into_iter()
+                .enumerate()
+                .filter(|(_, device)| is_phone_platform(&device.platform))
+                .collect();
+            if phones.is_empty() {
+                line("None yet. Press Connect a phone and scan the code with the Ghostex app.")
+            } else {
+                phones
+                    .into_iter()
+                    .map(|(index, device)| paired_row(tab, t, rpc, index, &device, cx))
+                    .collect()
+            }
         }
-        rows.splice(0..0, pending);
-    }
+    };
     // Said where Remove was pressed, until those computers have followed.
     rows.extend(
         tab.still_open
@@ -274,6 +192,143 @@ pub(super) fn device_rows(
             .map(|line| remote_row(detail(t, line.clone(), true).into_any_element(), None)),
     );
     rows
+}
+
+/// The computers that can open this one, where the app doesn't draw them into its list of computers
+/// (the browser). Empty while there are none.
+pub(super) fn computer_rows(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    rpc: bool,
+    cx: &mut Context<RemoteTab>,
+) -> Vec<AnyElement> {
+    let devices = tab.paired_devices.clone().unwrap_or_default();
+    devices
+        .iter()
+        .enumerate()
+        .filter(|(_, device)| !is_phone_platform(&device.platform))
+        .map(|(index, device)| paired_row(tab, t, rpc, index, device, cx))
+        .collect()
+}
+
+fn paired_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    rpc: bool,
+    index: usize,
+    device: &PairedDevice,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let name = shown_device_name(&device.name, &device.platform, Some(index));
+    let connected = is_paired_device_connected_now(device, tab.now);
+    let removing = tab.removing_device.as_deref() == Some(device.id.as_str());
+    let id: SharedString = device.id.clone().into();
+    let mut line = format_paired_device_detail(device, tab.now);
+    if device.all_computers {
+        line = format!("{line} · {}", ghostex_i18n::tr("uses all your computers"));
+    }
+    let asked = device.id.clone();
+    let remove = row_button(
+        t,
+        SharedString::from(format!("remote-device-{id}-remove")),
+        "Remove…",
+        removing,
+        !rpc,
+        None,
+        move |tab: &mut RemoteTab, _window, cx| {
+            tab.confirming_device = Some(asked.clone());
+            cx.notify();
+        },
+        cx,
+    );
+    let row = device_row(
+        t,
+        settings_icon(
+            if is_phone_platform(&device.platform) {
+                ICON_DEVICE_MOBILE
+            } else {
+                ICON_DEVICE_LAPTOP
+            },
+            18.0,
+            t.foreground,
+        )
+        .into_any_element(),
+        row_name(t, name.clone()),
+        connected.then_some(t.success),
+        line,
+        remove,
+    );
+    if tab.confirming_device.as_deref() != Some(device.id.as_str()) {
+        return row.into_any_element();
+    }
+    let remove_id = device.id.clone();
+    v_flex()
+        .w_full()
+        .child(row)
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .flex_wrap()
+                .justify_end()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(20.0))
+                .pb(px(12.0))
+                .child(div().flex_1().flex_basis(px(260.0)).child(detail(
+                    t,
+                    what_stops(device, &name),
+                    true,
+                )))
+                .child(row_button(
+                    t,
+                    SharedString::from(format!("remote-device-{id}-cancel")),
+                    "Keep",
+                    false,
+                    false,
+                    None,
+                    |tab: &mut RemoteTab, _window, cx| {
+                        tab.confirming_device = None;
+                        cx.notify();
+                    },
+                    cx,
+                ))
+                .child(compact_button(
+                    &t.p,
+                    SharedString::from(format!("remote-device-{id}-confirm")),
+                    "Remove",
+                    None,
+                    Look::Destructive,
+                    32.0,
+                    14.0,
+                    None,
+                    removing,
+                    None,
+                    move |tab: &mut RemoteTab, _window, cx| {
+                        tab.confirming_device = None;
+                        tab.remove_paired_device(remove_id.clone(), cx);
+                    },
+                    cx,
+                )),
+        )
+        .into_any_element()
+}
+
+/// What Remove ends for a phone or a computer, and what it can't.
+fn what_stops(device: &PairedDevice, name: &str) -> String {
+    let ends = if !is_phone_platform(&device.platform) {
+        "{name} can’t open this computer any more. To come back, it has to be paired again. To take it out of your computers, use the Ghostex app."
+    } else if device.out_everywhere {
+        "{name} can’t open any of your computers any more: its sign-in, its notifications and its view of your screens end. To come back, it has to be paired again."
+    } else {
+        "{name} can’t open this computer any more: its sign-in, its notifications and its view of this screen end. To come back, it has to be paired again."
+    };
+    let ends = ghostex_i18n::tr_args(ends, &[("name", name)]);
+    if device.over_ssh || device.keeps_own_ssh {
+        format!("{ends} {}", ghostex_i18n::tr("Its own SSH login stays."))
+    } else {
+        ends
+    }
 }
 
 /*
@@ -361,11 +416,7 @@ pub(super) fn pending_device_row(
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(hsla(t.foreground))
-                .child(super::super::super::fields::settings_icon(
-                    glyph,
-                    15.0,
-                    t.foreground,
-                ))
+                .child(settings_icon(glyph, 15.0, t.foreground))
                 .child(shown_device_name(&device.name, &device.platform, None))
                 .child(detail(
                     t,
