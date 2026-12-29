@@ -434,7 +434,6 @@ pub(crate) struct NativeSidebarHome {
     /// That computer's Chief; `None` before its first open.
     pub(crate) chief: Option<NativeSidebarChief>,
     /// The dot of that row for another computer's Ghostex AI (gx-core `HomeHeaderView::elsewhere_dot`).
-    #[serde(skip)]
     pub(crate) elsewhere_dot: Option<ghostex_gx_core::TileStatus>,
 }
 
