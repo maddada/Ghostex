@@ -21,6 +21,9 @@ pub(crate) struct SpaceTabPlaces {
 #[derive(Clone)]
 pub(crate) struct SpaceDragPreview {
     pub(crate) visible_ids: Vec<String>,
+    /// Every Space in the user's order, the ones only the list shows too, so a move in the row
+    /// moves the dragged one alone.
+    pub(crate) order: Vec<String>,
     pub(crate) places: SpaceTabPlaces,
     pub(crate) icon: String,
     /// The Space's uploaded logo, drawn in place of `icon`.
@@ -145,7 +148,7 @@ impl SpaceDragPreview {
         }
         Some(
             json!({"type": "moveSpace", "spaceId": source_id, "targetSpaceId": target_id,
-            "visibleSpaceIds": self.visible_ids, "position": if after { "after" } else { "before" }}),
+            "visibleSpaceIds": self.order, "position": if after { "after" } else { "before" }}),
         )
     }
 }
