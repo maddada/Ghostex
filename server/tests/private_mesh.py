@@ -13,6 +13,9 @@ import signal
 import subprocess
 import time
 
+ADDRESS = subprocess.check_output(["tailscale", "ip", "-4"], text=True).split()[0]
+
+
 class Participant:
     def __init__(self, server, executable):
         self.server = server
@@ -20,7 +23,7 @@ class Participant:
             [executable, "private_mesh_participant", "--ignored", "--nocapture",
              "--test-threads=1"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, env=dict(os.environ, GX_MESH_TEST_ID=server))
+            text=True, env=dict(os.environ, GX_MESH_TEST_ID=server, GX_MESH_TEST_ADDRESS=ADDRESS))
 
     def ready(self):
         for line in self.child.stdout:

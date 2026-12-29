@@ -521,10 +521,13 @@ fn tailnet_ip_now() -> std::result::Result<Option<IpAddr>, ()> {
     Ok(this_tailnet_ip())
 }
 /// The tests open real connections between pairs, and a computer without Tailscale (a contributor's,
-/// GitHub's) has no tailnet address to open them on.
+/// GitHub's) has no tailnet address to open them on. tests/private_mesh.py runs on one that has.
 #[cfg(test)]
 fn this_tailnet_ip() -> Option<IpAddr> {
-    Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+    match std::env::var("GX_MESH_TEST_ADDRESS") {
+        Ok(address) => address.parse().ok(),
+        Err(_) => Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+    }
 }
 
 fn validate_distinct_hosts(pair: &Pair, allow_same_ip: bool) -> Result<()> {
