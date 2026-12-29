@@ -1302,7 +1302,7 @@ fn build_session(
         named_by_computer: row.named_by_computer,
         is_coordinator_thread: row.coordinator_parent.is_some() && !row.lead_linked,
         hides_status: !row.shows_status_dot(),
-        elsewhere_dot: row.elsewhere_dot(),
+        elsewhere_dot: row.elsewhere_dot(session.nesting.team_status),
         worker_working_dot: row.shows_worker_working_dot(),
         display_title: Some(row.display_title.clone()),
         alias: row.alias.clone(),
