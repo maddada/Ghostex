@@ -23,6 +23,7 @@ const SERVER_PREPARED_HANDOFF_KEYS: &[&str] = &[
     "carryV2State",
     "modelFallback",
     "approvalNotRaised",
+    "itemNumberMap",
 ];
 
 fn handoff_import_options(
@@ -88,6 +89,9 @@ fn handoff_import_options(
         approval_not_raised,
         allow_v1_dest_on_cancel: false,
         skip_later_conversions: false,
+        cancel_restore: false,
+        fill_only_empty_v2_state: !fresh_successor,
+        cancel_item_number_map: std::collections::HashMap::new(),
     }
 }
 
@@ -310,8 +314,9 @@ pub(crate) async fn handle_role_handoff_http(
             handoff_id: String,
             moved_remote_threads: Vec<MovedRemoteThread>,
         },
-        SyncRemoteOnCancel {
+        CancelFollowup {
             moved_remote_threads: Vec<MovedRemoteThread>,
+            successor_note: Option<OldCoordinatorNote>,
         },
         DeliverOldNote(OldCoordinatorNote),
     }
@@ -587,6 +592,11 @@ pub(crate) async fn handle_role_handoff_http(
                                     "Prepared successor must already be Coordinator v2 before handoff transfer.",
                                 ));
                             }
+                            if super::super::v2_rollout::is_v1_silenced(&db, &tk) {
+                                return Err(DomainStateError::bad_request(
+                                    "Target coordinator is silenced (retired or from a cancelled handoff). Choose an active coordinator or omit --to for a fresh successor.",
+                                ));
+                            }
                             let ts = repository.get_session(&tk.0, &tk.1)?.ok_or_else(|| {
                                 DomainStateError::not_found("Target session does not exist.")
                             })?;
@@ -748,6 +758,11 @@ pub(crate) async fn handle_role_handoff_http(
                         if !is_coordinator_v2(&db, &target_key) {
                             return Err(forbidden("The successor must be on v2."));
                         }
+                        if super::super::v2_rollout::is_v1_silenced(&db, &target_key) {
+                            return Err(forbidden(
+                                "The target coordinator is silenced (retired or from a cancelled handoff).",
+                            ));
+                        }
 
                         // Merge stored prepare options with any explicit transfer/resume overrides,
                         // keeping server-computed prepare flags immutable.
@@ -809,6 +824,22 @@ pub(crate) async fn handle_role_handoff_http(
                             &target_key,
                             &mut moved_remote,
                         )?;
+                        if let Some(new_map) =
+                            import_val.get("itemNumberMap").and_then(Value::as_object)
+                        {
+                            if !new_map.is_empty() {
+                                if let Some(opts_obj) = rec.options_json.as_object_mut() {
+                                    let entry = opts_obj
+                                        .entry("itemNumberMap".to_string())
+                                        .or_insert_with(|| Value::Object(Map::new()));
+                                    if let Some(saved_map) = entry.as_object_mut() {
+                                        for (old_k, new_v) in new_map {
+                                            saved_map.insert(old_k.clone(), new_v.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         rec.state = "transferred".into();
                         rec.acknowledged_at = None;
                         rec.acknowledged_by = None;
@@ -944,6 +975,11 @@ pub(crate) async fn handle_role_handoff_http(
                         )?;
                         if !is_coordinator_v2(&db, &target_key) {
                             return Err(forbidden("The successor must be on v2."));
+                        }
+                        if super::super::v2_rollout::is_v1_silenced(&db, &target_key) {
+                            return Err(forbidden(
+                                "The target coordinator is silenced (retired or from a cancelled handoff).",
+                            ));
                         }
                         let force_ack = params_clone
                             .get("forceAck")
@@ -1199,30 +1235,42 @@ pub(crate) async fn handle_role_handoff_http(
                         let mut restored_items = 0usize;
                         let mut moved_remote = Vec::new();
                         let mut import_post = ImportPostCommit::default();
+                        let mut successor_note: Option<OldCoordinatorNote> = None;
                         let now = now_iso();
-                        if matches!(rec.state.as_str(), "transferred" | "acknowledged") {
+                        let was_transferred =
+                            matches!(rec.state.as_str(), "transferred" | "acknowledged");
+                        let fresh_successor = rec
+                            .options_json
+                            .get("freshSuccessor")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        if was_transferred {
                             let Some(ref tk) = target_key else {
                                 return Err(DomainStateError::bad_request(
                                     "Transferred handoff is missing its successor target.",
                                 ));
                             };
-                            let fresh_successor = rec
-                                .options_json
-                                .get("freshSuccessor")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false);
                             if !fresh_successor {
                                 return Err(DomainStateError::bad_request(
                                     "Cannot automatically undo a transfer into a pre-existing coordinator; only a fresh-successor handoff can be cancelled after transfer.",
                                 ));
                             }
-                            restored_items =
-                                super::super::work_requests::restore_transferred_items_on_cancel(
-                                    &db,
-                                    &source_key,
-                                    tk,
-                                    &now,
-                                )?;
+                            let dest_to_src: std::collections::HashMap<i64, i64> = rec
+                                .options_json
+                                .get("itemNumberMap")
+                                .and_then(Value::as_object)
+                                .map(|obj| {
+                                    obj.iter()
+                                        .filter_map(|(old_k, new_v)| {
+                                            Some((new_v.as_i64()?, old_k.parse::<i64>().ok()?))
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            // 1. Reverse-import asks, Live pages, threads, coming pages, and
+                            //    reminders FIRST while source's transferred work items are still
+                            //    dropped, so original Q<n> tags stay free and any tag collision
+                            //    produces a `tagRemaps` map applied to restored items right after.
                             let reverse_opts = ImportOptions {
                                 dry_run: false,
                                 include_sleeping: true,
@@ -1241,8 +1289,11 @@ pub(crate) async fn handle_role_handoff_http(
                                 approval_not_raised: None,
                                 allow_v1_dest_on_cancel: true,
                                 skip_later_conversions: true,
+                                cancel_restore: true,
+                                fill_only_empty_v2_state: false,
+                                cancel_item_number_map: dest_to_src.clone(),
                             };
-                            let (_, _, rev_remote, rev_post) =
+                            let (rev_val, _, rev_remote, rev_post) =
                                 run_coordinator_import_in_transaction(
                                     &run_state,
                                     &db,
@@ -1253,8 +1304,56 @@ pub(crate) async fn handle_role_handoff_http(
                                     Some(events),
                                     Some(&needs_you_lock),
                                 )?;
+                            let tag_remap: std::collections::HashMap<String, String> = rev_val
+                                .get("tagRemaps")
+                                .and_then(Value::as_object)
+                                .map(|obj| {
+                                    obj.iter()
+                                        .filter_map(|(k, v)| {
+                                            Some((k.to_ascii_uppercase(), v.as_str()?.to_string()))
+                                        })
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            // 2. Restore open work items using the persisted old->new number map
+                            //    and `tag_remap`, keeping original item numbers, parents, W<n>
+                            //    waits, Q<n> asks/waits, and R<n> request links aligned.
+                            restored_items =
+                                super::super::work_requests::restore_transferred_items_on_cancel(
+                                    &db,
+                                    &source_key,
+                                    tk,
+                                    &dest_to_src,
+                                    &tag_remap,
+                                    &now,
+                                )?;
                             moved_remote = rev_remote;
                             import_post = rev_post;
+                        }
+                        // Silence a freshly prepared successor on cancel and send it a stop note
+                        // so it does not keep acting on copied rules/settings.
+                        if fresh_successor {
+                            if let Some(ref tk) = target_key {
+                                let mut store = read_rollout_store(&db);
+                                store
+                                    .silenced
+                                    .insert(format!("{}:{}", tk.0, tk.1), now.clone());
+                                write_rollout_store(&db, &store)?;
+                                let target_running = repository
+                                    .get_session(&tk.0, &tk.1)
+                                    .ok()
+                                    .flatten()
+                                    .is_some_and(|s| effective_lifecycle_state(&s) == "running");
+                                successor_note = Some(OldCoordinatorNote {
+                                    source_key: tk.clone(),
+                                    source_running: target_running,
+                                    text: format!(
+                                        "Ghostex handoff {hid} was cancelled: open work returned to {}. Stop taking new work here. No action needed.",
+                                        rec.source_global_ref
+                                    ),
+                                    send_request_id: format!("role-handoff-cancel-{hid}"),
+                                });
+                            }
                         }
                         db.execute(
                             "DELETE FROM handoff_imported_items WHERE handoffId = ?1",
@@ -1284,11 +1383,24 @@ pub(crate) async fn handle_role_handoff_http(
                         let mut out = rec.to_json();
                         out["restoredWorkItems"] = json!(restored_items);
                         out["cancelled"] = json!(true);
-                        let post_step = if moved_remote.is_empty() {
+                        out["successorSilenced"] = json!(fresh_successor && target_key.is_some());
+                        out["successorEditsNotCarriedBack"] = json!(was_transferred);
+                        if was_transferred {
+                            let target_label = rec
+                                .target_global_ref
+                                .as_deref()
+                                .unwrap_or("the cancelled successor");
+                            out["note"] = json!(format!(
+                                "Open work, threads, asks, Live pages, and reminders returned to {}. Anything newly added in the successor ({target_label}) before cancel (notes, goal, standing rules, Control panel edits, or new user requests) stays in the cancelled successor and was not brought back.",
+                                rec.source_global_ref
+                            ));
+                        }
+                        let post_step = if moved_remote.is_empty() && successor_note.is_none() {
                             PostStep::None
                         } else {
-                            PostStep::SyncRemoteOnCancel {
+                            PostStep::CancelFollowup {
                                 moved_remote_threads: moved_remote,
+                                successor_note,
                             }
                         };
                         Ok((out, post_step, import_post))
@@ -1327,16 +1439,23 @@ pub(crate) async fn handle_role_handoff_http(
             let status = deliver_old_coordinator_note(state, note).await;
             result["oldOwnerNotified"] = json!(status);
         }
-        PostStep::SyncRemoteOnCancel {
+        PostStep::CancelFollowup {
             moved_remote_threads,
+            successor_note,
         } => {
-            let mut synced = 0usize;
-            for moved in moved_remote_threads {
-                if crate::server::sync_moved_remote_thread_peer(moved).await {
-                    synced += 1;
+            if !moved_remote_threads.is_empty() {
+                let mut synced = 0usize;
+                for moved in moved_remote_threads {
+                    if crate::server::sync_moved_remote_thread_peer(moved).await {
+                        synced += 1;
+                    }
                 }
+                result["remotePeersRestored"] = json!(synced);
             }
-            result["remotePeersRestored"] = json!(synced);
+            if let Some(note) = successor_note {
+                let status = deliver_old_coordinator_note(state, note).await;
+                result["successorNotified"] = json!(status);
+            }
         }
         PostStep::SyncRemoteAndSave {
             handoff_id,

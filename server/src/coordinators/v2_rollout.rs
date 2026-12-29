@@ -1291,10 +1291,52 @@ pub(crate) struct SuccessorSessionParams {
     pub(crate) approval_not_raised: Option<String>,
 }
 
-fn source_saved_approval_level(source_session: &Value) -> Option<crate::acp::AcpApprovalLevel> {
+fn approval_level_from_terminal_command(
+    family: &str,
+    command: &str,
+) -> crate::acp::AcpApprovalLevel {
+    use crate::acp::approval::AcpApprovalLevel;
+    // Explicit full-access CLI flags win even if an auto flag also appears on the same command
+    // line (e.g. `--permission-mode auto --dangerously-skip-permissions`).
+    if crate::acp::spec::owner_command_requests_full_access(family, Some(command)) {
+        return AcpApprovalLevel::FullAccess;
+    }
+    // Check explicit Auto / AutoEdits flags next (some such as `--approve-for-me` or
+    // `--auto-review` are also flagged by `command_has_accept_all_flag` as above Ask).
+    let tokens = crate::acp::spec::tokenize_cli_command(command);
+    for idx in 0..tokens.len() {
+        let tok = tokens[idx].as_str();
+        let next = tokens.get(idx + 1).map(String::as_str);
+        if tok == "--approve-for-me"
+            || tok == "--auto-review"
+            || tok == "--permission-mode=auto"
+            || tok == "--mode=auto"
+            || (matches!(tok, "--permission-mode" | "--mode") && next == Some("auto"))
+        {
+            return AcpApprovalLevel::Auto;
+        }
+        if tok == "--permission-mode=acceptEdits"
+            || (tok == "--permission-mode" && next == Some("acceptEdits"))
+        {
+            return AcpApprovalLevel::AutoEdits;
+        }
+    }
+    // Check Ghostex's comprehensive cross-agent accept-all detector (covers antigravity, copilot,
+    // cursor, codex `-c approval_policy=never`/`--full-auto`/`danger-full-access`, zcode, pi,
+    // omp, dsh, claude, kiro, grok, etc.).
+    if crate::acp::approval::command_has_accept_all_flag(command) {
+        return AcpApprovalLevel::FullAccess;
+    }
+    AcpApprovalLevel::Ask
+}
+
+fn source_saved_approval_level(
+    project: &Value,
+    source_session: &Value,
+) -> Option<crate::acp::AcpApprovalLevel> {
     use crate::acp::approval::{
-        is_accept_all_auto_value, is_accept_all_disabled_value, saved_level_counts,
-        AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY,
+        is_accept_all_auto_value, is_accept_all_disabled_value, is_accept_all_enabled_value,
+        saved_level_counts, AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY,
     };
     let runtime = source_session
         .get("runtimeSettings")
@@ -1319,18 +1361,86 @@ fn source_saved_approval_level(source_session: &Value) -> Option<crate::acp::Acp
     if is_accept_all_auto_value(launch_accept_all) {
         return Some(AcpApprovalLevel::Auto);
     }
+    if is_accept_all_enabled_value(launch_accept_all) {
+        return Some(AcpApprovalLevel::FullAccess);
+    }
+    // Also inspect the actual launch command recorded on a Terminal or Native source session so
+    // a Terminal coordinator that started without skip-permissions cannot silently widen on handoff.
+    if let Some(cmd) = source_session
+        .pointer("/launchSettings/agentLaunchPlan/command")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let is_acp = runtime
+            .and_then(|rt| rt.get(crate::acp::SESSION_ACP_ACTIVE_KEY))
+            .and_then(Value::as_bool)
+            == Some(true);
+        if is_acp {
+            return Some(
+                crate::acp::acp_approval_level_from_launch_command(cmd)
+                    .unwrap_or(AcpApprovalLevel::Ask),
+            );
+        }
+        let family = crate::agents::session_agent_family_id(project, source_session)
+            .or_else(|| {
+                source_session
+                    .get("agentId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        return Some(approval_level_from_terminal_command(&family, cmd));
+    }
     None
 }
 
-fn resolved_approval_level(create_params: &Map<String, Value>) -> crate::acp::AcpApprovalLevel {
+fn resolved_approval_level(
+    project: &Value,
+    create_params: &Map<String, Value>,
+) -> crate::acp::AcpApprovalLevel {
     use crate::acp::approval::{AcpApprovalLevel, SESSION_ACP_APPROVAL_LEVEL_KEY};
-    create_params
+    let runtime = create_params
         .get("runtimeSettings")
-        .and_then(Value::as_object)
-        .and_then(|rt| rt.get(SESSION_ACP_APPROVAL_LEVEL_KEY))
+        .and_then(Value::as_object);
+    let is_acp = runtime
+        .and_then(|rt| rt.get(crate::acp::SESSION_ACP_ACTIVE_KEY))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if is_acp {
+        if let Some(level) = runtime
+            .and_then(|rt| rt.get(SESSION_ACP_APPROVAL_LEVEL_KEY))
+            .and_then(Value::as_str)
+            .and_then(AcpApprovalLevel::parse)
+        {
+            return level;
+        }
+        if let Some(cmd) = create_params
+            .get("launchSettings")
+            .and_then(|ls| ls.pointer("/agentLaunchPlan/command"))
+            .and_then(Value::as_str)
+        {
+            return crate::acp::acp_approval_level_from_launch_command(cmd)
+                .unwrap_or(AcpApprovalLevel::Ask);
+        }
+        return AcpApprovalLevel::Ask;
+    }
+    // Terminal launch: inspect the actual CLI command produced by `launch_plan.rs`.
+    let cmd = create_params
+        .get("launchSettings")
+        .and_then(|ls| ls.pointer("/agentLaunchPlan/command"))
         .and_then(Value::as_str)
-        .and_then(AcpApprovalLevel::parse)
-        .unwrap_or(AcpApprovalLevel::Ask)
+        .unwrap_or_default();
+    let create_value = Value::Object(create_params.clone());
+    let family = crate::agents::session_agent_family_id(project, &create_value)
+        .or_else(|| {
+            create_params
+                .get("agentId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    approval_level_from_terminal_command(&family, cmd)
 }
 
 fn resolve_create_with_fallback(
@@ -1391,7 +1501,7 @@ fn resolve_create_with_fallback(
 
 /// Builds `create_agent_session_params_for_project` for a successor coordinator, recording any
 /// model/effort fallback and carrying the source chat's approval level only when it does not
-/// raise permissions above the target project's resolved level.
+/// raise permissions above the target project's resolved level (for both Terminal and Native).
 pub(crate) fn create_successor_session_params(
     db: &Connection,
     project: &Value,
@@ -1405,12 +1515,13 @@ pub(crate) fn create_successor_session_params(
         resolve_create_with_fallback(db, project, prepared_req)?;
     let mut approval_not_raised = None;
 
-    if let Some(source_level) = source_saved_approval_level(source_session) {
-        let default_level = resolved_approval_level(&create_params);
+    if let Some(source_level) = source_saved_approval_level(project, source_session) {
+        let default_level = resolved_approval_level(project, &create_params);
         if source_level != default_level {
             if AcpApprovalLevel::may_transition_without_owner(default_level, source_level) {
                 // Source is strictly more restrictive than default: re-resolve with restrictive
-                // launch flag so CLI/ACP launch arguments match, and stamp the kept level.
+                // launch flag so CLI/ACP launch arguments match, propagating any failure rather
+                // than falling back to the wider launch.
                 let mut restricted_req = prepared_req.clone();
                 let launch = restricted_req
                     .entry("launchSettings".to_string())
@@ -1422,21 +1533,38 @@ pub(crate) fn create_successor_session_params(
                     };
                     launch_obj.insert("acceptAllMode".to_string(), json!(mode));
                 }
-                if let Ok((restricted_params, fb)) =
-                    resolve_create_with_fallback(db, project, &restricted_req)
-                {
-                    create_params = restricted_params;
-                    model_fallback = fb;
+                let (restricted_params, fb) =
+                    resolve_create_with_fallback(db, project, &restricted_req)?;
+                let actual_level = resolved_approval_level(project, &restricted_params);
+                if !AcpApprovalLevel::may_transition_without_owner(source_level, actual_level) {
+                    return Err(DomainStateError {
+                        code: "forbidden",
+                        message: format!(
+                            "Cannot prepare successor without raising permissions above the source coordinator's {} level (launch resolved to {}).",
+                            source_level.label(),
+                            actual_level.label()
+                        ),
+                    });
                 }
-                let rt = create_params
-                    .entry("runtimeSettings".to_string())
-                    .or_insert_with(|| Value::Object(Map::new()));
-                if let Some(rt_obj) = rt.as_object_mut() {
-                    rt_obj.insert(
-                        SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
-                        json!(source_level.as_str()),
-                    );
-                    rt_obj.insert(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(), json!(true));
+                create_params = restricted_params;
+                model_fallback = fb;
+                let is_acp = create_params
+                    .get("runtimeSettings")
+                    .and_then(Value::as_object)
+                    .and_then(|rt| rt.get(crate::acp::SESSION_ACP_ACTIVE_KEY))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                if is_acp {
+                    let rt = create_params
+                        .entry("runtimeSettings".to_string())
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    if let Some(rt_obj) = rt.as_object_mut() {
+                        rt_obj.insert(
+                            SESSION_ACP_APPROVAL_LEVEL_KEY.to_string(),
+                            json!(actual_level.as_str()),
+                        );
+                        rt_obj.insert(SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY.to_string(), json!(true));
+                    }
                 }
             } else {
                 approval_not_raised = Some(format!(

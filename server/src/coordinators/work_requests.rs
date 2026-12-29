@@ -1926,35 +1926,103 @@ fn transfer_items_with_exclusions_inner(
 
 /// Restores open work items moved to `dest_key` back to `source_key` when an uncommitted handoff
 /// is cancelled (`op: "cancel"`), inside the caller's write transaction.
+/// Uses the persisted `dest_to_src` (`new_num -> old_num`) mapping from the handoff record (falling
+/// back to history markers only if the mapping is empty) to restore exact original numbers,
+/// `parent_number`, `W<n>` waits, `Q<n>` asks/waits (via `tag_remap`), and `R<n>` request links.
 pub(crate) fn restore_transferred_items_on_cancel(
     db: &Connection,
     source_key: &SessionKey,
     dest_key: &SessionKey,
+    dest_to_src: &HashMap<i64, i64>,
+    tag_remap: &HashMap<String, String>,
     now: &str,
 ) -> Result<usize, DomainStateError> {
     let dest_items = list_work_items(db, dest_key)?;
     let source_items = list_work_items(db, source_key)?;
     let source_by_num: HashMap<i64, WorkItem> =
         source_items.into_iter().map(|it| (it.number, it)).collect();
-    let mut restored = 0usize;
     let marker = format!("Transferred from {} (", source_key.1);
+    let external_wait_prefix = format!("{} (", source_key.1);
+
+    // Build effective reverse map (`dest_num -> orig_num`) from the persisted handoff map, always
+    // filling any missing entries from history markers (e.g. a transfer started on 15.0.0 and
+    // resumed on 15.1 where only newly transferred items are in `itemNumberMap`).
+    let mut effective_map: HashMap<i64, i64> = dest_to_src.clone();
+    for item in &dest_items {
+        if item.dropped_at.is_some() {
+            continue;
+        }
+        if let Some(orig_num) = item.history.iter().rev().find_map(|ev| {
+            let rest = ev.text.strip_prefix(&marker)?;
+            let old_ref = rest.strip_suffix(')')?;
+            item_number_of(old_ref)
+        }) {
+            effective_map.entry(item.number).or_insert(orig_num);
+        }
+    }
+
+    let mut restored = 0usize;
     for mut item in dest_items {
         if item.dropped_at.is_some() {
             continue;
         }
-        let Some(orig_num) = item.history.iter().rev().find_map(|ev| {
-            let rest = ev.text.strip_prefix(&marker)?;
-            let old_ref = rest.strip_suffix(')')?;
-            item_number_of(old_ref)
-        }) else {
+        let Some(&orig_num) = effective_map.get(&item.number) else {
             continue;
         };
         let dest_num = item.number;
         item.number = orig_num;
         item.dropped_at = None;
         item.updated_at = now.to_string();
+        item.parent_number = item
+            .parent_number
+            .and_then(|parent_dest| effective_map.get(&parent_dest).copied())
+            .filter(|&parent_orig| parent_orig != orig_num)
+            .or_else(|| {
+                source_by_num
+                    .get(&orig_num)
+                    .and_then(|orig_src| orig_src.parent_number)
+                    .filter(|&parent_orig| parent_orig != orig_num)
+            });
         if let Some(orig_src) = source_by_num.get(&orig_num) {
             item.requests = orig_src.requests.clone();
+        }
+        for ask in &mut item.asks {
+            if ask.is_open() && !ask.tag.trim().is_empty() {
+                let upper = ask.tag.trim().to_ascii_uppercase();
+                if let Some(mapped) = tag_remap.get(&upper) {
+                    ask.tag = mapped.clone();
+                }
+            }
+        }
+        for wait in &mut item.waits {
+            let trimmed = wait.on.trim().to_string();
+            if let Some(rest) = trimmed
+                .strip_prefix(&external_wait_prefix)
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                if let Some(orig_w) = item_number_of(rest) {
+                    wait.on = format!("W{orig_w}");
+                    continue;
+                }
+            }
+            if trimmed.starts_with(['W', 'w', 'B', 'b']) {
+                if let Some(dest_w) = item_number_of(&trimmed) {
+                    if let Some(&orig_w) = effective_map.get(&dest_w) {
+                        wait.on = format!("W{orig_w}");
+                    } else {
+                        // Item created in the successor (not mapped from source): namespace it so
+                        // it never points at an unrelated item on source.
+                        wait.on = format!("{} (W{dest_w})", dest_key.1);
+                    }
+                    continue;
+                }
+            }
+            if let Some(q_num) = TransferTagState::parse_q_number(&trimmed) {
+                let upper = format!("Q{q_num}");
+                if let Some(mapped) = tag_remap.get(&upper) {
+                    wait.on = mapped.clone();
+                }
+            }
         }
         push_bounded_history(
             &mut item.history,

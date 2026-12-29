@@ -282,6 +282,9 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
                 "Cancelled handoff {hid} (state={}, restored {restored} work item(s)).",
                 agents::text(&res, "state")
             );
+            if let Some(note) = res.get("note").and_then(Value::as_str) {
+                println!("  Note: {note}");
+            }
             Ok(())
         }
         "status" => {
