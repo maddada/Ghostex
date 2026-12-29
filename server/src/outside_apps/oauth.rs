@@ -1,10 +1,12 @@
 //! The sign-in rules for apps outside Ghostex: OAuth 2.1 with PKCE for apps that hold no secret.
 //! Nothing here lets anybody in. It checks what an app sends and makes the ids, codes and tokens;
-//! only the user's own Approve (approval.rs) turns a sign-in into a connected app.
+//! only the user, typing the page's code into Ghostex (sign_in.rs), turns a sign-in into a
+//! connected app.
 //!
 //! Metadata: RFC 9728 and RFC 8414. Registration: RFC 7591. The address a token is for: RFC 8707.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use rand::Rng as _;
 use ring::hmac;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -24,6 +26,37 @@ const REDIRECT_CHARS_MAX: usize = 512;
 const CLIENT_ID_CHARS_MAX: usize = 6_000;
 const NAME_CHARS_MAX: usize = 40;
 const STATE_CHARS_MAX: usize = 4_096;
+
+/// 32 random bytes in the letters a web address may carry.
+pub(crate) fn random_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// The values of a query or a form. One sent twice is refused: two readers could take two of them.
+#[derive(Debug, Default)]
+pub(crate) struct Params(Vec<(String, String)>);
+
+impl Params {
+    pub(crate) fn parse(encoded: &str) -> Option<Self> {
+        let mut values: Vec<(String, String)> = Vec::new();
+        for (name, value) in url::form_urlencoded::parse(encoded.as_bytes()) {
+            if values.iter().any(|(known, _)| *known == name) {
+                return None;
+            }
+            values.push((name.into_owned(), value.into_owned()));
+        }
+        Some(Self(values))
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
 
 pub(crate) fn protected_resource(origin: &str) -> Value {
     json!({
@@ -112,6 +145,12 @@ fn is_invisible(c: char) -> bool {
         | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// Characters that reorder or hide the text around them. The joiners inside emoji and some
+/// scripts are not among them.
+pub(crate) fn steers(c: char) -> bool {
+    is_invisible(c) && !matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+}
+
 fn is_loopback(host: Option<&str>) -> bool {
     matches!(host, Some("localhost" | "127.0.0.1" | "[::1]"))
 }
@@ -145,7 +184,9 @@ fn redirect_matches(registered: &str, presented: &str) -> bool {
 /// The host a sign-in goes back to, as the approval card names it.
 pub(crate) fn return_host(redirect: &str) -> String {
     match parse_redirect(redirect) {
-        Some(url) if is_loopback(url.host_str()) => "a program on your computer".into(),
+        Some(url) if is_loopback(url.host_str()) => {
+            "a program on the computer where the page is open".into()
+        }
         Some(url) => url.host_str().unwrap_or_default().to_string(),
         None => String::new(),
     }
@@ -161,6 +202,12 @@ fn client_key(signing_key: &str) -> hmac::Key {
 /// Registers an app: the answer is a signed id that carries its name and addresses, so nothing
 /// is stored for an app nobody approved.
 pub(crate) fn register(signing_key: &str, body: &Value) -> Result<Client, Refusal> {
+    if signing_key.is_empty() {
+        return Err(refusal(
+            "temporarily_unavailable",
+            "Ghostex isn't ready yet.",
+        ));
+    }
     let redirects: Vec<String> = body
         .get("redirect_uris")
         .and_then(Value::as_array)
@@ -187,7 +234,7 @@ pub(crate) fn register(signing_key: &str, body: &Value) -> Result<Client, Refusa
             .and_then(Value::as_str)
             .unwrap_or(""),
     );
-    let salt: String = crate::connectors::random_token().chars().take(16).collect();
+    let salt: String = random_token().chars().take(16).collect();
     let payload = ClientPayload {
         v: 1,
         n: name.clone(),
@@ -251,20 +298,26 @@ pub(crate) enum SignInError {
     Back { location: String },
 }
 
-/// Checks the address an app sent the user's browser to. `param` reads one query value.
+/// Checks the address an app sent the user's browser to. The caller has made sure that the user is
+/// connecting an app right now: anybody can register, so an error sent back to the app would
+/// otherwise let a stranger use this address to send people on to theirs.
 pub(crate) fn check_sign_in(
     signing_key: &str,
     origin: &str,
-    param: impl Fn(&str) -> Option<String>,
+    params: &Params,
 ) -> Result<SignIn, SignInError> {
     let page = |text: &str| SignInError::Page(text.to_string());
-    let client = read_client(signing_key, &param("client_id").unwrap_or_default())
-        .ok_or_else(|| page("This sign-in is for an app Ghostex doesn't know. Remove Ghostex from the app and add it again."))?;
-    let redirect = param("redirect_uri")
-        .or_else(|| (client.redirects.len() == 1).then(|| client.redirects[0].clone()))
+    let client =
+        read_client(signing_key, params.get("client_id").unwrap_or_default()).ok_or_else(|| {
+            page("Ghostex doesn't know this app. Remove Ghostex from the app and add it again.")
+        })?;
+    let redirect = params
+        .get("redirect_uri")
+        .or_else(|| (client.redirects.len() == 1).then(|| client.redirects[0].as_str()))
         .filter(|uri| client.redirects.iter().any(|known| redirect_matches(known, uri)))
-        .ok_or_else(|| page("This sign-in would send you to an address the app didn't register. Start again from the app."))?;
-    let state = param("state");
+        .ok_or_else(|| page("This sign-in would send you to an address the app didn't register. Start again from the app."))?
+        .to_string();
+    let state = params.get("state").map(str::to_string);
     if state
         .as_ref()
         .is_some_and(|state| state.len() > STATE_CHARS_MAX)
@@ -274,30 +327,22 @@ pub(crate) fn check_sign_in(
         ));
     }
     let back = |error: &str, description: &str| SignInError::Back {
-        location: with_query(
-            &redirect,
-            &[
-                ("error", Some(error)),
-                ("error_description", Some(description)),
-                ("state", state.as_deref()),
-                ("iss", Some(origin)),
-            ],
-        ),
+        location: error_location(&redirect, origin, state.as_deref(), error, description),
     };
-    if param("response_type").as_deref() != Some("code") {
+    if params.get("response_type") != Some("code") {
         return Err(back(
             "unsupported_response_type",
             "Only response_type=code works here.",
         ));
     }
-    let challenge = param("code_challenge").unwrap_or_default();
-    if param("code_challenge_method").as_deref() != Some("S256") || !is_challenge(&challenge) {
+    let challenge = params.get("code_challenge").unwrap_or_default().to_string();
+    if params.get("code_challenge_method") != Some("S256") || !is_challenge(&challenge) {
         return Err(back(
             "invalid_request",
             "PKCE with code_challenge_method=S256 is needed.",
         ));
     }
-    if !resource_matches(origin, param("resource").as_deref()) {
+    if !resource_matches(origin, params.get("resource")) {
         return Err(back(
             "invalid_target",
             "This computer only signs apps in to its own address.",
@@ -310,6 +355,44 @@ pub(crate) fn check_sign_in(
         state,
         origin: origin.to_string(),
     })
+}
+
+fn error_location(
+    redirect: &str,
+    origin: &str,
+    state: Option<&str>,
+    error: &str,
+    description: &str,
+) -> String {
+    with_query(
+        redirect,
+        &[
+            ("error", Some(error)),
+            ("error_description", Some(description)),
+            ("state", state),
+            ("iss", Some(origin)),
+            ("code", None),
+        ],
+    )
+}
+
+impl SignIn {
+    pub(crate) fn code_location(&self, code: &str) -> String {
+        with_query(
+            &self.redirect,
+            &[
+                ("code", Some(code)),
+                ("state", self.state.as_deref()),
+                ("iss", Some(&self.origin)),
+                ("error", None),
+            ],
+        )
+    }
+
+    pub(crate) fn denied_location(&self) -> String {
+        let (state, text) = (self.state.as_deref(), "The user said no.");
+        error_location(&self.redirect, &self.origin, state, "access_denied", text)
+    }
 }
 
 fn is_challenge(value: &str) -> bool {
@@ -413,24 +496,29 @@ mod tests {
         .unwrap()
     }
 
-    fn sign_in(change: impl Fn(&str) -> Option<Option<String>>) -> Result<SignIn, SignInError> {
+    fn sign_in(change: &[(&str, Option<&str>)]) -> Result<SignIn, SignInError> {
         let id = client("https://grok.com/oauth/back?keep=1").id;
-        check_sign_in(KEY, ORIGIN, |name| {
-            change(name).unwrap_or_else(|| match name {
-                "client_id" => Some(id.clone()),
-                "redirect_uri" => Some("https://grok.com/oauth/back?keep=1".into()),
-                "response_type" => Some("code".into()),
-                "code_challenge" => Some(CHALLENGE.into()),
-                "code_challenge_method" => Some("S256".into()),
-                "state" => Some("st&te".into()),
-                "resource" => Some(format!("{ORIGIN}/mcp")),
-                _ => None,
-            })
-        })
+        let resource = format!("{ORIGIN}/mcp");
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        for (name, usual) in [
+            ("client_id", id.as_str()),
+            ("redirect_uri", "https://grok.com/oauth/back?keep=1"),
+            ("response_type", "code"),
+            ("code_challenge", CHALLENGE),
+            ("code_challenge_method", "S256"),
+            ("state", "st&te"),
+            ("resource", &resource),
+        ] {
+            let changed = change.iter().find(|(known, _)| *known == name);
+            if let Some(value) = changed.map_or(Some(usual), |(_, value)| *value) {
+                query.append_pair(name, value);
+            }
+        }
+        check_sign_in(KEY, ORIGIN, &Params::parse(&query.finish()).unwrap())
     }
 
-    fn with(name: &'static str, value: Option<&'static str>) -> Result<SignIn, SignInError> {
-        sign_in(|asked| (asked == name).then(|| value.map(String::from)))
+    fn with(name: &str, value: Option<&str>) -> Result<SignIn, SignInError> {
+        sign_in(&[(name, value)])
     }
 
     #[test]
@@ -439,6 +527,8 @@ mod tests {
         assert_eq!(read_client(KEY, &made.id), Some(made.clone()));
         assert_eq!(read_client("another key", &made.id), None);
         assert_eq!(read_client("", &made.id), None);
+        let body = json!({ "redirect_uris": ["https://grok.com/back"] });
+        assert!(register("", &body).is_err());
         let (body, tag) = made.id.split_once('.').unwrap();
         let mut payload: Value =
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(body).unwrap()).unwrap();
@@ -481,7 +571,7 @@ mod tests {
 
     #[test]
     fn a_sign_in_is_checked_before_anybody_is_asked() {
-        let good = sign_in(|_| None).unwrap();
+        let good = sign_in(&[]).unwrap();
         assert_eq!(good.client.name, "Grok Bot");
         assert!(matches!(
             with("client_id", Some("x.y")),
@@ -502,6 +592,12 @@ mod tests {
             assert!(location.contains("state=st%26te"));
         }
         assert!(with("resource", None).is_ok());
+    }
+
+    #[test]
+    fn a_value_sent_twice_is_refused() {
+        assert!(Params::parse("state=a&redirect_uri=x&state=a").is_none());
+        assert_eq!(Params::parse("a=1%262").unwrap().get("a"), Some("1&2"));
     }
 
     #[test]

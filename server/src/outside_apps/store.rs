@@ -1,20 +1,31 @@
 //! What gxserver keeps for the apps outside Ghostex that may use it: one owner-only file,
-//! `<app state>/auth/outside-apps.json`. Tokens are kept as SHA-256 only, so the file opens nothing.
+//! `auth/outside-apps.json`. Tokens are kept as SHA-256 only, so the file opens nothing.
+//!
+//! The file is read once, at the start; from then on memory counts and [`Store::change`] is the only
+//! writer. A program running as the user can still edit the file before a start: that is the same
+//! limit gxserver's other owner-only files have, not something this module can prevent.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use ring::hmac;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-
-use crate::paths::GxserverPaths;
 
 const FILE: &str = "outside-apps.json";
 /// More than anybody connects; it keeps the file and the page readable.
 pub(crate) const APPS_MAX: usize = 32;
-/// The replaced refresh token still works this long, for an app that never got the answer.
+/// The refresh token used last still works this long, for an app that never got the answer.
 const REFRESH_GRACE_MS: i64 = 60_000;
+pub(crate) const ACCESS_MS: i64 = 60 * 60 * 1000;
+pub(crate) const REFRESH_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// Answers to one refresh token that may be unused at the same time.
+const SIBLINGS_MAX: usize = 4;
+/// "Last used" is written with the next change, or on its own this seldom.
+const LAST_USED_EVERY_MS: i64 = 15 * 60 * 1000;
 
 /// The most an app may do. Ordered: each level includes the ones before it.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,17 +107,124 @@ pub(crate) struct OutsideApp {
     pub(crate) client_id: String,
     pub(crate) level: Level,
     pub(crate) projects: Projects,
+    /// Off: its access tokens open nothing. It may still fetch new ones, which open nothing either,
+    /// so it works again when switched on without another sign-in.
     pub(crate) enabled: bool,
     pub(crate) connected_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_used_at_ms: Option<i64>,
+    #[serde(default)]
+    pub(crate) tokens: Tokens,
+}
+
+/// An app's tokens. A refresh token is signed for its `family`, so one replaced long ago is still
+/// recognised without a list of old ones; signing the app out starts no new family until the user
+/// connects it again.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Tokens {
+    #[serde(default)]
+    family: String,
+    #[serde(default)]
+    access: Vec<StoredToken>,
+    /// Handed out and not used yet: usually one. Two requests at once with the same token give two,
+    /// and both stay good until one of them is used.
+    #[serde(default)]
+    unused: Vec<StoredToken>,
+    /// The refresh token used last, and until when it is taken once more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) access: Option<StoredToken>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) refresh: Option<StoredToken>,
-    /// The refresh token before this one, and until when it is still taken.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) refresh_before: Option<StoredToken>,
+    used_last: Option<StoredToken>,
+}
+
+/// The tokens an app gets, in clear: they are in no file and no log.
+pub(crate) struct NewTokens {
+    pub(crate) access: String,
+    pub(crate) refresh: String,
+}
+
+/// What came of a refresh token.
+pub(crate) enum Refreshed {
+    New(NewTokens),
+    /// One already replaced: somebody has a copy, so the app was signed out. Tell the user.
+    SignedOut {
+        app_id: String,
+        name: String,
+    },
+    Unknown,
+}
+
+impl Tokens {
+    fn issue(&mut self, key: &str, now_ms: i64) -> NewTokens {
+        if self.family.is_empty() {
+            self.family = super::oauth::random_token();
+        }
+        let access = format!("gxa_{}", super::oauth::random_token());
+        let refresh = signed_refresh(key, &self.family);
+        self.access.retain(|kept| kept.expires_at_ms > now_ms);
+        if self.access.len() >= SIBLINGS_MAX {
+            self.access.remove(0);
+        }
+        self.access
+            .push(StoredToken::new(&access, now_ms + ACCESS_MS));
+        self.unused
+            .push(StoredToken::new(&refresh, now_ms + REFRESH_MS));
+        NewTokens { access, refresh }
+    }
+
+    /// `None`: this app never had the token.
+    fn refresh(&mut self, key: &str, token: &str, now_ms: i64) -> Option<Result<NewTokens, Reuse>> {
+        let hash = token_hash(token);
+        if let Some(at) = self.unused.iter().position(|kept| kept.is(&hash)) {
+            let kept = self.unused.swap_remove(at);
+            if kept.expires_at_ms <= now_ms {
+                return None;
+            }
+            // Its siblings end here: used later, they are a copy in other hands.
+            self.unused.clear();
+            self.used_last = Some(StoredToken {
+                hash: kept.hash,
+                expires_at_ms: now_ms + REFRESH_GRACE_MS,
+            });
+            return Some(Ok(self.issue(key, now_ms)));
+        }
+        let again = self.used_last.as_ref().is_some_and(|last| {
+            last.is(&hash) && last.expires_at_ms > now_ms && self.unused.len() < SIBLINGS_MAX
+        });
+        if again {
+            return Some(Ok(self.issue(key, now_ms)));
+        }
+        if self.family.is_empty() || !is_signed_refresh(key, &self.family, token) {
+            return None;
+        }
+        *self = Self::default();
+        Some(Err(Reuse))
+    }
+}
+
+struct Reuse;
+
+fn refresh_key(key: &str) -> hmac::Key {
+    let mut bytes = Sha256::new();
+    bytes.update(b"ghostex-outside-app-refresh-v1\n");
+    bytes.update(key.as_bytes());
+    hmac::Key::new(hmac::HMAC_SHA256, &bytes.finalize())
+}
+
+fn signed_refresh(key: &str, family: &str) -> String {
+    let random = super::oauth::random_token();
+    let tag = hmac::sign(&refresh_key(key), format!("{family}\n{random}").as_bytes());
+    format!("gxr_{random}.{}", URL_SAFE_NO_PAD.encode(tag.as_ref()))
+}
+
+fn is_signed_refresh(key: &str, family: &str, token: &str) -> bool {
+    let Some((random, tag)) = token.strip_prefix("gxr_").and_then(|t| t.split_once('.')) else {
+        return false;
+    };
+    let Ok(tag) = URL_SAFE_NO_PAD.decode(tag) else {
+        return false;
+    };
+    let signed = format!("{family}\n{random}");
+    hmac::verify(&refresh_key(key), signed.as_bytes(), &tag).is_ok()
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -121,30 +239,61 @@ pub(crate) struct OutsideApps {
     /// The built-in tunnel's name for this computer, kept so the address stays the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) route_name: Option<String>,
-    /// Signs the ids given to apps that register, so registering stores nothing here.
+    /// Signs client ids and refresh tokens.
     #[serde(default)]
     pub(crate) signing_key: String,
-    #[serde(default)]
-    pub(crate) apps: Vec<OutsideApp>,
+    #[serde(default, rename = "apps")]
+    entries: Vec<Entry>,
 }
 
-/// What a refresh token turned out to be.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum RefreshMatch {
-    /// The current one, or the one before it inside its grace.
-    Good(String),
-    /// One already replaced: somebody has a copy, so the app was signed out.
-    Reused(String),
-    Unknown,
+/// An entry this version can't read (a later version's level, say) lets nobody in, and is written
+/// back as it was.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum Entry {
+    App(Box<OutsideApp>),
+    Unreadable(Value),
 }
 
 impl OutsideApps {
+    pub(crate) fn apps(&self) -> impl Iterator<Item = &OutsideApp> {
+        self.entries.iter().filter_map(|entry| match entry {
+            Entry::App(app) => Some(app.as_ref()),
+            Entry::Unreadable(_) => None,
+        })
+    }
+
+    fn apps_mut(&mut self) -> impl Iterator<Item = &mut OutsideApp> {
+        self.entries.iter_mut().filter_map(|entry| match entry {
+            Entry::App(app) => Some(app.as_mut()),
+            Entry::Unreadable(_) => None,
+        })
+    }
+
     pub(crate) fn app(&self, id: &str) -> Option<&OutsideApp> {
-        self.apps.iter().find(|app| app.id == id)
+        self.apps().find(|app| app.id == id)
     }
 
     pub(crate) fn app_mut(&mut self, id: &str) -> Option<&mut OutsideApp> {
-        self.apps.iter_mut().find(|app| app.id == id)
+        self.apps_mut().find(|app| app.id == id)
+    }
+
+    pub(crate) fn remove(&mut self, id: &str) -> bool {
+        let before = self.entries.len();
+        self.entries
+            .retain(|entry| !matches!(entry, Entry::App(app) if app.id == id));
+        self.entries.len() != before
+    }
+
+    /// Lets an app in and gives it its first tokens. `None` when there are too many.
+    pub(crate) fn add(&mut self, mut app: OutsideApp, now_ms: i64) -> Option<NewTokens> {
+        if self.signing_key.is_empty() || self.entries.len() >= APPS_MAX {
+            return None;
+        }
+        app.tokens = Tokens::default();
+        let tokens = app.tokens.issue(&self.signing_key, now_ms);
+        self.entries.push(Entry::App(Box::new(app)));
+        Some(tokens)
     }
 
     /// The app an access token belongs to, while it is let in.
@@ -153,65 +302,42 @@ impl OutsideApps {
             return None;
         }
         let hash = token_hash(token);
-        self.apps.iter().find(|app| {
+        self.apps().find(|app| {
             app.enabled
                 && app
+                    .tokens
                     .access
-                    .as_ref()
-                    .is_some_and(|access| access.is(&hash) && access.expires_at_ms > now_ms)
+                    .iter()
+                    .any(|access| access.is(&hash) && access.expires_at_ms > now_ms)
         })
     }
 
-    /// Finds the app of a refresh token and signs the app out when the token was replaced before.
-    pub(crate) fn match_refresh(
-        &mut self,
-        token: &str,
-        client_id: &str,
-        now_ms: i64,
-    ) -> RefreshMatch {
-        let hash = token_hash(token);
-        for app in &mut self.apps {
-            if app.client_id != client_id {
-                continue;
-            }
-            if app.refresh.as_ref().is_some_and(|kept| kept.is(&hash)) {
-                let live = app
-                    .refresh
-                    .as_ref()
-                    .is_some_and(|kept| kept.expires_at_ms > now_ms);
-                return if live {
-                    RefreshMatch::Good(app.id.clone())
-                } else {
-                    RefreshMatch::Unknown
-                };
-            }
-            if let Some(before) = app.refresh_before.as_ref().filter(|kept| kept.is(&hash)) {
-                if before.expires_at_ms > now_ms {
-                    return RefreshMatch::Good(app.id.clone());
+    pub(crate) fn refresh(&mut self, token: &str, client_id: &str, now_ms: i64) -> Refreshed {
+        let key = self.signing_key.clone();
+        for app in self.apps_mut().filter(|app| app.client_id == client_id) {
+            match app.tokens.refresh(&key, token, now_ms) {
+                Some(Ok(tokens)) => return Refreshed::New(tokens),
+                Some(Err(Reuse)) => {
+                    return Refreshed::SignedOut {
+                        app_id: app.id.clone(),
+                        name: app.name.clone(),
+                    }
                 }
-                app.sign_out();
-                return RefreshMatch::Reused(app.id.clone());
+                None => {}
             }
         }
-        RefreshMatch::Unknown
+        Refreshed::Unknown
     }
 }
 
 impl OutsideApp {
-    /// Gives the app new tokens; the refresh token it used stays good for a minute.
-    pub(crate) fn take_tokens(&mut self, access: StoredToken, refresh: StoredToken, now_ms: i64) {
-        self.refresh_before = self.refresh.take().map(|before| StoredToken {
-            hash: before.hash,
-            expires_at_ms: now_ms + REFRESH_GRACE_MS,
-        });
-        self.access = Some(access);
-        self.refresh = Some(refresh);
+    pub(crate) fn sign_out(&mut self) {
+        self.tokens = Tokens::default();
     }
 
-    pub(crate) fn sign_out(&mut self) {
-        self.access = None;
-        self.refresh = None;
-        self.refresh_before = None;
+    pub(crate) fn is_signed_in(&self, now_ms: i64) -> bool {
+        let live = |kept: &StoredToken| kept.expires_at_ms > now_ms;
+        self.tokens.unused.iter().any(live) || self.tokens.access.iter().any(live)
     }
 }
 
@@ -219,53 +345,83 @@ pub(crate) fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-fn file_path(paths: &GxserverPaths) -> PathBuf {
-    paths.app_state_dir.join("auth").join(FILE)
+/// The connected apps in memory, and their file.
+pub(crate) struct Store {
+    path: PathBuf,
+    apps: Mutex<Kept>,
 }
 
-/// One writer at a time; a reader sees the file before or after a change, never half of it.
-static CHANGING: Mutex<()> = Mutex::new(());
-
-/// What is stored. An unreadable file lets nobody in.
-pub(crate) fn read(paths: &GxserverPaths) -> OutsideApps {
-    std::fs::read(file_path(paths))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+struct Kept {
+    apps: OutsideApps,
+    used_written_at_ms: i64,
 }
 
-/// Reads, changes and writes the file. An error means nothing changed.
-pub(crate) fn change<T>(
-    paths: &GxserverPaths,
-    change: impl FnOnce(&mut OutsideApps) -> T,
-) -> Result<T, String> {
-    let _one = CHANGING
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let path = file_path(paths);
-    let mut file = match std::fs::read(&path) {
-        Ok(bytes) => match serde_json::from_slice::<OutsideApps>(&bytes) {
-            Ok(file) => file,
-            Err(_) => {
-                // Set aside, not written over: the apps in it connect again.
+impl Store {
+    /// Reads the file, once. An unreadable one is set aside and lets nobody in.
+    pub(crate) fn load(auth_dir: &Path) -> Self {
+        let path = auth_dir.join(FILE);
+        let apps = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
                 let _ = std::fs::rename(&path, path.with_extension("json.unreadable"));
                 OutsideApps::default()
-            }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => OutsideApps::default(),
-        Err(error) => return Err(format!("Couldn't read the connected apps: {error}")),
-    };
-    let before = file.clone();
-    if file.signing_key.is_empty() {
-        file.signing_key = crate::connectors::random_token();
+            }),
+            Err(_) => OutsideApps::default(),
+        };
+        Self {
+            path,
+            apps: Mutex::new(Kept {
+                apps,
+                used_written_at_ms: 0,
+            }),
+        }
     }
-    let answer = change(&mut file);
-    if file != before {
-        let bytes = serde_json::to_vec_pretty(&file).map_err(|error| error.to_string())?;
-        crate::sealed_copy::write_private(&path, &bytes)
-            .map_err(|error| format!("Couldn't save the connected apps: {error}"))?;
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.apps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
-    Ok(answer)
+
+    pub(crate) fn read<T>(&self, read: impl FnOnce(&OutsideApps) -> T) -> T {
+        read(&self.lock().apps)
+    }
+
+    /// Changes and saves. When it can't be saved, nothing changed.
+    pub(crate) fn change<T>(
+        &self,
+        change: impl FnOnce(&mut OutsideApps) -> T,
+    ) -> Result<T, String> {
+        let mut kept = self.lock();
+        let mut next = kept.apps.clone();
+        if next.signing_key.is_empty() {
+            next.signing_key = super::oauth::random_token();
+        }
+        let answer = change(&mut next);
+        if next != kept.apps {
+            self.write(&next)?;
+            kept.apps = next;
+        }
+        Ok(answer)
+    }
+
+    /// Notes that an app was used; written seldom, so a call costs no write.
+    pub(crate) fn note_used(&self, app_id: &str, now_ms: i64) {
+        let mut kept = self.lock();
+        let Some(app) = kept.apps.app_mut(app_id) else {
+            return;
+        };
+        app.last_used_at_ms = Some(now_ms);
+        if now_ms - kept.used_written_at_ms >= LAST_USED_EVERY_MS && self.write(&kept.apps).is_ok()
+        {
+            kept.used_written_at_ms = now_ms;
+        }
+    }
+
+    fn write(&self, apps: &OutsideApps) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(apps).map_err(|error| error.to_string())?;
+        crate::sealed_copy::write_private(&self.path, &bytes)
+            .map_err(|error| format!("Couldn't save the connected apps: {error}"))
+    }
 }
 
 #[cfg(test)]
@@ -284,51 +440,85 @@ mod tests {
             enabled: true,
             connected_at_ms: 0,
             last_used_at_ms: None,
-            access: Some(StoredToken::new("access-1", 1_000)),
-            refresh: Some(StoredToken::new("refresh-1", 10_000)),
-            refresh_before: None,
+            tokens: Tokens::default(),
         }
     }
 
-    fn file() -> OutsideApps {
-        OutsideApps {
+    fn connected() -> (OutsideApps, NewTokens) {
+        let mut apps = OutsideApps {
             on: true,
-            apps: vec![app("a")],
+            signing_key: "key".into(),
             ..OutsideApps::default()
+        };
+        let tokens = apps.add(app("a"), 0).unwrap();
+        (apps, tokens)
+    }
+
+    fn renewed(apps: &mut OutsideApps, token: &str, now_ms: i64) -> NewTokens {
+        match apps.refresh(token, "client", now_ms) {
+            Refreshed::New(tokens) => tokens,
+            Refreshed::SignedOut { .. } => panic!("signed out"),
+            Refreshed::Unknown => panic!("unknown"),
         }
     }
 
     #[test]
     fn an_access_token_opens_only_while_the_app_is_let_in() {
-        let mut file = file();
-        assert!(file.by_access_token("access-1", 999).is_some());
-        assert!(file.by_access_token("access-1", 1_000).is_none());
-        assert!(file.by_access_token("access-2", 0).is_none());
-        file.apps[0].enabled = false;
-        assert!(file.by_access_token("access-1", 0).is_none());
-        file.apps[0].enabled = true;
-        file.on = false;
-        assert!(file.by_access_token("access-1", 0).is_none());
+        let (mut apps, tokens) = connected();
+        let opens = |apps: &OutsideApps, at| apps.by_access_token(&tokens.access, at).is_some();
+        assert!(opens(&apps, ACCESS_MS - 1) && !opens(&apps, ACCESS_MS));
+        assert!(apps.by_access_token(&tokens.refresh, 0).is_none());
+        apps.app_mut("a").unwrap().enabled = false;
+        assert!(!opens(&apps, 0));
+        apps.app_mut("a").unwrap().enabled = true;
+        apps.on = false;
+        assert!(!opens(&apps, 0));
     }
 
     #[test]
-    fn a_replaced_refresh_token_works_for_a_minute_then_signs_the_app_out() {
-        let mut file = file();
-        file.apps[0].take_tokens(
-            StoredToken::new("access-2", 5_000_000),
-            StoredToken::new("refresh-2", 9_000_000),
-            1_000,
-        );
-        let good = RefreshMatch::Good("a".into());
-        assert_eq!(file.match_refresh("refresh-1", "client", 60_999), good);
-        assert_eq!(file.match_refresh("refresh-2", "client", 61_000), good);
-        let other = file.match_refresh("refresh-2", "someone-else", 61_000);
-        assert_eq!(other, RefreshMatch::Unknown);
-        let reused = file.match_refresh("refresh-1", "client", 61_000);
-        assert_eq!(reused, RefreshMatch::Reused("a".into()));
-        assert!(file.by_access_token("access-2", 61_000).is_none());
-        let after = file.match_refresh("refresh-2", "client", 61_000);
-        assert_eq!(after, RefreshMatch::Unknown);
+    fn two_renewals_at_once_leave_the_honest_app_in_whichever_answer_it_kept() {
+        for keep_first in [true, false] {
+            let (mut apps, tokens) = connected();
+            let first = renewed(&mut apps, &tokens.refresh, 1_000);
+            let second = renewed(&mut apps, &tokens.refresh, 1_100);
+            let kept = if keep_first { first } else { second };
+            assert!(apps.by_access_token(&kept.access, 2_000).is_some());
+            let later = renewed(&mut apps, &kept.refresh, ACCESS_MS);
+            assert!(apps.by_access_token(&later.access, ACCESS_MS).is_some());
+        }
+    }
+
+    #[test]
+    fn an_old_copy_signs_the_app_out_however_old_it_is() {
+        for changes in [1, 2, 5] {
+            let (mut apps, tokens) = connected();
+            let mut newest = renewed(&mut apps, &tokens.refresh, 0);
+            for change in 1..changes {
+                newest = renewed(&mut apps, &newest.refresh, change * ACCESS_MS);
+            }
+            let now = changes * ACCESS_MS;
+            let stolen = apps.refresh(&tokens.refresh, "client", now);
+            assert!(matches!(stolen, Refreshed::SignedOut { .. }), "{changes}");
+            assert!(apps.by_access_token(&newest.access, now - 1).is_none());
+            let after = apps.refresh(&newest.refresh, "client", now);
+            assert!(matches!(after, Refreshed::Unknown));
+        }
+    }
+
+    #[test]
+    fn a_made_up_or_expired_token_signs_nobody_out() {
+        let (mut apps, tokens) = connected();
+        for (token, client) in [
+            ("gxr_x.y", "client"),
+            ("nonsense", "client"),
+            (tokens.refresh.as_str(), "someone-else"),
+        ] {
+            let answer = apps.refresh(token, client, 1);
+            assert!(matches!(answer, Refreshed::Unknown), "{token}");
+        }
+        assert!(apps.by_access_token(&tokens.access, 1).is_some());
+        let late = apps.refresh(&tokens.refresh, "client", REFRESH_MS);
+        assert!(matches!(late, Refreshed::Unknown));
     }
 
     #[test]
@@ -336,5 +526,31 @@ mod tests {
         let only = Projects::Only(vec!["p1".into()]);
         assert!(only.allows("p1") && !only.allows("p2") && Projects::All.allows("p2"));
         assert!(Level::Look < Level::Send && Level::Send < Level::Start);
+    }
+
+    #[test]
+    fn a_later_versions_app_is_kept_but_not_let_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::load(folder.path());
+        store
+            .change(|apps| {
+                apps.on = true;
+                apps.add(app("a"), 0).map(|_| ())
+            })
+            .unwrap();
+        let path = folder.path().join(FILE);
+        let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut later = file["apps"][0].clone();
+        later["id"] = "b".into();
+        later["level"] = "everything".into();
+        file["apps"].as_array_mut().unwrap().push(later.clone());
+        std::fs::write(&path, file.to_string()).unwrap();
+        // The running store goes on with what it knows.
+        assert_eq!(store.read(|apps| apps.apps().count()), 1);
+        let store = Store::load(folder.path());
+        assert_eq!(store.read(|apps| apps.apps().count()), 1);
+        store.change(|apps| apps.on = false).unwrap();
+        let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(file["apps"][1], later);
     }
 }

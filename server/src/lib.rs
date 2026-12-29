@@ -137,6 +137,7 @@ mod one_copy;
 pub(crate) use one_copy::one_copy;
 pub mod open_conversation;
 pub(crate) mod opencode_turn_activity;
+pub(crate) mod outside_apps;
 pub(crate) mod owner_asks;
 pub mod paths;
 pub(crate) mod pi_chat_actions;
