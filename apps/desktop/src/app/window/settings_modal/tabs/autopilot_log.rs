@@ -106,17 +106,22 @@ impl AutopilotTab {
         let view = self.view.clone()?;
         let log = list(&view, "log");
         let summary = match log.first() {
-            Some(entry) => format!(
-                "Latest: {} \u{b7} {}",
-                text(entry, "title"),
-                when(entry["at"].as_str())
-            ),
-            None => "Nothing yet".to_string(),
+            Some(entry) => {
+                let at = when(entry["at"].as_str());
+                // "Fri 21:29": the day in the app's language.
+                let at = match at.split_once(' ') {
+                    Some((day, time)) => format!("{} {time}", ghostex_i18n::tr(day)),
+                    None => at,
+                };
+                let title = format!("{} \u{b7} {at}", text(entry, "title"));
+                ghostex_i18n::tr_args("Latest: {title}", &[("title", &title)])
+            }
+            None => ghostex_i18n::tr("Nothing yet").to_string(),
         };
         let row = settings_log_row(
             p,
             "autopilot-log-open",
-            "Log",
+            ghostex_i18n::tr("Log"),
             summary,
             |page: &mut Self, window, cx| {
                 page.log_dialog = Some(open_log_dialog(window, cx));
