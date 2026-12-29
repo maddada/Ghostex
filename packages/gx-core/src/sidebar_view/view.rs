@@ -1632,6 +1632,7 @@ mod tests {
                 working,
                 approval,
                 needs_you: false,
+                crew_working: working > 0,
             },
             ..RowNesting::default()
         }
