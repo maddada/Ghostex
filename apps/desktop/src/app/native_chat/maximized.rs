@@ -50,7 +50,12 @@ impl Render for MaximizedComposer {
                 .child(chat.watch_composer_menu_presses(cx))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|chat, _, _, cx| chat.close_maximized(cx)),
+                    cx.listener(|chat, _, window, cx| {
+                        // A press that closed the chat box's menu does only that.
+                        if !window.default_prevented() {
+                            chat.close_maximized(cx);
+                        }
+                    }),
                 )
                 .font_family(p.font)
                 .text_color(p.primary)
