@@ -269,21 +269,21 @@ pub(crate) fn follow_new_sign_in(
     };
     for attempt in 0..4 {
         claude_resets::forget_keychain_reads();
-        let own_login = restore::default_login(home);
-        let own = match &own_login {
-            Ok(login) => match login.as_deref().and_then(SignIn::read) {
-                Some(own) => Some(own),
-                // Signed out, or on a one-year token: Claude Swap saves neither over a sign-in.
-                None => return true,
-            },
-            Err(()) => None,
-        };
         let saved = restore::saved_login(home, signed_in.selector, signed_in.email);
         let is_saved = saved
             .ok()
             .flatten()
             .and_then(|login| SignIn::read(&login))
             .is_some_and(|saved| saved.is(&new));
+        let own_login = restore::default_login(home);
+        let own = match &own_login {
+            Ok(login) => match login.as_deref().and_then(SignIn::read) {
+                Some(own) => Some(own),
+                // Signed out, or on a one-year token: Claude Swap saves neither over a sign-in.
+                None => return is_saved || save_again(),
+            },
+            Err(()) => None,
+        };
         let is_own = own.as_ref().is_some_and(|own| own.is(&new));
         if is_saved && is_own {
             return true;
