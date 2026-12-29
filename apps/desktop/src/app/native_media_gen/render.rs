@@ -186,15 +186,21 @@ impl MediaGenPage {
                     .items_center()
                     .justify_between()
                     .gap(px(6.0))
-                    .child(div().text_size(px(11.0)).text_color(hsla(p.muted)).child(
-                        if dims.is_empty() {
-                            item.provider.clone()
-                        } else {
-                            format!("{} · {dims}", item.provider)
-                        },
-                    ))
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.0))
+                            .text_color(hsla(p.muted))
+                            .child(if dims.is_empty() {
+                                item.provider.clone()
+                            } else {
+                                format!("{} · {dims}", item.provider)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
                             .px(px(6.0))
                             .py(px(2.0))
                             .rounded(px(999.0))
