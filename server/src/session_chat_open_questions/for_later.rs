@@ -18,26 +18,25 @@ pub(super) fn change_later(
     session_id: &str,
     change: impl FnOnce(&mut Vec<String>, &mut Map<String, Value>),
 ) -> anyhow::Result<()> {
-    let transaction = (db.is_autocommit())
-        .then(|| rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate))
-        .transpose()?;
-    let before = read_id_list(db, project_id, session_id, LATER_KEY);
-    let ends_before = read_until(db, project_id, session_id);
-    let mut ids = before.clone();
-    let mut ends = ends_before.as_object().cloned().unwrap_or_default();
-    change(&mut ids, &mut ends);
-    let ends = Value::Object(ends);
-    if ends != ends_before {
-        write_until(db, project_id, session_id, &ends)?;
-    }
-    if ids != before {
-        write_later(state, db, project_id, session_id, &ids)?;
-    }
-    if let Some(transaction) = transaction {
-        transaction.commit()?;
-        if ids != before {
-            emit_id_list_changed(state, db, project_id, session_id);
+    let own = db.is_autocommit();
+    let listed = crate::coordinators::in_write_transaction(db, |db| {
+        let before = read_id_list(db, project_id, session_id, LATER_KEY);
+        let ends_before = read_until(db, project_id, session_id);
+        let mut ids = before.clone();
+        let mut ends = ends_before.as_object().cloned().unwrap_or_default();
+        change(&mut ids, &mut ends);
+        let ends = Value::Object(ends);
+        let failed = |error: anyhow::Error| DomainStateError::corrupt_state(error.to_string());
+        if ends != ends_before {
+            write_until(db, project_id, session_id, &ends).map_err(failed)?;
         }
+        if ids != before {
+            write_later(state, db, project_id, session_id, &ids).map_err(failed)?;
+        }
+        Ok(ids != before)
+    })?;
+    if own && listed {
+        emit_id_list_changed(state, db, project_id, session_id);
     }
     Ok(())
 }
