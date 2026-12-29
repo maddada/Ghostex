@@ -61,21 +61,37 @@ fn made(video: &str) -> Option<Copy> {
     }
 }
 
-/// The link of the normal-range copy of the recording at `video`. One is made at a time, so a page
-/// asking again waits for the one under way instead of starting another.
-async fn playable_copy(video: String) -> Copy {
-    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Who waits for a copy. Each has a line of its own, so the user never waits behind a visitor of
+/// a shared page.
+#[derive(Clone, Copy)]
+enum Reader {
+    Own,
+    Visitor,
+}
+
+/// The link of the normal-range copy of the recording at `video`. One is made at a time for each
+/// kind of reader, so a page asking again waits for the one under way instead of starting another.
+async fn playable_copy(video: String, reader: Reader) -> Copy {
+    static OWN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static VISITORS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let line = match reader {
+        Reader::Own => &OWN,
+        Reader::Visitor => &VISITORS,
+    };
     let making = async {
-        let turn = ONE_AT_A_TIME.lock().await;
+        let turn = line.lock().await;
         tokio::task::spawn_blocking(move || {
             // Held to the end of the conversion, also when the wait below gives up on it.
             let _turn = turn;
             if let Some(copy) = made(&video) {
                 return copy;
             }
-            let link = files::resolve(&video)
-                .and_then(|file| normal_range_copy(&Converter::here()?, &file))
-                .and_then(|copy| files::stream_link(&copy));
+            // Without the file or the converter nothing was tried, so nothing is remembered.
+            let (Some(file), Some(converter)) = (files::resolve(&video), Converter::here()) else {
+                return Copy::None;
+            };
+            let link =
+                normal_range_copy(&converter, &file).and_then(|copy| files::stream_link(&copy));
             MADE.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(video, (Instant::now(), link.clone()));
@@ -90,13 +106,24 @@ async fn playable_copy(video: String) -> Copy {
 }
 
 /// The same question from a visitor of a shared page (sharing/proxy.rs), about the recording at
-/// `video`, one of the page's own: `None` when the file is gone. `address` is the share's name for it, and
-/// [`shared_copy`] what plays at `<address>/copy`; the visitor never sees the copy's own link.
-/// A visitor makes this computer convert each recording of the page once at most.
-pub(crate) async fn check_shared_video(video: &str, address: &str) -> Option<Value> {
-    files::resolve(video)?;
+/// `video`, one of the page's own: `None` when the file is gone. `address` is the share's name for
+/// it, and [`shared_copy`] what plays at `<address>/copy`; the visitor never sees the copy's own
+/// link. `failed_copy`: it is that copy the visitor can't play, so there is nothing better to offer
+/// while it is still there. A visitor makes this computer convert each recording once at most.
+pub(crate) async fn check_shared_video(
+    video: &str,
+    address: &str,
+    failed_copy: bool,
+) -> Option<Value> {
+    let asked = video.to_string();
+    tokio::task::spawn_blocking(move || files::resolve(&asked))
+        .await
+        .ok()??;
     let mut answer = json!({"ok": true});
-    match playable_copy(video.to_string()).await {
+    if failed_copy && shared_copy(video).await.is_some() {
+        return Some(answer);
+    }
+    match playable_copy(video.to_string(), Reader::Visitor).await {
         Copy::Ready(_) => answer["video"] = json!(format!("{address}/copy")),
         Copy::Making => answer["preparing"] = json!(true),
         Copy::None => {}
@@ -105,8 +132,12 @@ pub(crate) async fn check_shared_video(video: &str, address: &str) -> Option<Val
 }
 
 /// The link of the copy made for the recording at `video`, never making one.
-pub(crate) fn shared_copy(video: &str) -> Option<String> {
-    match made(video)? {
+pub(crate) async fn shared_copy(video: &str) -> Option<String> {
+    let video = video.to_string();
+    match tokio::task::spawn_blocking(move || made(&video))
+        .await
+        .ok()??
+    {
         Copy::Ready(link) => Some(link),
         _ => None,
     }
@@ -141,7 +172,7 @@ pub(crate) async fn check_page_video(
         return reply(StatusCode::NOT_FOUND, json!({"ok": false}));
     };
     let copy = if found && asked["code"].as_u64() == Some(DECODE_ERROR) {
-        playable_copy(video).await
+        playable_copy(video, Reader::Own).await
     } else {
         Copy::None
     };

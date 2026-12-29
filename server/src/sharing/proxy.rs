@@ -312,20 +312,27 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
             ..
         } => {
             if method == Method::GET || method == Method::HEAD {
-                if let Some((address, source)) = path
+                let checked = path
                     .strip_suffix("/check")
-                    .filter(|_| method == Method::GET)
-                    .and_then(|address| videos.get_key_value(address))
-                {
-                    return match crate::visual_pages::check_shared_video(source, address).await {
-                        Some(answer) => json_response(StatusCode::OK, answer),
-                        None => json_response(StatusCode::NOT_FOUND, json!({ "ok": false })),
-                    };
+                    .filter(|_| method == Method::GET);
+                if let Some(checked) = checked {
+                    let film = checked.strip_suffix("/copy");
+                    if let Some((address, source)) = videos.get_key_value(film.unwrap_or(checked)) {
+                        let answer = crate::visual_pages::check_shared_video(
+                            source,
+                            address,
+                            film.is_some(),
+                        );
+                        return match answer.await {
+                            Some(answer) => json_response(StatusCode::OK, answer),
+                            None => json_response(StatusCode::NOT_FOUND, json!({ "ok": false })),
+                        };
+                    }
                 }
-                let source = videos.get(&path).cloned().or_else(|| {
-                    let source = videos.get(path.strip_suffix("/copy")?)?;
-                    crate::visual_pages::shared_copy(source)
-                });
+                let source = match path.strip_suffix("/copy").and_then(|film| videos.get(film)) {
+                    Some(film) => crate::visual_pages::shared_copy(film).await,
+                    None => videos.get(&path).cloned(),
+                };
                 if let Some(source) = source {
                     let gate = state.clone();
                     return crate::visual_pages::serve_page_video(

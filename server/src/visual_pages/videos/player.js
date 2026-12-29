@@ -96,6 +96,8 @@
     add(video.dataset.gxWebm);
     add(video.dataset.gxH264);
     add(src);
+    // The addresses the page names. A copy that took a film's place (reach) can go away again.
+    const films = copies.slice();
     let copy = 0;
     const isLocal = url && url.origin === new URL(location.href).origin;
     function send(action, extra) {
@@ -144,6 +146,10 @@
         button('Retry' + (current >= 0.5 ? ' at ' + duration(current).slice(3) : ''), start, '', 'start'),
         button('More ways to watch', () => choices(true)),
       ]);
+    }
+    function inView() {
+      const b = frame.getBoundingClientRect();
+      return !document.hidden && b.bottom > 0 && b.top < innerHeight;
     }
     function gone(answer) {
       copy = 0;
@@ -241,7 +247,10 @@
       if (stale()) return;
       if (answer === 'preparing') {
         show('preparing', 'Getting this video ready…');
-        overlay.append(tag('span', 'It plays by itself in a moment. A long video takes a few minutes.'));
+        overlay.append(
+          tag('span', 'It plays by itself once it is ready. A long video can take a few minutes.'),
+          button('Cancel', ready, 'gx-v-back')
+        );
         // The server ends a copy that takes too long, so this wait ends too.
         for (let missed = 0; answer === 'preparing' || (answer === 'down' && ++missed < 4); ) {
           if (answer === 'preparing') missed = 0;
@@ -251,7 +260,13 @@
           if (stale()) return;
         }
         if (answer === 'down') return connectionLost();
+        // Never start with sound where the reader isn't looking.
+        if (answer === 'repaired' && !inView()) return ready();
         show('playing');
+      }
+      if (answer === 'gone' && copies[copy] !== films[copy]) {
+        copies[copy] = films[copy];
+        return load();
       }
       if ((answer === 'gone' || (answer === 'ok' && code > 2)) && copy + 1 < copies.length) {
         copy += 1;
