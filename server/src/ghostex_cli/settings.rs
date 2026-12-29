@@ -12,6 +12,7 @@ use crate::ghostex_cli::args::{parse_args, Flags};
 use crate::ghostex_cli::output::{normalize_js_numbers, print_json};
 use crate::ghostex_cli::rpc::{self, CliError, CliResult};
 use crate::ghostex_cli::usage;
+use ghostex_settings_catalog::new_chats_open_in;
 
 /// The agent-facing settings catalog, rendered from the Settings catalog crate
 /// (`packages/settings-catalog`), the same text `cargo xtask help-generate` writes to
@@ -191,7 +192,9 @@ pub(crate) fn hidden_here(entry: &CatalogEntry, file: &Map<String, Value>) -> bo
 
 fn current_value(entry: &CatalogEntry, file: &Map<String, Value>) -> (Value, &'static str) {
     match file.get(&entry.key) {
-        Some(value) if !value.is_null() => (value.clone(), "file"),
+        Some(value) if !value.is_null() => {
+            (new_chats_open_in::named(&entry.key, value.clone()), "file")
+        }
         _ => (effective_default(entry).unwrap_or(Value::Null), "default"),
     }
 }
@@ -786,6 +789,11 @@ pub(crate) fn parse_value(entry: &CatalogEntry, raw: &str) -> CliResult<Value> {
             }
             Ok(number_value(number))
         }
+        // Its yes and no from before it was a choice of three.
+        "enum" if entry.key == new_chats_open_in::SETTING_KEY && parse_boolean(raw).is_some() => {
+            let detailed = Value::Bool(parse_boolean(raw) == Some(true));
+            Ok(new_chats_open_in::named(&entry.key, detailed))
+        }
         "enum" => {
             let allowed = option_values(entry);
             if allowed.contains(&raw) {
@@ -882,11 +890,13 @@ pub fn apply_setting(
     if !entry.agent_writable {
         return Err(not_writable_error(entry));
     }
+    // In the words `current_value` answers with, so a reset's saved default compares too.
+    let value = new_chats_open_in::named(&entry.key, value);
     let file = read_settings_file()?;
     let (previous, previous_source) = current_value(entry, &file);
     refuse_taken_swipe_keys(entry, &value, &file)?;
     let payload = json!({
-        "patch": { entry.key.clone(): value.clone() },
+        "patch": { entry.key.clone(): new_chats_open_in::as_saved(&entry.key, value.clone()) },
         "source": SETTINGS_UPDATE_SOURCE,
     });
     if let Err(error) = send_gxserver_cli_action("updateSettingsPatch", &payload, flags) {

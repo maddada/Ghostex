@@ -114,7 +114,7 @@ pub(crate) type BoolChoices = [(&'static str, bool); 2];
 /// CDXC:Settings 2026-11-26 DECISION:
 /// User (Q5019), after picking a segmented row over a switch for Inbox reply arrow: "i like these
 /// 2 options more". Rows where off is a real behaviour with its own name (Close buttons: Left /
-/// Right, New chats open in: Normal view / Detailed view and eleven more) show both names, so the
+/// Right and eleven more) show both names, so the
 /// row says what off does without its help. Show, Hide and Turn off rows stay switches.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bool_segmented_field<V: SettingsPage>(

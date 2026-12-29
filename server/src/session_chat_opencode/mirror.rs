@@ -187,6 +187,15 @@ pub(crate) fn resolve_transcript(id: &str) -> Option<PathBuf> {
     }
 }
 
+/// The mirror file already written for `id`, without asking OpenCode over HTTP.
+pub(crate) fn existing_transcript(id: &str) -> Option<PathBuf> {
+    if !safe_id(id) {
+        return None;
+    }
+    let path = mirror_path(id);
+    path.is_file().then_some(path)
+}
+
 pub(crate) fn refresh_for_path(path: &Path) {
     if crate::acp::driver_opencode::is_mirror_path(path) {
         return;

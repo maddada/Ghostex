@@ -19,6 +19,14 @@ fn switch_ends() -> &'static Mutex<HashMap<SessionKey, Instant>> {
     SWITCH_ENDS.get_or_init(Default::default)
 }
 
+/// Why an identity observation changed nothing: the session is switching its agent.
+pub(crate) const DRAFT_AGENT_SWITCH_REASON: &str = "draft-agent-switch-in-progress";
+
+/// Set in the answer to a hook event whose conversation id was left out because the session is
+/// switching its agent. The rest of the event was applied; the sender repeats the id
+/// (acp/host/held_id.rs).
+pub(crate) const CONVERSATION_ID_HELD_KEY: &str = "conversationIdHeld";
+
 /// CDXC:Drafts 2026-09-16 WHY:
 /// The draft row changes before its old CLI exits. Live process discovery could adopt that old CLI again, clearing the newly selected account and launch plan on each family change.
 /// Keep identity observations out of this handoff until the serialized exit and launch writes finish, including cancellation and failure.

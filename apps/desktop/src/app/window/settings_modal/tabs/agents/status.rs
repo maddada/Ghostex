@@ -5,17 +5,17 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, MenuRow, card_inset, settings_button_sized, settings_icon,
-    settings_section,
+    settings_section, settings_text_width,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use super::cli::{CliSlot, cli_definition};
+use super::cli::{CliSlot, cli_definition, update_button_width};
 use super::icons;
 use super::model::{AgentButton, HookStatus, hook_agent_id};
 use ghostex_settings_catalog::agents_in_terminal;
 use gpui::{
-    AnyElement, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
-    rgb,
+    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Window, div, px, rgb,
 };
 use gpui_component::h_flex;
 use serde_json::Value;
@@ -60,6 +60,17 @@ impl RowProblem {
     }
 }
 
+/// What a row's hook button holds beside its words: borders, sides, icon and gap.
+const HOOK_BUTTON_AROUND: f32 = 2.0 + 8.0 + 16.0 + 4.0 + 12.0;
+
+fn hook_button_label(update: bool) -> &'static str {
+    if update {
+        "Update hook"
+    } else {
+        "Install hook"
+    }
+}
+
 /// A row's problem, as a muted word.
 ///
 /// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Glow and colour: tone these down?" on the UI
@@ -77,6 +88,22 @@ pub(super) fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyEleme
 }
 
 impl AgentsTab {
+    /// What is wrong with a row's agent, for the start of its second line: beside its button and
+    /// the dropdowns the word left no room for the agent's name.
+    pub(super) fn row_problem_word(
+        &self,
+        agent: &AgentButton,
+        status: Option<&HookStatus>,
+        loading: bool,
+    ) -> Option<&'static str> {
+        if self.turn_on.contains_key(&agent.agent_id) {
+            return None;
+        }
+        self.row_problem(agent, status, loading)
+            .filter(|problem| *problem != RowProblem::UpdateFailed)
+            .map(|problem| ghostex_i18n::tr(problem.label()))
+    }
+
     /// This computer's hook status, with agents whose Session mode is Native marked as not
     /// needing their hook (CDXC:AgentHooks 2026-11-30 in server/src/agent_hooks/native_mode.rs).
     pub(super) fn local_hook_status(&self, cx: &gpui::App) -> Option<HookStatus> {
@@ -146,7 +173,29 @@ impl AgentsTab {
         }
     }
 
-    /// The status at the right of a row: nothing when all is well.
+    /// The room the widest button on these agents' rows takes: Update, or where a hook is off the
+    /// longer one that installs it.
+    pub(super) fn row_button_width(
+        &self,
+        agents: &[AgentButton],
+        status: Option<&HookStatus>,
+        loading: bool,
+        window: &Window,
+    ) -> f32 {
+        agents
+            .iter()
+            .filter_map(|agent| match self.row_problem(agent, status, loading) {
+                Some(RowProblem::HookOff { update }) => Some(hook_button_label(update)),
+                _ => None,
+            })
+            .map(|label| {
+                let word = ghostex_i18n::tr(label);
+                HOOK_BUTTON_AROUND + settings_text_width(word, 14.0, FontWeight::NORMAL, window)
+            })
+            .fold(update_button_width(window), f32::max)
+    }
+
+    /// The button at the right of a row that helps its agent: nothing when all is well.
     pub(super) fn render_row_status(
         &mut self,
         p: &SettingsPalette,
@@ -174,22 +223,16 @@ impl AgentsTab {
         let mut items = Vec::new();
         match problem {
             Some(RowProblem::CliMissing) => {
-                items.push(problem_label(p, RowProblem::CliMissing.label()));
                 if let Some(action) = self.render_cli_row_action(p, &cli_agent, true, cx) {
                     items.push(action);
                 }
             }
-            Some(problem @ RowProblem::HookOff { update }) => {
-                items.push(problem_label(p, problem.label()));
+            Some(RowProblem::HookOff { update }) => {
                 if let Some(hook) = hook_agent_id(agent) {
                     items.push(settings_button_sized(
                         p,
                         SharedString::from(format!("agent-inline-install-{}", agent.agent_id)),
-                        if update {
-                            "Update hook"
-                        } else {
-                            "Install hook"
-                        },
+                        hook_button_label(update),
                         Some(icons::DOWNLOAD),
                         ButtonVariant::Outline,
                         ButtonSize::Sm,
@@ -469,11 +512,7 @@ impl AgentsTab {
                 settings_button_sized(
                     p,
                     SharedString::from(format!("agent-inline-install-{}", agent.agent_id)),
-                    if update {
-                        "Update hook"
-                    } else {
-                        "Install hook"
-                    },
+                    hook_button_label(update),
                     Some(icons::DOWNLOAD),
                     ButtonVariant::Outline,
                     ButtonSize::Sm,

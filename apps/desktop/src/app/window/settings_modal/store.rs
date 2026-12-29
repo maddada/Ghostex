@@ -1542,9 +1542,9 @@ impl SettingsStore {
         } else {
             SettingsTabId::Remote
         };
-        match super::tabs::remote::search_page_sections(self).as_deref() {
+        match super::tabs::remote::search_pages(self).as_deref() {
             None | Some([]) => Some(open),
-            Some([only]) => SettingsTabId::devices_page_of(only),
+            Some([only]) => Some(*only),
             Some(_) => None,
         }
     }

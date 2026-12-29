@@ -1257,6 +1257,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/sessionNeedsYou" => full_local(path),
         // What agents changed in Ghostex, with undo, and the things they may change (agent_controls/).
         crate::agent_controls::AGENT_CONTROLS_ENDPOINT => full_local(path),
+        // "Enable leads for this project"; agents/lead_links/project_switch.rs checks the caller.
+        crate::agents::lead_links::PROJECT_LEADS_ENDPOINT => full_local(path),
         "/api/agentReminders" => full_local(path),
         // `ghostex automation-fire` (automations/events.rs): a script, CI step or agent on this
         // computer fires an automation's event trigger.

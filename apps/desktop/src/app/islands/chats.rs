@@ -925,6 +925,12 @@ impl GhostexGpuiApp {
             Some((rgb(QUESTION_COLOR).into(), "Question"))
         } else if activity == "working" {
             Some((rgb(WORKING_COLOR).into(), "Working"))
+        } else if ghostex_gx_core::finished_turn_waits_for_crew(
+            self.gx_store.core.presentation(),
+            key,
+            row,
+        ) {
+            Some((rgb(WORKING_COLOR).into(), "Working"))
         } else if activity == "attention" {
             Some((rgb(ATTENTION_COLOR).into(), "Done"))
         } else if row.background_work_detected_at.is_some() {
