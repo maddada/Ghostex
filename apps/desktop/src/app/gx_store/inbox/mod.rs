@@ -84,6 +84,17 @@ fn is_lost(words: &str) -> bool {
 /// The title when a computer never answered to an Undo.
 const UNDO_UNSURE: &str = "Couldn't confirm the Undo";
 
+/// The title and line for an Undo its computer refused or never answered.
+fn undo_failed(words: String) -> (&'static str, String) {
+    match is_lost(&words) {
+        true => (
+            UNDO_UNSURE,
+            format!("{words} Your answer may still arrive."),
+        ),
+        false => ("Too late to undo", words),
+    }
+}
+
 /// One item of the list, wherever it is.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct InboxItemRef {
@@ -671,7 +682,12 @@ impl GhostexGpuiApp {
                 .entry(item.session.machine)
                 .or_default()
                 .push(if waits {
-                    json!({ "op": "undo", "answerId": answer_id })
+                    json!({
+                        "op": "undo",
+                        "projectId": item.session.project_id,
+                        "sessionId": item.session.session_id,
+                        "answerId": answer_id,
+                    })
                 } else {
                     restore
                 });
@@ -711,13 +727,7 @@ impl GhostexGpuiApp {
                     }
                 }
                 if let Some((call, words)) = refused {
-                    let (title, words) = match is_lost(&words) {
-                        true => (
-                            UNDO_UNSURE,
-                            format!("{words} Your answer may still arrive."),
-                        ),
-                        false => ("Too late to undo", words),
-                    };
+                    let (title, words) = undo_failed(words);
                     let _ = this.update(cx, |this, cx| {
                         this.inbox_run_undo_landed();
                         this.gx_store_take_inbox_update(
@@ -766,7 +776,12 @@ impl GhostexGpuiApp {
         })];
         if let Some(answer_id) = waits {
             // Went out in that very moment: then it is brought back.
-            calls.push(json!({ "op": "undo", "answerId": answer_id }));
+            calls.push(json!({
+                "op": "undo",
+                "projectId": session.project_id,
+                "sessionId": session.session_id,
+                "answerId": answer_id,
+            }));
         }
         cx.spawn(async move |this, cx| {
             let mut last = None;

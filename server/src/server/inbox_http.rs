@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use crate::inbox_list::{self, Answering, INBOX_READ_ENDPOINT, INBOX_UPDATE_ENDPOINT};
 use crate::protocol::{rpc_error, rpc_success_of};
 use crate::security::Principal;
+use crate::session_chat_send_requests::{self as ledger, Begin, SendRequestKey};
 
 use super::{routed_json, AppState, RoutedResponse};
 
@@ -74,6 +75,23 @@ fn undoable() -> std::sync::MutexGuard<'static, HashMap<String, Undoable>> {
     undoable
 }
 
+/// The entry of the answer `answer_id` in the send ledger, which outlives a restart and
+/// `REMEMBERED_FOR`. `None` for an answer without an id, or from a client that doesn't say whose
+/// it is.
+fn entry_of(project_id: &str, session_id: &str, answer_id: &str) -> Option<SendRequestKey> {
+    (!answer_id.is_empty() && !session_id.is_empty()).then(|| {
+        let name = format!("inbox-answer-{answer_id}");
+        SendRequestKey::new(project_id, session_id, &name)
+    })
+}
+
+/// What the ledger has of an answer: the message it became, or `None` in it when gxserver stopped
+/// while it went out.
+async fn on_disk(state: &Arc<AppState>, entry: Option<SendRequestKey>) -> Option<Option<Value>> {
+    let (paths, entry) = (state.paths.clone(), entry?);
+    crate::server::blocking_section(move || ledger::on_disk(&paths, &entry)).await
+}
+
 /// Undo: `false` when the answer went out already.
 fn undo(answer_id: &str) -> bool {
     if answer_id.is_empty() {
@@ -111,17 +129,21 @@ fn note_went(answer_id: &str, went: Went) {
 
 /// What became of an answer, for the app that gave it: it keeps the answer until it knows, and
 /// shows its message in the chat meanwhile. Waits a while for one on its way. `unknown` for one
-/// this gxserver never had, or had before it was started again: that one is to be given again.
+/// that never went out here, also when a restart lost it while it waited: that one is to be given
+/// again. `cut` for one that was going out when gxserver stopped: it may have arrived.
 ///
 /// CDXC:Inbox 2026-12-29 WHY: an answer waits in memory here, so one a restart lost used to be gone
-/// without a word, while its app had long shown it as sent.
-async fn outcome(answer_id: &str) -> Value {
+/// without a word, while its app had long shown it as sent. And one that did go out was `unknown`
+/// after ten minutes or a restart, so an app opened again later said it was not sent, and the
+/// reader sent it twice. What went out is in the send ledger.
+async fn outcome(state: &Arc<AppState>, params: &Value) -> Value {
+    let answer_id = &text(params, "answerId")[..];
     const LOOK_EVERY: Duration = Duration::from_millis(50);
     const LONGEST: Duration = Duration::from_secs(8);
     let asked = Instant::now();
     loop {
         let known = match undoable().get(answer_id) {
-            None => Some(json!({ "answer": "unknown" })),
+            None => break,
             Some(Undoable::Undone(_)) => Some(json!({ "answer": "undone" })),
             Some(Undoable::Sent(_, Some(Ok(message)))) => {
                 Some(json!({ "answer": "sent", "message": message }))
@@ -136,6 +158,12 @@ async fn outcome(answer_id: &str) -> Value {
             None if asked.elapsed() >= LONGEST => return json!({ "answer": "waiting" }),
             None => tokio::time::sleep(LOOK_EVERY).await,
         }
+    }
+    let (project, session) = (text(params, "projectId"), text(params, "sessionId"));
+    match on_disk(state, entry_of(&project, &session, answer_id)).await {
+        Some(Some(message)) => json!({ "answer": "sent", "message": message }),
+        Some(None) => json!({ "answer": "cut" }),
+        None => json!({ "answer": "unknown" }),
     }
 }
 
@@ -325,8 +353,9 @@ fn text(params: &Value, name: &str) -> String {
 /// `{op: "mute", projectId, muted}`, `{op: "projects", leftOut: {id: bool}}`, `{op:
 /// "markPingsRead", projectId}`, `{op: "rate", projectId, sessionId, item, priority}` (the user's own
 /// rating of a suggestion), `{op: "removeAnswers", items, removed}`, `{op: "answer",
-/// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", answerId}`, `{op:
-/// "outcome", answerId}` ([`outcome`], which gives no list) and `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
+/// projectId, sessionId, item, offer, command, answerId, waitMs}`, `{op: "undo", projectId,
+/// sessionId, answerId}`, `{op: "outcome", projectId, sessionId, answerId}` ([`outcome`], which
+/// gives no list) and `{op: "restore", projectId, sessionId, item}`, a seen item unread again (the list says
 /// `restores`), or a snoozed or dismissed one open again (`restoresClosed`); each gives the list as it is then.
 async fn update(
     state: &Arc<AppState>,
@@ -400,11 +429,14 @@ async fn update(
             return Ok(list);
         }
         "undo" => {
-            if !undo(&text(params, "answerId")) {
+            let id = text(params, "answerId");
+            let entry = entry_of(&text(params, "projectId"), &text(params, "sessionId"), &id);
+            let forgotten = !undoable().contains_key(&id);
+            if (forgotten && on_disk(state, entry).await.is_some()) || !undo(&id) {
                 return Err("Too late to undo. Your answer was already sent.".to_string());
             }
         }
-        "outcome" => return Ok(outcome(&text(params, "answerId")).await),
+        "outcome" => return Ok(outcome(state, params).await),
         "answer" => {
             return answer(state, headers, body_json, params).await;
         }
@@ -445,6 +477,11 @@ async fn answer(
         tokio::spawn(let_go(state.clone(), answer, mark));
         return inbox_list::refresh(state).await;
     }
+    // Sent before a restart, or long ago: a Recent item can always be answered, and would be again.
+    let entry = entry_of(&answer.project_id, &answer.session_id, &answer_id);
+    if let Some(Some(_)) = on_disk(state, entry).await {
+        return Err("This is already answered.".to_string());
+    }
     let undone = {
         let mut undoable = undoable();
         match undoable.get(&answer_id) {
@@ -472,7 +509,7 @@ async fn answer(
         let Some(mark) = take_to_send(&answer_id) else {
             return inbox_list::refresh(state).await;
         };
-        let went = send(state, headers, body_json, &answer).await;
+        let went = send_on_record(state, headers, body_json, &answer).await;
         note_went(&answer_id, went.clone());
         went?;
         tokio::spawn(let_go(state.clone(), answer, mark));
@@ -485,7 +522,7 @@ async fn answer(
         let Some(mark) = take_to_send(&answer_id) else {
             return;
         };
-        let went = send(&state, &headers, &body_json, &answer).await;
+        let went = send_on_record(&state, &headers, &body_json, &answer).await;
         note_went(&answer_id, went.clone());
         match went {
             Ok(_) => let_go(state, answer, mark).await,
@@ -634,6 +671,43 @@ const SENT_ONCE: [&str; 3] = [
     "sendSessionChatMessage",
     "queueSessionChatPrompt",
 ];
+
+/// Sends an answer and keeps what came of it in the ledger, for [`outcome`]. One cut off by a
+/// restart goes again: its calls have the ids they had (`ids_of`).
+async fn send_on_record(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    body_json: &Value,
+    answer: &Answer,
+) -> Went {
+    let mut attempt = None;
+    if let Some(entry) = entry_of(&answer.project_id, &answer.session_id, &answer.id) {
+        let paths = state.paths.clone();
+        let begun = crate::server::blocking_section(move || {
+            match ledger::begin(&paths, &entry, INBOX_UPDATE_ENDPOINT, &[]) {
+                Ok(Begin::Interrupted { .. }) => {
+                    ledger::begin_again(&paths, &entry, INBOX_UPDATE_ENDPOINT, &[])
+                }
+                begun => begun,
+            }
+        });
+        match begun.await {
+            Ok(Begin::Send(begun)) => attempt = Some(begun),
+            Ok(Begin::Sent(message)) => return Ok(message),
+            // Better sent without its entry than not at all.
+            _ => {}
+        }
+    }
+    let went = send(state, headers, body_json, answer).await;
+    if let Some(attempt) = attempt {
+        let came = match &went {
+            Ok(message) => ledger::Outcome::Sent(message.clone()),
+            Err(_) => ledger::Outcome::Refused,
+        };
+        crate::server::blocking_section(move || attempt.settle(came)).await;
+    }
+    went
+}
 
 async fn send(
     state: &Arc<AppState>,
