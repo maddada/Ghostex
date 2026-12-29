@@ -416,10 +416,15 @@ pub fn uninstall_agent_hooks(
         // edit stopped Uninstall all, leaving every agent after it installed. Its reason goes in
         // refusedAgents (and the row's detail), and the rest are removed.
         match uninstall_agent_hook(definition, &hook_paths) {
-            Ok(paths) => {
-                for removed_path in paths {
+            Ok(removed) => {
+                for removed_path in removed {
                     push_unique_path(&mut removed_paths, removed_path);
                 }
+                let forgotten = super::hook_free::forget_agent(paths, definition.agent_id);
+                crate::hookless_activity::forget_fallback_agent_state(
+                    definition.agent_id,
+                    &forgotten,
+                );
             }
             Err(error) => refused_agents.push(json!({
                 "agentId": definition.agent_id,
