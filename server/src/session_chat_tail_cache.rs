@@ -471,11 +471,21 @@ pub(crate) fn tail_page(
         if bytes <= max_entry_bytes {
             if let Ok(mut kept) = kept().lock() {
                 // Earlier versions of a growing transcript can never hit again; drop them right
-                // away so dead pages do not linger in memory until `KEPT_BYTES` fills.
+                // away so dead pages do not linger in memory until `KEPT_BYTES` fills, sparing
+                // only the sibling `pictures_resolved` slot when it can still grow incrementally
+                // to `version`.
                 kept.retain(|existing_key, existing| {
                     existing_key.path != key.path
                         || (existing.version == version
                             && existing.omp_sidecar_len == omp_sidecar_len)
+                        || is_compatible_sibling_slot(
+                            existing_key,
+                            existing,
+                            &key,
+                            &version,
+                            rewinds,
+                            omp_sidecar_len,
+                        )
                 });
                 let now_picture_gen = crate::session_chat_files::saved_picture_generation();
                 // Never downgrade an already-cached wider page for the exact same file version,
@@ -601,9 +611,36 @@ fn grow(
     Some(answer)
 }
 
+/// Whether `existing` is the sibling `pictures_resolved` slot for `key` that either already
+/// matches `version` or can still grow incrementally up to `version` (same inode, `size <=
+/// version.size`, same rewinds/sidecar, and `growth.is_some()`). It can never be served as an
+/// exact cache hit for `version` while older because `find_hit` requires `existing.version ==
+/// version`, and `trim` still bounds total cache memory.
+fn is_compatible_sibling_slot(
+    existing_key: &Key,
+    existing: &Kept,
+    key: &Key,
+    version: &TranscriptFileVersion,
+    rewinds: u64,
+    omp_sidecar_len: u64,
+) -> bool {
+    existing_key.agent == key.agent
+        && existing_key.path == key.path
+        && existing_key.before_offset == key.before_offset
+        && existing_key.pictures_resolved != key.pictures_resolved
+        && existing.rewinds == rewinds
+        && existing.omp_sidecar_len == omp_sidecar_len
+        && (existing.version == *version
+            || (existing.version.identity == version.identity
+                && existing.version.size <= version.size
+                && existing.growth.is_some()))
+}
+
 /// `grown_page` proved the append was strictly linear (same inode, matching seam, no branch
 /// retraction, no leaf marker, no queue op, same rewind generation), so cached historical pages
-/// strictly before `from` remain exact for `version` while stale live/mismatched entries drop.
+/// strictly before `from` remain exact for `version`, historical pages already at `version` stay
+/// intact when the sibling picture slot catches up, and the sibling `pictures_resolved` slot is
+/// kept while it already matches `version` or can still grow to it.
 fn retain_compatible_historical_entries(
     kept: &mut HashMap<Key, Kept>,
     key: &Key,
@@ -615,24 +652,19 @@ fn retain_compatible_historical_entries(
         if existing_key.path != key.path {
             return true;
         }
-        if existing_key.agent == key.agent
-            && existing_key.before_offset.is_some_and(|off| off <= from)
-            && existing.version.identity == version.identity
-            && existing.version.size == from
-            && existing.rewinds == rewinds
-        {
-            existing.version = version.clone();
-            return true;
+        if existing_key.agent == key.agent && existing.rewinds == rewinds {
+            if existing_key.before_offset.is_some() && existing.version == *version {
+                return true;
+            }
+            if existing_key.before_offset.is_some_and(|off| off <= from)
+                && existing.version.identity == version.identity
+                && existing.version.size == from
+            {
+                existing.version = version.clone();
+                return true;
+            }
         }
-        if existing_key.agent == key.agent
-            && existing_key.before_offset == key.before_offset
-            && existing_key.pictures_resolved != key.pictures_resolved
-            && existing.version == *version
-            && existing.rewinds == rewinds
-        {
-            return true;
-        }
-        false
+        is_compatible_sibling_slot(existing_key, existing, key, version, rewinds, 0)
     });
 }
 
@@ -1160,5 +1192,139 @@ mod tests {
             2,
             "20 rounds of alternating small ExistingOnly (limit=20) and wider Skip (limit=400) must read disk only twice"
         );
+    }
+
+    #[test]
+    fn growing_chat_alternating_existing_only_and_skip_grows_without_full_rereads_in_both_orders() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for skip_first in [true, false] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join(if skip_first {
+                "growing-skip-first.jsonl"
+            } else {
+                "growing-existing-first.jsonl"
+            });
+            let mut lines = Vec::new();
+            for idx in 1..=45 {
+                let parent = if idx == 1 {
+                    Value::Null
+                } else {
+                    json!(format!("u-{}", idx - 1))
+                };
+                lines.push(
+                    json!({
+                        "type": "user",
+                        "uuid": format!("u-{idx}"),
+                        "parentUuid": parent,
+                        "timestamp": format!("2026-12-29T10:00:{:02}.000Z", idx % 60),
+                        "message": {"role": "user", "content": format!("msg {idx}")}
+                    })
+                    .to_string(),
+                );
+            }
+            std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
+
+            // Prime both picture slots (with real TailGrowth) plus one historical page.
+            let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                20,
+                None,
+                DecodePictures::ExistingOnly,
+            )
+            .unwrap();
+            let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                400,
+                None,
+                DecodePictures::Skip,
+            )
+            .unwrap();
+            let hist_offset = std::fs::metadata(&path).unwrap().len() / 2;
+            let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                10,
+                Some(hist_offset),
+                DecodePictures::Skip,
+            )
+            .unwrap();
+
+            let full_reads = AtomicUsize::new(0);
+            for round in 1..=6 {
+                let idx = 45 + round;
+                let row = json!({
+                    "type": "user",
+                    "uuid": format!("u-{idx}"),
+                    "parentUuid": format!("u-{}", idx - 1),
+                    "timestamp": format!("2026-12-29T10:01:{:02}.000Z", round),
+                    "message": {"role": "user", "content": format!("grown {idx}")}
+                });
+                {
+                    let mut file = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&path)
+                        .unwrap();
+                    writeln!(file, "{row}").unwrap();
+                }
+
+                let order = if skip_first {
+                    [
+                        (400usize, DecodePictures::Skip),
+                        (20, DecodePictures::ExistingOnly),
+                    ]
+                } else {
+                    [
+                        (20usize, DecodePictures::ExistingOnly),
+                        (400, DecodePictures::Skip),
+                    ]
+                };
+                for (limit, mode) in order {
+                    let page = tail_page(
+                        SessionChatTranscriptAgent::Claude,
+                        &path,
+                        limit,
+                        None,
+                        mode,
+                        Location::caller(),
+                        || {
+                            full_reads.fetch_add(1, Ordering::SeqCst);
+                            panic!(
+                                "round {round} (skip_first={skip_first}, mode={mode:?}, limit={limit}) should grow incrementally without full read"
+                            )
+                        },
+                    )
+                    .unwrap();
+                    let SessionChatTailPage::Page { messages, .. } = &*page else {
+                        panic!("expected Page");
+                    };
+                    assert_eq!(
+                        messages.last().map(|m| m.id.as_str()),
+                        Some(format!("u-{idx}").as_str())
+                    );
+                }
+
+                // Historical page must still hit cache after BOTH slots caught up to this version.
+                let _ = tail_page(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    10,
+                    Some(hist_offset),
+                    DecodePictures::Skip,
+                    Location::caller(),
+                    || {
+                        full_reads.fetch_add(1, Ordering::SeqCst);
+                        panic!(
+                            "historical page must remain cached after both slots grew (round {round}, skip_first={skip_first})"
+                        )
+                    },
+                )
+                .unwrap();
+            }
+            assert_eq!(full_reads.load(Ordering::SeqCst), 0);
+        }
     }
 }
