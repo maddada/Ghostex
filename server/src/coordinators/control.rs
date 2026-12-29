@@ -292,12 +292,58 @@ fn write_config(
     });
     write_metadata(db, &storage(k), &payload)
 }
-pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
+    read_metadata(db, &storage(k))
+        .ok()
+        .is_some_and(|row| row.get("config").is_some())
+}
+
+/// Copies a coordinator's Control panel settings and direct change history onto a handoff
+/// successor while keeping `from` intact until commit so cancel/resume remain lossless.
+/// Returns `(had_config, content_fingerprint)`.
+pub(super) fn copy_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    dry_run: bool,
+) -> Result<(bool, String)> {
     let row = read_metadata(db, &storage(from))?;
-    if row.get("config").is_some() && read_metadata(db, &storage(to))?.get("config").is_none() {
-        write_metadata(db, &storage(to), &row)?;
-        direct::carry(db, from, to)?;
+    let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
+    let has_config = row.get("config").is_some();
+    let has_changes = changes_raw
+        .get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_config && !has_changes {
+        return Ok((false, String::new()));
     }
+    let fp = super::handoff::handoff_item_fingerprint(&[
+        "control",
+        &row.to_string(),
+        &changes_raw.to_string(),
+    ]);
+    if !dry_run && from != to {
+        if has_config {
+            write_metadata(db, &storage(to), &row)?;
+        }
+        direct::copy_for_handoff(db, from, to)?;
+    }
+    Ok((true, fp))
+}
+
+pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+    if from == to {
+        return Ok(());
+    }
+    let row = read_metadata(db, &storage(from))?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(to)])
+        .map_err(sql_error)?;
+    if row.get("config").is_some() {
+        write_metadata(db, &storage(to), &row)?;
+    }
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(from)])
+        .map_err(sql_error)?;
+    direct::carry(db, from, to)?;
     Ok(())
 }
 /// The computers a case may name. One the user set to Never is not `available`; `never` says that

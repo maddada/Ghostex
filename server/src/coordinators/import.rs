@@ -10,12 +10,13 @@
 //! - Unresolved local & remote threads (working, waiting, unreported-finished, and item-attached
 //!   sleeping threads by default; `--include-sleeping` adds remaining sleeping/reported-finished
 //!   unresolved threads; `--skip-sleeping` skips sleeping threads; done/closed stay put).
-//! - Standalone open `sessionNeedsYou` to-dos, inline transcript forms, and unseen non-suggestion
-//!   status notes.
+//! - Standalone open `sessionNeedsYou` to-dos and unseen non-suggestion status notes.
+//! - Question forms still open in the chat, as Live pages that ask the same (`import/forms.rs`).
 //! - Open Suggestion cards and reminder-type memory notes as **Later** work items (never memory).
 //! - Pending / unread Live pages repointed in place (preserving `/visual/<id>`, drafts, scroll
 //!   position, and `Q<n>` tags unless a tag collides on the destination, in which case asks, waits,
 //!   to-dos, and page HTML remap together through one shared [`TransferTagState`]).
+//! - What the user put off (Snooze, For later) on any of them, with its end.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -34,29 +35,31 @@ use super::handoff::{
 use super::panel::refresh_coordinator_panels;
 use super::read_grants::clear_read_grants;
 use super::records::{
-    link_thread, list_threads_for, now_iso, read_coordinator, sql_error, CoordinatorRecord,
-    SessionKey, STARTED_BY_COORDINATOR_KEY,
+    link_thread, list_threads_for, now_iso, read_coordinator, sql_error, write_coordinator,
+    CoordinatorRecord, SessionKey, STARTED_BY_COORDINATOR_KEY,
 };
 use super::remote_threads::{list_remote_threads_for, MovedRemoteThread, RemoteThreadKey};
 use super::state::{
     classify_thread_session, thread_needs_user_approval, ThreadProgress, ThreadState,
 };
 use super::thread_shelves::keep_thread_under_coordinator;
-use super::v2_rollout::is_coordinator_v2;
+use super::v2_rollout::{is_coordinator_v2, ModelFallbackInfo};
 use super::work::{
     after_work_items_committed, insert_new_work_item_in_tx, list_work_items, next_item_number,
     write_work_item_row, WorkEvent, WorkItem, WorkThread,
 };
-use super::work_requests::{list_archived_items, transfer_items_with_exclusions, TransferTagState};
+use super::work_requests::{
+    list_archived_items, transfer_items_with_exclusions_and_numbers, TransferTagState,
+};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::ids::create_global_session_ref;
 use crate::presentation::{effective_lifecycle_state, project_session_title};
 use crate::server::AppState;
+use crate::session_chat_open_questions::PutOff;
 use crate::session_needs_you::{NeedsYouItem, NeedsYouRecord, StatusNote};
 
 pub const IMPORT_COORDINATOR_WORK_ENDPOINT: &str = "/api/importCoordinatorWork";
 
-const MAX_DEST_OPEN_TODOS: usize = 100;
 const MAX_DEST_UNSEEN_STATUSES: usize = 50;
 const LATER_TITLE_MAX_CHARS: usize = 110;
 const PLAYBOOKS_METADATA_KEY: &str = "coordinatorPlaybooks";
@@ -81,6 +84,26 @@ pub struct ImportOptions {
     pub handoff_id: Option<String>,
     /// Only the verified source, an owner, or the local upgrade may move pending deliveries.
     pub transfer_pending: bool,
+    /// When true and the source is already v2 (v2 -> v2 handoff), migrate goal, instructions,
+    /// memory notes, standing rules (unconfirmed stay unconfirmed), Control panel settings, and
+    /// item outcome targets/"done when" while keeping the source intact until commit.
+    pub carry_v2_state: bool,
+    /// Preserve original `W<n>` item numbers when free on the destination and raise the
+    /// destination's number floor above the source's highest number (including archive).
+    pub preserve_work_numbers: bool,
+    /// Automations targeting the source session will repoint on handoff `commit` (so they are
+    /// reported as moving on commit instead of left behind).
+    pub automations_move_on_commit: bool,
+    /// Model/effort fallback recorded when preparing a fresh successor session.
+    pub model_fallback: Option<ModelFallbackInfo>,
+    /// Notice recorded when the successor kept a stricter approval level instead of raising it.
+    pub approval_not_raised: Option<String>,
+    /// Internal: allow restoring back into a v1 source coordinator when cancelling an uncommitted
+    /// handoff (`handoff cancel`). Normal imports always require a v2 destination.
+    pub allow_v1_dest_on_cancel: bool,
+    /// Internal: skip converting suggestion cards and reminder memory notes into Later work items
+    /// (used when reversing a transfer on `handoff cancel` so copied notes are never duplicated).
+    pub skip_later_conversions: bool,
 }
 
 /// Optional short handover note delivered asynchronously to the old coordinator after DB writes.
@@ -262,6 +285,8 @@ pub(crate) struct ImportPostCommit {
     needs_you_source_changed: Option<NeedsYouRecord>,
     needs_you_dest_changed: Option<NeedsYouRecord>,
     page_file_moves: Vec<PendingPageFileMove>,
+    form_pages: forms::NewPages,
+    put_offs: Vec<PutOff>,
     id_lists_changed: bool,
     repoint_secret_requests: bool,
     repoint_compensated: bool,
@@ -304,6 +329,8 @@ impl ImportPostCommit {
                 ));
             }
         }
+        self.form_pages.keep();
+        let mut put_offs = std::mem::take(&mut self.put_offs);
         let root_dir = &state.paths.root_dir;
         for entry in &self.page_file_moves {
             match crate::visual_pages::repoint_page_session(
@@ -369,10 +396,18 @@ impl ImportPostCommit {
                         &entry.page_id,
                         linked_awaits_seen,
                     );
+                    let (back, moved) = put_offs
+                        .into_iter()
+                        .partition(|put_off| put_off.id == entry.page_id);
+                    put_offs = moved;
+                    put_off_after_commit(state, db, &self.source_key, back);
                     self.repoint_compensated = true;
                 }
             }
         }
+        // Again, now that the pages' records name the new coordinator: a refresh between the commit
+        // and that took them for somebody else's and may have dropped their For later.
+        put_off_after_commit(state, db, &self.dest_key, put_offs);
         if let Some(ref rec) = self.needs_you_source_changed {
             crate::session_needs_you::notify_changed_without_delta(
                 state,
@@ -457,6 +492,9 @@ impl ImportPostCommit {
             None,
         );
         crate::session_chat_resources::mark_changed();
+        for end in snooze_ends(db, repository, &self.dest_key) {
+            crate::session_snoozed_waits::wake_at(&self.dest_key.0, &self.dest_key.1, end);
+        }
         if self.repoint_compensated {
             let _ = crate::server::schedule_presentation_session_delta(
                 state,
@@ -490,11 +528,11 @@ impl ImportPostCommit {
                 ) {
                 Ok((existing_id, true))
             } else {
-                match crate::visual_pages::prepare_page(&pending.raw_html, Path::new("/")) {
+                match crate::visual_pages::prepare_written_page(&pending.raw_html) {
                     Ok(prepared) => match crate::visual_pages::publish_page(
                         state,
                         &pending.page_title,
-                        &prepared.html,
+                        &prepared,
                         Some(&self.dest_ref),
                         None,
                         true,
@@ -561,6 +599,18 @@ impl ImportPostCommit {
     }
 }
 
+fn put_off_after_commit(
+    state: &AppState,
+    db: &Connection,
+    key: &SessionKey,
+    put_offs: Vec<PutOff>,
+) {
+    let _ = crate::coordinators::in_write_transaction(db, |db| {
+        crate::session_chat_open_questions::put_off_here(state, db, &key.0, &key.1, &put_offs)
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+    });
+}
+
 /// Executes (or previews, when `options.dry_run` is true) importing open work from `source_key`
 /// into `dest_key`.
 ///
@@ -582,6 +632,8 @@ pub(crate) fn run_coordinator_import(
         )?;
         return Ok((result, old_note, moved_remote));
     }
+    // Ahead of the locks, since a chat nobody read yet is read whole.
+    crate::session_chat_open_questions::index_only(state, &source_key.0, &source_key.1);
     debug_assert!(
         db.is_autocommit(),
         "call run_coordinator_import_in_transaction when already inside a transaction"
@@ -657,7 +709,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
             dest_key.1
         ))
     })?;
-    if !is_coordinator_v2(db, dest_key) {
+    if !options.allow_v1_dest_on_cancel && !is_coordinator_v2(db, dest_key) {
         return Err(DomainStateError::bad_request(
             "Coordinator import targets a v2 coordinator; upgrade this coordinator to v2 first.",
         ));
@@ -684,11 +736,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
     let dest_ref = create_global_session_ref(server_id, &dest_key.0, &dest_key.1);
     let source_title = session_display_title(&source_session, &source_key.1);
     let dest_title = session_display_title(&dest_session, &dest_key.1);
-    let source_version = if is_coordinator_v2(db, source_key) {
-        "v2"
-    } else {
-        "v1"
-    };
+    let source_is_v2 = is_coordinator_v2(db, source_key);
+    let source_version = if source_is_v2 { "v2" } else { "v1" };
+    let carry_v2 = options.carry_v2_state && source_is_v2;
+    let preserve_numbers = options.preserve_work_numbers && source_is_v2;
+    let automations_move_on_commit = options.automations_move_on_commit && source_is_v2;
     let now = now_iso();
     let root_dir = &state.paths.root_dir;
     let base_url = format!("http://127.0.0.1:{}", state.metadata.port);
@@ -697,6 +749,38 @@ pub(crate) fn run_coordinator_import_in_transaction(
     // preserved verbatim when free and remapped consistently across asks, waits, to-dos, forms,
     // and Live pages when colliding.
     let mut tag_state = build_dest_tag_state(root_dir, db, dest_key)?;
+    // Every question that waits keeps its number or gets its new one here, before the work items
+    // that wait on it move, and before a question without a number takes one.
+    let source_resources =
+        crate::session_chat_resources::read_entries(db, &source_key.0, &source_key.1);
+    let source_removed: HashSet<String> =
+        crate::session_chat_open_questions::read_removed_page_ids(db, &source_key.0, &source_key.1)
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
+    let (mut open_forms, known_forms) =
+        crate::session_chat_open_questions::open_forms(state, db, &source_session)
+            .unwrap_or_default();
+    open_forms.retain(|open| !source_removed.contains(&open.form.id.to_ascii_lowercase()));
+    let form_tags = (open_forms.iter())
+        .flat_map(|open| &open.form.questions)
+        .map(|question| &question.tag);
+    let listed_tags = (source_resources.iter())
+        .filter(|entry| entry.status == "waiting" && !known_forms.contains(&entry.id))
+        .filter(|entry| !source_removed.contains(&entry.id.to_ascii_lowercase()))
+        .flat_map(|entry| &entry.tags);
+    for tag in form_tags.chain(listed_tags) {
+        tag_state.assign(tag);
+    }
+    let dest_todos = NeedsYouRecord::of(&dest_session).open;
+    for item in &NeedsYouRecord::of(&source_session).open {
+        match dest_todos.iter().find(|known| asks_the_same(known, item)) {
+            Some(known) => tag_state.same_as(&item.tag, &known.tag),
+            None => {
+                tag_state.assign(&item.tag);
+            }
+        }
+    }
 
     // Track normalized existing open work-item titles on destination so suggestions and reminder
     // notes stay idempotent across repeated runs, and filter out source Later items already
@@ -745,8 +829,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
     let moved_coming_pages = transfer_open_coming_pages(db, source_key, dest_key, options.dry_run)?;
 
     // 2. Transfer open work items (including finished items that still hold open asks, plus any
-    //    `for_thread` pins holding open asks) via the shared `transfer_items_with_exclusions`.
-    let transfer_outcome = transfer_items_with_exclusions(
+    //    `for_thread` pins holding open asks) via the shared `transfer_items_with_exclusions_and_numbers`.
+    let transfer_outcome = transfer_items_with_exclusions_and_numbers(
         db,
         source_key,
         dest_key,
@@ -756,7 +840,22 @@ pub(crate) fn run_coordinator_import_in_transaction(
         &skip_shipped_later_nums,
         &mut tag_state,
         &now,
+        preserve_numbers,
+        carry_v2,
     )?;
+    let finished_active_left = source_all_items
+        .iter()
+        .filter(|it| {
+            it.dropped_at.is_none()
+                && (it.finished_at.is_some() || it.status == "finished")
+                && !transfer_outcome.num_map.contains_key(&it.number)
+        })
+        .count();
+    let finished_archived_left = list_archived_items(db, source_key)?.len();
+    let finished_work_left_behind = finished_active_left + finished_archived_left;
+    let numbers_preserved = transfer_outcome.numbers_preserved;
+    let item_outcomes_moved = transfer_outcome.item_outcomes_moved;
+    let item_outcomes_skipped = transfer_outcome.item_outcomes_skipped;
     let mut moved_items = transfer_outcome.transferred;
     let mut attached_threads = transfer_outcome.attached_threads;
     for row in &moved_items {
@@ -860,7 +959,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
         moved_approvals,
         skipped_sleeping_threads,
         left_resolved_or_closed_count,
-        warnings,
+        mut warnings,
         moved_remote_threads,
     } = threads::transfer(
         db,
@@ -874,23 +973,318 @@ pub(crate) fn run_coordinator_import_in_transaction(
     )?;
     receipt.moved.extend(moved_requests);
 
-    // 4. Plan reminder-type memory notes (NEVER rules, NEVER copied into dest.memoryJson).
-    let (reminder_plans, memory_rules_skipped) = classify_coordinator_memories(&source_coord);
-    let skipped_policy = build_skipped_policy(db, &source_coord, source_key, memory_rules_skipped);
+    // 4. For v2 -> v2 handoff (`carry_v2`), copy goal, instructions, memory notes, standing rules,
+    //    and Control panel settings while keeping the source intact until commit. For v1 -> v2 or
+    //    ordinary imports, only plan reminder-type memory notes (never rules/instructions).
+    let mut v2_goal_moved = false;
+    let mut v2_instructions_moved = false;
+    let mut v2_memory_notes_moved = 0usize;
+    let mut v2_standing_rules_moved = 0usize;
+    let mut v2_control_settings_moved = false;
+    let mut v2_state_moved_entries = 0usize;
+    let (reminder_plans, memory_rules_skipped) = if carry_v2 {
+        let mut dest_coord = _dest_coord.clone();
+        let mut dest_dirty = false;
+        let hid = options.handoff_id.as_deref();
+
+        // Goal
+        if !source_coord.goal.trim().is_empty() {
+            let fp = handoff_item_fingerprint(&["v2_goal", source_coord.goal.trim()]);
+            if find_imported_item(db, source_key, dest_key, "v2_goal", &fp).is_some()
+                || dest_coord.goal.trim() == source_coord.goal.trim()
+            {
+                v2_goal_moved = true;
+                receipt.already_owned.push(ReceiptEntry {
+                    kind: "goal".to_string(),
+                    id: "coordinatorGoal".to_string(),
+                    title: "Coordinator goal".to_string(),
+                    state: Some("copied".to_string()),
+                    reason: "alreadyTransferred".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: false,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            } else {
+                v2_goal_moved = true;
+                v2_state_moved_entries += 1;
+                if !options.dry_run {
+                    dest_coord.goal = source_coord.goal.clone();
+                    dest_dirty = true;
+                    record_imported_item(db, source_key, dest_key, "v2_goal", &fp, &dest_ref, hid)?;
+                }
+                receipt.moved.push(ReceiptEntry {
+                    kind: "goal".to_string(),
+                    id: "coordinatorGoal".to_string(),
+                    title: "Coordinator goal".to_string(),
+                    state: Some("copied".to_string()),
+                    reason: "v2HandoffState".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: true,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            }
+        }
+
+        // Standing instructions
+        if !source_coord.instructions.trim().is_empty() {
+            let fp =
+                handoff_item_fingerprint(&["v2_instructions", source_coord.instructions.trim()]);
+            if find_imported_item(db, source_key, dest_key, "v2_instructions", &fp).is_some()
+                || dest_coord.instructions.trim() == source_coord.instructions.trim()
+            {
+                v2_instructions_moved = true;
+                receipt.already_owned.push(ReceiptEntry {
+                    kind: "instructions".to_string(),
+                    id: "standingInstructions".to_string(),
+                    title: format!(
+                        "Standing instructions ({} chars)",
+                        source_coord.instructions.trim().chars().count()
+                    ),
+                    state: Some("copied".to_string()),
+                    reason: "alreadyTransferred".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: false,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            } else {
+                v2_instructions_moved = true;
+                v2_state_moved_entries += 1;
+                if !options.dry_run {
+                    dest_coord.instructions = source_coord.instructions.clone();
+                    dest_dirty = true;
+                    record_imported_item(
+                        db,
+                        source_key,
+                        dest_key,
+                        "v2_instructions",
+                        &fp,
+                        &dest_ref,
+                        hid,
+                    )?;
+                }
+                receipt.moved.push(ReceiptEntry {
+                    kind: "instructions".to_string(),
+                    id: "standingInstructions".to_string(),
+                    title: format!(
+                        "Standing instructions ({} chars)",
+                        source_coord.instructions.trim().chars().count()
+                    ),
+                    state: Some("copied".to_string()),
+                    reason: "v2HandoffState".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: true,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            }
+        }
+
+        // All memory notes (deduplicated)
+        for (idx, note) in source_coord.memory.iter().enumerate() {
+            let trimmed = note.text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let fp = handoff_item_fingerprint(&["v2_memory_note", trimmed]);
+            if find_imported_item(db, source_key, dest_key, "v2_memory_note", &fp).is_some()
+                || dest_coord
+                    .memory
+                    .iter()
+                    .any(|m| m.text.trim().eq_ignore_ascii_case(trimmed))
+            {
+                receipt.already_owned.push(ReceiptEntry {
+                    kind: "memoryNote".to_string(),
+                    id: format!("memory:{}", idx + 1),
+                    title: trimmed.chars().take(90).collect(),
+                    state: Some("copied".to_string()),
+                    reason: "alreadyTransferred".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: false,
+                    target_ref: Some(dest_ref.clone()),
+                });
+                continue;
+            }
+            v2_memory_notes_moved += 1;
+            v2_state_moved_entries += 1;
+            if !options.dry_run {
+                let new_id =
+                    super::records::allocate_memory_note_id(db, dest_key, &dest_coord.memory);
+                dest_coord
+                    .memory
+                    .push(super::records::CoordinatorMemoryNote {
+                        id: new_id,
+                        text: note.text.clone(),
+                        created_at: note.created_at.clone(),
+                        until: note.until.clone(),
+                        for_release: note.for_release.clone(),
+                    });
+                dest_dirty = true;
+                record_imported_item(
+                    db,
+                    source_key,
+                    dest_key,
+                    "v2_memory_note",
+                    &fp,
+                    &dest_ref,
+                    hid,
+                )?;
+            }
+            receipt.moved.push(ReceiptEntry {
+                kind: "memoryNote".to_string(),
+                id: format!("memory:{}", idx + 1),
+                title: trimmed.chars().take(90).collect(),
+                state: Some("copied".to_string()),
+                reason: "v2HandoffState".to_string(),
+                owner: dest_ref.clone(),
+                recoverable: true,
+                target_ref: Some(dest_ref.clone()),
+            });
+        }
+        if dest_dirty && !options.dry_run {
+            write_coordinator(db, &dest_coord)?;
+        }
+
+        // Standing rules (unconfirmed stay unconfirmed, confirm_tag cleared for new chat)
+        let (rules_copied, rules_fp) = super::standing_rules::copy_standing_rules_for_handoff(
+            db,
+            source_key,
+            dest_key,
+            options.dry_run,
+        )?;
+        if !rules_fp.is_empty() {
+            let already =
+                find_imported_item(db, source_key, dest_key, "v2_standing_rules", &rules_fp)
+                    .is_some();
+            if already || rules_copied == 0 {
+                receipt.already_owned.push(ReceiptEntry {
+                    kind: "standingRule".to_string(),
+                    id: "standingRules".to_string(),
+                    title: "Coordinator standing rules".to_string(),
+                    state: Some("copied".to_string()),
+                    reason: "alreadyTransferred".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: false,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            } else {
+                v2_standing_rules_moved = rules_copied;
+                v2_state_moved_entries += rules_copied;
+                if !options.dry_run {
+                    record_imported_item(
+                        db,
+                        source_key,
+                        dest_key,
+                        "v2_standing_rules",
+                        &rules_fp,
+                        &dest_ref,
+                        hid,
+                    )?;
+                }
+                receipt.moved.push(ReceiptEntry {
+                    kind: "standingRule".to_string(),
+                    id: "standingRules".to_string(),
+                    title: format!("Standing rules ({})", plural(rules_copied, "rule")),
+                    state: Some("copied".to_string()),
+                    reason: "v2HandoffState".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: true,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            }
+        }
+
+        // Control panel settings (config + direct switch history)
+        let (had_control, control_fp) =
+            super::control::copy_for_handoff(db, source_key, dest_key, options.dry_run)?;
+        if had_control {
+            v2_control_settings_moved = true;
+            if find_imported_item(db, source_key, dest_key, "v2_control_settings", &control_fp)
+                .is_some()
+            {
+                receipt.already_owned.push(ReceiptEntry {
+                    kind: "controlSettings".to_string(),
+                    id: "controlSettings".to_string(),
+                    title: "Control panel settings".to_string(),
+                    state: Some("copied".to_string()),
+                    reason: "alreadyTransferred".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: false,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            } else {
+                v2_state_moved_entries += 1;
+                if !options.dry_run {
+                    record_imported_item(
+                        db,
+                        source_key,
+                        dest_key,
+                        "v2_control_settings",
+                        &control_fp,
+                        &dest_ref,
+                        hid,
+                    )?;
+                }
+                receipt.moved.push(ReceiptEntry {
+                    kind: "controlSettings".to_string(),
+                    id: "controlSettings".to_string(),
+                    title: "Control panel settings".to_string(),
+                    state: Some("copied".to_string()),
+                    reason: "v2HandoffState".to_string(),
+                    owner: dest_ref.clone(),
+                    recoverable: true,
+                    target_ref: Some(dest_ref.clone()),
+                });
+            }
+        }
+
+        (Vec::new(), 0)
+    } else {
+        classify_coordinator_memories(&source_coord)
+    };
+
+    let automations_on_source = crate::automations::list_automations_reporting_to_session(
+        db,
+        &source_key.0,
+        &source_key.1,
+    )?;
+    let work_numbers_reset = !moved_items.is_empty() && !numbers_preserved;
+    let skipped_policy = build_skipped_policy(
+        db,
+        &SkippedPolicyContext {
+            source: &source_coord,
+            source_key,
+            memory_rules_skipped,
+            goal_moved: carry_v2 && v2_goal_moved,
+            instructions_moved: carry_v2 && v2_instructions_moved,
+            standing_rules_moved: carry_v2,
+            control_settings_moved: carry_v2 && v2_control_settings_moved,
+            item_outcomes_skipped,
+            work_numbers_reset,
+            finished_work_left_behind,
+            automations_on_source: &automations_on_source,
+            automations_move_on_commit,
+            model_fallback: options.model_fallback.as_ref(),
+            approval_not_raised: options.approval_not_raised.as_deref(),
+            v2_full_handoff: carry_v2,
+        },
+    );
+    let v2_state_moved = carry_v2.then(|| {
+        json!({
+            "goal": v2_goal_moved,
+            "instructions": v2_instructions_moved,
+            "memoryNotes": v2_memory_notes_moved,
+            "standingRules": v2_standing_rules_moved,
+            "controlSettings": v2_control_settings_moved,
+            "itemOutcomes": item_outcomes_moved,
+            "numbersPreserved": numbers_preserved,
+        })
+    });
 
     // 5. Discover pending/unread Live pages and unanswered inline transcript forms on source.
-    let source_removed: HashSet<String> =
-        crate::session_chat_open_questions::read_removed_page_ids(db, &source_key.0, &source_key.1)
-            .into_iter()
-            .map(|id| id.to_ascii_lowercase())
-            .collect();
     let source_retired: HashSet<String> =
         crate::visual_pages::read_retired_page_ids(db, &source_key.0, &source_key.1)
             .into_iter()
             .map(|id| id.to_ascii_lowercase())
             .collect();
-    let source_resources =
-        crate::session_chat_resources::read_entries(db, &source_key.0, &source_key.1);
     let source_open_ids: Vec<String> = source_session
         .pointer("/runtimeSettings/sessionChatOpenQuestions/ids")
         .and_then(Value::as_array)
@@ -901,6 +1295,10 @@ pub(crate) fn run_coordinator_import_in_transaction(
                 .collect()
         })
         .unwrap_or_default();
+
+    // Read before the pages leave the old coordinator, which forgets that they were put off.
+    let source_put_offs =
+        crate::session_chat_open_questions::put_offs(db, &source_key.0, &source_key.1);
 
     let (active_pages, superseded_page_ids) = discover_active_pages(
         root_dir,
@@ -1017,7 +1415,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
                     }
                 }
             }
-            crate::session_chat_open_questions::note_published_page(state, db, dest_key, &page.id);
+            crate::session_chat_open_questions::note_moved_in_page(state, db, dest_key, &page.id);
             let _ = crate::session_chat_open_questions::remove_without_refresh(
                 state,
                 db,
@@ -1054,101 +1452,79 @@ pub(crate) fn run_coordinator_import_in_transaction(
         }
     }
 
-    // Discover unanswered inline transcript forms (non-page entries in openQuestions/resources).
-    let mut moved_forms: Vec<Value> = Vec::new();
-    let mut form_todos_to_add: Vec<NeedsYouItem> = Vec::new();
-    let mut form_ids_to_clear: Vec<String> = Vec::new();
-    let mut seen_form_ids: HashSet<String> = HashSet::new();
-    for entry in &source_resources {
-        if entry.kind != "form" || entry.status != "waiting" {
-            continue;
-        }
-        let lower = entry.id.to_ascii_lowercase();
-        if source_removed.contains(&lower) || !seen_form_ids.insert(lower) {
-            continue;
-        }
-        let all_tags: Vec<String> = entry.tags.iter().map(|t| tag_state.assign(t)).collect();
-        let primary_tag = all_tags.first().cloned().unwrap_or_else(|| {
-            tag_state.floor = tag_state.floor.saturating_add(1);
-            format!("Q{}", tag_state.floor)
-        });
-        let title = if entry.title.trim().is_empty() {
-            format!(
-                "Open question from {source_title} ({})",
-                all_tags.join(", ")
-            )
-        } else {
-            entry.title.trim().to_string()
-        };
-        let detail = format!(
-            "Moved from an open chat question form on \"{source_title}\" ({source_ref}). Tags: {}.",
-            if all_tags.is_empty() {
-                primary_tag.clone()
-            } else {
-                all_tags.join(", ")
-            }
-        );
-        form_todos_to_add.push(NeedsYouItem {
-            tag: primary_tag.clone(),
-            title: title.clone(),
-            detail,
-            command: String::new(),
-            answers: Vec::new(),
-            recommended: String::new(),
-            answer_details: Default::default(),
-            opens_chat: Vec::new(),
-            asked_at: now.clone(),
-            notified: false,
-            snoozed_until: None,
-            kind: "reminder".to_string(),
-            holds: false,
-            screen_target: None,
-        });
-        form_ids_to_clear.push(entry.id.clone());
-        moved_forms.push(json!({
-            "id": entry.id,
-            "tag": primary_tag,
-            "tags": all_tags,
-            "title": title,
-        }));
+    // The question forms still open in the old chat become Live pages of the new coordinator.
+    let forms::Transfer {
+        moved: moved_forms,
+        pages: form_pages,
+        todos: form_todos_to_add,
+    } = forms::transfer(
+        state,
+        forms::Source {
+            session: &source_session,
+            title: &source_title,
+            global_ref: &source_ref,
+            base_url: &base_url,
+            open: open_forms,
+            known: &known_forms,
+            removed: &source_removed,
+            resources: &source_resources,
+        },
+        &dest_ref,
+        &source_put_offs,
+        &mut tag_state,
+        options.dry_run,
+    )?;
+    let form_ids_to_clear: Vec<String> = (moved_forms.iter())
+        .filter_map(|row| row["id"].as_str().map(str::to_string))
+        .collect();
+    for (_, page_id) in form_pages.written() {
+        crate::session_chat_open_questions::note_moved_in_page(state, db, dest_key, page_id);
     }
-    for oid in &source_open_ids {
-        let lower = oid.to_ascii_lowercase();
-        if is_hex_page_id(oid) || source_removed.contains(&lower) || seen_form_ids.contains(&lower)
+    // What the user put off stays put off, under the id it has now.
+    let put_offs: Vec<PutOff> = source_put_offs
+        .into_iter()
+        .filter_map(|put_off| {
+            let form_page = (form_pages.written().iter()).find(|(form, _)| *form == put_off.id);
+            let id = match form_page {
+                Some((_, page_id)) => page_id.clone(),
+                // A page of its own, or one of a thread that moves now.
+                None if moved_page_ids.contains(&put_off.id)
+                    || moved_threads_page(root_dir, &put_off.id, &moved_threads) =>
+                {
+                    put_off.id
+                }
+                None => return None,
+            };
+            Some(PutOff {
+                id,
+                until: put_off.until,
+            })
+        })
+        .collect();
+    if !options.dry_run {
+        crate::session_chat_open_questions::put_off_here(
+            state,
+            db,
+            &dest_key.0,
+            &dest_key.1,
+            &put_offs,
+        )
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        let listed = crate::session_chat_open_questions::read_published_page_ids(
+            db,
+            &dest_key.0,
+            &dest_key.1,
+        );
+        let pages = (moved_pages.iter()).chain(moved_forms.iter());
+        for (title, url) in
+            pages.filter_map(|row| Some((row["title"].as_str()?, row["url"].as_str()?)))
         {
-            continue;
+            if !listed.iter().any(|id| url.ends_with(id.as_str())) {
+                warnings.push(format!(
+                    "The new coordinator lists no more pages, so \"{title}\" is only at {url}"
+                ));
+            }
         }
-        seen_form_ids.insert(lower);
-        form_ids_to_clear.push(oid.clone());
-        let primary_tag = {
-            tag_state.floor = tag_state.floor.saturating_add(1);
-            format!("Q{}", tag_state.floor)
-        };
-        let title = format!("Open question form from {source_title}");
-        form_todos_to_add.push(NeedsYouItem {
-            tag: primary_tag.clone(),
-            title: title.clone(),
-            detail: format!(
-                "Moved from an unanswered question block ({oid}) in \"{source_title}\" ({source_ref}). Read its chat if you need the original choices."
-            ),
-            command: String::new(),
-            answers: Vec::new(),
-            recommended: String::new(),
-            answer_details: Default::default(),
-            opens_chat: Vec::new(),
-            asked_at: now.clone(),
-            notified: false,
-            snoozed_until: None,
-            kind: "reminder".to_string(),
-            holds: false,
-            screen_target: None,
-        });
-        moved_forms.push(json!({
-            "id": oid,
-            "tag": primary_tag,
-            "tags": [primary_tag],
-            "title": title,
-        }));
     }
 
     // 6. Standalone open `sessionNeedsYou` to-dos, open Suggestion cards (-> Later work items),
@@ -1168,11 +1544,6 @@ pub(crate) fn run_coordinator_import_in_transaction(
             .unwrap_or_else(|| dest_session.clone());
         let mut src_ny = NeedsYouRecord::of(&fresh_source);
         let mut dst_ny = NeedsYouRecord::of(&fresh_dest);
-        let mut dst_open_titles: HashSet<String> = dst_ny
-            .open
-            .iter()
-            .map(|it| normalize_title(&it.title))
-            .collect();
         let mut dst_status_titles: HashSet<String> = dst_ny
             .statuses
             .iter()
@@ -1184,18 +1555,15 @@ pub(crate) fn run_coordinator_import_in_transaction(
 
         // Open to-dos (`NeedsYouItem`)
         for mut item in src_ny.open.clone() {
-            let norm = normalize_title(&item.title);
             let old_tag = item.tag.trim().to_ascii_uppercase();
             let new_tag = if old_tag.is_empty() {
-                tag_state.floor = tag_state.floor.saturating_add(1);
-                format!("Q{}", tag_state.floor)
+                tag_state.fresh()
             } else {
                 tag_state.assign(&old_tag)
             };
             let remapped_from = (!old_tag.is_empty() && new_tag != old_tag).then_some(old_tag);
-            if !dst_open_titles.contains(&norm) && dst_ny.open.len() < MAX_DEST_OPEN_TODOS {
+            if !dest_todos.iter().any(|known| asks_the_same(known, &item)) {
                 item.tag = new_tag.clone();
-                dst_open_titles.insert(norm);
                 dst_ny.open.push(item.clone());
                 dst_dirty = true;
                 moved_todos.push(json!({
@@ -1212,15 +1580,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
             src_ny.open.clear();
         }
 
-        // Inline forms materialized as reminder to-dos
-        for form_item in form_todos_to_add {
-            let norm = normalize_title(&form_item.title);
-            if !dst_open_titles.contains(&norm) && dst_ny.open.len() < MAX_DEST_OPEN_TODOS {
-                dst_open_titles.insert(norm);
-                dst_ny.open.push(form_item);
-                dst_dirty = true;
-            }
-        }
+        dst_dirty |= !form_todos_to_add.is_empty();
+        dst_ny.open.extend(form_todos_to_add);
 
         // Unseen statuses: Suggestions -> Later work items; other unseen statuses -> dest statuses.
         let mut unseen_dest_count = dst_ny
@@ -1233,9 +1594,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
                 continue;
             }
             if st.is_suggestion() {
-                suggestion_plans.extend(expand_suggestion_note(st, &source_title));
-                st.seen_at = now.clone();
-                src_dirty = true;
+                if !options.skip_later_conversions {
+                    suggestion_plans.extend(expand_suggestion_note(st, &source_title));
+                    st.seen_at = now.clone();
+                    src_dirty = true;
+                }
             } else {
                 let norm = normalize_title(&st.title);
                 if !dst_status_titles.contains(&norm)
@@ -1297,10 +1660,14 @@ pub(crate) fn run_coordinator_import_in_transaction(
     let mut moved_suggestions: Vec<Value> = Vec::new();
     let mut moved_reminders: Vec<Value> = Vec::new();
 
-    for plan in suggestion_plans
-        .into_iter()
-        .chain(reminder_plans.into_iter())
-    {
+    for plan in if options.skip_later_conversions {
+        Vec::new()
+    } else {
+        suggestion_plans
+            .into_iter()
+            .chain(reminder_plans.into_iter())
+            .collect()
+    } {
         let norm = normalize_title(&plan.title);
         if norm.is_empty() {
             continue;
@@ -1611,15 +1978,79 @@ pub(crate) fn run_coordinator_import_in_transaction(
     }
     if let Some(policy_obj) = skipped_policy.as_object() {
         for (policy_key, policy_val) in policy_obj {
+            match policy_key.as_str() {
+                "lines" | "automationsMovingOnCommit" => continue,
+                "automationsLeftBehind" => {
+                    if let Some(arr) = policy_val.as_array() {
+                        for auto in arr {
+                            let id = auto["id"].as_str().unwrap_or_default().to_string();
+                            let name = auto["name"].as_str().unwrap_or(&id).to_string();
+                            receipt.skipped.push(ReceiptEntry {
+                                kind: "automation".to_string(),
+                                id,
+                                title: format!(
+                                    "Automation \"{name}\" still reports to {source_title}"
+                                ),
+                                state: Some("leftOnSource".to_string()),
+                                reason: "automationReportsToOldSession".to_string(),
+                                owner: source_ref.clone(),
+                                recoverable: false,
+                                target_ref: None,
+                            });
+                        }
+                    }
+                    continue;
+                }
+                "modelFallback" => {
+                    if let Some(desc) = options.model_fallback.as_ref().and_then(|fb| fb.describe())
+                    {
+                        receipt.skipped.push(ReceiptEntry {
+                            kind: "modelFallback".to_string(),
+                            id: "modelFallback".to_string(),
+                            title: desc,
+                            state: Some("fallback".to_string()),
+                            reason: "successorModelFallback".to_string(),
+                            owner: dest_ref.clone(),
+                            recoverable: false,
+                            target_ref: Some(dest_ref.clone()),
+                        });
+                    }
+                    continue;
+                }
+                "approvalNotRaised" => {
+                    if let Some(notice) = policy_val.as_str() {
+                        receipt.skipped.push(ReceiptEntry {
+                            kind: "approvalLevel".to_string(),
+                            id: "approvalNotRaised".to_string(),
+                            title: notice.to_string(),
+                            state: Some("keptStricter".to_string()),
+                            reason: "approvalNeverRaised".to_string(),
+                            owner: dest_ref.clone(),
+                            recoverable: false,
+                            target_ref: Some(dest_ref.clone()),
+                        });
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             let skipped_any =
                 policy_val.as_bool() == Some(true) || policy_val.as_u64().is_some_and(|n| n > 0);
             if skipped_any {
+                let (kind, reason) = match policy_key.as_str() {
+                    "standingRulesSkipped" => ("standingRule", "standingRulesNotCopied"),
+                    "controlSettingsSkipped" => ("controlSettings", "controlSettingsNotCopied"),
+                    "itemOutcomesSkipped" => ("itemOutcome", "itemOutcomesNotCopied"),
+                    "workNumbersReset" => ("workNumbers", "workNumbersResetToW1"),
+                    "finishedWorkLeftBehind" => ("finishedWork", "finishedWorkStaysInOldChat"),
+                    _ => ("policy", "standingInstructionsNeverCopied"),
+                };
                 receipt.skipped.push(ReceiptEntry {
-                    kind: "policy".to_string(),
+                    kind: kind.to_string(),
                     id: policy_key.clone(),
                     title: format!("{policy_key}: {policy_val}"),
                     state: Some("notCopied".to_string()),
-                    reason: "standingInstructionsNeverCopied".to_string(),
+                    reason: reason.to_string(),
                     owner: source_ref.clone(),
                     recoverable: false,
                     target_ref: None,
@@ -1684,7 +2115,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
         + extra.digest_lines_moved
         + extra.unlinked_pages_moved
         + extra.held_with_next_moved
-        + extra.selected_notes_moved;
+        + extra.selected_notes_moved
+        + v2_state_moved_entries;
 
     let counts = json!({
         "workItems": moved_items.len(),
@@ -1788,6 +2220,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
                             &skipped_sleeping_threads,
                             left_resolved_or_closed_count,
                             &skipped_policy,
+                            v2_state_moved.as_ref(),
                             &warnings,
                         );
                         raw_html.push('\n');
@@ -1881,8 +2314,13 @@ pub(crate) fn run_coordinator_import_in_transaction(
         } else {
             "No active work remains here (only unattached sleeping threads were left behind)."
         };
+        let policy_tail = if carry_v2 {
+            "Finished work stays here as history."
+        } else {
+            "Standing instructions, memory rules and playbook overrides were not copied."
+        };
         let note_text = format!(
-            "Ghostex coordinator handover: your open work ({summary_bits}) moved to \"{dest_title}\" ({dest_ref}). {tail} Standing instructions, memory rules and playbook overrides were not copied. No action needed."
+            "Ghostex coordinator handover: your open work ({summary_bits}) moved to \"{dest_title}\" ({dest_ref}). {tail} {policy_tail} No action needed."
         );
         let source_running = effective_lifecycle_state(&source_session) == "running";
         let stable_note_key = options.handoff_id.as_deref().unwrap_or("direct");
@@ -1931,6 +2369,7 @@ pub(crate) fn run_coordinator_import_in_transaction(
         "skippedSleepingThreads": skipped_sleeping_threads,
         "skippedAlreadyShippedLater": skipped_shipped_later,
         "skippedPolicy": skipped_policy,
+        "v2StateMoved": v2_state_moved,
         "tagRemaps": tag_state.remap,
         "summaryPage": summary_page,
         "warnings": warnings,
@@ -1953,6 +2392,8 @@ pub(crate) fn run_coordinator_import_in_transaction(
             needs_you_source_changed,
             needs_you_dest_changed,
             page_file_moves: pending_page_files,
+            form_pages,
+            put_offs,
             id_lists_changed,
             repoint_secret_requests: extra.repoint_secret_requests,
             repoint_compensated: false,
@@ -2040,6 +2481,8 @@ fn transfer_thread_owner(
     Ok(())
 }
 
+#[path = "import/forms.rs"]
+mod forms;
 #[path = "import/helpers.rs"]
 mod helpers;
 pub use helpers::is_reminder_memory_note;

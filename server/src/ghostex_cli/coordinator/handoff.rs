@@ -21,6 +21,7 @@ USAGE
   ghostex coordinator handoff ack <handoff-id> [--computer <name>] [--json]
   ghostex coordinator handoff commit <handoff-id> [--accept-unresolved] [--force-ack] [--computer <name>] [--json]
   ghostex coordinator handoff resume <handoff-id> [--computer <name>] [--json]
+  ghostex coordinator handoff cancel <handoff-id> [--computer <name>] [--json]
   ghostex coordinator handoff status <handoff-id|session-ref> [--computer <name>] [--json]
   ghostex coordinator handoff list [--session <ref>] [--limit <n>] [--computer <name>] [--json]
 ";
@@ -92,6 +93,7 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
                     rc["blocked"].as_u64().unwrap_or(0)
                 );
             }
+            print_left_behind_lines(res.pointer("/preview/skippedPolicy/lines"));
             Ok(())
         }
         "prepare" => {
@@ -136,6 +138,25 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
             );
+            if let Some(fb) = res.get("modelFallback").filter(|v| v.is_object()) {
+                let model = fb.get("droppedModel").and_then(Value::as_str);
+                let effort = fb.get("droppedEffort").and_then(Value::as_str);
+                match (model, effort) {
+                    (Some(m), Some(e)) => println!(
+                        "  Note: model and effort fell back to default ({m} / {e} could not be carried)."
+                    ),
+                    (Some(m), None) => println!(
+                        "  Note: model fell back to default ({m} could not be carried)."
+                    ),
+                    (None, Some(e)) => println!(
+                        "  Note: effort fell back to default ({e} could not be carried)."
+                    ),
+                    (None, None) => {}
+                }
+            }
+            if let Some(notice) = res.get("approvalNotRaised").and_then(Value::as_str) {
+                println!("  Note: {notice}");
+            }
             Ok(())
         }
         "transfer" | "resume" => {
@@ -166,6 +187,7 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
                 rc["blocked"].as_u64().unwrap_or(0),
                 res["unresolvedCount"].as_u64().unwrap_or(0)
             );
+            print_left_behind_lines(res.pointer("/import/skippedPolicy/lines"));
             Ok(())
         }
         "ack" => {
@@ -226,6 +248,39 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
                 res["updatedRoles"]
+            );
+            if let Some(autos) = res["movedAutomations"]
+                .as_array()
+                .filter(|arr| !arr.is_empty())
+            {
+                println!("  Automations moved to successor: {}", autos.len());
+            }
+            Ok(())
+        }
+        "cancel" | "undo" => {
+            let Some(hid) = parsed
+                .rest
+                .get(1)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            else {
+                return Err(CliError::Other(
+                    "Usage: ghostex coordinator handoff cancel <handoff-id> [--json]".into(),
+                ));
+            };
+            let res = call_gxserver_rpc(
+                ROLE_HANDOFF_ENDPOINT,
+                &json!({ "op": "cancel", "handoffId": hid }),
+                &flags,
+            )?;
+            if json_out {
+                print_json(&res);
+                return Ok(());
+            }
+            let restored = res["restoredWorkItems"].as_u64().unwrap_or(0);
+            println!(
+                "Cancelled handoff {hid} (state={}, restored {restored} work item(s)).",
+                agents::text(&res, "state")
             );
             Ok(())
         }
@@ -348,6 +403,18 @@ fn attach_transfer_flags(params: &mut Value, parsed: &ParsedArgs) {
             .collect();
         if !nums.is_empty() {
             params["carryNotes"] = json!(nums);
+        }
+    }
+}
+
+fn print_left_behind_lines(lines: Option<&Value>) {
+    let Some(arr) = lines.and_then(Value::as_array).filter(|a| !a.is_empty()) else {
+        return;
+    };
+    println!("  Left behind:");
+    for line in arr {
+        if let Some(text) = line.as_str() {
+            println!("    - {text}");
         }
     }
 }

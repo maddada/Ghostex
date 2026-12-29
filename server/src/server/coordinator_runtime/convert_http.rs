@@ -65,6 +65,7 @@ pub(crate) async fn handle_import_coordinator_work_http(
             || matches!(caller, crate::security::Principal::Peer { .. })
                 && (params.contains_key("carryNotes")
                     || params.get("carryNotesRef") == Some(&Value::Bool(true))),
+        ..coordinators::ImportOptions::default()
     };
     if (options.carry_notes_ref || !options.carry_notes.is_empty())
         && !caller.is_users_own_caller()
