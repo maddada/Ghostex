@@ -927,6 +927,13 @@ fn open_export_transcript(demo: &DemoEnv, cx: &mut App) {
 }
 
 fn main() {
+    // It is set up by variables only. A call with `--help` is a question, not a wish for a window.
+    if std::env::args_os().len() > 1 {
+        eprintln!(
+            "native-modal-demo takes no arguments: see the top of src/bin/native_modal_demo.rs"
+        );
+        std::process::exit(2);
+    }
     let demo = DemoEnv::read();
     #[cfg(all(feature = "modal-demo-snapshot", target_os = "linux"))]
     if env("GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS") == "1" {
