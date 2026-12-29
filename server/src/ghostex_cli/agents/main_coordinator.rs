@@ -119,7 +119,7 @@ fn find_joined_main(args: &Arguments, project_id: &str) -> Option<(Value, Option
         return None;
     }
     let answer = call_gxserver_rpc(
-        crate::coordinators::joined_main::JOINED_MAIN_ENDPOINT,
+        crate::coordinators::JOINED_MAIN_ENDPOINT,
         &json!({ "projectId": project_id }),
         &args.flags,
     )

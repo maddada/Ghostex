@@ -580,14 +580,10 @@ pub(super) fn launch_settings_for(rows: &[Value], agent_id: &str) -> Value {
 /// Every project of this computer with its one main coordinator, on whichever computer it is
 /// (coordinators/joined_main.rs). Empty from a gxserver that can't say.
 fn joined_mains(flags: &Flags) -> Vec<Value> {
-    call_gxserver_rpc(
-        crate::coordinators::joined_main::JOINED_MAIN_ENDPOINT,
-        &json!({}),
-        flags,
-    )
-    .ok()
-    .and_then(|answer| answer["projects"].as_array().cloned())
-    .unwrap_or_default()
+    call_gxserver_rpc(crate::coordinators::JOINED_MAIN_ENDPOINT, &json!({}), flags)
+        .ok()
+        .and_then(|answer| answer["projects"].as_array().cloned())
+        .unwrap_or_default()
 }
 
 /// Leaves `isMainCoordinator` only on the coordinators that lead their whole project, and names the

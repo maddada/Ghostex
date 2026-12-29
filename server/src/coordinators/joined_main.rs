@@ -26,7 +26,7 @@ use crate::ids::create_global_session_ref;
 use crate::server::{read_cached_full_presentation_snapshot_in_sequence, AppState};
 
 /// `{ projectId? }`: the main coordinator of each project of this computer (or of that one).
-pub(crate) const JOINED_MAIN_ENDPOINT: &str = "/api/readJoinedMainCoordinators";
+pub const JOINED_MAIN_ENDPOINT: &str = "/api/readJoinedMainCoordinators";
 
 /// A computer that takes longer counts as away.
 const ANSWER_WITHIN: Duration = Duration::from_secs(8);

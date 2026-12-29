@@ -250,6 +250,7 @@ mod tests {
     fn only_the_users_pick_has_a_time() {
         let temp = tempfile::tempdir().unwrap();
         let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        crate::storage::initialize_gxserver_storage(&paths).unwrap();
         let db = crate::storage::open_gxserver_database(&paths).unwrap();
         let repository = DomainRepository::new(&db, "S1a");
         let project = repository
