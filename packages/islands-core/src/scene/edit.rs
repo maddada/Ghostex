@@ -116,6 +116,10 @@ impl Scene {
         }
         let (from, to) = (self.lanes.at(), to as usize);
         let changed = from != to;
+        if changed {
+            // The gap that is held belongs to the lane that goes out of view.
+            self.resize_drop();
+        }
         self.jump(from, to);
         self.lanes.go(to);
         self.lane_pos.to(to as f32);
