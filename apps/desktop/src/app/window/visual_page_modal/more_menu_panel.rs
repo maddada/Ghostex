@@ -39,8 +39,9 @@ const HEADING_HEIGHT: f32 = 24.0;
 const SEPARATOR_HEIGHT: f32 = 9.0;
 const ROW_PADDING_X: f32 = 10.0;
 /// What a row of a menu with arrows has besides its label: border and inset, its padding, icon,
-/// letter and arrow, and the gaps between them.
-const BESIDE_LABEL: f32 = 2.0 + 2.0 * (MENU_PADDING + ROW_PADDING_X) + 16.0 + 18.0 + 14.0 + 24.0;
+/// letter and arrow, the gaps between them, and some air, so a name that just fits is not cut.
+const BESIDE_LABEL: f32 =
+    2.0 + 2.0 * (MENU_PADDING + ROW_PADDING_X) + 16.0 + 18.0 + 14.0 + 24.0 + 6.0;
 /// The most the menu widens for the sender's name.
 const MENU_WIDTH_MOST: f32 = 320.0;
 
