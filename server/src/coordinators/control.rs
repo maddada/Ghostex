@@ -147,6 +147,14 @@ pub(crate) struct Draft {
     /// which case stored rules remain untouched (W218 review M2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing_rules: Option<Vec<super::standing_rules::StandingRule>>,
+    /// Project-level shared memory notes (`PM1`, `PM2`, ...) inherited by every coordinator in
+    /// the project (MEM-1). `None` when omitted by an older client, leaving shared memory intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_memory: Option<Vec<String>>,
+    /// Project-level shared Standing Rules (`PSR1`, `PSR2`, ...) inherited by every coordinator
+    /// in the project (MEM-1). `None` when omitted by an older client, leaving shared rules intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_standing_rules: Option<Vec<super::standing_rules::StandingRule>>,
 }
 impl Draft {
     fn parse(v: &Value) -> Result<Self> {
@@ -155,6 +163,22 @@ impl Draft {
         d.config.validate()?;
         if let Some(rules) = d.standing_rules.take() {
             d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules)?);
+        }
+        if let Some(rules) = d.shared_standing_rules.take() {
+            d.shared_standing_rules = Some(super::standing_rules::validate_standing_rules(&rules)?);
+        }
+        if let Some(shared) = &d.shared_memory {
+            if shared.len() > super::project_shared::PROJECT_SHARED_MEMORY_MAX_NOTES
+                || shared.iter().any(|m| {
+                    m.trim().is_empty() || m.chars().count() > COORDINATOR_MEMORY_NOTE_MAX_CHARS
+                })
+            {
+                return Err(bad(format!(
+                    "Shared project memory holds at most {} notes, each 1–{} characters.",
+                    super::project_shared::PROJECT_SHARED_MEMORY_MAX_NOTES,
+                    COORDINATOR_MEMORY_NOTE_MAX_CHARS
+                )));
+            }
         }
         if d.goal.chars().count() > COORDINATOR_GOAL_MAX_CHARS
             || d.instructions.chars().count() > COORDINATOR_INSTRUCTIONS_MAX_CHARS
@@ -196,6 +220,13 @@ fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
         memory: c.memory.into_iter().map(|n| n.text).collect(),
         first_request: row["firstRequest"].as_str().unwrap_or_default().into(),
         standing_rules: Some(super::standing_rules::read_standing_rules(db, k)),
+        shared_memory: Some(
+            super::project_shared::read_shared_memory(db, &k.0)
+                .into_iter()
+                .map(|n| n.text)
+                .collect(),
+        ),
+        shared_standing_rules: Some(super::project_shared::read_shared_standing_rules(db, &k.0)),
     })
 }
 pub(crate) fn validate_create(v: &Value) -> Result<Draft> {
@@ -210,18 +241,43 @@ fn save_with_stale_tags(
     k: &SessionKey,
     d: &Draft,
     from_proposal: bool,
-) -> Result<Vec<String>> {
+) -> Result<Vec<(String, String)>> {
     let mut c = read_coordinator(db, &k.0, &k.1)?.ok_or_else(|| bad("Coordinator not found."))?;
     let update = json!({"goal":d.goal,"instructions":d.instructions,"memory":d.memory});
-    super::endpoint::apply_update(&mut c, update.as_object().unwrap())?;
+    super::endpoint::apply_update(db, &mut c, update.as_object().unwrap())?;
     write_coordinator(db, &c)?;
-    let stale_tags = if let Some(rules) = &d.standing_rules {
-        super::standing_rules::save_owner_standing_rules(db, k, rules.clone(), from_proposal)?.1
+    let mut stale_tags: Vec<(String, String)> = if let Some(rules) = &d.standing_rules {
+        super::standing_rules::save_owner_standing_rules(db, k, rules.clone(), from_proposal)?
+            .1
+            .into_iter()
+            .map(|tag| (tag, String::new()))
+            .collect()
     } else {
         Vec::new()
     };
+    if let Some(shared_notes) = &d.shared_memory {
+        super::project_shared::save_owner_shared_memory(db, &k.0, shared_notes)?;
+    }
+    if let Some(shared_rules) = &d.shared_standing_rules {
+        let (_, shared_stale) = super::project_shared::save_owner_shared_standing_rules(
+            db,
+            &k.0,
+            shared_rules.clone(),
+            from_proposal,
+        )?;
+        stale_tags.extend(shared_stale);
+    }
     write_config(db, k, &d.config, &d.first_request)?;
     Ok(stale_tags)
+}
+
+fn stale_confirm_tags_json(stale_tags: Vec<(String, String)>) -> Value {
+    Value::Array(
+        stale_tags
+            .into_iter()
+            .map(|(tag, session_id)| json!({ "tag": tag, "sessionId": session_id }))
+            .collect(),
+    )
 }
 fn write_config(
     db: &Connection,
@@ -316,7 +372,14 @@ pub(crate) fn handle(
     );
     let op = text(params, "op");
     let agent = caller == Some((k.0.as_str(), k.1.as_str())) && !k.1.is_empty();
+    // CDXC:Coordinators 2026-12-27 WK-5: sibling sessions/coordinators in the same project may
+    // inspect another coordinator's Control panel read-only (`show`, `read`, `ruleList`,
+    // `changes`) without being able to mutate or propose edits on it.
+    let same_project_reader = caller.is_some_and(|(proj, _)| proj == k.0.as_str())
+        && !k.1.is_empty()
+        && matches!(op, "show" | "read" | "ruleList" | "changes");
     if !own
+        && !same_project_reader
         && !(agent
             && matches!(
                 op,
@@ -333,11 +396,17 @@ pub(crate) fn handle(
             ))
     {
         if matches!(op, "set" | "undo") {
-            return Err(bad("Not changed. A coordinator can only change its own Control panel. The user can change any of them, in that coordinator's Control panel or from their own terminal."));
+            return Err(Error {
+                code: "forbidden",
+                message: "Not changed. A coordinator can only change its own Control panel. The user can change any of them, in that coordinator's Control panel or from their own terminal.".to_string(),
+            });
         }
-        return Err(bad(
-            "Only the user can apply changes. A coordinator can propose edits to its own panel.",
-        ));
+        return Err(Error {
+            code: "forbidden",
+            message:
+                "Only the user can apply changes. A coordinator can propose edits to its own panel."
+                    .to_string(),
+        });
     }
     // An open panel asks this every few seconds, so it skips the computers and models below.
     if op == "stamp" {
@@ -454,40 +523,83 @@ pub(crate) fn handle(
                 return Ok(answer);
             }
             "ruleList" => {
+                let shared_rules = super::project_shared::read_shared_standing_rules(db, &k.0);
+                let shared_rev = super::project_shared::shared_rules_revision_of(&shared_rules);
                 return Ok(json!({
                     "rules": super::standing_rules::read_standing_rules(db, &k),
+                    "sharedRules": shared_rules,
+                    "sharedRulesRevision": shared_rev,
                     "hardGuards": super::standing_rules::STANDING_RULE_HARD_GUARDS,
                 }));
             }
             "ruleAdd" if !k.1.is_empty() => {
                 let when = super::standing_rules::RuleTrigger::parse(text(params, "when"))?;
                 let rule_text = text(params, "text");
-                let (rule, needs_confirm) =
-                    super::standing_rules::add_standing_rule(db, &k, when, rule_text, own)?;
+                let is_shared = params.get("shared").and_then(Value::as_bool) == Some(true);
+                let (rule, needs_confirm) = if is_shared {
+                    super::project_shared::add_shared_standing_rule(db, &k.0, when, rule_text, own)?
+                } else {
+                    super::standing_rules::add_standing_rule(db, &k, when, rule_text, own)?
+                };
                 return Ok(json!({
                     "rule": rule,
+                    "shared": is_shared,
                     "needsConfirm": needs_confirm,
                     "active": !needs_confirm,
                 }));
             }
             "ruleRemove" if !k.1.is_empty() => {
                 let selector = text(params, "id");
-                let removed = super::standing_rules::remove_standing_rule(db, &k, selector, own)?;
+                let is_shared = params.get("shared").and_then(Value::as_bool) == Some(true)
+                    || selector.to_ascii_uppercase().starts_with("PSR");
+                let removed = if is_shared {
+                    super::project_shared::remove_shared_standing_rule(db, &k.0, selector, own)?
+                } else {
+                    super::standing_rules::remove_standing_rule(db, &k, selector, own)?
+                };
                 return Ok(json!({
                     "removed": removed,
+                    "shared": is_shared,
                 }));
             }
             "ruleSave" if own && !k.1.is_empty() => {
+                let is_shared = params.get("shared").and_then(Value::as_bool) == Some(true);
                 let raw = params
                     .get("rules")
                     .ok_or_else(|| bad("Missing rules list."))?;
                 let parsed = super::standing_rules::parse_standing_rules_value(raw)?;
+                if is_shared {
+                    let expected_rev = params
+                        .get("expectedRevision")
+                        .or_else(|| params.get("sharedStandingRulesRevision"))
+                        .and_then(Value::as_str);
+                    let (saved, stale_tags, next_rev) =
+                        super::project_shared::save_owner_shared_standing_rules_checked(
+                            db,
+                            &k.0,
+                            parsed,
+                            false,
+                            expected_rev,
+                        )?;
+                    return Ok(json!({
+                        "rules": saved,
+                        "shared": true,
+                        "sharedRulesRevision": next_rev,
+                        "saved": true,
+                        "_staleConfirmTags": stale_confirm_tags_json(stale_tags),
+                    }));
+                }
                 let (saved, stale_tags) =
                     super::standing_rules::save_owner_standing_rules(db, &k, parsed, false)?;
+                let stale_pairs: Vec<(String, String)> = stale_tags
+                    .into_iter()
+                    .map(|tag| (tag, String::new()))
+                    .collect();
                 return Ok(json!({
                     "rules": saved,
+                    "shared": false,
                     "saved": true,
-                    "_staleConfirmTags": stale_tags,
+                    "_staleConfirmTags": stale_confirm_tags_json(stale_pairs),
                 }));
             }
             "preview" if own => {
@@ -540,9 +652,9 @@ pub(crate) fn handle(
                         .and_then(Value::as_object)
                         .ok_or_else(|| bad("Supply a JSON object of changed fields."))?;
                     for (key, v) in patch {
-                        if key == "standingRules" {
+                        if key == "standingRules" || key == "sharedStandingRules" {
                             return Err(bad(
-                                "Use `ghostex coordinator rule add` to propose a standing rule so the user gets a 1-click confirmation card.",
+                                "Use `ghostex coordinator rule add [--shared]` to propose a standing rule so the user gets a 1-click confirmation card.",
                             ));
                         }
                         if key == "config" {
@@ -575,6 +687,11 @@ pub(crate) fn handle(
                     if let Some(rules) = next.standing_rules.as_mut() {
                         super::standing_rules::sanitize_agent_proposed_rules(db, &k, rules);
                     }
+                    if let Some(rules) = next.shared_standing_rules.as_mut() {
+                        super::project_shared::sanitize_agent_proposed_shared_rules(
+                            db, &k.0, rules,
+                        );
+                    }
                     let id = uuid::Uuid::new_v4().to_string();
                     write_metadata(
                         db,
@@ -602,7 +719,7 @@ pub(crate) fn handle(
                     direct::stamp(&saved_draft, &saved_row, &json!({}), &defaults, db, &k)?;
                 return Ok(json!({
                     "saved": true,
-                    "_staleConfirmTags": stale_tags,
+                    "_staleConfirmTags": stale_confirm_tags_json(stale_tags),
                     "draft": saved_draft,
                     "revision": next_rev,
                     "stamp": next_stamp,
@@ -640,7 +757,9 @@ pub(crate) fn handle(
         Ok(response)
     };
     // Before the read, so the revision it returns already counts the new card's tag.
-    if matches!(op, "read" | "show" | "ruleList") {
+    // Skip for read-only sibling coordinator inspections so a sibling read never mutates the
+    // target coordinator's board or rule store (WK-5).
+    if !same_project_reader && matches!(op, "read" | "show" | "ruleList") {
         post_missing_confirm_cards(state, db, repo, &k);
     }
     let mut answer = if matches!(
@@ -654,13 +773,24 @@ pub(crate) fn handle(
     // Post-transaction Inbox/chat 1-click confirmation card management (`smart-confirm`, W181).
     if op == "ruleAdd" && answer["needsConfirm"] == true {
         let rule_id = text_of(&answer["rule"]["id"]);
-        match post_confirm_card(state, db, repo, &k, &rule_id) {
-            Ok(tag) => {
+        let is_shared = answer["shared"] == true;
+        match post_confirm_card(state, db, repo, &k, &rule_id, is_shared) {
+            Ok((tag, confirm_session_id, already_existed)) => {
                 answer["confirmTag"] = json!(tag);
                 answer["rule"]["confirmTag"] = json!(tag);
-                answer["message"] = json!(
+                if is_shared {
+                    let sid = if confirm_session_id.is_empty() {
+                        k.1.as_str()
+                    } else {
+                        confirm_session_id.as_str()
+                    };
+                    answer["rule"]["confirmSessionId"] = json!(sid);
+                }
+                answer["message"] = json!(if already_existed {
+                    "Confirmation card is already open in chat and Inbox. Rule activates once the user clicks Confirm rule."
+                } else {
                     "Confirmation card posted in chat and Inbox. Rule activates once the user clicks Confirm rule."
-                );
+                });
             }
             Err(error) => {
                 answer["confirmError"] = json!(error.message);
@@ -674,18 +804,38 @@ pub(crate) fn handle(
             .as_str()
             .filter(|s| !s.is_empty())
         {
-            let _ = crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, &k.1, tag);
+            let target_sid = if answer["shared"] == true {
+                answer["removed"]["confirmSessionId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(k.1.as_str())
+            } else {
+                k.1.as_str()
+            };
+            let _ =
+                crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, target_sid, tag);
         }
     } else if let Some(obj) = answer.as_object_mut() {
         if let Some(stale) = obj.remove("_staleConfirmTags") {
-            for tag in stale
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                let _ =
-                    crate::session_needs_you::drop_ghostex_item(state, db, repo, &k.0, &k.1, tag);
+            for entry in stale.as_array().into_iter().flatten() {
+                if let Some(tag) = entry.as_str().filter(|s| !s.is_empty()) {
+                    let _ = crate::session_needs_you::drop_ghostex_item(
+                        state, db, repo, &k.0, &k.1, tag,
+                    );
+                } else if let Some(tag) = entry
+                    .get("tag")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    let target_sid = entry
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(k.1.as_str());
+                    let _ = crate::session_needs_you::drop_ghostex_item(
+                        state, db, repo, &k.0, target_sid, tag,
+                    );
+                }
             }
         }
     }
@@ -696,25 +846,31 @@ fn text_of(value: &Value) -> String {
 }
 
 /// Posts the "Save standing rule?" card of a pending rule and records its tag on the rule, or
-/// returns the tag of the card it already has.
+/// returns `(tag, confirm_session_id, already_existed)` of the card it already has.
 fn post_confirm_card(
     state: &AppState,
     db: &Connection,
     repo: &DomainRepository<'_>,
     k: &SessionKey,
     rule_id: &str,
-) -> Result<String> {
+    shared: bool,
+) -> Result<(String, String, bool)> {
     // Two requests at once must not post two cards for one rule.
     static POSTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _posting = POSTING
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let rule = super::standing_rules::read_standing_rules(db, k)
+    let rules = if shared {
+        super::project_shared::read_shared_standing_rules(db, &k.0)
+    } else {
+        super::standing_rules::read_standing_rules(db, k)
+    };
+    let rule = rules
         .into_iter()
         .find(|rule| !rule.confirmed && rule.id == rule_id)
         .ok_or_else(|| bad("This standing rule no longer waits for confirmation."))?;
     if !rule.confirm_tag.is_empty() {
-        return Ok(rule.confirm_tag);
+        return Ok((rule.confirm_tag, rule.confirm_session_id, true));
     }
     let tag = crate::session_needs_you::add_ghostex_question_item(
         state,
@@ -723,12 +879,17 @@ fn post_confirm_card(
         &k.0,
         &k.1,
         "Save standing rule?",
-        &super::standing_rules::confirm_card_detail(&rule),
+        &super::standing_rules::confirm_card_detail_for(&rule, shared),
         &["Confirm rule", "Reject"],
         "Confirm rule",
     )?;
-    super::standing_rules::attach_confirm_tag(db, k, rule_id, &tag);
-    Ok(tag)
+    if shared {
+        super::project_shared::attach_shared_confirm_tag(db, &k.0, &k.1, rule_id, &tag);
+        Ok((tag, k.1.clone(), false))
+    } else {
+        super::standing_rules::attach_confirm_tag(db, k, rule_id, &tag);
+        Ok((tag, String::new(), false))
+    }
 }
 
 /// Posts the card of every pending rule that has none: one refused by 13.7.0 and older (#1884),
@@ -741,7 +902,14 @@ fn post_missing_confirm_cards(
 ) {
     for rule in super::standing_rules::read_standing_rules(db, k) {
         if !rule.confirmed && rule.confirm_tag.is_empty() {
-            let _ = post_confirm_card(state, db, repo, k, &rule.id);
+            let _ = post_confirm_card(state, db, repo, k, &rule.id, false);
+        }
+    }
+    if !k.0.is_empty() && !k.1.is_empty() {
+        for rule in super::project_shared::read_shared_standing_rules(db, &k.0) {
+            if !rule.confirmed && rule.confirm_tag.is_empty() {
+                let _ = post_confirm_card(state, db, repo, k, &rule.id, true);
+            }
         }
     }
 }

@@ -52,7 +52,6 @@ How to use this file:
 
 ### Chat
 
-- **Default view for compatible agents** `preferredAgentInterface` (one of terminal | chat; default chat): Automatically switch to chat as soon as Ghostex detects that an agent session supports it. Option labels: terminal = Terminal, chat = Chat.
 - **Picking a model** `chatModelPickScope` (one of default | session; default default): What picking a model or reasoning effort in a chat's model picker does: make it the default for new chats too, or change it for this chat only. Right-click a pick (on the phone, the other button) to do the opposite. Agents that can't keep a pick to one chat always save it as their default. The phone follows this too. Option labels: default = Make it the default, session = This chat only.
 - **Work item topics** `workItemTopics` (boolean, default false) [power user flag]: Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch.
 - **Tips on new chats** `newChatTips` (boolean, default true): Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off.
@@ -523,9 +522,9 @@ How to use this file:
 
 ### Configuration
 
-- **Accounts, usage stats and automatic continuation** `accounts` (Settings UI row without a settings key; use `ghostex settings open`): Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.
+- **Accounts, usage stats and automatic continuation** `accounts` (Settings UI row without a settings key; use `ghostex settings open`): Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, pause or resume an account, what needs you, new chats start on, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.
 - **Account usage in the sidebar** `accountTitlebarUsage` (Settings UI row without a settings key; use `ghostex settings open`): Show or hide usage stats for saved Claude, Codex, Grok Build, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.
-- **Continue on Opus when Fable runs out** `claudeFableFallbackToOpus` (boolean, default true) [not agent-writable]: When a Claude session on Fable hits its limit and no account with Auto-switch on has Fable usage left, Ghostex continues it on Opus, at the same effort, on an account that has room. It never picks an account set to manual only, and it stays on Opus until you pick Fable again.
+- **Continue on Opus when Fable runs out** `claudeFableFallbackToOpus` (boolean, default true) [not agent-writable]: When a Claude session on Fable hits its limit and no account set to Automatically has Fable usage left, Ghostex continues it on Opus, at the same effort, on an account that has room. It never picks an account set to manual only, and it stays on Opus until you pick Fable again.
 - **Auto-redeem expiring Claude resets** `claudeAutoRedeemExpiringResets` (boolean, default false) [not agent-writable]: Ghostex automatically uses a banked Claude reset 5 minutes before it expires, so it isn't lost.
 - **Also use expiring Claude resets at a limit** `claudeAutoRedeemResetsAtLimit` (boolean, default false) [power user flag, not agent-writable]: When you hit a Claude usage limit and a banked reset expires within 24 hours, Ghostex automatically uses it right away instead of waiting for its last 5 minutes. Needs Auto-redeem expiring Claude resets.
 - **Auto-redeem expiring Codex resets** `codexAutoRedeemExpiringResets` (boolean, default false) [not agent-writable]: Ghostex automatically uses a banked Codex reset 5 minutes before it expires, so it isn't lost.
@@ -562,49 +561,43 @@ How to use this file:
 - **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
 ## Agent Permissions (tab `permissions`)
 
-### Default level
+### How much agents may do
 
 - **Permission level** `agentPermissionLevel` (text, default ask-risky): How every agent on this computer asks before acting. Ask for everything: agents ask before edits, commands and leaving plan mode. Ask for risky things (the default): agents edit, build and test in the project and trust its folders; risky commands still ask. Skip permissions: agents do everything without asking, delete commands are checked by the supervisor model first, and turning it on shows a notice and asks for Touch ID, Windows Hello or your password once. Changing a switch below shows Custom. Pairing, Easy Connect, Collab and private secret cards always ask. Agents can lower the level but never raise it.
-### Delete commands
-
-- **Check delete commands with the supervisor** `agentCheckDeletesWithSupervisor` (boolean, default false): In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.
-- **Supervisor model** `permissionsSupervisor` (Settings UI row without a settings key; use `ghostex settings open`): The model that checks delete commands. It is the same supervisor Autopilot uses; change it under Settings > Autopilot > Advanced.
-### Everyday auto-approvals
+### Fine-tune this level
 
 - **Trust project and worktree folders** `trustProjectFoldersAutomatically` (boolean, default false): Mark each project and worktree folder as trusted before its agent starts, so no session stops at a "Do you trust this folder?" question. On with Ask for risky things and Skip permissions.
-- **Switch from plan mode to edit mode** `agentApprovePlanExit` (boolean, default false): Approve an agent's "Ready to code?" request at once in Native chats on Skip permissions, instead of showing the card.
 - **Open preview pages in the Browser** `permissionsOpenPages` (Settings UI row without a settings key; use `ghostex settings open`): Let agents open and switch Browser pages without asking. The same switch as Settings > Browser.
 - **Let read-only helper threads leave plan mode** `autopilotReadOnlyLeavePlan` (Settings UI row without a settings key; use `ghostex settings open`): Off by default. When on, a read-only helper's request to stop planning and start changing files is approved instead of keeping it in plan mode.
-### GBots
-
-- **GBot levels** `permissionsGbotLevels` (Settings UI row without a settings key; use `ghostex settings open`): How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.
-### Overrides
+- **Check delete commands with the supervisor** `agentCheckDeletesWithSupervisor` (boolean, default false): In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.
+- **Supervisor model** `permissionsSupervisor` (Settings UI row without a settings key; use `ghostex settings open`): The model that checks delete commands. It is the same supervisor Autopilot uses; change it under Settings > Autopilot > Advanced.
+- **Switch from plan mode to edit mode** `agentApprovePlanExit` (boolean, default false): Approve an agent's "Ready to code?" request at once in Native chats on Skip permissions, instead of showing the card.
+### Exceptions
 
 - **Project levels** `agentPermissionLevelProjects` (structured value; change it in Settings, not with `ghostex settings set`): Give a project its own level; its worktrees follow it. Projects without one use this computer's level.
-- **Agent modes** `permissionsAgentModes` (Settings UI row without a settings key; use `ghostex settings open`): An agent's own permission mode, set in its row under Settings > Agents, wins over the level for that agent.
-### Protected folders and extra guardrails
+- **GBot levels** `permissionsGbotLevels` (Settings UI row without a settings key; use `ghostex settings open`): How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions) or pick This computer's level to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.
+- **Agent modes** `permissionsAgentModes` (Settings UI row without a settings key; use `ghostex settings open`): An agent's own answer, set with What it may do on Settings > Agents, wins over the level for that agent.
+### While Autopilot answers for you
 
-- **Folders agents can't read in your home folder** `permissionsHomeFolders` (Settings UI row without a settings key; use `ghostex settings open`): Set under Settings > Agents > Home folder.
-- **Connectors rules** `permissionsConnectors` (Settings UI row without a settings key; use `ghostex settings open`): What agents may do through your connected apps is set under Settings > Connectors.
-- **Hard limits** `autopilotHardLimits` (Settings UI row without a settings key; use `ghostex settings open`): Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.
+- **Steps you allow** `autopilotHardLimits` (Settings UI row without a settings key; use `ghostex settings open`): Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.
 - **Allowed folders** `autopilotAllowedFolders` (Settings UI row without a settings key; use `ghostex settings open`): Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove.
 - **GitHub commands** `autopilotGhCommands` (Settings UI row without a settings key; use `ghostex settings open`): What Autopilot does with GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor, or Hold the risky ones. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.
-### Changes by agents
+### What agents did
 
 - **Changes by agents** `agentChanges` (Settings UI row without a settings key; use `ghostex settings open`): What agents changed in Ghostex on this computer, newest first: settings, features, extensions, models, projects, Spaces and Control panel switches. Each says which chat did it and when, with Undo. `ghostex changes` reads the same list.
-### Approvals for this computer
+- **Activity log check** `securityLogCheck` (Settings UI row without a settings key; use `ghostex settings open`): Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.
+- **Activity log** `securityLog` (Settings UI row without a settings key; use `ghostex settings open`): Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.
+### What always asks you
 
 - **Approve with** `approvalsRequirePresence` (boolean, default false): One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.
-### What still asks
+- **What always asks you** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.
+### Set on other pages
 
-- **What still asks** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.
+- **Folders agents can't read in your home folder** `permissionsHomeFolders` (Settings UI row without a settings key; use `ghostex settings open`): Set under Settings > Agents > Home folder.
+- **Connected apps** `permissionsConnectors` (Settings UI row without a settings key; use `ghostex settings open`): What agents may do through your connected apps is set under Settings > Connectors.
 ### Ghostex in permission prompts
 
 - **Ghostex Server and Ghostex Sessions** `helperNames` (Settings UI row without a settings key; use `ghostex settings open`): The names macOS and Windows show when Ghostex's helpers ask for a permission. Ghostex Server is Ghostex's background service (your projects, phone and other computers). Ghostex Sessions keeps your terminals and agents running, and anything run in a session asks through it. Rows named zmx or gxserver in Privacy & Security are from Ghostex before 10.46 and can be removed. Keep Awake and Remote Login ask for your password in a dialog that names Ghostex. Only on macOS and Windows.
-### Activity log
-
-- **Activity log check** `securityLogCheck` (Settings UI row without a settings key; use `ghostex settings open`): Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.
-- **Activity log** `securityLog` (Settings UI row without a settings key; use `ghostex settings open`): Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.
 ## Autopilot (tab `autopilot`)
 
 ### Autopilot
@@ -646,19 +639,20 @@ How to use this file:
 
 ### Agent roles
 
-- **Default agent** `defaultAgentId` (text, default (empty)): New chats start with this agent, in every project where you haven't picked another one.
-- **Agent for Ghostex's own prompts** `defaultPromptAgent` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here.
-- **Remember the agent you pick** `newSessionAgentScope` (one of project | space | everywhere; default project) [power user flag]: Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent. Option labels: project = Per project, space = Per Space, everywhere = Everywhere.
-- **Agent for Ghostex's own prompts** `defaultPromptAgentId` (text, default claude) [power user flag]: Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with Default agent (defaultAgentId) until it is set to another one. Use an id from the configured agents.
-### Agents
+- **New chats start with** `defaultAgentId` (text, default (empty)): The default agent: new chats start with it, in every project where you haven't picked another one.
+- **Agent for Ghostex's own prompts** `defaultPromptAgent` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with the agent new chats start with, until you pick another one here.
+- **Remember the agent you pick** `newSessionAgentScope` (one of project | space | everywhere; default project) [power user flag]: Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your default agent. Option labels: project = Per project, space = Per Space, everywhere = Everywhere.
+- **Agent for Ghostex's own prompts** `defaultPromptAgentId` (text, default claude) [power user flag]: Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with New chats start with (defaultAgentId) until it is set to another one. Use an id from the configured agents.
+### Your agents
 
-- **Turn agents on or off** `agentSwitches` (Settings UI row without a settings key; use `ghostex settings open`): Turn on the agents you use; they appear in a new chat's agent list, a project header's chat menu, and on your phone. Drag to set their order. Agents you turned off but used before stay dimmed in the list; agents you never used wait under More agents. Expand an agent that is on to edit its command, permission mode and default view; a turned-off agent's row keeps only its CLI install and update, Duplicate and, for a custom agent, Delete.
-- **Add custom agent** `addCustomAgent` (Settings UI row without a settings key; use `ghostex settings open`): Add your own command, or a variant of a built-in agent with other flags. Works like gives it that agent's logo, chat view, resume hook and permission handling. Custom agents can be turned off or deleted.
+- **Turn agents on or off** `agentSwitches` (Settings UI row without a settings key; use `ghostex settings open`): Turn on the agents you use; they appear in a new chat's agent list, a project header's chat menu, and on your phone. Drag to set their order. Agents you turned off but used before stay dimmed in the list; agents you never used are under Add an agent. The arrow at the end of an agent's row opens its page with its other settings: long chats, memory, skills, its program and, under Power User Flags, its name and command.
+- **What it may do** `agentPermissionModes` (Settings UI row without a settings key; use `ghostex settings open`): What one agent does without asking you: the same as every agent (Settings > Agent Permissions), Ask for everything, Ask for risky things (Claude Code, Codex and Antigravity) or Skip permissions.
+- **Your own agent** `addCustomAgent` (Settings UI row without a settings key; use `ghostex settings open`): Add your own command, or a variant of a built-in agent with other flags. Works like gives it that agent's logo, chat view, resume hook and permission handling. Custom agents can be turned off or deleted.
 - **Compact idle Claude chats automatically** `claudeIdleCompaction` (boolean, default true): A long Claude chat that has sat idle for almost an hour is compacted automatically, just before it drops out of Claude's cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. It needs a 1-hour cache, and Auto Sleep waits for it. Native chats follow a change at once, Terminal-based ones when you start or reopen them.
-- **Compact Claude Code chats above** `claudeCodeIdleCompactAbove` (one of inherit | 100000 | 200000 | 300000 | 400000 | 500000; default inherit): The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under Defaults. In Claude Code's row, shown while its Compact idle chats is on. Applies to Claude sessions started or resumed after you change it. Option labels: inherit = Inherit, 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
+- **Compact Claude Code chats above** `claudeCodeIdleCompactAbove` (one of inherit | 100000 | 200000 | 300000 | 400000 | 500000; default inherit): The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under For every agent. On Claude Code's page, shown while its Compact idle chats is on. Applies to Claude sessions started or resumed after you change it. Option labels: inherit = Inherit, 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
 - **Compact workers before giving them more work** `compactWorkersBeforeReturn` (boolean, default true) [power user flag]: When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.
 
-Only workers as big as Compact chats above, under Defaults, are compacted.
+Only workers as big as Compact chats above, under For every agent, are compacted.
 - **Use a 1-hour prompt cache** `claudeOneHourPromptCache` (boolean, default false) [power user flag]: Ask for Claude's 1-hour prompt cache on an API key, Bedrock, Vertex or Foundry, which otherwise get 5 minutes, so idle compaction runs there too. 1-hour cache writes cost more than 5-minute ones. A subscription already gets 1 hour.
 - **Suggested prompts** `claudePromptSuggestions` (boolean, default true) [power user flag]: After each reply in a Native chat, Claude guesses your next message: the empty chat box shows it as faint text (Tab puts it in the box). Ghostex turns them on or off for its Claude chats, whatever Claude Code's own setting says. Turning it off hides them right away; turning it on applies to Claude sessions started or resumed after you change it.
 - **Claude in Chrome** `claudeInChrome` (boolean, default true) [power user flag]: Claude Code chats this computer starts get the Chrome browser tools, Native and Terminal-based, on every account, whatever Claude Code's own setting says. They work while Chrome runs with the Claude in Chrome extension; without it, chats start and work as usual. Once turned off, only you can turn it back on, here in Settings. Applies to Claude sessions started or resumed after you change it.
@@ -666,27 +660,30 @@ Only workers as big as Compact chats above, under Defaults, are compacted.
 - **Status line command** `chatStatusLineCommand` (text, default (empty)) [power user flag, not agent-writable]: The command to run. It runs like a Claude Code statusLine command: in the agent's own environment, with Claude's status JSON on stdin, at most once every 5 seconds per chat. Changes take effect when you press Save or Enter; Escape puts back the saved one. Claude sessions only.
 - **Claude memory** `claudeMemory` (Settings UI row without a settings key; use `ghostex settings open`): Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.
 
-In Claude Code's row. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.
+On Claude Code's page. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the agent's row says so.
 - **Codex memories** `codexMemory` (Settings UI row without a settings key; use `ghostex settings open`): Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.
 
-In Codex's row. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.
+On Codex's page. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the agent's row says so.
 - **Compact idle Antigravity chats automatically** `antigravityIdleCompaction` (boolean, default true) [power user flag]: A long Antigravity chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.
-- **Compact Antigravity chats above** `antigravityIdleCompactAbove` (one of inherit | 100000 | 200000 | 300000 | 400000 | 500000; default inherit) [power user flag]: The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under Defaults. In Antigravity's row, shown while its Compact idle chats is on. Option labels: inherit = Inherit, 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
+- **Compact Antigravity chats above** `antigravityIdleCompactAbove` (one of inherit | 100000 | 200000 | 300000 | 400000 | 500000; default inherit) [power user flag]: The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under For every agent. On Antigravity's page, shown while its Compact idle chats is on. Option labels: inherit = Inherit, 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
 - **Compact idle OpenCode chats automatically** `opencodeIdleCompaction` (boolean, default true) [power user flag]: A long OpenCode chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.
-- **Compact OpenCode chats above** `opencodeIdleCompactAbove` (one of inherit | 100000 | 200000 | 300000 | 400000 | 500000; default inherit) [power user flag]: The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults. In OpenCode's row, shown while its Compact idle chats is on. Option labels: inherit = Inherit, 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
+- **Compact OpenCode chats above** `opencodeIdleCompactAbove` (one of inherit | 100000 | 200000 | 300000 | 400000 | 500000; default inherit) [power user flag]: The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under For every agent. On OpenCode's page, shown while its Compact idle chats is on. Option labels: inherit = Inherit, 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
 - **Compact idle Grok Build chats automatically** `grokIdleCompaction` (boolean, default true) [power user flag]: A long Grok Build chat that has sat idle for 25 minutes is compacted automatically, before it drops out of the cache, so your next message costs less. The chat says when this happened, and the three dots there turn it off. Only chats at or above its Compact chats above. Auto Sleep waits for it.
-- **Compact Grok Build chats above** `grokIdleCompactAbove` (one of inherit | 100000 | 200000 | 300000 | 400000 | 500000; default inherit) [power user flag]: The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults. In Grok Build's row, shown while its Compact idle chats is on. Option labels: inherit = Inherit, 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
-- **Messages sent while it works** `piMessagesWhileWorking` (one of steer | followUp; default steer) [power user flag]: What a message you send to a working OMP or Pi does. Steer hands it over at the agent's next step, as Enter does in its own terminal. After yield waits until it finishes its turn. In the row of OMP, Pi and every agent that works like them; one setting for all of them. Option labels: steer = Steer, followUp = After yield.
-- **Session mode** `agentSessionMode` (structured value; change it in Settings, not with `ghostex settings set`): Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.
+- **Compact Grok Build chats above** `grokIdleCompactAbove` (one of inherit | 100000 | 200000 | 300000 | 400000 | 500000; default inherit) [power user flag]: The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under For every agent. On Grok Build's page, shown while its Compact idle chats is on. Option labels: inherit = Inherit, 100000 = 100K, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
+- **Messages sent while it works** `piMessagesWhileWorking` (one of steer | followUp; default steer) [power user flag]: What a message you send to a working OMP or Pi does. Steer hands it over at the agent's next step, as Enter does in its own terminal. After yield waits until it finishes its turn. On the page of OMP, Pi and every agent that works like them; one setting for all of them. Option labels: steer = Steer, followUp = After yield.
+- **Runs as** `agentSessionMode` (structured value; change it in Settings, not with `ghostex settings set`): Session mode: as a normal chat (Native) or in the terminal (Terminal-based). Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.
 
 Terminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.
 - **Show my chats in the Codex app** `codexShowGhostexChats` (boolean, default true): Codex chats you start in Ghostex also show in the Codex app and in codex resume.
 
 Turn it off to keep that list to the chats you started in Codex. New ones, coordinators included, then stay in Ghostex, with the same sign-in, settings and connectors. Chats you already have stay where they are. Codex reads its memories in them but doesn't learn from them. Chats a coordinator's workers start never show there.
+- **Share one Codex between Native chats** `codexSharedByNativeChats` (boolean, default false): Every open Native Codex chat runs a Codex of its own. With this on, they run in one together, which takes much less memory: ten chats took 132 MB instead of 414 MB. If that Codex stops, all of these chats stop with it and come back by themselves.
+
+New, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own. Only on Linux.
 - **Default model** `agentDefaultModels` (structured value; change it in Settings, not with `ghostex settings set`): Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.
 - **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.
-- **Default view per agent** `preferredAgentInterfaceOverrides` (structured value; change it in Settings, not with `ghostex settings set`): Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.
-### Defaults
+- **Opens as** `preferredAgentInterfaceOverrides` (structured value; change it in Settings, not with `ghostex settings set`): Default view per agent. Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.
+### For every agent
 
 - **Follow new model versions** `agentModelsFollowNewest` (boolean, default true): Your Default model, the last model you picked in chat, and the models saved for coordinators, Autopilot, automations, GBots and titles start on the newest version of that model your agent offers, such as Opus 5.6 for Opus 5.5. 1M context and effort stay. Chats already running or resumed keep their model, and a model you type with /model or --model runs as typed.
 - **Lean Codex workers** `leanCodexWorkers` (boolean, default false) [power user flag]: Codex threads a coordinator starts, and Codex sessions another session starts to report to it, run without Codex's own computer use, browser use, image generation, apps and plugins, so each request is about 12% smaller and they start faster. Sessions you start yourself keep all of them. Applies to sessions started or resumed after you change it.
@@ -694,9 +691,10 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Offer to compact before sending** `compactBeforeSendingAbove` (one of auto | 200000 | 300000 | 400000 | 500000; default auto): After a long break the agent reads the whole chat again, so sending to a big chat offers to compact it first. Automatic goes by the size each agent compacts at by itself. For Claude that is 367K in a 1M chat. For the other agents it is 80% of theirs. Or pick a size, or Never. Option labels: auto = Automatic, 200000 = 200K, 300000 = 300K, 400000 = 400K, 500000 = 500K.
 - **Offer to compact before sending: on or off** `offerCompactBeforeSending` (boolean, default true): Whether sending to a big chat after a long break offers to compact it first. Off is Never in the Offer to compact before sending row, and what the card's Don't ask again: Always sets; compactBeforeSendingAbove is the size it asks at.
 - **Agent approvals: Full permissions** `agentAcceptAllEnabled` (boolean, default false): The older switch behind Skip permissions, kept for older Ghostex apps and phones: true while this computer's permission level (Settings > Agent Permissions) is Skip permissions. Set the level instead. Only your own devices can raise it; agents can only lower it.
-### Session resume hooks
+### Agents in the terminal
 
-- **Session resume hooks** `agentResumeHooks` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Claude Code, Codex and OpenCode need no hook: Ghostex follows them from the files they write themselves. Other agents use a hook so Ghostex can capture their native session id and resume the exact conversation after sleep, reload, or app restart. Install one agent's hook from its row, fix every agent that is on with Fix all, install every missing hook with Install all (shown only when a hook is missing), or remove every Ghostex hook with Uninstall all in the ⋯ menu.
+- **Open their chats in** `preferredAgentInterface` (one of terminal | chat; default chat): The default view for compatible agents: Chat switches on automatically as soon as Ghostex detects that an agent session supports it. The terminal stays live in the background. Option labels: terminal = Terminal, chat = Chat.
+- **Pick up where you left off after a restart** `agentResumeHooks` (Settings UI row without a settings key; use `ghostex settings open`): Session resume hooks. Claude Code, Codex and OpenCode need no hook: Ghostex follows them from the files they write themselves. Other agents use a hook so Ghostex can capture their native session id and resume the exact conversation after sleep, reload, or app restart. Install one agent's hook on its own page, every missing one here with Install, or remove every Ghostex hook with Uninstall all in the ⋯ menu.
 ### Home folder
 
 - **Show Ghostex AI on all Spaces** `chiefShowOnAllSpaces` (boolean, default false) [power user flag]: Show Ghostex AI at the top of every Space. Off, it is only at Home, the first Space.
@@ -729,26 +727,29 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Custom background command** `customSessionTitleGenerationCommand` (text, default (empty)) [power user flag]: Custom command run with the prompt on stdin when the Background model is custom. It should print only the answer.
 ## Media Gen (tab `mediaGen`)
 
-### Main computer
+### What it costs
 
-- **Main computer for Media Gen** `mediaGenMainComputer` (Settings UI row without a settings key; use `ghostex settings open`): One computer holds your Media Gen API keys, default models, spending ledger, and gallery. Other computers forward generations there so you only set up once and see all outputs in one gallery.
-### Providers & API keys
+- **Today** `mediaGenDailyCap` (Settings UI row without a settings key; use `ghostex settings open`): What your agents may spend on pictures, videos and sounds in a day, $5 at first. At the limit they ask you before each paid one, until midnight. What your plans make doesn't count.
+- **Ask me before a picture, video or sound costs more than** `mediaGenConfirmAbove` (Settings UI row without a settings key; use `ghostex settings open`): Your agents ask you in the chat before they make one that costs more than this, $0.25 at first.
+### Which model makes it
 
-- **OpenRouter API key** `mediaGenOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image). Supports 1Password op:// references.
-- **Google AI Studio API key** `mediaGenGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.
-- **fal.ai API key** `mediaGenFalKey` (Settings UI row without a settings key; use `ghostex settings open`): Paid per-use key for fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video. Supports 1Password op:// references.
-- **Antigravity worker (agy)** `mediaGenAntigravityWorker` (Settings UI row without a settings key; use `ghostex settings open`): Uses the official agy CLI with built-in Nano Banana image generation. Included in your Antigravity plan ($0 direct API spend).
-- **Codex worker (codex)** `mediaGenCodexWorker` (Settings UI row without a settings key; use `ghostex settings open`): Uses the official codex CLI with built-in GPT Image generation. Included in your ChatGPT / Codex plan ($0 direct API spend).
-### Default models (Main & Secondary)
+- **Pictures** `mediaGenImageModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that comes first, and the one that steps in if it fails. A paid one that steps in is held to your limits, and you see what it cost.
+- **Edits** `mediaGenEditModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that changes a picture you have, and the one that steps in if it fails.
+- **Videos** `mediaGenVideoModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that makes videos, or Ask me each time: you pick one in the chat, with the price of each.
+- **Sounds** `mediaGenAudioModels` (Settings UI row without a settings key; use `ghostex settings open`): The model that makes voices, sound effects and music, and the one that steps in if it fails. When neither can make what you ask for, you pick another one that time.
+### In your plans
 
-- **Image generation** `mediaGenImageModels` (Settings UI row without a settings key; use `ghostex settings open`): Main model and optional secondary fallback if the main model fails. Unset defaults prompt you in chat and save your pick.
-- **Image editing** `mediaGenEditModels` (Settings UI row without a settings key; use `ghostex settings open`): Main model and optional secondary fallback for editing an existing image.
-- **Video generation** `mediaGenVideoModels` (Settings UI row without a settings key; use `ghostex settings open`): Main and secondary video models, or ask with OpenRouter / fal.ai / Google AI Studio options and prices every time.
-### Spending guardrails & gallery
+- **Antigravity** `mediaGenAntigravityWorker` (Settings UI row without a settings key; use `ghostex settings open`): Makes pictures and edits with your Antigravity plan. Costs nothing extra, but counts toward the plan's own limits.
+- **Codex** `mediaGenCodexWorker` (Settings UI row without a settings key; use `ghostex settings open`): Makes pictures, edits and sounds with your ChatGPT plan. Costs nothing extra, but counts toward the plan's own limits.
+### Pay per picture, video or sound
 
-- **Confirm paid calls above ($)** `mediaGenConfirmAbove` (Settings UI row without a settings key; use `ghostex settings open`): Show a confirmation card in chat before running a paid generation estimated above this amount (default $0.25). Plan-included workers never trip this limit.
-- **Daily spending cap ($)** `mediaGenDailyCap` (Settings UI row without a settings key; use `ghostex settings open`): Maximum daily paid Media Gen spend before asking for explicit approval (default $5.00).
-- **Gallery save folder** `mediaGenOutputDir` (Settings UI row without a settings key; use `ghostex settings open`): Where the main computer stores generated images and videos.
+- **OpenRouter** `mediaGenOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): One key for more than 50 models that make pictures, edits, videos and sounds, ElevenLabs too. Paste a key, or the 1Password address (op://) it is read from.
+- **fal.ai** `mediaGenFalKey` (Settings UI row without a settings key; use `ghostex settings open`): Quick FLUX pictures, edits, videos from Kling, Wan and Veo, and ElevenLabs voices, sound effects and music. Paste a key, or the 1Password address (op://) it is read from.
+- **Google AI Studio** `mediaGenGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): Nano Banana pictures and edits, Veo videos, Gemini voices and Lyria music. Google AI Pro and Ultra include some credit each month. Paste a key, or the 1Password address (op://) it is read from.
+### Where everything is kept
+
+- **Computer** `mediaGenMainComputer` (Settings UI row without a settings key; use `ghostex settings open`): One computer keeps your keys, models, limits and pictures. Your other computers use them from there, so you set it up once.
+- **Folder** `mediaGenOutputDir` (Settings UI row without a settings key; use `ghostex settings open`): The folder on that computer for new pictures, videos and sounds.
 ## Integrations (tab `integrations`)
 
 ### Integrations
@@ -792,32 +793,30 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Send to Grok Bot** `grokBotSends` (one of asks | asksAndBlockers | everything; default asksAndBlockers): Which of your agents' notes reach Grok Bot: Asks only (questions and approvals), Asks and blockers (also a blocker only you can clear; the default) or Everything (finished-work notes too). The rest stay in Ghostex: the agent's chat, Needs you and the Work panel. Notes sent within a minute of each other arrive as one summary. Option labels: asks = Asks only, asksAndBlockers = Asks and blockers, everything = Everything.
 ## Cloud Boxes (tab `cloudBoxes`)
 
-### Providers
+### What it costs
+
+- **Daily limit** `cloudBoxesDailyLimit` (Settings UI row without a settings key; use `ghostex settings open`): What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start cost today, and what they may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.
+- **This month** `cloudBoxesSpend` (Settings UI row without a settings key; use `ghostex settings open`): What your Cloud Boxes cost this month, per service and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.
+- **Monthly limit** `cloudBoxesMonthlyCapUsd` (number 0 to 10000 step 1 default 0): Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the limit off.
+### Your boxes
+
+- **Your boxes** `cloudBoxesBoxes` (Settings UI row without a settings key; use `ghostex settings open`): Every box with its state, project and cost: the ones your chats run on, and the ones agents run builds and tests on. Open its chat, stop a box, or delete it; a box with work that isn't pushed asks first.
+### Services
 
 - **Instabox** `cloudBoxesInstabox` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it.
-- **Agent 37** `cloudBoxesAgent37` (Settings UI row without a settings key; use `ghostex settings open`): Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.
 - **Boat** `cloudBoxesBoat` (Settings UI row without a settings key; use `ghostex settings open`): Connect your Boat.dev account: Ghostex asks for your email, opens Boat's page and shows a 6-digit code to type there. Or paste an API key.
+- **Agent 37** `cloudBoxesAgent37` (Settings UI row without a settings key; use `ghostex settings open`): Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.
 - **AgentBox** `agentboxStatus` (Settings UI row without a settings key; use `ghostex settings open`): A free, open-source command that makes boxes in Docker on this computer or on your own server, with no account. Install it here, see its version and whether Docker is running, and run its check.
-### Prices
+- **All prices** `cloudBoxesPrices` (Settings UI row without a settings key; use `ghostex settings open`): What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free. Each service's row shows the price of one normal box.
+### Accounts your boxes may use
 
-- **Prices** `cloudBoxesPrices` (Settings UI row without a settings key; use `ghostex settings open`): What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.
-### Spending
-
-- **This month** `cloudBoxesSpend` (Settings UI row without a settings key; use `ghostex settings open`): What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.
-- **Daily limit** `cloudBoxesDailyLimit` (Settings UI row without a settings key; use `ghostex settings open`): What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.
-- **Monthly cap** `cloudBoxesMonthlyCapUsd` (number 0 to 10000 step 1 default 0): Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off.
-### Stopping and deleting
+- **Claude on cloud boxes** `cloudBoxesClaudeLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Claude account on boxes: it makes a one-year box token after one approval in your browser, so Claude on this computer stays signed in.
+- **Codex on cloud boxes** `cloudBoxesCodexLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer.
+### When boxes start and stop
 
 - **Stop idle boxes after** `cloudBoxesIdleStopMinutes` (number 1 to 1440 step 1 one of 5 | 10 | 15 | 30 | 60 | 120; default 15): A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it. Option labels: 5 = 5 minutes, 10 = 10 minutes, 15 = 15 minutes, 30 = 30 minutes, 60 = 1 hour, 120 = 2 hours.
 - **Delete archived boxes after** `cloudBoxesDeleteStoppedAfterDays` (number 1 to 365 step 1 one of 1 | 3 | 7 | 14 | 30; default 7): When every session on a box is archived, the box stops and is deleted after this many days. A box with unpushed work is kept until you push or delete it. Option labels: 1 = 1 day, 3 = 3 days, 7 = 7 days, 14 = 14 days, 30 = 30 days.
 - **Start boxes from your phone** `cloudBoxesPhoneStartEnabled` (boolean, default false): Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off.
-### Your boxes
-
-- **Your boxes** `cloudBoxesBoxes` (Settings UI row without a settings key; use `ghostex settings open`): Every box with its state, project, age and cost. Stop a box, or delete it; a box with unpushed work asks first.
-### Agent logins for boxes
-
-- **Claude on cloud boxes** `cloudBoxesClaudeLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Claude account on boxes: it makes a one-year box token after one approval in your browser, so Claude on this computer stays signed in.
-- **Codex on cloud boxes** `cloudBoxesCodexLogins` (Settings UI row without a settings key; use `ghostex settings open`): Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer.
 ### More providers (agentbox)
 
 - **Set it up for me** `agentboxSetUpForMe` (Settings UI row without a settings key; use `ghostex settings open`): Start an agent that installs agentbox, asks which clouds you want, creates the API tokens in your browser, and signs Claude and Codex in for boxes. Only on macOS and Linux.
@@ -1029,35 +1028,29 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **File and link handler status** `handlerStatus` (Settings UI row without a settings key; use `ghostex settings open`): Check system registration for editor defaults, script runner, and ghostex:// links.
 ## Projects (tab `projects`)
 
-### New projects
+### Worktrees, docs and tickets
 
-- **Default projects folder** `defaultProjectsFolder` (text, default (empty)): Folder that holds your projects, like ~/dev. Add Project opens here, and its New project makes new projects here. Left blank, Add Project suggests the folder that holds the selected project (else ~/dev) and saves the folder your first new project is made in.
-### No project
-
-- **No project chats start in** `noProjectChatsFolder` (text, default (empty)): Folder new No project chats start in, so the files they make stay together, like ~/Scratch. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.
-### Files
-
-- **Docs folders** `docsFolders` (Settings UI row without a settings key; use `ghostex settings open`): Comma-separated project-relative folders to scan recursively in the Files view.
-- **Additional docs folders** `manageAdditionalDocsFolders` (text, default (empty)): Extra folders (one per line) the Files view lists in every project.
-### Global Defaults
-
-- **Global worktree command** `globalWorktreeCommand` (text, default (empty)): Worktree command every project uses unless it sets its own.
-- **Worktrees folder** `globalWorktreesFolder` (text, default (empty)): Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project.
-- **Global Docs directory** `globalDocsDirectory` (text, default (empty)): Extra folder the Files view shows in every project, alongside that project's own docs.
-### Project settings
-
-- **Worktree command** `worktreeCommand` (Settings UI row without a settings key; use `ghostex settings open`): Runs in the new worktree folder before the project is added (useful for .envs, installing dependencies, etc.).
-- **Ticket key** `ticketKey` (Settings UI row without a settings key; use `ghostex settings open`): Three-letter prefix used for Linear-style ticket numbers on the Project board.
-- **Beads directory** `beadsDirectory` (Settings UI row without a settings key; use `ghostex settings open`): Absolute path the Project board reads its Beads workspace (.beads) from.
-- **Docs directory** `docsDirectory` (Settings UI row without a settings key; use `ghostex settings open`): Extra folder this project's Files view shows, in addition to its own docs.
-### Issues Workflow
-
-- **Project Linear API key** `projectLinearApiKey` (Settings UI row without a settings key; use `ghostex settings open`): A Linear key for this project only, used instead of its workspace's or the shared key. Issues Workflow shows Linear tickets once a key applies to the project.
+- **Run in new worktrees** `worktreeCommand` (Settings UI row without a settings key; use `ghostex settings open`): Runs in the folder of every new worktree of this project before an agent starts in it, for example to install what the project needs or copy its .env file.
+- **Extra docs folder** `docsDirectory` (Settings UI row without a settings key; use `ghostex settings open`): One more folder the Files view shows for this project, beside the project's own docs. It can be anywhere on this computer.
+- **Linear key** `projectLinearApiKey` (Settings UI row without a settings key; use `ghostex settings open`): Lets Ghostex show and update this project's Linear tickets. You make one in Linear, under Settings → Security & access → Personal API keys. A project without its own uses its workspace's key, else the one every project shares.
+- **Ticket key** `ticketKey` (Settings UI row without a settings key; use `ghostex settings open`): The three letters in front of this project's ticket numbers on the board.
+- **Beads folder** `beadsDirectory` (Settings UI row without a settings key; use `ghostex settings open`): Where this project's tickets are kept (its .beads folder). With none, it is the project's own folder.
 ### Cloud box
 
-- **Cloud box provider and size** `projectCloudBoxDefaults` (Settings UI row without a settings key; use `ghostex settings open`): Which provider and machine size a new Cloud Box for this project starts on.
-- **Cloud box snapshots** `projectCloudBoxSnapshots` (Settings UI row without a settings key; use `ghostex settings open`): This project's saved snapshots: what a new Cloud Box starts from. Make one the Default (★), update the Default from a running box, or delete one.
-- **Send to the box** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot.
+- **New boxes start on** `projectCloudBoxDefaults` (Settings UI row without a settings key; use `ghostex settings open`): The service and machine size a new cloud box of this project starts with. You connect services in Settings › Cloud Boxes.
+- **Snapshots** `projectCloudBoxSnapshots` (Settings UI row without a settings key; use `ghostex settings open`): A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again.
+- **Files and keys it gets** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.
+### For every project
+
+- **Run in new worktrees** `globalWorktreeCommand` (text, default (empty)): Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs. A project with its own command, or its own setup file you trusted, runs that one.
+- **Extra docs folder** `globalDocsDirectory` (text, default (empty)): One more folder the Files view shows in every project, beside the project's own docs. A project with its own folder shows that one.
+- **New worktrees go in** `globalWorktreesFolder` (text, default (empty)): Each project gets its own folder in it, for example to keep worktrees on a second disk. With none, new worktrees are made beside the project. The ones you have stay where they are.
+- **New projects go in** `defaultProjectsFolder` (text, default (empty)): Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project.
+- **Chats without a project start in** `noProjectChatsFolder` (text, default (empty)): Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.
+- **Folders Files looks for docs in** `docsFolders` (Settings UI row without a settings key; use `ghostex settings open`): The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.
+### Files
+
+- **Additional docs folders** `manageAdditionalDocsFolders` (text, default (empty)): Extra folders (one per line) the Files view lists in every project.
 ## Devices (tab `remote`)
 
 ### Your devices
@@ -1224,6 +1217,12 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Connect app** `connectorsConnectService` (Settings UI row without a settings key; use `ghostex settings open`): Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup, and apps already shared say Added. Any MCP server can be added by its address.
 - **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents. Disconnect one from its page under Shared with all agents.
 - **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.
+### When connectors start
+
+- **Start connectors only when used** `connectorsStartWhenUsed` (boolean, default false): Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.
+
+For Claude and Codex chats on this computer, from the next time each one starts. Connectors on the web don't take memory here and stay as they are.
+- **Start this one when used or with every chat** `connectorsStartWithEveryChat` (structured value; change it in Settings, not with `ghostex settings set`): With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.
 ### Composio
 
 - **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Connect app.

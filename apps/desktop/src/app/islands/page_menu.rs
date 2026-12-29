@@ -55,6 +55,7 @@ pub(super) fn page_rows(
 
 pub(super) fn wish_of_row(does: &str) -> Option<PageWish> {
     Some(match does {
+        "findInPage" => PageWish::Find(None),
         "duplicate" => PageWish::Duplicate,
         "history" => PageWish::History,
         "toggleMuted" => PageWish::ToggleMuted,

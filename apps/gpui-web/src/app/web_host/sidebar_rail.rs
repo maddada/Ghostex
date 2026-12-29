@@ -51,6 +51,10 @@ impl GhostexGpuiApp {
                 state.available = true;
                 state.showing = self.achievements_open;
             }
+            "livePages" => {
+                state.available = true;
+                state.showing = self.live_pages_open;
+            }
             _ => {}
         }
         // Turned off from ⋯ in the app (app/sidebar_rail/off.rs).
@@ -87,6 +91,7 @@ impl GhostexGpuiApp {
             "storage" => self.web_toggle_storage(cx),
             "mediaGen" => self.web_toggle_media_gen(cx),
             "achievements" => self.web_toggle_achievements(cx),
+            "livePages" => self.web_toggle_live_pages(cx),
             "docs" => crate::app::helpers::gpui_open_external_url("https://ghostex.dev/docs", cx),
             _ => {}
         }
@@ -104,7 +109,7 @@ impl GhostexGpuiApp {
             Some(item)
                 if matches!(
                     item.key,
-                    "storage" | "mediaGen" | "achievements" | "gbots" | "hermes"
+                    "storage" | "mediaGen" | "achievements" | "livePages" | "gbots" | "hermes"
                 ) =>
             {
                 self.run_sidebar_rail_item(item.key, None, window, cx)

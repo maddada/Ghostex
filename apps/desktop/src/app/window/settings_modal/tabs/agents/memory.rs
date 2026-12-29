@@ -163,14 +163,14 @@ impl AgentsTab {
         let (id, label, description) = match agent {
             "claude" => (
                 "claudeMemory",
-                "Claude memory",
+                "Memory",
                 format!(
                     "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nThe switch counts for every Claude account on {machine}, also outside Ghostex."
                 ),
             ),
             _ => (
                 "codexMemory",
-                "Codex memories",
+                "Memory",
                 format!(
                     "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nThe switch counts for every Codex account on {machine}, also outside Ghostex."
                 ),

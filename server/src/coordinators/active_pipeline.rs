@@ -721,7 +721,8 @@ pub fn find_due_date_wait_alerts(
     let coord_prefix = format!("{}:{}:", coord.0, coord.1);
     let mut active_keys: HashSet<String> = HashSet::new();
     let mut due: Vec<(String, String, String)> = Vec::new();
-    let today = now.date_naive();
+    // MEM-4: align due-date wake checks with `work.rs::until_due_days` in Local timezone.
+    let today = now.with_timezone(&chrono::Local).date_naive();
 
     for item in items {
         if item.dropped_at.is_some() || item.finished_at.is_some() || item.status != "waiting" {

@@ -981,7 +981,7 @@ mod tests {
             {"id": "b", "name": "Studio"},
             {"id": "c", "name": "Studio", "serverId": "server-2"},
             {"id": "d", "name": "Phone", "platform": "ios", "deviceKeyId": "phone"},
-            {"id": "e", "name": "Odd", "serverId": ""},
+            {"id": "e", "name": "Studio", "serverId": ""},
         ]});
         let ends = |server, pressed| {
             pairings_to_end(

@@ -105,7 +105,7 @@ pub(crate) fn agent_logo(icon: &str, size: f32, p: &SettingsPalette) -> Option<A
 }
 
 /// `SettingsAgentIcon`: the brand logo, or the code-dots glyph for an agent without an icon.
-pub(super) fn agent_icon(icon: Option<&str>, p: &SettingsPalette) -> AnyElement {
+pub(in super::super) fn agent_icon(icon: Option<&str>, p: &SettingsPalette) -> AnyElement {
     icon.and_then(|icon| agent_logo(icon, 16.0, p))
         .unwrap_or_else(|| {
             settings_icon(icons::CODE_DOTS, 16.0, p.foreground)

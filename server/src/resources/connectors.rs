@@ -59,11 +59,26 @@ pub(super) fn is_ghostex_tool_server(proc: &SampledProcess) -> bool {
     let mut words = proc.command.split_whitespace().skip(1);
     match program(proc) {
         "ghostex-mcp" => true,
-        "ghostex" | "gx" => {
-            matches!(words.next(), Some("connectors" | "tools")) && words.next() == Some("mcp")
-        }
+        "ghostex" | "gx" => matches!(
+            (words.next(), words.next()),
+            (Some("connectors" | "tools"), Some("mcp")) | (Some("connectors"), Some("relay"))
+        ),
         _ => false,
     }
+}
+
+/// The connector a relay stands in for (server/agent-tools/src/relay.rs): its row counts the relay
+/// and, while it runs, the program.
+fn relayed_name(proc: &SampledProcess) -> Option<&str> {
+    let mut words = proc.command.split_whitespace().skip(1);
+    if !is_ghostex_tool_server(proc)
+        || words.next() != Some("connectors")
+        || words.next() != Some("relay")
+    {
+        return None;
+    }
+    words.find(|word| *word == "--name")?;
+    words.next()
 }
 
 /// `sh -c …`: a command the agent runs, whatever words are in it.
@@ -112,6 +127,9 @@ fn plain_name(label: &str) -> String {
 
 /// What a copy is called: its own program, not the `uvx` or `npx` that started it.
 fn name_of(copy: &[&SampledProcess]) -> String {
+    if let Some(name) = copy.first().and_then(|root| relayed_name(root)) {
+        return plain_name(name);
+    }
     if copy
         .first()
         .is_some_and(|root| is_ghostex_tool_server(root))

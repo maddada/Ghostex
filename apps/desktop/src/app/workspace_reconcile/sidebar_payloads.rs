@@ -153,6 +153,12 @@ impl GhostexGpuiApp {
             self.open_computer_load_notification(machine_id, cx);
             return;
         }
+        if let Some(page) = session_id
+            .strip_prefix(crate::notification_feed::page_answer_banners::PAGE_ANSWER_BANNER_PREFIX)
+        {
+            self.open_page_answers_of(page, cx);
+            return;
+        }
         // The same switch, focus and reveal a click in the notification feed makes, so the
         // sidebar follows a remote session's banner to its computer (issue #401).
         let Some(session) = crate::app::gx_store::system_notification_session(&session_id) else {

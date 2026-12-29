@@ -584,6 +584,8 @@ fn build_libghostty_vt_with_zig(
         .arg(format!("-Dversion-string={version}"))
         .arg("-Demit-lib-vt=true")
         .arg("-Demit-xcframework=false")
+        // Off by default for Windows since libghostty-vt 1.1.0; the table below embeds them.
+        .arg("-Demit-themes=true")
         .arg(format!("-Doptimize={optimize}"))
         .arg("--prefix")
         .arg(&prefix_arg)

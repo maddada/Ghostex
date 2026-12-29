@@ -462,28 +462,6 @@
       "agentWritable": true
     },
     {
-      "key": "preferredAgentInterface",
-      "title": "Default view for compatible agents",
-      "subtitle": "Automatically switch to chat as soon as Ghostex detects that an agent session supports it.",
-      "tab": "chat",
-      "tabTitle": "Chat",
-      "section": "chat",
-      "sectionTitle": "Chat",
-      "type": "enum",
-      "default": "chat",
-      "options": [
-        {
-          "label": "Terminal",
-          "value": "terminal"
-        },
-        {
-          "label": "Chat",
-          "value": "chat"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
       "key": "chatModelPickScope",
       "title": "Picking a model",
       "subtitle": "What picking a model or reasoning effort in a chat's model picker does: make it the default for new chats too, or change it for this chat only. Right-click a pick (on the phone, the other button) to do the opposite. Agents that can't keep a pick to one chat always save it as their default. The phone follows this too.",
@@ -11038,7 +11016,7 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": {
-        "activeTab": "settings",
+        "activeTab": "experience",
         "extensionsGroupOpen": false,
         "scrollTopByTab": {},
         "version": 1
@@ -11862,7 +11840,7 @@
     {
       "key": "accounts",
       "title": "Accounts, usage stats and automatic continuation",
-      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.",
+      "subtitle": "Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, pause or resume an account, what needs you, new chats start on, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -11884,7 +11862,7 @@
     {
       "key": "claudeFableFallbackToOpus",
       "title": "Continue on Opus when Fable runs out",
-      "subtitle": "When a Claude session on Fable hits its limit and no account with Auto-switch on has Fable usage left, Ghostex continues it on Opus, at the same effort, on an account that has room. It never picks an account set to manual only, and it stays on Opus until you pick Fable again.",
+      "subtitle": "When a Claude session on Fable hits its limit and no account set to Automatically has Fable usage left, Ghostex continues it on Opus, at the same effort, on an account that has room. It never picks an account set to manual only, and it stays on Opus until you pick Fable again.",
       "tab": "accounts",
       "tabTitle": "Accounts",
       "section": "accounts",
@@ -12164,33 +12142,10 @@
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "level",
-      "sectionTitle": "Default level",
+      "sectionTitle": "How much agents may do",
       "type": "string",
       "default": "ask-risky",
       "agentWritable": true
-    },
-    {
-      "key": "agentCheckDeletesWithSupervisor",
-      "title": "Check delete commands with the supervisor",
-      "subtitle": "In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.",
-      "tab": "permissions",
-      "tabTitle": "Agent Permissions",
-      "section": "deletes",
-      "sectionTitle": "Delete commands",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "permissionsSupervisor",
-      "title": "Supervisor model",
-      "subtitle": "The model that checks delete commands. It is the same supervisor Autopilot uses; change it under Settings > Autopilot > Advanced.",
-      "tab": "permissions",
-      "tabTitle": "Agent Permissions",
-      "section": "deletes",
-      "sectionTitle": "Delete commands",
-      "type": "ui",
-      "agentWritable": false
     },
     {
       "key": "trustProjectFoldersAutomatically",
@@ -12199,19 +12154,7 @@
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "everyday",
-      "sectionTitle": "Everyday auto-approvals",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "agentApprovePlanExit",
-      "title": "Switch from plan mode to edit mode",
-      "subtitle": "Approve an agent's \"Ready to code?\" request at once in Native chats on Skip permissions, instead of showing the card.",
-      "tab": "permissions",
-      "tabTitle": "Agent Permissions",
-      "section": "everyday",
-      "sectionTitle": "Everyday auto-approvals",
+      "sectionTitle": "Fine-tune this level",
       "type": "boolean",
       "default": false,
       "agentWritable": true
@@ -12223,7 +12166,7 @@
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "everyday",
-      "sectionTitle": "Everyday auto-approvals",
+      "sectionTitle": "Fine-tune this level",
       "type": "ui",
       "agentWritable": false
     },
@@ -12234,20 +12177,44 @@
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "everyday",
-      "sectionTitle": "Everyday auto-approvals",
+      "sectionTitle": "Fine-tune this level",
       "type": "ui",
       "agentWritable": false
     },
     {
-      "key": "permissionsGbotLevels",
-      "title": "GBot levels",
-      "subtitle": "How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions), or press Follow this computer to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.",
+      "key": "agentCheckDeletesWithSupervisor",
+      "title": "Check delete commands with the supervisor",
+      "subtitle": "In Native chats on Skip permissions, every command that deletes files or data (rm, git clean, find -delete, dropping a database) goes to Autopilot's supervisor model first, even while Autopilot is off. It runs if the supervisor approves; otherwise it is blocked and the agent is told to try another way. If the supervisor doesn't answer in 10 minutes, the card waits for you. Removing your home, system or project folder is always blocked.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
-      "section": "gbots",
-      "sectionTitle": "GBots",
+      "section": "everyday",
+      "sectionTitle": "Fine-tune this level",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "permissionsSupervisor",
+      "title": "Supervisor model",
+      "subtitle": "The model that checks delete commands. It is the same supervisor Autopilot uses; change it under Settings > Autopilot > Advanced.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "everyday",
+      "sectionTitle": "Fine-tune this level",
       "type": "ui",
       "agentWritable": false
+    },
+    {
+      "key": "agentApprovePlanExit",
+      "title": "Switch from plan mode to edit mode",
+      "subtitle": "Approve an agent's \"Ready to code?\" request at once in Native chats on Skip permissions, instead of showing the card.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "everyday",
+      "sectionTitle": "Fine-tune this level",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
     },
     {
       "key": "agentPermissionLevelProjects",
@@ -12256,52 +12223,41 @@
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "overrides",
-      "sectionTitle": "Overrides",
+      "sectionTitle": "Exceptions",
       "type": "json",
       "default": {},
       "agentWritable": false
     },
     {
-      "key": "permissionsAgentModes",
-      "title": "Agent modes",
-      "subtitle": "An agent's own permission mode, set in its row under Settings > Agents, wins over the level for that agent.",
+      "key": "permissionsGbotLevels",
+      "title": "GBot levels",
+      "subtitle": "How much each GBot may do without asking. A new GBot follows this computer's level; give one its own (Ask first, Allow edits, Autopilot or Full permissions) or pick This computer's level to put it back. New chats start at it; an open chat's Mode menu changes that chat. Also in GBot Settings > Profile.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "overrides",
-      "sectionTitle": "Overrides",
+      "sectionTitle": "Exceptions",
       "type": "ui",
       "agentWritable": false
     },
     {
-      "key": "permissionsHomeFolders",
-      "title": "Folders agents can't read in your home folder",
-      "subtitle": "Set under Settings > Agents > Home folder.",
+      "key": "permissionsAgentModes",
+      "title": "Agent modes",
+      "subtitle": "An agent's own answer, set with What it may do on Settings > Agents, wins over the level for that agent.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
-      "section": "guardrails",
-      "sectionTitle": "Protected folders and extra guardrails",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "permissionsConnectors",
-      "title": "Connectors rules",
-      "subtitle": "What agents may do through your connected apps is set under Settings > Connectors.",
-      "tab": "permissions",
-      "tabTitle": "Agent Permissions",
-      "section": "guardrails",
-      "sectionTitle": "Protected folders and extra guardrails",
+      "section": "overrides",
+      "sectionTitle": "Exceptions",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "autopilotHardLimits",
-      "title": "Hard limits",
+      "title": "Steps you allow",
       "subtitle": "Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "guardrails",
-      "sectionTitle": "Protected folders and extra guardrails",
+      "sectionTitle": "While Autopilot answers for you",
       "type": "ui",
       "agentWritable": false
     },
@@ -12312,7 +12268,7 @@
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "guardrails",
-      "sectionTitle": "Protected folders and extra guardrails",
+      "sectionTitle": "While Autopilot answers for you",
       "type": "ui",
       "agentWritable": false
     },
@@ -12323,7 +12279,7 @@
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "guardrails",
-      "sectionTitle": "Protected folders and extra guardrails",
+      "sectionTitle": "While Autopilot answers for you",
       "type": "ui",
       "agentWritable": false
     },
@@ -12334,7 +12290,29 @@
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "agentChanges",
-      "sectionTitle": "Changes by agents",
+      "sectionTitle": "What agents did",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "securityLogCheck",
+      "title": "Activity log check",
+      "subtitle": "Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "agentChanges",
+      "sectionTitle": "What agents did",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "securityLog",
+      "title": "Activity log",
+      "subtitle": "Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "agentChanges",
+      "sectionTitle": "What agents did",
       "type": "ui",
       "agentWritable": false
     },
@@ -12344,20 +12322,42 @@
       "subtitle": "One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
-      "section": "approvals",
-      "sectionTitle": "Approvals for this computer",
+      "section": "stillAsks",
+      "sectionTitle": "What always asks you",
       "type": "boolean",
       "default": false,
       "agentWritable": true
     },
     {
       "key": "stillAsks",
-      "title": "What still asks",
+      "title": "What always asks you",
       "subtitle": "What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in a share set to Ask me, a phone asking to change your computers or a computer's Agent access, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat, turning on Send mode, changing which model new threads use, turning a feature or extension on, or waking a sleeping computer. Everything else works without asking, and your own clicks never ask.",
       "tab": "permissions",
       "tabTitle": "Agent Permissions",
       "section": "stillAsks",
-      "sectionTitle": "What still asks",
+      "sectionTitle": "What always asks you",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "permissionsHomeFolders",
+      "title": "Folders agents can't read in your home folder",
+      "subtitle": "Set under Settings > Agents > Home folder.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "otherPages",
+      "sectionTitle": "Set on other pages",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "permissionsConnectors",
+      "title": "Connected apps",
+      "subtitle": "What agents may do through your connected apps is set under Settings > Connectors.",
+      "tab": "permissions",
+      "tabTitle": "Agent Permissions",
+      "section": "otherPages",
+      "sectionTitle": "Set on other pages",
       "type": "ui",
       "agentWritable": false
     },
@@ -12372,28 +12372,6 @@
       "type": "ui",
       "agentWritable": false,
       "availability": "Only on macOS and Windows."
-    },
-    {
-      "key": "securityLogCheck",
-      "title": "Activity log check",
-      "subtitle": "Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.",
-      "tab": "permissions",
-      "tabTitle": "Agent Permissions",
-      "section": "log",
-      "sectionTitle": "Activity log",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "securityLog",
-      "title": "Activity log",
-      "subtitle": "Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.",
-      "tab": "permissions",
-      "tabTitle": "Agent Permissions",
-      "section": "log",
-      "sectionTitle": "Activity log",
-      "type": "ui",
-      "agentWritable": false
     },
     {
       "key": "autopilotEnabled",
@@ -12588,8 +12566,8 @@
     },
     {
       "key": "defaultAgentId",
-      "title": "Default agent",
-      "subtitle": "New chats start with this agent, in every project where you haven't picked another one.",
+      "title": "New chats start with",
+      "subtitle": "The default agent: new chats start with it, in every project where you haven't picked another one.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12601,7 +12579,7 @@
     {
       "key": "defaultPromptAgent",
       "title": "Agent for Ghostex's own prompts",
-      "subtitle": "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with Default agent until you pick another one here.",
+      "subtitle": "The agent that runs the prompts Ghostex writes for you: Git help, the board's Start Work, a new worktree's first prompt, Ask Ghostex AI and bug reports. It changes with the agent new chats start with, until you pick another one here.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12613,7 +12591,7 @@
     {
       "key": "newSessionAgentScope",
       "title": "Remember the agent you pick",
-      "subtitle": "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your Default agent.",
+      "subtitle": "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts your default agent.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12640,7 +12618,7 @@
     {
       "key": "defaultPromptAgentId",
       "title": "Agent for Ghostex's own prompts",
-      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with Default agent (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
+      "subtitle": "Agent id used when Ghostex sends a prompt on your behalf (for example PR review) and by Send Bug / Feedback's agent. It changes with New chats start with (defaultAgentId) until it is set to another one. Use an id from the configured agents.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentRoles",
@@ -12653,136 +12631,33 @@
     {
       "key": "agentSwitches",
       "title": "Turn agents on or off",
-      "subtitle": "Turn on the agents you use; they appear in a new chat's agent list, a project header's chat menu, and on your phone. Drag to set their order. Agents you turned off but used before stay dimmed in the list; agents you never used wait under More agents. Expand an agent that is on to edit its command, permission mode and default view; a turned-off agent's row keeps only its CLI install and update, Duplicate and, for a custom agent, Delete.",
+      "subtitle": "Turn on the agents you use; they appear in a new chat's agent list, a project header's chat menu, and on your phone. Drag to set their order. Agents you turned off but used before stay dimmed in the list; agents you never used are under Add an agent. The arrow at the end of an agent's row opens its page with its other settings: long chats, memory, skills, its program and, under Power User Flags, its name and command.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "ui",
-      "options": [
-        {
-          "label": "Codex",
-          "value": "Codex"
-        },
-        {
-          "label": "Claude",
-          "value": "Claude"
-        },
-        {
-          "label": "Claude (cloud)",
-          "value": "Claude (cloud)"
-        },
-        {
-          "label": "Pi Agent",
-          "value": "Pi Agent"
-        },
-        {
-          "label": "OpenCode",
-          "value": "OpenCode"
-        },
-        {
-          "label": "Copilot",
-          "value": "Copilot"
-        },
-        {
-          "label": "Factory Droid",
-          "value": "Factory Droid"
-        },
-        {
-          "label": "Grok Build",
-          "value": "Grok Build"
-        },
-        {
-          "label": "Antigravity",
-          "value": "Antigravity"
-        },
-        {
-          "label": "Amp CLI",
-          "value": "Amp CLI"
-        },
-        {
-          "label": "Hermes Agent",
-          "value": "Hermes Agent"
-        },
-        {
-          "label": "Rovo Dev",
-          "value": "Rovo Dev"
-        },
-        {
-          "label": "CodeBuddy",
-          "value": "CodeBuddy"
-        },
-        {
-          "label": "Qoder",
-          "value": "Qoder"
-        },
-        {
-          "label": "Kiro CLI",
-          "value": "Kiro CLI"
-        },
-        {
-          "label": "fx",
-          "value": "fx"
-        },
-        {
-          "label": "OMP",
-          "value": "OMP"
-        },
-        {
-          "label": "Muse Code",
-          "value": "Muse Code"
-        },
-        {
-          "label": "Kimi Code",
-          "value": "Kimi Code"
-        },
-        {
-          "label": "OpenClaude",
-          "value": "OpenClaude"
-        },
-        {
-          "label": "Command Code",
-          "value": "Command Code"
-        },
-        {
-          "label": "Devin",
-          "value": "Devin"
-        },
-        {
-          "label": "Mastra Code",
-          "value": "Mastra Code"
-        },
-        {
-          "label": "ZCode",
-          "value": "ZCode"
-        },
-        {
-          "label": "Freebuff",
-          "value": "Freebuff"
-        },
-        {
-          "label": "Empryo",
-          "value": "Empryo"
-        },
-        {
-          "label": "DeepSeek Harness",
-          "value": "DeepSeek Harness"
-        },
-        {
-          "label": "Neon Hub",
-          "value": "Neon Hub"
-        }
-      ],
+      "agentWritable": false
+    },
+    {
+      "key": "agentPermissionModes",
+      "title": "What it may do",
+      "subtitle": "What one agent does without asking you: the same as every agent (Settings > Agent Permissions), Ask for everything, Ask for risky things (Claude Code, Codex and Antigravity) or Skip permissions.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Your agents",
+      "type": "ui",
       "agentWritable": false
     },
     {
       "key": "addCustomAgent",
-      "title": "Add custom agent",
+      "title": "Your own agent",
       "subtitle": "Add your own command, or a variant of a built-in agent with other flags. Works like gives it that agent's logo, chat view, resume hook and permission handling. Custom agents can be turned off or deleted.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "ui",
       "agentWritable": false
     },
@@ -12793,7 +12668,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -12801,11 +12676,11 @@
     {
       "key": "claudeCodeIdleCompactAbove",
       "title": "Compact Claude Code chats above",
-      "subtitle": "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under Defaults. In Claude Code's row, shown while its Compact idle chats is on. Applies to Claude sessions started or resumed after you change it.",
+      "subtitle": "The size at and above which Claude Code compacts an idle chat. Inherit follows Compact chats above under For every agent. On Claude Code's page, shown while its Compact idle chats is on. Applies to Claude sessions started or resumed after you change it.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "inherit",
       "options": [
@@ -12839,11 +12714,11 @@
     {
       "key": "compactWorkersBeforeReturn",
       "title": "Compact workers before giving them more work",
-      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under Defaults, are compacted.",
+      "subtitle": "When a worker thread has been idle for a while, Ghostex compacts it before its coordinator sends it something new. This saves usage. Your own messages never wait.\n\nOnly workers as big as Compact chats above, under For every agent, are compacted.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -12856,7 +12731,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
@@ -12869,7 +12744,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -12882,7 +12757,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -12895,7 +12770,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
@@ -12908,7 +12783,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "string",
       "default": "",
       "powerUserFlag": true,
@@ -12917,22 +12792,22 @@
     {
       "key": "claudeMemory",
       "title": "Claude memory",
-      "subtitle": "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nIn Claude Code's row. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
+      "subtitle": "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nOn Claude Code's page. The switch counts for every Claude account on the computer picked at the top, also outside Ghostex. While memory is on, the agent's row says so.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "codexMemory",
       "title": "Codex memories",
-      "subtitle": "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nIn Codex's row. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the row shows a yellow triangle.",
+      "subtitle": "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nOn Codex's page. The switch counts for every Codex account on the computer picked at the top, also outside Ghostex. While memory is on, the agent's row says so.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "ui",
       "agentWritable": false
     },
@@ -12943,7 +12818,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -12952,11 +12827,11 @@
     {
       "key": "antigravityIdleCompactAbove",
       "title": "Compact Antigravity chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under Defaults. In Antigravity's row, shown while its Compact idle chats is on.",
+      "subtitle": "The size at and above which Ghostex compacts an idle Antigravity chat. Inherit follows Compact chats above under For every agent. On Antigravity's page, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "inherit",
       "options": [
@@ -12995,7 +12870,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -13004,11 +12879,11 @@
     {
       "key": "opencodeIdleCompactAbove",
       "title": "Compact OpenCode chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under Defaults. In OpenCode's row, shown while its Compact idle chats is on.",
+      "subtitle": "The size at and above which Ghostex compacts an idle OpenCode chat. Inherit follows Compact chats above under For every agent. On OpenCode's page, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "inherit",
       "options": [
@@ -13047,7 +12922,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "powerUserFlag": true,
@@ -13056,11 +12931,11 @@
     {
       "key": "grokIdleCompactAbove",
       "title": "Compact Grok Build chats above",
-      "subtitle": "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under Defaults. In Grok Build's row, shown while its Compact idle chats is on.",
+      "subtitle": "The size at and above which Ghostex compacts an idle Grok Build chat. Inherit follows Compact chats above under For every agent. On Grok Build's page, shown while its Compact idle chats is on.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "inherit",
       "options": [
@@ -13095,11 +12970,11 @@
     {
       "key": "piMessagesWhileWorking",
       "title": "Messages sent while it works",
-      "subtitle": "What a message you send to a working OMP or Pi does. Steer hands it over at the agent's next step, as Enter does in its own terminal. After yield waits until it finishes its turn. In the row of OMP, Pi and every agent that works like them; one setting for all of them.",
+      "subtitle": "What a message you send to a working OMP or Pi does. Steer hands it over at the agent's next step, as Enter does in its own terminal. After yield waits until it finishes its turn. On the page of OMP, Pi and every agent that works like them; one setting for all of them.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "enum",
       "default": "steer",
       "options": [
@@ -13117,12 +12992,12 @@
     },
     {
       "key": "agentSessionMode",
-      "title": "Session mode",
-      "subtitle": "Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.",
+      "title": "Runs as",
+      "subtitle": "Session mode: as a normal chat (Native) or in the terminal (Terminal-based). Native is best for most people. Ghostex talks to the agent directly, so it's more stable. It's the default.\n\nTerminal-based is best if you prefer the terminal. It runs the agent's own CLI with all its options, and you can switch between Chat and Terminal at any time. Applies to new or resumed sessions.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "json",
       "default": {},
       "agentWritable": false
@@ -13134,10 +13009,23 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "boolean",
       "default": true,
       "agentWritable": true
+    },
+    {
+      "key": "codexSharedByNativeChats",
+      "title": "Share one Codex between Native chats",
+      "subtitle": "Every open Native Codex chat runs a Codex of its own. With this on, they run in one together, which takes much less memory: ten chats took 132 MB instead of 414 MB. If that Codex stops, all of these chats stop with it and come back by themselves.\n\nNew, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentList",
+      "sectionTitle": "Your agents",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true,
+      "availability": "Only on Linux."
     },
     {
       "key": "agentDefaultModels",
@@ -13146,7 +13034,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "json",
       "default": {},
       "agentWritable": false
@@ -13158,19 +13046,19 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "json",
       "default": {},
       "agentWritable": false
     },
     {
       "key": "preferredAgentInterfaceOverrides",
-      "title": "Default view per agent",
-      "subtitle": "Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.",
+      "title": "Opens as",
+      "subtitle": "Default view per agent. Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
-      "sectionTitle": "Agents",
+      "sectionTitle": "Your agents",
       "type": "json",
       "default": {},
       "agentWritable": false
@@ -13182,7 +13070,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
-      "sectionTitle": "Defaults",
+      "sectionTitle": "For every agent",
       "type": "boolean",
       "default": true,
       "agentWritable": true
@@ -13194,7 +13082,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
-      "sectionTitle": "Defaults",
+      "sectionTitle": "For every agent",
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
@@ -13207,7 +13095,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
-      "sectionTitle": "Defaults",
+      "sectionTitle": "For every agent",
       "type": "enum",
       "default": "200000",
       "options": [
@@ -13241,7 +13129,7 @@
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
-      "sectionTitle": "Defaults",
+      "sectionTitle": "For every agent",
       "type": "enum",
       "default": "auto",
       "options": [
@@ -13293,13 +13181,35 @@
       "agentWritable": true
     },
     {
-      "key": "agentResumeHooks",
-      "title": "Session resume hooks",
-      "subtitle": "Claude Code, Codex and OpenCode need no hook: Ghostex follows them from the files they write themselves. Other agents use a hook so Ghostex can capture their native session id and resume the exact conversation after sleep, reload, or app restart. Install one agent's hook from its row, fix every agent that is on with Fix all, install every missing hook with Install all (shown only when a hook is missing), or remove every Ghostex hook with Uninstall all in the ⋯ menu.",
+      "key": "preferredAgentInterface",
+      "title": "Open their chats in",
+      "subtitle": "The default view for compatible agents: Chat switches on automatically as soon as Ghostex detects that an agent session supports it. The terminal stays live in the background.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentHooks",
-      "sectionTitle": "Session resume hooks",
+      "sectionTitle": "Agents in the terminal",
+      "type": "enum",
+      "default": "chat",
+      "options": [
+        {
+          "label": "Terminal",
+          "value": "terminal"
+        },
+        {
+          "label": "Chat",
+          "value": "chat"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "agentResumeHooks",
+      "title": "Pick up where you left off after a restart",
+      "subtitle": "Session resume hooks. Claude Code, Codex and OpenCode need no hook: Ghostex follows them from the files they write themselves. Other agents use a hook so Ghostex can capture their native session id and resume the exact conversation after sleep, reload, or app restart. Install one agent's hook on its own page, every missing one here with Install, or remove every Ghostex hook with Uninstall all in the ⋯ menu.",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "agentHooks",
+      "sectionTitle": "Agents in the terminal",
       "type": "ui",
       "options": [
         {
@@ -13391,7 +13301,6 @@
           "value": "Empryo"
         }
       ],
-      "powerUserFlag": true,
       "agentWritable": false
     },
     {
@@ -13715,134 +13624,145 @@
       "agentWritable": true
     },
     {
-      "key": "mediaGenMainComputer",
-      "title": "Main computer for Media Gen",
-      "subtitle": "One computer holds your Media Gen API keys, default models, spending ledger, and gallery. Other computers forward generations there so you only set up once and see all outputs in one gallery.",
+      "key": "mediaGenDailyCap",
+      "title": "Today",
+      "subtitle": "What your agents may spend on pictures, videos and sounds in a day, $5 at first. At the limit they ask you before each paid one, until midnight. What your plans make doesn't count.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
-      "section": "mediaGenMainComputer",
-      "sectionTitle": "Main computer",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "mediaGenOpenrouterKey",
-      "title": "OpenRouter API key",
-      "subtitle": "Paid per-use key for 50+ image models and async video models (Veo, Kling, Wan, FLUX, Nano Banana, GPT Image). Supports 1Password op:// references.",
-      "tab": "mediaGen",
-      "tabTitle": "Media Gen",
-      "section": "mediaGenProviders",
-      "sectionTitle": "Providers & API keys",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "mediaGenGeminiKey",
-      "title": "Google AI Studio API key",
-      "subtitle": "Nano Banana 3 images/edits and Veo 3.1 video. Paid personal Google AI Pro/Ultra plans include monthly Cloud credits claimable in AI Studio. Supports 1Password op:// references.",
-      "tab": "mediaGen",
-      "tabTitle": "Media Gen",
-      "section": "mediaGenProviders",
-      "sectionTitle": "Providers & API keys",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "mediaGenFalKey",
-      "title": "fal.ai API key",
-      "subtitle": "Paid per-use key for fast FLUX images, FLUX Kontext edits, and Kling / Wan / Veo 3 video. Supports 1Password op:// references.",
-      "tab": "mediaGen",
-      "tabTitle": "Media Gen",
-      "section": "mediaGenProviders",
-      "sectionTitle": "Providers & API keys",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "mediaGenAntigravityWorker",
-      "title": "Antigravity worker (agy)",
-      "subtitle": "Uses the official agy CLI with built-in Nano Banana image generation. Included in your Antigravity plan ($0 direct API spend).",
-      "tab": "mediaGen",
-      "tabTitle": "Media Gen",
-      "section": "mediaGenProviders",
-      "sectionTitle": "Providers & API keys",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "mediaGenCodexWorker",
-      "title": "Codex worker (codex)",
-      "subtitle": "Uses the official codex CLI with built-in GPT Image generation. Included in your ChatGPT / Codex plan ($0 direct API spend).",
-      "tab": "mediaGen",
-      "tabTitle": "Media Gen",
-      "section": "mediaGenProviders",
-      "sectionTitle": "Providers & API keys",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "mediaGenImageModels",
-      "title": "Image generation",
-      "subtitle": "Main model and optional secondary fallback if the main model fails. Unset defaults prompt you in chat and save your pick.",
-      "tab": "mediaGen",
-      "tabTitle": "Media Gen",
-      "section": "mediaGenDefaults",
-      "sectionTitle": "Default models (Main & Secondary)",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "mediaGenEditModels",
-      "title": "Image editing",
-      "subtitle": "Main model and optional secondary fallback for editing an existing image.",
-      "tab": "mediaGen",
-      "tabTitle": "Media Gen",
-      "section": "mediaGenDefaults",
-      "sectionTitle": "Default models (Main & Secondary)",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "mediaGenVideoModels",
-      "title": "Video generation",
-      "subtitle": "Main and secondary video models, or ask with OpenRouter / fal.ai / Google AI Studio options and prices every time.",
-      "tab": "mediaGen",
-      "tabTitle": "Media Gen",
-      "section": "mediaGenDefaults",
-      "sectionTitle": "Default models (Main & Secondary)",
+      "section": "mediaGenSpending",
+      "sectionTitle": "What it costs",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "mediaGenConfirmAbove",
-      "title": "Confirm paid calls above ($)",
-      "subtitle": "Show a confirmation card in chat before running a paid generation estimated above this amount (default $0.25). Plan-included workers never trip this limit.",
+      "title": "Ask me before a picture, video or sound costs more than",
+      "subtitle": "Your agents ask you in the chat before they make one that costs more than this, $0.25 at first.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
       "section": "mediaGenSpending",
-      "sectionTitle": "Spending guardrails & gallery",
+      "sectionTitle": "What it costs",
       "type": "ui",
       "agentWritable": false
     },
     {
-      "key": "mediaGenDailyCap",
-      "title": "Daily spending cap ($)",
-      "subtitle": "Maximum daily paid Media Gen spend before asking for explicit approval (default $5.00).",
+      "key": "mediaGenImageModels",
+      "title": "Pictures",
+      "subtitle": "The model that comes first, and the one that steps in if it fails. A paid one that steps in is held to your limits, and you see what it cost.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
-      "section": "mediaGenSpending",
-      "sectionTitle": "Spending guardrails & gallery",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Which model makes it",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenEditModels",
+      "title": "Edits",
+      "subtitle": "The model that changes a picture you have, and the one that steps in if it fails.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Which model makes it",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenVideoModels",
+      "title": "Videos",
+      "subtitle": "The model that makes videos, or Ask me each time: you pick one in the chat, with the price of each.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Which model makes it",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenAudioModels",
+      "title": "Sounds",
+      "subtitle": "The model that makes voices, sound effects and music, and the one that steps in if it fails. When neither can make what you ask for, you pick another one that time.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenDefaults",
+      "sectionTitle": "Which model makes it",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenAntigravityWorker",
+      "title": "Antigravity",
+      "subtitle": "Makes pictures and edits with your Antigravity plan. Costs nothing extra, but counts toward the plan's own limits.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenPlans",
+      "sectionTitle": "In your plans",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenCodexWorker",
+      "title": "Codex",
+      "subtitle": "Makes pictures, edits and sounds with your ChatGPT plan. Costs nothing extra, but counts toward the plan's own limits.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenPlans",
+      "sectionTitle": "In your plans",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenOpenrouterKey",
+      "title": "OpenRouter",
+      "subtitle": "One key for more than 50 models that make pictures, edits, videos and sounds, ElevenLabs too. Paste a key, or the 1Password address (op://) it is read from.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Pay per picture, video or sound",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenFalKey",
+      "title": "fal.ai",
+      "subtitle": "Quick FLUX pictures, edits, videos from Kling, Wan and Veo, and ElevenLabs voices, sound effects and music. Paste a key, or the 1Password address (op://) it is read from.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Pay per picture, video or sound",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenGeminiKey",
+      "title": "Google AI Studio",
+      "subtitle": "Nano Banana pictures and edits, Veo videos, Gemini voices and Lyria music. Google AI Pro and Ultra include some credit each month. Paste a key, or the 1Password address (op://) it is read from.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenProviders",
+      "sectionTitle": "Pay per picture, video or sound",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "mediaGenMainComputer",
+      "title": "Computer",
+      "subtitle": "One computer keeps your keys, models, limits and pictures. Your other computers use them from there, so you set it up once.",
+      "tab": "mediaGen",
+      "tabTitle": "Media Gen",
+      "section": "mediaGenMainComputer",
+      "sectionTitle": "Where everything is kept",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "mediaGenOutputDir",
-      "title": "Gallery save folder",
-      "subtitle": "Where the main computer stores generated images and videos.",
+      "title": "Folder",
+      "subtitle": "The folder on that computer for new pictures, videos and sounds.",
       "tab": "mediaGen",
       "tabTitle": "Media Gen",
-      "section": "mediaGenSpending",
-      "sectionTitle": "Spending guardrails & gallery",
+      "section": "mediaGenMainComputer",
+      "sectionTitle": "Where everything is kept",
       "type": "ui",
       "agentWritable": false
     },
@@ -14089,24 +14009,61 @@
       "agentWritable": true
     },
     {
+      "key": "cloudBoxesDailyLimit",
+      "title": "Daily limit",
+      "subtitle": "What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start cost today, and what they may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudSpending",
+      "sectionTitle": "What it costs",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cloudBoxesSpend",
+      "title": "This month",
+      "subtitle": "What your Cloud Boxes cost this month, per service and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudSpending",
+      "sectionTitle": "What it costs",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cloudBoxesMonthlyCapUsd",
+      "title": "Monthly limit",
+      "subtitle": "Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the limit off.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudSpending",
+      "sectionTitle": "What it costs",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 10000,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
+      "key": "cloudBoxesBoxes",
+      "title": "Your boxes",
+      "subtitle": "Every box with its state, project and cost: the ones your chats run on, and the ones agents run builds and tests on. Open its chat, stop a box, or delete it; a box with work that isn't pushed asks first.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudBoxList",
+      "sectionTitle": "Your boxes",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "cloudBoxesInstabox",
       "title": "Instabox",
       "subtitle": "Connect your Instabox.sh account in the browser, or paste an API key. Boxes run on your account and bill to it.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudProviders",
-      "sectionTitle": "Providers",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "cloudBoxesAgent37",
-      "title": "Agent 37",
-      "subtitle": "Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.",
-      "tab": "cloudBoxes",
-      "tabTitle": "Cloud Boxes",
-      "section": "cloudProviders",
-      "sectionTitle": "Providers",
+      "sectionTitle": "Services",
       "type": "ui",
       "agentWritable": false
     },
@@ -14117,7 +14074,18 @@
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudProviders",
-      "sectionTitle": "Providers",
+      "sectionTitle": "Services",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "cloudBoxesAgent37",
+      "title": "Agent 37",
+      "subtitle": "Paste an API key from your Agent 37 dashboard. Agent 37 bills for running time and disk space.",
+      "tab": "cloudBoxes",
+      "tabTitle": "Cloud Boxes",
+      "section": "cloudProviders",
+      "sectionTitle": "Services",
       "type": "ui",
       "agentWritable": false
     },
@@ -14128,57 +14096,42 @@
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudProviders",
-      "sectionTitle": "Providers",
+      "sectionTitle": "Services",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "cloudBoxesPrices",
-      "title": "Prices",
-      "subtitle": "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free.",
+      "title": "All prices",
+      "subtitle": "What a box costs an hour at Instabox, Boat and Agent 37 for every size, what each service's plan costs, and what a new account gets for free. Each service's row shows the price of one normal box.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
-      "section": "cloudPrices",
-      "sectionTitle": "Prices",
+      "section": "cloudProviders",
+      "sectionTitle": "Services",
       "type": "ui",
       "agentWritable": false
     },
     {
-      "key": "cloudBoxesSpend",
-      "title": "This month",
-      "subtitle": "What your Cloud Boxes cost this month, per provider and in total. Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes.",
+      "key": "cloudBoxesClaudeLogins",
+      "title": "Claude on cloud boxes",
+      "subtitle": "Allow a Claude account on boxes: it makes a one-year box token after one approval in your browser, so Claude on this computer stays signed in.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
-      "section": "cloudSpending",
-      "sectionTitle": "Spending",
+      "section": "cloudAgentLogins",
+      "sectionTitle": "Accounts your boxes may use",
       "type": "ui",
       "agentWritable": false
     },
     {
-      "key": "cloudBoxesDailyLimit",
-      "title": "Daily limit",
-      "subtitle": "What the boxes agents run commands on (ghostex cloud run) and the chat boxes agents start may cost together in a day, $20 unless you change it. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
+      "key": "cloudBoxesCodexLogins",
+      "title": "Codex on cloud boxes",
+      "subtitle": "Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer.",
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
-      "section": "cloudSpending",
-      "sectionTitle": "Spending",
+      "section": "cloudAgentLogins",
+      "sectionTitle": "Accounts your boxes may use",
       "type": "ui",
       "agentWritable": false
-    },
-    {
-      "key": "cloudBoxesMonthlyCapUsd",
-      "title": "Monthly cap",
-      "subtitle": "Ghostex warns at 80% of this many dollars a month and starts no new box at 100%. Running boxes keep running. 0 turns the cap off.",
-      "tab": "cloudBoxes",
-      "tabTitle": "Cloud Boxes",
-      "section": "cloudSpending",
-      "sectionTitle": "Spending",
-      "type": "number",
-      "default": 0,
-      "min": 0,
-      "max": 10000,
-      "step": 1,
-      "agentWritable": true
     },
     {
       "key": "cloudBoxesIdleStopMinutes",
@@ -14187,7 +14140,7 @@
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudLifetime",
-      "sectionTitle": "Stopping and deleting",
+      "sectionTitle": "When boxes start and stop",
       "type": "number",
       "default": 15,
       "options": [
@@ -14228,7 +14181,7 @@
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudLifetime",
-      "sectionTitle": "Stopping and deleting",
+      "sectionTitle": "When boxes start and stop",
       "type": "number",
       "default": 7,
       "options": [
@@ -14265,43 +14218,10 @@
       "tab": "cloudBoxes",
       "tabTitle": "Cloud Boxes",
       "section": "cloudLifetime",
-      "sectionTitle": "Stopping and deleting",
+      "sectionTitle": "When boxes start and stop",
       "type": "boolean",
       "default": false,
       "agentWritable": true
-    },
-    {
-      "key": "cloudBoxesBoxes",
-      "title": "Your boxes",
-      "subtitle": "Every box with its state, project, age and cost. Stop a box, or delete it; a box with unpushed work asks first.",
-      "tab": "cloudBoxes",
-      "tabTitle": "Cloud Boxes",
-      "section": "cloudBoxList",
-      "sectionTitle": "Your boxes",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "cloudBoxesClaudeLogins",
-      "title": "Claude on cloud boxes",
-      "subtitle": "Allow a Claude account on boxes: it makes a one-year box token after one approval in your browser, so Claude on this computer stays signed in.",
-      "tab": "cloudBoxes",
-      "tabTitle": "Cloud Boxes",
-      "section": "cloudAgentLogins",
-      "sectionTitle": "Agent logins for boxes",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "cloudBoxesCodexLogins",
-      "title": "Codex on cloud boxes",
-      "subtitle": "Allow a Codex account on boxes: each box gets a fresh copy of its login and sends refreshed sign-ins back to this computer.",
-      "tab": "cloudBoxes",
-      "tabTitle": "Cloud Boxes",
-      "section": "cloudAgentLogins",
-      "sectionTitle": "Agent logins for boxes",
-      "type": "ui",
-      "agentWritable": false
     },
     {
       "key": "agentboxSetUpForMe",
@@ -16367,37 +16287,161 @@
       "agentWritable": false
     },
     {
-      "key": "defaultProjectsFolder",
-      "title": "Default projects folder",
-      "subtitle": "Folder that holds your projects, like ~/dev. Add Project opens here, and its New project makes new projects here. Left blank, Add Project suggests the folder that holds the selected project (else ~/dev) and saves the folder your first new project is made in.",
+      "key": "worktreeCommand",
+      "title": "Run in new worktrees",
+      "subtitle": "Runs in the folder of every new worktree of this project before an agent starts in it, for example to install what the project needs or copy its .env file.",
       "tab": "projects",
       "tabTitle": "Projects",
-      "section": "newProjects",
-      "sectionTitle": "New projects",
+      "section": "projectSettings",
+      "sectionTitle": "Worktrees, docs and tickets",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "docsDirectory",
+      "title": "Extra docs folder",
+      "subtitle": "One more folder the Files view shows for this project, beside the project's own docs. It can be anywhere on this computer.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectSettings",
+      "sectionTitle": "Worktrees, docs and tickets",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "projectLinearApiKey",
+      "title": "Linear key",
+      "subtitle": "Lets Ghostex show and update this project's Linear tickets. You make one in Linear, under Settings → Security & access → Personal API keys. A project without its own uses its workspace's key, else the one every project shares.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectSettings",
+      "sectionTitle": "Worktrees, docs and tickets",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "ticketKey",
+      "title": "Ticket key",
+      "subtitle": "The three letters in front of this project's ticket numbers on the board.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectSettings",
+      "sectionTitle": "Worktrees, docs and tickets",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "beadsDirectory",
+      "title": "Beads folder",
+      "subtitle": "Where this project's tickets are kept (its .beads folder). With none, it is the project's own folder.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectSettings",
+      "sectionTitle": "Worktrees, docs and tickets",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "projectCloudBoxDefaults",
+      "title": "New boxes start on",
+      "subtitle": "The service and machine size a new cloud box of this project starts with. You connect services in Settings › Cloud Boxes.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectCloudBox",
+      "sectionTitle": "Cloud box",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "projectCloudBoxSnapshots",
+      "title": "Snapshots",
+      "subtitle": "A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectCloudBox",
+      "sectionTitle": "Cloud box",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "projectCloudBoxSecrets",
+      "title": "Files and keys it gets",
+      "subtitle": "The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "projectCloudBox",
+      "sectionTitle": "Cloud box",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "globalWorktreeCommand",
+      "title": "Run in new worktrees",
+      "subtitle": "Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs. A project with its own command, or its own setup file you trusted, runs that one.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "globalDocsDirectory",
+      "title": "Extra docs folder",
+      "subtitle": "One more folder the Files view shows in every project, beside the project's own docs. A project with its own folder shows that one.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "globalWorktreesFolder",
+      "title": "New worktrees go in",
+      "subtitle": "Each project gets its own folder in it, for example to keep worktrees on a second disk. With none, new worktrees are made beside the project. The ones you have stay where they are.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "defaultProjectsFolder",
+      "title": "New projects go in",
+      "subtitle": "Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
       "type": "string",
       "default": "",
       "agentWritable": true
     },
     {
       "key": "noProjectChatsFolder",
-      "title": "No project chats start in",
-      "subtitle": "Folder new No project chats start in, so the files they make stay together, like ~/Scratch. Made if it's missing. Leave blank to start them in your home folder. Chats you already started keep their folder.",
+      "title": "Chats without a project start in",
+      "subtitle": "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.",
       "tab": "projects",
       "tabTitle": "Projects",
-      "section": "noProject",
-      "sectionTitle": "No project",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
       "type": "string",
       "default": "",
       "agentWritable": true
     },
     {
       "key": "docsFolders",
-      "title": "Docs folders",
-      "subtitle": "Comma-separated project-relative folders to scan recursively in the Files view.",
+      "title": "Folders Files looks for docs in",
+      "subtitle": "The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.",
       "tab": "projects",
       "tabTitle": "Projects",
-      "section": "docs",
-      "sectionTitle": "Files",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
       "type": "ui",
       "agentWritable": false
     },
@@ -16412,130 +16456,6 @@
       "type": "string",
       "default": "",
       "agentWritable": true
-    },
-    {
-      "key": "globalWorktreeCommand",
-      "title": "Global worktree command",
-      "subtitle": "Worktree command every project uses unless it sets its own.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "globalDefaults",
-      "sectionTitle": "Global Defaults",
-      "type": "string",
-      "default": "",
-      "agentWritable": true
-    },
-    {
-      "key": "globalWorktreesFolder",
-      "title": "Worktrees folder",
-      "subtitle": "Folder new worktrees are made in, in a subfolder per project. Leave blank to make them beside the project.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "globalDefaults",
-      "sectionTitle": "Global Defaults",
-      "type": "string",
-      "default": "",
-      "agentWritable": true
-    },
-    {
-      "key": "globalDocsDirectory",
-      "title": "Global Docs directory",
-      "subtitle": "Extra folder the Files view shows in every project, alongside that project's own docs.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "globalDefaults",
-      "sectionTitle": "Global Defaults",
-      "type": "string",
-      "default": "",
-      "agentWritable": true
-    },
-    {
-      "key": "worktreeCommand",
-      "title": "Worktree command",
-      "subtitle": "Runs in the new worktree folder before the project is added (useful for .envs, installing dependencies, etc.).",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "projectSettings",
-      "sectionTitle": "Project settings",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "ticketKey",
-      "title": "Ticket key",
-      "subtitle": "Three-letter prefix used for Linear-style ticket numbers on the Project board.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "projectSettings",
-      "sectionTitle": "Project settings",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "beadsDirectory",
-      "title": "Beads directory",
-      "subtitle": "Absolute path the Project board reads its Beads workspace (.beads) from.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "projectSettings",
-      "sectionTitle": "Project settings",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "docsDirectory",
-      "title": "Docs directory",
-      "subtitle": "Extra folder this project's Files view shows, in addition to its own docs.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "projectSettings",
-      "sectionTitle": "Project settings",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "projectLinearApiKey",
-      "title": "Project Linear API key",
-      "subtitle": "A Linear key for this project only, used instead of its workspace's or the shared key. Issues Workflow shows Linear tickets once a key applies to the project.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "issuesWorkflow",
-      "sectionTitle": "Issues Workflow",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "projectCloudBoxDefaults",
-      "title": "Cloud box provider and size",
-      "subtitle": "Which provider and machine size a new Cloud Box for this project starts on.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "projectCloudBox",
-      "sectionTitle": "Cloud box",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "projectCloudBoxSnapshots",
-      "title": "Cloud box snapshots",
-      "subtitle": "This project's saved snapshots: what a new Cloud Box starts from. Make one the Default (★), update the Default from a running box, or delete one.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "projectCloudBox",
-      "sectionTitle": "Cloud box",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "projectCloudBoxSecrets",
-      "title": "Send to the box",
-      "subtitle": "Tick the project's .env files and name the variables a Cloud Box gets at start. Their values are read from this computer each time and never saved in a snapshot.",
-      "tab": "projects",
-      "tabTitle": "Projects",
-      "section": "projectCloudBox",
-      "sectionTitle": "Cloud box",
-      "type": "ui",
-      "agentWritable": false
     },
     {
       "key": "pairingCode",
@@ -17781,6 +17701,30 @@
       "section": "services",
       "sectionTitle": "Connect app",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "connectorsStartWhenUsed",
+      "title": "Start connectors only when used",
+      "subtitle": "Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.\n\nFor Claude and Codex chats on this computer, from the next time each one starts. Connectors on the web don't take memory here and stay as they are.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "start",
+      "sectionTitle": "When connectors start",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "connectorsStartWithEveryChat",
+      "title": "Start this one when used or with every chat",
+      "subtitle": "With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "start",
+      "sectionTitle": "When connectors start",
+      "type": "json",
+      "default": [],
       "agentWritable": false
     },
     {
@@ -19226,6 +19170,13 @@
       "noTerminalBinding": true
     },
     {
+      "id": "inboxOpenChat",
+      "title": "Inbox: Open the Chat",
+      "description": "While the Session Inbox has keyboard focus, open the chat that sent the highlighted item, where it was sent.",
+      "defaultKey": "c",
+      "noTerminalBinding": true
+    },
+    {
       "id": "inboxMarkRead",
       "title": "Inbox: Mark Seen",
       "description": "While the Session Inbox has keyboard focus, mark the highlighted item seen.",
@@ -19259,6 +19210,13 @@
       "title": "Catch up: Open Link",
       "description": "While Catch up is open, open the current item's link (an issue, a pull request or a page).",
       "defaultKey": "o",
+      "noTerminalBinding": true
+    },
+    {
+      "id": "catchUpFullPage",
+      "title": "Catch up: Full Page",
+      "description": "While Catch up is open in the Inbox, give the current item's Live page the whole window, or go back.",
+      "defaultKey": "f",
       "noTerminalBinding": true
     },
     {
@@ -20666,7 +20624,7 @@
     {
       "id": "findInFocusedView",
       "title": "Find",
-      "description": "Find text in the focused terminal, browser page, chat or file. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
+      "description": "Find text in the focused terminal, browser page, chat or file, or find in page on a Live page. On Windows and Linux, Ctrl+F also finds anywhere but in a terminal.",
       "defaultKey": "cmd+f",
       "terminalDefaultKey": "cmd+f",
       "windowsLinuxTerminalDefaultKey": "cmd+shift+f"

@@ -27,7 +27,19 @@ pub(crate) fn section_menu(
             )]
         });
     }
-    if section.id != SectionId::Parked || section.member_ids.is_empty() || group.core.is_stale {
+    if section.id != SectionId::Parked {
+        return None;
+    }
+    // A chat whose computer is out of reach takes neither.
+    let away: Vec<&String> = (group.core.sessions.iter())
+        .filter(|session| (session.row.is_out_of_reach).unwrap_or(group.core.is_stale))
+        .map(|session| &session.row.sidebar_session_id)
+        .collect();
+    let member_ids: Vec<String> = (section.member_ids.iter())
+        .filter(|id| !away.contains(id))
+        .cloned()
+        .collect();
+    if member_ids.is_empty() {
         return None;
     }
     let sleepable: Vec<String> = group
@@ -35,8 +47,7 @@ pub(crate) fn section_menu(
         .sessions
         .iter()
         .filter(|session| {
-            section
-                .member_ids
+            member_ids
                 .iter()
                 .any(|id| *id == session.row.sidebar_session_id)
                 && !session.row.is_browser
@@ -55,10 +66,7 @@ pub(crate) fn section_menu(
         MenuItem::row(
             "Close All",
             "x",
-            MenuCommand::command(message::close_sessions(
-                &section.member_ids,
-                "sectionCloseAll",
-            )),
+            MenuCommand::command(message::close_sessions(&member_ids, "sectionCloseAll")),
         )
         .with_danger()
         .with_confirm(),

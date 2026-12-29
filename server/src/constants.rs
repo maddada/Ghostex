@@ -124,6 +124,8 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     "nativeModeSwitch",
     // Built-in tunnel sharing for Live pages and localhost ports (`/api/sharing`, CDXC:Sharing 2026-11-24).
     "shareLinks",
+    // `/api/sendPageToClaude`: a Live page's Send to Claude (visual_pages/claude_copy.rs).
+    "sendPageToClaude",
     // `/api/remoteScreenStart|Stop|Status` and the `/api/remoteScreen/<ticket>/` viewer (CDXC:RemoteScreen
     // 2026-11-26 in remote_screen/). Supported is not on: clients ask `/api/remoteScreenStatus`, whose
     // `enabled` follows this computer's `remoteScreenEnabled` setting.

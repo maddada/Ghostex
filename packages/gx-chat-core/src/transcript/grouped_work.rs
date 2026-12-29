@@ -260,6 +260,7 @@ fn reply_calls(
             "actionContent",
             "copyText",
             "images",
+            "sounds",
             "questions",
             "sentMessages",
             "gbotCards",

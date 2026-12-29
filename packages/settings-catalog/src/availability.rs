@@ -24,6 +24,12 @@ struct RowAvailability {
 }
 
 const ROWS: &[RowAvailability] = &[
+    // Native Codex chats share one on Linux only so far (server/src/acp/codex_share/identity.rs).
+    RowAvailability {
+        key: "codexSharedByNativeChats",
+        only_on: &[Platform::Linux],
+        hidden_while: None,
+    },
     RowAvailability {
         key: "windowGlassBlurRadius",
         only_on: &[],

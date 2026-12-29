@@ -246,7 +246,6 @@ impl InboxPage {
                 self.run_under()
                     .children(goes_on)
                     .child(self.render_run_end_bar(done_key, p, cx))
-                    .children(self.run_notice(NoticePlace::BesideBar, run, p, window, cx))
                     .children(self.run_notice(NoticePlace::Card, run, p, window, cx)),
             )
             .into_any_element()

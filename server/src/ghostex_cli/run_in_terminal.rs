@@ -88,23 +88,25 @@ fn wait_for_prompt(project_id: &str, session_id: &str, flags: &crate::ghostex_cl
     }
 }
 
-/// The project's Commands panel terminal a command goes to: a running plain terminal of the panel
-/// (not an Action's) that is not busy, the most recently used first. Panel terminals are left out of
-/// the presentation snapshot, so they are read from the session list.
-fn idle_command_panel_terminal(
+/// The project's Commands panel terminals a command may go to: the running plain terminals of the
+/// panel (not an Action's) that are not known to be busy, the most recently used first. Panel
+/// terminals are left out of the presentation snapshot, so they are read from the session list.
+fn idle_command_panel_terminals(
     project_id: &str,
     flags: &crate::ghostex_cli::args::Flags,
-) -> Option<String> {
-    let listed = call_gxserver_rpc(
+) -> Vec<String> {
+    let Ok(listed) = call_gxserver_rpc(
         "/api/listSessions",
         &json!({ "includeStopped": false, "slim": true }),
         flags,
-    )
-    .ok()?;
+    ) else {
+        return Vec::new();
+    };
     let text = |session: &Value, key: &str| session[key].as_str().unwrap_or_default().to_string();
-    listed["sessions"]
-        .as_array()?
-        .iter()
+    let mut idle: Vec<&Value> = listed["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter(|session| {
             text(session, "projectId") == project_id
                 && text(session, "surface") == "commands"
@@ -114,9 +116,36 @@ fn idle_command_panel_terminal(
                 && session["runtimeSettings"]["agentActivity"]["activity"].as_str()
                     != Some("working")
         })
-        .max_by_key(|session| text(session, "updatedAt"))
+        .collect();
+    idle.sort_by_key(|session| std::cmp::Reverse(text(session, "updatedAt")));
+    idle.into_iter()
         .map(|session| text(session, "sessionId"))
         .filter(|session_id| !session_id.is_empty())
+        .collect()
+}
+
+/// Types `text` at a terminal's empty prompt. False when it is busy, and nothing was typed.
+/// SEE-ALSO: apps/desktop/src/app/session_chat/free_prompt.rs asks the same way.
+fn type_at_free_prompt(
+    ids: &Value,
+    text: &str,
+    flags: &crate::ghostex_cli::args::Flags,
+) -> CliResult<bool> {
+    let mut asked = ids.clone();
+    asked["withPrompt"] = json!(true);
+    let read = call_gxserver_rpc("/api/readSessionText", &asked, flags);
+    if !read.is_ok_and(|read| read["atPrompt"] == json!(true)) {
+        return Ok(false);
+    }
+    // In one step with a last look on the server, which also drops what stands at the prompt.
+    let mut typed = ids.clone();
+    typed["text"] = json!(text);
+    typed["atPromptOnly"] = json!(true);
+    match call_gxserver_rpc("/api/sendSessionText", &typed, flags) {
+        Ok(_) => Ok(true),
+        Err(CliError::Rpc { response, .. }) if response["error"] == "terminalBusy" => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn run_in_terminal_command(args: &[String]) -> CliResult<()> {
@@ -147,15 +176,11 @@ pub fn run_in_terminal_command(args: &[String]) -> CliResult<()> {
                 .to_string(),
         ));
     }
-    if let Some(session_id) = idle_command_panel_terminal(&project_id, flags) {
+    for session_id in idle_command_panel_terminals(&project_id, flags) {
         let ids = json!({ "projectId": project_id, "sessionId": session_id });
-        let mut typed = ids.clone();
-        // Ctrl-U first: the prompt may hold half-typed text (a command pasted earlier and never
-        // run), which the command would otherwise be appended to.
-        typed["text"] = json!(format!("\u{15}{command}"));
-        call_gxserver_rpc("/api/sendSessionText", &typed, flags)?;
-        if !paste {
-            call_gxserver_rpc("/api/sendSessionEnter", &ids, flags)?;
+        let enter = if paste { "" } else { "\r" };
+        if !type_at_free_prompt(&ids, &format!("{command}{enter}"), flags)? {
+            continue;
         }
         if flags.truthy("json") {
             print_json(&json!({

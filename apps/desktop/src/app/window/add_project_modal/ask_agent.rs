@@ -130,6 +130,7 @@ impl GpuiAddProjectModalWindow {
                     &self.ask_input,
                     field,
                     96.0,
+                    12.0,
                     busy,
                     None,
                     window,

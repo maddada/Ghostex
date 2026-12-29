@@ -298,6 +298,7 @@ impl GhostexGpuiApp {
                         title: title.unwrap_or_else(|| "Live page".to_string()),
                     },
                     remote,
+                    self.main_window_handle,
                     cx,
                 );
             }
@@ -306,7 +307,7 @@ impl GhostexGpuiApp {
                 let url = page["url"].as_str().unwrap_or_default();
                 self.open_link_outside(url, machine.remote_id(), cx);
             }
-            "exportPage" => {
+            action @ ("exportPage" | "sendToClaude") => {
                 let url = match self.resolve_machine_visual_page_url(
                     machine.remote_id().unwrap_or_default(),
                     command["projectId"].as_str().unwrap_or_default(),
@@ -324,7 +325,10 @@ impl GhostexGpuiApp {
                         return;
                     }
                 };
-                self.export_visual_page_to_file(url, cx);
+                match action {
+                    "sendToClaude" => self.send_visual_page_to_claude(url, cx),
+                    _ => self.export_visual_page_to_file(url, cx),
+                }
             }
             _ => {}
         }

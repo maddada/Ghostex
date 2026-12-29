@@ -26,7 +26,7 @@ use super::collections::CollectionsState;
 use super::groups::{
     build_group, FocusKey, GroupBuild, GroupKind, GroupPlan, ProjectContextInput, RowRef,
 };
-use super::inputs::{SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
+use super::inputs::{OpenedLast, SectionCollapse, SidebarInputs, LOCAL_MACHINE_ID};
 use super::machines::machine_tab_summary;
 use super::membership::{project_members, ProjectMembers};
 use super::projects::ProjectMeta;
@@ -67,6 +67,8 @@ pub(super) struct GroupKey {
     collapsed_coordinators: Vec<usize>,
     /// The group's coordinator rows whose older threads the user listed, by position.
     coordinators_showing_older: Vec<usize>,
+    /// Its session of `OpenedLast::Flow`, by position; `None` outside Flow.
+    opened_thread: Option<Option<usize>>,
     /// The threads of the group's coordinators, which may sit in other groups, by position.
     coordinator_threads: Vec<(usize, ThreadTally)>,
     /// The titles of the coordinators the group's threads belong to, which may sit in other
@@ -513,18 +515,40 @@ impl SidebarViewModel {
         // offers before it reads them, so a filter whose tag was turned off in settings (or whose
         // custom tag the daemon dropped) filters nothing.
         let enabled_filters = inputs.settings.enabled_tag_filters(&filter_catalog);
-        let effective_inputs: Cow<'_, SidebarInputs> =
-            if inputs.ui.selected_tag_filters.iter().all(|tag| {
+        // Chats has no Hide (CDXC:Projects 2026-12-28 in sidebar_menu/project.rs), so one hidden by
+        // an older version shows, and counts, like any other.
+        let hidden_chats: Vec<String> = match inputs.ui.hidden_items.group_ids.is_empty() {
+            true => Vec::new(),
+            false => store
+                .machines()
+                .filter_map(|(machine, entry)| Some((machine, entry.loaded()?)))
+                .flat_map(|(machine, loaded)| {
+                    let chats = loaded.projects().iter().filter(|row| row.is_no_project);
+                    chats.map(|project| {
+                        ProjectKey {
+                            machine: machine.clone(),
+                            project_id: project.project_id.clone(),
+                        }
+                        .to_sidebar_group_id()
+                    })
+                })
+                .filter(|group_id| inputs.ui.hidden_items.group_ids.contains(group_id))
+                .collect(),
+        };
+        let effective_inputs: Cow<'_, SidebarInputs> = if hidden_chats.is_empty()
+            && inputs.ui.selected_tag_filters.iter().all(|tag| {
                 enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
             }) {
-                Cow::Borrowed(inputs)
-            } else {
-                let mut pruned = inputs.clone();
-                pruned.ui.selected_tag_filters.retain(|tag| {
-                    enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
-                });
-                Cow::Owned(pruned)
-            };
+            Cow::Borrowed(inputs)
+        } else {
+            let mut pruned = inputs.clone();
+            pruned.ui.selected_tag_filters.retain(|tag| {
+                enabled_filters.contains(tag) || tag == crate::cloud_boxes::CLOUD_BOX_FILTER
+            });
+            let hidden = &mut pruned.ui.hidden_items.group_ids;
+            hidden.retain(|group_id| !hidden_chats.contains(group_id));
+            Cow::Owned(pruned)
+        };
         let effective = effective_inputs.as_ref();
         let side_chat_needs = super::rows::side_chat_needs(store, &machine);
         let row_context = RowContext {
@@ -725,10 +749,7 @@ impl SidebarViewModel {
         // failure emits `Lost`; the store maps only the second of those to `Stale`, so an
         // unreachable machine alternated faded and not faded once per rung, and each flip cost a
         // badge recount and a full install of the list.
-        let is_stale = !machine.is_local()
-            && store.machine(&machine).is_some_and(|entry| {
-                entry.loaded().is_some() && entry.connection().phase != crate::ConnectionPhase::Live
-            });
+        let is_stale = super::machines::is_out_of_reach(store, &machine);
         let machine_name = machine
             .remote_id()
             .map(|machine_id| {
@@ -1003,11 +1024,17 @@ impl SidebarViewModel {
             );
         }
 
+        super::machines::mark_rows_out_of_reach(store, &mut plans);
+
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);
         // Autopilot's rows leave the Ghostex AI entry, or are all the list shows in its mode
         // (`chief.rs`).
         let autopilot = super::chief::split_autopilot_rows(&mut plans, effective);
+        // Ghostex AI is one row, and every other chat without a project is in Chats (`chief.rs`).
+        if !effective.settings.unified_sidebar && !autopilot.mode {
+            super::chief::one_ghostex_ai_row(&mut plans, &mut drawn_focus, store, effective);
+        }
 
         // Every coordinator's threads, wherever they are drawn: a worktree thread is in its
         // worktree's group, not its coordinator's.
@@ -1788,11 +1815,18 @@ pub(super) fn group_key(
             })
             .map(|(index, _)| index)
             .collect(),
+        opened_thread: match &inputs.ui.opened_last {
+            OpenedLast::OnScreen => None,
+            OpenedLast::Flow { session, .. } => Some(session.as_ref().and_then(|opened| {
+                let mut rows = plan.rows.iter();
+                rows.position(|row| row.row.key.as_ref() == Some(opened))
+            })),
+        },
         coordinator_threads: plan
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.row.folds_threads())
+            .filter(|(_, row)| row.row.folds_threads() || row.row.is_chief)
             .filter_map(|(index, row)| {
                 let key = row.row.key.as_ref()?;
                 Some((index, thread_tallies.get(key).copied()?))

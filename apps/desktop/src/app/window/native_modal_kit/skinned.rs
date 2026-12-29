@@ -90,12 +90,14 @@ pub(crate) type ModalPasteHook =
 /// [`modal_text_area`] with a [`ModalFieldSkin`]. The box keeps `min_height`
 /// and grows with the editor, so create the `TextareaState` with
 /// `.auto_grow(min_rows, max_rows)` to cap the growth the way the React
-/// `max-height` does. `on_paste` is the field's paste hook ([`Textarea::on_paste`]).
+/// `max-height` does. `padding_y` is over and under its words. `on_paste` is the field's paste hook ([`Textarea::on_paste`]).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn modal_text_area_skinned(
     p: &ModalPalette,
     state: &gpui::Entity<TextareaState>,
     skin: ModalFieldSkin,
     min_height: f32,
+    padding_y: f32,
     disabled: bool,
     on_paste: Option<ModalPasteHook>,
     window: &Window,
@@ -109,7 +111,7 @@ pub(crate) fn modal_text_area_skinned(
         .flex_col()
         .min_h(px(min_height))
         .px(px(12.0))
-        .py(px(12.0))
+        .py(px(padding_y))
         .rounded(px(skin.radius))
         .border_1()
         .border_color(hsla(if focused { p.muted } else { skin.border }))

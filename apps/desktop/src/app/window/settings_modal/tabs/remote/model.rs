@@ -1315,7 +1315,7 @@ mod machine_tile_status_tests {
             machine_tile_status(Some(state), this_computer).map(|status| status.text)
         };
         assert_eq!(text("sshFailed", false), Some("Can't reach"));
-        assert_eq!(text("authFailed", false), Some("Sign-in refused"));
+        assert_eq!(text("authFailed", false), Some("Can't sign in"));
         assert_eq!(text("installFailed", false), Some("Setup failed"));
         assert_eq!(text("connected", true), Some("You're on it"));
         assert_eq!(text("connected", false), None);

@@ -34,7 +34,7 @@ use reminders::*;
 pub(crate) use reminders::{add_moved_reminder, let_go_of_reminders, pending_reminders};
 use report_to::*;
 pub(crate) use report_to::{
-    automation_reports_to_of, live_session_title, AUTOMATION_REPORTS_TO_KEY,
+    automation_reports_to_of, live_session_title, AutomationReportTarget, AUTOMATION_REPORTS_TO_KEY,
 };
 use routine_tick::*;
 pub(crate) use routine_tick::{routine_check_state, ROUTINE_MIN_GAP_MS};

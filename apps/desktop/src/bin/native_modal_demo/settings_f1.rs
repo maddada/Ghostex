@@ -40,8 +40,9 @@
 //! `accounts-add-wizard-copilot-usage` (then Copilot's usage code),
 //! `accounts-add-wizard-antigravity` (Antigravity's code box), `accounts-add-wizard-done` (the
 //! receipt), `accounts-add-antigravity` / `accounts-add-grok` (their step 2 already signed in),
-//! `accounts-grok` (the Grok Build entry), `accounts-grok-signed-out`, `accounts-add-waiting`, `accounts-menu` (the
-//! helper's ⋯ menu), `accounts-guide`, `accounts-connect` (a sign-in in progress),
+//! `accounts-grok` (the Grok Build entry), `accounts-grok-signed-out`, `accounts-add-waiting`,
+//! `accounts-token` (a one-year sign-in's page), `accounts-token-row` (its row on the account's
+//! page), `accounts-guide`, `accounts-connect` (a sign-in in progress),
 //! `accounts-uninstall`, `accounts-error`, `accounts-loading`, `accounts-empty` (no saved
 //! accounts), `accounts-swap-missing` (Claude Swap missing and Codex Swap's install failed: the
 //! setup rows at the top).

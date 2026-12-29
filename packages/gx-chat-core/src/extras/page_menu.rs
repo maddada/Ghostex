@@ -3,7 +3,7 @@
 //! up) are built from this one list.
 //!
 //! CDXC:LivePages 2026-12-26 DECISION:
-//! User, of a done page in Recent whose menu had only Show in chat: "show all the options i get if i open that page and look on the top right of it or click the 3 dots there. and allow me to also unanswer a page which just takes it out of answered state (doesn't take agent anything) then i do my edits and send it againt othat agent". So a row has what the open page has, and Take back answer stands first on an answered one. Only the open page has Export as PDF, Reload, the switch of its theme, Keep open, Hide and Close: they act on what is on screen.
+//! User, of a done page in Recent whose menu had only Show in chat: "show all the options i get if i open that page and look on the top right of it or click the 3 dots there. and allow me to also unanswer a page which just takes it out of answered state (doesn't take agent anything) then i do my edits and send it againt othat agent". So a row has what the open page has, and Take back answer stands first on an answered one. Only the open page has Find in page, Export as PDF, Reload, the switch of its theme, Keep open, Hide and Close: they act on what is on screen.
 //! SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/more_menu_panel.rs (the open page's
 //! menu), inbox_menu.rs (the rows of the lists), server/src/visual_pages/take_back.rs (what taking
 //! an answer back does), apps/mobile/app/src/chat/native/cards/CardMoreMenu.tsx (the phone's page).
@@ -24,10 +24,12 @@ pub enum PageAction {
     ShareLink,
     OpenInBrowser,
     More,
+    Find,
     Star,
     Unstar,
     Export,
     ExportPdf,
+    SendToClaude,
     Import,
     Light,
     Dark,
@@ -47,9 +49,11 @@ impl PageAction {
             Self::ShareLink => "shareLink",
             Self::OpenInBrowser => "openInBrowser",
             Self::More => "more",
+            Self::Find => "findInPage",
             Self::Star | Self::Unstar => "star",
             Self::Export => "exportPage",
             Self::ExportPdf => "exportPdf",
+            Self::SendToClaude => "sendToClaude",
             Self::Import => "importAnswers",
             Self::Light | Self::Dark => "pageTheme",
             Self::Reload => "reload",
@@ -68,6 +72,7 @@ impl PageAction {
             "star" if page["starred"] == true => Self::Unstar,
             "star" => Self::Star,
             "exportPage" => Self::Export,
+            "sendToClaude" => Self::SendToClaude,
             "importAnswers" => Self::Import,
             _ => return None,
         })
@@ -84,10 +89,12 @@ impl PageAction {
             Self::ShareLink => "Share link\u{2026}",
             Self::OpenInBrowser => "Open in browser",
             Self::More => "More",
+            Self::Find => "Find in page",
             Self::Star => "Star page",
             Self::Unstar => "Unstar page",
             Self::Export => "Export page",
             Self::ExportPdf => "Export as PDF",
+            Self::SendToClaude => "Send to Claude",
             Self::Import => "Import answers",
             Self::Light => "Light theme",
             Self::Dark => "Dark theme",
@@ -106,10 +113,12 @@ impl PageAction {
             Self::ShareLink => "titlebar/link.svg",
             Self::OpenInBrowser => "titlebar/external-link.svg",
             Self::More => "titlebar/dots.svg",
+            Self::Find => "modals/settings/search.svg",
             Self::Star => "titlebar/star.svg",
             Self::Unstar => "titlebar/star-filled.svg",
             Self::Export => "titlebar/file-down.svg",
             Self::ExportPdf => "titlebar/file-text.svg",
+            Self::SendToClaude => "titlebar/send.svg",
             Self::Import => "titlebar/file-up.svg",
             Self::Light => "modals/settings/sun.svg",
             Self::Reload => "titlebar/reload.svg",
@@ -126,12 +135,16 @@ impl PageAction {
             }
             Self::ShareLink => "Make a link for someone without Ghostex.",
             Self::OpenInBrowser => "Open this page in your web browser.",
+            Self::Find => "Look for words in this page.",
             Self::Star => "Keep this page in Resources, under Starred.",
             Self::Unstar => "Take this page out of Starred.",
             Self::Export => {
                 "Save this page as one file that anyone can open and answer in a browser."
             }
             Self::ExportPdf => "Save this page as a PDF, with your answers and notes.",
+            Self::SendToClaude => {
+                "Start a chat in which Claude puts a copy of this page on claude.ai. Only you can open it until you press Share there."
+            }
             Self::Import => "Send the agent the answers someone gave in an exported page.",
             Self::Reload => "Load this page again. What you picked and wrote stays.",
             _ => "",
@@ -163,6 +176,8 @@ pub struct PageOffers {
     pub starred: Option<bool>,
     /// Whether the open page is light; `None` where its theme can't be switched.
     pub light: Option<bool>,
+    /// The page can be searched: it is there to see.
+    pub find: bool,
     /// The page is on screen, so it can be loaded again and printed as a PDF.
     pub reload: bool,
 }
@@ -233,7 +248,13 @@ pub fn theme_action(light: bool) -> PageAction {
     }
 }
 
+/// The hotkey that opens the find bar, which its row shows.
+pub const FIND_HOTKEY: &str = "findInFocusedView";
+
 /// What More opens.
+///
+/// CDXC:LivePages 2026-12-29 DECISION:
+/// User, of the open page's menu on the phone: "pls add find in page here in live page on phone (and in pc also should have it under more basically". So Find in page leads More wherever a page is on screen. On the computer it opens the bar Cmd+F or Ctrl+F opens (apps/desktop/src/app/page_find_bar.rs), on the phone a bar of the same kind as the chat's Find (apps/mobile/app/src/chat/native/cards/PageFindBar.tsx).
 ///
 /// CDXC:SessionChat 2026-11-16 DECISION: the user picked the ⋯ menu for the page window's star (Q3545 on the star-resources page); the rest is on questions/later.rs `starred_page_ids`.
 pub fn more(offers: &PageOffers) -> Vec<PageAction> {
@@ -244,10 +265,11 @@ pub fn more(offers: &PageOffers) -> Vec<PageAction> {
     // The page's theme is switched here, not on the page (CDXC:SessionChat 2026-12-06 DECISION in
     // server/src/visual_pages/kit.rs), and named by what a press does.
     let theme = offers.light.map(theme_action);
-    star.into_iter()
+    (offers.find.then_some(PageAction::Find).into_iter())
+        .chain(star)
         .chain([PageAction::Export])
         .chain(offers.reload.then_some(PageAction::ExportPdf))
-        .chain([PageAction::Import])
+        .chain([PageAction::SendToClaude, PageAction::Import])
         .chain(theme)
         // Here and not in the page's right-click menu (CDXC:ContextMenus 2026-12-26 DECISION in
         // apps/desktop/src/cef/shell/browser_handlers.rs).

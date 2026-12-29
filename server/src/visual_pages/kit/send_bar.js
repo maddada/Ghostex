@@ -2,11 +2,12 @@
    CDXC:SessionChat 2026-12-24 DECISION: User, of that row: "please mirror the order of these buttons here on the left when the close button is set to appear on the right side" and "take out the submit button from being shown there and instead have it floating on top of the page on the bottom right so i can click it any time and it's in the right spot"; then, on the page "Live page buttons: what I understood" (Q2616, Q2617): "in the smaller widths it's fine for the submit button to be floating above the content as long as when we reach the end it gets it's own row ... so it doesn't cover the last text/content of the page", the phone's bar stays as it is, and "let's please fully remove the "skip all" action i think it's useless. (for desktop and mobile)". So on a computer Submit is one button that floats over the page (`gx-float`; where, next) and the page ends above it (`data-gx-float`); the row reads outwards from the edge the same way on both sides (`seat`). Supersedes Submit in the top row and its second copy at the page's end.
    CDXC:SessionChat 2026-12-25 DECISION: User, of Submit at the window's bottom right: "yeah, I changed my mind. I want the Submit button to be more centered. I don't like how it's almost touching the bottom-right edge. I want it to be inside the container width that we have for the rest of the content. ... We just need to make sure that we have some height left at the bottom, some padding left at the bottom, specifically for this Send to Agent button to have some space and not cover the last bit of content in the whole page. The button is always shown in the same spot when we scroll to the very bottom. It has its own area to fit into, so it doesn't cover content." So it never moves while the page scrolls, and the page keeps an empty strip at its end as tall as the button and its air (`--gx-float-room`). Supersedes the window's bottom right corner of 2026-12-24.
    CDXC:LivePages 2026-12-27 DECISION: User, with a picture of Ask for changes and Submit: "let's please make these 2 buttons centered middle of the live page instead of aligned right in the container width". So the pair stands in the middle of the page's column (`column`). Supersedes the right edge of the cards of 2026-12-25. Then, of the phone: "on the phone make it right aligned expctpt with landscape or iphone duo landscape for example but when portarit just do right clign": in a phone's bar the pair stands at the right end while the phone is held upright, and in the middle on its side (`sideways`), the count at the left edge in both.
+   CDXC:LivePages 2026-12-28 DECISION: User, of the Inbox's Catch up: "maximise the height of the embedded live pages ... they're squished now from top/bottom", then on the page "Catch up: more height for the page" picked "One row for everything" and "Submit joins the row" (Q3482, Q3483). There Ask for changes and Submit stand in Catch up's own row of buttons under the page (`sends` on `__ghostexHostBar`, `barSends`), so nothing floats over the page and it keeps no empty strip at its end. In every other place, and there without room for them or with the page in the whole window, they float in the middle of the page as decided above.
    A page that asks nothing has this same bar with Seen in Submit's place and no count (the LivePages 2026-12-27 DECISION on SEEN_FOOTER in kit.rs).
    Where it is drawn (`data-gx-bar` on <html>): `window`, the page's window draws it in its own row of round buttons (`__ghostexHostBar`, apps/desktop/src/app/window/visual_page_modal/send_bar.js); `top`, a thin row the page draws itself where there is no such row (a browser, the Files view, Catch up, and the page windows of older apps); `bottom`, flat on the bottom edge of a phone.
    The buttons in the page stay the real ones wherever they are drawn: the window shows a copy of the bar's children (`items`) and presses them through `barPress`, so a button added to the bar shows up in every place, the installed apps included. Give it `data-gx-item="<id>"`, and its words through `barText(el, long, short)`.
    What gives way when the row is tight (`data-gx-fold`, one step at a time): nothing at step 1 (the (i)'s until 2026-12-28), Ask for changes into the ⋯ menu (on a phone, after the count's long words; it floats beside Submit elsewhere since 2026-12-26, the DECISION in kit/setup.js), nothing at step 3 (Skip all's until 2026-12-24); the windows of installed apps count both, the count's long words, the main button's long words.
-   SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/send_bar.rs (the window's drawing and the same steps). */
+   SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/send_bar.rs (the window's drawing and the same steps), apps/desktop/src/app/native_inbox/run/page_bar.rs (Catch up's). */
 function barText(e,long,short){
   if(short==null)short=long;
   if(e.__gxLong===long&&e.__gxShort===short)return;
@@ -14,6 +15,8 @@ function barText(e,long,short){
 }
 function sendBar(root,bar,send,label,count,status,panels){
   var html=document.documentElement,host=typeof window.__ghostexHostBar==="function"?window.__ghostexHostBar:null;
+  /* The host has a place for Ask for changes and Submit as well. */
+  var sends=!!(host&&host.sends);
   var phoneApp=!!window.ReactNativeWebView;
   /* A phone app whose own ⋯ menu has Ask for changes says so on <html>, and the page leaves it there; phones that never say keep it in the page. One that says `data-gx-ask-bar` as well wants it left of Submit, and asks `askInBar` whether the page has it. */
   function askInMenu(){return html.hasAttribute("data-gx-ask-menu")&&!html.hasAttribute("data-gx-ask-bar");}
@@ -104,10 +107,10 @@ function sendBar(root,bar,send,label,count,status,panels){
   /* The bar's children as the window draws them. */
   function items(){
     if(bar.hasAttribute("data-gx-preview-hidden"))return[];
-    var said=bar.classList.contains("gx-said"),all=Array.prototype.map.call(bar.children,function(c){
-      if(c===more||c.hidden||c===count&&(said||!count.__gxLong)||c===status&&!said)return null;
-      var button=c.tagName==="BUTTON"||c.classList.contains("gx-opens"),long=c.__gxLong!=null?c.__gxLong:c.textContent.trim();
-      return{id:c.getAttribute("data-gx-item"),kind:button?"button":"text",label:long,short:c.__gxShort!=null?c.__gxShort:long,
+    var said=bar.classList.contains("gx-said"),over=closed&&send.disabled,all=Array.prototype.map.call(bar.children,function(c){
+      if(c===more||c.hidden||c===count&&(said||!count.__gxLong)||c===status&&!said||over&&(c===send||c===askButton()))return null;
+      var words=c===send?label:c,button=c.tagName==="BUTTON"||c.classList.contains("gx-opens"),long=words.__gxLong!=null?words.__gxLong:c.textContent.trim();
+      return{id:c.getAttribute("data-gx-item"),kind:c===send?"primary":button?"button":"text",label:long,short:words.__gxShort!=null?words.__gxShort:long,
         tone:c.classList.contains("gx-error")?"error":c.classList.contains("gx-all")?"good":"",disabled:!!c.disabled,tip:c.getAttribute("data-gx-tip")||"",keys:c.getAttribute("data-gx-tip-keys")||"",
         focused:document.activeElement===c&&c.matches(":focus-visible")};
     }).filter(function(i){return i&&i.id;});
@@ -138,7 +141,7 @@ function sendBar(root,bar,send,label,count,status,panels){
   if(window.ResizeObserver){var sized=new ResizeObserver(column);[html,document.body,root,float].forEach(function(e){sized.observe(e);});}
   /* Submit floats in the middle of the page's column (`column`) with Ask for changes left of it, or both sit in a phone's bar. The rest of the row is in the order the reader sees it, so the Tab key follows it: the count is always furthest from the window's edge. Nothing is moved that is in its place already, which would take the focus from it. */
   function seat(){
-    var low=place==="bottom",ask=askButton(),order=[count,status,low?ask:null,more].filter(Boolean),held=document.activeElement;
+    var low=place==="bottom"||sends,ask=askButton(),order=[count,status,low?ask:null,more].filter(Boolean),held=document.activeElement;
     if(!low&&html.getAttribute("data-gx-controls")==="right")order.reverse();
     if(low)order.push(send);else [ask,send].filter(Boolean).forEach(function(b,i){if(float.children[i]!==b)float.insertBefore(b,float.children[i]||null);});
     if(order.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,order);
@@ -173,15 +176,17 @@ function sendBar(root,bar,send,label,count,status,panels){
   /* CDXC:SessionChat 2026-12-24 DECISION: User, of a phone: "When I type in that thing, then it hides the bottom bar for the submit. So I need to click outside that text box in order to get it back so I can click submit. So please fix this." The phone's bar never steps aside for typing: it sits right above the keyboard, and the box being typed in scrolls clear of it. Supersedes hiding it while a box has the focus (#2150).
      A web view that shrinks for its keyboard needs nothing here. One that only shows less of the page (iPhone, a phone's browser) leaves a bar on the bottom edge behind the keyboard, so it is lifted by what the visual viewport lost. The focus is never asked: a press on Submit takes it from the box, and a bar that moved then would lose the press. An iPhone also zooms into a small box and stays zoomed when the keyboard goes, so until it zooms out the bar takes the part of the page that shows; a zoom the reader makes on their own leaves the bar alone. */
   function typing(e){return !!(e&&e.matches&&e.matches("textarea,[contenteditable]:not([contenteditable=false]),input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=range],[type=color],[type=file])"));}
+  /* Where what shows of the page begins, as places in it are measured. With its keyboard up an iPhone measures from there, whatever offsetTop says; a page zoomed in was never seen to. */
+  function viewTop(){return!view?0:view.scale>1.01?view.offsetTop:view.pageTop-scrollY;}
   function liftBar(){
-    var up=0,room=0,zoomed=false;
+    var up=0,room=0,zoomed=false,from=viewTop(),keys=false;
     if(view&&place==="bottom"&&bar.offsetHeight){
       var rest=bar.getBoundingClientRect().bottom+lift;room=Math.round(rest-view.height*view.scale);
-      /* Less than any keyboard: rounding. */
-      if(room<20)room=0;
-      zoomed=view.scale>1.01&&(room>0||zoomKept);if(room||zoomed)up=Math.max(0,Math.round(rest-view.offsetTop-view.height));
+      /* Less than any keyboard: rounding. Near its end an iPhone's page goes up by itself, and only the rest is left to make room for. */
+      keys=room+view.offsetTop-from>=20;if(!keys||room<0)room=0;
+      zoomed=view.scale>1.01&&(keys||zoomKept);if(keys||zoomed)up=Math.max(0,Math.round(rest-from-view.height));
     }
-    lift=up;zoomKept=zoomed;set("data-gx-keyboard",room?"":null);
+    lift=up;zoomKept=zoomed;set("data-gx-keyboard",keys?"":null);
     /* A phone on its side: the keyboard leaves a line or two, so the bar gets slim and leaves one to the text. */
     set("data-gx-tight",view&&place==="bottom"&&view.height*view.scale<180?"":null);
     var shows={"--gx-keyboard":up,"--gx-keyboard-room":room,"--gx-view-left":zoomed?view.offsetLeft:0,"--gx-view-right":zoomed?Math.max(0,html.clientWidth-view.offsetLeft-view.width):0};
@@ -206,7 +211,7 @@ function sendBar(root,bar,send,label,count,status,panels){
   }
   function clearOfBar(){
     var box=document.activeElement;if(place!=="bottom"||!typing(box)||panels.contains(box)||!bar.offsetHeight)return;
-    var gap=html.hasAttribute("data-gx-tight")?3:8,top=(view?view.offsetTop:0)+gap,floor=bar.getBoundingClientRect().top-gap,r=box.getBoundingClientRect();
+    var gap=html.hasAttribute("data-gx-tight")?3:8,top=viewTop()+gap,floor=bar.getBoundingClientRect().top-gap,r=box.getBoundingClientRect();
     if(r.height>floor-top)r=caretRect(box);if(!r)return;
     var by=r.bottom>floor?r.bottom-floor:r.top<top?r.top-top:0;
     if(Math.abs(by)>1)scrollBy({left:0,top:by,behavior:"instant"});
@@ -223,6 +228,8 @@ function sendBar(root,bar,send,label,count,status,panels){
   document.addEventListener("focusin",function(){requestAnimationFrame(clearOfBar);});
   document.addEventListener("input",function(){requestAnimationFrame(clearOfBar);});
   window.__ghostexKit.barPress=function(id){var b=Array.prototype.filter.call(bar.children,function(c){return c.getAttribute("data-gx-item")===id;})[0]||(id==="ask"?askButton():null);if(!b||b.disabled)return false;if(window.ghostex&&ghostex.__press)ghostex.__press();b.click();return true;};
+  /* The host has room for the two buttons, or no longer: then they float over the page again. */
+  window.__ghostexKit.barSends=function(on){on=!!(host&&on);if(on===sends)return;sends=on;render();};
   window.__ghostexKit.askInBar=function(){return !!askButton()&&!askInMenu();};
   /* The window says how much it folded, so Tab skips what it does not show. */
   window.__ghostexKit.barFold=function(n){n=Math.max(0,Math.min(LAST,n|0));if(host&&n!==fold){watch.disconnect();setFold(n);look();}};

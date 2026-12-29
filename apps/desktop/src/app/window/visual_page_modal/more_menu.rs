@@ -20,12 +20,13 @@ use super::more_menu_panel::{
 };
 use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
+use crate::app::hotkeys::gpui_configured_hotkey_label;
 use crate::app::native_inbox::{PageAnswerChange, import_page_answers};
 use crate::app::window::frosted_host::{
     FrostedHostKind, hide_frosted_host, host_windows_blur, show_frosted_host,
 };
 use futures::FutureExt as _;
-use ghostex_gx_chat_core::extras::page_menu::{PageAction, PageAnswer, PageOffers};
+use ghostex_gx_chat_core::extras::page_menu::{FIND_HOTKEY, PageAction, PageAnswer, PageOffers};
 use ghostex_gx_core::MachineId;
 use ghostex_gx_core::pending_actions::PendingActionKind;
 use ghostex_gx_protocol::snooze::{SNOOZE_CHOICES, SnoozeFor};
@@ -99,6 +100,7 @@ impl GpuiVisualPageModalWindow {
             copy_reference: self.page_id.is_some(),
             starred: self.star_state(),
             light: self.page_theme.map(|theme| theme == "light"),
+            find: self.surface.is_some(),
             reload: true,
         }
     }
@@ -220,6 +222,7 @@ impl GpuiVisualPageModalWindow {
                     menu_ink(light),
                     lines.clone(),
                     open,
+                    None,
                     Rc::new(move |index, cx| {
                         if let Some(action) = shown.get(index).copied().flatten() {
                             view.update(cx, |this, cx| this.run_more_action(action, cx));
@@ -249,6 +252,7 @@ impl GpuiVisualPageModalWindow {
                     menu_ink(light),
                     lines.clone(),
                     None,
+                    gpui_configured_hotkey_label(FIND_HOTKEY),
                     Rc::new(move |index, cx| {
                         let action = shown.get(index).copied().flatten();
                         view.update(cx, |this, cx| match action {
@@ -353,6 +357,7 @@ impl GpuiVisualPageModalWindow {
     }
 
     fn run_more_action(&mut self, action: PageAction, cx: &mut Context<Self>) {
+        let page_window = self.more_menu.map(|menu| menu.parent);
         match action {
             // The row opens its panel on a press, and a press again folds it (no chat menu opens a
             // submenu on hover, CDXC:ContextMenus in native_chat/option_menu/render.rs).
@@ -385,6 +390,7 @@ impl GpuiVisualPageModalWindow {
                             title,
                         },
                         self.remote.clone(),
+                        page_window,
                         cx,
                     );
                 } else {
@@ -404,9 +410,12 @@ impl GpuiVisualPageModalWindow {
             // refused this window's `<page>/export` as "That is not a page address", so Export
             // page in the window saved nothing for any page.
             PageAction::Export => {
-                let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
-                let url = self.url[..end].trim_end_matches('/').to_string();
+                let url = self.page_address();
                 (self.host)(VisualPageModalCommand::ExportPage { url }, cx);
+            }
+            PageAction::SendToClaude => {
+                let url = self.page_address();
+                (self.host)(VisualPageModalCommand::SendToClaude { url }, cx);
             }
             PageAction::ExportPdf => {
                 let surface = self.surface.clone();
@@ -439,8 +448,16 @@ impl GpuiVisualPageModalWindow {
             PageAction::Star | PageAction::Unstar => self.star_page(cx),
             PageAction::Light | PageAction::Dark => self.switch_page_theme(cx),
             PageAction::Reload => self.reload_page(cx),
+            // The field takes the keyboard, so the menu does not give it back to the page.
+            PageAction::Find => self.open_find(cx),
             PageAction::Snooze | PageAction::More => {}
         }
+    }
+
+    /// The page's address without what the window adds to it.
+    fn page_address(&self) -> String {
+        let end = self.url.find(['?', '#']).unwrap_or(self.url.len());
+        self.url[..end].trim_end_matches('/').to_string()
     }
 
     /// Turns the page light, or dark again.

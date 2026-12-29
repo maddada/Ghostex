@@ -311,7 +311,8 @@ fn status(state: &AppState, caller: &Principal, params: &Map<String, Value>) -> 
     status
 }
 
-fn audit(caller: &Principal, on: bool, outcome: crate::audit::Outcome) {
+fn audit(caller: &Principal, on: bool, by_default: bool, outcome: crate::audit::Outcome) {
+    let by_itself = if by_default { " by itself" } else { "" };
     let from = match caller {
         Principal::Peer { name, .. } => format!(" from {name}"),
         _ => String::new(),
@@ -324,7 +325,7 @@ fn audit(caller: &Principal, on: bool, outcome: crate::audit::Outcome) {
                 "remoteScreen.disable"
             },
             format!(
-                "Turn {} Remote screen on {}{from}",
+                "Turn {} Remote screen on {}{by_itself}{from}",
                 if on { "on" } else { "off" },
                 crate::connected_computers::this_computer_name()
             ),
@@ -345,10 +346,12 @@ async fn set(
         .get("on")
         .and_then(Value::as_bool)
         .ok_or_else(|| DomainStateError::bad_request("Say whether to turn it on or off."))?;
+    let by_default = params.get("byDefault").and_then(Value::as_bool) == Some(true);
     if !crate::machine_extensions::may_switch_with(caller, params) {
         audit(
             caller,
             on,
+            false,
             crate::audit::Outcome::Refused(REFUSAL.to_string()),
         );
         return Err(DomainStateError {
@@ -356,10 +359,35 @@ async fn set(
             message: REFUSAL.to_string(),
         });
     }
+    // A task of its own finishes what it started, also when the caller is gone by then. It keeps the
+    // request's caller for the security log.
+    let task = {
+        let (state, caller) = (state.clone(), caller.clone());
+        tokio::spawn(crate::audit::within_caller(
+            crate::audit::current_caller(),
+            async move { change(&state, &caller, on, by_default).await },
+        ))
+    };
+    task.await.unwrap_or_else(|_| {
+        Err(DomainStateError {
+            code: "internalError",
+            message: "Changing it stopped unexpectedly. Check whether it is on now.".to_string(),
+        })
+    })?;
+    Ok(status(state, caller, params))
+}
+
+/// Saves the switch and writes the security log, one change at a time from the first look to the
+/// log entry.
+async fn change(
+    state: &AppState,
+    caller: &Principal,
+    on: bool,
+    by_default: bool,
+) -> Result<(), DomainStateError> {
     let _one = ONE_CHANGE.lock().await;
-    let by_default = params.get("byDefault").and_then(Value::as_bool) == Some(true);
     if by_default && !(on && gate::remote_screen_never_chosen(&state.paths)) {
-        return Ok(status(state, caller, params));
+        return Ok(());
     }
     let mut patch = Map::new();
     patch.insert(gate::REMOTE_SCREEN_SETTING.to_string(), Value::Bool(on));
@@ -369,6 +397,7 @@ async fn set(
         audit(
             caller,
             on,
+            by_default,
             crate::audit::Outcome::Failed(error.message.clone()),
         );
         return Err(error);
@@ -376,8 +405,8 @@ async fn set(
     // The settings watch tells every client too; this makes the answer and the frame agree now.
     super::watch::note_settings_changed(state);
     BY_DEFAULT.store(false, Ordering::SeqCst);
-    audit(caller, on, crate::audit::Outcome::Done);
-    Ok(status(state, caller, params))
+    audit(caller, on, by_default, crate::audit::Outcome::Done);
+    Ok(())
 }
 
 async fn set_quality(

@@ -71,7 +71,12 @@ jobs:
       - id: determine
         name: Determine skip
         run: |
-          if [ "${{ steps.filter_every.outputs.code }}" = "false" ]; then
+          # The filters diff the pushed ref against main, so a tag on a
+          # commit of main has no changed files and would skip every job.
+          # A tag is a release, so it always runs the tests.
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.filter_every.outputs.code }}" = "false" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -138,6 +143,7 @@ jobs:
       - valgrind
       - zig-fmt
       - abi-check
+      - build-libghostty-vt-docs
 
     steps:
       - id: status
@@ -178,13 +184,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build Benchmarks
         run: nix develop -c zig build -Demit-bench
@@ -237,13 +250,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build Example
         run: |
@@ -274,10 +294,17 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build Example without SDK
         working-directory: example/zig-vt
@@ -312,13 +339,20 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
 
       - name: Xcode Select
         run: sudo xcode-select -s /Applications/Xcode_27.1.app
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build Example with SDK
         working-directory: example/c-vt-build-info
@@ -362,13 +396,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build Example
         run: |
@@ -422,11 +463,13 @@ jobs:
       - name: Install zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
 
+      # The release zips are built with ReleaseFast, so this job checks that
+      # build. The unit tests run in Debug in build-libghostty-vt-windows.
       - name: Install libghostty-vt
         shell: pwsh
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP "ghostty-vt"
-          zig build -Demit-lib-vt -Dtarget=x86_64-windows-gnu --prefix $prefix
+          zig build -Demit-lib-vt -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast --prefix $prefix
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem $prefix -Recurse -File |
             ForEach-Object { $_.FullName.Substring($prefix.Length + 1) }
@@ -435,67 +478,57 @@ jobs:
         shell: pwsh
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP "ghostty-vt"
-          $expected = @(
-            "bin/ghostty-vt.dll"
-            "lib/ghostty-vt.lib"
-            "lib/ghostty-vt-static.lib"
-            "include/ghostty/vt.h"
-            "include/ghostty/vt"
-            "lib/pkgconfig/libghostty-vt.pc"
-            "lib/pkgconfig/libghostty-vt-static.pc"
-            "lib/cmake/ghostty-vt/ghostty-vt-config.cmake"
-            "lib/cmake/ghostty-vt/ghostty-vt-config-version.cmake"
-          )
-          $missing = $expected | Where-Object { -not (Test-Path (Join-Path $prefix $_)) }
-          if ($missing) {
-            "missing from the install tree: $($missing -join ', ')"
+          # The pkg-config files must find the tree relative to their own
+          # location, so the tree works wherever it is unzipped.
+          $pcs = @("libghostty-vt.pc", "libghostty-vt-static.pc") |
+            ForEach-Object { Join-Path $prefix "lib/pkgconfig/$_" }
+          $absolute = $pcs | Where-Object {
+            -not (Select-String -Path $_ -SimpleMatch -Pattern 'prefix=${pcfiledir}/' -Quiet)
+          }
+          if ($absolute) {
+            Get-Content $absolute
+            "pkg-config files don't use `${pcfiledir}: $($absolute -join ', ')"
             exit 1
           }
 
-          # The text files must not name the build directory. The DLL and
-          # its PDB are left out: debug info names the source files.
+          # The text files must not name the build directory or the
+          # install prefix. The DLL and its PDB are left out: debug info
+          # names the source files. check-windows-libghostty-vt.ps1 checks
+          # the file list later.
           $workspace = $env:GITHUB_WORKSPACE
-          $patterns = @($workspace, $workspace.Replace('\', '/')) | Sort-Object -Unique
+          $patterns = @(
+            $workspace, $workspace.Replace('\', '/'),
+            $prefix, $prefix.Replace('\', '/')
+          ) | Sort-Object -Unique
           $leaks = Get-ChildItem $prefix -Recurse -File -Include *.h, *.pc, *.cmake |
             Select-String -SimpleMatch -Pattern $patterns
           if ($leaks) {
             $leaks
-            "installed files name the build directory"
+            "installed files name the build directory or the install prefix"
+            exit 1
+          }
+
+      # A release zip holds this same tree, unpacked wherever the user
+      # chooses. Moving the tree before the consumer runs catches anything
+      # that still points at the directory it was built in.
+      - name: Relocate the install tree
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP "ghostty-vt"
+          $relocated = Join-Path $env:RUNNER_TEMP "relocated"
+          New-Item -ItemType Directory -Force $relocated | Out-Null
+          Move-Item -LiteralPath $prefix -Destination (Join-Path $relocated "ghostty-vt")
+          if (Test-Path -LiteralPath $prefix) {
+            "the old prefix still exists: $prefix"
             exit 1
           }
 
       - name: Build and run a CMake consumer
         shell: pwsh
         run: |
-          $prefix = Join-Path $env:RUNNER_TEMP "ghostty-vt"
-          $consumer = Join-Path $env:RUNNER_TEMP "consumer"
-          New-Item -ItemType Directory -Force $consumer | Out-Null
-          @'
-          cmake_minimum_required(VERSION 3.19)
-          project(consumer C)
-          find_package(ghostty-vt CONFIG REQUIRED)
-          add_executable(consumer main.c)
-          target_link_libraries(consumer PRIVATE ghostty-vt::ghostty-vt)
-          '@ | Set-Content (Join-Path $consumer "CMakeLists.txt")
-          @'
-          #include <ghostty/vt.h>
-          int main(void) {
-              bool simd = false;
-              return ghostty_build_info(GHOSTTY_BUILD_INFO_SIMD, &simd) == GHOSTTY_SUCCESS ? 0 : 1;
-          }
-          '@ | Set-Content (Join-Path $consumer "main.c")
-
-          cmake -S $consumer -B "$consumer/build" "-DCMAKE_PREFIX_PATH=$prefix"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build "$consumer/build" --config Release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          # Windows finds DLLs on PATH; there is no rpath.
-          $env:PATH = "$prefix\bin;$env:PATH"
-          & "$consumer/build/Release/consumer.exe"
-          $code = $LASTEXITCODE
-          "exit code: 0x{0:X8}" -f $code
-          exit $code
+          ./.github/scripts/check-windows-libghostty-vt.ps1 `
+            -Prefix (Join-Path $env:RUNNER_TEMP "relocated/ghostty-vt") `
+            -WorkDir (Join-Path $env:RUNNER_TEMP "consumer")
 
   build-examples-swift:
     strategy:
@@ -525,13 +558,20 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
 
       - name: Xcode Select
         run: sudo xcode-select -s /Applications/Xcode_27.1.app
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build XCFramework
         run: nix develop -c zig build -Demit-lib-vt -Demit-xcframework=true
@@ -563,13 +603,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build
         run: |
@@ -603,13 +650,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build libghostty-vt
         run: nix develop -c zig build -Demit-lib-vt
@@ -799,13 +853,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build with Flatpak
         run: |
@@ -834,13 +895,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build with Snap
         run: |
@@ -857,11 +925,14 @@ jobs:
             aarch64-linux,
             x86_64-linux,
             x86_64-linux-musl,
+            arm-linux-musleabihf,
             aarch64-freebsd,
             x86_64-freebsd,
             x86_64-windows-gnu,
-            # doesn't work yet, we need a way to find msvc libc/c++ headers
-            # x86_64-windows-msvc
+            aarch64-windows-gnu,
+            # x86_64-windows-msvc is built natively in
+            # build-libghostty-vt-windows since it needs the MSVC toolchain
+            # and Windows SDK to be installed.
           ]
     runs-on: namespace-profile-ghostty-sm
     if: github.repository == 'ghostty-org/ghostty' && needs.skip.outputs.skip != 'true'
@@ -881,13 +952,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build
         run: |
@@ -919,13 +997,20 @@ jobs:
             /nix
             /zig
 
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build
         run: |
@@ -953,13 +1038,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build fast WASM
         run: |
@@ -1031,8 +1123,28 @@ jobs:
           nix develop -c node test/wasm-alloc.mjs ghostty-vt-small.wasm
 
   # Compile-only checks for the -Dvt-features flags so that future changes
-  # don't regress any feature combination.
+  # don't regress any feature combination. The matrix covers every feature
+  # off, and each feature on by itself. The wasm library build compiles the
+  # C API exports, and the test build compiles every module test without
+  # running any. Each configuration is a full compile, so each gets its own
+  # job and they all run in parallel.
   build-libghostty-vt-features:
+    strategy:
+      fail-fast: false
+      matrix:
+        vt-features:
+          - "-all"
+          - "-all,+snapshot"
+          - "-all,+formatter"
+          - "-all,+selection"
+          - "-all,+render_state"
+          - "-all,+input_encode"
+          - "-all,+color"
+          - "-all,+grid_introspection"
+          - "-all,+glyph_protocol"
+          - "-all,+kitty_graphics"
+          - "-all,+search"
+    name: libghostty-vt -Dvt-features=${{ matrix.vt-features }}
     runs-on: namespace-profile-ghostty-sm
     needs: build-gate
     env:
@@ -1050,40 +1162,86 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
 
-      - name: Compile feature flag matrix
-        run: |
-          features="snapshot formatter selection render_state input_encode color grid_introspection glyph_protocol kitty_graphics search"
-          configs="-all"
-          for f in $features; do configs="$configs -all,+$f"; done
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
-          for cfg in $configs; do
-            echo "::group::-Dvt-features=$cfg"
-            # The wasm lib build compiles the C API export block; the
-            # test build compiles every module test without running any.
-            nix develop -c zig build -Demit-lib-vt \
-              "-Dvt-features=$cfg" \
-              -Dtarget=wasm32-freestanding
-            nix develop -c zig build test-lib-vt-build \
-              "-Dvt-features=$cfg"
-            echo "::endgroup::"
-          done
+      - name: Build wasm library
+        run: |
+          nix develop -c zig build -Demit-lib-vt \
+            "-Dvt-features=${{ matrix.vt-features }}" \
+            -Dtarget=wasm32-freestanding
+
+      - name: Build tests
+        run: |
+          nix develop -c zig build test-lib-vt-build \
+            "-Dvt-features=${{ matrix.vt-features }}"
 
       # Functions of a compiled-out feature must return
       # GHOSTTY_UNSUPPORTED. Most module tests assume their feature is
       # on, so only this one test runs with every feature off.
       - name: Test compiled-out features
+        if: matrix.vt-features == '-all'
         run: |
           nix develop -c zig build test-lib-vt \
             -Dvt-features=-all \
             "-Dtest-filter=compiled-out features return unsupported"
+
+  # Keeps the Doxygen build free of warnings. It checks stderr because
+  # WARN_AS_ERROR doesn't cover warnings about the Doxyfile itself. Only this
+  # job checks for warnings. The docs site in lib-docs.yml builds with the same
+  # Nix Doxygen but ignores them, so a new warning can't take the site down.
+  build-libghostty-vt-docs:
+    if: github.repository == 'ghostty-org/ghostty' && needs.skip.outputs.skip != 'true'
+    needs: skip
+    runs-on: namespace-profile-ghostty-xsm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Cache
+        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          path: |
+            /nix
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ghostty
+          authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+          skipPush: true
+          useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
+      - name: Build Docs
+        run: |
+          mkdir -p zig-out/share/ghostty/doc/libghostty
+          status=0
+          nix develop -c sh -c 'doxygen 2>doxygen.stderr >/dev/null' || status=$?
+          cat doxygen.stderr
+          test "$status" -eq 0
+          test ! -s doxygen.stderr
 
   # Checks that the ABI of the Linux shared library didn't break since
   # test/abi/baseline.abi. See test/abi/README.md for what fails the check.
@@ -1105,13 +1263,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       # Build with the options PACKAGING-LIBGHOSTTY.md recommends, so we
       # check the library that packages ship.
@@ -1200,13 +1365,20 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
 
       - name: Xcode Select
         run: sudo xcode-select -s /Applications/Xcode_27.1.app
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       # The libghostty-vt xcframework is opt-in and can only be built
       # from a macOS target. Build it for the macOS targets, which used
@@ -1216,6 +1388,31 @@ jobs:
           nix develop -c zig build -Demit-lib-vt \
             -Dtarget=${{ matrix.target }} \
             -Demit-xcframework=${{ matrix.xcframework }}
+
+      # Our Apple static archives must not define libc functions. An
+      # app that links one would use our definition in place of
+      # libSystem's for its whole binary, and would fail to link if it
+      # defines the same function itself. See src/quirks_memset.zig.
+      - name: Verify static archive does not define libc symbols
+        run: |
+          archives=(zig-out/lib/libghostty-vt.a)
+          if [ "${{ matrix.xcframework }}" = "true" ]; then
+            xcf_archives=$(find zig-out/lib/ghostty-vt.xcframework -name '*.a')
+            # Fail if no archives were found, so a change to the
+            # xcframework layout can't silently skip this check.
+            test -n "$xcf_archives"
+            while IFS= read -r a; do archives+=("$a"); done <<< "$xcf_archives"
+          fi
+          for a in "${archives[@]}"; do
+            # Save nm's output before grepping it. If nm failed inside
+            # a pipeline, the step would still pass, because this shell
+            # does not set pipefail.
+            syms=$(nm -gU "$a")
+            if grep -E ' [A-Z] _(memset|memcpy|memmove|memcmp|bcmp|strlen)$' <<< "$syms"; then
+              echo "$a defines libc symbols" >&2
+              exit 1
+            fi
+          done
 
       - name: Verify Apple dylib
         run: |
@@ -1255,10 +1452,14 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -1271,6 +1472,9 @@ jobs:
           add-to-path: false
           link-to-sdk: false
           local-cache: true
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build
         run: |
@@ -1287,11 +1491,24 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # setup-zig points both Zig caches at one directory and saves it
+      # with the actions cache. If the directory is over the size limit
+      # when the job ends, it saves an empty cache instead and the next
+      # run starts cold: it fetches every dependency and rebuilds all of
+      # them, which takes about twice as long as a warm test step. A cold
+      # run leaves about 1.8 GB here and every run after it adds the test
+      # binaries it built, more than 1 GB, so the 2 GiB default cleared
+      # the cache on every second run.
       - name: Setup Zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          cache-size-limit: 8192
 
       - name: Test libghostty-vt
         run: zig build test-lib-vt
+
+      - name: Test libghostty-vt (x86_64-windows-msvc)
+        run: zig build test-lib-vt -Dtarget=x86_64-windows-msvc
 
       - name: Build libghostty-vt
         run: zig build -Demit-lib-vt
@@ -1300,23 +1517,37 @@ jobs:
         working-directory: example/c-vt-static
         run: zig build
 
+      - name: Test static linking (x86_64-windows-msvc)
+        working-directory: example/c-vt-static
+        run: zig build -Dtarget=x86_64-windows-msvc
+
       # Run the example directly rather than through `zig build run`, so
       # the DLL is loaded the way an embedder would load it.
       - name: Build dynamic linking example
         working-directory: example/c-vt-effects
-        shell: pwsh
-        run: |
-          zig build
-          # setup-zig moves the local cache out of the project directory.
-          $cache = if ($env:ZIG_LOCAL_CACHE_DIR) { $env:ZIG_LOCAL_CACHE_DIR } else { ".zig-cache" }
-          Get-ChildItem $cache -Recurse -Filter ghostty-vt.dll |
-            Sort-Object LastWriteTime |
-            Select-Object -Last 1 |
-            Copy-Item -Destination zig-out/bin
+        run: zig build
 
       # pwsh reports the full NTSTATUS; `zig build run` and Git Bash
       # truncate it to 8 bits.
       - name: Test dynamic linking
+        working-directory: example/c-vt-effects
+        shell: pwsh
+        run: |
+          ./zig-out/bin/c_vt_effects.exe
+          $code = $LASTEXITCODE
+          "exit code: 0x{0:X8}" -f $code
+          exit $code
+
+      # Link and run against the MSVC-built DLL, which needs the CRT
+      # libraries from the Windows SDK.
+      - name: Build dynamic linking example (x86_64-windows-msvc)
+        working-directory: example/c-vt-effects
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue zig-out
+          zig build -Dtarget=x86_64-windows-msvc
+
+      - name: Test dynamic linking (x86_64-windows-msvc)
         working-directory: example/c-vt-effects
         shell: pwsh
         run: |
@@ -1344,13 +1575,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Test Build
         run: nix develop -c zig build
@@ -1374,13 +1612,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build Libghostty
         run: nix develop -c zig build -Dapp-runtime=none
@@ -1418,10 +1663,14 @@ jobs:
             /home/runner/.cache/nix
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -1464,10 +1713,14 @@ jobs:
             /home/runner/.cache/nix
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -1507,13 +1760,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build Source Tarball
         run: |
@@ -1549,19 +1809,29 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
 
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: Check Source Tarball
         run: nix develop -c zig build distcheck
 
+  # Builds the libghostty-vt tarball, then builds the library and runs
+  # the tests from inside it. That is about as much work as test-lib-vt,
+  # so it gets the same runner.
   build-dist-lib-vt:
-    runs-on: namespace-profile-ghostty-sm
+    runs-on: namespace-profile-ghostty-md
     needs: build-gate
     env:
       ZIG_LOCAL_CACHE_DIR: /zig/local-cache
@@ -1578,13 +1848,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build and Check Source Tarball
         run: |
@@ -1646,10 +1923,10 @@ jobs:
   #       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
   #     # Install Nix and use that to run our tests so our environment matches exactly.
-  #     - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+  #     - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
   #       with:
   #         nix_path: nixpkgs=channel:nixos-unstable
-  #     - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+  #     - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
   #       with:
   #         name: ghostty
   #         authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -1712,7 +1989,11 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -1723,14 +2004,13 @@ jobs:
       - name: Xcode Version
         run: xcodebuild -version
 
-      - name: get the Zig deps
-        id: deps
-        run: nix build -L .#deps && echo "deps=$(readlink ./result)" >> $GITHUB_OUTPUT
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       # GhosttyKit is the framework that is built from Zig for our native
       # Mac app to access.
       - name: Build GhosttyKit
-        run: nix develop -c zig build --system ${{ steps.deps.outputs.deps }} -Demit-macos-app=false
+        run: nix develop -c zig build -Demit-macos-app=false
 
       # The native app is built with native Xcode tooling. This also does
       # codesigning. IMPORTANT: this must NOT run in a Nix environment.
@@ -1764,7 +2044,11 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -1775,12 +2059,11 @@ jobs:
       - name: Xcode Version
         run: xcodebuild -version
 
-      - name: get the Zig deps
-        id: deps
-        run: nix build -L .#deps && echo "deps=$(readlink ./result)" >> $GITHUB_OUTPUT
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Build with Xcode 27
-        run: nix develop -c zig build --system ${{ steps.deps.outputs.deps }} -Demit-macos-app=false
+        run: nix develop -c zig build -Demit-macos-app=false
 
   build-macos-freetype:
     runs-on: namespace-profile-ghostty-macos-golden
@@ -1804,7 +2087,11 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -1815,19 +2102,18 @@ jobs:
       - name: Xcode Version
         run: xcodebuild -version
 
-      - name: get the Zig deps
-        id: deps
-        run: nix build -L .#deps && echo "deps=$(readlink ./result)" >> $GITHUB_OUTPUT
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       # We run tests with an empty test filter so it runs all unit tests
       # but skips Xcode tests
       - name: Test All
         run: |
-          nix develop -c zig build test --system ${{ steps.deps.outputs.deps }} -Drenderer=metal -Dfont-backend=coretext_freetype -Dtest-filter=""
+          nix develop -c zig build test -Drenderer=metal -Dfont-backend=coretext_freetype -Dtest-filter=""
 
       - name: Build All
         run: |
-          nix develop -c zig build --system ${{ steps.deps.outputs.deps }} -Demit-macos-app=false -Drenderer=metal -Dfont-backend=coretext_freetype
+          nix develop -c zig build -Demit-macos-app=false -Drenderer=metal -Dfont-backend=coretext_freetype
 
   # A quick x86_64 Linux build that expensive jobs wait on so we don't
   # pay for them when Ghostty doesn't even compile. Cheap jobs only
@@ -1851,13 +2137,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Test Build
         run: nix develop -c zig build
@@ -1881,13 +2174,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: test
         run: nix develop -c zig build -Dapp-runtime=none test
@@ -1938,13 +2238,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Test
         run: nix develop -c zig build test-lib-vt
@@ -1977,13 +2284,20 @@ jobs:
             /nix
             /zig
 
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Fetch the library dependency list
         run: |
@@ -2043,10 +2357,14 @@ jobs:
             /freebsd-vm
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -2069,21 +2387,50 @@ jobs:
           echo "GHOSTTY_FREEBSD_VM_MEMORY=$((mem_mib * 3 / 4))" >> "$GITHUB_ENV"
           echo "runner: $(nproc) CPUs, $mem_mib MiB"
 
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       # Builds ghostty-vt-c-test into zig-out/bin, where vm.sh test looks
       # for it. It runs every libghostty-vt test, the Zig ones included.
-      - name: Build the test binary
+      #
+      # The VM is set up at the same time, in the background, since neither
+      # needs the other. setup does nothing once the cache volume holds a
+      # set-up VM. Otherwise it downloads FreeBSD and boots it once, which
+      # takes a few minutes that now pass while the tests build. reset then
+      # undoes whatever the last run's tests left on the VM's disk. Their
+      # output goes to a file and is printed in its own log group once both
+      # have finished, so it never mixes with the build's.
+      #
+      # That first boot gets a small VM. Compiling the test binary takes
+      # about 10 GB on its own, and a VM given three quarters of the
+      # runner's memory next to it got the compiler killed for lack of
+      # memory. Memory and CPUs are chosen each time the VM boots, so the
+      # test run below still gets the full size.
+      - name: Build the test binary and set up the VM
         run: |
+          (
+            export GHOSTTY_FREEBSD_VM_MEMORY=2048 GHOSTTY_FREEBSD_VM_CPUS=2
+            nix develop -c .github/scripts/freebsd-vm/vm.sh setup &&
+              nix develop -c .github/scripts/freebsd-vm/vm.sh reset
+          ) >"$RUNNER_TEMP/vm-setup.log" 2>&1 &
+          vm=$!
+          build=0
           nix develop -c zig build test-lib-vt-build \
             -Demit-lib-vt \
             -Demit-test-exe \
-            -Dtarget=x86_64-freebsd
-
-      # setup does nothing once the cache volume holds a set-up VM. reset
-      # then undoes whatever the last run's tests left on the VM's disk.
-      - name: Set up the VM
-        run: |
-          nix develop -c .github/scripts/freebsd-vm/vm.sh setup
-          nix develop -c .github/scripts/freebsd-vm/vm.sh reset
+            -Dtarget=x86_64-freebsd || build=$?
+          setup=0
+          wait "$vm" || setup=$?
+          echo "::group::Set up the VM"
+          cat "$RUNNER_TEMP/vm-setup.log"
+          echo "::endgroup::"
+          if [ "$build" -ne 0 ]; then
+            echo "::error title=Build failed::zig build exited with status $build"
+          fi
+          if [ "$setup" -ne 0 ]; then
+            echo "::error title=VM setup failed::vm.sh exited with status $setup"
+          fi
+          [ "$build" -eq 0 ] && [ "$setup" -eq 0 ]
 
       - name: Start the VM
         run: nix develop -c .github/scripts/freebsd-vm/vm.sh start
@@ -2120,13 +2467,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Run esctest
         working-directory: test/esctest
@@ -2172,13 +2526,20 @@ jobs:
           path: /nix
 
       # Install Nix so the verifier uses the pinned compiler and runtimes.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Verify Snapshot Kaitai Schema
         run: nix develop -c src/terminal/snapshot/verify-kaitai.py
@@ -2190,7 +2551,10 @@ jobs:
         x11: ["true", "false"]
         wayland: ["true", "false"]
     name: GTK x11=${{ matrix.x11 }} wayland=${{ matrix.wayland }}
-    runs-on: namespace-profile-ghostty-sm
+    # Only the x11=true wayland=true leg runs the test suite (see the Test
+    # step below), so it gets the larger runner. The build-only legs stay
+    # on the small one.
+    runs-on: ${{ matrix.x11 == 'true' && matrix.wayland == 'true' && 'namespace-profile-ghostty-md' || 'namespace-profile-ghostty-sm' }}
     needs: build-gate
     env:
       ZIG_LOCAL_CACHE_DIR: /zig/local-cache
@@ -2207,13 +2571,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       # The x11 and wayland options only change which windowing code is
       # compiled and none of it has unit tests, so the full suite runs once
@@ -2243,7 +2614,7 @@ jobs:
         # -Dsimd=true is the default, which the GTK tests already cover.
         simd: ["false"]
     name: Test -Dsimd=${{ matrix.simd }}
-    runs-on: namespace-profile-ghostty-sm
+    runs-on: namespace-profile-ghostty-md
     needs: build-gate
     env:
       ZIG_LOCAL_CACHE_DIR: /zig/local-cache
@@ -2260,13 +2631,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Test
         run: |
@@ -2295,13 +2673,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Test Sentry Build
         run: |
@@ -2329,7 +2714,11 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -2340,12 +2729,11 @@ jobs:
       - name: Xcode Version
         run: xcodebuild -version
 
-      - name: get the Zig deps
-        id: deps
-        run: nix build -L .#deps && echo "deps=$(readlink ./result)" >> $GITHUB_OUTPUT
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: test
-        run: nix develop -c zig build test --system ${{ steps.deps.outputs.deps }}
+        run: nix develop -c zig build test
 
   test-i18n:
     strategy:
@@ -2370,13 +2758,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Test
         run: |
@@ -2402,13 +2797,22 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+        with:
+          shell: ".#fuzz"
 
       - name: Verify AFL++ is available
         run: nix develop .#fuzz -c afl-cc --version
@@ -2433,15 +2837,23 @@ jobs:
           path: |
             /nix
             /zig
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: zig fmt
         run: nix develop -c zig fmt --check .
 
@@ -2464,15 +2876,23 @@ jobs:
           path: |
             /nix
             /zig
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: pinact check
         run: nix develop -c pinact run --check
         env:
@@ -2494,15 +2914,23 @@ jobs:
           path: |
             /nix
             /zig
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: prettier check
         run: nix develop -c prettier --check .
 
@@ -2526,12 +2954,19 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           determinate: true
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra-conf: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: swiftlint check
         run: nix develop -c swiftlint lint --strict
@@ -2552,15 +2987,23 @@ jobs:
           path: |
             /nix
             /zig
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: alejandra check
         run: nix develop -c alejandra --check .
 
@@ -2580,15 +3023,23 @@ jobs:
           path: |
             /nix
             /zig
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: typos check
         run: nix develop -c typos
 
@@ -2608,15 +3059,23 @@ jobs:
           path: |
             /nix
             /zig
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: shellcheck
         run: |
           nix develop -c shellcheck \
@@ -2641,15 +3100,23 @@ jobs:
           path: |
             /nix
             /zig
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: check translations
         run: nix develop -c .github/scripts/check-translations.sh
 
@@ -2669,15 +3136,23 @@ jobs:
           path: |
             /nix
             /zig
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
           skipPush: true
           useDaemon: false # sometimes fails on short jobs
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
+
       - name: check blueprints
         run: nix develop -c ./nix/build-support/check-blueprints.sh
       - name: check unchanged
@@ -2711,13 +3186,20 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: Test ${{ matrix.pkg }} Build
         run: |
@@ -2773,10 +3255,14 @@ jobs:
             /zig
 
       # Install Nix and use that to run our tests so our environment matches exactly.
-      - uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31.11.3
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+          extra_nix_config: |
+            connect-timeout = 60
+            download-attempts = 10
+            accept-flake-config = true
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ghostty
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
@@ -2785,6 +3271,9 @@ jobs:
         run: |
           sudo apt update -y
           sudo apt install -y valgrind libc6-dbg
+
+      - name: Fetch the Nix dev shell
+        uses: ./.github/actions/nix-develop-prefetch
 
       - name: valgrind
         run: |

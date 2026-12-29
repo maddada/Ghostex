@@ -296,7 +296,7 @@ impl GhostexGpuiApp {
             .collect::<Vec<_>>();
         let prefix = self.native_kanban.issue_prefix.clone();
         self.native_kanban.create_in_flight = true;
-        self.native_kanban.panel = None;
+        let written = self.native_kanban.panel.take();
         self.native_kanban_spawn(
             move |context| async move { create_issue(&context, &prefix, &draft, &known_ids).await },
             move |this, result, cx| {
@@ -304,6 +304,10 @@ impl GhostexGpuiApp {
                 let mut issue = match result {
                     Ok(issue) => issue,
                     Err(error) => {
+                        // What was written comes back, unless another form is open by now.
+                        if this.native_kanban.panel.is_none() {
+                            this.native_kanban.panel = written;
+                        }
                         this.native_kanban.error = Some(error.clone());
                         this.native_kanban_toast("Ticket creation failed", &error, cx);
                         this.native_kanban_notify(cx);

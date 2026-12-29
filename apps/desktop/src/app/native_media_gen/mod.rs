@@ -1,12 +1,14 @@
 //! Media Gen: unified gallery (from your main computer) and quick generator for images,
-//! image edits, and video across OpenRouter, Google AI Studio, fal.ai, Antigravity, and Codex.
+//! image edits, video, and sound across OpenRouter, Google AI Studio, fal.ai, Antigravity, and Codex.
 //!
 //! Opened from the rail's Media Gen button as a takeover of the work area (`TakeoverPage::MediaGen`),
 //! keeping the sidebar like Usage and Storage; Escape or the button leave it again.
 //! The web build compiles these same files unchanged via `apps/gpui-web/src/app/native_media_gen`.
 
+mod file_actions;
 mod model;
 mod render;
+mod sound;
 
 pub(crate) use model::MediaGenPage;
 

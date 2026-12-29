@@ -198,6 +198,152 @@ pub(super) fn handed_read(
     handed
 }
 
+/// Lists canonicalized sibling git worktree roots for `cwd` using NUL-delimited `--porcelain -z`
+/// records so paths containing newlines cannot inject synthetic `worktree ...` entries (CWE-20).
+fn sibling_git_worktree_roots(cwd: &Path) -> Vec<PathBuf> {
+    let Ok(output) = crate::platform::git_program::own_git_command(
+        cwd,
+        &["worktree", "list", "--porcelain", "-z"],
+    )
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
+    .output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let mut roots = Vec::new();
+    for record in output.stdout.split(|b| *b == 0) {
+        let Some(raw) = record.strip_prefix(b"worktree ") else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+            PathBuf::from(std::ffi::OsStr::from_bytes(raw))
+        };
+        #[cfg(not(unix))]
+        let path = match std::str::from_utf8(raw) {
+            Ok(text) => PathBuf::from(text),
+            Err(_) => continue,
+        };
+        let Ok(resolved) = path.canonicalize() else {
+            continue;
+        };
+        if !roots.contains(&resolved) {
+            roots.push(resolved);
+        }
+    }
+    roots
+}
+
+/// Whether a Glob pattern tries to escape the base directory via an absolute path, home tilde,
+/// Windows drive prefix, parent-directory `..` segment, or brace-expanded escape.
+fn glob_pattern_escapes_base(pat: &str) -> bool {
+    if pat != pat.trim()
+        || Path::new(pat).is_absolute()
+        || pat.starts_with(['/', '\\', '~'])
+        || pat.as_bytes().get(1) == Some(&b':')
+    {
+        return true;
+    }
+    if pat
+        .split(['{', '}', ','])
+        .any(|branch| branch.starts_with(['/', '\\', '~']) || Path::new(branch).is_absolute())
+    {
+        return true;
+    }
+    pat.split(['/', '\\', '{', '}', ','])
+        .any(|seg| seg == ".." || seg.starts_with('~') || seg.as_bytes().get(1) == Some(&b':'))
+}
+
+/// Whether a read-only tool call on a `--read-only` thread reads only allowed workspace paths:
+/// `cwd`, sibling git worktrees of `cwd`, `~/.local/share/agent-work`, and
+/// `~/.cache/ghostex-builds`, while hard-denying all secret folders (`home_secret_paths`) and
+/// gxserver private files (`gxserver_private_paths_resolved`) (CDXC:Coordinators 2026-12-27 SAF-3).
+pub(super) fn read_only_workspace_read(tool_name: &str, input: &Value, cwd: &Path) -> bool {
+    if tool_name == "Glob" {
+        if let Some(pat) = input.get("pattern").and_then(Value::as_str) {
+            if !pat.is_empty() && glob_pattern_escapes_base(pat) {
+                return false;
+            }
+        }
+    }
+    let mut denied = crate::agents::home_secret_paths();
+    denied.extend(crate::agents::gxserver_private_paths_resolved());
+
+    let mut allowed_folders: Vec<PathBuf> = Vec::new();
+    if let Ok(real_cwd) = cwd.canonicalize() {
+        allowed_folders.push(real_cwd);
+    }
+    for wt in sibling_git_worktree_roots(cwd) {
+        if !allowed_folders.contains(&wt) {
+            allowed_folders.push(wt);
+        }
+    }
+    let home = crate::resume_lookup::home_dir();
+    if home.is_absolute() {
+        for rel in [".local/share/agent-work", ".cache/ghostex-builds"] {
+            let candidate = home.join(rel);
+            if let Ok(real) = candidate.canonicalize() {
+                if !allowed_folders.contains(&real) {
+                    allowed_folders.push(real);
+                }
+            }
+        }
+    }
+    if allowed_folders.is_empty() {
+        return false;
+    }
+
+    let mut resolved_targets: Vec<PathBuf> = Vec::new();
+    for key in ["file_path", "path", "notebook_path"] {
+        let Some(raw) = input.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        if raw.is_empty() {
+            continue;
+        }
+        // Reject leading/trailing whitespace so the authorized path always matches the exact
+        // path forwarded to the tool.
+        if raw != raw.trim() {
+            return false;
+        }
+        let Some(resolved) =
+            super::super::approval::resolve_path_with_symlinks(Path::new(raw), cwd)
+        else {
+            return false;
+        };
+        resolved_targets.push(resolved);
+    }
+    // Tools like Glob / Grep / LS default to `cwd` when no path field is supplied.
+    if resolved_targets.is_empty() {
+        if let Ok(real_cwd) = cwd.canonicalize() {
+            resolved_targets.push(real_cwd);
+        } else {
+            return false;
+        }
+    }
+    for target in &resolved_targets {
+        // Reject both targets inside a denied path and ancestors that contain one (so recursive
+        // search tools like Grep/Glob cannot traverse into a denied secret folder).
+        if denied
+            .iter()
+            .any(|secret| target.starts_with(secret) || secret.starts_with(target))
+        {
+            return false;
+        }
+        if !allowed_folders.iter().any(|root| target.starts_with(root)) {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn claude_tool_summary(tool_name: &str, input: &Value) -> String {
     if tool_name == "ExitPlanMode" {
         return "Approve plan and start implementing".to_string();
@@ -245,4 +391,57 @@ pub(super) fn build_claude_user_content(
         }));
     }
     Ok(content)
+}
+
+#[cfg(test)]
+mod read_only_tests {
+    use super::*;
+
+    #[test]
+    fn glob_pattern_escapes_are_rejected_while_grep_regex_works() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cwd = dir.path();
+
+        assert!(read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "**/*.rs" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "/etc/**" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "../../../../etc/*" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "~/.ssh/*" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "{/etc/*,src/*}" }),
+            cwd
+        ));
+        assert!(!read_only_workspace_read(
+            "Glob",
+            &json!({ "pattern": "{../etc/*,src/*}" }),
+            cwd
+        ));
+        // Grep pattern is a regex, not a filesystem path.
+        assert!(read_only_workspace_read(
+            "Grep",
+            &json!({ "pattern": "/api/readCoordinator" }),
+            cwd
+        ));
+        assert!(read_only_workspace_read(
+            "Grep",
+            &json!({ "pattern": "foo\\.\\.bar" }),
+            cwd
+        ));
+    }
 }

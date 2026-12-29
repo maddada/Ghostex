@@ -1,31 +1,34 @@
-//! The approvals and security log sections at the bottom of Settings > Permissions (formerly the
-//! Security page): Approvals for this computer, What still asks, Ghostex in permission prompts, and
-//! this computer's security log (`/api/securityLog`, server/src/audit/), read when Permissions
-//! opens and every 10 seconds while it is the open page. The log is one row that says how many
-//! entries there are and whether the chain is intact, with Open log for the entries in a dialog; a
-//! broken chain is drawn as a warning with what broke under the row.
+//! What agents did and What always asks you on Settings > Agent Permissions (formerly the Security
+//! page), and Ghostex in permission prompts: the newest changes by agents with this computer's
+//! activity log under them (`/api/securityLog`, server/src/audit/), then how the user approves and
+//! every kind of request that always asks. The log is read when Permissions opens and every
+//! 10 seconds while it is the open page; it is one row that says how many entries there are and
+//! whether the chain is intact, with Open log for the entries in a dialog. A broken chain is the
+//! first card of the page.
 //!
 //! CDXC:Security 2026-11-08 DECISION:
 //! User (Q1724, GitHub #495): an append-only, hash-chained log "in Settings > Security, and a notification for every sensitive action. Who (session, device), what, when; you notice in real time."
 //!
 //! CDXC:Permissions 2026-12-08 DECISION:
-//! User (Q795): merge Security into one Permissions page. These sections moved onto Permissions under their own heading (Approvals for this computer) below what agents may do, and the Security page left the rail; its `security` id opens Permissions (model.rs `from_id`). Supersedes the 2026-12-06 Open Permissions line that kept the two apart (Q711).
+//! User (Q795): merge Security into one Permissions page. These sections moved onto Permissions below what agents may do, and the Security page left the rail; its `security` id opens Permissions (model.rs `from_id`). Supersedes the 2026-12-06 Open Permissions line that kept the two apart (Q711).
 //! SEE-ALSO: server/src/audit/ (the log and its check), packages/settings-catalog/src/pages/security.rs (its search rows), apps/desktop/src/app/gx_store/notifications/commands.rs (a security row in the bell opens this page).
 use super::super::catalog::SettingOption;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, LogDialogHandle, RowCardTone, SettingsPage,
-    open_log_dialog, row_card, settings_button, settings_list_item, settings_list_item_wrapped,
-    settings_log_dialog, settings_log_row, settings_note_row, settings_section, settings_segmented,
-    with_row_card,
+    info_button, open_log_dialog, row_card, settings_button, settings_list_item,
+    settings_list_item_wrapped, settings_log_dialog, settings_log_row, settings_note_row,
+    settings_section, settings_segmented,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::PageBlock;
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
+use crate::app::window::native_modal_kit::{NoticeAction, bind_press, tr_text};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Task,
-    Window, div,
+    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _,
+    Styled as _, Task, Window, div, px,
 };
+use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -206,29 +209,36 @@ impl SecurityTab {
     /// "Approve with: One click / Touch ID or password" (`approvalsRequirePresence`, off by
     /// default; CDXC:Security 2026-11-10 in packages/settings-catalog/src/pages/security.rs). The
     /// approving device checks it before it sends the plain approval (`owner_security`).
-    fn approvals_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+    ///
+    /// CDXC:Security 2026-12-28 DECISION:
+    /// User (Q5 of the page of layouts for Agent Permissions): "short", and "have an i next to approve wit that gives the text as today but in 2 paragraphs and bit cleaned up". The row says in one line what the picked choice does; the i, which always shows, has the whole text: one paragraph for each choice. Supersedes 2026-11-10, which put the whole text in the card "so the page doesn't look so empty".
+    fn approve_with_row(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // CDXC:Settings 2026-11-26 SEE-ALSO: two named choices instead of a switch (Q5019) is on
         // `bool_segmented_field` in fields/segmented.rs.
-        let (secure, description) = if cfg!(target_os = "macos") {
+        let (secure, asks_line, asks_text) = if cfg!(target_os = "macos") {
             (
                 "Touch ID or password",
-                "One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: Ghostex asks for Touch ID or your Mac password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.",
+                "Your Mac asks for Touch ID or your password, your phone for Face ID or your fingerprint",
+                "Touch ID or password: when you press Approve, Ghostex asks for Touch ID or your Mac password first, and your phone for Face ID or your fingerprint. This counts for every device that approves for this computer.",
             )
         } else if cfg!(target_os = "windows") {
             (
                 "Windows Hello or password",
-                "One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Windows Hello or password: Ghostex asks for Windows Hello or your Windows password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.",
+                "Windows asks for Hello or your password, your phone for Face ID or your fingerprint",
+                "Windows Hello or password: when you press Approve, Ghostex asks for Windows Hello or your Windows password first, and your phone for Face ID or your fingerprint. This counts for every device that approves for this computer.",
             )
         } else {
             (
                 "Password",
-                "One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Password: Ghostex asks for your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.",
+                "This computer asks for your password, your phone for Face ID or your fingerprint",
+                "Password: when you press Approve, Ghostex asks for your password first, and your phone for Face ID or your fingerprint. This counts for every device that approves for this computer.",
             )
         };
-        /*
-        CDXC:Security 2026-11-10 DECISION:
-        User, looking at this page: "please move the text we have under the tool tip for that toggle to be inside the actual card instead of in the tooltip so the page doesn't look so empty". This row shows its explanation as a line under its label, inside the card (the list-item style Secrets and Sync use), with no tooltip; other Settings rows keep the 9 Sep "description only in the tooltip" rule (fields/row.rs `setting_row`).
-        */
         let key = "approvalsRequirePresence";
         let checked = self.store.read(cx).values().bool(key);
         let options = [
@@ -254,27 +264,40 @@ impl SecurityTab {
             },
             cx,
         );
-        let row = settings_list_item_wrapped(
+        let info = info_button(
             p,
-            "Approve with",
-            div().child(description).into_any_element(),
-            Some(control),
+            "approve-with-info",
+            "About Approve with",
+            vec![
+                "One click: Approve on a card goes through at once. The card can be about a new phone or computer, a guest's message in Collab, or an agent that wants to turn on Easy Connect.".into(),
+                asks_text.into(),
+            ],
+            window,
+            cx,
         );
-        settings_section(
+        let title = h_flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(tr_text("Approve with"))
+            .child(info);
+        let line = if checked {
+            asks_line
+        } else {
+            "Approve goes through at once, here and on your phone"
+        };
+        settings_list_item_wrapped(
             p,
-            "Approvals for this computer",
-            Some("Who can reach this computer: phones and computers you pair, Easy Connect and Collab guests. Separate from what agents may do above.".into()),
-            None,
-            vec![row],
+            title,
+            div().child(tr_text(line)).into_any_element(),
+            Some(control),
         )
     }
 
     /*
     CDXC:Security 2026-12-09 DECISION:
-    User, on the long Settings pages that show a log: "we can move those logs to a pop up modal btw would be fine with me". The Log section is one row, "Activity log" with a quiet summary ("2,110 entries, intact") and Open log, which shows the entries in a dialog (CDXC:Settings 2026-12-09 in fields/log_dialog.rs). A broken chain's warning shows under the row. The bell's security rows open the page with the dialog open. Supersedes the 2026-12-06 fold that unfolded the entries on the page (which itself replaced the 2026-11-10 Q2173 switch); `securityLogsEnabled` stays retired, and a settings file or older client that still has it is ignored.
+    User, on the long Settings pages that show a log: "we can move those logs to a pop up modal btw would be fine with me". The log is one row, "Activity log" with a quiet summary ("2,110 entries, intact") and Open log, which shows the entries in a dialog (CDXC:Settings 2026-12-09 in fields/log_dialog.rs). Since the layout the user picked on 2026-12-28 it is the last row of What agents did, and a broken chain's warning is the first card of the page. The bell's security rows open the page with the dialog open. Supersedes the 2026-12-06 fold that unfolded the entries on the page (which itself replaced the 2026-11-10 Q2173 switch); `securityLogsEnabled` stays retired, and a settings file or older client that still has it is ignored.
     */
-    /// The log's row, with the broken-chain warning under it.
-    fn log_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+    fn log_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
         let check = self.check.as_ref();
         let intact = check.is_some_and(|check| check["intact"].as_bool() == Some(true));
         let count = check.and_then(|check| check["entries"].as_u64());
@@ -295,20 +318,27 @@ impl SecurityTab {
                 }
             }
         };
-        let row = settings_log_row(
+        settings_log_row(
             p,
             "security-log-open",
             "Activity log",
             summary,
-            |page: &mut Self, window, cx| {
-                page.log_dialog = Some(open_log_dialog(window, cx));
-                page.reload(cx);
-                cx.notify();
-            },
+            |page: &mut Self, window, cx| page.open_log(window, cx),
             cx,
-        );
-        // A broken chain is a card under the row, with no Dismiss: it is a security warning.
-        let card = check.filter(|_| !intact).map(|check| {
+        )
+    }
+
+    /// The log's chain is broken: a warning with no Dismiss, for it is about security.
+    pub(super) fn log_changed_card(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let check = self.check.as_ref()?;
+        if check["intact"].as_bool() == Some(true) {
+            return None;
+        }
+        Some(
             row_card("security-log-changed", RowCardTone::Warning, "The activity log was changed")
                 .body("Something on this computer edited the log after Ghostex wrote it. Check what happened before trusting the entries.")
                 .detail(Some(
@@ -318,15 +348,20 @@ impl SecurityTab {
                         .unwrap_or("The chain is broken.")
                         .to_string(),
                 ))
-                .render(p)
-        });
-        settings_section(
-            p,
-            "Activity log",
-            Some(LOG_DESCRIPTION.into()),
-            None,
-            vec![with_row_card(row, card)],
+                .action(NoticeAction::secondary(
+                    "Open log",
+                    bind_press(cx, |page: &mut Self, window, cx| page.open_log(window, cx)),
+                ))
+                .render(p),
         )
+    }
+
+    pub(super) fn open_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.log_dialog.is_none() {
+            self.log_dialog = Some(open_log_dialog(window, cx));
+            self.reload(cx);
+            cx.notify();
+        }
     }
 
     /// The log's dialog: the error and Try again, then every entry, newest first.
@@ -422,32 +457,34 @@ impl SecurityTab {
 
     /*
     CDXC:Security 2026-11-10 DECISION:
-    User (Q2173): Settings > Security (since Q795 Settings > Permissions) shows "What still asks": a short read-only list of what asks for an Approve under today's rule, one line each in the app's own words, and one closing line that everything else works without asking. The lines are `ghostex_gx_protocol::approval::STILL_ASKS`, the same list gxserver's rule reads (server/src/security/policy.rs), so the page can't drift from the code.
+    User (Q2173): Settings > Security (since Q795 Settings > Permissions) shows a short read-only list of what asks for an Approve under today's rule, one line each in the app's own words. The lines are `ghostex_gx_protocol::approval::STILL_ASKS`, the same list gxserver's rule reads (server/src/security/policy.rs), so the page can't drift from the code. On 2026-12-28 the user kept the whole list on the page (Q4 "on page", over one row that opens it).
     */
-    /// "What still asks": one row per line of `approval::STILL_ASKS`, then the closing line.
-    fn still_asks_section(&self, p: &SettingsPalette) -> Option<Div> {
-        use ghostex_gx_protocol::approval::{STILL_ASKS, STILL_ASKS_CLOSING};
-        let mut rows: Vec<AnyElement> = STILL_ASKS
-            .iter()
-            .map(|(_, _, line)| settings_list_item(p, None, None, line.to_string(), None, None))
-            .collect();
+    /// What always asks you: how the user approves, then one row per line of
+    /// `approval::STILL_ASKS`, first what only an agent's request asks for.
+    fn always_asks_section(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        use ghostex_gx_protocol::approval::{AsksWhen, STILL_ASKS, STILL_ASKS_CLOSING};
+        let mut rows = vec![self.approve_with_row(p, window, cx)];
+        let lines = |asks: AsksWhen| {
+            STILL_ASKS
+                .iter()
+                .filter(move |(_, when, _)| *when == asks)
+                .map(|(_, _, line)| settings_list_item(p, None, None, tr_text(*line), None, None))
+        };
+        rows.extend(lines(AsksWhen::AgentAsks));
+        rows.extend(lines(AsksWhen::Always));
         rows.push(settings_note_row(p, STILL_ASKS_CLOSING));
-        settings_section(p, "What still asks", None, None, rows)
-    }
-
-    /// A deep link to the log (the bell's security rows) opens its dialog.
-    fn open_log_for_deep_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pending = self.store.update(cx, |store, _| {
-            store
-                .tracker(SettingsTabId::Permissions)
-                .borrow()
-                .pending_scroll
-                .clone()
-        });
-        if pending.as_deref() == Some("log") && self.log_dialog.is_none() {
-            self.log_dialog = Some(open_log_dialog(window, cx));
-            self.reload(cx);
-        }
+        settings_section(
+            p,
+            "What always asks you",
+            Some("At every level, also on Skip permissions.".into()),
+            None,
+            rows,
+        )
     }
 }
 
@@ -475,7 +512,7 @@ only (`helperNames` in packages/settings-catalog/src/availability.rs); Linux ask
 SEE-ALSO: apps/desktop/scripts/package-macos-gxserver-bundles.sh, server/build_windows_version.rs.
 */
 /// "Ghostex in permission prompts": what the helper names in system prompts are.
-fn helper_names_section(p: &SettingsPalette) -> Option<Div> {
+pub(super) fn helper_names_section(p: &SettingsPalette) -> Option<Div> {
     let (server, sessions, closing) = if cfg!(target_os = "macos") {
         (
             "Ghostex's background service. It opens your project folders and serves your phone and other computers, so macOS may ask whether Ghostex Server can read Documents, Desktop or Downloads, or reach your local network.",
@@ -510,8 +547,8 @@ fn helper_names_section(p: &SettingsPalette) -> Option<Div> {
 }
 
 impl SecurityTab {
-    /// The sections, for the Permissions page: each shows while a search matches it, or always
-    /// with no search.
+    /// What agents did and What always asks you, for the Permissions page: each shows while a
+    /// search matches it, or always with no search.
     pub(super) fn blocks(
         &mut self,
         p: &SettingsPalette,
@@ -524,32 +561,18 @@ impl SecurityTab {
             !result.is_searching || result.has_visible()
         };
         let mut blocks: Vec<PageBlock> = Vec::new();
-        self.open_log_for_deep_link(window, cx);
-        if shown("agentChanges")
-            && let Some(section) = self.agent_changes_section(p, cx)
-        {
-            blocks.push(PageBlock::section("agentChanges", section));
-        }
-        if shown("approvals")
-            && let Some(section) = self.approvals_section(p, cx)
-        {
-            blocks.push(PageBlock::section("approvals", section));
+        if shown("agentChanges") {
+            let mut rows = self.agent_change_rows(p, cx);
+            rows.push(self.log_row(p, cx));
+            blocks.extend(
+                settings_section(p, "What agents did", None, None, rows)
+                    .map(|section| PageBlock::section("agentChanges", section)),
+            );
         }
         if shown("stillAsks")
-            && let Some(section) = self.still_asks_section(p)
+            && let Some(section) = self.always_asks_section(p, window, cx)
         {
             blocks.push(PageBlock::section("stillAsks", section));
-        }
-        if shown("helperNames")
-            && let Some(section) = helper_names_section(p)
-        {
-            blocks.push(PageBlock::section("helperNames", section));
-        }
-        if !shown("log") {
-            return blocks;
-        }
-        if let Some(section) = self.log_section(p, cx) {
-            blocks.push(PageBlock::section("log", section));
         }
         if let Some(dialog) = self.log_dialog(p, window, cx) {
             blocks.push(PageBlock::plain(dialog));

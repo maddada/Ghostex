@@ -287,6 +287,24 @@ fn mark_inline_images(line: &str) -> String {
         }
         let text = js_trim(text);
         result.push_str(&line[cursor..scan]);
+        // A sound shown as if it were a picture (`![rain](rain.wav)`) is a link, whose player
+        // stands under the message (`sounds.rs`).
+        if ghostex_gx_protocol::sound_file::is_sound_path(js_trim(&href)) {
+            let link = &line[scan + 1..end];
+            if text.is_empty() {
+                let name = href.rsplit(['/', '\\']).next().unwrap_or(&href);
+                result.push_str(&format!(
+                    "[{}]{}",
+                    js_trim(name),
+                    &link[link.find(']').map_or(0, |at| at + 1)..]
+                ));
+            } else {
+                result.push_str(link);
+            }
+            cursor = end;
+            scan = end;
+            continue;
+        }
         let fallback = if text.is_empty() { "Image" } else { text };
         let alt = if picture { text } else { fallback };
         result.push_str(&image_mark(&href, fallback, alt));

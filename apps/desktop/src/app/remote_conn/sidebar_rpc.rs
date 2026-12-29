@@ -53,6 +53,21 @@ pub(crate) enum GpuiRemoteSidebarRpcMode {
     FireAndForget,
 }
 
+/// What a chat's row and a new chat ask of their computer, and a link carries
+/// (server/src/connected_computers/scope.rs).
+fn goes_over_a_link(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/createAgentSession"
+            | "/api/startSessionProvider"
+            | "/api/sleepSession"
+            | "/api/wakeSession"
+            | "/api/killSession"
+            | "/api/sendSessionMessage"
+            | "/api/queueSessionChatPrompt"
+    )
+}
+
 impl GhostexGpuiApp {
     /// Sends one allowlisted request to `remote_machine_id`, which the caller has already passed
     /// through `gpui_normalize_remote_machine_id`, and refreshes that machine's presentation once
@@ -93,7 +108,12 @@ impl GhostexGpuiApp {
             }
             return refused();
         };
-        let Some(target) = self.gpui_remote_gxserver_request_target(remote_machine_id) else {
+        let target = if goes_over_a_link(path) {
+            self.gpui_remote_gxserver_chat_target(remote_machine_id)
+        } else {
+            self.gpui_remote_gxserver_request_target(remote_machine_id)
+        };
+        let Some(target) = target else {
             if mode == GpuiRemoteSidebarRpcMode::FireAndForget {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",

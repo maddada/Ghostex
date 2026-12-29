@@ -741,6 +741,18 @@ fn coordinator(state: &ChatState) -> bool {
     crate::extras::coordinator_threads::is_coordinator(state.session.coordinator_threads.as_deref())
 }
 
+/// Whether this chat is a Coordinator v2 session (`coordinatorThreads.v2Upgrade.version == "v2"`).
+fn coordinator_v2(state: &ChatState) -> bool {
+    state
+        .session
+        .coordinator_threads
+        .as_deref()
+        .and_then(|threads| threads.get("v2Upgrade"))
+        .and_then(|v2| v2.get("version"))
+        .and_then(Value::as_str)
+        == Some("v2")
+}
+
 /// The chat is a coordinator's worker thread (`extras::agent_message_bubbles`).
 fn worker(state: &ChatState) -> bool {
     crate::extras::agent_message_bubbles::is_worker_thread(
@@ -915,6 +927,9 @@ pub fn document_kept(
 #[derive(Clone, Debug, PartialEq)]
 struct Inputs {
     coordinator: bool,
+    /// Coordinator v2 (`coordinatorThreads.v2Upgrade.version == "v2"`): plain assistant narration
+    /// emitted after an internal wake folds quietly into the internal-wake line (SAF-4).
+    coordinator_v2: bool,
     /// A coordinator's worker thread (`extras::agent_message_bubbles`): its messages from other
     /// agents and its own sends are the conversation, so they stay in view.
     worker: bool,
@@ -948,6 +963,7 @@ impl Inputs {
     ) -> Self {
         Self {
             coordinator: coordinator(state),
+            coordinator_v2: coordinator_v2(state),
             worker: worker(state),
             working: crate::transcript::foreign::is_working(state),
             waits: crate::session::working::turn_waits_on_user(state),
@@ -1047,7 +1063,8 @@ fn is_quiet_ack_text(text: &str) -> bool {
 }
 
 /// Whether `row` is an assistant message that carries only a quiet acknowledgement (`ok`/`noted`)
-/// with no visible cards, waits, images, plans, or failed sends.
+/// or (on Coordinator v2, SAF-4) plain internal-wake narration with no visible cards, waits,
+/// questions, pages, images, plans, or failed sends.
 fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: bool) -> bool {
     if !inputs.coordinator || !after_internal_wake || row["role"] != "assistant" {
         return false;
@@ -1060,6 +1077,7 @@ fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: b
         || asks_or_pages(row);
     if waits
         || has(row, "images")
+        || has(row, "sounds")
         || has(row, "plans")
         || asks_in_words(row)
         || ["apiError", "systemCard", "suppressed", "sideQuestion"]
@@ -1068,6 +1086,39 @@ fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: b
         || not_sent(row).next().is_some()
     {
         return false;
+    }
+    if inputs.coordinator_v2 {
+        return row["text"].as_str().is_some_and(|text| {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            // Keep any plain-text question, failure, blocker, or negation visible even after an
+            // internal wake so the user never misses a question or failed step.
+            if trimmed.contains('?') {
+                return false;
+            }
+            let lower = trimmed.replace('\u{2019}', "'").to_ascii_lowercase();
+            const KEEP_VISIBLE_PHRASES: &[&str] =
+                &["need your ", "needs your ", "could not ", "please "];
+            if KEEP_VISIBLE_PHRASES
+                .iter()
+                .any(|needle| lower.contains(needle))
+            {
+                return false;
+            }
+            const KEEP_VISIBLE_WORDS: &[&str] = &[
+                "failed", "fail", "failing", "failure", "error", "errors", "errored", "blocked",
+                "blocker", "stopped", "unable", "broken", "crash", "crashed", "denied", "refused",
+                "rejected", "missing", "cannot", "can't", "couldn't", "won't", "didn't", "don't",
+                "doesn't", "isn't", "aren't", "wasn't", "weren't", "not", "urgent", "warning",
+                "stuck", "offline", "timeout", "timed", "abort", "aborted",
+            ];
+            let has_alert_word = lower
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+                .any(|word| KEEP_VISIBLE_WORDS.contains(&word));
+            !has_alert_word
+        });
     }
     row["text"].as_str().is_some_and(is_quiet_ack_text)
 }
@@ -1106,6 +1157,7 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
     }
     if waits
         || has(row, "images")
+        || has(row, "sounds")
         || has(row, "plans")
         || asks_in_words(row)
         || ["apiError", "systemCard", "suppressed", "sideQuestion"]
@@ -1864,4 +1916,75 @@ pub fn closed_rows(
         })
         .filter(|rows| !rows.is_empty())
         .collect()
+}
+
+#[cfg(test)]
+mod v2_quiet_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn v2_inputs() -> Inputs {
+        Inputs {
+            coordinator: true,
+            coordinator_v2: true,
+            worker: false,
+            working: false,
+            waits: false,
+            expand_last: false,
+            calm: false,
+            working_since: None,
+            all_open: false,
+            quiet_style: false,
+            approvals: BTreeSet::new(),
+            cards: Vec::new(),
+            agents_until: None,
+        }
+    }
+
+    #[test]
+    fn v2_quiet_view_keeps_failures_and_mid_sentence_questions_visible() {
+        let inputs = v2_inputs();
+        let msg = |text: &str| json!({ "id": "m1", "role": "assistant", "text": text });
+
+        // Routine internal-wake narration still folds quietly.
+        assert!(is_quiet_coordinator_ack(&msg("ok"), &inputs, true));
+        assert!(is_quiet_coordinator_ack(
+            &msg("Updated W12 and started the follow-up thread."),
+            &inputs,
+            true
+        ));
+
+        // Failure/stop notices and questions anywhere in the text stay visible.
+        assert!(!is_quiet_coordinator_ack(
+            &msg("The release failed on Windows, I stopped it."),
+            &inputs,
+            true
+        ));
+        assert!(!is_quiet_coordinator_ack(
+            &msg("Shall I merge? I'd wait."),
+            &inputs,
+            true
+        ));
+        assert!(!is_quiet_coordinator_ack(
+            &msg("I did not merge it yet."),
+            &inputs,
+            true
+        ));
+        assert!(!is_quiet_coordinator_ack(
+            &msg("Blocked waiting on credentials."),
+            &inputs,
+            true
+        ));
+        // Curly apostrophe contractions stay visible too.
+        assert!(!is_quiet_coordinator_ack(
+            &msg("I can\u{2019}t merge this yet."),
+            &inputs,
+            true
+        ));
+        assert!(!is_quiet_coordinator_ack(
+            &msg("It couldn\u{2019}t build on Windows."),
+            &inputs,
+            true
+        ));
+    }
 }

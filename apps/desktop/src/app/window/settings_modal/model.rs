@@ -70,8 +70,8 @@ pub(crate) enum SettingsTabId {
     /// Background model (id `backgroundModel`): the small, fast model for automatic and on-demand
     /// background jobs (tabs/background_model.rs).
     BackgroundModel,
-    /// Media Gen (id `mediaGen`): image, image-edit, and video generation models, keys, spending
-    /// guardrails, and main computer gallery (tabs/media_gen.rs).
+    /// Media Gen (id `mediaGen`): what pictures, videos and sounds cost, which model makes them, the plans
+    /// and keys behind them, and where they are kept (tabs/media_gen.rs).
     MediaGen,
     Accounts,
     /// Coordinators (id `coordinators`): the setup every coordinator shares (tabs/coordinators.rs).
@@ -739,6 +739,9 @@ pub(crate) struct SettingsOpenRequest {
     /// The saved account whose page the Accounts page opens on, with no sign-in started: the
     /// usage pop-up's computer rows (their settings button).
     pub(crate) initial_accounts_account: Option<String>,
+    /// The agent whose sign-in Accounts shows as it opens (`antigravity`): Media Gen's Sign In.
+    /// Set by that page, never by an open message.
+    pub(crate) accounts_sign_in: Option<String>,
     /// The voice agent key field (`xai`, `openai`) Voice agent focuses on arrival: Dictate's Add
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
@@ -747,8 +750,8 @@ pub(crate) struct SettingsOpenRequest {
     /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
     pub(crate) initial_extensions_tab: Option<String>,
     pub(crate) initial_view_scope_key: Option<String>,
-    /// The project the Projects page opens on: `initialProjectId`, else the opening window's
-    /// current project (filled in by the host).
+    /// The project the Projects page lists first and links and searches open: `initialProjectId`,
+    /// else the opening window's current project (filled in by the host).
     pub(crate) initial_project_id: Option<String>,
     /// The workspace of the window that opened Settings, `None` for the default workspace (filled in
     /// by the host, never by the open message): Settings > Browser's sign-in rows act on it.
@@ -867,6 +870,7 @@ impl SettingsOpenRequest {
                 .filter(|id| !id.trim().is_empty()),
             initial_accounts_account: optional_text(message, "initialAccountsAccount")
                 .filter(|id| !id.trim().is_empty()),
+            accounts_sign_in: None,
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),
@@ -936,7 +940,7 @@ impl SettingsOpenRequest {
     }
 }
 
-/// What the Default agent row asks for before it reads the facts again.
+/// What the New chats start with row asks for before it reads the facts again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DefaultAgentAction {
     Read,
@@ -947,7 +951,7 @@ pub(crate) enum DefaultAgentAction {
     UseEverywhere,
 }
 
-/// What the Default agent row shows.
+/// What the New chats start with row shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DefaultAgentFacts {
     /// The agent a project without its own pick starts now.
@@ -1012,7 +1016,7 @@ pub(crate) enum SettingsModalCommand {
         reply: GxserverRpcReply,
     },
     /// The agent new chats start with and the projects that keep another one, for Settings > Agents
-    /// > Default agent, after doing `action` (gx_store/default_agent.rs).
+    /// > New chats start with, after doing `action` (gx_store/default_agent.rs).
     DefaultAgent {
         action: DefaultAgentAction,
         reply: Box<dyn FnOnce(DefaultAgentFacts, &mut gpui::App)>,

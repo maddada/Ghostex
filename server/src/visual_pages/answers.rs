@@ -565,9 +565,22 @@ pub(super) fn settle_linked_done_statuses(state: &AppState, record: &Value, id: 
     );
     crate::coordinators::forget_unlinked_coordinator_pages(
         &db,
-        &(project, session),
+        &(project.clone(), session.clone()),
         &[id.to_string()],
     );
+    // Answering or dismissing a page ends any pending Ask for changes on it.
+    if record.get("changeRequest").is_some() {
+        let _ = super::store::update_record(&state.paths.root_dir, id, |rec| {
+            rec.as_object_mut()?.remove("changeRequest")?;
+            Some(())
+        });
+    }
+    super::user_actions::forget_active_change_request(&state.paths.root_dir, id, None);
+    let title = record
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Live page");
+    crate::coordinators::drop_page_update(&db, &(project, session), title);
 }
 
 /// Whether a page's record was published from the coordinator flow page's file (`ghostex
@@ -923,6 +936,7 @@ pub(crate) async fn submit_outside_answers(
     let delivery_id = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
     let key = delivery_id.clone();
     let outside_keys = crate::answer_sender_log::answer_keys_from_value(&answers);
+    let notice_state = state.clone();
     let stored = tokio::task::spawn_blocking(move || {
         let stored = store_outside_answers(
             &state_dir,
@@ -932,10 +946,15 @@ pub(crate) async fn submit_outside_answers(
             &key,
             &Delivery::new(message, false),
         );
-        if stored.is_ok() {
+        if let Ok((answered_at, new)) = &stored {
             super::outside_carry::forward_late(&state_dir, &id_owned);
+            let at_ms = chrono::DateTime::parse_from_rfc3339(answered_at)
+                .map_or(0, |at| at.timestamp_millis());
+            if *new && super::answer_notices::note(&state_dir, &id_owned, &name_owned, at_ms) {
+                super::answer_notices::tell(&notice_state);
+            }
         }
-        stored
+        stored.map(|(answered_at, _)| answered_at)
     })
     .await
     .map_err(|_| {

@@ -208,7 +208,19 @@ pub(crate) fn settings_page(
     blocks: Vec<PageBlock>,
     cx: &mut App,
 ) -> AnyElement {
-    settings_page_pinned(store, tab, p, None, blocks, cx)
+    settings_page_with(store, tab, p, None, false, blocks, cx)
+}
+
+/// `settings_page` for a page opened from a row of this one (fields/sub_page.rs): its first block
+/// is its own title row with the way back, so the page's title and intro stay away.
+pub(crate) fn settings_sub_page(
+    store: &Entity<SettingsStore>,
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    blocks: Vec<PageBlock>,
+    cx: &mut App,
+) -> AnyElement {
+    settings_page_with(store, tab, p, None, true, blocks, cx)
 }
 
 /// `settings_page` with a preview kept in view outside the scroll area (`PinnedPreview`).
@@ -220,13 +232,34 @@ pub(crate) fn settings_page_pinned(
     blocks: Vec<PageBlock>,
     cx: &mut App,
 ) -> AnyElement {
+    settings_page_with(store, tab, p, pinned, false, blocks, cx)
+}
+
+fn settings_page_with(
+    store: &Entity<SettingsStore>,
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    pinned: Option<PinnedPreview>,
+    sub_page: bool,
+    blocks: Vec<PageBlock>,
+    cx: &mut App,
+) -> AnyElement {
     let intro = page_intro(tab);
     let titled = super::computer_title::draws_title(store.read(cx), tab);
     let mut blocks = blocks;
     if let Some((text, offline)) = super::fields::primary_line::take_followed_banner(cx) {
         blocks.insert(0, PageBlock::plain(followed_banner(p, text, offline)));
     }
-    let (blocks, header) = if pinned.is_some() {
+    let (blocks, header) = if sub_page {
+        let mut blocks = blocks;
+        if let Some(first) = blocks.first_mut() {
+            first.margin_top = header_top(titled);
+        }
+        if let Some(second) = blocks.get_mut(1) {
+            second.margin_top = 0.0;
+        }
+        (blocks, None)
+    } else if pinned.is_some() {
         (blocks, own_header(tab, p, intro, titled))
     } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
         // Outside a preview the app draws Your devices and its title, and the title over what a

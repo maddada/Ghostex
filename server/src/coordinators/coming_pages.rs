@@ -5,11 +5,14 @@
 //! User: "When you give a thread the task to give a live page, then you should show me here in my inbox something called "Being built". I can click on it to see which live pages are coming ... because sometimes I forget what live pages I asked for and what I didn't ask for". On the mockup they picked a row inside the Inbox next to Snoozed and Recent that opens the list (Q609 A, not a tab), the coordinator's own pages on it too (Q610 A), on desktop, web and phone (Q611). A page is added when a coordinator starts a thread whose brief asks for a Live page (`brief_asks_for_page`) or names it (`start-thread --page`), or adds its own (`ghostex coordinator page add`). It leaves the list when the page is shown (`note_page_shown`, from every `ghostex show`) or the user drops it; a thread that ended before it was done reads Stopped, with Restart and Drop.
 //! CDXC:Coordinators 2026-12-07 WHY:
 //! A thread's page stayed on Being built as "Almost ready" for 5 hours after the coordinator showed it (`ghostex show page.html`) and resolved the thread: its `<title>` differed from the thread title, `coordinator_threads.lastReport` is a 600-char excerpt (`COORDINATOR_THREAD_REPORT_EXCERPT_MAX_CHARS`) that can cut off file paths, `ghostex show` did not clean `.`/`..` or send a remote path, reports often name `page.json` (`ghostex visual build`) or use `file://`/`$HOME`/URL-encoded spellings, and `page_state` mapped a resolved (`done`) thread with a report to `almost` forever. `shown_page` now cleans and canonicalizes `source`, checks the thread's full recent transcript replies, `lastReport`, `lastNote`, brief (`task`) and handed read-grant folders against both the HTML path and its sibling `.json` spec in any path spelling, and falls back to matching the thread's specific job folder (including after `coordinator resolve`); `page_state` now renders any resolved (`done`) thread whose page was never shown as `stopped` (with Drop and Restart) rather than `almost` forever.
-//! SEE-ALSO: server/src/coordinators/panel.rs (rides as `work.beingBuilt`), server/src/visual_pages/publish.rs (`note_page_shown`), packages/gx-chat-core/src/extras/being_built.rs (the Inbox row and list), apps/desktop/src/app/native_chat/being_built.rs and apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx (drawn).
+//! CDXC:Coordinators 2026-12-28 WHY:
+//! Two `source = "updating"` rows ("Gx Air prototype: round 1", "Capy against Agent 37, Instabox and Boat") stayed in Inbox > In progress for two days as `[building] by you` after both were replaced or answered under another title: pages without question tags had no `replyToSessionRef`, so Ask for changes targeted the coordinator (`builder == coordinator`); replacing under a new title (`--replaces`), clearing stale `changeRequest` on turn end, answering, withdrawing, or retiring cleared `changeRequest` without settling the `coming_pages` row; and `by_coordinator()` rows were skipped by `shown_page` and `prune_finished_coming_pages` while `page_state` returned `"building"` forever. `note_page_shown_with_replaced` now also matches replaced page titles and disambiguates multi-page threads by path/keyword overlap; every `changeRequest` exit path drops its `updating` row; `prune_finished_coming_pages` self-heals orphaned `updating` rows and already-shown thread pages (preserving 2026-12-10: pages without a source file never settle by position); `page_state` renders closed, crashed, or sleeping-without-report threads as `stopped` while sleeping threads that already reported stay `almost`; and coordinator-held `own` rows idle for 24h leave the user's Inbox and surface in `work_problems_note` for the coordinator instead.
+//! SEE-ALSO: server/src/coordinators/panel.rs (rides as `work.beingBuilt`), server/src/visual_pages/publish.rs (`note_page_shown`), server/src/visual_pages/user_actions.rs (`active_change_request_titles_for_coordinator`), packages/gx-chat-core/src/extras/being_built.rs (the Inbox row and list), apps/desktop/src/app/native_chat/being_built.rs and apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx (drawn).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -21,6 +24,13 @@ use crate::session_chat::{SessionChatBlock, SessionChatRole};
 /// The longest a page's title and the user's words are kept.
 const TITLE_MAX_CHARS: usize = 120;
 const ASK_MAX_CHARS: usize = 280;
+/// How long a coordinator-owned coming page (`by_coordinator()`) may sit with nothing happening
+/// before it leaves the user's Inbox and notifies the coordinator instead.
+pub const COORDINATOR_OWN_PAGE_STALE_HOURS: i64 = 24;
+/// Short grace window before an open `source = "updating"` row without an active `changeRequest`
+/// on disk is pruned as orphaned, so an in-flight `prepare_change_request` cannot race with a
+/// panel refresh.
+const UPDATING_ORPHAN_GRACE_SECS: i64 = 15;
 /// How far back the coordinator's transcript is read for the message a page was asked in, and the
 /// longest text kept of it.
 const REQUEST_SCAN_MESSAGES: usize = 400;
@@ -46,9 +56,61 @@ pub struct ComingPage {
 }
 
 impl ComingPage {
-    fn by_coordinator(&self) -> bool {
+    pub(crate) fn by_coordinator(&self) -> bool {
         self.builder_server_id.is_none() && self.builder == self.coordinator
     }
+}
+
+fn parse_asked_at(asked_at: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(asked_at)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// When a coordinator-held coming page crosses the 24-hour stale threshold (`None` for thread-owned
+/// pages, active `source = "updating"` Ask-for-changes pages, or unparseable timestamps).
+pub fn coordinator_page_stale_at(page: &ComingPage) -> Option<DateTime<Utc>> {
+    if !page.by_coordinator() || page.source == "updating" {
+        return None;
+    }
+    Some(parse_asked_at(&page.asked_at)? + Duration::hours(COORDINATOR_OWN_PAGE_STALE_HOURS))
+}
+
+/// Whether `page` is held by the coordinator itself and has had nothing happen for at least
+/// [`COORDINATOR_OWN_PAGE_STALE_HOURS`]. Such rows leave the user's Inbox and are reported to the
+/// coordinator instead.
+pub fn is_stale_coordinator_page(page: &ComingPage, now: DateTime<Utc>) -> bool {
+    coordinator_page_stale_at(page).is_some_and(|at| now >= at)
+}
+
+/// Open coordinator-held coming pages for `coordinator` that have been idle for a day or more,
+/// after pruning any orphaned `updating` rows. Reported to the coordinator in `work_problems_note`
+/// and `item list --check`, never to the user.
+pub fn stale_coordinator_pages(
+    db: &Connection,
+    coordinator: &SessionKey,
+    now: DateTime<Utc>,
+) -> Vec<ComingPage> {
+    let items = super::work::list_work_items(db, coordinator).unwrap_or_default();
+    let state_dir = state_dir_from_db(db);
+    prune_settled_coming_pages(
+        db,
+        coordinator,
+        open_pages_of(db, coordinator),
+        &items,
+        state_dir.as_deref(),
+        now,
+    )
+    .into_iter()
+    .filter(|page| is_stale_coordinator_page(page, now))
+    .collect()
+}
+
+/// Resolves the gxserver state directory from a file-backed `state.db` connection (`None` for
+/// in-memory databases).
+pub(crate) fn state_dir_from_db(db: &Connection) -> Option<PathBuf> {
+    let path = db.path().filter(|path| !path.is_empty())?;
+    Path::new(path).parent().map(Path::to_path_buf)
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -60,6 +122,13 @@ fn clip(text: &str, max: usize) -> String {
     clipped = clipped.trim_end().to_string();
     clipped.push('\u{2026}');
     clipped
+}
+
+/// A title clipped to [`TITLE_MAX_CHARS`] and normalized the same way stored coming-page rows are
+/// compared (`add_coming_page` clips before storing, so disk page titles over 120 chars must be
+/// clipped identically before comparison).
+pub(crate) fn normalized_clipped_title(title: &str) -> String {
+    normalized(&clip(title, TITLE_MAX_CHARS))
 }
 
 /// A title as compared: lower case, letters and digits only, single spaces.
@@ -477,13 +546,14 @@ pub fn add_coming_page(
         .find(|page| normalized(&page.title) == normalized(&title));
     if let Some(page) = same {
         db.execute(
-            "UPDATE coordinator_coming_pages SET builderServerId = ?2, builderProjectId = ?3, builderSessionId = ?4, ask = CASE WHEN ?5 = '' THEN ask ELSE ?5 END WHERE id = ?1",
-            params![page.id, builder_server_id, builder.0, builder.1, ask],
+            "UPDATE coordinator_coming_pages SET builderServerId = ?2, builderProjectId = ?3, builderSessionId = ?4, ask = CASE WHEN ?5 = '' THEN ask ELSE ?5 END, source = ?6, askedAt = ?7 WHERE id = ?1",
+            params![page.id, builder_server_id, builder.0, builder.1, ask, source, now_iso()],
         )
         .map_err(sql_error)?;
         if !ask.is_empty() {
             store_request(db, page.id, coordinator, &ask);
         }
+        super::panel::mark_coordinator_panels_dirty();
         return Ok(page.id);
     }
     db.execute(
@@ -503,6 +573,7 @@ pub fn add_coming_page(
     .map_err(sql_error)?;
     let id = db.last_insert_rowid();
     store_request(db, id, coordinator, &ask);
+    super::panel::mark_coordinator_panels_dirty();
     Ok(id)
 }
 
@@ -556,6 +627,9 @@ pub fn drop_coming_page(
             params![id, coordinator.0, coordinator.1, now_iso()],
         )
         .map_err(sql_error)?;
+    if changed > 0 {
+        super::panel::mark_coordinator_panels_dirty();
+    }
     Ok(changed > 0)
 }
 
@@ -1098,73 +1172,219 @@ impl ThreadMatchContext {
     }
 }
 
+/// Distinguishing keywords in a page title, ask, or source path (>= 3 chars, ignoring common
+/// filler words), used to pick the right page when one thread promised several.
+fn match_keywords(text: &str) -> HashSet<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "from", "that", "this", "into", "your", "our", "all", "are",
+        "was", "were", "have", "has", "will", "about", "more", "most", "how", "what", "when",
+        "where", "why", "which", "who", "live", "page", "pages", "html", "htm", "json", "index",
+        "round", "draft", "new", "update", "updated", "updating", "report", "preview", "final",
+        "tmp", "var", "data", "home", "local", "share", "agent", "work",
+    ];
+    normalized(text)
+        .split_whitespace()
+        .filter(|word| word.chars().count() >= 3 && !STOP.contains(word))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Meaningful path words from `source`: file stem and immediate parent folder name.
+fn source_hint_text(source: Option<&Path>) -> String {
+    let Some(source) = source else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if let Some(stem) = source.file_stem().and_then(|s| s.to_str()) {
+        parts.push(stem.to_string());
+    }
+    if let Some(parent) = source
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|s| s.to_str())
+    {
+        parts.push(parent.to_string());
+    }
+    parts.join(" ")
+}
+
+/// Picks the best matching coming page among `candidates` for a page published with `title` and
+/// optional `source` file:
+/// 1. Exact path/spec spelling mentioned in a unique candidate's `ask` or `request`.
+/// 2. Highest keyword overlap between `(title + source stem/folder)` and `(page.title + page.ask)`
+///    when one candidate beats the rest (title matches weighted 2x over ask matches).
+/// 3. Falls back to `candidates.first()` when `allow_oldest_fallback` is true.
+fn pick_best_matching_page<'a>(
+    candidates: &[&'a ComingPage],
+    title: &str,
+    source: Option<&Path>,
+    allow_oldest_fallback: bool,
+) -> Option<&'a ComingPage> {
+    if candidates.is_empty() {
+        return None;
+    }
+    if candidates.len() == 1 {
+        return Some(candidates[0]);
+    }
+    if let Some(source) = source {
+        let needles = file_and_spec_spellings(source);
+        let path_hits: Vec<&ComingPage> = candidates
+            .iter()
+            .copied()
+            .filter(|page| {
+                let mut hay = normalize_text_for_path_search(&page.ask);
+                if let Some(req) = page.request.as_deref().filter(|s| !s.is_empty()) {
+                    hay.push(' ');
+                    hay.push_str(&normalize_text_for_path_search(req));
+                }
+                needles
+                    .iter()
+                    .any(|needle| contains_path(&hay, needle, false))
+            })
+            .collect();
+        if path_hits.len() == 1 {
+            return Some(path_hits[0]);
+        }
+    }
+    let query_words = match_keywords(&format!("{title} {}", source_hint_text(source)));
+    if !query_words.is_empty() {
+        let mut best_score = 0usize;
+        let mut best: Option<&ComingPage> = None;
+        let mut tied = false;
+        for &page in candidates {
+            let title_words = match_keywords(&page.title);
+            let ask_words = match_keywords(&page.ask);
+            let score = query_words.intersection(&title_words).count() * 2
+                + query_words.intersection(&ask_words).count();
+            if score > best_score {
+                best_score = score;
+                best = Some(page);
+                tied = false;
+            } else if score > 0 && score == best_score {
+                tied = true;
+            }
+        }
+        if best_score > 0 && !tied {
+            return best;
+        }
+    }
+    if allow_oldest_fallback {
+        candidates.first().copied()
+    } else {
+        None
+    }
+}
+
 /// Which page on the list a page just shown by `publisher` is: one its own thread makes (a thread
-/// showing its page), or, shown by the coordinator, the one of the same title, else the one whose
-/// thread's report, transcript, brief or handed folder names the file, its `page.json` spec, or
-/// its job folder.
+/// showing its page), or, shown by the coordinator, the one of the same title (or a replaced
+/// page's title), else the one whose thread's report, transcript, brief or handed folder names the
+/// file, its `page.json` spec, or its job folder.
 fn shown_page(
     db: &Connection,
     publisher: &SessionKey,
     title: &str,
     source: Option<&Path>,
+    replaced_titles: &[String],
 ) -> Option<i64> {
-    let title = normalized(title);
+    let norm_title = normalized_clipped_title(title);
+    let norm_replaced: Vec<String> = replaced_titles
+        .iter()
+        .map(|t| normalized_clipped_title(t))
+        .filter(|t| !t.is_empty())
+        .collect();
     let all = list_open_coming_pages(db);
     let pages: Vec<&ComingPage> = all.values().flatten().collect();
-    // A thread showing a page shows its own page: the one of that title, else (only when the
-    // thread published a file itself) its first one.
+    // A thread showing a page shows its own page: the one of that title, or of a replaced page's
+    // title, else (only when the thread published a file itself) the best-matching one of its own
+    // promised pages.
     //
     // CDXC:Coordinators 2026-12-10 DECISION:
     // User (W261 Q1219 "Only the real page clears coming"): a page counts as the one the user asked
     // for only when its title matches or the thread names it. A page Ghostex built by itself from a
     // thread's mid-work reply ("Machine") settled the requested "Fresh install on the 2nd MacBook:
     // every step" page, so a page with no source file never takes a thread's page by position.
-    let own: Vec<&&ComingPage> = pages
+    let own: Vec<&ComingPage> = pages
         .iter()
+        .copied()
         .filter(|page| {
             !page.by_coordinator() && page.builder_server_id.is_none() && page.builder == *publisher
         })
         .collect();
     if let Some(page) = own
         .iter()
-        .find(|page| normalized(&page.title) == title)
-        .or(source.and(own.first()))
+        .copied()
+        .find(|page| normalized(&page.title) == norm_title)
+        .or_else(|| {
+            own.iter()
+                .copied()
+                .find(|page| norm_replaced.iter().any(|r| normalized(&page.title) == *r))
+        })
+        .or_else(|| source.and_then(|_| pick_best_matching_page(&own, title, source, true)))
     {
         return Some(page.id);
     }
-    let of_coordinator: Vec<&&ComingPage> = pages
+    let of_coordinator: Vec<&ComingPage> = pages
         .iter()
+        .copied()
         .filter(|page| page.coordinator == *publisher)
         .collect();
     if let Some(page) = of_coordinator
         .iter()
-        .find(|page| normalized(&page.title) == title)
+        .copied()
+        .find(|page| normalized(&page.title) == norm_title)
     {
         return Some(page.id);
+    }
+    if !norm_replaced.is_empty() {
+        // Prefer an open `source == "updating"` row matching a replaced page's title, then any
+        // open row of this coordinator matching a replaced title (e.g. a replacement published
+        // under a different title via `--replaces`).
+        if let Some(page) = of_coordinator
+            .iter()
+            .copied()
+            .find(|page| {
+                page.source == "updating"
+                    && norm_replaced.iter().any(|r| normalized(&page.title) == *r)
+            })
+            .or_else(|| {
+                of_coordinator
+                    .iter()
+                    .copied()
+                    .find(|page| norm_replaced.iter().any(|r| normalized(&page.title) == *r))
+            })
+        {
+            return Some(page.id);
+        }
     }
     let source = source?;
     let file_needles = file_and_spec_spellings(source);
     let candidates: Vec<(&ComingPage, ThreadMatchContext)> = of_coordinator
         .iter()
+        .copied()
         .filter(|page| !page.by_coordinator())
-        .map(|page| (**page, ThreadMatchContext::load(db, page)))
+        .map(|page| (page, ThreadMatchContext::load(db, page)))
         .collect();
     // 1. Exact file or sibling `page.json` named in the thread's report, transcript or note.
-    if let Some((page, _)) = candidates
+    let report_hits: Vec<&ComingPage> = candidates
         .iter()
-        .find(|(_, ctx)| ctx.reports_mention_any(&file_needles, false))
-    {
+        .filter(|(_, ctx)| ctx.reports_mention_any(&file_needles, false))
+        .map(|(page, _)| *page)
+        .collect();
+    if let Some(page) = pick_best_matching_page(&report_hits, title, Some(source), true) {
         return Some(page.id);
     }
     // 2. Exact file or sibling `page.json` named in the thread's brief.
-    if let Some((page, _)) = candidates
+    let task_hits: Vec<&ComingPage> = candidates
         .iter()
-        .find(|(_, ctx)| ctx.task_mentions_any(&file_needles, false))
-    {
+        .filter(|(_, ctx)| ctx.task_mentions_any(&file_needles, false))
+        .map(|(page, _)| *page)
+        .collect();
+    if let Some(page) = pick_best_matching_page(&task_hits, title, Some(source), true) {
         return Some(page.id);
     }
-    // 3. Safety net: any page shown from the thread's specific job folder (preferring a thread
-    // that already reported, and one the coordinator resolved after its report).
+    // 3. Safety net: any page shown from the thread's specific job folder (disambiguated by
+    // keyword/path overlap when one thread promised several pages, else preferring a thread that
+    // already reported and one the coordinator resolved after its report).
     let source_dir = source.parent()?;
     let dir_needles = path_spellings(source_dir);
     let folder_matches: Vec<(&ComingPage, &ThreadMatchContext)> = candidates
@@ -1172,6 +1392,12 @@ fn shown_page(
         .filter(|(_, ctx)| ctx.owns_folder(source_dir, &dir_needles))
         .map(|(page, ctx)| (*page, ctx))
         .collect();
+    if folder_matches.len() > 1 {
+        let folder_pages: Vec<&ComingPage> = folder_matches.iter().map(|(p, _)| *p).collect();
+        if let Some(best) = pick_best_matching_page(&folder_pages, title, Some(source), false) {
+            return Some(best.id);
+        }
+    }
     folder_matches
         .iter()
         .find(|(_, ctx)| ctx.resolved && ctx.reported_since)
@@ -1190,15 +1416,72 @@ pub fn note_page_shown(
     source: Option<&std::path::Path>,
     page_id: &str,
 ) -> bool {
-    if let Some(id) = shown_page(db, publisher, title, source) {
-        return db
+    note_page_shown_with_replaced(db, publisher, title, source, page_id, &[])
+}
+
+/// Like [`note_page_shown`], also matching open coming pages whose title matches one of the
+/// pages replaced (`--replaces` or same-file republish) by `page_id`.
+pub fn note_page_shown_with_replaced(
+    db: &Connection,
+    publisher: &SessionKey,
+    title: &str,
+    source: Option<&std::path::Path>,
+    page_id: &str,
+    replaced_titles: &[String],
+) -> bool {
+    if let Some(id) = shown_page(db, publisher, title, source, replaced_titles) {
+        let changed = db
             .execute(
                 "UPDATE coordinator_coming_pages SET shownAt = ?2, shownPageId = ?3 WHERE id = ?1 AND shownAt IS NULL",
                 params![id, now_iso(), page_id],
             )
             .is_ok_and(|changed| changed > 0);
+        if changed {
+            super::panel::mark_coordinator_panels_dirty();
+        }
+        return changed;
     }
     false
+}
+
+/// Marks any open `source = "updating"` coming page on `coordinator` whose title matches one of
+/// `replaced_titles` as shown by `page_id`, even when `note_page_shown` already settled a
+/// separate worker-owned row.
+pub fn settle_replaced_coming_pages(
+    db: &Connection,
+    coordinator: &SessionKey,
+    replaced_titles: &[String],
+    page_id: &str,
+) -> bool {
+    let norm_replaced: Vec<String> = replaced_titles
+        .iter()
+        .map(|t| normalized_clipped_title(t))
+        .filter(|t| !t.is_empty())
+        .collect();
+    if norm_replaced.is_empty() {
+        return false;
+    }
+    let now = now_iso();
+    let mut settled = false;
+    for page in open_pages_of(db, coordinator) {
+        if page.source == "updating"
+            && norm_replaced
+                .iter()
+                .any(|title| normalized_clipped_title(&page.title) == *title)
+            && db
+                .execute(
+                    "UPDATE coordinator_coming_pages SET shownAt = ?2, shownPageId = ?3 WHERE id = ?1 AND shownAt IS NULL AND droppedAt IS NULL",
+                    params![page.id, now, page_id],
+                )
+                .is_ok_and(|changed| changed > 0)
+        {
+            settled = true;
+        }
+    }
+    if settled {
+        super::panel::mark_coordinator_panels_dirty();
+    }
+    settled
 }
 
 /// Settles open coming pages owned by any thread in `threads` when their work item finishes or is
@@ -1212,38 +1495,88 @@ pub fn settle_coming_pages_for_threads(
         return;
     }
     let now = now_iso();
+    let mut changed_any = false;
     for thread in threads {
         if thread.project_id.is_empty() || thread.session_id.is_empty() {
             continue;
         }
         let server_id = (!thread.server_id.trim().is_empty()).then_some(thread.server_id.as_str());
-        let _ = db.execute(
-            "UPDATE coordinator_coming_pages SET droppedAt = ?6
-             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
-               AND builderServerId IS ?3 AND builderProjectId = ?4 AND builderSessionId = ?5
-               AND shownAt IS NULL AND droppedAt IS NULL",
-            params![
-                coordinator.0,
-                coordinator.1,
-                server_id,
-                thread.project_id,
-                thread.session_id,
-                now,
-            ],
-        );
+        if db
+            .execute(
+                "UPDATE coordinator_coming_pages SET droppedAt = ?6
+                 WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
+                   AND builderServerId IS ?3 AND builderProjectId = ?4 AND builderSessionId = ?5
+                   AND shownAt IS NULL AND droppedAt IS NULL",
+                params![
+                    coordinator.0,
+                    coordinator.1,
+                    server_id,
+                    thread.project_id,
+                    thread.session_id,
+                    now,
+                ],
+            )
+            .is_ok_and(|changed| changed > 0)
+        {
+            changed_any = true;
+        }
+    }
+    if changed_any {
+        super::panel::mark_coordinator_panels_dirty();
     }
 }
 
-/// Drops and filters out any open coming page whose builder thread belongs to a work item that
-/// finished or was dropped since the page was asked for (and has no open active work item), so
-/// completed work leaves In progress automatically without asking the user to Restart or Drop.
+/// Page IDs already credited to a coming page on `coordinator`, so one published page can never
+/// close two distinct coming pages promised by the same thread.
+fn consumed_shown_page_ids(db: &Connection, coordinator: &SessionKey) -> HashSet<String> {
+    db.prepare_cached(
+        "SELECT shownPageId FROM coordinator_coming_pages \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+           AND shownPageId IS NOT NULL AND shownPageId != ''",
+    )
+    .and_then(|mut stmt| {
+        stmt.query_map(params![coordinator.0, coordinator.1], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<HashSet<_>>>()
+    })
+    .unwrap_or_default()
+}
+
+/// Drops and filters out any open coming page that is already over:
+/// 1. An orphaned `source = "updating"` row whose page no longer has an active `changeRequest`
+///    (self-heals rows stuck before the update and any missed exit path).
+/// 2. A thread-owned row whose builder thread belongs to a work item that finished or was dropped
+///    since the page was asked for (and has no open active work item).
+/// 3. A thread-owned row whose builder thread already published a non-withdrawn page to this
+///    coordinator after `askedAt` (each published page settles at most one matching row so a
+///    thread with two promised pages keeps the second until its own page arrives).
 pub fn prune_finished_coming_pages(
     db: &Connection,
     coordinator: &SessionKey,
     pages: Vec<ComingPage>,
     items: &[super::work::WorkItem],
 ) -> Vec<ComingPage> {
-    if pages.is_empty() || items.is_empty() {
+    let state_dir = state_dir_from_db(db);
+    prune_settled_coming_pages(
+        db,
+        coordinator,
+        pages,
+        items,
+        state_dir.as_deref(),
+        Utc::now(),
+    )
+}
+
+pub(crate) fn prune_settled_coming_pages(
+    db: &Connection,
+    coordinator: &SessionKey,
+    pages: Vec<ComingPage>,
+    items: &[super::work::WorkItem],
+    state_dir: Option<&Path>,
+    now: DateTime<Utc>,
+) -> Vec<ComingPage> {
+    if pages.is_empty() {
         return pages;
     }
     let matches_page = |thread: &super::work::WorkThread, page: &ComingPage| {
@@ -1253,9 +1586,37 @@ pub fn prune_finished_coming_pages(
         };
         server_matches && thread.project_id == page.builder.0 && thread.session_id == page.builder.1
     };
+    let active_updating_titles: Option<HashSet<String>> = if pages
+        .iter()
+        .any(|page| page.source == "updating")
+    {
+        state_dir.and_then(|dir| {
+            crate::visual_pages::active_change_request_titles_for_coordinator(dir, db, coordinator)
+        })
+    } else {
+        None
+    };
     let mut kept = Vec::with_capacity(pages.len());
-    let now = now_iso();
+    let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut changed_any = false;
     for page in pages {
+        if page.source == "updating" {
+            if let Some(active_titles) = &active_updating_titles {
+                let past_grace = parse_asked_at(&page.asked_at).is_some_and(|at| {
+                    now.signed_duration_since(at) >= Duration::seconds(UPDATING_ORPHAN_GRACE_SECS)
+                });
+                if past_grace && !active_titles.contains(&normalized_clipped_title(&page.title)) {
+                    let _ = db.execute(
+                        "UPDATE coordinator_coming_pages SET droppedAt = ?4
+                         WHERE id = ?1 AND coordinatorProjectId = ?2 AND coordinatorSessionId = ?3
+                           AND shownAt IS NULL AND droppedAt IS NULL",
+                        params![page.id, coordinator.0, coordinator.1, now_str],
+                    );
+                    changed_any = true;
+                    continue;
+                }
+            }
+        }
         if page.by_coordinator() {
             kept.push(page);
             continue;
@@ -1278,22 +1639,143 @@ pub fn prune_finished_coming_pages(
                 "UPDATE coordinator_coming_pages SET droppedAt = ?4
                  WHERE id = ?1 AND coordinatorProjectId = ?2 AND coordinatorSessionId = ?3
                    AND shownAt IS NULL AND droppedAt IS NULL",
-                params![page.id, coordinator.0, coordinator.1, now],
+                params![page.id, coordinator.0, coordinator.1, now_str],
             );
+            changed_any = true;
             continue;
         }
         kept.push(page);
     }
+
+    // Reconcile any remaining thread-owned coming pages against Live pages that the builder
+    // thread already published to this coordinator after `askedAt` (e.g. published under a
+    // different title before this update). Each published page settles at most one coming page.
+    let has_local_thread_pages = kept
+        .iter()
+        .any(|page| !page.by_coordinator() && page.builder_server_id.is_none());
+    if has_local_thread_pages {
+        let entries =
+            crate::session_chat_resources::read_entries(db, &coordinator.0, &coordinator.1);
+        if !entries.is_empty() {
+            let mut consumed = consumed_shown_page_ids(db, coordinator);
+            let mut settled_ids: HashSet<i64> = HashSet::new();
+            // Dedup entries by id (newest at_ms) and process oldest first so chronological pages
+            // match in order.
+            let mut by_id: HashMap<
+                String,
+                &ghostex_gx_chat_core::questions::resource_index::ResourceEntry,
+            > = HashMap::new();
+            for entry in &entries {
+                if entry.kind != "page"
+                    || entry.status == "withdrawn"
+                    || entry.linked_from.is_some()
+                    || entry.id.trim().is_empty()
+                {
+                    continue;
+                }
+                if state_dir.is_some_and(|dir| crate::visual_pages::is_page_retired(dir, &entry.id))
+                {
+                    // A retired page may still have been replaced by a newer page (which is also
+                    // in `entries`), or retired by user withdrawal; skip withdrawn ones, keep
+                    // replaced ones only if their replacement isn't present.
+                    if entry.withdrawn_by_user {
+                        continue;
+                    }
+                }
+                let lower = entry.id.to_ascii_lowercase();
+                if by_id
+                    .get(&lower)
+                    .is_none_or(|prev| entry.at_ms.unwrap_or(0) >= prev.at_ms.unwrap_or(0))
+                {
+                    by_id.insert(lower, entry);
+                }
+            }
+            let mut published: Vec<_> = by_id.into_values().collect();
+            published.sort_by_key(|entry| entry.at_ms.unwrap_or(0));
+            for entry in published {
+                let lower_id = entry.id.to_ascii_lowercase();
+                if consumed.contains(&entry.id) || consumed.contains(&lower_id) {
+                    continue;
+                }
+                let Some(origin) = entry.from_thread.as_ref().or(entry.thread.as_ref()) else {
+                    continue;
+                };
+                if origin.project_id.is_empty() || origin.session_id.is_empty() {
+                    continue;
+                }
+                let Some(published_ms) = entry.at_ms else {
+                    continue;
+                };
+                let matching_candidates: Vec<&ComingPage> = kept
+                    .iter()
+                    .filter(|page| {
+                        !settled_ids.contains(&page.id)
+                            && !page.by_coordinator()
+                            && page.builder_server_id.is_none()
+                            && page.builder.0 == origin.project_id
+                            && page.builder.1 == origin.session_id
+                            && parse_asked_at(&page.asked_at)
+                                .is_some_and(|asked| published_ms > asked.timestamp_millis())
+                    })
+                    .collect();
+                if matching_candidates.is_empty() {
+                    continue;
+                }
+                let norm_entry_title = normalized_clipped_title(&entry.title);
+                let source_path = entry
+                    .source
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(Path::new);
+                // CDXC:Coordinators 2026-12-10 DECISION: a page with no source file never settles
+                // a thread's coming page by position or guesswork — only by exact title match.
+                let picked = matching_candidates
+                    .iter()
+                    .copied()
+                    .find(|page| normalized_clipped_title(&page.title) == norm_entry_title)
+                    .or_else(|| {
+                        source_path.and_then(|src| {
+                            pick_best_matching_page(
+                                &matching_candidates,
+                                &entry.title,
+                                Some(src),
+                                true,
+                            )
+                        })
+                    });
+                if let Some(page) = picked {
+                    let _ = db.execute(
+                        "UPDATE coordinator_coming_pages SET shownAt = ?2, shownPageId = ?3
+                         WHERE id = ?1 AND shownAt IS NULL AND droppedAt IS NULL",
+                        params![page.id, now_str, entry.id],
+                    );
+                    settled_ids.insert(page.id);
+                    consumed.insert(entry.id.clone());
+                    consumed.insert(lower_id);
+                    changed_any = true;
+                }
+            }
+            if !settled_ids.is_empty() {
+                kept.retain(|page| !settled_ids.contains(&page.id));
+            }
+        }
+    }
+    if changed_any {
+        super::panel::mark_coordinator_panels_dirty();
+    }
     kept
 }
 
-/// What a panel compares to learn its Being built list is unchanged: the pages, and when each
-/// one's thread last reported (which moves it to Almost ready).
+/// What a panel compares to learn its Being built list is unchanged: the pages, when each one's
+/// thread last reported (which moves it to Almost ready), and whether a coordinator-owned page has
+/// crossed the 24-hour stale threshold.
 pub fn coming_pages_input(
     pages: &[ComingPage],
     threads: &HashMap<SessionKey, &ThreadRecord>,
     remote: &HashMap<(String, SessionKey), &RemoteThreadRecord>,
-) -> Vec<(i64, Option<String>)> {
+    now: DateTime<Utc>,
+) -> Vec<(i64, Option<String>, bool)> {
     pages
         .iter()
         .map(|page| {
@@ -1305,21 +1787,28 @@ pub fn coming_pages_input(
                     .get(&page.builder)
                     .and_then(|thread| thread.reported_at.clone()),
             };
-            (page.id, reported)
+            (page.id, reported, is_stale_coordinator_page(page, now))
         })
         .collect()
 }
 
 /// Where a page stands: `building`, `almost` (its thread handed it in after it was asked for, and
-/// the coordinator is checking it before it shows it), or `stopped` (its thread ended or was
-/// dropped before the page was done, or finished without a page being shown), with why for a
-/// stopped one.
+/// the coordinator is checking it before it shows it), `stale` (held by the coordinator itself for
+/// over a day with nothing shown), or `stopped` (its thread ended, crashed, went to sleep, or
+/// finished without a page being shown), with why for a stopped/stale one.
 fn page_state(
     page: &ComingPage,
     row: Option<&Value>,
     reported_at: Option<&str>,
+    now: DateTime<Utc>,
 ) -> (&'static str, &'static str) {
     if page.by_coordinator() {
+        if is_stale_coordinator_page(page, now) {
+            return (
+                "stale",
+                "Held by the coordinator for over a day with nothing shown.",
+            );
+        }
         return ("building", "");
     }
     let Some(row) = row else {
@@ -1329,13 +1818,34 @@ fn page_state(
         );
     };
     let state = row["state"].as_str().unwrap_or_default();
+    let wait_kind = row["waitKind"].as_str().unwrap_or_default();
+    let unfinished = !row["unfinished"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .is_empty();
+    let remote_offline = row.get("serverId").is_some()
+        && row["detail"].as_str() == Some("Its computer isn't connected");
     let reported_since = reported_at.is_some_and(|at| at > page.asked_at.as_str());
     match state {
-        "working" | "waiting" => ("building", ""),
+        "working" => ("building", ""),
+        "waiting" if wait_kind == "agentExited" => {
+            ("stopped", "The thread stopped before the page was done.")
+        }
+        "waiting" => ("building", ""),
         "closed" if !reported_since => ("stopped", "The thread ended before the page was done."),
+        "closed" => ("stopped", "The thread ended, and no page was shown."),
         "done" if !reported_since => ("stopped", "The thread ended before the page was done."),
         "done" => ("stopped", "The thread finished, and no page was shown."),
+        "sleeping" if reported_since => ("almost", ""),
+        "sleeping" if remote_offline => ("building", ""),
+        "sleeping" if unfinished => ("building", ""),
+        "sleeping" => (
+            "stopped",
+            "The thread went to sleep before the page was done.",
+        ),
         _ if reported_since => ("almost", ""),
+        _ if unfinished => ("building", ""),
         _ if row["stuck"] == true => ("stopped", "The thread stopped before the page was done."),
         _ => ("building", ""),
     }
@@ -1344,13 +1854,18 @@ fn page_state(
 /// A coordinator's Being built list as its chat's Inbox reads it (`work.beingBuilt`): Almost
 /// ready first, then Being built, then Stopped, each oldest first. `rows` are its panel's thread
 /// rows; `reported` is each thread's last report time from [`coming_pages_input`].
+/// When `exclude_stale_own` is true (for the user's Inbox), coordinator-held rows older than
+/// [`COORDINATOR_OWN_PAGE_STALE_HOURS`] are omitted so they notify the coordinator instead.
 pub fn coming_pages_value(
     pages: &[ComingPage],
     rows: &[Value],
-    reported: &[(i64, Option<String>)],
+    reported: &[(i64, Option<String>, bool)],
+    now: DateTime<Utc>,
+    exclude_stale_own: bool,
 ) -> Value {
     let mut entries: Vec<(u8, Value)> = pages
         .iter()
+        .filter(|page| !(exclude_stale_own && is_stale_coordinator_page(page, now)))
         .map(|page| {
             let row = rows.iter().find(|row| {
                 row["projectId"] == page.builder.0.as_str()
@@ -1362,9 +1877,9 @@ pub fn coming_pages_value(
             });
             let reported_at = reported
                 .iter()
-                .find(|(id, _)| *id == page.id)
-                .and_then(|(_, at)| at.as_deref());
-            let (state, why) = page_state(page, row, reported_at);
+                .find(|(id, _, _)| *id == page.id)
+                .and_then(|(_, at, _)| at.as_deref());
+            let (state, why) = page_state(page, row, reported_at, now);
             let mut builder = if page.by_coordinator() {
                 json!({ "kind": "coordinator" })
             } else {
@@ -1392,6 +1907,7 @@ pub fn coming_pages_value(
                     "id": page.id.to_string(),
                     "title": page.title,
                     "ask": page.ask,
+                    "source": page.source,
                     "askedAt": page.asked_at,
                     // The user's whole message, for "Read message"; left out when not found.
                     "request": page
@@ -1531,9 +2047,10 @@ pub fn decorate_being_built(entries: &mut [Value], rows: &[Value], items: &[Valu
 pub fn coming_pages_list(db: &Connection, coordinator: &SessionKey) -> Value {
     let rows = super::panel::cached_thread_rows(coordinator);
     let items = super::work::list_work_items(db, coordinator).unwrap_or_default();
+    let now = Utc::now();
     let pages =
         prune_finished_coming_pages(db, coordinator, open_pages_of(db, coordinator), &items);
-    let reported: Vec<(i64, Option<String>)> = pages
+    let reported: Vec<(i64, Option<String>, bool)> = pages
         .iter()
         .map(|page| {
             let at: Option<String> = match &page.builder_server_id {
@@ -1558,10 +2075,10 @@ pub fn coming_pages_list(db: &Connection, coordinator: &SessionKey) -> Value {
                     .flatten()
                     .flatten(),
             };
-            (page.id, at)
+            (page.id, at, is_stale_coordinator_page(page, now))
         })
         .collect();
-    coming_pages_value(&pages, &rows, &reported)
+    coming_pages_value(&pages, &rows, &reported, now, false)
 }
 
 /// The Being built ops of `/api/coordinatorBoard` (`beingBuiltAdd`, `beingBuiltList`,
@@ -1617,3 +2134,7 @@ pub fn handle_coming_pages_op(
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "coming_pages_tests.rs"]
+mod tests;

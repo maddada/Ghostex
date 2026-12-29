@@ -330,6 +330,8 @@ pub(crate) struct SettingsStore {
     tab_searches: HashMap<String, TabSearch>,
     hotkey_searches: Vec<(String, String, SectionSearch)>,
     hidden_search_hits: Vec<super::search_hits::HiddenSearchHit>,
+    /// The row this search names that is hidden with agents in the terminal (search_hits.rs).
+    hidden_terminal_row: Option<String>,
     search_cache_debugging_mode: bool,
     search_cache_collab_installed: bool,
     scroll_handles: HashMap<SettingsTabId, ScrollHandle>,
@@ -437,6 +439,7 @@ impl SettingsStore {
             tab_searches: HashMap::new(),
             hotkey_searches: Vec::new(),
             hidden_search_hits: Vec::new(),
+            hidden_terminal_row: None,
             search_cache_debugging_mode: false,
             search_cache_collab_installed: false,
             scroll_handles: HashMap::new(),
@@ -545,6 +548,12 @@ impl SettingsStore {
 
     pub(crate) fn content_epoch(&self) -> u64 {
         self.content_epoch
+    }
+
+    /// The page drew other blocks than last time (a page opened from a row, or back from it), so
+    /// the measured heights no longer fit.
+    pub(crate) fn blocks_changed(&mut self) {
+        self.content_epoch = self.content_epoch.wrapping_add(1);
     }
 
     fn notify_content(&mut self, cx: &mut Context<Self>) {
@@ -1213,12 +1222,28 @@ impl SettingsStore {
         // (Default Apps) flips a built-in extension that changes no hidden row key, so a cached
         // list kept its "is off" row until the query changed (Q1592: it goes away at once).
         self.hidden_search_hits = super::search_hits::hidden_search_hits(self);
+        let nothing_else = self.hidden_search_hits.is_empty()
+            && !self.tab_searches.values().any(TabSearch::has_matches)
+            && !self
+                .general_search
+                .sections
+                .values()
+                .any(SectionSearch::has_visible)
+            && !self
+                .hotkey_searches
+                .iter()
+                .any(|(_, _, search)| search.has_visible());
+        self.hidden_terminal_row = super::search_hits::hidden_terminal_row(self, nothing_else);
     }
 
     /// Cached `hotkey_section_searches` for the current query and built-in extension flags, so
     /// `rail_pages` never clones the hotkey catalog or rescans on every hover/scroll frame.
     pub(crate) fn cached_hotkey_searches(&self) -> &[(String, String, SectionSearch)] {
         &self.hotkey_searches
+    }
+
+    pub(crate) fn cached_hidden_terminal_row(&self) -> Option<&str> {
+        self.hidden_terminal_row.as_deref()
     }
 
     /// Cached hidden-extension search hits for the current query and flags.

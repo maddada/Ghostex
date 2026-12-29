@@ -789,7 +789,14 @@ pub(crate) fn create_agent_session_params_for_project(
                                             family.as_deref(),
                                             launch_cwd.as_deref(),
                                             is_gbot_chat(Some(&runtime_settings)),
-                                            command,
+                                            // The agent's own connectors, started when
+                                            // used (connectors/agent/when_used.rs).
+                                            &crate::connectors::with_connectors_when_used(
+                                                family.as_deref(),
+                                                Some(&runtime_settings),
+                                                launch_cwd.as_deref(),
+                                                command,
+                                            ),
                                         ),
                                     ),
                                 ),

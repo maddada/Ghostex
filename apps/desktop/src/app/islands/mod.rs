@@ -55,6 +55,7 @@ mod keys;
 mod lanes;
 mod menu;
 mod middle_click;
+mod new_chat;
 mod new_pane_menu;
 mod open;
 mod overview;
@@ -72,6 +73,7 @@ mod page_sign_ins;
 mod page_sleep;
 mod page_swipe;
 mod pages;
+mod picked;
 #[cfg_attr(not(target_os = "macos"), path = "picture_live.rs")]
 mod picture;
 mod pointer;

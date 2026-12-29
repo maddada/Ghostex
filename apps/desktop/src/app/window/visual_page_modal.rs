@@ -45,9 +45,12 @@ pub(crate) use glass::{
 };
 pub(crate) use more_menu_panel::page_theme_row;
 pub(crate) use page::{
-    READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
+    NEW_ANSWERS_FRAGMENT, READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme,
+    to_new_answers, with_theme_menu_query,
 };
 pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
+#[cfg(not(ghostex_web))]
+pub(crate) use send_bar::{ItemKind, SendBar};
 
 use super::native_modal_kit::*;
 use crate::app::helpers::menu_letters::menu_letter_reader;
@@ -195,6 +198,8 @@ pub(crate) enum VisualPageModalCommand {
     /// Saves the page's exported file, built by this computer's gxserver from the page at `url`
     /// (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), and keeps the window open.
     ExportPage { url: String },
+    /// Hands the page at `url` to a new chat with Claude (app/visual_page_to_claude.rs).
+    SendToClaude { url: String },
     /// Prints the page `surface` shows to a PDF (app/visual_page_pdf.rs), and keeps the window open.
     ExportPdf { surface: Option<Entity<CefSurface>> },
     /// A link the page opened (a new window or `target=_blank`), for the app to route by the
@@ -426,9 +431,10 @@ impl GpuiVisualPageModalWindow {
         let theme = if palette.light { "light" } else { "dark" };
         let controls = controls_side_attr(super::round_close_button::close_buttons_on_left());
         let page_url = format!(
-            "{}#gx-theme={theme}&gx-floating=1&gx-controls={controls}&gx-controls-inset={}",
+            "{}#gx-theme={theme}&gx-floating=1&gx-controls={controls}&gx-controls-inset={}{}",
             page::with_theme_menu_query(&url),
             CONTROL_INSET,
+            page::to_new_answers(&url),
         );
         // Creating the page's browser holds the app until Chromium has made it, so it waits for
         // the frame after the window's first one: the window is on screen first.

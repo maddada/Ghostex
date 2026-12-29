@@ -125,6 +125,10 @@ pub struct StandingRule {
     /// Question tag (`Q<n>`) of the active 1-click confirmation card while `confirmed == false`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub confirm_tag: String,
+    /// Coordinator session ID that owns `confirm_tag` (binds project-shared rule confirmation
+    /// cards to the exact originating chat since `Q<n>` tags are per-session, not per-project).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub confirm_session_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub created_at: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -292,7 +296,8 @@ pub fn rule_needs_confirmation(when: RuleTrigger, text: &str) -> bool {
         .any(|w| WORD_MARKERS.contains(&w))
 }
 
-/// Whether `tag` (`Q<n>`) belongs to a pending (unconfirmed) standing rule confirmation card.
+/// Whether `tag` (`Q<n>`) belongs to a pending (unconfirmed) standing rule confirmation card
+/// (either coordinator-scoped or project-shared, MEM-1).
 pub fn is_pending_confirm_tag(db: &Connection, coord: &SessionKey, tag: &str) -> bool {
     let tag_upper = tag.trim().to_ascii_uppercase();
     if tag_upper.is_empty() {
@@ -302,6 +307,7 @@ pub fn is_pending_confirm_tag(db: &Connection, coord: &SessionKey, tag: &str) ->
         .rules
         .iter()
         .any(|r| !r.confirmed && r.confirm_tag.eq_ignore_ascii_case(&tag_upper))
+        || super::project_shared::is_pending_shared_confirm_tag(db, &coord.0, &coord.1, &tag_upper)
 }
 
 /// Reads all standing rules (active + pending confirmation) for `coord`.
@@ -309,25 +315,34 @@ pub fn read_standing_rules(db: &Connection, coord: &SessionKey) -> Vec<StandingR
     read_store(db, coord).rules
 }
 
-/// Reads only confirmed (active) standing rules for `coord`.
+/// Reads confirmed (active) standing rules effective for `coord`: project-shared active rules
+/// (`PSR<n>`) first, followed by coordinator-specific active rules (`SR<n>`), deduplicated by
+/// `(when, text)` (MEM-1).
 pub fn active_standing_rules(db: &Connection, coord: &SessionKey) -> Vec<StandingRule> {
-    read_store(db, coord)
+    let mut merged = super::project_shared::active_shared_standing_rules(db, &coord.0);
+    for rule in read_store(db, coord)
         .rules
         .into_iter()
         .filter(|r| r.confirmed)
-        .collect()
+    {
+        if !merged.iter().any(|existing| {
+            existing.when == rule.when && existing.text.eq_ignore_ascii_case(&rule.text)
+        }) {
+            merged.push(rule);
+        }
+    }
+    merged
 }
 
-/// Reads confirmed standing rules matching `trigger` for `coord`.
+/// Reads confirmed standing rules matching `trigger` for `coord` (including project-shared rules).
 pub fn active_rules_for_trigger(
     db: &Connection,
     coord: &SessionKey,
     trigger: RuleTrigger,
 ) -> Vec<StandingRule> {
-    read_store(db, coord)
-        .rules
+    active_standing_rules(db, coord)
         .into_iter()
-        .filter(|r| r.confirmed && r.when == trigger)
+        .filter(|r| r.when == trigger)
         .collect()
 }
 
@@ -491,6 +506,7 @@ pub fn save_owner_standing_rules(
                 text: trimmed,
                 confirmed: false,
                 confirm_tag: tag,
+                confirm_session_id: String::new(),
                 created_at,
                 confirmed_at: String::new(),
             });
@@ -501,6 +517,7 @@ pub fn save_owner_standing_rules(
                 text: trimmed,
                 confirmed: false,
                 confirm_tag: String::new(),
+                confirm_session_id: String::new(),
                 created_at,
                 confirmed_at: String::new(),
             });
@@ -515,6 +532,7 @@ pub fn save_owner_standing_rules(
                 text: trimmed,
                 confirmed: true,
                 confirm_tag: String::new(),
+                confirm_session_id: String::new(),
                 created_at,
                 confirmed_at,
             });
@@ -593,6 +611,7 @@ pub fn add_standing_rule(
         text,
         confirmed: !needs_confirm,
         confirm_tag: String::new(),
+        confirm_session_id: String::new(),
         created_at: now.clone(),
         confirmed_at: if needs_confirm { String::new() } else { now },
     };
@@ -602,13 +621,26 @@ pub fn add_standing_rule(
 }
 
 /// Description of a pending rule's "Save standing rule?" card. `restore_rejected_rule` reads the
-/// `When:` and `Rule:` lines back, so each stays on one line of its own.
+/// `When:`, `Rule:`, and optional `Scope:` lines back, so each stays on one line of its own.
 pub fn confirm_card_detail(rule: &StandingRule) -> String {
-    format!(
-        "When: {}\n\nRule: {}\n\nClick Confirm rule to activate this standing rule for this coordinator, or Reject to discard it. Hard safety guards (real running UI approval before merge, serial health-checked restarts, sign-in safety checks, and Autopilot draft-only locks) always stay enforced.",
-        rule.when.label(),
-        rule.text
-    )
+    confirm_card_detail_for(rule, false)
+}
+
+pub fn confirm_card_detail_for(rule: &StandingRule, shared: bool) -> String {
+    if shared {
+        format!(
+            "{}\n\nWhen: {}\n\nRule: {}\n\nClick Confirm rule to activate this standing rule for every coordinator in this project, or Reject to discard it. Hard safety guards (real running UI approval before merge, serial health-checked restarts, sign-in safety checks, and Autopilot draft-only locks) always stay enforced.",
+            super::project_shared::SHARED_RULE_SCOPE_LINE,
+            rule.when.label(),
+            rule.text
+        )
+    } else {
+        format!(
+            "When: {}\n\nRule: {}\n\nClick Confirm rule to activate this standing rule for this coordinator, or Reject to discard it. Hard safety guards (real running UI approval before merge, serial health-checked restarts, sign-in safety checks, and Autopilot draft-only locks) always stay enforced.",
+            rule.when.label(),
+            rule.text
+        )
+    }
 }
 
 /// Stores the 1-click confirmation card tag (`Q<n>`) on a newly added pending rule.
@@ -645,18 +677,25 @@ pub fn remove_standing_rule(
         .iter()
         .position(|r| r.id.eq_ignore_ascii_case(sel))
         .or_else(|| {
-            sel.parse::<usize>()
-                .ok()
-                .and_then(|n| n.checked_sub(1))
-                .filter(|idx| *idx < store.rules.len())
+            let num = sel.parse::<usize>().ok().filter(|n| *n > 0)?;
+            if store.rules.iter().any(|r| !r.id.trim().is_empty()) {
+                let sr = format!("SR{num}");
+                store
+                    .rules
+                    .iter()
+                    .position(|r| r.id.eq_ignore_ascii_case(&sr))
+            } else {
+                num.checked_sub(1).filter(|idx| *idx < store.rules.len())
+            }
         });
     let Some(idx) = pos else {
         return Ok(None);
     };
     if store.rules[idx].confirmed && !owner_caller {
-        return Err(bad(
-            "Only the user can remove an active standing rule. Ask the user or edit it in Control panel > Memory.",
-        ));
+        return Err(Error {
+            code: "forbidden",
+            message: "Only the user can remove an active standing rule. Ask the user or edit it in Control panel > Memory.".to_string(),
+        });
     }
     let removed = store.rules.remove(idx);
     write_store(db, coord, &store)?;
@@ -681,9 +720,12 @@ pub fn restore_rejected_rule(
     }
     let mut when_raw = None;
     let mut rule_text = None;
+    let mut is_shared = false;
     for line in detail.lines() {
         let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("When:") {
+        if trimmed == super::project_shared::SHARED_RULE_SCOPE_LINE {
+            is_shared = true;
+        } else if let Some(rest) = trimmed.strip_prefix("When:") {
             when_raw = Some(rest.trim());
         } else if let Some(rest) = trimmed.strip_prefix("Rule:") {
             rule_text = Some(rest.trim());
@@ -698,6 +740,11 @@ pub fn restore_rejected_rule(
     let Ok(clean) = clean_rule_text(r_text) else {
         return false;
     };
+    if is_shared {
+        return super::project_shared::restore_rejected_shared_rule(
+            db, &coord.0, &coord.1, &tag_upper, when, clean,
+        );
+    }
     let mut store = read_store(db, coord);
     if store.rules.iter().any(|r| {
         r.confirm_tag.eq_ignore_ascii_case(&tag_upper)
@@ -715,6 +762,7 @@ pub fn restore_rejected_rule(
         text: clean,
         confirmed: false,
         confirm_tag: tag_upper,
+        confirm_session_id: String::new(),
         created_at: now_iso(),
         confirmed_at: String::new(),
     });
@@ -738,10 +786,21 @@ pub fn handle_confirm_answer(
         return None;
     }
     let mut store = read_store(db, coord);
-    let idx = store
+    let Some(idx) = store
         .rules
         .iter()
-        .position(|r| !r.confirmed && r.confirm_tag.eq_ignore_ascii_case(&tag_upper))?;
+        .position(|r| !r.confirmed && r.confirm_tag.eq_ignore_ascii_case(&tag_upper))
+    else {
+        return super::project_shared::handle_shared_confirm_answer(
+            db,
+            &coord.0,
+            &coord.1,
+            &tag_upper,
+            outcome,
+            answer,
+            owner_caller,
+        );
+    };
     let ans_lower = answer.trim().to_ascii_lowercase();
     let wants_confirm = outcome == "answered"
         && (ans_lower.starts_with("confirm")

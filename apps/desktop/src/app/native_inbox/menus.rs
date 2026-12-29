@@ -6,6 +6,7 @@ use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
 use ghostex_gx_chat_core::extras::inbox_snooze_all;
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
+use ghostex_gx_protocol::suggestion_ratings;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement as _,
@@ -93,6 +94,8 @@ pub(super) enum MenuPlace {
 /// What an item's ⋯ has at `place`. `key` names the item; `gone` when it was answered somewhere else; `agents_shown` when its
 /// card shows its links and numbers.
 ///
+/// `finds`: its page is there to see, so Find in page can look through it.
+///
 /// Which rows and in what order is the item's own `menu` (gx-chat-core `extras/inbox_menu.rs`), the
 /// same one its row has in the chat.
 pub(super) fn item_menu(
@@ -102,6 +105,7 @@ pub(super) fn item_menu(
     place: MenuPlace,
     gone: bool,
     agents_shown: bool,
+    finds: bool,
 ) -> Vec<Value> {
     let on_screen = place != MenuPlace::Row;
     let command = |op: &str| {
@@ -124,7 +128,7 @@ pub(super) fn item_menu(
     let done = |rows: Vec<Value>| {
         let rows = headed(rows);
         if page_on_screen && on_this_client(PageAction::Reload) {
-            add_page_on_screen_rows(rows)
+            add_page_on_screen_rows(rows, finds)
         } else {
             rows
         }
@@ -158,6 +162,41 @@ pub(super) fn item_menu(
             "command": write("forAgents"),
         })
     });
+    // First in the menu; named here for the same reason.
+    let open_sender = Some(super::sender::open_of(row))
+        .filter(Value::is_object)
+        .map(|open| {
+            let mut command = write("openSender");
+            command["open"] = open;
+            command["projectId"] = json!(session.project_id);
+            command["sessionId"] = json!(session.session_id);
+            command["machineId"] = json!(session.machine.remote_id());
+            super::sender::menu_row(row, command)
+        });
+    // How much a suggestion counts; named here for the same reason.
+    let rating = (row["rate"].as_array())
+        .filter(|_| !answered)
+        .map(|choices| {
+            let choices: Vec<Value> = choices
+                .iter()
+                .map(|choice| {
+                    let mut command = command("rate");
+                    command["item"] = row["id"].clone();
+                    command["priority"] = choice["id"].clone();
+                    json!({
+                        "label": choice["label"],
+                        "checked": choice["checked"],
+                        "command": command,
+                    })
+                })
+                .collect();
+            json!({
+                "label": suggestion_ratings::MENU,
+                "iconPath": "titlebar/arrows-sort.svg",
+                "tooltip": suggestion_ratings::MENU_HINT,
+                "children": choices,
+            })
+        });
     // What its row has no button for: Always allow.
     let mut more_answers: Vec<Value> = (row["answers"].as_array().into_iter().flatten())
         .filter(|answer| !on_screen && !answered && answer["role"] == "more")
@@ -186,7 +225,8 @@ pub(super) fn item_menu(
         let (_, page) = page_menu::row_entries(row);
         let elsewhere = json!({ "label": page_menu::ELSEWHERE, "heading": true });
         return done(
-            (more_answers.into_iter())
+            (open_sender.into_iter())
+                .chain(more_answers)
                 .chain(dismiss)
                 .chain([elsewhere])
                 .chain(item("Show in chat", "message-share", chat))
@@ -205,6 +245,10 @@ pub(super) fn item_menu(
             return Some(entry.clone());
         }
         let action = text(entry, "action");
+        // The chat that lists the item sent it itself: its row stands at the top (`open_sender`).
+        if open_sender.is_some() && !row["openThread"].is_object() && action == "openChat" {
+            return None;
+        }
         let in_bar = matches!(action, "approve" | "reply" | "askForChanges")
             || (action == "snooze" && place == MenuPlace::CatchUp)
             || (action == "seen" && !row["review"].is_object());
@@ -256,8 +300,11 @@ pub(super) fn item_menu(
         remove["item"] = row["id"].clone();
         json!({ "label": "Remove", "icon": "trash", "command": remove })
     });
+    let first = open_sender.clone();
     done(
-        (more_answers.into_iter())
+        (first.into_iter())
+            .chain(rating)
+            .chain(more_answers)
             .chain(rows)
             .chain(own_page)
             .chain(for_agents)
@@ -282,7 +329,15 @@ pub(super) fn done_menu(
         })
     });
     (restore.into_iter())
-        .chain(item_menu(session, row, "", MenuPlace::Row, true, false))
+        .chain(item_menu(
+            session,
+            row,
+            "",
+            MenuPlace::Row,
+            true,
+            false,
+            false,
+        ))
         .collect()
 }
 
@@ -324,9 +379,9 @@ fn page_rows(entries: &[Value], session: &SessionKey, row: &Value) -> Vec<Value>
         .collect()
 }
 
-/// Puts Export as PDF and Reload under More where the open page's own menu has them
+/// Puts Find in page, Export as PDF and Reload under More where the open page's own menu has them
 /// (`page_menu::more`).
-fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
+fn add_page_on_screen_rows(mut rows: Vec<Value>, finds: bool) -> Vec<Value> {
     let entry = |action: PageAction, op: &str| {
         json!({
             "label": action.label(),
@@ -337,6 +392,13 @@ fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
     };
     let more = (rows.iter_mut()).find(|row| row["label"] == PageAction::More.label());
     if let Some(more) = more.and_then(|more| more["children"].as_array_mut()) {
+        let mut find = entry(PageAction::Find, "findInPage");
+        find["keyLabel"] = json!(crate::app::hotkeys::gpui_configured_hotkey_label(
+            page_menu::FIND_HOTKEY
+        ));
+        if finds {
+            more.insert(0, find);
+        }
         let export = (more.iter()).position(|row| row["label"] == PageAction::Export.label());
         let at = export.map_or(more.len(), |at| at + 1);
         more.insert(at, entry(PageAction::ExportPdf, "exportPagePdf"));
@@ -345,12 +407,18 @@ fn add_page_on_screen_rows(mut rows: Vec<Value>) -> Vec<Value> {
     rows
 }
 
-/// Share link, Import answers, Export as PDF and Reload need the app.
+/// Share link, Send to Claude, Import answers, Find in page, Export as PDF and Reload need the app. A browser's
+/// own find bar already finds in the page.
 pub(crate) fn on_this_client(action: PageAction) -> bool {
     !cfg!(ghostex_web)
         || !matches!(
             action,
-            PageAction::ShareLink | PageAction::Import | PageAction::ExportPdf | PageAction::Reload
+            PageAction::ShareLink
+                | PageAction::SendToClaude
+                | PageAction::Import
+                | PageAction::Find
+                | PageAction::ExportPdf
+                | PageAction::Reload
         )
 }
 
@@ -691,6 +759,15 @@ impl GhostexGpuiApp {
         let machine = machine_of(command);
         let project_id = text(command, "projectId").to_string();
         match text(command, "op") {
+            "openSender" => {
+                let session = SessionKey {
+                    machine,
+                    project_id,
+                    session_id: text(command, "sessionId").to_string(),
+                };
+                let key = Some(text(command, "key").to_string());
+                self.open_inbox_sender(session, command["open"].clone(), key, false, cx);
+            }
             "answer" => {
                 let session = SessionKey {
                     machine,
@@ -746,12 +823,33 @@ impl GhostexGpuiApp {
                 let row = json!({ "id": command["item"] });
                 self.gx_store_remove_inbox_answer(session, &row, cx);
             }
+            "rate" => {
+                let session = SessionKey {
+                    machine,
+                    project_id,
+                    session_id: text(command, "sessionId").to_string(),
+                };
+                let item = InboxItemRef {
+                    session,
+                    item: text(command, "item").to_string(),
+                };
+                self.gx_store_rate_suggestion(item, text(command, "priority"), cx);
+            }
             "forAgents" => self.toggle_inbox_run_for_agents(text(command, "key"), cx),
             #[cfg(not(ghostex_web))]
             "reloadPage" => {
                 let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
                 if let Some(inbox) = inbox.cloned() {
                     inbox.update(cx, |inbox, cx| inbox.reload_live_page(cx));
+                }
+            }
+            #[cfg(not(ghostex_web))]
+            "findInPage" => {
+                let inbox = self.islands_inbox().or(self.inbox_takeover.as_ref());
+                if let Some(inbox) = inbox.cloned() {
+                    inbox.update(cx, |inbox, cx| {
+                        inbox.find_in_live_page(cx);
+                    });
                 }
             }
             #[cfg(not(ghostex_web))]

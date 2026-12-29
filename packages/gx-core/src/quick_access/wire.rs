@@ -54,6 +54,16 @@ pub struct QuickAccessChatMatch {
     pub highlights: Vec<[usize; 2]>,
 }
 
+/// The small picture of a Live page, which the window asks its computer for (`""` is this one).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAccessPicture {
+    pub page_id: String,
+    pub machine_id: String,
+    /// The page shows a video: a play sign on the picture.
+    pub video: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum QuickAccessRow {
@@ -136,9 +146,12 @@ pub enum QuickAccessRow {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         armed: bool,
         can_activate: bool,
-        /// The message that holds the words, drawn as a second line.
+        /// The message, or the words of a Live page, that hold what was typed, as a second line.
         #[serde(skip_serializing_if = "Option::is_none")]
         chat_match: Option<QuickAccessChatMatch>,
+        /// Drawn in place of `icon` once it is there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        picture: Option<QuickAccessPicture>,
     },
 }
 
@@ -293,7 +306,8 @@ pub struct QuickAccessSnapshot {
     /// Short lines over the list, such as "<computer> is offline" for a computer History could
     /// not read.
     pub notices: Vec<String>,
-    /// Lines under the results, such as "<computer> is offline. Its messages are not searched."
+    /// Lines under the results, such as "<computer> needs a newer Ghostex before its
+    /// messages can be searched."
     pub notes: Vec<String>,
     /// The messages of the selected chat, while the preview is on.
     #[serde(skip_serializing_if = "Option::is_none")]

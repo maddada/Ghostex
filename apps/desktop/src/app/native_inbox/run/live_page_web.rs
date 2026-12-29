@@ -13,6 +13,7 @@ use gpui::{
 use gpui_component::v_flex;
 use serde_json::Value;
 
+use super::page_bar::PageBar;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::PageAsk;
 use crate::app::native_chat::card_deck::CardDeck as _;
@@ -205,6 +206,18 @@ impl InboxPage {
         };
         let asks = serde_json::json!({ "type": "askChanges" });
         crate::app::page_change_box::take_page_message(self, page, &asks, cx);
+    }
+
+    /// The page draws its count and its buttons itself.
+    pub(super) fn page_bar(&self) -> Option<PageBar> {
+        None
+    }
+
+    pub(super) fn press_page(&mut self, _: &'static str, _: &mut Context<Self>) {}
+
+    /// Never: the browser's own finds in it.
+    pub(super) fn live_page_finds(&self) -> bool {
+        false
     }
 
     pub(super) fn live_page_failed(&self) -> bool {

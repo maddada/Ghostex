@@ -512,7 +512,7 @@ pub fn dismissal_name_of(title: &str, tags: &[String], seen_only: bool) -> Strin
 /// User, on issue #627 (an ask answered in the normal chat box stays under Needs you until he
 /// clicks a wrong answer to clear it): add "Mark answered" next to Dismiss in each question row's
 /// ⋯ menu, on the desktop dock and the phone, which closes the ask by hand.
-pub fn mark_answered(state: &mut ChatState, id: &str) -> Vec<Effect> {
+pub fn mark_answered(state: &mut ChatState, context: &ChatContext, id: &str) -> Vec<Effect> {
     let (tags, title) = state
         .transcript_view
         .askers
@@ -546,11 +546,13 @@ pub fn mark_answered(state: &mut ChatState, id: &str) -> Vec<Effect> {
         (true, true) => "Your questions there".to_string(),
     };
     let request_id = state.core.allocate_request_id();
+    let message = format!("{name}: I answered this in the chat.");
+    crate::session::sends::begin_press_message(state, context, request_id, &message);
     effects.push(Effect::SendRpc {
         request_id,
         method: ChatRpcMethod::SendSessionChatMessage,
         params: Box::new(json!({
-            "text": format!("{name}: I answered this in the chat."),
+            "text": message,
             "sendRequestId": format!("question-answered-{}-{id}", state.identity.session_id),
         })),
     });

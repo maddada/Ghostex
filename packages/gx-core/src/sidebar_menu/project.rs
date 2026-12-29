@@ -135,11 +135,14 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
 
     if project.is_no_project {
         // CDXC:Projects 2026-12-15 DECISION:
-        // User (Q5282 A, extended by Q1605's notes): No project's menu has New Chat, Configure and
-        // Hide. It is a Ghostex-made project with an empty folder, so the folder, rename, Space and
-        // close rows have nothing to act on; Configure opens Settings at the folder its chats start
-        // in (`noProjectChatsFolder`), and it can still be hidden like any project. Supersedes the
-        // 2026-11-27 "New Chat and Hide only".
+        // User (Q5282 A, extended by Q1605's notes): Chats' menu has New Chat and Configure. It is a
+        // Ghostex-made project with an empty folder, so the folder, rename, Space and close rows
+        // have nothing to act on; Configure opens Settings at the folder its chats start in
+        // (`noProjectChatsFolder`).
+        // CDXC:Projects 2026-12-28 DECISION:
+        // User (Q3448, picked B, which has "A place with chats in it can't be hidden"): it has no
+        // Hide, after a user looked for a chat in it while it wasn't showing (#3010). Supersedes
+        // the Hide of 2026-12-15. One hidden before shows again (sidebar_view/model.rs).
         let mut menu: Vec<MenuItem> = input.header.new_chat.iter().cloned().collect();
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
@@ -149,11 +152,6 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
             "settings",
             MenuCommand::host(serde_json::json!({ "type": "openNoProjectSettings" })),
         ));
-        menu.push(entry_row(
-            "hide",
-            input.hidden_group,
-            MenuCommand::project_membership(group_id, "hide", None),
-        ));
         return menu;
     }
     if project.worktree.is_some() {
@@ -162,9 +160,8 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
         if !menu.is_empty() {
             menu.push(MenuItem::separator());
         }
-        menu.push(MenuItem::row(
-            "Copy Path",
-            "copy",
+        menu.push(MenuItem::copy_path(
+            input.group.remote_machine_name,
             MenuCommand::command(message::copy_project_path(group_id)),
         ));
         menu.push(MenuItem::row(
@@ -274,11 +271,15 @@ impl ProjectPlaces<'_, '_> {
                 false,
                 MenuCommand::rename_project(group_id),
             )],
-            "copyPath" => vec![entry_row(
-                "copyPath",
-                false,
-                command(message::copy_project_path(group_id)),
-            )],
+            "copyPath" => {
+                let mut row = entry_row(
+                    "copyPath",
+                    false,
+                    command(message::copy_project_path(group_id)),
+                );
+                row.label = Some(crate::copy_path::copy_path_row(group.remote_machine_name));
+                vec![row.with_whole(group.remote_machine_name.is_some())]
+            }
             // A project's folders (project_folders.rs): not a worktree's (its chats use the main
             // project's) and not a bot's.
             "projectFolders"
@@ -290,7 +291,12 @@ impl ProjectPlaces<'_, '_> {
                 vec![MenuItem::submenu(
                     "Folders",
                     "folders",
-                    super::project_folders::folder_rows(group_id, project, group.is_remote),
+                    super::project_folders::folder_rows(
+                        group_id,
+                        project,
+                        group.is_remote,
+                        group.remote_machine_name,
+                    ),
                 )]
             }
             "copyRemoteUrl" => group

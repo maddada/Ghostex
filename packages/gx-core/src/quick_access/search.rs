@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 use super::controller::{QuickAccessContext, QuickAccessController, QuickAccessEffect};
 use super::names::{parse_history_id, ComputerNames};
+use super::pages::PageSearch;
 use super::preview::PreviewState;
 use super::wire::QuickAccessGroup;
 use crate::sidebar_view::text::js_trim;
@@ -34,7 +35,7 @@ pub(crate) enum Unsearched {
 }
 
 impl Unsearched {
-    fn parse(value: &str) -> Self {
+    pub(crate) fn parse(value: &str) -> Self {
         match value {
             "offline" => Self::Offline,
             "old" => Self::Old,
@@ -62,6 +63,7 @@ pub(crate) struct SearchState {
     pub(crate) names: BTreeMap<String, ComputerNames>,
     names_requests: BTreeMap<String, String>,
     pub(crate) messages: BTreeMap<String, MessageSearch>,
+    pub(crate) pages: BTreeMap<String, PageSearch>,
     /// The closed chats (history ids) opened again or deleted since the search opened: they leave
     /// the list before their computer's next answer does.
     pub(crate) gone: BTreeSet<String>,
@@ -77,6 +79,7 @@ impl SearchState {
     pub(crate) fn opened(&mut self) {
         self.names_requests.clear();
         self.messages.clear();
+        self.pages.clear();
         self.gone.clear();
         self.shown.clear();
         self.held = None;
@@ -326,6 +329,7 @@ impl QuickAccessController {
                     "known": known,
                     "requestId": request_id,
                     "type": "requestSearchNames",
+                    "work": true,
                 }),
                 &machine,
             )));
@@ -418,32 +422,32 @@ impl QuickAccessController {
     }
 
     /// Lines under the results: the computers whose messages are not in them, and why.
+    ///
+    /// CDXC:QuickAccess 2026-12-28 DECISION:
+    /// User, on the lines "<computer> is offline. Its messages are not searched.": "maybe hide these". An offline computer is left out of the search without a word.
     pub(crate) fn search_notes(&self, context: &QuickAccessContext<'_>) -> Vec<String> {
         if js_trim(&self.query).is_empty() || !self.searches_chats() {
-            return Vec::new();
+            return self.page_notes(context);
         }
         let mut notes = Vec::new();
         for machine in &context.data.machines {
-            let why = if machine.online {
-                self.search
-                    .messages
-                    .get(&machine.id)
-                    .and_then(|search| search.unsearched)
-            } else {
-                Some(Unsearched::Offline)
-            };
+            if !machine.online {
+                continue;
+            }
+            let why = self
+                .search
+                .messages
+                .get(&machine.id)
+                .and_then(|search| search.unsearched);
             let name = &machine.name;
             match why {
-                Some(Unsearched::Offline) => {
-                    notes.push(format!("{name} is offline. Its messages are not searched."))
-                }
                 Some(Unsearched::Old) => notes.push(format!(
                     "{name} needs a newer Ghostex before its messages can be searched."
                 )),
                 Some(Unsearched::Failed) => notes.push(format!(
                     "{name} did not answer. Its messages are not searched."
                 )),
-                None => {}
+                Some(Unsearched::Offline) | None => {}
             }
         }
         let here = self.search.messages.get("");
@@ -463,7 +467,7 @@ impl QuickAccessController {
 }
 
 /// This computer (`""`) and the connected ones that are reachable.
-fn searched_machines(context: &QuickAccessContext<'_>) -> Vec<String> {
+pub(crate) fn searched_machines(context: &QuickAccessContext<'_>) -> Vec<String> {
     std::iter::once(String::new())
         .chain(
             context

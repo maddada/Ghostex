@@ -161,14 +161,25 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
         )
     } else {
         let trimmed = path.trim();
-        if trimmed.contains("standingRules") {
+        if trimmed.contains("sharedStandingRules") || trimmed.contains("standingRules") {
             if trimmed.ends_with("  id")
                 || trimmed.ends_with("  confirmTag")
+                || trimmed.ends_with("  confirmSessionId")
                 || trimmed.ends_with("  createdAt")
                 || trimmed.ends_with("  confirmedAt")
             {
                 return;
             }
+            let prefix_label = if trimmed.contains("sharedStandingRules") {
+                "Shared standing rule"
+            } else {
+                "Standing rule"
+            };
+            let source_key = if trimmed.contains("sharedStandingRules") {
+                "sharedStandingRules"
+            } else {
+                "standingRules"
+            };
             if trimmed.ends_with("  confirmed") {
                 if !a.is_boolean() || !b.is_boolean() {
                     return;
@@ -181,7 +192,7 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
                     }
                 };
                 let label = trimmed
-                    .replace("standingRules", "Standing rule")
+                    .replace(source_key, prefix_label)
                     .replace("  confirmed", " · Status");
                 out.push((label, fmt_status(a), fmt_status(b)));
                 return;
@@ -196,10 +207,15 @@ fn changes(path: &str, a: &Value, b: &Value, out: &mut Vec<(String, String, Stri
                 }
             };
             let label = trimmed
-                .replace("standingRules", "Standing rule")
+                .replace(source_key, prefix_label)
                 .replace("  when", " · Trigger")
                 .replace("  text", " · Rule");
             out.push((label, fmt(a), fmt(b)));
+            return;
+        }
+        if trimmed.contains("sharedMemory") {
+            let label = trimmed.replace("sharedMemory", "Shared project memory");
+            out.push((label, summary(a), summary(b)));
             return;
         }
         let key = trimmed.trim_start_matches("config  ");
@@ -1298,7 +1314,9 @@ impl ControlPanel {
             "review" => {
                 let mut diff=vec![];
                 changes("",&self.data["draft"],&self.draft,&mut diff);
-                body=body.child(self.note(if self.proposal{"Proposed by your coordinator. Nothing has been applied."}else{"Only this coordinator will change."}));
+                let touches_shared = self.draft["sharedMemory"] != self.data["draft"]["sharedMemory"]
+                    || self.draft["sharedStandingRules"] != self.data["draft"]["sharedStandingRules"];
+                body=body.child(self.note(if self.proposal{"Proposed by your coordinator. Nothing has been applied."}else if touches_shared{"Shared items apply to every coordinator in this project; other changes apply only to this coordinator."}else{"Only this coordinator will change."}));
                 for (k,a,b) in diff{
                     body=body.child(v_flex().rounded_md().bg(hsla(p.raised)).p_3().gap_1().child(k)
                        .child(self.note(format!("Before   {a}")))
@@ -1333,9 +1351,186 @@ impl ControlPanel {
             2 => {
                 // CDXC:Coordinators 2026-12-13 DECISION (W181, Live page `7b9c504139d87808eceab3da55adc9a1`):
                 // Standing rules live inside the existing Memory page (zero new Control panel tab).
-                body = body.child(self.note(
-                    "Private to this coordinator. Profiles never include standing rules or memory.",
-                ));
+                // CDXC:Coordinators 2026-12-27 MEM-1: Project-shared rules and memory sit above
+                // this coordinator's private rules and memory so every coordinator in the project
+                // inherits shared project rules automatically.
+                let supports_shared = self.data["draft"].get("sharedMemory").is_some()
+                    || self.data["draft"].get("sharedStandingRules").is_some();
+                body = body.child(self.note(if supports_shared {
+                    "Shared items apply to every coordinator in this project. Items below stay private to this coordinator. Profiles never include standing rules or memory."
+                } else {
+                    "Standing rules and memory notes stay private to this coordinator. Profiles never include standing rules or memory."
+                }));
+
+                // ---- Shared across this project (only when server supports shared project memory/rules) ----
+                if supports_shared {
+                    let mut shared_rule_rows = Vec::new();
+                    for (i, r) in rows(&self.draft["sharedStandingRules"].clone())
+                        .iter()
+                        .enumerate()
+                    {
+                        let when_key = r["when"].as_str().unwrap_or("always").to_string();
+                        let pending = r["confirmed"] == false;
+                        let input = self.field(
+                            &format!("/sharedStandingRules/{i}/text"),
+                            text(&r["text"]),
+                            w,
+                            cx,
+                        );
+                        let trigger_btn = fields::settings_button(
+                            &p,
+                            ("psr-when", i),
+                            format!("When: {}", trigger_label(&when_key)),
+                            None,
+                            ButtonVariant::Outline,
+                            self.busy,
+                            None,
+                            move |t: &mut Self, _, cx| {
+                                if let Some(arr) = t.draft["sharedStandingRules"].as_array_mut() {
+                                    if let Some(obj) = arr.get_mut(i).and_then(Value::as_object_mut)
+                                    {
+                                        let cur = obj
+                                            .get("when")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("always");
+                                        obj.insert("when".to_string(), json!(next_trigger(cur)));
+                                    }
+                                }
+                                cx.notify();
+                            },
+                            cx,
+                        );
+                        let remove = fields::settings_icon_button(
+                            &p,
+                            ("delete-shared-rule", i),
+                            fields::icon::TRASH,
+                            16.,
+                            32.,
+                            ButtonVariant::Ghost,
+                            Some("Remove shared standing rule".into()),
+                            self.busy,
+                            move |t: &mut Self, _, cx| {
+                                if let Some(arr) = t.draft["sharedStandingRules"].as_array_mut() {
+                                    if i < arr.len() {
+                                        arr.remove(i);
+                                    }
+                                }
+                                t.reset();
+                                cx.notify();
+                            },
+                            cx,
+                        );
+                        let header = h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(h_flex().items_center().gap_2().child(trigger_btn).when(
+                                pending,
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .rounded_sm()
+                                            .bg(hsla(p.raised))
+                                            .border_1()
+                                            .border_color(hsla(p.hairline))
+                                            .px_2()
+                                            .py(px(2.))
+                                            .text_size(px(11.))
+                                            .text_color(hsla(p.muted))
+                                            .child("Pending confirm"),
+                                    )
+                                },
+                            ))
+                            .child(remove);
+                        shared_rule_rows.push(fields::card_inset(
+                            v_flex().w_full().gap_2().child(header).child(input),
+                        ));
+                    }
+                    body = body.children(fields::settings_section(
+                        &p,
+                        "Shared across this project · Standing rules",
+                        None,
+                        None,
+                        shared_rule_rows,
+                    ));
+                    body = body.child(self.btn(
+                        "add-shared-rule",
+                        "+ Add shared standing rule",
+                        false,
+                        |t, _| {
+                            if !t.draft["sharedStandingRules"].is_array() {
+                                t.draft["sharedStandingRules"] = json!([]);
+                            }
+                            t.draft["sharedStandingRules"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(json!({
+                                    "id": "",
+                                    "when": "always",
+                                    "text": "",
+                                    "confirmed": true,
+                                }));
+                        },
+                        cx,
+                    ));
+
+                    let mut shared_notes = Vec::new();
+                    for (i, v) in rows(&self.draft["sharedMemory"].clone()).iter().enumerate() {
+                        let input = self.field(&format!("/sharedMemory/{i}"), text(v), w, cx);
+                        let remove = fields::settings_icon_button(
+                            &p,
+                            ("delete-shared-note", i),
+                            fields::icon::TRASH,
+                            16.,
+                            32.,
+                            ButtonVariant::Ghost,
+                            Some("Remove shared memory".into()),
+                            self.busy,
+                            move |t: &mut Self, _, cx| {
+                                if let Some(arr) = t.draft["sharedMemory"].as_array_mut() {
+                                    if i < arr.len() {
+                                        arr.remove(i);
+                                    }
+                                }
+                                t.reset();
+                                cx.notify()
+                            },
+                            cx,
+                        );
+                        shared_notes.push(fields::card_inset(
+                            h_flex()
+                                .w_full()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().child(input))
+                                .child(remove),
+                        ));
+                    }
+                    body = body.children(fields::settings_section(
+                        &p,
+                        "Shared across this project · Memory notes",
+                        None,
+                        None,
+                        shared_notes,
+                    ));
+                    body = body.child(self.btn(
+                        "shared-note",
+                        "+ Add shared memory",
+                        false,
+                        |t, _| {
+                            if !t.draft["sharedMemory"].is_array() {
+                                t.draft["sharedMemory"] = json!([]);
+                            }
+                            t.draft["sharedMemory"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(json!(""));
+                        },
+                        cx,
+                    ));
+                }
+
+                // ---- This coordinator ----
                 let mut rule_rows = Vec::new();
                 for (i, r) in rows(&self.draft["standingRules"].clone())
                     .iter()
@@ -1414,7 +1609,7 @@ impl ControlPanel {
                 }
                 body = body.children(fields::settings_section(
                     &p,
-                    "Standing rules",
+                    "This coordinator · Standing rules",
                     None,
                     None,
                     rule_rows,
@@ -1470,7 +1665,7 @@ impl ControlPanel {
                 }
                 body = body.children(fields::settings_section(
                     &p,
-                    "Memory notes",
+                    "This coordinator · Memory notes",
                     None,
                     None,
                     notes,
@@ -1827,8 +2022,10 @@ impl ControlPanel {
 
     fn page_label(&self, index: usize) -> String {
         if index == 2 {
-            let count =
-                rows(&self.draft["memory"]).len() + rows(&self.draft["standingRules"]).len();
+            let count = rows(&self.draft["sharedMemory"]).len()
+                + rows(&self.draft["sharedStandingRules"]).len()
+                + rows(&self.draft["memory"]).len()
+                + rows(&self.draft["standingRules"]).len();
             if count > 0 {
                 return format!("Memory ({count})");
             }
@@ -2149,8 +2346,15 @@ impl Render for ControlPanel {
             );
         }
         let messages = column().child(top);
+        let supports_shared = self.data["draft"].get("sharedMemory").is_some()
+            || self.data["draft"].get("sharedStandingRules").is_some();
+        let touches_shared = supports_shared
+            && (self.draft["sharedMemory"] != self.data["draft"]["sharedMemory"]
+                || self.draft["sharedStandingRules"] != self.data["draft"]["sharedStandingRules"]);
         let footnote = if self.fresh() {
             "Applies when you start this coordinator."
+        } else if supports_shared && (touches_shared || self.tab == 2) {
+            "Shared items apply to the project · Active work continues."
         } else {
             "This coordinator only · Active work continues."
         };

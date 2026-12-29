@@ -122,6 +122,7 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["show in chat", "add to chat"], "h"),
     (&["ask for changes", "ask the agent"], "k"),
     (&["export page"], "e"),
+    (&["find in page"], "f"),
     (&["share link"], "l"),
     (&["take back answer", "put answer back"], "b"),
     (&["reset zoom"], "r"),
@@ -270,6 +271,12 @@ fn common_action(english: &str) -> Option<usize> {
         .trim_end_matches(['…', '.'])
         .trim_end()
         .to_lowercase();
+    // Copy Path keeps its letter where it names the other computer.
+    let label = if label.starts_with(crate::copy_path::COPY_PATH_ON) {
+        "copy path".to_string()
+    } else {
+        label
+    };
     COMMON_ACTIONS
         .iter()
         .position(|(labels, _)| labels.contains(&label.as_str()))

@@ -67,21 +67,29 @@ pub fn header<'a>(response: &'a Response<Body>, name: &str) -> Option<&'a str> {
 }
 
 /// The request never reached the server: the name did not resolve, nothing accepted the
-/// connection, or the TLS handshake failed (ureq 2's `Dns`/`ConnectionFailed` kinds).
+/// connection, the proxy could not be reached, or the TLS handshake failed (ureq 2's
+/// `Dns`/`ConnectionFailed` kinds). Never returns `true` after TCP connected and request bytes
+/// may have been sent, so non-idempotent callers (`connected_computers/relay.rs`) can safely fall
+/// back when this is true.
 pub(crate) fn never_connected(error: &Error) -> bool {
     match error {
         Error::HostNotFound
         | Error::ConnectionFailed
+        | Error::ConnectProxyFailed(_)
         | Error::Tls(_)
         | Error::Rustls(_)
         | Error::Timeout(Timeout::Resolve | Timeout::Connect) => true,
-        Error::Io(io) => matches!(
-            io.kind(),
-            std::io::ErrorKind::ConnectionRefused
-                | std::io::ErrorKind::AddrNotAvailable
-                | std::io::ErrorKind::NetworkUnreachable
-                | std::io::ErrorKind::HostUnreachable
-        ),
+        Error::Io(io) => {
+            matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::AddrNotAvailable
+                    | std::io::ErrorKind::NetworkUnreachable
+                    | std::io::ErrorKind::HostUnreachable
+            ) || io
+                .to_string()
+                .contains("failed to lookup address information")
+        }
         _ => false,
     }
 }
@@ -306,5 +314,97 @@ impl Transport for LoopbackTcpTransport {
         );
         let _ = stream.set_nonblocking(false);
         open
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn never_connected_classifies_connect_vs_post_connect_errors() {
+        for error in [
+            Error::HostNotFound,
+            Error::ConnectionFailed,
+            Error::ConnectProxyFailed("proxy refused".to_string()),
+            Error::Timeout(Timeout::Resolve),
+            Error::Timeout(Timeout::Connect),
+            Error::Io(io::Error::from(io::ErrorKind::ConnectionRefused)),
+            Error::Io(io::Error::from(io::ErrorKind::NetworkUnreachable)),
+            Error::Io(io::Error::from(io::ErrorKind::HostUnreachable)),
+            Error::Io(io::Error::from(io::ErrorKind::AddrNotAvailable)),
+            Error::Io(io::Error::other(
+                "failed to lookup address information: Temporary failure in name resolution",
+            )),
+        ] {
+            assert!(never_connected(&error), "expected never_connected: {error}");
+        }
+
+        for error in [
+            Error::StatusCode(404),
+            Error::StatusCode(403),
+            Error::StatusCode(500),
+            Error::Timeout(Timeout::RecvResponse),
+            Error::Timeout(Timeout::RecvBody),
+            Error::Timeout(Timeout::Global),
+            Error::BodyStalled,
+            Error::Io(io::Error::from(io::ErrorKind::NetworkDown)),
+            Error::Io(io::Error::from(io::ErrorKind::UnexpectedEof)),
+            Error::Io(io::Error::from(io::ErrorKind::ConnectionReset)),
+            Error::Io(io::Error::from(io::ErrorKind::TimedOut)),
+        ] {
+            assert!(
+                !never_connected(&error),
+                "expected !never_connected: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn never_connected_against_local_listener() {
+        let closed = TcpListener::bind("127.0.0.1:0").expect("bind closed port probe");
+        let closed_port = closed.local_addr().expect("closed addr").port();
+        drop(closed);
+
+        let err = agent()
+            .get(&format!("http://127.0.0.1:{closed_port}/test"))
+            .call()
+            .expect_err("closed port must fail");
+        assert!(
+            never_connected(&err),
+            "refused port should be never_connected: {err}"
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+        let port = listener.local_addr().expect("listener addr").port();
+        let handle = std::thread::spawn(move || {
+            for reply in [
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".as_slice(),
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".as_slice(),
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".as_slice(),
+                b"".as_slice(),
+            ] {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0_u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    if !reply.is_empty() {
+                        let _ = stream.write_all(reply);
+                    }
+                }
+            }
+        });
+
+        for label in ["404", "403", "500", "fin-before"] {
+            let err = agent()
+                .get(&format!("http://127.0.0.1:{port}/{label}"))
+                .call()
+                .expect_err("expected error");
+            assert!(
+                !never_connected(&err),
+                "{label} must not be never_connected (post-connect safety): {err}"
+            );
+        }
+        let _ = handle.join();
     }
 }

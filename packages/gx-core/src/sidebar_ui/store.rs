@@ -409,11 +409,22 @@ impl SidebarUiStore {
     /// `SetSectionSpace` against a named one; they are one function because the follow and the
     /// renderer's command must not be able to disagree about what writing a Space means.
     fn set_section_space(&mut self, section_key: String, space_id: String) -> SidebarUiOutcome {
-        let previous = self
-            .state
-            .collapse
+        let collapse = &mut self.state.collapse;
+        let previous = collapse
             .selected_space_by_section
-            .insert(section_key, space_id.clone());
+            .insert(section_key.clone(), space_id.clone());
+        if previous.as_deref() != Some(space_id.as_str()) {
+            let recent = collapse
+                .recent_spaces_by_section
+                .entry(section_key)
+                .or_default();
+            // The one left counts too, so the first switch after an update keeps it in the row.
+            for id in previous.iter().chain([&space_id]) {
+                recent.retain(|held| held != id);
+                recent.insert(0, id.clone());
+            }
+            recent.truncate(crate::sidebar_view::MAX_RECENT_SPACE_IDS);
+        }
         outcome(
             previous.as_deref() != Some(space_id.as_str()),
             SidebarPersistSet::collapse(),

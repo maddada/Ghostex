@@ -8,6 +8,16 @@ use serde_json::Value;
 use super::host::now_ms;
 use crate::GhostexGpuiApp;
 
+/// The row of a `setSessionSleeping` message and what is being done to it.
+fn said_of(message: &Value) -> Option<(SessionKey, RowWork)> {
+    let work = match message["sleeping"].as_bool()? {
+        true => RowWork::GoingToSleep,
+        false => RowWork::WakingUp,
+    };
+    let session = SessionKey::parse_sidebar_session_id(message["sessionId"].as_str()?)?;
+    Some((session, work))
+}
+
 impl GhostexGpuiApp {
     /// `None` when it is done or failed.
     pub(crate) fn gx_store_say_row_work(
@@ -27,21 +37,17 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Says a sleep `message` on its row until `task` answers, and hands the answer on.
-    pub(super) fn gx_store_say_going_to_sleep(
+    /// Says a sleep or wake `message` on its row until `task` answers, and hands the answer on.
+    pub(super) fn gx_store_say_sleep_or_wake(
         &mut self,
         message: &Value,
         task: gpui::Task<LifecycleAnswer>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<LifecycleAnswer> {
-        let session = message["sessionId"]
-            .as_str()
-            .filter(|_| message["sleeping"] == true)
-            .and_then(SessionKey::parse_sidebar_session_id);
-        let Some(session) = session else {
+        let Some((session, work)) = said_of(message) else {
             return task;
         };
-        self.gx_store_say_row_work(&session, Some(RowWork::GoingToSleep), cx);
+        self.gx_store_say_row_work(&session, Some(work), cx);
         cx.spawn(async move |this, cx| {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -49,6 +55,31 @@ impl GhostexGpuiApp {
             });
             answer
         })
+    }
+
+    /// Says every sleep of a paced set on its row at once: they go one at a time, so the last of
+    /// ten would say nothing for a long time. Each row's own call takes its words away.
+    pub(super) fn gx_store_say_set_going_to_sleep(
+        &mut self,
+        messages: &[Value],
+        cx: &mut gpui::Context<Self>,
+    ) {
+        for (session, work) in messages.iter().filter_map(said_of) {
+            if work == RowWork::GoingToSleep {
+                self.gx_store_say_row_work(&session, Some(work), cx);
+            }
+        }
+    }
+
+    /// The row of a sleep or wake `message` says nothing any more.
+    pub(super) fn gx_store_said_sleep_or_wake(
+        &mut self,
+        message: &Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some((session, _)) = said_of(message) {
+            self.gx_store_say_row_work(&session, None, cx);
+        }
     }
 
     /// The row of a copy of `source`, named as gxserver will name it, until it is made.

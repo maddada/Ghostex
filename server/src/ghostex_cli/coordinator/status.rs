@@ -17,7 +17,9 @@
 
 use serde_json::{json, Value};
 
-use super::command::{flag_text, read_view, resolve_thread_session, server_flags};
+use super::command::{
+    flag_text, read_view, read_view_with_options, resolve_thread_session, server_flags,
+};
 use super::{item, usage_room};
 use crate::ghostex_cli::{
     agents,
@@ -42,6 +44,14 @@ fn short_ref(thread: &Value) -> &str {
 
 fn threads_of(view: &Value) -> Vec<Value> {
     view["threads"].as_array().cloned().unwrap_or_default()
+}
+
+fn done_count(view: &Value, threads: &[Value]) -> usize {
+    if view["threadsTruncated"] == true {
+        view["resolvedThreadCount"].as_u64().unwrap_or(0) as usize
+    } else {
+        count(threads, "done")
+    }
 }
 
 fn count(threads: &[Value], state: &str) -> usize {
@@ -395,14 +405,19 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
         usage_room::print_compact(&view["usageRoom"]);
     }
     let threads = threads_of(view);
-    if threads.is_empty() {
+    let done_total = done_count(view, &threads);
+    if threads.is_empty() && done_total == 0 {
         println!("Threads: none yet. Start one with: ghostex coordinator start-thread --title \"<title>\" --task \"<brief>\"");
     } else {
         let counts: Vec<String> = LIVE
             .iter()
             .chain(["sleeping", "closed", "done"].iter())
             .filter_map(|state| {
-                let n = count(&threads, state);
+                let n = if *state == "done" {
+                    done_total
+                } else {
+                    count(&threads, state)
+                };
                 (n > 0).then(|| {
                     format!(
                         "{n} {}",
@@ -424,12 +439,37 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
             }
         }
     }
+    let shared_rules = coordinator["sharedStandingRules"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let rules = coordinator["standingRules"]
         .as_array()
         .cloned()
         .unwrap_or_default();
-    if !rules.is_empty() {
-        println!("Standing rules ({}):", rules.len());
+    // MEM-3: always show Standing rules in compact status (even when empty) so coordinators
+    // discover `rule add` for recurring habits and triggers.
+    if shared_rules.is_empty() && rules.is_empty() {
+        println!(
+            "Standing rules: (none; add recurring habits/triggers with `ghostex coordinator rule add [--shared] --when <trigger> \"<rule>\"`)"
+        );
+    } else {
+        println!(
+            "Standing rules ({} shared, {} here):",
+            shared_rules.len(),
+            rules.len()
+        );
+        for rule in &shared_rules {
+            let id = agents::text(rule, "id");
+            let when = agents::text(rule, "when");
+            let text = agents::text(rule, "text");
+            let state = if rule["confirmed"] == true {
+                "active"
+            } else {
+                "pending confirm"
+            };
+            println!("  {id} [shared · {when}, {state}]: {text}");
+        }
         for rule in &rules {
             let id = agents::text(rule, "id");
             let when = agents::text(rule, "when");
@@ -442,21 +482,34 @@ pub(super) fn print_compact(view: &Value, flags: &Flags) {
             println!("  {id} [{when}, {state}]: {text}");
         }
     }
+    let shared_memory = coordinator["sharedMemory"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let memory = coordinator["memory"]
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let newest = memory
+    let newest = shared_memory
         .iter()
+        .chain(memory.iter())
         .filter_map(|note| note["createdAt"].as_str())
         .max()
         .and_then(local_time);
+    let shared_part = if shared_memory.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{} shared + ",
+            ghostex_gx_protocol::plural(shared_memory.len(), "note", "notes")
+        )
+    };
     println!(
-        "Memory: {}{} (ghostex coordinator status memory prints them)",
+        "Memory: {shared_part}{}{} (ghostex coordinator status memory prints them)",
         match memory.len() {
-            0 => "no notes".to_string(),
-            1 => "1 note".to_string(),
-            n => format!("{n} notes"),
+            0 => "no local notes".to_string(),
+            1 => "1 local note".to_string(),
+            n => format!("{n} local notes"),
         },
         newest
             .map(|at| format!(", newest {at}"))
@@ -479,14 +532,64 @@ pub(super) fn print_memory(view: &Value) {
             println!("  {line}");
         }
     }
+    let shared_rules = coordinator["sharedStandingRules"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let shared_memory = coordinator["sharedMemory"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if !shared_rules.is_empty() || !shared_memory.is_empty() {
+        println!("Shared across this project:");
+        if !shared_rules.is_empty() {
+            println!("  Shared standing rules ({}):", shared_rules.len());
+            for rule in &shared_rules {
+                let id = agents::text(rule, "id");
+                let when = agents::text(rule, "when");
+                let text = agents::text(rule, "text");
+                let state = if rule["confirmed"] == true {
+                    "active"
+                } else {
+                    "pending confirm"
+                };
+                println!("    {id} [{when}, {state}]: {text}");
+            }
+        }
+        if !shared_memory.is_empty() {
+            println!(
+                "  Shared project memory ({}):",
+                ghostex_gx_protocol::plural(shared_memory.len(), "note", "notes")
+            );
+            for (index, note) in shared_memory.iter().enumerate() {
+                let mut suffix = String::new();
+                let until = agents::text(note, "until");
+                let for_release = agents::text(note, "forRelease");
+                if !until.is_empty() {
+                    suffix.push_str(&format!(
+                        " [{}]",
+                        crate::coordinators::format_memory_until_badge(until)
+                    ));
+                }
+                if !for_release.is_empty() {
+                    suffix.push_str(&format!(" [for release {for_release}]"));
+                }
+                let id = match agents::text(note, "id") {
+                    "" => format!("PM{}", index + 1),
+                    id => id.to_string(),
+                };
+                println!("    {id}. {}{suffix}", agents::text(note, "text"));
+            }
+        }
+    }
     let rules = coordinator["standingRules"]
         .as_array()
         .cloned()
         .unwrap_or_default();
     if rules.is_empty() {
-        println!("Standing rules: (none)");
+        println!("Standing rules (this coordinator): (none)");
     } else {
-        println!("Standing rules ({}):", rules.len());
+        println!("Standing rules (this coordinator, {}):", rules.len());
         for rule in &rules {
             let id = agents::text(rule, "id");
             let when = agents::text(rule, "when");
@@ -504,11 +607,11 @@ pub(super) fn print_memory(view: &Value) {
         .cloned()
         .unwrap_or_default();
     if memory.is_empty() {
-        println!("Memory: (no notes)");
+        println!("Memory (this coordinator): (no notes)");
         return;
     }
     println!(
-        "Memory ({}):",
+        "Memory (this coordinator, {}):",
         ghostex_gx_protocol::plural(memory.len(), "note", "notes")
     );
     for (index, note) in memory.iter().enumerate() {
@@ -516,12 +619,19 @@ pub(super) fn print_memory(view: &Value) {
         let until = agents::text(note, "until");
         let for_release = agents::text(note, "forRelease");
         if !until.is_empty() {
-            suffix.push_str(&format!(" [until {until}]"));
+            suffix.push_str(&format!(
+                " [{}]",
+                crate::coordinators::format_memory_until_badge(until)
+            ));
         }
         if !for_release.is_empty() {
             suffix.push_str(&format!(" [for release {for_release}]"));
         }
-        println!("  {}. {}{suffix}", index + 1, agents::text(note, "text"));
+        let id = match agents::text(note, "id") {
+            "" => format!("M{}", index + 1),
+            id => id.to_string(),
+        };
+        println!("  {id}. {}{suffix}", agents::text(note, "text"));
     }
 }
 
@@ -561,7 +671,7 @@ pub(super) fn print_threads(view: &Value, parsed: &ParsedArgs) {
         println!(
             "{} sleeping (status threads --sleeping), {} done (--all); status thread <ref> shows one.",
             count(&threads, "sleeping"),
-            count(&threads, "done")
+            done_count(view, &threads)
         );
         return;
     }
@@ -773,21 +883,35 @@ pub(super) fn thread_brief(parsed: &ParsedArgs, reference: Option<&str>) -> CliR
         base.insert_text("computer", &computer);
     }
     let (session, flags) = resolve_thread_session(reference, &base)?;
-    // A thread's key reads its coordinator's view (endpoint.rs `resolve_coordinator`).
-    let view = read_view(&session, &flags)?;
-    let thread = threads_of(&view)
-        .into_iter()
-        .find(|thread| {
+    // A thread's key reads its coordinator's view (endpoint.rs `resolve_coordinator`). Try open
+    // threads first (fast path, WK-3) and fall back to `includeResolved: true` for resolved ones.
+    let mut view = read_view(&session, &flags)?;
+    let find_thread = |v: &Value| {
+        threads_of(v).into_iter().find(|thread| {
             thread["sessionId"] == session["sessionId"]
                 && thread["projectId"] == session["projectId"]
         })
-        .ok_or_else(|| {
-            CliError::Other(format!(
+    };
+    let thread = match find_thread(&view) {
+        Some(found) => found,
+        None if view["threadsTruncated"] == true => {
+            view = read_view_with_options(&session, &flags, true, false)?;
+            find_thread(&view).ok_or_else(|| {
+                CliError::Other(format!(
+                    "{reference} is not a thread of {} ({}). read-session-chat {reference} --last 1 reads it.",
+                    agents::text(&view["coordinator"], "title"),
+                    agents::text(&view["coordinator"], "globalRef")
+                ))
+            })?
+        }
+        None => {
+            return Err(CliError::Other(format!(
                 "{reference} is not a thread of {} ({}). read-session-chat {reference} --last 1 reads it.",
                 agents::text(&view["coordinator"], "title"),
                 agents::text(&view["coordinator"], "globalRef")
-            ))
-        })?;
+            )));
+        }
+    };
     let global_ref = agents::text(&session, "globalRef").to_string();
     let state = agents::text(&thread, "state").to_string();
     let account = account_of(&global_ref, &flags);

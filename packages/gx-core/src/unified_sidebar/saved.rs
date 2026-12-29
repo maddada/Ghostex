@@ -81,6 +81,7 @@ impl UnifiedSavedState {
             unfolded: self.unfolded_coordinators.clone(),
             older_shown: self.older_shown_coordinators.clone(),
             reveal: None,
+            opened_last: Default::default(),
         }
     }
 

@@ -9,7 +9,7 @@ use rusqlite::{params_from_iter, types::Value as SqlValue, Connection, OptionalE
 use serde_json::{json, Value};
 
 use ghostex_gx_core::text_search::{
-    fold_into, folded_terms, highlights, is_unspaced, Folded, Scorer,
+    fold_into, folded_terms, highlights, is_unspaced, Folded, Scorer, INSIDE_A_WORD, STARTS_A_WORD,
 };
 
 pub(super) const DEFAULT_LIMIT: usize = 20;
@@ -20,9 +20,9 @@ const TRIGRAMS_PER_WORD: usize = 8;
 /// The newest matching messages read per query. A common word stops here instead of reading every
 /// message, so the time stays flat as history grows.
 const HIT_LIMIT: i64 = 4_000;
-/// Reading stops once this many chats hold the words as well as any can: older chats only add
-/// more of the same, and the results show fifty at most.
-const ENOUGH_PERFECT_CHATS: usize = 200;
+/// Reading stops once this many chats hold the words as well as any can (or as well as anything
+/// left to read): older chats only add more of the same, and the results show fifty at most.
+const ENOUGH_CHATS: usize = 200;
 const SNIPPET_CHARS: usize = 240;
 /// Results show one line, so the match sits near the start of the snippet.
 const SNIPPET_LEAD: usize = 24;
@@ -138,6 +138,30 @@ fn index_query(terms: &[String]) -> Option<(&'static str, String)> {
     (!short.is_empty()).then(|| ("short_fts", short.join(" ")))
 }
 
+/// What to ask the indexes, best first, each with the best quality its messages can have (`None` as
+/// good as any). A lone word of two or three letters matches a large part of all messages, and
+/// reading each one's text to tell the word itself from the start of another took seconds on a
+/// busy computer. `short_fts` knows: messages with that very word, then with one that starts so,
+/// then the ones that only hold the letters.
+fn passes(terms: &[String]) -> Vec<(&'static str, String, Option<f64>)> {
+    if let [term] = terms {
+        if matches!(term.len(), 2 | 3) && term.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            let mut passes = vec![
+                ("short_fts", format!("\"{term}\""), None),
+                ("short_fts", format!("\"{term}\"*"), Some(STARTS_A_WORD)),
+            ];
+            if term.len() == 3 {
+                passes.push(("messages_fts", format!("\"{term}\""), Some(INSIDE_A_WORD)));
+            }
+            return passes;
+        }
+    }
+    index_query(terms)
+        .map(|(table, matching)| (table, matching, None))
+        .into_iter()
+        .collect()
+}
+
 /// The transcripts only left out sessions read, as a JSON list.
 fn transcripts_left_out(
     index: &Connection,
@@ -170,70 +194,103 @@ fn hit_groups(
     project_id: Option<&str>,
     left_out: &str,
 ) -> rusqlite::Result<Vec<Group>> {
-    let Some((table, matching)) = index_query(terms) else {
-        return Ok(Vec::new());
-    };
-    let mut args = vec![
-        SqlValue::Text(matching),
-        SqlValue::Integer(HIT_LIMIT),
-        SqlValue::Text(left_out.to_string()),
-    ];
-    let in_project = if let Some(project_id) = project_id {
-        args.push(SqlValue::Text(project_id.to_string()));
+    let in_project = if project_id.is_some() {
         "AND m.transcriptId IN (SELECT transcriptId FROM sessions WHERE projectId = ?4)"
     } else {
         ""
     };
-    // Rows are numbered by the time of their message (store.rs), so this reads the newest first.
-    let mut statement = index.prepare_cached(&format!(
-        "SELECT m.rowid, m.transcriptId, m.atMs, m.text FROM {table} f
-         JOIN messages m ON m.rowid = f.rowid
-         WHERE {table} MATCH ?1 {in_project}
-           AND m.transcriptId NOT IN (SELECT value FROM json_each(?3))
-         ORDER BY f.rowid DESC LIMIT ?2"
-    ))?;
     let scorer = Scorer::new(terms);
     let mut groups: Vec<Group> = Vec::new();
     let mut by_transcript: HashMap<i64, usize> = HashMap::new();
-    let mut perfect_chats = 0;
     let mut folded = String::new();
-    let mut rows = statement.query(params_from_iter(args))?;
-    while let Some(row) = rows.next()? {
-        let rowid: i64 = row.get(0)?;
-        let transcript_id: i64 = row.get(1)?;
-        let known = by_transcript.get(&transcript_id).copied();
-        if let Some(group) = known.map(|at| &mut groups[at]) {
-            if group.best_quality >= scorer.perfect {
-                group.hits += 1;
+    // The text is read on its own, and only when it can still change something: most messages with
+    // a common word are of chats already known to hold it.
+    let mut text = index.prepare_cached("SELECT text FROM messages WHERE rowid = ?1")?;
+    // An index from before the short words (14.2) is searched as it was until it is made again.
+    let short_words = index
+        .prepare_cached("SELECT 1 FROM sqlite_master WHERE name = 'short_fts'")?
+        .exists([])?;
+    let passes = if short_words {
+        passes(terms)
+    } else {
+        (index_query(terms).into_iter())
+            .map(|(table, matching)| (table, matching, None))
+            .collect()
+    };
+    // The messages counted by an earlier pass; a later one lists them again.
+    let mut counted: HashSet<i64> = HashSet::new();
+    for (table, matching, best) in &passes {
+        let best = best.unwrap_or(scorer.perfect);
+        let mut enough = groups
+            .iter()
+            .filter(|group| group.best_quality >= best)
+            .count();
+        if enough >= ENOUGH_CHATS {
+            break;
+        }
+        let mut args = vec![
+            SqlValue::Text(matching.clone()),
+            SqlValue::Integer(HIT_LIMIT),
+            SqlValue::Text(left_out.to_string()),
+        ];
+        args.extend(project_id.map(|id| SqlValue::Text(id.to_string())));
+        // Rows are numbered by the time of their message (store.rs), so this reads the newest first.
+        let mut statement = index.prepare_cached(&format!(
+            "SELECT m.rowid, m.transcriptId, m.atMs FROM {table} f
+             JOIN messages m ON m.rowid = f.rowid
+             WHERE {table} MATCH ?1 {in_project}
+               AND m.transcriptId NOT IN (SELECT value FROM json_each(?3))
+             ORDER BY f.rowid DESC LIMIT ?2"
+        ))?;
+        let mut rows = statement.query(params_from_iter(args))?;
+        while let Some(row) = rows.next()? {
+            let rowid: i64 = row.get(0)?;
+            let transcript_id: i64 = row.get(1)?;
+            if passes.len() > 1 && !counted.insert(rowid) {
                 continue;
             }
-        }
-        fold_into(row.get_ref(3)?.as_str().unwrap_or_default(), &mut folded);
-        let Some((quality, _)) = scorer.score(&folded) else {
-            continue;
-        };
-        let at = known.unwrap_or_else(|| {
-            by_transcript.insert(transcript_id, groups.len());
-            groups.push(Group {
-                transcript_id,
-                best_rowid: rowid,
-                best_quality: 0.0,
-                latest_at: 0,
-                hits: 0,
+            let known = by_transcript.get(&transcript_id).copied();
+            if let Some(group) = known.map(|at| &mut groups[at]) {
+                if group.best_quality >= best {
+                    group.hits += 1;
+                    group.latest_at = group.latest_at.max(row.get(2)?);
+                    continue;
+                }
+            }
+            let held = text.query_row([rowid], |row| {
+                fold_into(row.get_ref(0)?.as_str().unwrap_or_default(), &mut folded);
+                Ok(())
             });
-            groups.len() - 1
-        });
-        let group = &mut groups[at];
-        group.hits += 1;
-        group.latest_at = group.latest_at.max(row.get(2)?);
-        // Hits arrive newest first, so a later one replaces the best only when better.
-        if quality > group.best_quality {
-            group.best_quality = quality;
-            group.best_rowid = rowid;
-            if quality >= scorer.perfect {
-                perfect_chats += 1;
-                if perfect_chats >= ENOUGH_PERFECT_CHATS {
-                    break;
+            if held.optional()?.is_none() {
+                continue;
+            }
+            let Some((quality, _)) = scorer.score(&folded) else {
+                continue;
+            };
+            let at = known.unwrap_or_else(|| {
+                by_transcript.insert(transcript_id, groups.len());
+                groups.push(Group {
+                    transcript_id,
+                    best_rowid: rowid,
+                    best_quality: 0.0,
+                    latest_at: 0,
+                    hits: 0,
+                });
+                groups.len() - 1
+            });
+            let group = &mut groups[at];
+            group.hits += 1;
+            group.latest_at = group.latest_at.max(row.get(2)?);
+            // Hits arrive newest first, so a later one replaces the best only when better.
+            if quality > group.best_quality {
+                let before = group.best_quality;
+                group.best_quality = quality;
+                group.best_rowid = rowid;
+                if before < best && quality >= best {
+                    enough += 1;
+                    if enough >= ENOUGH_CHATS {
+                        break;
+                    }
                 }
             }
         }

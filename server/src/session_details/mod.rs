@@ -38,6 +38,7 @@ mod probe;
 mod running_work;
 mod scan;
 mod skills;
+mod timers;
 
 pub(crate) use background::{
     agent_job_runs, enrich_claude_tasks_latest_activity, stop_support_for_tasks,

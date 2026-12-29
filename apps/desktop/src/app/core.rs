@@ -106,6 +106,8 @@ pub struct GhostexGpuiApp {
     pub(crate) command_pane_project_id: Option<String>,
     pub(crate) parked_command_panes_by_project: HashMap<String, std::sync::Arc<serde_json::Value>>,
     pub(crate) command_pane_project_epoch: u64,
+    /// The commands of chats on their way to a terminal, and those of the last moment (session_chat/run_in_terminal.rs).
+    pub(crate) chat_commands: Vec<crate::app::session_chat::run_in_terminal::ChatCommand>,
     /// The main workspace window, recorded by its render so model hooks without a `Window` can
     /// defer window work onto it (`defer_in_main_window`).
     pub(crate) main_window_handle: Option<gpui::AnyWindowHandle>,
@@ -413,6 +415,8 @@ pub struct GhostexGpuiApp {
     /// The Achievements page while its takeover is on (app/native_achievements/).
     pub(crate) achievements_takeover:
         Option<Entity<crate::app::native_achievements::AchievementsPage>>,
+    /// The Live pages place while its takeover is on (app/native_live_pages/).
+    pub(crate) live_pages_takeover: Option<Entity<crate::app::native_live_pages::LivePagesPage>>,
     /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
@@ -669,6 +673,11 @@ pub struct GhostexGpuiApp {
     /// Keyed by the chat's computer, project and session, never its `TerminalSessionId`: that number restarts in every project, and text can arrive after a project switch (a launch draft gxserver hands over while the user moves to another project), so a number key put it into the other project's chat with the same number. Being keyed this way it also needs no parking with its project.
     pub(crate) pending_session_chat_composer_insert:
         HashMap<GpuiWorkspaceTerminalSessionKey, String>,
+    /// What a chat starts with, waiting for its box the same way.
+    pub(crate) session_chat_openings: HashMap<
+        GpuiWorkspaceTerminalSessionKey,
+        crate::app::session_chat::drafts_and_attachments::ChatOpening,
+    >,
     /// Keystrokes typed right after switching to a chat while its view was still mounting,
     /// drained in order into the composer once it exists.
     pub(crate) pending_session_chat_typed_keys: HashMap<
@@ -952,6 +961,9 @@ pub struct GhostexGpuiApp {
     pub(crate) sidebar_hidden_for_narrow_window: bool,
     /// The main window is in full screen, as of its last render (`window_controls_shown`, `window_controls_reserved`).
     pub(crate) main_window_fullscreen: bool,
+    /// A Live page has the whole window, without the lights over it, as of the last render
+    /// (native_inbox/in_window.rs).
+    pub(crate) window_lights_away: bool,
     /// Whether the sidebar's account usage strip is showing. Hidden by default; the Commands row's chart button is what shows and hides it.
     pub(crate) sidebar_usage_visible: bool,
     pub(crate) sidebar_drag: Option<SidebarDragState>,

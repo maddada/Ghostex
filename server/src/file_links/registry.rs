@@ -66,6 +66,7 @@ const ONE_FILE_EXTENSIONS: &[&str] = &[
     "oga",
     "opus",
     "flac",
+    "aac",
     "pdf",
     "excalidraw",
 ];

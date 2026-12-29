@@ -32,6 +32,7 @@ pub(crate) enum AlertSoundKind {
     Stuck,
     Blocked,
     CoordinatorAsk,
+    PageAnswer,
 }
 
 impl AlertSoundKind {
@@ -42,6 +43,7 @@ impl AlertSoundKind {
             Self::Stuck => "stuck",
             Self::Blocked => "blocked",
             Self::CoordinatorAsk => "coordinatorAsk",
+            Self::PageAnswer => "pageAnswer",
         }
     }
 }

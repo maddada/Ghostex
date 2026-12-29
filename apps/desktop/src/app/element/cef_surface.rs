@@ -681,6 +681,11 @@ impl CefSurface {
         self.browser.stop_finding(clear_selection);
     }
 
+    /// The address of what the page shows now.
+    pub(crate) fn page_url(&self) -> String {
+        self.browser.page_url()
+    }
+
     /// Ctrl+F in the page and its find counts, for a page made without a page metadata handler.
     pub(crate) fn set_find_callbacks(&self, callbacks: Option<cef::BrowserFindCallbacks>) {
         self.browser.set_find_callbacks(callbacks);

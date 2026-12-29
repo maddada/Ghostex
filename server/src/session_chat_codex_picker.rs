@@ -61,8 +61,9 @@ const CODEX_ADVANCED_REASONING_TITLE: &str = "Advanced Reasoning";
 const CODEX_MODEL_CHANGED_PREFIX: &str = "Model changed to ";
 /// Highlight marker on the picker's current row (and Codex's composer prompt).
 const CODEX_CURSOR: char = '\u{203a}';
-/// The reasoning lists' footer names this key since Codex 0.157 (`enter default · s session · esc back`).
-const CODEX_SESSION_KEY_HINT: &str = "s session";
+/// CDXC:AgentScreenDetection 2026-12-28 WHY:
+/// Codex 0.157 added session-only picks with footer `enter default · s session · esc back` (and `enter apply · s session · esc back` / `enter scope · s session · esc back`). Since Codex 0.178 (`tui/src/chatwidget/session_model_selection.rs` `picker_scope`), changing effort on the same model in a chat that already had a turn (or on a non-default provider) switches the footer to `<accept> session · <cancel> back` (`enter session · esc back` by default) while keeping `s` bound to `SelectSessionModel` (stripped by `bottom_pane/mod.rs` if `s` is bound to a list action, reverting the footer to `… select · … back`). Accepting both footers keeps pressing `s` strictly session-only in both versions without ever saving a default.
+const CODEX_SESSION_KEY_HINTS: [&str; 2] = ["s session", "enter session"];
 const CODEX_SESSION_KEY: &str = "s";
 /// CDXC:AgentScreenDetection 2026-09-28 WHY:
 /// What Codex adds to its change line when `s` applied the pick to this conversation alone. Codex 0.157 prints `for this session only` (`tui/src/app/model_defaults.rs`) while its conversation-default path still prints `for this conversation`; accepting only the older wording timed out every session-scoped pick after the change had already been applied.
@@ -390,6 +391,30 @@ fn effort_picker_rows(screen: &str, model: &str) -> Option<Vec<PickerRow>> {
     })
 }
 
+/// Whether a collapsed screen line is a Codex reasoning footer that offers a session-only pick.
+/// Matching `·`-separated hint segments (not a bare substring) avoids false positives on prose
+/// like `Changes apply only to this session.` (`…s session`).
+fn line_offers_session_hint(line: &str) -> bool {
+    let parts: Vec<&str> = line.split('\u{00b7}').map(str::trim).collect();
+    if parts.iter().any(|part| {
+        CODEX_SESSION_KEY_HINTS.iter().any(|hint| {
+            *part == *hint
+                || part
+                    .strip_suffix(hint)
+                    .is_some_and(|prefix| prefix.ends_with(' '))
+        })
+    }) {
+        return true;
+    }
+    // Rebound `list.accept` (e.g. `space session · esc back`): Codex still binds `s` to
+    // `SelectSessionModel` unless `s` itself is a list action (which reverts to `… select`).
+    parts.len() == 2
+        && parts[1].ends_with(" back")
+        && parts[0]
+            .strip_suffix(" session")
+            .is_some_and(|key| !key.is_empty() && key != "this" && !key.contains(' '))
+}
+
 /// Whether the highlighted effort offers Codex's session key. Builds before 0.157 do not.
 fn effort_picker_offers_session(screen: &str, model: &str) -> bool {
     let lines = screen_lines(screen);
@@ -401,7 +426,7 @@ fn effort_picker_offers_session(screen: &str, model: &str) -> bool {
         .is_some_and(|title| {
             lines[title + 1..]
                 .iter()
-                .any(|line| line.contains(CODEX_SESSION_KEY_HINT))
+                .any(|line| line_offers_session_hint(line))
         })
 }
 
@@ -560,9 +585,31 @@ struct CodexPickerPlan {
     agent_working: bool,
 }
 
+/// What Codex did when applying a `/model` pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodexPickOutcome {
+    /// Applied with the scope the caller asked for.
+    Applied,
+    /// Caller asked for `default`, but Codex applied it to this chat only and kept its default
+    /// (for example Ultra on 0.177.3+, any same-model effort change after a turn on 0.178+, or a
+    /// non-default provider).
+    AppliedSessionOnly,
+}
+
+/// Plain-words chat and API notice when Codex applied a Default pick to this chat only.
+pub(crate) fn codex_default_kept_notice(effort: &str) -> String {
+    match effort_row_label(effort) {
+        Some(label) => {
+            format!("Effort changed to {label} for this chat. Codex kept its default.")
+        }
+        None => "Changed for this chat. Codex kept its default.".to_string(),
+    }
+}
+
 struct CodexPickerJob {
     plan: CodexPickerPlan,
     outcome: Option<Result<(), DomainStateError>>,
+    default_kept: bool,
 }
 
 static PICKER_JOBS: OnceLock<Mutex<HashMap<u64, CodexPickerJob>>> = OnceLock::new();
@@ -580,18 +627,24 @@ fn register_job(plan: CodexPickerPlan) -> u64 {
             CodexPickerJob {
                 plan,
                 outcome: None,
+                default_kept: false,
             },
         );
     }
     job_id
 }
 
-fn take_job_outcome(job_id: u64) -> Option<Result<(), DomainStateError>> {
+fn take_job_result(job_id: u64) -> Option<(Result<(), DomainStateError>, bool)> {
     picker_jobs()
         .lock()
         .ok()
         .and_then(|mut jobs| jobs.remove(&job_id))
-        .and_then(|job| job.outcome)
+        .and_then(|job| Some((job.outcome?, job.default_kept)))
+}
+
+#[cfg(test)]
+fn take_job_outcome(job_id: u64) -> Option<Result<(), DomainStateError>> {
+    take_job_result(job_id).map(|(outcome, _)| outcome)
 }
 
 static PICKS_IN_FLIGHT: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
@@ -1282,12 +1335,15 @@ pub(crate) async fn run_codex_model_picker_job(
     let started = std::time::Instant::now();
     let outcome = async {
         driver.wait_for_codex_turn_end(&plan).await?;
-        if !plan.model.is_empty() {
-            driver.run(&plan).await?;
-        }
+        let applied = if !plan.model.is_empty() {
+            driver.run(&plan).await?
+        } else {
+            CodexPickOutcome::Applied
+        };
         driver
             .drive_options(&plan, SessionChatOptionAgent::Codex)
-            .await
+            .await?;
+        Ok::<_, DomainStateError>(applied)
     }
     .await;
     if let Err(error) = outcome.as_ref() {
@@ -1318,8 +1374,11 @@ pub(crate) async fn run_codex_model_picker_job(
             Some(error.message.clone()),
         );
     }
+    let default_kept = matches!(outcome, Ok(CodexPickOutcome::AppliedSessionOnly));
+    let outcome = outcome.map(|_| ());
     if let Ok(mut jobs) = picker_jobs().lock() {
         if let Some(job) = jobs.get_mut(&job_id) {
+            job.default_kept = default_kept;
             job.outcome = Some(outcome);
         }
     }
@@ -1389,6 +1448,7 @@ fn persist_session_chat_model_resume(
     model: &str,
     effort: &str,
     session_only: bool,
+    default_kept: bool,
 ) -> Result<(), DomainStateError> {
     let agent = crate::acp::session_acp_family(&target.session)
         .or_else(|| crate::session_chat_follower::session_chat_agent_for_session(&target.session))
@@ -1410,6 +1470,7 @@ fn persist_session_chat_model_resume(
         &agent,
         &pin,
         session_only,
+        default_kept,
     );
     let Some(family) = crate::agent_model_pins::pin_family(&agent) else {
         return Ok(());

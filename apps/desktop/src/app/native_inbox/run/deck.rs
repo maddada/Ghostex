@@ -3,7 +3,7 @@
 //! how the cards look and move).
 //!
 //! CDXC:Inbox 2026-12-24 DECISION:
-//! User, of going through every project: "also we need the newer style we agreed on", the cards picked for a chat's Catch up the same day. So both Catch ups share one deck, and a Live page here can take the list's room too.
+//! User, of going through every project: "also we need the newer style we agreed on", the cards picked for a chat's Catch up the same day. So both Catch ups share one deck. A Live page here has no card around it once it is open (top_row.rs has why), and can take the whole window (full_page.rs).
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -49,10 +49,6 @@ impl CardDeck for InboxPage {
 
     fn deck_list_width(&self) -> f32 {
         self.run_list_width()
-    }
-
-    fn whole_tip(&self) -> &'static str {
-        "Hide the list"
     }
 
     fn redraw_deck(&mut self, cx: &mut Context<Self>) {
@@ -126,7 +122,8 @@ impl InboxPage {
         shown: f32,
         p: &ModalPalette,
     ) -> AnyElement {
-        let steps = self.in_flow.is_some_and(|flow| flow.past_lights > 0.0);
+        let steps =
+            !self.look().is_bare() && self.in_flow.is_some_and(|flow| flow.past_lights > 0.0);
         let whole = div()
             .absolute()
             .inset_0()

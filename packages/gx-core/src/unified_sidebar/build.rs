@@ -6,8 +6,8 @@ use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::spaces::space_of_project;
 use crate::sidebar_view::{
-    GroupView, RowNesting, SessionRow, SessionView, SidebarView, SpacesState, HOME_SPACE_ID,
-    LOCAL_MACHINE_ID, OTHER_SPACE_ID,
+    GroupView, OpenedLast, RowNesting, SessionRow, SessionView, SidebarView, SpacesState, Stay,
+    HOME_SPACE_ID, LOCAL_MACHINE_ID, OTHER_SPACE_ID,
 };
 
 use super::repo::{
@@ -396,6 +396,10 @@ pub struct UnifiedSidebarView {
     /// When a nested thread stops being recent or a snoozed one wakes, so the list is built again
     /// then (`tree.rs`).
     pub deadline_ms: Option<i64>,
+    /// The projects that are in Active projects only while the user swipes past in Ghostex Flow
+    /// (`OpenedLast`), by repository key. Their cards are left out; grouped by project, each has its
+    /// folded header.
+    pub passing: BTreeSet<String>,
 }
 
 impl UnifiedSidebarView {
@@ -638,6 +642,7 @@ pub fn build_unified_sidebar_folded(
         .filter_map(|session| session.row.key.clone())
         .collect();
     let mut borrowed_rows: Vec<(MachineId, SessionView)> = Vec::new();
+    let mut passing: BTreeSet<String> = BTreeSet::new();
     let mut own_copies: HashMap<SessionKey, usize> = HashMap::new();
     let mut repo_icons = super::repo_icon::RepoIcons::default();
     for machine in machines {
@@ -656,7 +661,7 @@ pub fn build_unified_sidebar_folded(
         });
         let active_owners = scoped
             .filter(|scope| scope.is_active_projects())
-            .map(|_| active_project_groups(machine.view, now_ms));
+            .map(|_| active_project_groups(machine.view, &folds.opened_last, now_ms));
         if let Some(spaces) = machine.spaces.as_ref().filter(|_| scoped.is_none()) {
             let remote = (!machine.machine.is_local()).then(|| machine.label.clone());
             for space in spaces
@@ -694,11 +699,13 @@ pub fn build_unified_sidebar_folded(
                 .spaces
                 .as_ref()
                 .map(|spaces| space_of_group(spaces, group));
+            let mut only_header = false;
             if let Some(owners) = &active_owners {
                 let owner = crate::sidebar_view::owner_project_group_id(&group.core.group_id)
                     .unwrap_or_else(|| group.core.group_id.clone());
-                if !owners.contains(&owner) {
-                    continue;
+                match owners.get(&owner) {
+                    None => continue,
+                    Some(stay) => only_header = *stay == Stay::Passing,
                 }
             } else if let Some(scope) = scoped {
                 // Another machine's copy of a shared Space is the same Space by id, else by name
@@ -747,6 +754,10 @@ pub fn build_unified_sidebar_folded(
                     }
                     .to_sidebar_group_id(),
                 );
+            }
+            if only_header {
+                passing.insert(repo.key.clone());
+                continue;
             }
             let space_key = space_id
                 .as_ref()
@@ -860,6 +871,7 @@ pub fn build_unified_sidebar_folded(
     let rows = super::tree::nest_unified_rows(rows, folds, filter, settings, now_ms);
     let total = rows.len();
     let mut view = UnifiedSidebarView {
+        passing,
         options,
         repo_icons: repo_icons.picked(),
         total,
@@ -1011,23 +1023,31 @@ fn tie_break(left: &UnifiedRow, right: &UnifiedRow) -> std::cmp::Ordering {
 }
 
 /// The project groups of `view` that are active now (sidebar_view/active_projects.rs): a session
-/// of the project or of one of its session groups keeps it, and so does the session open now.
-fn active_project_groups(view: &SidebarView, now_ms: u64) -> HashSet<String> {
-    let mut owners = HashSet::new();
+/// of the project or of one of its session groups keeps it, and so does what the user opened last
+/// (`OpenedLast`).
+fn active_project_groups(
+    view: &SidebarView,
+    opened: &OpenedLast,
+    now_ms: u64,
+) -> HashMap<String, Stay> {
+    let mut owners = HashMap::new();
     for group in &view.groups {
-        let (keeps, _) = crate::sidebar_view::active_projects::rows_keep_active(
-            group
-                .core
-                .sessions
-                .iter()
-                .map(|session| session.row.as_ref()),
-            now_ms,
-        );
-        if keeps || group.core.sessions.iter().any(|session| session.is_focused) {
-            owners.insert(
-                crate::sidebar_view::owner_project_group_id(&group.core.group_id)
-                    .unwrap_or_else(|| group.core.group_id.clone()),
-            );
+        let sessions = &group.core.sessions;
+        let rows = sessions.iter().map(|session| session.row.as_ref());
+        let (keeps, _) = crate::sidebar_view::active_projects::rows_keep_active(rows, now_ms);
+        let owner = crate::sidebar_view::owner_project_group_id(&group.core.group_id)
+            .unwrap_or_else(|| group.core.group_id.clone());
+        let focused = sessions.iter().any(|session| session.is_focused);
+        let here = opened.here(focused, group.core.is_active);
+        let stay = match keeps {
+            true => Stay::Yes,
+            false => opened.stay(&owner, sessions, here),
+        };
+        if stay != Stay::No {
+            let known = owners.entry(owner).or_insert(stay);
+            if stay == Stay::Yes {
+                *known = stay;
+            }
         }
     }
     owners

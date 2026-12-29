@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 15.0.0 - 2026-12-28
+## 15.0.0 - 2026-12-29
 
 **Ghostex 15.0.0 is out.** It is a much smaller download, Ghostex Flow is easier to find your way around in, every answer you send from the Inbox has Undo, MP4 videos play in the Browser, Claude needs one sign-in a year on all your computers, and Hey Ghostex sends when you stop talking.
 
@@ -17,6 +17,8 @@
 - **Say hello to Ghostex Flow shows how to get around.** Swipe to the next chat or project, open a chat in a new pane with Option-click (Alt on Windows and Linux) or by dragging it out of the sidebar, and open Files, Changes and more with New pane. New users see it once, too.
 - **Flow's button on the rail goes both ways,** if you have Classic on the rail. In Ghostex Flow a click on it shows Classic, in Classic it shows Flow.
 - **A project can stay empty.** Close its last pane and no new chat opens any more. The project keeps its place when you swipe and in the overview, and shows its 4 last used sessions to open again. Remove from Flow takes it out.
+- **An empty new chat stays while its pane is open.** Click another pane, use the sidebar or go to another app, and it is still there. It closes by itself only when nothing is in it and you go to another project, open another chat in its pane or close the pane.
+- **A new chat, terminal or web page comes where you picked it.** The empty pane or tab stays, at its size, and says that it starts. Before, it went away and the panes moved. Write at once: what you type goes into the message box as soon as the chat is there. If you go on elsewhere meanwhile, you keep the keyboard.
 - **Side chats open in Flow again.** Opening one showed an empty pane. It is now a pane beside its main chat, with its messages and message box, and it is still there after a restart.
 - **Panes make room at once.** Hold a pane at the top or the side of another one and the others move right away. Before, there was a short delay, longest at the right side.
 - **Wide things scroll before the panes move.** Two fingers sideways over the Beads board, a wide table, a code block or a row of pictures scroll it first. At its edge, the next swipe moves the panes.
@@ -26,6 +28,10 @@
 - **Clicking a row in a chat's Links list no longer quits Ghostex.**
 - **Escape closes a pane's menu,** also when another pane was in front.
 - **Attach a file or folder, Save Image and Stash Prompt work in Flow, side chats and popped-out windows.** They no longer do nothing there, picked files land in the chat that asked even if you switch panes meanwhile, and Ghostex says what to do instead if the system file window can't open.
+- **What you type right after New session goes to the new chat.** Its pane is there from the click or the key on and keeps your letters until the chat has started, also when an agent is slow, another chat's worktree fails meanwhile, or you press it in a popped-out window. Before, the first letters landed in the chat you came from.
+- **The chat moves along with the sidebar.** Open or close the sidebar and the messages glide to their new place, instead of jumping there at once. The lines you are reading keep their height.
+- **Swiping leaves the sidebar's projects as they are.** Nothing opens or folds, only the highlight moves along. With the Active projects star on, an old project you swipe to shows as one folded line and goes again when you swipe on.
+- **Run in terminal uses a free fish or PowerShell terminal too,** instead of a new one every time. Text you had half typed there no longer gets in the way. On Linux, an Action in a bash terminal says when it is done.
 
 ### 💬 Chat
 
@@ -35,14 +41,27 @@
 - **The working part folds when the agent stops,** also when it ends without a word. If you opened it yourself, it stays open.
 - **A new chat no longer jumps in front of you.** If you went on elsewhere while it got ready, it waits in the sidebar.
 - **Keep writing while a new chat gets its worktree.** Messages you send in the meantime arrive in order, and half a sentence is still in the box.
+- **A chat that starts with a text keeps what you typed.** With Ask an agent to shorten it, for example, the text comes first and your own words stay below it. Before, it replaced them in Classic, and landed in the middle of them in Flow.
 - **Summary view keeps everything in its place.** Only the agent's older replies fold, each behind a line that opens on a click.
 - **Codex says why it refuses a chat's history.** When something in it, such as a recording, isn't accepted, you see the reason and a Rewind button instead of endless new tries.
 - **Switching chats stands still.** The Inbox and the messages no longer move after the chat is on screen, and one you left a while ago shows at once.
 - **A chat you pop out is ready to type in,** without a click into its box first.
+- **New chats open even when an agent's command hangs.** Ghostex asks Claude, Codex, Pi and OpenCode what they can do before it starts them, and a command that never answered held up every new chat. It now waits three seconds at most, remembers the answer, and ends a command that hangs.
+- **Sounds play right in the chat.** When an agent makes a sound, or links a sound file, you get a small player with play, position and length, on the computer and on the phone.
+- **A Sign in button when an agent needs one.** When a connector needs you to sign in, a button shows above the chat box. Sign in on the service's page and the agent goes on by itself. On the phone, the button opens the sign-in page on your computer.
+- **Text you select in the chat box stays highlighted** when you right-click it, and after you close the menu.
 
 ### 📥 Inbox, Catch up and the bell
 
+- **You see at once what waits for your yes.** Every row in Pings and Review now ends with how long ago it came, instead of "To check" or "To answer" on each one. Only a row that waits for your yes says so before the time: Merge?, Allow? or Secret. Finished work that waits to be merged stands first in Review and its button says Merge. On the computer and the phone.
+- **Old pages stay read.** Live pages you opened weeks ago no longer come back into Review as new.
 - **Undo on every answer you send.** An answer, a reply or an approval from the Inbox, Catch up or a Live page now waits as long as Unsend in Settings > Chat before your agent gets it. Undo brings back the card with your words and picks. On the phone too.
+- **Suggestions are sorted by how much they count.** The agent rates each one P0 to P3 when it makes it, and the list starts with P0, on your computer and on your phone. Change a rating with Rating in the row's three dots; your choice stays. Suggestions from before are rated once, by themselves.
+- **Comment + queue for suggestions.** Write a few words of your own, and the suggestion and your words go to the agent together as one message. On the computer, the button is beside Queue it everywhere, also in the full Inbox.
+- **Always how long ago.** Suggestions and statuses above the chat box say "30m" or "1h" now, never a time like "12:01 AM".
+- **Every suggestion you queue is a message of its own.** They wait one by one at the chat box and go to the agent one after the other, no longer all in one message after a minute. Your own queued messages and the suggestions go out in the order you queued them. Edit, Pause, Send now and Take back work on every one of them, on your computer and on your phone. The ones you had queued before the update are split up.
+- **Go from an Inbox item to the agent that sent it.** Its menu (the three dots, a right-click, or a long press on the phone) starts with Go to and the agent's name, and opens that chat at the right message. Back to Inbox item takes you back.
+- **Replies from the Inbox show in the chat the moment you press Send,** also on a slow connection. A reply you send without a connection is no longer lost when you close the app: it goes out when you open the chat again. Wake and Reload in the sidebar say so at once.
 - **Ghostex asks once if you want to keep Unsend.** After you send a message, a small card at the bottom of the sidebar asks whether to keep it on or turn it off. One answer counts on all your computers. New users start with Unsend off: turn it on in Settings > Chat, and messages wait 5 seconds. Answers from the Inbox, Catch up and Live pages can be undone for 5 seconds even with Unsend off.
 - **Mute a project or a Space.** It is in their right-click menus and in the Inbox. Nothing comes through until you unmute it: no sound, notification, dot or number, on all your computers and the phone. Its chats go on working.
 - **The bell's number counts only what stops your work.** Finished chats are in the list without a number, a laptop you closed no longer shows up as unreachable, and replies are in plain words.
@@ -52,8 +71,9 @@
 - **A star marks the recommended answer,** and answers side by side are equally high.
 - **Collapse All folds every section of the full Inbox.** Expand Previous opens the ones that were open before.
 - **Make a chat's Catch up fill the window.** It has the Live page's size button beside its ×, and a double click on its top edge does the same. Press it again to center it. The next Catch up opens the way you left it.
+- **Catch up gives a Live page all the room.** The page fills everything between one row on top and one row below. Press F for Full page: the page gets the whole window, and the next ones open that way too. Undo stands at the bottom of the list on the left.
+- **Live pages no longer get stuck in In progress** after they were replaced under a new title, answered, or left behind after Ask for changes. Rows that are stuck already clear themselves after the update. Pages a coordinator held for a day without activity leave your Inbox and remind the coordinator instead.
 - **What you open near the bottom scrolls into view,** in the Inbox and in the sidebar.
-- **Catch up has no empty strip over its buttons any more.** The card fills it, and Undo stands at the bottom of the list on the left.
 - **You can type in a Live page in the Inbox's Catch up again.** With Windowless web views on, the text box lost the keyboard as soon as you clicked it. The first Esc in a text box now only leaves the box there too.
 - **Esc closes Catch up after you click in its Live page.** It did nothing until you clicked beside the page. While you type in the page, the first Esc only leaves the text box.
 - **The open Inbox above a chat box stays inside its pane,** so you can always fold it again.
@@ -62,8 +82,12 @@
 
 - **MP4 videos play** in the Browser, in Files and in Live pages, on Mac, Windows and Linux.
 - **Open a page that runs on another computer in your own browser.** It goes through Ghostex's connection to that computer, and keeps working while Ghostex is open and connected. If nothing answers, a notice says so.
+- **Download a video from another computer.** Right-click a video or another file that a chat on another computer names and choose Download: it lands in this computer's Downloads folder, and goes on where it stopped if the connection drops. Copy Path now says which computer the path is on, such as "Copy Path on Studio PC". On the phone too.
 - **Links open in your default browser when you chose that,** also from another computer's chats.
 - **A Live page says which chat sent it,** at the top of its window. Click the name to open that chat where the page was sent.
+- **Find any Live page again.** Cmd+K (Ctrl+K on Windows and Linux) now looks through the words on your Live pages, the answers you typed on them and their videos. Live pages in the rail's ⋯ menu lists them all, with filters for project, answered, starred and video. On the phone too.
+- **Find in page.** Look for words in an open Live page, on the computer and on the phone, under More in the page's menu or with Cmd+F (Ctrl+F on Windows and Linux). It also finds words in folded parts, tabs and tables.
+- **Answers to a page you shared show at once.** When someone answers, the open page shows it and keeps what you were typing. A notice at the bottom of the sidebar says who answered and stays until you have seen it.
 - **Create share link copies the new link by itself** and keeps the menu open, so you see that it's live. Create link in a chat's own Share menu does the same and says "Link copied"; the code is never copied by itself. On the phone too.
 - **Live pages remember how you left them.** Maximize one and the next opens maximized. Center it and the next opens centered over Ghostex, now a little wider and taller. Drag or resize a page and that is what the next one takes.
 - **On a Mac, a Live page grows and centers smoothly.** Its size button and the double click on its top edge now move it the way macOS moves a window that fills the screen.
@@ -86,18 +110,28 @@
 
 ### 🖥️ Computers, accounts and settings
 
+- **Agent Permissions is easier to read.** Settings > Agent Permissions now goes from what agents may do, through what they did, to what always asks you. Each level says with a ✓ or a ? what runs and what asks, and its switches are behind one row, Fine-tune this level. Exceptions lists only the projects, GBots and agents with a level of their own: Add exception gives a project or GBot its own level, and the first choice in its menu takes it off again. An agent's own mode is still changed in Settings > Agents. Nothing about your permissions changes.
+- **Five more Settings pages are clearer:** Cloud Boxes, Accounts, Media Gen, Agents and Projects. They are ordered by what you come to do, with broken items and spending limits right at the top, and the phone's pages match.
+- **Media Gen makes sounds now:** a voice from your text, sound effects and music, with Codex in your plan or ElevenLabs and Google through your OpenRouter, fal.ai or Google AI Studio key. The price shows first, your spending limits hold for sounds too, and the gallery plays them.
 - **Sign in to Claude once a year, on every computer.** Settings > Accounts takes you through it: pick accounts and computers, and approve each account once in the browser. You can go back at any time, and take the sign-in off a computer you lost.
 - **Settings can follow your main computer.** Turn on Everything else in Settings > Sync. It first lists what would change, and Go back restores a computer's own settings. What agents may do on a computer never travels.
 - **Every Settings page says which computer it changes.** Pick another one right in the title.
 - **Slack for each workspace.** Settings > Connectors signs the workspace's Claude accounts in to Slack, and a chat gets only its own workspace's Slack.
 - **Resources shows your connectors,** with how many copies run, how much memory they take and which chats use them.
-- **Settings has a General page.** Language, text and size, and what starts with your computer are there, and the pages that were nearly empty are gone.
+- **Connectors that start only when used.** A new switch in Settings > Connectors, off at first. In Claude and Codex chats, a connector that runs on your computer then starts when the agent first uses it, so open chats take much less memory. You can keep single connectors starting with every chat. On the phone too.
+- **Background Claude chats use the connectors and approval cards** of the Ghostex chat they are open in.
+- **General is the start page of Settings again.** Language, text and size, and what starts with your computer are there, and the pages that were nearly empty are gone.
 - **Agents Hub is easier to get around.** Icons on its left switch between its parts, and you can read the skills built into your agents.
 - **Agents Hub says when an agent misses part of your rules.** Codex and Antigravity stop reading a long AGENTS.md partway. A card now names the agent and the first part it never sees, and can start a chat to shorten the file. On the phone too.
 - **Coordinators compact at the size Settings shows.** They started at 175K although Compact chats above said 200K. Now they wait for that size, then compact at the next quiet moment. Reports from their threads still wait until it is done.
 - **A coordinator you upgrade keeps its model and effort,** and says what happened to its reminders.
+- **Shared memory and standing rules across a project's coordinators.** Coordinators in the same project can share memory notes and standing rules, in Control panel > Memory on the computer and the phone. Shared rules that agents suggest still wait for your yes.
+- **Quieter coordinators.** They keep their internal chatter folded in the chat, follow running cloud work without made-up due dates, and clean up finished threads by themselves.
 - **Installing Ghostex on Windows no longer resets your other computers.** A new Windows app that used a WSL where Ghostex was already set up sent its fresh settings to all your computers. Now their settings stay as they are.
 - **Computers reconnect again when several are connected.** On computers with fewer CPU cores, or with several Ghostex windows open, connecting as many computers as CPU cores left notices stuck on screen and stopped dropped computers from reconnecting.
+- **A computer that is both saved and linked shows once in the sidebar.** Its chats keep working over the link while its own connection is down, and messages you write while a computer is away also go out once it is back over its link.
+- **Screen control turns on by itself on the computers you connect to.** If you turned it off on a computer, it stays off, and phones still ask before their first look.
+- **A project on several of your computers is dimmed only while none of them can be reached.** If the computer you last used for it is away, a new chat starts on one that can be reached, and the chat box names it.
 - **New users start with fewer views.** Storybook, Jira and Canvas are off on a new install. Turn them on in Settings > Extensions. If you already use Ghostex, nothing changes.
 - **Choose how long pop-ups stay.** Type the seconds, from 1 to 60, in **Pop-ups stay for**, the last row under Power User Flags in Settings > Interface. They stay 8 seconds until you change it. Pop-ups with Undo keep their own time.
 
@@ -107,12 +141,15 @@
 - **Session links in the sidebar has a new choice, Badge while open.** The number goes away once everything is merged or closed.
 - **Cmd and + makes all of Ghostex bigger** (Ctrl on Windows and Linux): menus, dialogs, Settings and every title too. Cmd and - makes it smaller, Cmd and 0 is the normal size.
 - **Spaces are tabs at the top of the sidebar.** The open one has a line under it, and the others are quieter.
+- **Many Spaces are easier to handle.** The row keeps the ones you used last, in your own order. The three dots open a list of all of them: type to find one, press Enter to open the first match, or drag one to another place. On the phone too.
 - **Active projects leaves out old projects.** A chat that waits for you keeps its project there for 24 hours. After that the project comes back when a chat works in it or you use it. What waits is still in the Inbox and on the project itself.
+- **A click on a project opens its coordinator** when that is its only chat, in Ghostex Flow and Classic. The arrow still folds the project, and with the keyboard Left and Right do.
 - **A small blue dot instead of a number in a circle.** It is on a chat's icon while the agent doesn't have your message yet, like the dot of an unsent draft. Point at the row to see how many messages wait. The numbers of folders, links and extensions are plain too. In the light look the dot is darker, so you can see it. On the phone too.
 - **Toggle sidebar pins the one you opened by pointing at the edge,** right where it stands, and the sidebar no longer shifts while it slides.
 - **Every window has its own name** in the taskbar, the Dock, Alt+Tab and Mission Control: a Live page's title, a chat's name.
 - **On a Mac, menus, dialogs and Inbox cards show your theme's artwork behind them,** and look the same in screenshots.
 - **The same calm background behind every pane** when your theme has dots in its artwork.
+- **Moss Garden is a new built-in theme:** dark green, with a flower garden drawn in small dots. Community themes show the same small preview window as the built-in ones, and the Themes pop-up has every theme setting, with Undo and a Reset to the theme's own values.
 - **A mistake in a theme file costs only its own line,** not the whole theme, and colours can be written every way Ghostty takes them, names included. `ghostex theme save` works while Ghostex is open.
 - **The cursor and selection in the terminal follow your own terminal config** where it says to take the colours of the text under them.
 - **Closing the Getting started card shows five tips** to take with you.
@@ -121,6 +158,8 @@
 ### 📱 On the phone
 
 - **A calmer Sessions page.** Every chat is one line, the title switches Spaces, and a computer that can't be reached keeps its last chats, dimmed. Pick the look in Settings > Sessions.
+- **Projects stay in place** when you open or close them, every coordinator opens to show its threads, also on another computer, and the page's title shows in full. Pinned, Sessions and Parked no longer have an arrow; tap the word to fold them.
+- **A Live page's bottom buttons stay right above the keyboard** while you search in it on an iPhone.
 - **The phone asks before it pairs with a computer,** and before the two share settings. Cancel takes the request off the computer at once.
 - **Approve connector setup from a paired phone,** with its fingerprint or face check.
 - **You keep your place when you scrolled up** and a reply above folds.
@@ -128,9 +167,13 @@
 
 ### 🪶 Smaller and lighter
 
-- **Ghostex is a smaller download on every computer:** 80 MB instead of 104 on a Mac, 74 instead of 122 on Windows, and 86 instead of 118 on Linux (.deb). It takes up less space once it is installed, too.
+- **Ghostex is a smaller download on every computer:** 81 MB instead of 104 on a Mac, 76 instead of 122 on Windows, and 88 instead of 118 on Linux (.deb). It takes up less space once it is installed, too.
 - **Some parts load the first time you use them:** screen sharing, the prompt editor (Ctrl+G, Mac and Windows), the colours in code, diagrams and maths, the notification sounds that aren't a default, and the Mac's video converter. Each is under 10 MB and comes once. You only see a small spinner. If a part doesn't load, a red i says why when you point at it, and a click tries again.
 - **Many open chats take far less memory.** Ghostex's own tools for 30 chats took 300 MB and now take 10.
+- **Idle chats give their memory back sooner.** A Native chat without work that isn't open in front of you stops its agent after 2 minutes instead of 10. It starts again while you type.
+- **Linux: every open Native chat takes less memory.** There is nothing to turn on.
+- **Linux: when memory runs out, the chat says so.** Linux now picks an agent before other programs where it can. Claude, Codex and OpenCode chats carry on by themselves, others with your next message. If it happens again within 10 minutes, the chat waits for you.
+- **Terminals handle a lot of output faster,** for example long builds and logs, and use less processor time while they do. Programs that redraw their whole screen, such as coding agents, run at the same speed as before.
 - **Long lists and files scroll smoothly:** the Inbox with a thousand rows, long documents, Changes, the Work board, Hotkeys and long chats with code. Dragging in the sidebar is smooth with thousands of chats.
 - **Ghostex does less in the background** while your agents work or wait.
 - **On a Mac, what you drag stays closer to the pointer.** It shows about a hundredth of a second sooner than before.
@@ -142,9 +185,13 @@
 - **Windows: Alt+F4 closes the window** also from a terminal or a web page.
 - **Windows: keys work in a Live page as soon as it opens.** Esc and Page Down did nothing until you clicked in the page, and Catch up's own keys stopped when it showed one.
 - **Windows: unsent text comes along into a new chat in Classic.**
+- **Windows: Restart server starts the server again.** It often only stopped it, from the tray and with `ghostex server restart`. On a Mac, the command could do the same.
 - **Windows: Remote screen works where the graphics card can't be read,** such as in many virtual machines.
+- **Windows: checking a Live page no longer counts as a failed Windows sign-in.** Many checks in a row could lock your account for ten minutes.
 - **Windows: a crash report no longer opens terminal windows.**
+- **Linux: Ghostex is ready right after it opens.** With many projects and chats, or few processor cores, it could say that it was busy for up to a few minutes, because its own server started late.
 - **Linux: copy and paste no longer freeze Ghostex** while another app is slow to answer.
+- **Linux: one Codex for all Native chats, as an early try.** A new switch in Settings > Agents > Codex, off at first. With it on, open Codex chats share one program and take much less memory; when that program stops, all of them stop and come back together.
 - **Linux: closing or resizing a small window no longer freezes Ghostex** on NVIDIA cards.
 - **Linux: diagrams show their labels on every computer.** Where the system's standard font isn't installed, as on a plain Ubuntu, the boxes stayed empty. The same goes for text you put on a screenshot, and for tables copied as a picture.
 - **Linux: a Live page's window can be resized by its edges on GNOME.**
@@ -154,17 +201,24 @@
 
 ### 🩹 Fixes and polish
 
+- **Share link… opens on the screen you are on.** With Ghostex on a second screen its window came up in the middle of the main one. The remote screen window and a web page's sign-in window did the same.
+- **A new user gets the new look on a computer that was a server first.** If the Ghostex server had run there before the app, the app took them for someone who updates and kept the old dark look and old views.
+- **How Ghostex Works says where your answer goes:** straight to the agent that made the page. It also calls Ghostex AI by the name it has in the sidebar.
 - **Text for the chat no longer goes into the terminal at the bottom** after you close Settings in Classic, thanks to @roypadina for reporting it.
 - **A web page has the right size after you change your display's scale** or move the window to another monitor, with Windowless web views on.
 - **Mac: Ghostex is listed once under Notifications in System Settings.**
 - **Mac: a web page that crashes no longer takes Ghostex with it.**
 - **Antigravity installed with mise or asdf shows its usage.**
 - **Connectors come back by themselves** when a check at the start of a busy computer took too long.
+- **Rare crashes are fixed** when you resize a terminal full of links or combined characters.
+- **If OpenCode is open during the update,** its screen can open one row too high when it shows a hand or person emoji with a skin tone, such as ✌🏻. Make the window a little wider or narrower once and it is right again; no text is lost.
 - **An agent's state no longer gets stuck** when Ghostex was busy saving at that moment.
 - **A Codex chat shows its first answer at once** after it slept or moved to another project.
+- **Changing the reasoning effort for this session works again** in terminal Codex chats on Codex 0.178 and newer, also after the first turn. When Codex applies a Default model or effort only to that chat, Ghostex says so instead of showing an error.
 - **Work board: a card can be dropped on Not being worked on.**
 - **Changes: Escape closes its open menu first.**
 - **Gx Air opens the chat you were in.** Coming from Ghostex Flow, it opened the chat Classic had last.
+- **Report a bug from the search.** Type "send bug", "report a bug" or "feedback" in Cmd+K (Ctrl+K on Windows and Linux), or in the phone's search, to open Send Bug / Feedback with AI. The search no longer shows a line for every computer that is offline.
 - **macOS Permissions in Settings is called Permissions.**
 - **Anonymous usage analytics count a little more about Achievements and Getting started:** opening Achievements, clicking a badge, sharing the full set, and finishing all the steps. Never any text. Turn analytics off in Settings > About.
 

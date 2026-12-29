@@ -206,6 +206,30 @@ fn gx_rpc_pool(is_remote: bool) -> &'static Arc<GxRpcThreadPool> {
     }
 }
 
+/// Runs `call`, which blocks until gxserver answers, on the local pool. A call nobody waits for any
+/// more before its turn came isn't made, as a dropped task of the background executor isn't.
+///
+/// CDXC:ServerDaemon 2026-12-29 WHY:
+/// The background executor has as many threads as the computer has cores on Linux, and these calls
+/// wait up to 20 s for a gxserver that is not up yet. The sidebar's first calls after an update held
+/// all of them, and the start of gxserver waited for one ("busy" for minutes).
+async fn on_local_pool<R: Send + 'static>(
+    call: impl FnOnce() -> Result<R, String> + Send + 'static,
+) -> Result<R, String> {
+    let (sender, receiver) = oneshot::channel();
+    let queued = gx_rpc_pool(false).execute(move || {
+        if !sender.is_canceled() {
+            let _ = sender.send(call());
+        }
+    });
+    if queued.is_err() {
+        return Err("Could not start the gxserver request.".to_string());
+    }
+    receiver
+        .await
+        .unwrap_or_else(|_| Err("The gxserver request was dropped.".to_string()))
+}
+
 async fn gx_rpc_once(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     path: &str,
@@ -261,8 +285,7 @@ async fn gx_rpc_once(
 }
 
 /// The typed-operation call the store's sidebar action files make: `gpui_gxserver_rpc_result`
-/// (its error text and its result check unchanged) run on the background executor, exactly as each
-/// of those files spawned it before.
+/// (its error text and its result check unchanged) run on the local pool ([`on_local_pool`]).
 ///
 /// CDXC:WebGpui 2026-09-25 WHY:
 /// Those files (sleep, wake, close, fork, flags, snooze, the order writes, the client documents'
@@ -278,15 +301,15 @@ pub(crate) fn gxserver_rpc_result_task(
     timeout: Duration,
 ) -> gpui::Task<Result<Value, String>> {
     let path = path.to_string();
-    background.spawn(async move {
+    background.spawn(on_local_pool(move || {
         crate::app::helpers::gpui_gxserver_rpc_result_waiting_out_restart(&path, &params, timeout)
-    })
+    }))
 }
 
 /// The launcher's and Switch Account's local `/api/agentAccounts` call
 /// (`gx_store/sidebar_accounts.rs`): the typed-operation POST with the envelope read the way the
 /// runtime's client read it (gx-core `agent_accounts_http_answer`, so the daemon's own error
-/// sentence is what the page shows), on the background executor.
+/// sentence is what the page shows), on the local pool ([`on_local_pool`]).
 ///
 /// CDXC:WebGpui 2026-10-17 WHY:
 /// `sidebar_accounts.rs` blocked a background thread on this POST inline, which a page cannot do,
@@ -298,7 +321,7 @@ pub(crate) fn agent_accounts_local_task(
     params: Value,
     timeout: Duration,
 ) -> gpui::Task<Result<Value, String>> {
-    background.spawn(async move {
+    background.spawn(on_local_pool(move || {
         let (status, body) = gxserver_post_typed_operation_waiting_out_restart(
             ghostex_gx_core::AGENT_ACCOUNTS_PATH,
             &params,
@@ -306,5 +329,47 @@ pub(crate) fn agent_accounts_local_task(
             timeout.min(GXSERVER_BACKGROUND_RESTART_WAIT),
         )?;
         ghostex_gx_core::agent_accounts_http_answer(status, &body)
-    })
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::FutureExt as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    #[test]
+    fn calls_that_wait_for_gxserver_leave_the_background_threads_alone() {
+        let (open, gate) = mpsc::channel::<()>();
+        let gate = Arc::new(Mutex::new(gate));
+        let made = Arc::new(AtomicUsize::new(0));
+        let call = || {
+            let (gate, made) = (gate.clone(), made.clone());
+            on_local_pool(move || {
+                made.fetch_add(1, Ordering::SeqCst);
+                let _ = gate.lock().unwrap().recv();
+                Ok(())
+            })
+        };
+        // More than the pool has threads, all polled from this one thread: none of them holds it.
+        let mut waiting: Vec<_> = (0..LOCAL_RPC_POOL_MAX_WORKERS + 4)
+            .map(|_| Box::pin(call()))
+            .collect();
+        let mut dropped = Box::pin(call());
+        for call in waiting.iter_mut().chain([&mut dropped]) {
+            assert!(call.now_or_never().is_none());
+        }
+        // The start of gxserver, which ends their wait, gets its turn all the same.
+        let step = crate::app::os_integration::gxserver_start_step::start_step(|| 7);
+        assert_eq!(futures::executor::block_on(step), 7);
+
+        drop(dropped);
+        drop(open);
+        for call in waiting {
+            assert_eq!(futures::executor::block_on(call), Ok(()));
+        }
+        // The one nobody waited for any more was never made.
+        assert_eq!(made.load(Ordering::SeqCst), LOCAL_RPC_POOL_MAX_WORKERS + 4);
+    }
 }

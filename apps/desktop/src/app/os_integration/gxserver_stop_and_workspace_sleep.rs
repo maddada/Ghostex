@@ -20,6 +20,7 @@ use std::time::Duration;
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::board_gxserver::typed_operations::*;
+use crate::app::os_integration::gxserver_start_step::{start_pause, start_step};
 
 impl GhostexGpuiApp {
     /// Explicit user gxserver Stop/Restart (macOS `stopGxserverFromUserAction`
@@ -42,20 +43,15 @@ impl GhostexGpuiApp {
     ) {
         let restart_after_stop = restart.is_some();
         cx.spawn(async move |this, cx| {
-            let previous_pid = cx
-                .background_executor()
-                .spawn(async { gpui_local_gxserver_health_pid() })
-                .await;
-            let stop_result = cx
-                .background_executor()
-                .spawn(async {
-                    gxserver_post_typed_operation(
-                        "/api/control/stop",
-                        &serde_json::json!({}),
-                        Duration::from_secs(5),
-                    )
-                })
-                .await;
+            let previous_pid = start_step(gpui_local_gxserver_health_pid).await;
+            let stop_result = start_step(|| {
+                gxserver_post_typed_operation(
+                    "/api/control/stop",
+                    &serde_json::json!({}),
+                    Duration::from_secs(5),
+                )
+            })
+            .await;
             let mut stop_error = match &stop_result {
                 Ok((status_code, _)) if (200..300).contains(status_code) => None,
                 Ok((status_code, _)) => {
@@ -67,32 +63,22 @@ impl GhostexGpuiApp {
                 // Bounded wait for the control plane to actually drop, like
                 // macOS stopRunningGxserverControlPlane's 5s health poll.
                 for _ in 0..20 {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(250))
-                        .await;
-                    let health = cx
-                        .background_executor()
-                        .spawn(async { gpui_probe_local_gxserver_health() })
-                        .await;
+                    start_pause(Duration::from_millis(250)).await;
+                    let health = start_step(gpui_probe_local_gxserver_health).await;
                     if matches!(health, GpuiLocalGxserverHealthState::Unreachable) {
                         break;
                     }
                 }
                 // CDXC:ServerDaemon 2026-10-12 WHY: older daemons asked to stop stayed alive for hours on a blocking task stuck on a hung drive, which made this restart report "gxserver stop failed" and never start the bundled daemon. A process that outlives its stop is ended.
-                stop_error = cx
-                    .background_executor()
-                    .spawn(async move {
-                        gpui_wait_for_local_gxserver_process_exit(
-                            previous_pid,
-                            Duration::from_secs(15),
-                        )
+                stop_error = start_step(move || {
+                    gpui_wait_for_local_gxserver_process_exit(previous_pid, Duration::from_secs(15))
                         .or_else(|error| match previous_pid {
                             Some(pid) => gpui_terminate_local_gxserver_process(pid),
                             None => Err(error),
                         })
-                    })
-                    .await
-                    .err();
+                })
+                .await
+                .err();
             }
             let _ = this.update(cx, |this, cx| {
                 let should_restart = restart_after_stop && stop_error.is_none();

@@ -203,7 +203,10 @@ impl GhostexGpuiApp {
             }
             // Every door makes the launched agent the last-used one, as the host message door does.
             Some("runSidebarAgent") => {
-                self.gx_store_run_sidebar_agent_message(message, cx);
+                self.gx_store_start_clicked_agent(
+                    |this, cx| this.gx_store_run_sidebar_agent_message(message, cx),
+                    cx,
+                );
                 true
             }
             Some("confirmAgentHookLaunch") => {
@@ -262,6 +265,8 @@ impl GhostexGpuiApp {
             project_id: project.project_id.clone(),
             session_id: session_id.clone(),
         };
+        #[cfg(not(ghostex_web))]
+        let terminal = kind == SessionKind::Terminal;
         let row = build_pending_presentation_session(
             &project.project_id,
             &session_id,
@@ -297,10 +302,33 @@ impl GhostexGpuiApp {
             self.gx_store.unified_sidebar.note_new_session(&key);
         }
         #[cfg(not(ghostex_web))]
-        self.gx_store_flow_chat_made();
+        {
+            self.gx_store_flow_chat_made();
+            if focus {
+                self.islands_pick_has_row(&key, terminal, cx);
+            }
+        }
         self.gx_store.sidebar_list.note_changes(&output.changes);
         self.gx_store_update_sidebar_list(cx);
         Some(key)
+    }
+
+    /// The user clicked an agent, and `start` launches it.
+    pub(crate) fn gx_store_start_clicked_agent(
+        &mut self,
+        start: impl FnOnce(&mut Self, &mut gpui::Context<Self>),
+        cx: &mut gpui::Context<Self>,
+    ) {
+        #[cfg(not(ghostex_web))]
+        self.islands_start_agent(start, cx);
+        #[cfg(ghostex_web)]
+        start(self, cx);
+    }
+
+    /// The row put up last for a chat or terminal that is still on its way.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn gx_store_newest_start(&self) -> Option<&SessionKey> {
+        Some(&self.gx_store.create.pending_creates.last()?.key)
     }
 
     /// Promotes a staged pending row to the real session key returned by gxserver. When the user
@@ -360,6 +388,8 @@ impl GhostexGpuiApp {
             return Landed::Closed;
         }
         #[cfg(not(ghostex_web))]
+        self.islands_pick_was_made(pending, real, cx);
+        #[cfg(not(ghostex_web))]
         let landed = self.failed_start_was_made(pending, real, cx);
         let output = self.gx_store.core.handle(
             Event::Intent(Intent::PromotePendingSession {
@@ -385,6 +415,8 @@ impl GhostexGpuiApp {
         pending: Option<&SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        self.islands_pick_ended(pending, cx);
         let Some(pending) = pending else {
             return;
         };
@@ -430,6 +462,8 @@ impl GhostexGpuiApp {
             self.close_failed_start(pending, cx);
             return;
         }
+        #[cfg(not(ghostex_web))]
+        self.islands_pick_ended(Some(pending), cx);
         if let Some(entry) = self
             .gx_store
             .create

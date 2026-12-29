@@ -1,5 +1,6 @@
 mod panels;
 mod row_hint;
+pub(super) mod space_rows;
 mod turn_off;
 
 use super::{

@@ -20,6 +20,11 @@ const TURNS_METADATA_KEY: &str = "coordinatorTurnStarts";
 /// How far back a coordinator's own change counts while fewer than two of its turns are known.
 pub const NO_TURNS_WINDOW_HOURS: i64 = 2;
 
+/// Minimum grace period before a coordinator's own edit drops from `moving` (`mine`) to `idle`
+/// (`not being worked on`), so quick ack turns never flip fresh work to `idle` within seconds
+/// (CDXC:Coordinators 2026-12-27 WK-1).
+pub const MIN_IDLE_GRACE_MINUTES: i64 = 15;
+
 fn record_key(key: &SessionKey) -> String {
     format!("{}:{}", key.0, key.1)
 }
@@ -89,24 +94,27 @@ pub fn note_turn_start(
 }
 
 /// The moment a coordinator's own change to an item must be at or after for the item to count as
-/// being worked on: the start of its last turn before the current one, or `NO_TURNS_WINDOW_HOURS`
-/// ago while fewer than two turns are known.
+/// being worked on: at least `MIN_IDLE_GRACE_MINUTES` ago and no later than the start of its last
+/// turn before the current one, or `NO_TURNS_WINDOW_HOURS` ago while fewer than two turns are
+/// known.
 pub fn idle_floor(
     starts: &HashMap<String, (Option<String>, String)>,
     key: &SessionKey,
     now: DateTime<Utc>,
 ) -> DateTime<Utc> {
+    // Quantize clock-derived floors to 5-minute steps so the panel's cache (`panel.rs`
+    // `PanelInputs`) is not rebuilt every second.
+    let quantize = |dt: DateTime<Utc>| {
+        let ts = dt.timestamp();
+        DateTime::from_timestamp(ts - ts.rem_euclid(300), 0).unwrap_or(now)
+    };
+    let min_grace = quantize(now - Duration::minutes(MIN_IDLE_GRACE_MINUTES));
     starts
         .get(&record_key(key))
         .and_then(|(previous, _)| previous.as_deref())
         .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-        .map(|at| at.with_timezone(&Utc))
-        .unwrap_or_else(|| {
-            // In 5-minute steps, so the panel's cache (panel.rs `PanelInputs`) is not rebuilt for
-            // a floor that moved by seconds.
-            let floor = (now - Duration::hours(NO_TURNS_WINDOW_HOURS)).timestamp();
-            DateTime::from_timestamp(floor - floor.rem_euclid(300), 0).unwrap_or(now)
-        })
+        .map(|at| at.with_timezone(&Utc).min(min_grace))
+        .unwrap_or_else(|| quantize(now - Duration::hours(NO_TURNS_WINDOW_HOURS)))
 }
 
 /// [`idle_floor`] read from the database, for one coordinator.
