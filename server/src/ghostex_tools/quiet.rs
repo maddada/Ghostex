@@ -374,7 +374,8 @@ pub(super) const REACHES: &[Reaches] = &[
     Reaches {
         command: &["coordinator", "start-thread"],
         asks: "start a thread",
-        covers: "every thread started in this project",
+        covers:
+            "every thread started in this project, also on the computer the Control panel picks",
         flags: &[
             ("title", true),
             ("task", true),

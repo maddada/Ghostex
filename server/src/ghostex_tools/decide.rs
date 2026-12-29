@@ -231,6 +231,10 @@ fn covered(
         .copied()
         .collect();
     let scope = of_thread(&tail(args, &flags).filter(fits)?.flags, look)?;
+    if scope.rule.is_empty() {
+        // The rule without a scope, so in its words.
+        return Some((reach.covers.to_string(), rule, listed));
+    }
     let covers = format!("every thread started {}", scope.words);
     let listed = format!("{listed} ({covers})");
     Some((covers, format!("{rule}{}", scope.rule), listed))
@@ -418,7 +422,8 @@ mod tests {
                 "--computer dell --account 2 --agent codex",
             ),
         ] {
-            assert_eq!(start(one, "One").rule, start(same, "Two").rule, "{one}");
+            let (one, same) = (start(one, "One"), start(same, "Two"));
+            assert_eq!((one.rule, one.covers), (same.rule, same.covers));
         }
         // What can't be told for certain, and every flag nobody named, covers only that command.
         for scope in [

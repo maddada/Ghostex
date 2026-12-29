@@ -3,9 +3,9 @@
 //! prints.
 //!
 //! CDXC:AgentSandbox 2026-12-29 DECISION:
-//! User (issue #2856, picked on the triage page): "Always allow also works for threads started with an account, project or computer; commands that only read stop asking; `question show` works without asking only for the chat's own questions." So each combination of account, project and computer asks once, and one never covers another.
+//! User (issue #2856, picked on the triage page): "Always allow also works for threads started with an account, project or computer; commands that only read stop asking; `question show` works without asking only for the chat's own questions." So each combination of account, project and computer asks once, and one never covers another. The rule without any of them stays as it was: it also covers a thread the Control panel sends to another computer, and its card says so.
 //! CDXC:AgentSandbox 2026-12-29 WHY:
-//! The rule holds what gxserver finds (the saved account's id, the project's id, the computer's server id), never the words the agent wrote: a number names one account for Claude and another for Codex, and a name can move to something else. What can't be told apart for certain gets no scope, so its Always allow covers exactly that command, as before. The computer is worked out without `--computer` too: the Control panel can send a thread elsewhere, where the same number is another account.
+//! The rule holds what gxserver finds (the saved account's id, the project's id, the computer's server id), not the words the agent wrote: a number names one account for Claude and another for Codex, and a name can move to something else. Only another computer's account and project stay as written, with the agent and that computer's id: this computer can't look them up, so a number there can later be another account. What can't be told apart for certain gets no scope, so its Always allow covers exactly that command, as before. The computer is worked out without `--computer` too: the Control panel can send a thread elsewhere, where the same number is another account.
 //! SEE-ALSO: server/src/coordinators/control.rs `start_thread_computer`, server/src/accounts/cli.rs `account_named` (what the command itself uses to find them).
 
 use ghostex_gx_chat_core::menus::native_accounts::account_text;
