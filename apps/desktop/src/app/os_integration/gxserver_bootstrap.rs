@@ -36,6 +36,7 @@ use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::telemetry::*;
 #[cfg(target_os = "windows")]
 use crate::app::model::windows_first_run_setup::*;
+use crate::app::os_integration::gxserver_start_step::start_step;
 #[cfg(target_os = "windows")]
 use crate::prelude::*;
 use crate::shared_settings;
@@ -205,10 +206,7 @@ impl GhostexGpuiApp {
                     }
                 }
             }
-            let (health, detail) = cx
-                .background_executor()
-                .spawn(async { gpui_probe_local_gxserver_health_with_diagnostics() })
-                .await;
+            let (health, detail) = start_step(gpui_probe_local_gxserver_health_with_diagnostics).await;
             startup_diagnostics.push(format!("+{}ms initial probe: {detail}", startup_started.elapsed().as_millis()));
             match health {
                 GpuiLocalGxserverHealthState::Healthy {
@@ -344,10 +342,7 @@ impl GhostexGpuiApp {
                         if GPUI_GXSERVER_BOOTSTRAP_GENERATION.load(Ordering::SeqCst) != bootstrap_generation {
                             return;
                         }
-                        let (health, detail) = cx
-                            .background_executor()
-                            .spawn(async { gpui_probe_local_gxserver_health_with_diagnostics() })
-                            .await;
+                        let (health, detail) = start_step(gpui_probe_local_gxserver_health_with_diagnostics).await;
                         match health {
                             GpuiLocalGxserverHealthState::Starting { starting_for, .. }
                                 if starting_for
@@ -467,17 +462,15 @@ impl GhostexGpuiApp {
                 });
             }
             let spawn_binary = binary.clone();
-            let spawn_result = cx
-                .background_executor()
-                .spawn(async move {
-                    // A start only fails while another copy of Ghostex has the port, and the loop
-                    // below says so at once and keeps trying.
-                    match gpui_other_ghostex_copy_message() {
-                        Some(message) => Err(message),
-                        None => gpui_spawn_local_gxserver_daemon(&spawn_binary),
-                    }
-                })
-                .await;
+            let spawn_result = start_step(move || {
+                // A start only fails while another copy of Ghostex has the port, and the loop
+                // below says so at once and keeps trying.
+                match gpui_other_ghostex_copy_message() {
+                    Some(message) => Err(message),
+                    None => gpui_spawn_local_gxserver_daemon(&spawn_binary),
+                }
+            })
+            .await;
             let launch_steps = match spawn_result {
                 Ok(steps) => Some(steps),
                 Err(message) => {
@@ -486,20 +479,11 @@ impl GhostexGpuiApp {
                     // health timeout.
                     startup_diagnostics.push(format!("+{}ms launcher failed: {message}", startup_started.elapsed().as_millis()));
                     // A gxserver another client started can hold the port by now (CDXC:ServerDaemon 2026-10-25 on gpui_gxserver_already_answers_for_launch); the loop below decides then.
-                    let (health, detail) = cx
-                        .background_executor()
-                        .spawn(async { gpui_probe_local_gxserver_health_with_diagnostics() })
-                        .await;
+                    let (health, detail) = start_step(gpui_probe_local_gxserver_health_with_diagnostics).await;
                     startup_diagnostics.push(format!("+{}ms probe after the launcher error: {detail}", startup_started.elapsed().as_millis()));
-                    let other_copy = cx
-                        .background_executor()
-                        .spawn(async { gpui_other_ghostex_copy_message() })
-                        .await;
+                    let other_copy = start_step(gpui_other_ghostex_copy_message).await;
                     if gpui_gxserver_launch_error_is_final(&health) && other_copy.is_none() {
-                        let report = cx
-                            .background_executor()
-                            .spawn(async move { gpui_gxserver_startup_failure_report(&startup_diagnostics) })
-                            .await;
+                        let report = start_step(move || gpui_gxserver_startup_failure_report(&startup_diagnostics)).await;
                         let _ = this.update(cx, |this, cx| {
                             this.show_gpui_gxserver_bootstrap_toast(
                                 "error",
@@ -563,10 +547,7 @@ impl GhostexGpuiApp {
                     Duration::from_secs(2)
                 };
                 cx.background_executor().timer(interval).await;
-                let (health, detail) = cx
-                    .background_executor()
-                    .spawn(async { gpui_probe_local_gxserver_health_with_diagnostics() })
-                    .await;
+                let (health, detail) = start_step(gpui_probe_local_gxserver_health_with_diagnostics).await;
                 if !failure_shown {
                     startup_diagnostics.push(format!("+{}ms probe {attempt}: {detail}", startup_started.elapsed().as_millis()));
                 }
@@ -580,13 +561,11 @@ impl GhostexGpuiApp {
                 #[cfg(not(target_os = "windows"))]
                 if !failure_shown
                     && !matches!(health, GpuiLocalGxserverHealthState::Healthy { .. })
-                    && let Some(failure) = cx
-                        .background_executor()
-                        .spawn(async {
-                            gpui_other_ghostex_copy_start_failure()
-                                .or_else(gpui_gxserver_start_failure)
-                        })
-                        .await
+                    && let Some(failure) = start_step(|| {
+                        gpui_other_ghostex_copy_start_failure()
+                            .or_else(gpui_gxserver_start_failure)
+                    })
+                    .await
                 {
                     failure_shown = true;
                     startup_diagnostics.push(format!(
@@ -595,10 +574,7 @@ impl GhostexGpuiApp {
                         failure.exit_note
                     ));
                     let report_diagnostics = startup_diagnostics.clone();
-                    let report = cx
-                        .background_executor()
-                        .spawn(async move { gpui_gxserver_startup_failure_report(&report_diagnostics) })
-                        .await;
+                    let report = start_step(move || gpui_gxserver_startup_failure_report(&report_diagnostics)).await;
                     let _ = this.update(cx, |this, cx| {
                         this.show_gpui_gxserver_bootstrap_toast(
                             "error",
@@ -677,10 +653,7 @@ impl GhostexGpuiApp {
                     {
                         takeovers += 1;
                         let takeover_binary = binary.clone();
-                        let steps = cx
-                            .background_executor()
-                            .spawn(async move { gpui_take_over_local_gxserver_from_other_build(&takeover_binary) })
-                            .await;
+                        let steps = start_step(move || gpui_take_over_local_gxserver_from_other_build(&takeover_binary)).await;
                         if !failure_shown {
                             startup_diagnostics.extend(steps);
                         }
@@ -697,10 +670,7 @@ impl GhostexGpuiApp {
                         if last_launch_at.elapsed() >= Duration::from_secs(30) {
                             last_launch_at = std::time::Instant::now();
                             let launch_binary = binary.clone();
-                            let launched = cx
-                                .background_executor()
-                                .spawn(async move { gpui_spawn_local_gxserver_daemon(&launch_binary) })
-                                .await;
+                            let launched = start_step(move || gpui_spawn_local_gxserver_daemon(&launch_binary)).await;
                             if !failure_shown {
                                 startup_diagnostics.push(format!(
                                     "+{}ms started the bundled gxserver again: {}",
@@ -719,10 +689,7 @@ impl GhostexGpuiApp {
                 }
                 failure_shown = true;
                 let report_diagnostics = startup_diagnostics.clone();
-                let report = cx
-                    .background_executor()
-                    .spawn(async move { gpui_gxserver_startup_failure_report(&report_diagnostics) })
-                    .await;
+                let report = start_step(move || gpui_gxserver_startup_failure_report(&report_diagnostics)).await;
                 // During first-run setup the failure belongs on the setup screen, which offers Retry.
                 #[cfg(target_os = "windows")]
                 if windows_first_run_setup_active {
