@@ -20,7 +20,8 @@ use crate::session::frame_publish::{side_state_moves, FrameIdentity};
 use crate::session::pagination::{page_has_more, PageBoundary};
 use crate::session::reads::{
     arm_read_deadline, asking, expire_overdue_reads, fail_read, inside_seed_window, issue_read,
-    parse_read, request_resync, schedule_resync_follow_up, schedule_seed_retry, take_read,
+    open_reads, parse_read, request_resync, schedule_resync_follow_up, schedule_seed_retry,
+    take_read,
 };
 use crate::session::stream::{
     accept_authoritative_frame, accept_sequenced_frame, snapshot_is_stale, Verdict,
@@ -1183,7 +1184,7 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             if !state.core.timers.is_armed(TIMER_SEED_RETRY) {
                 effects.push(issue_read(state, context, ReadKind::Seed, None));
             }
-        } else if state.messages.reads.iter().any(|read| read.light) {
+        } else if open_reads(state).any(|read| read.light) {
             // Not even the one row was answered yet: a second read only adds to what keeps that
             // computer busy.
             state.core.timers.arm(
@@ -1227,7 +1228,7 @@ fn stall_watchdog(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     // second read only add load to the link it is waiting on.
     if !state.messages.position.frame_arrived
         && state.messages.unreachable_since_ms.is_none()
-        && state.messages.reads.is_empty()
+        && open_reads(state).next().is_none()
         && loading_hold(state)
         && now - state.messages.last_frame_at_ms
             > initial_stall_threshold_ms(state.messages.auto_reconnects)

@@ -56,9 +56,7 @@ async fn begun(slow: &Slow, times: usize) {
 
 /// Makes it look as if nobody had waited for the read for `ago`.
 fn left_alone_since(progress: &ReadProgress, ago: Duration) {
-    progress
-        .waited
-        .store(now_epoch_ms() - ago.as_millis() as i64, Ordering::SeqCst);
+    *progress.waited() = Waited::NobodySince(now_epoch_ms() - ago.as_millis() as i64);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -105,10 +103,12 @@ async fn a_read_nobody_waits_for_ends_and_is_not_joined() {
     begun(&slow, 1).await;
     let progress = left.progress();
     // Somebody waits, however long it takes.
-    assert_eq!(progress.waited.load(Ordering::SeqCst), WAITED_FOR);
+    assert_eq!(*progress.waited(), Waited::By(1));
     drop(left);
-    // Left a moment ago: it goes on, for the one who asks again.
-    assert!(progress.waited.load(Ordering::SeqCst) > 0);
+    // Left a moment ago: it goes on, for the one who asks again, also after the longest pause of
+    // an app (30 s).
+    assert!(matches!(*progress.waited(), Waited::NobodySince(_)));
+    left_alone_since(&progress, Duration::from_secs(31));
     assert!(heard.recv_timeout(Duration::from_millis(100)).is_err());
     left_alone_since(&progress, NOBODY_WAITS_FOR + Duration::from_secs(1));
     assert_eq!(
@@ -147,6 +147,24 @@ async fn a_stuck_read_still_answers_but_nobody_new_waits_for_it() {
         &fresh.answer().await.unwrap(),
         &joined.answer().await.unwrap()
     ));
+}
+
+/// Two wait for a read that was stuck and lost its place; one of them leaves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_read_goes_on_for_the_one_who_still_waits() {
+    let (slow, _heard) = slow();
+    let reads = reads();
+    let stays = reads.join_or_start("chat", read(&slow));
+    let leaves = reads.join_or_start("chat", read(&slow));
+    let progress = stays.progress();
+    assert_eq!(*progress.waited(), Waited::By(2));
+    reads.running().clear();
+    let fresh = reads.join_or_start("chat", || 5);
+    drop(leaves);
+    assert_eq!(*progress.waited(), Waited::By(1));
+    slow.finish.store(true, Ordering::SeqCst);
+    assert_eq!(*stays.answer().await.unwrap(), 1);
+    assert_eq!(*fresh.answer().await.unwrap(), 5);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

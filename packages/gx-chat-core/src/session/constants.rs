@@ -50,6 +50,9 @@ pub const UNREACHABLE_RETRY_DELAY_MS: u64 = 2_000;
 ///
 /// CDXC:SessionChat 2026-12-29 WHY: 15 s and the same steps in every chat meant that 28 open panes
 /// asked a gxserver that could not keep up all at once, four times a minute.
+/// The longest step and `NOBODY_WAITS_FOR` in server/src/session_chat_one_read.rs belong together:
+/// gxserver keeps a read that an app gave up for that long, which must cover this pause, or a chat
+/// that takes minutes to read is started over each time and never loads.
 pub const UNREACHABLE_RETRY_DELAYS_MS: [u64; 9] = [
     2_000, 2_000, 2_000, 2_000, 2_000, 4_000, 8_000, 15_000, 30_000,
 ];

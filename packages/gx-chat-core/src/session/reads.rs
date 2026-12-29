@@ -116,13 +116,21 @@ fn issue_read_sized(
     }
 }
 
-/// Whether a read of the chat's newest rows is on its way: the next one waits for it.
-pub fn asking(state: &ChatState) -> bool {
+/// The reads on their way whose answer still counts. One from before the chat was started again
+/// (`start` in session/events.rs) brings nothing and arms nothing when it fails, so nothing may
+/// wait for it.
+pub fn open_reads(state: &ChatState) -> impl Iterator<Item = &OutstandingRead> {
+    let generation = state.messages.generation;
     state
         .messages
         .reads
         .iter()
-        .any(|read| !matches!(read.kind, ReadKind::Page))
+        .filter(move |read| read.generation == generation)
+}
+
+/// Whether a read of the chat's newest rows is on its way: the next one waits for it.
+pub fn asking(state: &ChatState) -> bool {
+    open_reads(state).any(|read| !matches!(read.kind, ReadKind::Page))
 }
 
 /// When this read is given up ([`READ_ENDS_MS`]).
@@ -238,11 +246,7 @@ pub fn expire_overdue_reads(state: &mut ChatState, context: &ChatContext) -> Vec
             .into_iter()
             .partition(|read| ends_at_ms(read) <= context.now_ms);
     state.messages.reads = kept;
-    let generation = state.messages.generation;
-    if state.messages.reads.iter().any(|read| {
-        read.generation == generation
-            && read.started_at_ms + READ_TIMEOUT_MS as f64 <= context.now_ms
-    }) {
+    if open_reads(state).any(|read| read.started_at_ms + READ_TIMEOUT_MS as f64 <= context.now_ms) {
         note_reachable(state, context, false);
     }
     let mut effects = Vec::new();
@@ -332,10 +336,10 @@ pub fn fail_read(
     }
     if !matches!(read.kind, ReadKind::Page) {
         note_reachable(state, context, !unreachable);
-    }
-    if unreachable && context.now_ms - read.started_at_ms >= READ_TIMEOUT_MS as f64 {
-        let failures = &mut state.messages.unreachable_failures;
-        *failures = (*failures).max(SILENT_READ_STEP);
+        if unreachable && context.now_ms - read.started_at_ms >= READ_TIMEOUT_MS as f64 {
+            let failures = &mut state.messages.unreachable_failures;
+            *failures = (*failures).max(SILENT_READ_STEP);
+        }
     }
     let session_id = state.identity.session_id.as_str();
     let unreachable_delay = || {
@@ -530,6 +534,26 @@ mod tests {
         assert_eq!(state.core.timers.next_wake_ms(late), Some(15_000));
         fail_read(&mut state, &context(late), &read(ReadKind::Seed, 2), true);
         assert_eq!(state.core.timers.next_wake_ms(late), Some(30_000));
+    }
+
+    #[test]
+    fn a_silent_history_page_does_not_slow_the_next_read() {
+        let mut state = ChatState::default();
+        let late = READ_TIMEOUT_MS as f64;
+        fail_read(&mut state, &context(late), &read(ReadKind::Page, 1), true);
+        assert_eq!(
+            fail_unanswered(&mut state, ReadKind::Resync, late),
+            UNREACHABLE_RETRY_DELAYS_MS[0]
+        );
+    }
+
+    #[test]
+    fn a_read_from_before_the_chat_was_started_again_is_not_waited_for() {
+        let mut state = ChatState::default();
+        state.messages.reads.push(read(ReadKind::Seed, 1));
+        assert!(asking(&state));
+        state.messages.generation += 1;
+        assert!(!asking(&state));
     }
 
     #[test]

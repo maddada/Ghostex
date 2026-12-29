@@ -23,10 +23,12 @@ use tokio::sync::watch;
 
 use crate::session_chat::now_epoch_ms;
 
-/// How long a read goes on with nobody waiting: longer than the longest pause of an app that asks
-/// again (15 s, `UNREACHABLE_RETRY_DELAYS_MS` in packages/gx-chat-core/src/session/constants.rs),
-/// so on a slow computer the next ask gets what the last one started instead of starting over.
-const NOBODY_WAITS_FOR: Duration = Duration::from_secs(20);
+/// How long a read goes on with nobody waiting. It has to stay longer than the longest pause of an
+/// app that asks again (30 s, the last step of `UNREACHABLE_RETRY_DELAYS_MS` in
+/// packages/gx-chat-core/src/session/constants.rs): on a computer that needs minutes for a chat, the
+/// next ask then gets what the last one started. Shorter, and every ask starts from the beginning
+/// and the chat never loads.
+const NOBODY_WAITS_FOR: Duration = Duration::from_secs(45);
 
 /// A read that got nothing for this long is stuck (a file system that stopped answering), and the
 /// next one to ask starts another beside it. Well past the 45 s after which a follower is started
@@ -34,18 +36,32 @@ const NOBODY_WAITS_FOR: Duration = Duration::from_secs(20);
 /// piece is read, and that does not show here.
 const STUCK_AFTER: Duration = Duration::from_secs(5 * 60);
 
-/// Somebody waits for the read.
-const WAITED_FOR: i64 = 0;
-/// The read has ended, or ends at its next piece: nobody may join it.
-const GIVEN_UP: i64 = -1;
+/// Who waits for a read.
+#[derive(Debug, PartialEq)]
+enum Waited {
+    By(usize),
+    /// Nobody, since then (epoch milliseconds).
+    NobodySince(i64),
+    /// The read has ended, or ends at its next piece: nobody may join it.
+    GivenUp,
+}
 
 /// How a running read is doing, shared by the thread that reads and those who wait.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ReadProgress {
     /// When it last got a piece of the file, in epoch milliseconds; 0 before it has begun.
     moved_at_ms: AtomicI64,
-    /// [`WAITED_FOR`], [`GIVEN_UP`], or since when nobody has waited.
-    waited: AtomicI64,
+    waited: Mutex<Waited>,
+}
+
+/// A read that is about to start, for the one who asked for it.
+impl Default for ReadProgress {
+    fn default() -> Self {
+        Self {
+            moved_at_ms: AtomicI64::new(0),
+            waited: Mutex::new(Waited::By(1)),
+        }
+    }
 }
 
 impl ReadProgress {
@@ -61,43 +77,56 @@ impl ReadProgress {
         self.moved_at_ms.store(now_epoch_ms(), Ordering::SeqCst);
     }
 
+    fn waited(&self) -> MutexGuard<'_, Waited> {
+        self.waited
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Ends the read at its next piece.
     fn give_up(&self) {
-        self.waited.store(GIVEN_UP, Ordering::SeqCst);
+        *self.waited() = Waited::GivenUp;
     }
 
-    fn nobody_waits(&self) {
-        let _ = self.waited.compare_exchange(
-            WAITED_FOR,
-            now_epoch_ms(),
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        );
+    /// One more waits for the read; `false` once it has given up.
+    fn join(&self) -> bool {
+        let mut waited = self.waited();
+        *waited = match *waited {
+            Waited::By(others) => Waited::By(others + 1),
+            Waited::NobodySince(_) => Waited::By(1),
+            Waited::GivenUp => return false,
+        };
+        true
     }
 
-    /// Takes the read up again; `false` once it has given up.
-    fn wait_again(&self) -> bool {
-        self.waited
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |waited| {
-                (waited != GIVEN_UP).then_some(WAITED_FOR)
-            })
-            .is_ok()
+    /// One of those who wait is gone.
+    fn leave(&self) {
+        let mut waited = self.waited();
+        if let Waited::By(readers) = *waited {
+            *waited = match readers {
+                0 | 1 => Waited::NobodySince(now_epoch_ms()),
+                _ => Waited::By(readers - 1),
+            };
+        }
     }
 
-    /// Whether the read should go on. The one place that gives up a read nobody took up again, in
-    /// one step with [`Self::wait_again`], so nobody joins a read that is ending.
+    /// Whether the read should go on. The one place that gives up a read nobody took up again,
+    /// under the same lock as [`Self::join`], so nobody joins a read that is ending.
     fn go_on(&self) -> bool {
         self.moved();
-        let waited = self.waited.load(Ordering::SeqCst);
-        if waited == WAITED_FOR {
-            return true;
+        let mut waited = self.waited();
+        match *waited {
+            Waited::By(_) => true,
+            Waited::NobodySince(since)
+                if now_epoch_ms() - since <= NOBODY_WAITS_FOR.as_millis() as i64 =>
+            {
+                true
+            }
+            Waited::NobodySince(_) | Waited::GivenUp => {
+                *waited = Waited::GivenUp;
+                false
+            }
         }
-        waited != GIVEN_UP
-            && (now_epoch_ms() - waited <= NOBODY_WAITS_FOR.as_millis() as i64
-                || self
-                    .waited
-                    .compare_exchange(waited, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst)
-                    .is_err())
     }
 }
 
@@ -159,8 +188,6 @@ pub(crate) async fn read_for_one<R: Send + 'static>(
 /// One running read.
 struct Running<V> {
     progress: Arc<ReadProgress>,
-    /// How many wait for it; changed only under the lock of [`OneRead::running`].
-    waiting: usize,
     answer: watch::Receiver<Option<Arc<V>>>,
 }
 
@@ -191,18 +218,15 @@ where
         &'static self,
         key: K,
         work: impl FnOnce() -> V + Send + 'static,
-    ) -> Reader<K, V> {
+    ) -> Reader<V> {
         let mut running = self.running();
-        if let Some(read) = running.get_mut(&key) {
+        if let Some(read) = running.get(&key) {
             let moving = read
                 .progress
                 .still_for_ms()
                 .is_none_or(|still| still <= STUCK_AFTER.as_millis() as i64);
-            if moving && read.progress.wait_again() {
-                read.waiting += 1;
+            if moving && read.progress.join() {
                 return Reader {
-                    reads: self,
-                    key,
                     progress: Arc::clone(&read.progress),
                     answer: read.answer.clone(),
                 };
@@ -215,14 +239,11 @@ where
             key.clone(),
             Running {
                 progress: Arc::clone(&progress),
-                waiting: 1,
                 answer: answer.clone(),
             },
         );
         drop(running);
         let reader = Reader {
-            reads: self,
-            key: key.clone(),
             progress: Arc::clone(&progress),
             answer,
         };
@@ -271,14 +292,12 @@ impl<K: Eq + Hash + 'static, V: 'static> Drop for Finished<K, V> {
 }
 
 /// Somebody waiting for a running read. Dropping it stops waiting.
-pub(crate) struct Reader<K: Eq + Hash + 'static, V: 'static> {
-    reads: &'static OneRead<K, V>,
-    key: K,
+pub(crate) struct Reader<V> {
     progress: Arc<ReadProgress>,
     answer: watch::Receiver<Option<Arc<V>>>,
 }
 
-impl<K: Eq + Hash + 'static, V: 'static> Reader<K, V> {
+impl<V> Reader<V> {
     pub(crate) fn progress(&self) -> Arc<ReadProgress> {
         Arc::clone(&self.progress)
     }
@@ -290,23 +309,9 @@ impl<K: Eq + Hash + 'static, V: 'static> Reader<K, V> {
     }
 }
 
-impl<K: Eq + Hash + 'static, V: 'static> Drop for Reader<K, V> {
+impl<V> Drop for Reader<V> {
     fn drop(&mut self) {
-        let mut running = self
-            .reads
-            .running
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match running.get_mut(&self.key) {
-            Some(read) if Arc::ptr_eq(&read.progress, &self.progress) => {
-                read.waiting = read.waiting.saturating_sub(1);
-                if read.waiting == 0 {
-                    read.progress.nobody_waits();
-                }
-            }
-            // It has ended, or another took its place: nobody can take this one up again.
-            _ => self.progress.nobody_waits(),
-        }
+        self.progress.leave();
     }
 }
 
