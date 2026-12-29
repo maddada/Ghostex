@@ -22,13 +22,12 @@ use std::time::{Duration, Instant};
 use ghostex_islands_core::{ContentId, TileId};
 use gpui::{
     AnyElement, App, Bounds, Context, EntityId, GroupPicture, Hsla, IntoElement as _, Pixels, Size,
-    StyleRefinement, Styled as _, Subscription, Task, Window, canvas, div,
+    Styled as _, Subscription, Task, Window, canvas, div, pictured,
 };
 
 use super::bar::BarLook;
 use super::body::Body;
 use super::stage::IslandsStage;
-use crate::GhostexGpuiApp;
 use crate::app::helpers::{chrome_ink, workspace_column_background};
 use crate::app::screenshot_mode::screenshot_mode_on;
 
@@ -142,15 +141,10 @@ fn same_size(a: Size<Pixels>, b: Size<Pixels>) -> bool {
     off.width.as_f32().abs() < 0.5 && off.height.as_f32().abs() < 0.5
 }
 
-/// The view itself, as the strip has it at rest.
+/// The view itself, as the strip has it at rest. Its card's border covers the edge of it, and a view
+/// that is cut off can only be pictured off the screen if it was drawn by `pictured`.
 fn live(body: &Body) -> AnyElement {
-    match body {
-        Body::Chat(chat) => GhostexGpuiApp::cached_native_chat(chat.clone()).into_any_element(),
-        body => body
-            .view()
-            .cached(StyleRefinement::default().size_full())
-            .into_any_element(),
-    }
+    body.host(pictured(body.view()).into_any_element())
 }
 
 /// Whether laying it out would show something. A terminal is laid out once before it is attached,
