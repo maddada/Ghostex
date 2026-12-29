@@ -3,7 +3,17 @@
 //! shared/account-usage-windows.ts (deleted 2026-10-01), shared/account-display.ts (deleted 2026-10-01) (Hide emails) and
 //! shared/reset-countdown.ts (deleted 2026-10-01).
 use super::super::super::catalog::{module, settings_catalog};
+use chrono::Datelike as _;
 use serde_json::Value;
+
+/// The short weekdays from Monday on, translated where [`day_and_time`] shows one.
+const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// "Fri 21:29", with the day in the app's language.
+pub(super) fn day_and_time(at: chrono::DateTime<chrono::Local>) -> String {
+    let day = WEEKDAYS[at.weekday().num_days_from_monday() as usize];
+    format!("{} {}", ghostex_i18n::tr(day), at.format("%-H:%M"))
+}
 
 /// The providers whose accounts run sessions: they have rules and a helper tool.
 pub(crate) const PROVIDERS: [&str; 2] = ["claude", "codex"];
@@ -98,13 +108,18 @@ impl UsageWindow {
         })
     }
 
-    /// [`Self::reset_text`] without its words: "2h 14m", "Thu 9:00" or "now".
+    /// [`Self::reset_text`] without its words: "2h 14m", "Thu 9:00" (the day in the app's
+    /// language) or "now".
     pub(crate) fn reset_time(&self) -> Option<String> {
         let text = self.reset_text()?;
-        let time = text
-            .strip_prefix("resets in ")
-            .or_else(|| text.strip_prefix("resets "));
-        Some(time.unwrap_or(&text).to_string())
+        if let Some(time) = text.strip_prefix("resets in ") {
+            return Some(time.to_string());
+        }
+        if text == "resets now" {
+            return Some("now".to_string());
+        }
+        let at = chrono::DateTime::parse_from_rfc3339(self.resets_at.as_deref()?).ok()?;
+        Some(day_and_time(at.with_timezone(&chrono::Local)))
     }
 
     /// The window's short name: `5h`, `7d`, `Fable`, `<Model> 7d`, or `<n>h` / `<n>d` from its
