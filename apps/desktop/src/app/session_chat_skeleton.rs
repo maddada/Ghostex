@@ -103,11 +103,7 @@ fn session_chat_skeleton(p: &ChatAppearance, glass: bool) -> AnyElement {
                             .truncate()
                             .child(ghostex_gx_chat_core::composer::policy::desktop_composer_placeholder(
                                 ghostex_gx_chat_core::composer::policy::DESKTOP_COMPOSER_PLACEHOLDER,
-                                crate::shared_settings::shared_sidebar_settings_snapshot()
-                                    .object()
-                                    .get("chatTabQueues")
-                                    .and_then(serde_json::Value::as_bool)
-                                    != Some(false),
+                                crate::app::native_chat::keyboard::tab_queues(),
                             )))
                         .child(div().h(px(28.0 * s)).flex().items_center().justify_between()
                             .child(div().w(px(52.0 * s)).h(px(10.0 * s)).rounded_full().bg(p.primary.opacity(0.24)))
