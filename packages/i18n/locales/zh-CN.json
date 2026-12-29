@@ -10846,5 +10846,8 @@
  "What keeps you on Classic?": "是什么让你留在“经典”？",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "你的聊天并排显示，不再藏在标签页后面，文件、更改和网页就在旁边。",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "你的文字将在 GitHub 上公开，并附上你的 Ghostex 版本和系统。不会发送其他内容。",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切换后，你的聊天、项目、空间、固定项和设置都会保留。在“经典”移除之前，你可以随时返回：在 设置 > Flow 中关闭 Flow。"
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切换后，你的聊天、项目、空间、固定项和设置都会保留。在“经典”移除之前，你可以随时返回：在 设置 > Flow 中关闭 Flow。",
+ "{name} (turned off)": "{name}（已关闭）",
+ "Unavailable ({name})": "不可用（{name}）",
+ "Default ({name})": "默认（{name}）"
 }

@@ -10841,5 +10841,8 @@
  "What keeps you on Classic?": "Co trzyma Cię w oknie Klasyczny?",
  "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Czaty są obok siebie zamiast na kartach, a obok nich pliki, zmiany i strony internetowe.",
  "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Twój tekst będzie publiczny na GitHubie, razem z wersją Ghostex i Twoim systemem. Nic więcej nie jest wysyłane.",
- "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Po zmianie zostają Twoje czaty, projekty, przestrzenie, przypięcia i ustawienia. Dopóki okno Klasyczny istnieje, możesz wrócić: wyłącz Flow w Ustawienia > Flow."
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Po zmianie zostają Twoje czaty, projekty, przestrzenie, przypięcia i ustawienia. Dopóki okno Klasyczny istnieje, możesz wrócić: wyłącz Flow w Ustawienia > Flow.",
+ "{name} (turned off)": "{name} (wyłączony)",
+ "Unavailable ({name})": "Niedostępny ({name})",
+ "Default ({name})": "Domyślny ({name})"
 }

@@ -85,7 +85,7 @@ impl RowNote {
 }
 
 /// A phrase in the middle of a line; only its first letter, since German nouns keep theirs.
-fn lower_first(text: &str) -> String {
+pub(super) fn lower_first(text: &str) -> String {
     let mut letters = text.chars();
     letters
         .next()
