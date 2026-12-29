@@ -19,8 +19,8 @@ use crate::session::fold::{fold_state, FoldedSnapshot, StateCarrier};
 use crate::session::frame_publish::{side_state_moves, FrameIdentity};
 use crate::session::pagination::{page_has_more, PageBoundary};
 use crate::session::reads::{
-    arm_read_deadline, expire_overdue_reads, fail_read, inside_seed_window, issue_read, parse_read,
-    request_resync, schedule_resync_follow_up, schedule_seed_retry, take_read,
+    arm_read_deadline, asking, expire_overdue_reads, fail_read, inside_seed_window, issue_read,
+    parse_read, request_resync, schedule_resync_follow_up, schedule_seed_retry, take_read,
 };
 use crate::session::stream::{
     accept_authoritative_frame, accept_sequenced_frame, snapshot_is_stale, Verdict,
@@ -1165,7 +1165,8 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if state.core.timer_fired(TIMER_READ_DEADLINE) {
         effects.extend(expire_overdue_reads(state, context));
     }
-    if state.core.timer_fired(TIMER_SEED_RETRY) {
+    // A read that is still open brings the rows, or arms the next try itself when it fails.
+    if state.core.timer_fired(TIMER_SEED_RETRY) && !asking(state) {
         // Once a frame has landed the transcript is on screen, and the seed is asked again only
         // for the agent (`reads::fail_read`): one row is enough.
         effects.push(if state.messages.position.frame_arrived {
@@ -1175,12 +1176,22 @@ fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         });
     }
     // A light seed's fallback has nothing to bring once a frame has landed.
-    if state
-        .core
-        .timer_fired(crate::session::constants::TIMER_LIGHT_SEED_FALLBACK)
-        && !state.messages.position.frame_arrived
-    {
-        effects.push(issue_read(state, context, ReadKind::Seed, None));
+    let fallback = crate::session::constants::TIMER_LIGHT_SEED_FALLBACK;
+    if state.core.timer_fired(fallback) && !state.messages.position.frame_arrived {
+        if !asking(state) {
+            // After a light seed that failed, the retry it armed is the one that asks.
+            if !state.core.timers.is_armed(TIMER_SEED_RETRY) {
+                effects.push(issue_read(state, context, ReadKind::Seed, None));
+            }
+        } else if state.messages.reads.iter().any(|read| read.light) {
+            // Not even the one row was answered yet: a second read only adds to what keeps that
+            // computer busy.
+            state.core.timers.arm(
+                fallback,
+                context.now_ms,
+                crate::session::constants::LIGHT_SEED_GRACE_MS as f64,
+            );
+        }
     }
     if state.core.timer_fired(TIMER_RESYNC_RETRY) {
         effects.extend(request_resync(state, context));
@@ -1232,6 +1243,11 @@ fn stall_watchdog(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if now - state.messages.last_frame_at_ms <= STALL_THRESHOLD_MS
         || now - state.messages.last_watchdog_resync_at_ms <= STALL_THRESHOLD_MS
     {
+        return Vec::new();
+    }
+    // A computer that does not answer is asked by the read that is still open, or on the retry's
+    // own pauses, which grow past this one.
+    if asking(state) || state.core.timers.is_armed(TIMER_RESYNC_RETRY) {
         return Vec::new();
     }
     // Stamped before the call: a read that succeeds but answers with the same stale tail leaves

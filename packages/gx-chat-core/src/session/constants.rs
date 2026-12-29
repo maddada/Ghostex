@@ -36,17 +36,27 @@ pub const LIGHT_SEED_UNFOLLOWED_GRACE_MS: u64 = 250;
 pub const UNREACHABLE_RETRY_DELAY_MS: u64 = 2_000;
 
 /// The session reads' retry ladder while the service is not answering: the user's 2 s for the
-/// first ten seconds (a restarting gxserver is back inside that), then backing off to 15 s.
+/// first ten seconds (a restarting gxserver is back inside that), then backing off to 30 s. Each
+/// chat waits up to a quarter less ([`spread_ms`]).
 ///
 /// CDXC:SessionChat 2026-10-31 WHY:
 /// GitHub #361: a remote machine whose tunnel was down or crawling logged 1,355 failed
 /// `readSessionChat` calls in an hour, one every 2 s per open remote chat, each one more load on
 /// the link that was already failing. The 2026-10-08 decision above is kept for the first ten
-/// seconds, which covers a gxserver restart (about 2 s); after that the retries back off, and the
-/// next one still comes within 15 s of the service answering again. Any answer starts the ladder
-/// over. Question sends keep their own flat [`UNREACHABLE_RETRY_DELAY_MS`].
-pub const UNREACHABLE_RETRY_DELAYS_MS: [u64; 8] =
-    [2_000, 2_000, 2_000, 2_000, 2_000, 4_000, 8_000, 15_000];
+/// seconds, which covers a gxserver restart (about 2 s); after that the retries back off. Any
+/// answer starts the ladder over. Question sends keep their own flat
+/// [`UNREACHABLE_RETRY_DELAY_MS`], and a sent message waits no longer than
+/// [`SEND_RETRY_MAX_DELAY_MS`].
+///
+/// CDXC:SessionChat 2026-12-29 WHY: 15 s and the same steps in every chat meant that 28 open panes
+/// asked a gxserver that could not keep up all at once, four times a minute.
+pub const UNREACHABLE_RETRY_DELAYS_MS: [u64; 9] = [
+    2_000, 2_000, 2_000, 2_000, 2_000, 4_000, 8_000, 15_000, 30_000,
+];
+/// Where the ladder goes on after a read that was open for [`READ_TIMEOUT_MS`] or longer: at 15 s.
+/// The 2 s steps are for a gxserver that is starting again, which refuses at once.
+pub const SILENT_READ_STEP: u32 = 7;
+pub const SEND_RETRY_MAX_DELAY_MS: u64 = 15_000;
 
 /// A resync read answers from a stream position captured before it, so frames landing while it is
 /// in flight can outrun its result. One paced follow-up covers those bytes; the cap stops a
@@ -54,9 +64,20 @@ pub const UNREACHABLE_RETRY_DELAYS_MS: [u64; 8] =
 pub const RESYNC_FOLLOW_UP_DELAY_MS: u64 = 250;
 pub const MAX_RESYNC_FOLLOW_UPS: u32 = 4;
 
-/// The read deadline. It does not cancel the request, it settles the state machine: a read that
-/// never resolves would otherwise pin the resync flight and freeze every later gap verdict.
+/// How long a read may take before the chat says that its computer does not answer. A history page
+/// is given up then; the seed and the resync read stay open until [`READ_ENDS_MS`].
 pub const READ_TIMEOUT_MS: u64 = 30_000;
+
+/// When the seed or the resync read is given up for good. The state machine settles then, whatever
+/// the host does: a read that never resolves would otherwise pin the resync flight and freeze
+/// every later gap verdict. Past the 60 s of silence after which the desktop ends the request
+/// itself (`request_timeout` in apps/desktop/src/app/native_chat/rpc.rs).
+///
+/// CDXC:SessionChat 2026-12-29 WHY: both were given up after 30 s and asked again, although the
+/// request itself was still open. A computer that needed 40 s for a chat got a second request for
+/// it each time, and its answer to the first was thrown away. A chat has one read open at a time
+/// now, and an answer that comes late is used.
+pub const READ_ENDS_MS: u64 = 75_000;
 
 /// A resync read that fails, including by timeout, must keep retrying: nothing else re-reads, and
 /// the gap that asked for it has already been consumed.
@@ -160,6 +181,15 @@ pub fn not_found_retry_delay_ms(attempt: u32) -> u64 {
         .get(attempt as usize)
         .copied()
         .unwrap_or(NOT_FOUND_RETRY_FIXED_DELAY_MS)
+}
+
+/// `delay_ms` less up to a quarter, always the same share for the same chat: many chats that lost
+/// one computer at the same moment do not all ask it again at the same moment.
+pub fn spread_ms(session_id: &str, delay_ms: u64) -> u64 {
+    let share = session_id.bytes().fold(0u32, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(byte.into())
+    }) % 256;
+    delay_ms - delay_ms * u64::from(share) / 1024
 }
 
 /// The unanswered-read retry delay for `attempt`, zero-based; the last step repeats.
