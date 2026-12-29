@@ -373,7 +373,7 @@ fn number_range(key: &str) -> Option<NumberRange> {
 }
 
 fn value_type(key: &str, has_options: bool) -> ValueType {
-    match default_value(key) {
+    match crate::new_chats_open_in::named_default(key).or_else(|| default_value(key)) {
         None => ValueType::Ui,
         Some(J::Bool(_)) => ValueType::Boolean,
         Some(J::Num(_)) => ValueType::Number,
@@ -415,7 +415,7 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         default: if value_type == ValueType::Ui {
             None
         } else {
-            default_value(row.key)
+            crate::new_chats_open_in::named_default(row.key).or_else(|| default_value(row.key))
         },
         options: row.options.clone(),
         range: if value_type == ValueType::Number {

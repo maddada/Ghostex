@@ -235,7 +235,7 @@ impl UpdatesTab {
             // Another computer's item is finished on that computer, reached from Settings > Devices.
             _ if other_computer => SettingsTabId::Remote,
             // The Easy Connect helper (server/src/updates/items.rs) lives on Settings > Devices >
-            // Pairing & access.
+            // Ways to connect.
             _ if item["id"] == "easyConnect" => SettingsTabId::DevicesPairing,
             Some("extension") => SettingsTabId::Extensions,
             Some("agent") => SettingsTabId::Agents,

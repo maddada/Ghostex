@@ -234,6 +234,7 @@ pub(super) fn parse_transcript(
     agent: SessionChatTranscriptAgent,
     source_path: &Path,
     lines: &[String],
+    pictures: crate::session_chat::DecodePictures,
 ) -> ParsedTranscript {
     let mut builder = TranscriptBuilder::new();
     /*
@@ -283,7 +284,9 @@ pub(super) fn parse_transcript(
                 parse_freebuff_record(&mut builder, line)
             }
             SessionChatTranscriptAgent::Dsh => parse_dsh_record(&mut builder, line),
-            SessionChatTranscriptAgent::CommandCode => parse_commandcode_record(&mut builder, line),
+            SessionChatTranscriptAgent::CommandCode => {
+                parse_commandcode_record(&mut builder, line, pictures)
+            }
             SessionChatTranscriptAgent::OpenCode => parse_opencode_record(&mut builder, line),
             SessionChatTranscriptAgent::Muse => {
                 if let Some(message) = crate::session_chat_muse::decode_line(line, "muse") {

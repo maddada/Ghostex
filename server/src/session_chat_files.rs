@@ -2,6 +2,7 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use serde_json::{json, Value};
@@ -348,17 +349,53 @@ pub(crate) fn write_session_chat_image(
 /// other picture (`readSessionChatImage`), on every client. The name comes from the bytes, so
 /// reading the transcript again finds the file it wrote the first time instead of writing another.
 pub(crate) fn tool_picture_path(base64_data: &str) -> Option<std::path::PathBuf> {
-    kept_picture_path(base64_data, "tool")
+    kept_picture_path(base64_data, "tool", true)
+}
+
+/// [`tool_picture_path`] without creating a new file: returns the path only if it is already kept
+/// on disk.
+pub(crate) fn existing_tool_picture_path(base64_data: &str) -> Option<std::path::PathBuf> {
+    kept_picture_path(base64_data, "tool", false)
 }
 
 /// Where a picture pasted straight into Claude Code (a base64 block in its transcript) is kept:
 /// [`tool_picture_path`]'s file, named `ghostex-paste-…` so it reads "Pasted image" like a
 /// picture pasted in Ghostex (gx-chat-core `transcript/images.rs` `image_label`).
 pub(crate) fn pasted_picture_path(base64_data: &str) -> Option<std::path::PathBuf> {
-    kept_picture_path(base64_data, "ghostex-paste")
+    kept_picture_path(base64_data, "ghostex-paste", true)
 }
 
-fn kept_picture_path(base64_data: &str, prefix: &str) -> Option<std::path::PathBuf> {
+/// [`pasted_picture_path`] without creating a new file: returns the path only if it is already
+/// kept on disk.
+pub(crate) fn existing_pasted_picture_path(base64_data: &str) -> Option<std::path::PathBuf> {
+    kept_picture_path(base64_data, "ghostex-paste", false)
+}
+
+static SAVED_PICTURE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic counter incremented whenever [`kept_picture_path`] writes a new picture file into
+/// `<data>/i/`. Caches holding `ExistingOnly` results compare against this so opening a chat
+/// invalidates stale `ExistingOnly` views without re-stat'ing the directory on every hit.
+pub(crate) fn saved_picture_generation() -> u64 {
+    SAVED_PICTURE_GENERATION.load(Ordering::Acquire)
+}
+
+/// Whether `path` names a transcript-extracted picture file (`tool-…` or `ghostex-paste-…`) kept
+/// inside this Ghostex instance's `<data>/i/` directory.
+pub(crate) fn is_extracted_picture_path(path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    if !name.starts_with("tool-") && !name.starts_with("ghostex-paste-") {
+        return false;
+    }
+    let directory = ghostex_paths::GhostexPaths::resolve().data_dir.join("i");
+    path.parent()
+        .is_some_and(|parent| parent == directory.as_path())
+}
+
+fn kept_picture_path(base64_data: &str, prefix: &str, create: bool) -> Option<std::path::PathBuf> {
     use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
     use sha2::{Digest, Sha256};
     let base64_data = base64_data.trim();
@@ -375,6 +412,9 @@ fn kept_picture_path(base64_data: &str, prefix: &str) -> Option<std::path::PathB
     {
         return Some(kept);
     }
+    if !create {
+        return None;
+    }
     let bytes = BASE64_STANDARD.decode(base64_data).ok()?;
     if bytes.is_empty() || bytes.len() > SESSION_CHAT_IMAGE_MAX_BYTES {
         return None;
@@ -389,6 +429,7 @@ fn kept_picture_path(base64_data: &str, prefix: &str) -> Option<std::path::PathB
         let _ = std::fs::remove_file(&partial);
         return None;
     }
+    SAVED_PICTURE_GENERATION.fetch_add(1, Ordering::Release);
     Some(path)
 }
 
