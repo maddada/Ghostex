@@ -29,7 +29,7 @@ type Key = (String, String);
 /// How many a chat keeps, and for how long: a turn can take an hour.
 const KEPT: usize = 30;
 const KEPT_MS: i64 = 60 * 60 * 1000;
-/// How far back an idle chat is looked at.
+/// How far back an idle chat is looked at, and what went to another conversation.
 const SLACK_MS: i64 = 20_000;
 
 #[derive(Clone)]
@@ -124,6 +124,9 @@ pub(crate) struct Before {
     pub(crate) stopped: bool,
     /// What was handed over from here on may still be in the agent's memory.
     from_ms: i64,
+    /// What was handed over from here on counts whatever conversation it names: the chat learns the
+    /// id of a new one a moment later.
+    recent_ms: i64,
 }
 
 impl Before {
@@ -138,7 +141,7 @@ impl Before {
             && !crate::session_chat_queue_runtime::agent_is_busy(session).await;
         Self {
             from_ms: match idle {
-                true => chrono::Utc::now().timestamp_millis() - SLACK_MS,
+                true => all.recent_ms,
                 false => 0,
             },
             ..all
@@ -151,6 +154,7 @@ impl Before {
         Self {
             stopped: mark == Some(&Value::Bool(true)),
             from_ms: 0,
+            recent_ms: chrono::Utc::now().timestamp_millis() - SLACK_MS,
         }
     }
 }
@@ -177,7 +181,8 @@ pub(crate) fn bring_back(
     }
     let now = Conversation::of(session);
     for one in handed {
-        if one.at_ms < before.from_ms || !one.went_to.is(&now) || had(&one.text) {
+        let elsewhere = !one.went_to.is(&now) && one.at_ms < before.recent_ms;
+        if one.at_ms < before.from_ms || elsewhere || had(&one.text) {
             continue;
         }
         let waits = queue::read_snapshot(db, &key.0, &key.1)?

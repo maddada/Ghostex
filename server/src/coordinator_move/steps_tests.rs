@@ -824,10 +824,15 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
         gives(&lead, "/home/plan.md, please read it", long);
         is(&old, &lead, "agentSessionId", json!("c1"));
         gives(&lead, "Cut the wood", long);
+        gives(&lead, "Oil the wood", 2_000);
         is(&old, &lead, "agentSessionId", json!("c2"));
         gives(&lead, "Sand the wood", long);
         back(&old, &lead, true).expect("back");
-        let there = ["/home/plan.md, please read it", "Sand the wood"];
+        let there = [
+            "/home/plan.md, please read it",
+            "Oil the wood",
+            "Sand the wood",
+        ];
         assert_eq!(marked(&old, &lead), there, "{activity}");
     }
 
