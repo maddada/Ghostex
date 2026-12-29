@@ -10898,5 +10898,17 @@
   "{made} of {count} were made.": "已生成 {made} 张，共 {count} 张。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今天 {spent} / {limit}"
+  "{spent} of {limit} today": "今天 {spent} / {limit}",
+  "Generation failed": "生成失败",
+  "From {computer}": "来自 {computer}",
+  "Model: {model}": "模型：{model}",
+  "Cost: {cost}": "费用：{cost}",
+  "Origin computer: {computer}": "生成于：{computer}",
+  "The first model couldn't make it: {why}": "第一个模型无法生成：{why}",
+  "The first model couldn't make it, so the second one did: {why}": "第一个模型无法生成，因此由第二个模型生成：{why}",
+  "Error: {error}": "错误：{error}",
+  "Path: {path}": "路径：{path}",
+  "Reuse prompt": "再次使用文本",
+  "Saved in your pictures, videos and sounds.": "已保存到你的图片、视频和声音中。",
+  "{price} / 1,000 letters": "{price} / 1,000 字符"
 }

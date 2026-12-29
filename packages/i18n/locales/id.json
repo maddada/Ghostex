@@ -10891,5 +10891,17 @@
   "{made} of {count} were made.": "{made} dari {count} berhasil dibuat.",
   "{now} of {most}": "{now} dari {most}",
   "{spent} of {limit}": "{spent} dari {limit}",
-  "{spent} of {limit} today": "{spent} dari {limit} hari ini"
+  "{spent} of {limit} today": "{spent} dari {limit} hari ini",
+  "Generation failed": "Gagal dibuat",
+  "From {computer}": "Dari {computer}",
+  "Model: {model}": "Model: {model}",
+  "Cost: {cost}": "Biaya: {cost}",
+  "Origin computer: {computer}": "Dibuat di: {computer}",
+  "The first model couldn't make it: {why}": "Model pertama tidak bisa membuatnya: {why}",
+  "The first model couldn't make it, so the second one did: {why}": "Model pertama tidak bisa membuatnya, jadi model kedua yang membuatnya: {why}",
+  "Error: {error}": "Kesalahan: {error}",
+  "Path: {path}": "Lokasi: {path}",
+  "Reuse prompt": "Pakai lagi teksnya",
+  "Saved in your pictures, videos and sounds.": "Disimpan di gambar, video, dan suara Anda.",
+  "{price} / 1,000 letters": "{price} / 1.000 huruf"
 }

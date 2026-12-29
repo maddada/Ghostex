@@ -2904,7 +2904,7 @@
  "Spend is hidden while Broadcast mode is on.": "O gasto fica oculto enquanto o modo Broadcast está ativado.",
  "Spending guardrails & gallery": "Proteções de gastos e galeria",
  "Split back into projects": "Separar de volta em projetos",
- "Square": "Square",
+ "Square": "Quadrado",
  "Standing rule": "Regra permanente",
  "Standing rules": "Regras permanentes",
  "Standing rules and memory notes stay private to this coordinator. Profiles never include standing rules or memory.": "As regras permanentes e as notas de memória ficam privadas deste coordenador. Os perfis nunca incluem regras permanentes nem memória.",
@@ -10892,5 +10892,17 @@
   "{made} of {count} were made.": "{made} de {count} foram criadas.",
   "{now} of {most}": "{now} de {most}",
   "{spent} of {limit}": "{spent} de {limit}",
-  "{spent} of {limit} today": "{spent} de {limit} hoje"
+  "{spent} of {limit} today": "{spent} de {limit} hoje",
+  "Generation failed": "Falha ao gerar",
+  "From {computer}": "De {computer}",
+  "Model: {model}": "Modelo: {model}",
+  "Cost: {cost}": "Custo: {cost}",
+  "Origin computer: {computer}": "Criado em: {computer}",
+  "The first model couldn't make it: {why}": "O primeiro modelo não conseguiu criar: {why}",
+  "The first model couldn't make it, so the second one did: {why}": "O primeiro modelo não conseguiu criar, então o segundo criou: {why}",
+  "Error: {error}": "Erro: {error}",
+  "Path: {path}": "Caminho: {path}",
+  "Reuse prompt": "Reutilizar o texto",
+  "Saved in your pictures, videos and sounds.": "Salvo nas suas imagens, vídeos e sons.",
+  "{price} / 1,000 letters": "{price} / 1.000 letras"
 }

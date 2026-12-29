@@ -10893,5 +10893,17 @@
   "{made} of {count} were made.": "{count} taneden {made} tanesi oluşturuldu.",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "bugün {spent} / {limit}"
+  "{spent} of {limit} today": "bugün {spent} / {limit}",
+  "Generation failed": "Oluşturulamadı",
+  "From {computer}": "Kaynak: {computer}",
+  "Model: {model}": "Model: {model}",
+  "Cost: {cost}": "Maliyet: {cost}",
+  "Origin computer: {computer}": "Oluşturulduğu bilgisayar: {computer}",
+  "The first model couldn't make it: {why}": "İlk model oluşturamadı: {why}",
+  "The first model couldn't make it, so the second one did: {why}": "İlk model oluşturamadı, bu yüzden ikincisi oluşturdu: {why}",
+  "Error: {error}": "Hata: {error}",
+  "Path: {path}": "Yol: {path}",
+  "Reuse prompt": "Metni yeniden kullan",
+  "Saved in your pictures, videos and sounds.": "Resimlerinize, videolarınıza ve seslerinize kaydedildi.",
+  "{price} / 1,000 letters": "{price} / 1.000 harf"
 }

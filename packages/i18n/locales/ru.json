@@ -10895,5 +10895,17 @@
   "{made} of {count} were made.": "Создано {made} из {count}.",
   "{now} of {most}": "{now} из {most}",
   "{spent} of {limit}": "{spent} из {limit}",
-  "{spent} of {limit} today": "{spent} из {limit} сегодня"
+  "{spent} of {limit} today": "{spent} из {limit} сегодня",
+  "Generation failed": "Не удалось создать",
+  "From {computer}": "С {computer}",
+  "Model: {model}": "Модель: {model}",
+  "Cost: {cost}": "Стоимость: {cost}",
+  "Origin computer: {computer}": "Создано на: {computer}",
+  "The first model couldn't make it: {why}": "Первая модель не смогла это создать: {why}",
+  "The first model couldn't make it, so the second one did: {why}": "Первая модель не смогла это создать, поэтому это сделала вторая: {why}",
+  "Error: {error}": "Ошибка: {error}",
+  "Path: {path}": "Путь: {path}",
+  "Reuse prompt": "Использовать текст снова",
+  "Saved in your pictures, videos and sounds.": "Сохранено в ваших картинках, видео и звуках.",
+  "{price} / 1,000 letters": "{price} / 1000 знаков"
 }

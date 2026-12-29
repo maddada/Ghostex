@@ -10893,5 +10893,17 @@
   "{made} of {count} were made.": "Se crearon {made} de {count}.",
   "{now} of {most}": "{now} de {most}",
   "{spent} of {limit}": "{spent} de {limit}",
-  "{spent} of {limit} today": "{spent} de {limit} hoy"
+  "{spent} of {limit} today": "{spent} de {limit} hoy",
+  "Generation failed": "Error al generar",
+  "From {computer}": "De {computer}",
+  "Model: {model}": "Modelo: {model}",
+  "Cost: {cost}": "Coste: {cost}",
+  "Origin computer: {computer}": "Creado en: {computer}",
+  "The first model couldn't make it: {why}": "El primer modelo no pudo crearlo: {why}",
+  "The first model couldn't make it, so the second one did: {why}": "El primer modelo no pudo crearlo, así que lo hizo el segundo: {why}",
+  "Error: {error}": "Error: {error}",
+  "Path: {path}": "Ruta: {path}",
+  "Reuse prompt": "Reutilizar el texto",
+  "Saved in your pictures, videos and sounds.": "Guardado en tus imágenes, vídeos y sonidos.",
+  "{price} / 1,000 letters": "{price} / 1000 letras"
 }

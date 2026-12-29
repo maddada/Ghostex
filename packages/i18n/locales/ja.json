@@ -10896,5 +10896,17 @@
   "{made} of {count} were made.": "{count}枚中 {made}枚を作成しました。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今日 {spent} / {limit}"
+  "{spent} of {limit} today": "今日 {spent} / {limit}",
+  "Generation failed": "生成に失敗しました",
+  "From {computer}": "{computer} から",
+  "Model: {model}": "モデル: {model}",
+  "Cost: {cost}": "費用: {cost}",
+  "Origin computer: {computer}": "作成したコンピューター: {computer}",
+  "The first model couldn't make it: {why}": "最初のモデルでは作れませんでした: {why}",
+  "The first model couldn't make it, so the second one did: {why}": "最初のモデルでは作れなかったため、2つ目のモデルで作りました: {why}",
+  "Error: {error}": "エラー: {error}",
+  "Path: {path}": "パス: {path}",
+  "Reuse prompt": "テキストを再利用",
+  "Saved in your pictures, videos and sounds.": "画像、動画、サウンドに保存しました。",
+  "{price} / 1,000 letters": "{price} / 1,000文字"
 }

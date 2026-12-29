@@ -2956,7 +2956,7 @@
  "Spend is hidden while Broadcast mode is on.": "Les dépenses sont masquées tant que le mode Broadcast est activé.",
  "Spending guardrails & gallery": "Garde-fous de dépenses et galerie",
  "Split back into projects": "Séparer de nouveau par projet",
- "Square": "Square",
+ "Square": "Carré",
  "Standing rule": "Règle permanente",
  "Standing rules": "Règles permanentes",
  "Standing rules and memory notes stay private to this coordinator. Profiles never include standing rules or memory.": "Les règles permanentes et les notes de mémoire restent propres à ce coordinateur. Les profils n'incluent jamais les règles permanentes ni la mémoire.",
@@ -10892,5 +10892,17 @@
   "{made} of {count} were made.": "{made} sur {count} créées.",
   "{now} of {most}": "{now} sur {most}",
   "{spent} of {limit}": "{spent} sur {limit}",
-  "{spent} of {limit} today": "{spent} sur {limit} aujourd'hui"
+  "{spent} of {limit} today": "{spent} sur {limit} aujourd'hui",
+  "Generation failed": "Échec de la génération",
+  "From {computer}": "De {computer}",
+  "Model: {model}": "Modèle : {model}",
+  "Cost: {cost}": "Coût : {cost}",
+  "Origin computer: {computer}": "Créé sur : {computer}",
+  "The first model couldn't make it: {why}": "Le premier modèle n'a pas pu le créer : {why}",
+  "The first model couldn't make it, so the second one did: {why}": "Le premier modèle n'a pas pu le créer, le second s'en est donc chargé : {why}",
+  "Error: {error}": "Erreur : {error}",
+  "Path: {path}": "Chemin : {path}",
+  "Reuse prompt": "Réutiliser le texte",
+  "Saved in your pictures, videos and sounds.": "Enregistré dans vos images, vidéos et sons.",
+  "{price} / 1,000 letters": "{price} / 1 000 caractères"
 }
