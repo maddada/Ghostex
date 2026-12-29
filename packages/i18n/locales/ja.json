@@ -10853,6 +10853,8 @@
  "the other computer": "もう一方のコンピューター",
  "{name} didn't move": "{name} は移動しませんでした",
  "{name} is still moving": "{name} はまだ移動中です",
+ "Only if {computer} won't come back. Two would work at once.": "{computer} がもう戻らない場合だけにしてください。戻ると 2 つが同時に動きます。",
+ "Start it here": "ここで開始",
  "Update Ghostex on {computer} first.": "先に {computer} の Ghostex を更新してください。",
  "{computer} doesn't answer. Nothing moved.": "{computer} が応答しません。何も移動していません。",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "{computer} への接続が切れました。コーディネーターは 5 分以内にそこで作業を続けます。",

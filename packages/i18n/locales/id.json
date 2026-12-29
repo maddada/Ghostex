@@ -10848,6 +10848,8 @@
  "the other computer": "komputer lain",
  "{name} didn't move": "{name} tidak dipindahkan",
  "{name} is still moving": "{name} masih dipindahkan",
+ "Only if {computer} won't come back. Two would work at once.": "Hanya jika {computer} tidak akan kembali. Kalau tidak, dua akan bekerja sekaligus.",
+ "Start it here": "Mulai di sini",
  "Update Ghostex on {computer} first.": "Perbarui dulu Ghostex di {computer}.",
  "{computer} doesn't answer. Nothing moved.": "{computer} tidak menjawab. Tidak ada yang dipindahkan.",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "Koneksi ke {computer} terputus. Koordinator akan lanjut di sana dalam lima menit.",

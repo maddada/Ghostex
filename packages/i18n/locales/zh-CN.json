@@ -10855,6 +10855,8 @@
  "the other computer": "另一台电脑",
  "{name} didn't move": "{name} 未移动",
  "{name} is still moving": "{name} 仍在移动中",
+ "Only if {computer} won't come back. Two would work at once.": "仅当 {computer} 不会再回来时使用。否则会有两个同时工作。",
+ "Start it here": "在此处启动",
  "Update Ghostex on {computer} first.": "请先更新 {computer} 上的 Ghostex。",
  "{computer} doesn't answer. Nothing moved.": "{computer} 没有响应。未移动任何内容。",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "与 {computer} 的连接已断开。协调器会在五分钟内在那边继续工作。",

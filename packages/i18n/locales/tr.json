@@ -10850,6 +10850,8 @@
  "the other computer": "diğer bilgisayar",
  "{name} didn't move": "{name} taşınmadı",
  "{name} is still moving": "{name} hâlâ taşınıyor",
+ "Only if {computer} won't come back. Two would work at once.": "Yalnızca {computer} geri gelmeyecekse. Yoksa ikisi aynı anda çalışır.",
+ "Start it here": "Burada başlat",
  "Update Ghostex on {computer} first.": "Önce {computer} üzerindeki Ghostex'i güncelleyin.",
  "{computer} doesn't answer. Nothing moved.": "{computer} yanıt vermiyor. Hiçbir şey taşınmadı.",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "{computer} bağlantısı koptu. Koordinatör beş dakika içinde orada devam eder.",

@@ -10850,6 +10850,8 @@
  "the other computer": "el otro equipo",
  "{name} didn't move": "{name} no se movió",
  "{name} is still moving": "{name} todavía se está moviendo",
+ "Only if {computer} won't come back. Two would work at once.": "Solo si {computer} no va a volver. Si no, dos trabajarían a la vez.",
+ "Start it here": "Iniciarlo aquí",
  "Update Ghostex on {computer} first.": "Actualiza primero Ghostex en {computer}.",
  "{computer} doesn't answer. Nothing moved.": "{computer} no responde. No se ha movido nada.",
  "The connection to {computer} was lost. The coordinator goes on there within five minutes.": "Se perdió la conexión con {computer}. El coordinador continuará allí en menos de cinco minutos.",

@@ -39,7 +39,24 @@ pub(crate) struct CoordinatorMove {
 #[derive(Clone)]
 struct OnItsWay {
     name: String,
-    machine: MachineId,
+    computer: String,
+    /// None while this app doesn't know which of its computers that is.
+    machine: Option<MachineId>,
+    /// The move's id once the window was opened again for it: only then it offers to start the
+    /// coordinator here, not in the moment the connection is lost.
+    move_id: Option<String>,
+}
+
+/// The move that took this coordinator away from here and isn't over: its id and where it goes.
+fn left_here<'a>(list: &'a Value, session: &SessionKey) -> Option<(&'a str, &'a Value)> {
+    let rows = list["unfinished"].as_array()?;
+    let row = rows.iter().find(|row| {
+        row["side"] == "old"
+            && row["state"] == "released"
+            && row["projectId"] == *session.project_id
+            && row["sessionId"] == *session.session_id
+    })?;
+    Some((row["moveId"].as_str()?, &row["other"]))
 }
 
 impl CoordinatorMove {
@@ -69,6 +86,13 @@ fn machine_of(machine_id: &str) -> MachineId {
     }
 }
 
+fn lost_on_the_way() -> String {
+    tr(
+        "The connection was lost on the way. It goes on by itself when both computers are connected.",
+    )
+    .to_string()
+}
+
 impl GhostexGpuiApp {
     pub(super) fn open_move_coordinator(
         &mut self,
@@ -91,6 +115,7 @@ impl GhostexGpuiApp {
             MoveCoordinatorCommand::Move { machine_id, stop } => {
                 app.move_coordinator_to(machine_id, stop, cx)
             }
+            MoveCoordinatorCommand::StartHere => app.start_coordinator_here(cx),
             MoveCoordinatorCommand::Cancel => {
                 app.release_native_app_modal_window(GpuiAppModalKind::MoveCoordinator, cx)
             }
@@ -104,7 +129,104 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+        let looks = !about.busy;
+        let session = about.session.clone();
         self.gx_store.coordinator_move = Some(about);
+        if looks {
+            self.look_for_coordinator_on_its_way(session, cx);
+        }
+    }
+
+    /// Whether an earlier move of this coordinator still waits for the other computer. This app may
+    /// have been closed since.
+    fn look_for_coordinator_on_its_way(
+        &mut self,
+        session: SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(remote) = self.gx_store_chat_move_remote(&session.machine) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let list = ask_step(remote, json!({ "action": "list" })).await;
+            let Ok(list) = list else {
+                return;
+            };
+            let Some((move_id, other)) = left_here(&list, &session) else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let [server, project, chat, computer] =
+                    ["serverId", "projectId", "sessionId", "computer"]
+                        .map(|name| other[name].as_str().unwrap_or_default());
+                let store = this.gx_store.core.presentation();
+                let machine = store.machine_for_server_session(server, project, chat);
+                let on_its_way = OnItsWay {
+                    name: this.coordinator_known_title(&session),
+                    computer: computer.to_string(),
+                    machine,
+                    move_id: Some(move_id.to_string()),
+                };
+                if let Some(about) = (this.gx_store.coordinator_move.as_mut())
+                    .filter(|about| about.session == session && !about.busy)
+                {
+                    about.on_its_way = Some(on_its_way);
+                    about.error = Some(lost_on_the_way());
+                    this.refresh_move_coordinator(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The user's word that the other computer won't come back. Should it, the copy there goes to
+    /// sleep (server/src/coordinator_move/ledger.rs).
+    fn start_coordinator_here(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some((session, move_id)) = (self.gx_store.coordinator_move.as_ref())
+            .filter(|about| !about.busy)
+            .and_then(|about| {
+                let move_id = about.on_its_way.as_ref()?.move_id.clone()?;
+                Some((about.session.clone(), move_id))
+            })
+        else {
+            return;
+        };
+        let Some(remote) = self.gx_store_chat_move_remote(&session.machine) else {
+            let line = tr("That computer isn't connected.").to_string();
+            self.say_move_coordinator(&session, false, None, Some(line), cx);
+            return;
+        };
+        self.say_move_coordinator(&session, true, None, None, cx);
+        cx.spawn(async move |this, cx| {
+            let step = json!({ "action": "takeBack", "moveId": move_id, "forced": true });
+            let result = ask_step(remote, step).await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(_) => {
+                    let about_it = (this.gx_store.coordinator_move.as_ref())
+                        .is_some_and(|about| about.session == session);
+                    if about_it {
+                        this.gx_store.coordinator_move = None;
+                    }
+                    if about_it
+                        && this.native_app_modal_kind() == Some(GpuiAppModalKind::MoveCoordinator)
+                    {
+                        this.remove_native_app_modal_window(cx);
+                    }
+                    let focus = json!({
+                        "type": "focusSession", "sessionId": session.to_sidebar_session_id(),
+                    });
+                    this.dispatch_native_sidebar_command(focus, cx);
+                }
+                Err(error) => {
+                    this.say_move_coordinator(&session, false, None, Some(error.message), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn is_computer_connected(&self, machine: Option<&MachineId>) -> bool {
+        machine.is_some_and(|machine| self.gx_store_chat_move_remote(machine).is_some())
     }
 
     /// The sidebar's list changed: a computer came or went, a worker finished, or a coordinator that
@@ -144,19 +266,18 @@ impl GhostexGpuiApp {
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::MoveCoordinator) {
             self.remove_native_app_modal_window(cx);
         }
-        self.say_coordinator_is_there(&to.name, &to.machine, cx);
+        self.say_coordinator_is_there(&to.name, &to.computer, cx);
     }
 
     /// Nothing is left to finish between the connected computers. One that is still here was taken
     /// back.
     pub(super) fn coordinator_moves_are_finished(&mut self, cx: &mut gpui::Context<Self>) {
         self.say_coordinator_has_left(cx);
-        let both = (self.gx_store.coordinator_move.as_ref())
-            .and_then(|about| Some([&about.session.machine, &about.on_its_way.as_ref()?.machine]))
-            .is_some_and(|both| {
-                both.iter()
-                    .all(|machine| self.gx_store_chat_move_remote(machine).is_some())
-            });
+        let both = (self.gx_store.coordinator_move.as_ref()).is_some_and(|about| {
+            let there = (about.on_its_way.as_ref()).and_then(|to| to.machine.as_ref());
+            self.is_computer_connected(Some(&about.session.machine))
+                && self.is_computer_connected(there)
+        });
         // Without one of them nobody knows yet: its next connection asks again.
         if both && let Some(about) = self.gx_store.coordinator_move.as_mut() {
             about.on_its_way = None;
@@ -168,12 +289,12 @@ impl GhostexGpuiApp {
     fn say_coordinator_is_there(
         &mut self,
         name: &str,
-        machine: &MachineId,
+        computer: &str,
         cx: &mut gpui::Context<Self>,
     ) {
         let title = tr_args(
             "{name} is on {computer} now",
-            &[("name", name), ("computer", &self.computer_called(machine))],
+            &[("name", name), ("computer", computer)],
         );
         self.receive_gpui_app_toast_bridge_message(
             &json!({ "type": "toast", "level": "success", "title": title }),
@@ -223,6 +344,15 @@ impl GhostexGpuiApp {
             },
             stops: about.stops.clone(),
             busy: about.moving(),
+            start_here: (about.on_its_way.as_ref())
+                .filter(|to| !about.busy && to.move_id.is_some())
+                .filter(|to| !self.is_computer_connected(to.machine.as_ref()))
+                .map(|to| {
+                    tr_args(
+                        "Only if {computer} won't come back. Two would work at once.",
+                        &[("computer", &to.computer)],
+                    )
+                }),
             error: about.error.clone(),
         }
     }
@@ -329,7 +459,8 @@ impl GhostexGpuiApp {
                     self.dispatch_native_sidebar_command(focus, cx);
                 } else {
                     let name = self.coordinator_known_title(session);
-                    self.say_coordinator_is_there(&name, machine, cx);
+                    let computer = self.computer_called(machine);
+                    self.say_coordinator_is_there(&name, &computer, cx);
                 }
                 // Workers on a third computer hear of it, and a row that is still open closes.
                 self.finish_coordinator_moves(cx);
@@ -343,17 +474,16 @@ impl GhostexGpuiApp {
             Err(Stopped::OnItsWay) => {
                 let on_its_way = OnItsWay {
                     name: self.coordinator_known_title(session),
-                    machine: machine.clone(),
+                    computer: self.computer_called(machine),
+                    machine: Some(machine.clone()),
+                    move_id: None,
                 };
                 if let Some(about) = (self.gx_store.coordinator_move.as_mut())
                     .filter(|about| about.session == *session)
                 {
                     about.on_its_way = Some(on_its_way);
                 }
-                let line = tr(
-                    "The connection was lost on the way. It goes on by itself when both computers are connected.",
-                );
-                self.say_move_coordinator(session, false, None, Some(line.to_string()), cx);
+                self.say_move_coordinator(session, false, None, Some(lost_on_the_way()), cx);
                 self.finish_coordinator_moves(cx);
             }
         }
@@ -418,5 +548,37 @@ impl GhostexGpuiApp {
             .collect();
         same.sort_by_key(|project| project.worktree.is_some());
         same.first().map(|project| project.project_id.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_coordinator_that_was_given_away_can_be_started_here_again() {
+        let session = SessionKey {
+            machine: MachineId::Local,
+            project_id: "P1".into(),
+            session_id: "G1".into(),
+        };
+        let list = |side: &str, state: &str, chat: &str| {
+            json!({ "unfinished": [{
+                "moveId": "m1", "side": side, "state": state, "projectId": "P1", "sessionId": chat,
+                "other": { "serverId": "S2b", "computer": "Studio PC" },
+            }] })
+        };
+        let given_away = list("old", "released", "G1");
+        let (id, to) = left_here(&given_away, &session).expect("found");
+        assert_eq!((id, to["computer"].as_str()), ("m1", Some("Studio PC")));
+        // Before that it goes on by itself, and the other computer's copy isn't this one.
+        for other in [
+            list("old", "packed", "G1"),
+            list("new", "received", "G1"),
+            list("old", "released", "G2"),
+            json!({}),
+        ] {
+            assert!(left_here(&other, &session).is_none(), "{other}");
+        }
     }
 }

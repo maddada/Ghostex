@@ -47,6 +47,8 @@ pub(crate) struct MoveCoordinatorState {
     pub(crate) stops: Option<String>,
     /// The coordinator is on its way.
     pub(crate) busy: bool,
+    /// The other computer has it and is away: what starting it here all the same would mean.
+    pub(crate) start_here: Option<String>,
     pub(crate) error: Option<String>,
 }
 
@@ -56,6 +58,8 @@ pub(crate) enum MoveCoordinatorCommand {
         machine_id: String,
         stop: bool,
     },
+    /// The other computer won't come back.
+    StartHere,
     Cancel,
 }
 
@@ -106,6 +110,11 @@ impl GpuiMoveCoordinatorModalWindow {
     }
 
     fn go(&mut self, cx: &mut Context<Self>) {
+        if self.state.start_here.take().is_some() {
+            (self.host)(MoveCoordinatorCommand::StartHere, cx);
+            cx.notify();
+            return;
+        }
         if self.state.busy {
             return;
         }
@@ -153,7 +162,8 @@ impl GpuiMoveCoordinatorModalWindow {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => self.cancel(window, cx),
-            "enter" if !event.is_held => self.go(cx),
+            // Starting it here all the same takes a click.
+            "enter" if !event.is_held && self.state.start_here.is_none() => self.go(cx),
             "down" => self.step(true, cx),
             "up" => self.step(false, cx),
             _ => return,
@@ -283,7 +293,12 @@ impl Render for GpuiMoveCoordinatorModalWindow {
         if let Some(error) = self.state.error.clone() {
             body = body.child(modal_error(&p, error));
         }
+        if let Some(line) = self.state.start_here.clone() {
+            body = body.child(modal_hint(&p, line));
+        }
+        let start_here = self.state.start_here.is_some();
         let go = match (self.state.busy, self.state.stops.is_some()) {
+            _ if start_here => "Start it here",
             (true, _) => "Moving…",
             (false, true) => "Stop and move",
             (false, false) => "Move",
@@ -305,7 +320,7 @@ impl Render for GpuiMoveCoordinatorModalWindow {
                 go,
                 None,
                 ModalButtonTone::Primary,
-                self.state.busy || self.target().is_none(),
+                !start_here && (self.state.busy || self.target().is_none()),
                 |this: &mut Self, _, cx| this.go(cx),
                 cx,
             ),

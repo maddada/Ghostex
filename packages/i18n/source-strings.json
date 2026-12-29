@@ -10330,6 +10330,8 @@
  "{name} connects this computer to its others.",
  "{name} didn't move",
  "{name} is still moving",
+ "Only if {computer} won't come back. Two would work at once.",
+ "Start it here",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.",
  "{name} didn’t answer. It comes in by itself when it’s back.",
  "{name} has an older Ghostex, so both show words. Update Ghostex there to get a PIN instead.",
