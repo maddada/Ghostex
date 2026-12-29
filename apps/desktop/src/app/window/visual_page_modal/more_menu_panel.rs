@@ -26,7 +26,8 @@ use std::rc::Rc;
 /// The menu's width and inset; the narrower widths of the Snooze lengths and of More.
 pub(crate) const MENU_WIDTH: f32 = 232.0;
 pub(crate) const SUBMENU_WIDTH: f32 = 150.0;
-pub(crate) const MORE_WIDTH: f32 = 190.0;
+/// 24 of it is the room a hidden hotkey may take (`HIDDEN_HOTKEY_ROOM`), for Find in page's.
+pub(crate) const MORE_WIDTH: f32 = 214.0;
 const MENU_PADDING: f32 = 6.0;
 /// The panels' corners, which their host windows take too (`frosted_host.rs`
 /// `PAGE_WINDOW_MENU_HOST_RADIUS`).
