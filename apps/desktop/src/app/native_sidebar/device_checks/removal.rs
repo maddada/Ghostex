@@ -1,4 +1,8 @@
 //! Forget one outbound connection. Paired callers and their keys are a separate grant.
+#[cfg(not(ghostex_web))]
+use super::mesh::{end_bringing_in, look, now_ms};
+#[cfg(not(ghostex_web))]
+use super::mesh_answer::No;
 use super::*;
 
 pub(super) struct Remove {
@@ -6,6 +10,18 @@ pub(super) struct Remove {
     name: String,
     saving: bool,
     failed: bool,
+}
+
+#[cfg(not(ghostex_web))]
+impl Remove {
+    pub(super) fn saved_as(&self) -> Option<&str> {
+        self.machine["id"].as_str()
+    }
+
+    /// The user confirmed it, and it runs or stopped halfway.
+    pub(super) fn unfinished(&self) -> bool {
+        self.saving || self.failed
+    }
 }
 
 fn saved() -> Vec<Value> {
@@ -162,26 +178,20 @@ impl GhostexGpuiApp {
         }
         let id = remove.machine["id"].as_str().unwrap_or_default().to_owned();
         let list = saved();
-        let Some(idx) = unique(&list, &id).filter(|&i| list[i] == remove.machine) else {
+        if unique(&list, &id).is_none_or(|idx| list[idx] != remove.machine) {
             remove.failed = true;
             cx.notify();
             return;
-        };
+        }
         remove.saving = true;
         cx.notify();
         #[cfg(not(ghostex_web))]
-        {
-            let mut list = list;
-            list.remove(idx);
-            self.handle_gpui_app_modal_update_settings_patch_message(
-                &json!({"type":"updateSettingsPatch","source":"settings:remoteMachines","patch":{"remoteMachines":list}}),cx);
-            self.finish_forgetting(&id, saved() == list, cx);
-        }
+        self.end_then_forget(id, cx);
         // The browser may ask the desktop to display the saved record. It cannot write
         // remoteMachines via the settings API. No removal or consent travels in this request.
         #[cfg(ghostex_web)]
         {
-            let machine = list[idx].clone();
+            let machine = remove.machine.clone();
             cx.spawn(async move |app,cx|{
                 let answer=crate::app::gx_store::gx_rpc(None,"/api/dispatchRendererCommand",
                     json!({"action":"openSettings","payload":{"tab":"remote","remoteMachineId":id}})).await;
@@ -200,8 +210,51 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Ends a connect that is still running for the saved computer `id`, then forgets it: else that
+    /// connect brings the computer in right after.
     #[cfg(not(ghostex_web))]
-    fn finish_forgetting(&mut self, id: &str, ok: bool, cx: &mut Context<Self>) {
+    fn end_then_forget(&mut self, id: String, cx: &mut Context<Self>) {
+        let checks = &self.native_sidebar.checks;
+        let server = server_id(checks, &id)
+            .or_else(|| direct_row(checks, &id)?["serverId"].as_str())
+            .map(str::to_owned)
+            .or_else(|| crate::app::owner_security::re_added::first_server_id(&id));
+        No::to_removed(server.as_deref(), Some(&id)).say(cx);
+        self.main_card_without_removed(cx);
+        let before = now_ms();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |app, cx| {
+            let ended = end_bringing_in(&executor, Some(id.clone()), server.clone(), before).await;
+            let still_in = match &server {
+                Some(server) if ended.is_ok() => {
+                    let now = look(&executor, true).await;
+                    now.is_ok_and(|now| now.has(server))
+                }
+                _ => false,
+            };
+            let _ = app.update(cx, |app, cx| {
+                if let Err(error) = &ended {
+                    log::warn!("a computer wasn't removed: {error}");
+                    return app.finish_forgetting(&id, false, false, cx);
+                }
+                // Also when the page was closed meanwhile: the user confirmed it.
+                let mut list = saved();
+                if let Some(idx) = unique(&list, &id) {
+                    list.remove(idx);
+                    app.handle_gpui_app_modal_update_settings_patch_message(
+                        &json!({"type":"updateSettingsPatch","source":"settings:remoteMachines","patch":{"remoteMachines":list}}),
+                        cx,
+                    );
+                }
+                let gone = saved().iter().all(|machine| machine["id"] != id.as_str());
+                app.finish_forgetting(&id, gone, still_in, cx);
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn finish_forgetting(&mut self, id: &str, ok: bool, still_in: bool, cx: &mut Context<Self>) {
         let c = &mut self.native_sidebar.checks;
         let Some(remove) = c
             .removal
@@ -211,15 +264,11 @@ impl GhostexGpuiApp {
             return;
         };
         if ok {
-            let machine = id.to_owned();
-            cx.background_executor()
-                .spawn(async move {
-                    let _ = crate::app::owner_security::mesh_sign::change_mesh_note(|note| {
-                        note.wanted.retain(|w| w.machine.as_ref() != Some(&machine));
-                    });
-                })
-                .detach();
-            c.notice = Some(format!("Removed {} from this computer.", remove.name));
+            let mut notice = format!("Removed {} from this computer.", remove.name);
+            if still_in {
+                notice += " It is still one of your connected computers. To take it out, choose Remove… in its ⋯ menu.";
+            }
+            c.notice = Some(notice);
             c.removal = None;
             c.stale = true;
             if c.busy || c.running.is_some() {

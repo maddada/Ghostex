@@ -18,7 +18,7 @@
 //! that a program that took over gxserver could then get its own computer approved. Which mesh is
 //! the user's is theirs to say too, with its computers in view: the next version took the first
 //! one gxserver showed when a computer was paired, and added that computer to it.
-use super::mesh_answer::{note_main, note_wish};
+use super::mesh_answer::{note_main, note_wish, said_no_since};
 use super::mesh_easy::{EasyParts, off_differs, off_there, say_off};
 use super::mesh_saved::{DIFFERENT, shut_there};
 use super::*;
@@ -48,6 +48,9 @@ pub(super) type Target = Option<GpuiRemoteGxserverRequestTarget>;
 /// taken off that list or out of the mesh: "Don’t add" and a removal either come first, or say
 /// that they came too late.
 static ADDING: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
+
+/// How long a removal waits for a computer that is just being brought in.
+const ENDS_WITHIN: Duration = Duration::from_secs(50);
 
 /// One turn at a time for each computer that is being brought in: a click and the round that runs
 /// when it connects may both start, and a computer keeps only the newest place it was asked for.
@@ -179,6 +182,12 @@ impl Shown {
             .as_ref()?
             .member(self.status["mesh"]["me"].as_str()?)?;
         (me.member.end.server_id == self.server()).then_some(me)
+    }
+
+    /// The computer `server` is in the mesh.
+    pub(super) fn has(&self, server: &str) -> bool {
+        let mut members = self.mesh.iter().flat_map(|mesh| mesh.members());
+        members.any(|m| m.member.end.server_id == server)
     }
 
     /// The mesh isn't one this app started or the user called theirs here.
@@ -564,6 +573,46 @@ pub(super) struct Change {
     pub(super) card: Option<Card>,
     /// What the approved card says "Fall back to Easy Connect" becomes.
     pub(super) card_easy: Option<bool>,
+    /// When the user asked for it: a removal after that counts more.
+    pub(super) began: Instant,
+}
+
+/// Before a computer is removed: ends what was wished for it up to `before`, and waits for one that
+/// is just being signed in, so a look after this shows it in the group.
+pub(super) async fn end_bringing_in(
+    executor: &gpui::BackgroundExecutor,
+    machine: Option<String>,
+    server: Option<String>,
+    before: u64,
+) -> Result<(), String> {
+    let gone = move |w: &Wanted| {
+        let its = (machine.is_some() && w.machine == machine) || server.as_ref() == Some(&w.server);
+        its && w.at <= before
+    };
+    let ended = async {
+        let _adding = ADDING.lock().await;
+        let ended = executor.spawn(async move {
+            let Err(error) = change_mesh_note(|note| note.wanted.retain(|w| !gone(w))) else {
+                return Ok(());
+            };
+            match mesh_note() {
+                Ok(note) if note.wanted.iter().any(&gone) => Err(error),
+                Ok(_) => Ok(()),
+                // Without the key store nothing can be brought in either, and a removal has to go on.
+                Err(_) => {
+                    log::warn!("could not end bringing in a computer that is removed: {error}");
+                    Ok(())
+                }
+            }
+        });
+        ended.await
+    };
+    // Nothing goes on waiting after that.
+    let limit = executor.timer(ENDS_WITHIN);
+    match futures::future::select(Box::pin(ended), Box::pin(limit)).await {
+        futures::future::Either::Left((ended, _)) => ended,
+        futures::future::Either::Right(_) => Err("it took too long. Try again.".to_owned()),
+    }
 }
 
 impl Change {
@@ -583,6 +632,7 @@ impl Change {
             background,
             card: None,
             card_easy: None,
+            began: Instant::now(),
         })
     }
 
@@ -653,7 +703,17 @@ impl Change {
             Some(card) => {
                 params["expected"] = json!(card.server);
                 params[APPROVAL_ID_PARAM] = json!(card.id);
-                call(card.target.clone(), &card.name, params).await?
+                let took = call(card.target.clone(), &card.name, params).await?;
+                // It counts here at once, too, not only with the next round between the computers:
+                // whoever looks after this, like a removal, has to see it.
+                if card.target.is_some() && !records.is_empty() {
+                    let own = EasyParts::default();
+                    let own = json!({"action":"apply","bundle":bundle,"easy":own});
+                    if let Err(error) = self.local(own).await {
+                        log::warn!("a change for another computer isn't here yet: {error}");
+                    }
+                }
+                took
             }
         };
         Ok(after)
@@ -844,7 +904,11 @@ impl Change {
         };
         let adding = ADDING.lock().await;
         // Cancelled, chosen anew, or taken out on another computer, while this one was being asked.
-        if self.card.is_none() && !self.look_again().await?.is_wanted(wish).await? {
+        let wanted = match &self.card {
+            None => self.look_again().await?.is_wanted(wish).await?,
+            Some(_) => !said_no_since(&new.server, &new.machine, self.began),
+        };
+        if !wanted {
             return Ok(Came::No);
         }
         // Each place it never took stays in the records, and they have an end.
@@ -1073,7 +1137,7 @@ impl Change {
                 // An approved ask that fails here changed nothing, so nothing is left to finish.
                 let wish = match &self.card {
                     Some(_) => self.wish(new, like),
-                    None => self.want(new, like, Instant::now()).await?,
+                    None => self.want(new, like, self.began).await?,
                 };
                 if new.target.is_some() {
                     match self.add(new, &wish).await? {
@@ -1274,6 +1338,7 @@ impl GhostexGpuiApp {
         }
         let shown = panel.shown.clone();
         let executor = cx.background_executor().clone();
+        let pressed = Instant::now();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = async {
@@ -1289,6 +1354,7 @@ impl GhostexGpuiApp {
                         .map(|_| Done::Said(String::new()));
                 }
                 let mut change = Change::new(shown, &executor, false).await?;
+                change.began = pressed;
                 if let Operation::Add(_, _, _, Some(easy)) = &op {
                     change = change.with_easy(*easy).await?;
                 }

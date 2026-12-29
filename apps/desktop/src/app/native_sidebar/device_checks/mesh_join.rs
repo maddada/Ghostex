@@ -35,8 +35,8 @@ const HAS_OTHERS: &str = "It has others of its own. Ghostex asks about them next
 /// Computers the user let in with an Approve in this app, by the pairing key each asked with.
 static APPROVED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
-/// The user approved `request` on this computer, in this app.
-pub(crate) fn note_approved(request: &ApprovalRequest) {
+/// The user approved `request` on this computer, in this app, with a click at `pressed`.
+pub(crate) fn note_approved(request: &ApprovalRequest, pressed: Instant) {
     // A phone never comes in as a computer.
     if ghostex_gx_protocol::plain_ask::pairs_a_phone(request) {
         return super::mesh_phones::note_approved(request);
@@ -46,19 +46,16 @@ pub(crate) fn note_approved(request: &ApprovalRequest) {
     };
     let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
     approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
-    approved.push((key, Instant::now()));
+    approved.push((key, pressed));
 }
 
-/// Whether the user approved the computer with pairing key `key` here just now. Each Approve
-/// counts once.
-fn take_approved(key: &str) -> bool {
+/// When the user approved the computer with pairing key `key` here, if that was just now. Each
+/// Approve counts once.
+fn take_approved(key: &str) -> Option<Instant> {
     let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
     approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
-    let Some(found) = approved.iter().position(|(known, _)| known == key) else {
-        return false;
-    };
-    approved.remove(found);
-    true
+    let found = approved.iter().position(|(known, _)| known == key)?;
+    Some(approved.remove(found).1)
 }
 
 /// Held while a click on that switch is noted.
@@ -312,7 +309,7 @@ impl GhostexGpuiApp {
     /// The user connected `machine_id` with its code or its SSH details here.
     pub(crate) fn join_after_connecting(&mut self, machine_id: &str, cx: &mut Context<Self>) {
         connected_here(machine_id, cx);
-        self.join_once_registered(machine_id, false, cx);
+        self.join_once_registered(machine_id, None, cx);
     }
 
     /// Connect a computer opened: its "Fall back to Easy Connect" starts as it is now.
@@ -398,19 +395,27 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) {
         self.main_card.connecting(machine_id);
-        if asking_key.is_some_and(take_approved) {
+        if let Some(pressed) = asking_key.and_then(take_approved) {
             connected_here(machine_id, cx);
-            self.join_once_registered(machine_id, true, cx);
+            self.join_once_registered(machine_id, Some(pressed), cx);
         } else {
             came_by_itself(machine_id, cx);
         }
     }
 
-    fn join_once_registered(&mut self, machine_id: &str, approved: bool, cx: &mut Context<Self>) {
+    /// `approved`: when its Approve here was pressed, if that is how it came.
+    fn join_once_registered(
+        &mut self,
+        machine_id: &str,
+        approved: Option<Instant>,
+        cx: &mut Context<Self>,
+    ) {
         self.main_card.connecting(machine_id);
         let machine_id = machine_id.to_owned();
         let name = crate::app::connect_computer_lifecycle::saved_machine_name(&machine_id);
         let started = Instant::now();
+        // A removal since then counts more, however long the computer took to come back.
+        let asked = approved.unwrap_or(started);
         cx.spawn(async move |this, cx| {
             // Its server id comes with its first registration, moments after it connects.
             let (server, target) = loop {
@@ -444,7 +449,7 @@ impl GhostexGpuiApp {
                 // back with it off. A computer that is still in keeps its switch.
                 let like = Wanted {
                     on: others.starts_on(&shown, &server),
-                    approved,
+                    approved: approved.is_some(),
                     saw_easy: easy.is_some_and(|easy| easy.chosen_on()),
                     saw_off: easy.and_then(|easy| easy.seen),
                     ..Default::default()
@@ -453,7 +458,7 @@ impl GhostexGpuiApp {
                 change = change.with_easy(easy.unwrap_or_default()).await?;
                 let now = change.shown.easy_pick();
                 let _ = this.update(cx, |app, cx| app.connect_window_easy(now, cx));
-                change.want(&new, like, started).await
+                change.want(&new, like, asked).await
             }
             .await;
             let _ = this.update(cx, |app, cx| match wanted {

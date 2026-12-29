@@ -246,10 +246,18 @@ impl GhostexGpuiApp {
         let targets = self.collect_pair_remote_targets();
         let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
         let saved = settings.object().get("remoteMachines");
+        // One whose removal runs or stopped halfway is saved still, but nobody wants it.
+        let removal = self.native_sidebar.checks.removal.as_ref();
+        let leaving = removal.filter(|remove| remove.unfinished());
+        let leaving = leaving.and_then(|remove| remove.saved_as());
         let mut out: Vec<Saved> = vec![];
         for machine in saved.and_then(Value::as_array).into_iter().flatten() {
             let id = machine["id"].as_str().unwrap_or_default();
-            if id.is_empty() || machine["disabled"] == true || self.is_this_computer(id) {
+            if id.is_empty()
+                || leaving == Some(id)
+                || machine["disabled"] == true
+                || self.is_this_computer(id)
+            {
                 continue;
             }
             let server =

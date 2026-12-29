@@ -2362,10 +2362,11 @@ pub(crate) fn approve_request(
     transport: &Transport,
     request: &ApprovalRequest,
 ) -> Result<(), String> {
+    let pressed = std::time::Instant::now();
     sign_approval(transport, request)?;
     // The computer let in here may connect back in a moment, and then comes in with the others.
     if matches!(transport, Transport::Local) {
-        crate::app::native_sidebar::device_checks::mesh_join::note_approved(request);
+        crate::app::native_sidebar::device_checks::mesh_join::note_approved(request, pressed);
     }
     Ok(())
 }
