@@ -2352,7 +2352,23 @@ async fn send_session_chat_message_to_agent(
                 );
             }
         }
-        if error.failure == crate::session_chat_send::SessionChatSendFailure::DraftInProgress {
+        let draft_in_progress =
+            error.failure == crate::session_chat_send::SessionChatSendFailure::DraftInProgress;
+        if outside_app {
+            let (project, session) = (&target.project_id, &target.session_id);
+            let typed = crate::session_chat_returned_prompt::unfinished_session_chat_send(
+                project, session, text,
+            )
+            .is_some_and(|send| send.typed);
+            // A later Escape must not hand an app's words back as the user's own draft.
+            crate::session_chat_returned_prompt::cancel_returned_prompt_detection(project, session);
+            // These say that Return wasn't pressed. After every other error it may have been.
+            if typed && (draft_in_progress || error.composer_not_ready() || error.prompt_waiting())
+            {
+                return Err(crate::outside_apps::left_in_box());
+            }
+        }
+        if draft_in_progress {
             return Err(DomainStateError {
                 code: crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT,
                 message: error.message,

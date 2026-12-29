@@ -226,6 +226,10 @@ async fn the_users_yes_and_no_are_for_one_message() {
     let (first, second) = (card("Run the tests"), card("Delete it"));
     assert!(first.summary.contains("Claude") && first.summary.contains("Checkout"));
     assert!(!is_moot(&rig.state, &first));
+    // One the user couldn't read whole isn't asked for.
+    assert!(rig.hold("m3", &"x".repeat(TO_ALLOW_MAX + 1)));
+    assert!(rig.ask("m3"));
+    assert!(matches!(rig.stands("m3"), Stands::Ended(_)));
 
     // Its yes comes from the app's owner session or a paired phone (`owners_to_answer`).
     assert!(first.action.is_made_on_approval());
@@ -237,14 +241,54 @@ async fn the_users_yes_and_no_are_for_one_message() {
     // After a no the app leaves that chat alone for a while, and only that one.
     assert!(rig.messages().was_refused(APP, &rig.chat));
     assert!(!rig.messages().was_refused("app-2", &rig.chat));
-
-    // One the user couldn't read whole isn't asked for.
-    assert!(rig.hold("m3", &"x".repeat(TO_ALLOW_MAX + 1)));
-    assert!(rig.ask("m3"));
-    assert!(matches!(rig.stands("m3"), Stands::Ended(_)));
     // After a restart nothing is held any more.
     rig.messages().lock().clear();
     assert!(is_moot(&rig.state, &first));
+}
+
+/// A look or a send that began before the user's answer ends after it.
+#[tokio::test]
+async fn the_users_no_stands_whatever_still_runs() {
+    let rig = rig();
+    assert!(rig.hold("m1", "Delete it") && rig.hold("m2", "Then this"));
+    let before = rig.held("m1");
+    assert!(!rig.ask("m1"));
+    let asked = rig.held("m1");
+    denied(&rig.state, &rig.cards()[0]);
+    let no = Stands::Ended("The user said no.".into());
+    let id = id_of("m1").to_string();
+    for late in [
+        Stands::Waiting(WAITS_FOR_CHAT),
+        Stands::Ended(NOT_CONFIRMED.into()),
+    ] {
+        assert!(!rig.messages().while_it_waits(&id, late));
+        assert_eq!(rig.stands("m1"), no);
+    }
+    for late in [before, asked] {
+        assert!(ask(&rig.state, &id, &late, "Checkout"));
+        assert_eq!(rig.stands("m1"), no);
+    }
+    let claude = rig.target("claude", json!({}));
+    assert_eq!(rig.gate("m1", &claude).await, Err(OVER));
+    assert!(attempt(&rig.state, &id).await);
+    assert_eq!(rig.stands("m1"), no);
+
+    // What the app sent there before the no, and nobody was asked about, ends with it.
+    assert_eq!(rig.gate("m2", &claude).await, Err(OVER));
+    assert!(rig.ask("m2"));
+    assert_eq!(rig.stands("m2"), Stands::Ended(AFTER_A_NO.into()));
+    assert!(rig.held("m2").card.is_none());
+}
+
+/// It is in the chat, whatever the user answers now.
+#[tokio::test]
+async fn a_no_that_comes_too_late_doesnt_hide_that_it_was_sent() {
+    let rig = rig();
+    assert!(rig.hold("m1", "Hello") && !rig.ask("m1"));
+    rig.change("m1", |message| message.stands = Stands::Sent);
+    denied(&rig.state, &rig.cards()[0]);
+    assert_eq!(rig.stands("m1"), Stands::Sent);
+    assert!(rig.messages().was_refused(APP, &rig.chat));
 }
 
 #[tokio::test]
@@ -343,11 +387,10 @@ async fn without_a_yes_only_chats_that_show_their_mode_go_on() {
 fn what_the_user_types_in_the_terminal_stays() {
     let rule = "─".repeat(60);
     let box_with = |line: &str| format!("● Done.\n\n{rule}\n{line}\n{rule}\n  ? for shortcuts\n");
-    let holds = |line: &str| holds_a_draft(Some("claude"), Some(&box_with(line)));
+    let holds = |line: &str| holds_a_draft(Some("claude"), &box_with(line));
     assert!(holds("❯ and then also"));
     assert!(!holds("❯ "));
     assert!(!holds("❯ \u{1b}[2mTry \"fix lint errors\"\u{1b}[0m"));
-    assert!(!holds_a_draft(Some("claude"), None));
 }
 
 #[test]

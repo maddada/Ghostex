@@ -9,6 +9,7 @@
 //! CDXC:OutsideApps 2026-12-30 WHY:
 //! A queued message would go out later, when the chat may skip permissions that it still asked for when the message came. So what counts is the mode at the moment the text is handed over: a Native chat's agent is asked for it, a terminal's own mode line is read from the same screen the text is typed on, and what a chat was started with, or last reported, counts as unknown.
 //! A send has more ways out than those two (OpenCode's own server, Pi's and DeepSeek's channels, boxes, Claude cloud), and none of the others looks at the chat. So `may_go_on` stands before all of them and refuses by default: without the user's yes only a Native chat and Claude Code's screen go on, each to its own closer look. A chat whose approvals Autopilot answers counts as one that doesn't ask, because nobody asks the user there.
+//! One thing may go to a chat twice, on purpose: when Claude Code is restarted before it recorded a message it had accepted, Ghostex's own host gives it that message once more (acp/driver_claude/unrecorded.rs), an app's too. It is the turn that was already accepted, and without this a crash would lose it.
 //! SEE-ALSO: server/src/session_chat_queue_runtime/send.rs (`SessionChatMessageSource::OutsideApp`).
 
 use std::collections::HashMap;
@@ -68,6 +69,9 @@ const WAITS_FOR_CHAT: &str = "It waits until the chat is free.";
 const WAITS_FOR_PROMPT: &str = "The chat waits for an answer of the user. It goes in after that.";
 const WAITS_FOR_DRAFT: &str = "The user is typing in the chat's terminal. It goes in after that.";
 const WAITS_FOR_YES: &str = "The user has to allow this message first: they were asked in Ghostex.";
+const AFTER_A_NO: &str = "The user said no to a message of yours in this chat. Don't send there for the next 10 minutes.";
+const LEFT_IN_BOX: &str =
+    "It stands in the chat's input box, but wasn't sent. The user can send or delete it.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stands {
@@ -120,6 +124,18 @@ impl Messages {
         }
     }
 
+    /// Changes how a message stands, unless it is over already: a look or a send that began before
+    /// the user's no, or before the app was cut off, ends after it. Whether it still waited.
+    fn while_it_waits(&self, id: &str, stands: Stands) -> bool {
+        let mut all = self.lock();
+        let message = all.get_mut(id);
+        let Some(message) = message.filter(|one| matches!(one.stands, Stands::Waiting(_))) else {
+            return false;
+        };
+        message.stands = stands;
+        true
+    }
+
     /// Counts a new chat of the app, unless it started too many lately.
     pub(super) fn may_start(&self, app_id: &str) -> bool {
         let (now, mut starts) = (
@@ -138,6 +154,13 @@ impl Messages {
     fn note_no(&self, app_id: &str, chat: (String, String)) {
         let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
         refused.push((app_id.to_string(), chat, now_ms()));
+    }
+
+    /// Whether the user said no to this app in this chat before they were asked about `message`.
+    fn is_after_a_no(&self, message: &Message) -> bool {
+        message.card.is_none()
+            && !message.allowed
+            && self.was_refused(&message.app_id, &chat_of(message))
     }
 
     fn was_refused(&self, app_id: &str, chat: &(String, String)) -> bool {
@@ -277,16 +300,21 @@ pub(crate) async fn terminal_takes(
     screen_takes(screen, agent, message.allowed, asks)?;
     // Typing the text clears the input box first, also what the user is writing in it.
     let shown = crate::session_chat_send::capture_session_terminal_text_vt(&target.zmx_name).await;
-    if holds_a_draft(agent, shown.as_deref()) {
+    let shown = shown.ok_or_else(|| error(NOT_NOW, WAITS_FOR_CHAT))?;
+    if holds_a_draft(agent, &shown) {
         return Err(error(NOT_NOW, WAITS_FOR_DRAFT));
     }
     Ok(())
 }
 
-fn holds_a_draft(agent: Option<&str>, screen: Option<&str>) -> bool {
-    let input = agent.zip(screen).and_then(|(agent, screen)| {
-        crate::session_chat_composer::session_chat_composer_input(agent, screen)
-    });
+/// What a send answers that typed the text but didn't press Return.
+pub(crate) fn left_in_box() -> DomainStateError {
+    error(OVER, LEFT_IN_BOX)
+}
+
+fn holds_a_draft(agent: Option<&str>, screen: &str) -> bool {
+    let input = agent
+        .and_then(|agent| crate::session_chat_composer::session_chat_composer_input(agent, screen));
     input.is_some_and(|input| !input.is_empty())
 }
 
@@ -332,6 +360,9 @@ struct Look {
 
 /// Blocking.
 fn look(state: &AppState, message: &Message) -> Result<Look, String> {
+    if state.outside_apps.runtime.messages.is_after_a_no(message) {
+        return Err(AFTER_A_NO.into());
+    }
     let app = still_in(&state.outside_apps.runtime, &message.app_id, Level::Send)?;
     let reach = Reach::of(state, &app)?;
     let row = reach.chat(&format!("{}:{}", message.project_id, message.session_id))?;
@@ -371,13 +402,10 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
         return true;
     }
     let end = |why: String| {
-        messages.set(id, |message| message.stands = Stands::Ended(why));
+        messages.while_it_waits(id, Stands::Ended(why));
         true
     };
-    let wait = |why: &'static str| {
-        messages.set(id, |message| message.stands = Stands::Waiting(why));
-        false
-    };
+    let wait = |why: &'static str| !messages.while_it_waits(id, Stands::Waiting(why));
     let (known, one) = (state.clone(), message.clone());
     let looked = tokio::task::spawn_blocking(move || look(&known, &one)).await;
     let chat = match looked {
@@ -422,6 +450,7 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
     );
     match sent.await {
         Ok(_) => {
+            // Also after a no that came while it went in: it is in the chat.
             messages.set(id, |message| message.stands = Stands::Sent);
             note_sent(&message, &chat.title);
             true
@@ -454,7 +483,11 @@ fn ask(state: &AppState, id: &str, message: &Message, title: &str) -> bool {
     let messages = &state.outside_apps.runtime.messages;
     if message.words.chars().count() > TO_ALLOW_MAX {
         let long = format!("The user has to allow each message to this chat, and this one is too long for that. Keep it under {TO_ALLOW_MAX} characters.");
-        messages.set(id, |message| message.stands = Stands::Ended(long));
+        messages.while_it_waits(id, Stands::Ended(long));
+        return true;
+    }
+    if messages.is_after_a_no(message) {
+        messages.while_it_waits(id, Stands::Ended(AFTER_A_NO.into()));
         return true;
     }
     if message.card.is_none() {
@@ -482,10 +515,7 @@ fn ask(state: &AppState, id: &str, message: &Message, title: &str) -> bool {
         let card = state.security.open_request(&chat, by, &action, now).request;
         messages.set(id, |message| message.card = Some(card.id));
     }
-    messages.set(id, |message| {
-        message.stands = Stands::Waiting(WAITS_FOR_YES)
-    });
-    false
+    !messages.while_it_waits(id, Stands::Waiting(WAITS_FOR_YES))
 }
 
 /// Every line behind a mark, so that no words of an app read like Ghostex's own.
@@ -515,8 +545,7 @@ pub(crate) fn denied(state: &AppState, request: &ApprovalRequest) {
         if let Some(message) = messages.get(&id) {
             messages.note_no(&message.app_id, chat_of(&message));
         }
-        let no = Stands::Ended("The user said no.".into());
-        messages.set(&id, |message| message.stands = no);
+        messages.while_it_waits(&id, Stands::Ended("The user said no.".into()));
     }
 }
 
@@ -579,7 +608,7 @@ pub(super) async fn hand_over(
     };
     let messages = &state.outside_apps.runtime.messages;
     if messages.was_refused(&message.app_id, &chat_of(&message)) {
-        return Err("The user said no to a message of yours in this chat. Don't send there for the next 10 minutes.".into());
+        return Err(AFTER_A_NO.into());
     }
     if !messages.take_in(&id, message, now) {
         return Err(format!(
