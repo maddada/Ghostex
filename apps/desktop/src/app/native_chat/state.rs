@@ -1367,11 +1367,11 @@ impl NativeChatView {
             self.composer_painted_focused.set(false);
             let draft = self.draft.clone();
             // Kept at the box's cap from here on by `sync_composer_rows` (composer_rows.rs).
-            let max_lines = self.composer_rows.max_lines;
+            let rows = self.composer_rows;
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .submit_on_enter(enter_sends)
-                    .auto_grow(1, max_lines)
+                    .auto_grow(rows.min_lines, rows.max_lines)
                     .auto_text_direction(true)
                     .default_value(draft)
             });

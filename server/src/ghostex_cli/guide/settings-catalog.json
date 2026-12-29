@@ -818,6 +818,21 @@
       "agentWritable": true
     },
     {
+      "key": "chatComposerMinLines",
+      "title": "Lines in the chat box",
+      "subtitle": "How many lines of text the chat box shows while it is empty. It still grows with a longer message, up to a third of the chat. The phone has its own in its Settings > Chat.",
+      "tab": "chatBox",
+      "tabTitle": "Chat Box",
+      "section": "chatBox",
+      "sectionTitle": "Chat Box",
+      "type": "number",
+      "default": 1,
+      "min": 1,
+      "max": 6,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "chatComposerMatchesTranscriptWidth",
       "title": "Chat box matches transcript width",
       "subtitle": "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.",
@@ -852,6 +867,19 @@
       "sectionTitle": "Chat Box",
       "type": "boolean",
       "default": true,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
+      "key": "chatTabIndents",
+      "title": "Tab indents",
+      "subtitle": "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.",
+      "tab": "chatBox",
+      "tabTitle": "Chat Box",
+      "section": "chatBox",
+      "sectionTitle": "Chat Box",
+      "type": "boolean",
+      "default": false,
       "powerUserFlag": true,
       "agentWritable": true
     },
@@ -17712,7 +17740,7 @@
       "section": "start",
       "sectionTitle": "When connectors start",
       "type": "boolean",
-      "default": false,
+      "default": true,
       "agentWritable": true
     },
     {

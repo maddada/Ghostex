@@ -288,7 +288,8 @@ impl GhostexGpuiApp {
                 sidebar_command_run_feedback_states: HashMap::new(),
                 keep_awake_runtime: None,
                 keep_awake_runtime_generation: 0,
-                keep_awake_auto_start_suppressed: false,
+                // A test copy can't hold it (gpui_spawn_keep_awake_caffeinate), so it doesn't try by itself.
+                keep_awake_auto_start_suppressed: ghostex_owner_keys::opted_in_to_file_store(),
                 keep_awake_power_ticker_active: false,
                 keep_awake_previous_working_session_count: 0,
                 keep_awake_working_session_grace_until: None,
