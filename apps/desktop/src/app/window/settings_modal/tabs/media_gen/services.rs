@@ -205,6 +205,13 @@ impl MediaGenTab {
                 },
                 cx,
             );
+            // In the room of "Sign In…", so the name and its line stand in the same place with both.
+            let sign_in = self.set_up_button(p, media, plan, service, cx);
+            let control = room_for(
+                RoomSide::End,
+                Some(control.into_row_parts().0),
+                vec![sign_in],
+            );
             (
                 Some(if on {
                     ListItemStatus::Success
@@ -212,7 +219,7 @@ impl MediaGenTab {
                     ListItemStatus::Neutral
                 }),
                 line(if on { "Ready" } else { "Off" }),
-                control.into_row_parts().0,
+                control.into_any_element(),
             )
         };
         ServiceRow::new(

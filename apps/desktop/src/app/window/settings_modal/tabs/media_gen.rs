@@ -19,7 +19,7 @@ use super::super::fields::notice::{
 };
 use super::super::fields::{
     ButtonVariant, DropdownState, FieldStates, HasMoreMenu, OpenMenu, SettingsPage, keep_answer,
-    last_answer, settings_button, settings_note_row, settings_section, unseen,
+    last_answer, settings_button, settings_section, static_note, unseen,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -506,15 +506,10 @@ impl MediaGenTab {
                 cx,
             );
         }
+        // No frame: how the page will look isn't known yet, and a card would change its size.
         div()
-            .w_full()
-            .children(settings_section(
-                p,
-                "",
-                None,
-                None,
-                vec![settings_note_row(p, "Reading…")],
-            ))
+            .pt(px(12.0))
+            .child(static_note(p, "Reading…", false))
             .into_any_element()
     }
 
