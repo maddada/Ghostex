@@ -121,6 +121,10 @@ pub struct PresentationCapabilities {
     /// reaches its Inbox alone, so the sidebar offers none for it.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub mutes: bool,
+    /// The daemon looks into a draft before it closes one that was left as unused
+    /// (`/api/draftWorktree`). An older one closes it at once.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub unused_drafts: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in
@@ -1446,9 +1450,14 @@ pub struct PresentationSession {
     #[serde(default, skip_serializing_if = "is_false")]
     pub switching_host_mode: bool,
     /// Its project's main coordinator on this computer (server/src/coordinators/main_coordinator.rs):
-    /// the one agents contact by default. Absent from an older gxserver.
+    /// the one agents contact by default. Absent from an older gxserver. Of a project on several
+    /// computers only one of these is the main one (packages/gx-core/src/main_coordinators.rs).
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_main_coordinator: bool,
+    /// When the user made it the main one. Absent when Ghostex filled it in (the first one, or the
+    /// oldest one left), and from an older gxserver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_coordinator_picked_at: Option<String>,
     /// What a coordinator said last, as one line; only while Gx Air is on there
     /// (server/src/coordinators/last_line.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
