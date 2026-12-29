@@ -46,12 +46,15 @@ pub(crate) fn chat_box() -> Section {
             row("chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem."),
             row("chatComposerContextRing", "Context ring in the phone's chat box", "Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it."),
             row("chatComposerMaximize", "Maximize chat box button", "Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu."),
+            // CDXC:SessionChat 2026-12-29 SEE-ALSO: the user's decision on this and on Tab indents is on `composer_min_lines` in packages/gx-chat-core/src/composer/layout.rs.
+            row("chatComposerMinLines", "Lines in the chat box", "How many lines of text the chat box shows while it is empty. It still grows with a longer message, up to a third of the chat. The phone has its own in its Settings > Chat."),
             row("chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width."),
             // CDXC:SessionChat 2026-12-03 DECISION: User picked Build now for "Return sends on a hardware keyboard, on the
             // phone" (ghostex-mobile#74): the phone's chat box follows this same Send with setting when a hardware
             // keyboard is attached, so the row says so.
             row("chatEnterSends", "Send with", "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone."),
             row("sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts."),
+            row("chatTabIndents", "Tab indents", "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty."),
             // CDXC:SessionChat 2026-11-28 SEE-ALSO: the user's words on Tab to queue are on `tab_queues` in apps/desktop/src/app/native_chat/keyboard.rs.
             row("chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues."),
             // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words on Auto List are in packages/gx-chat-core/src/composer/auto_list.rs.

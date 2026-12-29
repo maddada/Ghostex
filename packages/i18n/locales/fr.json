@@ -10808,5 +10808,19 @@
  "Download it to play it on this computer.": "Télécharge-le pour le lire sur cet ordinateur.",
  "Open it on {computer}.": "Ouvre-le sur {computer}.",
  "Suggested {count} times": "Suggéré {count} fois",
- "Belongs with it: {count}": "Suggestions liées : {count}"
+ "Belongs with it: {count}": "Suggestions liées : {count}",
+ "Check out Flow mode": "Découvrir Flow",
+ "Classic goes away in a coming version.": "Classique disparaîtra dans une prochaine version.",
+ "Classic goes away in a coming version. Write what you still need it for.": "Classique disparaîtra dans une prochaine version. Écrivez pourquoi vous en avez encore besoin.",
+ "From now on you find it here.": "Vous le trouverez désormais ici.",
+ "Hide it. It stays in the sidebar's menu.": "Masquer. Il reste dans le menu de la barre latérale.",
+ "It could not be sent. Your text is still here.": "L'envoi a échoué. Votre texte est toujours là.",
+ "It is issue #{number} on GitHub now. You can follow it there.": "C'est maintenant l'issue #{number} sur GitHub. Vous pouvez la suivre là-bas.",
+ "Something keeps me on Classic": "Quelque chose me retient dans Classique",
+ "Thank you, it is sent": "Merci, c'est envoyé",
+ "What do you miss in Flow, or what does it do worse?": "Qu'est-ce qui vous manque dans Flow, ou qu'est-ce qu'il fait moins bien ?",
+ "What keeps you on Classic?": "Qu'est-ce qui vous retient dans Classique ?",
+ "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Vos chats sont côte à côte au lieu d'être derrière des onglets, avec les fichiers, les modifications et les pages web à côté.",
+ "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Votre texte sera public sur GitHub, avec votre version de Ghostex et votre système. Rien d'autre n'est envoyé.",
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "En changeant, vous gardez vos chats, projets, Spaces, épingles et réglages. Tant que Classique existe, vous pouvez revenir : désactivez Flow dans Paramètres > Flow."
 }

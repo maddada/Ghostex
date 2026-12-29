@@ -10809,5 +10809,19 @@
  "Download it to play it on this computer.": "Pobierz go, aby odtworzyć go na tym komputerze.",
  "Open it on {computer}.": "Otwórz go na komputerze {computer}.",
  "Suggested {count} times": "Zaproponowano {count} razy",
- "Belongs with it: {count}": "Powiązane: {count}"
+ "Belongs with it: {count}": "Powiązane: {count}",
+ "Check out Flow mode": "Zobacz tryb Flow",
+ "Classic goes away in a coming version.": "Okno Klasyczny zniknie w jednej z następnych wersji.",
+ "Classic goes away in a coming version. Write what you still need it for.": "Okno Klasyczny zniknie w jednej z następnych wersji. Napisz, do czego jeszcze go potrzebujesz.",
+ "From now on you find it here.": "Od teraz znajdziesz to tutaj.",
+ "Hide it. It stays in the sidebar's menu.": "Ukryj. Zostanie w menu paska bocznego.",
+ "It could not be sent. Your text is still here.": "Nie udało się wysłać. Twój tekst nadal tu jest.",
+ "It is issue #{number} on GitHub now. You can follow it there.": "To teraz zgłoszenie #{number} na GitHubie. Możesz je tam śledzić.",
+ "Something keeps me on Classic": "Coś mnie trzyma w oknie Klasyczny",
+ "Thank you, it is sent": "Dziękujemy, wysłano",
+ "What do you miss in Flow, or what does it do worse?": "Czego brakuje Ci we Flow albo co robi gorzej?",
+ "What keeps you on Classic?": "Co trzyma Cię w oknie Klasyczny?",
+ "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Czaty są obok siebie zamiast na kartach, a obok nich pliki, zmiany i strony internetowe.",
+ "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Twój tekst będzie publiczny na GitHubie, razem z wersją Ghostex i Twoim systemem. Nic więcej nie jest wysyłane.",
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Po zmianie zostają Twoje czaty, projekty, przestrzenie, przypięcia i ustawienia. Dopóki okno Klasyczny istnieje, możesz wrócić: wyłącz Flow w Ustawienia > Flow."
 }

@@ -10806,5 +10806,19 @@
  "Download it to play it on this computer.": "Lade sie herunter, um sie auf diesem Computer abzuspielen.",
  "Open it on {computer}.": "Öffne sie auf {computer}.",
  "Suggested {count} times": "{count}-mal vorgeschlagen",
- "Belongs with it: {count}": "Gehört dazu: {count}"
+ "Belongs with it: {count}": "Gehört dazu: {count}",
+ "Check out Flow mode": "Flow ansehen",
+ "Classic goes away in a coming version.": "Klassisch fällt in einer kommenden Version weg.",
+ "Classic goes away in a coming version. Write what you still need it for.": "Klassisch fällt in einer kommenden Version weg. Schreiben Sie, wofür Sie es noch brauchen.",
+ "From now on you find it here.": "Ab jetzt finden Sie es hier.",
+ "Hide it. It stays in the sidebar's menu.": "Ausblenden. Es bleibt im Menü der Seitenleiste.",
+ "It could not be sent. Your text is still here.": "Senden hat nicht geklappt. Ihr Text ist noch hier.",
+ "It is issue #{number} on GitHub now. You can follow it there.": "Es ist jetzt Issue #{number} auf GitHub. Dort können Sie es verfolgen.",
+ "Something keeps me on Classic": "Etwas hält mich bei Klassisch",
+ "Thank you, it is sent": "Danke, es ist gesendet",
+ "What do you miss in Flow, or what does it do worse?": "Was fehlt Ihnen in Flow, oder was macht es schlechter?",
+ "What keeps you on Classic?": "Was hält Sie bei Klassisch?",
+ "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "Ihre Chats liegen nebeneinander statt hinter Tabs, mit Dateien, Änderungen und Webseiten daneben.",
+ "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "Ihr Text wird auf GitHub öffentlich, mit Ihrer Ghostex-Version und Ihrem System. Sonst wird nichts gesendet.",
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Beim Wechsel bleiben Ihre Chats, Projekte, Spaces, angehefteten Einträge und Einstellungen erhalten. Solange es Klassisch gibt, können Sie zurück: Schalten Sie Flow unter Einstellungen > Flow aus."
 }

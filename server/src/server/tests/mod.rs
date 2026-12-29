@@ -45,6 +45,7 @@ mod push;
 mod push_delivery;
 mod queued_messages;
 mod queued_suggestions;
+mod queued_wake;
 mod remote_screen_switch;
 mod remote_thread_stall;
 mod renderer_and_titles;

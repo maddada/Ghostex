@@ -10812,5 +10812,19 @@
  "Download it to play it on this computer.": "ダウンロードすると、このコンピューターで再生できます。",
  "Open it on {computer}.": "{computer} で開いてください。",
  "Suggested {count} times": "{count}回提案されました",
- "Belongs with it: {count}": "関連する提案: {count}"
+ "Belongs with it: {count}": "関連する提案: {count}",
+ "Check out Flow mode": "Flow モードを見てみる",
+ "Classic goes away in a coming version.": "クラシックは今後のバージョンでなくなります。",
+ "Classic goes away in a coming version. Write what you still need it for.": "クラシックは今後のバージョンでなくなります。まだ必要な理由を書いてください。",
+ "From now on you find it here.": "これからはここにあります。",
+ "Hide it. It stays in the sidebar's menu.": "隠します。サイドバーのメニューには残ります。",
+ "It could not be sent. Your text is still here.": "送信できませんでした。入力した文章は残っています。",
+ "It is issue #{number} on GitHub now. You can follow it there.": "GitHub の issue #{number} になりました。そこで経過を確認できます。",
+ "Something keeps me on Classic": "クラシックを使い続けたい理由がある",
+ "Thank you, it is sent": "ありがとうございます。送信しました",
+ "What do you miss in Flow, or what does it do worse?": "Flow に足りないもの、クラシックより使いにくいものは何ですか？",
+ "What keeps you on Classic?": "クラシックを使い続ける理由は何ですか？",
+ "Your chats sit side by side instead of behind tabs, with files, changes and web pages next to them.": "チャットはタブに隠れず横に並び、ファイル、変更、Web ページもその隣に開きます。",
+ "Your text will be public on GitHub, with your Ghostex version and your system. Nothing else is sent.": "入力した文章は、Ghostex のバージョンとお使いのシステムとともに GitHub で公開されます。ほかには何も送信されません。",
+ "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切り替えても、チャット、プロジェクト、スペース、ピン留め、設定はそのままです。クラシックがなくなるまでは元に戻せます。設定 > Flow で Flow をオフにします。"
 }

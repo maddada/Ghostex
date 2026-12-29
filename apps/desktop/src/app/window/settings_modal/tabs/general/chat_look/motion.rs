@@ -35,6 +35,10 @@ pub(super) enum Part {
     ModEnterSends,
     /// A message Tab queued, above the chat box.
     QueuedMessage,
+    /// More than one line in the empty chat box.
+    MinLines,
+    /// Tab indents the line in the chat box.
+    TabIndents,
     /// A numbered list carried on in the chat box.
     AutoList,
     /// Two Escapes interrupt, so the working line asks for Esc twice.
@@ -78,6 +82,8 @@ impl Part {
             Part::StatusLine => "Chat Status Line",
             Part::ModEnterSends => "Send with Cmd+Enter",
             Part::QueuedMessage => "Tab to queue",
+            Part::MinLines => "Lines in the chat box",
+            Part::TabIndents => "Tab indents",
             Part::AutoList => "Auto List",
             Part::TwoEscapes => "Two Escapes to interrupt",
             Part::CustomWidth => "Transcript width",
@@ -107,6 +113,8 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "chatEnterSends" => &[Part::ModEnterSends],
         "sessionChatConfirmEscapeInterrupt" => &[Part::TwoEscapes],
         "chatTabQueues" => &[Part::QueuedMessage],
+        "chatComposerMinLines" => &[Part::MinLines],
+        "chatTabIndents" => &[Part::TabIndents],
         "chatAutoList" => &[Part::AutoList],
         "chatBranchChangedCard" => &[Part::BranchCard],
         "chatStatusLineFontSize" => &[Part::StatusLine],
@@ -143,7 +151,12 @@ pub(super) fn parts(values: &SettingsValues, status_line: bool) -> HashMap<Part,
         (Part::BranchCard, on("chatBranchChangedCard")),
         (Part::StatusLine, status_line),
         (Part::ModEnterSends, !on("chatEnterSends")),
-        (Part::QueuedMessage, on("chatTabQueues")),
+        (
+            Part::QueuedMessage,
+            on("chatTabQueues") && !on("chatTabIndents"),
+        ),
+        (Part::TabIndents, on("chatTabIndents")),
+        (Part::MinLines, values.f64("chatComposerMinLines") > 1.0),
         (Part::AutoList, on("chatAutoList")),
         (Part::TwoEscapes, on("sessionChatConfirmEscapeInterrupt")),
         (
