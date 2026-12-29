@@ -69,7 +69,8 @@ impl ChildRecordTarget {
 /// shutdown, the macOS watcher, and the self-heal barrier can stop the child and its descendants
 /// without touching the host or zmx shell. On Linux, also sets `PR_SET_PDEATHSIG(SIGTERM)` so the
 /// kernel signals the child immediately if the host dies hard (call only on the thread that lives
-/// as long as the host, i.e. each driver's main loop).
+/// as long as the host, i.e. each driver's main loop), and puts the agent before the desktop in
+/// the order Linux ends programs in when memory is gone (memory_guard/kernel_order.rs).
 ///
 /// CDXC:AgentProviders 2026-11-25 WHY: The child gets a new session (`setsid()`), not only a new process group (`setpgid(0, 0)`, 12.0.0 to 12.1.1). A group of its own that still has the session's terminal is a background group there, so the first descendant that touches the terminal (a zsh script using `read -d` run as an MCP headers helper, a password prompt on `/dev/tty`) gets SIGTTOU or SIGTTIN and the kernel stops the whole group, the agent included: it never answers `initialize`, the host times out and self-heal restarts it in a loop. The child's stdin, stdout and stderr are pipes, so it needs no terminal; without one those opens fail instead of freezing it.
 pub(super) fn end_with_host(command: &mut Command) -> &mut Command {
@@ -78,7 +79,8 @@ pub(super) fn end_with_host(command: &mut Command) -> &mut Command {
         use std::os::unix::process::CommandExt;
         #[cfg(target_os = "linux")]
         let host_pid = std::process::id() as libc::pid_t;
-        // SAFETY: the closure only makes async-signal-safe syscalls (setsid, prctl, getppid, _exit).
+        // SAFETY: the closure only makes async-signal-safe syscalls (setsid, prctl, getppid, _exit,
+        // and open, read, lseek, write and close in `raise_this_process`).
         unsafe {
             command.pre_exec(move || {
                 // A freshly forked child is never a process-group leader, so `setsid` cannot fail
@@ -95,6 +97,7 @@ pub(super) fn end_with_host(command: &mut Command) -> &mut Command {
                     if libc::getppid() != host_pid {
                         libc::_exit(143);
                     }
+                    crate::memory_guard::raise_this_process();
                 }
                 Ok(())
             });

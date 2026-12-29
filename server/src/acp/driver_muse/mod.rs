@@ -426,8 +426,14 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         }
         if lock(&state).child_exited || matches!(child.try_wait(), Ok(Some(_))) {
             println!("\r\n[Native] Muse Code exited.");
+            crate::acp::out_of_memory::ending(&mut child).report(
+                endpoint.as_ref(),
+                spec.family,
+                crate::acp::out_of_memory::Next::WaitsForMessage,
+            );
             break;
         }
+        crate::acp::out_of_memory::look();
         let Some(ep) = endpoint.as_ref() else {
             thread::sleep(Duration::from_millis(500));
             continue;

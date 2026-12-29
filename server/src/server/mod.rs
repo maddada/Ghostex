@@ -293,7 +293,7 @@ pub use foreground::*;
 use http_dispatch::*;
 pub(crate) use http_endpoints::*;
 pub(crate) use http_infra::*;
-pub(crate) use memory_guard_runtime::resume_after_memory_stop;
+pub(crate) use memory_guard_runtime::{agent_ended_by_kernel, resume_after_memory_stop};
 pub(crate) use presentation_delta::*;
 pub(crate) use project_paths::*;
 pub(crate) use project_picker::{

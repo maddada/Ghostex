@@ -55,6 +55,8 @@ struct Book {
     /// Sessions the guard already acted on in this stretch: the next step on one is a stop.
     acted: HashSet<Key>,
     restarted: HashMap<Key, Instant>,
+    /// When an agent that Linux ended was last asked to carry on ([`may_carry_on`]).
+    carried_on: HashMap<Key, Instant>,
     /// Sessions known to carry a `memoryGuardStopped` runtime record, seeded once from SQLite so
     /// the 5-second tick does not full-scan the `sessions` table when no session is guard-stopped.
     stopped_records_seeded: bool,
@@ -95,7 +97,6 @@ pub(crate) fn start_memory_guard_runtime(state: Arc<AppState>) {
 struct Candidate {
     key: Key,
     agent: String,
-    session: Value,
     usage: SessionUsage,
 }
 
@@ -171,12 +172,7 @@ fn measure(state: &AppState, fresh: bool) -> Vec<Candidate> {
             let agent = guard::agent_name(
                 crate::session_chat_follower::session_chat_agent_for_session(&session).as_deref(),
             );
-            Some(Candidate {
-                key,
-                agent,
-                session,
-                usage,
-            })
+            Some(Candidate { key, agent, usage })
         })
         .collect::<Vec<_>>();
     candidates.sort_by(|a, b| b.usage.total.cmp(&a.usage.total));
@@ -228,6 +224,8 @@ fn plan(state: &AppState) -> Option<Plan> {
             );
         }
         let restarted = std::mem::take(&mut book.restarted);
+        // Linux ends an agent and the pressure is normal at once, so this outlives that.
+        let carried_on = std::mem::take(&mut book.carried_on);
         let last_warned = book.last_warned;
         let stopped_records_seeded = book.stopped_records_seeded;
         let stopped_records = std::mem::take(&mut book.stopped_records);
@@ -237,6 +235,7 @@ fn plan(state: &AppState) -> Option<Plan> {
                 .into_iter()
                 .filter(|(_, at)| now.duration_since(*at) < RESTART_WINDOW)
                 .collect(),
+            carried_on,
             stopped_records_seeded,
             stopped_records,
             ..Book::default()
@@ -378,7 +377,7 @@ async fn stop_command(state: &Arc<AppState>, candidate: Candidate, group: ChildG
         SessionChatTerminalNoticeSeverity::Info,
         false,
     );
-    notify(state, &candidate, &words.detail).await;
+    notify(state, &candidate.key, &words.detail).await;
     // The note lands in the agent's own chat at once: an interrupt ends the step it was waiting
     // on (the command that just died), then the note starts its next one.
     let request = Uuid::new_v4().to_string();
@@ -457,7 +456,7 @@ async fn restart_agent(state: &Arc<AppState>, candidate: Candidate) {
         SessionChatTerminalNoticeSeverity::Info,
         false,
     );
-    notify(state, &candidate, &words.detail).await;
+    notify(state, &candidate.key, &words.detail).await;
     let sent = send(
         state,
         &candidate.key,
@@ -473,6 +472,84 @@ async fn restart_agent(state: &Arc<AppState>, candidate: Candidate) {
             json!({ "projectId": candidate.key.0, "sessionId": candidate.key.1, "sent": false, "error": error }),
         );
     }
+}
+
+/// Whether an agent that Linux just ended in the middle of its work is asked to carry on.
+///
+/// CDXC:MemoryGuard 2026-12-29 WHY: work that needs more memory than the computer has fills it again each time, and every round costs the user tokens. So it is asked once in [`RESTART_WINDOW`], the guard's own limit for restarts, which count too; after that the chat waits for the user. In a shared Codex this is asked for each of its chats.
+fn may_carry_on(key: &Key) -> bool {
+    let mut book = book();
+    let now = Instant::now();
+    book.carried_on
+        .retain(|_, at| now.duration_since(*at) < RESTART_WINDOW);
+    let restarted = book
+        .restarted
+        .get(key)
+        .is_some_and(|at| now.duration_since(*at) < RESTART_WINDOW);
+    if restarted || book.carried_on.contains_key(key) {
+        return false;
+    }
+    book.carried_on.insert(key.clone(), now);
+    true
+}
+
+/// Linux ended a chat's agent before the guard could step in (acp/out_of_memory.rs): the card, the
+/// notification when it was working, and the word to carry on when its host started it again
+/// ([`may_carry_on`]).
+pub(crate) fn agent_ended_by_kernel(
+    state: &AppState,
+    key: Key,
+    family: Option<String>,
+    was_working: bool,
+    started_again: bool,
+) {
+    let state = Arc::new(state.clone());
+    tokio::spawn(async move {
+        log(
+            &state,
+            "memoryGuardAgentEndedByKernel",
+            LogLevel::Warn,
+            json!({
+                "projectId": key.0,
+                "sessionId": key.1,
+                "agent": family,
+                "wasWorking": was_working,
+                "startedAgain": started_again,
+            }),
+        );
+        let agent = guard::agent_name(family.as_deref());
+        let next = match (started_again, was_working) {
+            (true, true) if may_carry_on(&key) => guard::AfterKernel::CarriesOn,
+            (true, true) => guard::AfterKernel::WaitsAgain,
+            (true, false) => guard::AfterKernel::Started,
+            (false, _) => guard::AfterKernel::Stopped,
+        };
+        let words = guard::ended_by_kernel_card(&agent, next);
+        show_card(
+            &state,
+            &key,
+            &words,
+            SessionChatTerminalNoticeSeverity::Info,
+            false,
+        );
+        if !was_working {
+            return;
+        }
+        notify(&state, &key, &words.detail).await;
+        if next != guard::AfterKernel::CarriesOn {
+            return;
+        }
+        let request = Uuid::new_v4().to_string();
+        let sent = send(&state, &key, guard::ended_by_kernel_message(), &request).await;
+        if let Err(error) = sent {
+            log(
+                &state,
+                "memoryGuardToldAgent",
+                LogLevel::Warn,
+                json!({ "projectId": key.0, "sessionId": key.1, "sent": false, "error": error }),
+            );
+        }
+    });
 }
 
 #[crate::one_copy]
@@ -518,7 +595,7 @@ async fn stop_session(state: &Arc<AppState>, candidate: Candidate) {
         &candidate.key.0,
         &candidate.key.1,
     )();
-    notify(state, &candidate, &words.detail).await;
+    notify(state, &candidate.key, &words.detail).await;
 }
 
 /// The card in the chat the guard acted on.
@@ -655,10 +732,9 @@ fn clear_records_of_woken_sessions(state: &AppState) {
 }
 
 /// The bell row and the phone's push, while the notification switch is on.
-async fn notify(state: &Arc<AppState>, candidate: &Candidate, body: &str) {
+async fn notify(state: &Arc<AppState>, key: &Key, body: &str) {
     let state = state.clone();
-    let key = candidate.key.clone();
-    let session = candidate.session.clone();
+    let key = key.clone();
     let body = body.to_string();
     let _ = tokio::task::spawn_blocking(move || {
         let settings = crate::shared_settings_file::read_shared_settings(&state.paths);
@@ -669,6 +745,9 @@ async fn notify(state: &Arc<AppState>, candidate: &Candidate, body: &str) {
             return;
         };
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let Ok(Some(session)) = repository.get_session(&key.0, &key.1) else {
+            return;
+        };
         // CDXC:Notifications 2026-11-14 (Q3245 in server/src/worker_alerts.rs): a stop in a
         // coordinator's thread is the coordinator's to handle; a row only while Workers brings
         // them back, a push by the phone's Workers choice.

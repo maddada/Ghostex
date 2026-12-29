@@ -337,6 +337,10 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             println!("\r\n[Codex Native] Agent process exited unexpectedly; restarting...");
             let _ = std::io::stdout().flush();
             thread::sleep(Duration::from_millis(500));
+            let ending = proc_opt
+                .as_mut()
+                .map(|proc| crate::acp::out_of_memory::ending(&mut proc.child))
+                .unwrap_or_default();
             match restart_codex_process(
                 &mut proc_opt,
                 &spawn_cfg,
@@ -353,14 +357,25 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     );
                     let _ = std::io::stdout().flush();
                     activity.sync();
+                    ending.report(
+                        endpoint.as_ref(),
+                        "codex",
+                        crate::acp::out_of_memory::Next::StartedAgain,
+                    );
                     continue;
                 }
                 Err(err) => {
                     eprintln!("[Codex Native] Failed to restart crashed agent process: {err}");
+                    ending.report(
+                        endpoint.as_ref(),
+                        "codex",
+                        crate::acp::out_of_memory::Next::WaitsForMessage,
+                    );
                     break;
                 }
             }
         }
+        crate::acp::out_of_memory::look();
         if let Some(proc) = proc_opt.as_ref() {
             recovery::poll(proc, &state, &activity);
         }
