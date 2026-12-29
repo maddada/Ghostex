@@ -147,7 +147,7 @@ fn is_requested_page(state: &ChatState, id: &str) -> bool {
         .is_requested_page_ignore_ascii_case(id)
 }
 
-/// How long ago a status was sent, as its row says it: "30m", "26h", "3d".
+/// How long ago a status was sent, as its row says it: "30m", "23h", "3d".
 ///
 /// CDXC:Inbox 2026-12-29 DECISION:
 /// User, of the "12:01 AM" on a suggestion above the chat box: "please never show the time here like you show 12:01 AM, always say 30m 1h etc". Supersedes the clock time today, the weekday and the date.

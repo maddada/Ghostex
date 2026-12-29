@@ -22,7 +22,7 @@ use super::parts::{key_of, tick_box};
 use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::{RowHeights, RowKinds, count_badge, on_screen, rows_on_screen};
 use crate::app::native_chat::zoom::chat_scale;
-use crate::app::native_chat::{mark_text, rest_mark};
+use crate::app::native_chat::{AGE_WIDTH, mark_text, rest_mark};
 use crate::app::native_inbox::menus::done_menu;
 use crate::app::native_inbox::motion::{
     Rows, Side, SplitFrame, finished_name, head_name, row_name,
@@ -650,7 +650,6 @@ impl InboxPage {
         let dim = !done && !run.in_scope(entry);
         self.run_line(run, id, on, dim, title.clone(), p, cx)
             .child(icon_at(icon, 14.0, color))
-            .children(row_rating("inbox-run-rating", &entry.key, &entry.row, p).filter(|_| !done))
             .children(suggestion_word(&entry.row, p))
             .child(
                 div()
@@ -668,6 +667,9 @@ impl InboxPage {
                         rest_mark(&entry.row)
                             .filter(|_| !done)
                             .map(|words| mark_text(words, at(ROW_TEXT), hsla(p.foreground))),
+                    )
+                    .children(
+                        row_rating("inbox-run-rating", &entry.key, &entry.row, p).filter(|_| !done),
                     )
                     .child(row_age(entry.row["at"].as_i64(), p)),
             })
@@ -786,7 +788,7 @@ fn section_name(group: InboxRunGroup<'_>) -> SharedString {
 fn row_age(since: Option<i64>, p: &ModalPalette) -> AnyElement {
     div()
         .flex_shrink_0()
-        .min_w(at(28.0))
+        .min_w(at(AGE_WIDTH))
         .text_right()
         .text_size(at(ROW_TEXT))
         .text_color(hsla(p.muted))

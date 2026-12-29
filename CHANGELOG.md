@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- **P0 to P3 have their own light colors.** A suggestion's rating now stands in front of its title, on your computer and on your phone. Point at it to read how high it is; on the phone, hold the row.
+- **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
+- **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
 
 ## 15.0.0 - 2026-12-29
 

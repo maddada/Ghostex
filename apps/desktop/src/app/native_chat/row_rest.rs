@@ -22,8 +22,9 @@ pub(crate) fn rest_mark(row: &Value) -> Option<String> {
     })
 }
 
-/// A row's time takes at least this much ("59m"), so the marks before it stand under each other.
-pub(crate) const AGE_WIDTH: f32 = 28.0;
+/// A row's time takes this much, room for its widest three characters ("44m"), so what stands before
+/// it is never pushed (CDXC:Inbox 2026-12-29 on `rating_mark`).
+pub(crate) const AGE_WIDTH: f32 = 32.0;
 
 /// [`rest_mark`]'s words, plain like the time after them and in the title's colour.
 pub(crate) fn mark_text(words: String, size: gpui::Pixels, ink: gpui::Hsla) -> AnyElement {
@@ -41,15 +42,18 @@ pub(crate) fn rating_width(size: gpui::Pixels) -> gpui::Pixels {
     size * 2.0
 }
 
-/// A suggestion's rating between its icon and its title, in its own light colour; pointing at it
-/// says how high it is. `ink` and `muted` are the text colours of what it stands on, `id` names it.
+/// A suggestion's rating before its row's time, in its own light colour; pointing at it says how
+/// high it is. `ink` and `muted` are the text colours of what it stands on, `id` names it.
 ///
 /// CDXC:Inbox 2026-12-29 DECISION:
 /// User: "can we please have light colors on the p1 p2 p3 p4? very light colors and when i hover we say how high priority each one is". Each of the four has a faint fill of its own, warm for P0 and P1, cool for P2 and gray for P3, and the letters always stay, so no rating is told by colour alone.
 ///
 /// CDXC:Inbox 2026-12-29 WHY:
-/// It stands in front of the title because a row's buttons take the place of its time under the pointer: there it would be gone before anyone could rest on it. The letters are the theme's own text colour with some of the hue in it, which keeps them readable in every theme.
-/// SEE-ALSO: apps/mobile/app/src/inbox/RatingMark.tsx (the same colours).
+/// The letters are the theme's own text colour with some of the hue in it, which keeps them readable in every theme.
+///
+/// CDXC:Inbox 2026-12-29 DECISION:
+/// User, of the pictures with it in front of the title: "let's please put it next to the time", "i want all p1 p2 p3 always same alignment in the row and same place time shouldn't push them basically". It stands right before the time, whose room is the same for every row (`AGE_WIDTH`), and both stay there under the pointer: a suggestion's buttons come to the left of it instead of in its time's place, or it would be gone before anyone could rest on it.
+/// SEE-ALSO: apps/mobile/app/src/inbox/RatingMark.tsx (the same colours and place).
 pub(crate) fn rating_mark(
     id: impl Into<SharedString>,
     row: &Value,

@@ -28,7 +28,7 @@ use super::parts::{
 use crate::app::gx_store::{InboxWrite, done_words};
 use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::{
-    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rest_mark,
+    AGE_WIDTH, COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, mark_text, rating_mark, rating_of, rest_mark,
 };
 use crate::app::native_sidebar::status::{APPROVAL_COLOR, QUESTION_COLOR};
 use crate::app::screenshot_mode::{masked_command, masked_string};
@@ -243,9 +243,11 @@ impl InboxPage {
         let more = menu.clone();
         let menu_name = format!("inbox-row-menu-{key}");
         let (press_name, press_menu) = (menu_name.clone(), menu.clone());
-        // At rest its time; its buttons and ⋯ take that place under the pointer or the keyboard.
+        // At rest its time; its buttons and ⋯ take that place under the pointer or the keyboard. A
+        // suggestion's time and rating stay, and its buttons come before them (`rating_mark`).
         let at_rest = self.at_rest(&key, cx);
         let busy = row["busy"] == true;
+        let time_stays = suggestion_word(row, p).is_some() || rating_of(row).is_some();
         let line = v_flex().id(SharedString::from(format!("inbox-row-{key}")));
         let line = self
             .rests(line, &key, cx)
@@ -290,7 +292,6 @@ impl InboxPage {
                                 }
                             })
                             .child(icon_at(icon, 15.0, color))
-                            .children(row_rating("inbox-rating", &key, row, p))
                             .children(suggestion_word(row, p))
                             .child(
                                 div()
@@ -383,16 +384,6 @@ impl InboxPage {
                                 line.children(rest_mark(row).map(|words| {
                                     mark_text(words, at(ROW_TEXT), hsla(p.foreground))
                                 }))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .min_w(at(AGE_WIDTH))
-                                        .text_right()
-                                        .whitespace_nowrap()
-                                        .text_size(at(ROW_TEXT))
-                                        .text_color(hsla(p.muted))
-                                        .child(age(row["at"].as_i64())),
-                                )
                             })
                             .when(!at_rest || busy, |line| {
                                 line.children(self.row_buttons(project, row, &key, p, cx))
@@ -405,6 +396,19 @@ impl InboxPage {
                                     p,
                                     cx,
                                 ))
+                            })
+                            .when(time_stays || (at_rest && !busy), |line| {
+                                line.children(row_rating("inbox-rating", &key, row, p))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .min_w(at(AGE_WIDTH))
+                                            .text_right()
+                                            .whitespace_nowrap()
+                                            .text_size(at(ROW_TEXT))
+                                            .text_color(hsla(p.muted))
+                                            .child(age(row["at"].as_i64())),
+                                    )
                             }),
                     ),
             );
