@@ -434,7 +434,6 @@ pub(crate) fn open_workspace_window(
             cx.observe_window_activation(window, |app, window, cx| {
                 app.sync_client_viewed_sessions(window, cx);
                 if window.is_window_active() {
-                    app.floating_reveal.closed_at = None;
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                     // Scrollbars' System choice follows a system setting changed while away.
                     crate::app::scrollbar_system::refresh_system_scrollbars(cx);

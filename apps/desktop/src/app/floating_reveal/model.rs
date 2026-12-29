@@ -148,7 +148,7 @@ pub(crate) struct FloatingRevealState {
     pub(crate) leaving: bool,
     /// The sidebar was closed, and nothing floats it back until the pointer has left its place.
     pub(crate) held: Option<super::pin::RevealHeld>,
-    /// When the panel's window was taken away, until the main window has the focus again.
+    /// When the panel's window was last taken away.
     pub(crate) closed_at: Option<Instant>,
     /// The docked sidebar has the pointer, which keeps a panel open beside it.
     #[cfg(not(target_os = "macos"))]
@@ -178,7 +178,7 @@ impl GhostexGpuiApp {
     /// Whether the window may be inactive only because the panel's own window just went.
     ///
     /// CDXC:Sidebar 2026-12-29 WHY:
-    /// On Linux the main window loses the focus for a moment when the panel's window closes. A press on the rail while the sidebar floats closes the panel and opens a menu, and that moment closed the menu again: the rail's right-click menus and Flow's Updates list needed a second click. Nothing tells that moment from the user leaving for another app, so menus stay at first and `close_menus_unless_focus_returns` (workspace_windows/open.rs) looks once more. The focus coming back clears `closed_at`, so the time is only the upper limit.
+    /// On Linux the main window loses the focus twice within a few milliseconds when the panel's window closes (X11 reports the pointer's window as focused in between), so the first return must not end the wait. A press on the rail while the sidebar floats closes the panel and opens a menu, and that moment closed the menu again: the rail's right-click menus and Flow's Updates list needed a second click. Nothing tells that moment from the user leaving for another app, so menus stay at first and `close_menus_unless_focus_returns` (workspace_windows/open.rs) looks once more and closes them if the focus stayed away.
     pub(crate) fn floating_reveal_took_focus_along(&self) -> bool {
         cfg!(target_os = "linux")
             && self
