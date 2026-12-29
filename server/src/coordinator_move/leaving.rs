@@ -51,9 +51,10 @@ pub(super) fn not_movable(db: &Connection, session: &Value, key: &Key) -> Result
     // It runs as soon as nothing works, which a stopped coordinator looks like, and wouldn't go along.
     if coordinators::queued_v2_upgrades(db).contains(key) {
         return Err(refuse(
-            "This coordinator waits for its upgrade to version 2. Move it once that is done.",
+            "This coordinator waits for its upgrade to version 2. Cancel the upgrade, or move it once that is done.",
         ));
     }
+    not_upgraded(db, key)?;
     if crate::server::compaction_holds(key) {
         return Err(refuse(
             "This coordinator is compacting. Try again in a moment.",
@@ -65,6 +66,16 @@ pub(super) fn not_movable(db: &Connection, session: &Value, key: &Key) -> Result
     match switch::keeps_its_agent(db, session) {
         Some(reason) => Err(refuse(reason)),
         None => Ok(()),
+    }
+}
+
+/// Its successor of version 2 is here and leads its work.
+fn not_upgraded(db: &Connection, key: &Key) -> Result<()> {
+    match coordinators::is_converted_backup(db, key) {
+        true => Err(refuse(
+            "This coordinator was upgraded to version 2. Move the new one instead.",
+        )),
+        false => Ok(()),
     }
 }
 
@@ -373,6 +384,8 @@ pub(super) fn let_go(
         }
         let now = now_ms();
         ledger::may_release(&row, now)?;
+        // By an upgrade that ran already while this was being packed.
+        not_upgraded(step, &row.key)?;
         let seal = parcel::seal(state, step, &row.key, Some(&packed.queued))?;
         let secret = ledger::release(step, &row, to, seal_there, &seal, now)?;
         mark(step, state, &row.key, &row.id, Some(to))?;

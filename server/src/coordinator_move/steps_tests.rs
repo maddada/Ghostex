@@ -675,7 +675,7 @@ fn an_upgrade_that_waits_makes_no_second_one_on_the_way() {
     assert!(words.contains("upgrade to version 2"), "{words}");
 
     // One that is on its way all the same: its agent is stopped, so nothing works any more.
-    old.pack(&here, &new);
+    let parcel = old.pack(&here, &new);
     assert!(away());
     let repository = DomainRepository::new(&db, old.id());
     let made = coordinators::run_ready_queued_conversions(&old.state, &db, &repository);
@@ -683,6 +683,19 @@ fn an_upgrade_that_waits_makes_no_second_one_on_the_way() {
     assert_eq!(coordinators::queued_v2_upgrades(&db), [here.clone()]);
     let convert = json!({ "params": { "projectId": here.0, "sessionId": here.1 } });
     assert!(limits::refused(&old.state, "/api/convertCoordinatorToV2", &convert).is_some());
+
+    // One that was running already when it was packed: the key stays here.
+    let there = place(&new.receive(&parcel).expect("received"));
+    let upgraded = |to: Value| {
+        let mut store = coordinators::read_metadata(&db, row).expect("read");
+        store["convertedTo"] = to;
+        coordinators::write_metadata(&db, row, &store).expect("written");
+    };
+    upgraded(json!({ format!("{}:{}", here.0, here.1): { "sessionId": "G9" } }));
+    let words = old.let_go(&parcel, &there).expect_err("refused").message;
+    assert!(words.contains("was upgraded"), "{words}");
+    upgraded(json!({}));
+    old.let_go(&parcel, &there).expect("the key");
 }
 
 #[test]
