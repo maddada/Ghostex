@@ -239,12 +239,9 @@ fn auto_pass_phase_eligible(
 }
 
 fn check_from_snapshot(
-    now_ms: i64,
+    state: &AppState,
     away_after_ms: i64,
     any_agent_working: bool,
-    remote_controlled: bool,
-    server_call_active: bool,
-    local_client_active: bool,
     own: Option<&Own>,
     report: &Map<String, Value>,
 ) -> AutoInstallCheck {
@@ -252,12 +249,16 @@ fn check_from_snapshot(
         Some(own) => (own.using, own.since, own.screen_off, Some(own.read_at)),
         None => (Use::NotSure, None, false, None),
     };
+    let local_client_active = matches!(
+        state.client_presence.active_source(),
+        Some(ActivePresence::Local { .. })
+    );
     AutoInstallCheck {
-        now_ms,
+        now_ms: chrono::Utc::now().timestamp_millis(),
         away_after_ms,
         any_agent_working,
-        remote_controlled,
-        server_call_active,
+        remote_controlled: crate::remote_screen::controlled_now(),
+        server_call_active: crate::voice_agent::has_active_call(),
         local_client_active,
         using,
         since_ms,
@@ -318,20 +319,7 @@ async fn run_pass(state: &Arc<AppState>) {
     {
         return;
     }
-    let local_client_active = matches!(
-        state.client_presence.active_source(),
-        Some(ActivePresence::Local { .. })
-    );
-    let check = check_from_snapshot(
-        chrono::Utc::now().timestamp_millis(),
-        away_after_ms,
-        any_working,
-        crate::remote_screen::controlled_now(),
-        crate::voice_agent::has_active_call(),
-        local_client_active,
-        own.as_ref(),
-        &report,
-    );
+    let check = check_from_snapshot(state, away_after_ms, any_working, own.as_ref(), &report);
     if wait_reason(&check).is_some() {
         return;
     }

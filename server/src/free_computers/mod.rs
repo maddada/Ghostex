@@ -163,7 +163,7 @@ fn watch(state: &AppState, stopped: &std::sync::atomic::AtomicBool) {
             let mut signal = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             std::mem::take(&mut signal.want_full)
         };
-        let full = requested_full || looks % LOOKS_PER_READING == 0;
+        let full = requested_full || looks.is_multiple_of(LOOKS_PER_READING);
         looks = looks.wrapping_add(1);
         let input = watch.input();
         READS_INPUT.store(

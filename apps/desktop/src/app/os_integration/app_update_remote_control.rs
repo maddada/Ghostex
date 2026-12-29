@@ -122,6 +122,7 @@ pub(crate) fn note_update_downloading(downloading: bool) {
 
 /// An automatic update finished downloading and is ready to install; hold the restart and wake
 /// gxserver so it re-checks whether nobody is using this computer right now.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(crate) fn note_auto_install_ready() {
     AUTO_INSTALL_HOLD.store(false, Ordering::Release);
     REMOTE_INSTALL_REQUESTED.store(false, Ordering::Release);
