@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🩹 Fixes
+
+- **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
+
 ## 15.0.2 - 2026-12-29
 
 **Ghostex 15.0.2 is out.** It stops a Claude sign-in check that could repeat over and over, and Live pages can be kept online or sent to Claude with a phone paired.
