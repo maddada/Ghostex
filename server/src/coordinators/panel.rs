@@ -1430,6 +1430,7 @@ struct PanelTickSkipState {
     presentation_revision: i64,
     work_items_gen: u64,
     live_gen: u64,
+    screen_waits_gen: u64,
     dirty_gen: u64,
     threads_write_gen: u64,
     sessions_write_gen: u64,
@@ -1507,6 +1508,7 @@ pub fn refresh_coordinator_panels_tick_with_sessions(
             let db_stamp = crate::presentation::DbFileStamp::read(db_path);
             let work_items_gen = super::work::work_items_write_generation();
             let live_gen = super::live::live_generation();
+            let screen_waits_gen = super::state::thread_screen_waits_generation();
             let dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
             let threads_write_gen = coordinator_threads_write_generation();
             let sessions_write_gen = crate::domain::sessions_write_generation();
@@ -1519,6 +1521,7 @@ pub fn refresh_coordinator_panels_tick_with_sessions(
                         && skip.db_path == db_path
                         && skip.work_items_gen == work_items_gen
                         && skip.live_gen == live_gen
+                        && skip.screen_waits_gen == screen_waits_gen
                         && skip.dirty_gen == dirty_gen
                         && skip.threads_write_gen == threads_write_gen
                         && skip.sessions_write_gen == sessions_write_gen
@@ -1630,6 +1633,7 @@ fn refresh_coordinator_panels_inner(
         .map(str::to_string);
     let pre_work_gen = super::work::work_items_write_generation();
     let pre_live_gen = super::live::live_generation();
+    let pre_screen_waits_gen = super::state::thread_screen_waits_generation();
     let pre_dirty_gen = PANEL_DIRTY_GEN.load(Ordering::Acquire);
     let pre_threads_active = super::records::coordinator_threads_active_writers();
     let pre_threads_write_gen = coordinator_threads_write_generation();
@@ -1668,6 +1672,7 @@ fn refresh_coordinator_panels_inner(
             presentation_revision: pre_rev,
             work_items_gen: pre_work_gen,
             live_gen: pre_live_gen,
+            screen_waits_gen: pre_screen_waits_gen,
             dirty_gen: pre_dirty_gen,
             threads_write_gen: pre_threads_write_gen,
             sessions_write_gen: pre_sessions_write_gen,

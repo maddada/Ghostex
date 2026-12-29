@@ -204,7 +204,7 @@ pub(super) fn empryo_thread_state(
 /// every surface that classifies threads (see `ThreadScreenWait`).
 ///
 /// CDXC:Coordinators 2026-10-06 WHY:
-/// The screen reading is refreshed only while something follows the session (a viewer, a send, a chat read), so an Empryo thread nobody watched showed its approval panel for over a minute while its coordinator still saw it working (live check, card agent-bo-95422941). For a working thread whose agent asks only on its screen (Empryo, Cursor, Freebuff), the tick refreshes that reading through the detector's own cache lifetime, at most one capture per thread every few seconds; every other thread is read from the cache alone, as before.
+/// The screen reading is refreshed only while something follows the session (a viewer, a send, a chat read), so an Empryo thread nobody watched showed its approval panel for over a minute while its coordinator still saw it working (live check, card agent-bo-95422941). For a working thread whose agent asks only on its screen (Empryo, Cursor, Freebuff), the tick refreshes that reading through the detector's own cache lifetime, at most one capture per thread every few seconds; every other thread is read from the cache alone, as before, but for one capture after its stored card was over (`needs_new_reading`).
 pub(super) fn refresh_thread_screen_waits(
     state: &AppState,
     sessions: &mut coordinators::TickSessionCache<'_>,
