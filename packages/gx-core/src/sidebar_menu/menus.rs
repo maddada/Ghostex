@@ -69,8 +69,9 @@ pub struct SidebarMenus<'a> {
     filter_catalog: TagCatalog,
     spaces: Option<SpacesState>,
     collections: CollectionsState,
-    /// The project groups of every loaded computer: the one list draws projects of all of them, and
-    /// a project's group is on its own computer.
+    /// The project groups of the other computers that have any: the one list draws projects of all of
+    /// them, and a project's group is on its own computer. One without groups is left out, so that
+    /// its connecting alone changes no menu.
     collections_of: std::collections::BTreeMap<MachineId, CollectionsState>,
     /// This computer's workspaces, while this computer's section is drawn and its daemon has them.
     workspaces: Option<ghostex_gx_protocol::SidebarWorkspacesState>,
@@ -291,10 +292,11 @@ impl<'a> SidebarMenus<'a> {
             },
             collections_of: store
                 .machines()
-                .map(|(machine, entry)| {
-                    let state = entry.side_state().project_collections.as_ref();
-                    let groups = state.map(CollectionsState::from_wire);
-                    (machine.clone(), groups.unwrap_or_default())
+                .filter(|(machine, _)| matches!(machine, MachineId::Remote(_)))
+                .filter_map(|(machine, entry)| {
+                    let state = entry.side_state().project_collections.as_ref()?;
+                    let groups = CollectionsState::from_wire(state);
+                    (groups != CollectionsState::default()).then(|| (machine.clone(), groups))
                 })
                 .collect(),
             server_id: store
@@ -743,6 +745,7 @@ impl<'a> SidebarMenus<'a> {
         );
         let (sleeps_nothing, closes_nothing) =
             self.group_takes_nothing(group.core.group_id.as_str());
+        let no_groups = CollectionsState::default();
         project::project_menu(&project::ProjectMenuInput {
             sleeps_nothing,
             closes_nothing,
@@ -755,12 +758,13 @@ impl<'a> SidebarMenus<'a> {
             group: &menu_group,
             sessions: &group.core.sessions,
             collection_id: group.collection_id.as_deref(),
-            collections: (group.core.remote_machine.as_ref())
-                .and_then(|remote| {
+            collections: match &group.core.remote_machine {
+                Some(remote) => {
                     let machine = MachineId::Remote(remote.machine_id.clone());
-                    self.collections_of.get(&machine)
-                })
-                .unwrap_or(&self.collections),
+                    self.collections_of.get(&machine).unwrap_or(&no_groups)
+                }
+                None => &self.collections,
+            },
             spaces: project_spaces.as_deref(),
             hidden_group: self
                 .inputs
