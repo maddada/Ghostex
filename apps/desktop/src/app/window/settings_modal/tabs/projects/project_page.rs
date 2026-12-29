@@ -114,6 +114,7 @@ impl ProjectsTab {
         self.put_views_back(&views, &project.project_id, cx);
     }
 
+    /// The page's blocks, and whether more is to come: then nothing may stand below them yet.
     /// `alone`: it is the only project, so there is no list to go back to and nothing to share with.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn project_blocks(
@@ -127,7 +128,7 @@ impl ProjectsTab {
         beads_on: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<PageBlock> {
+    ) -> (Vec<PageBlock>, bool) {
         self.read_setup_file(&project.project_id, cx);
         let changes = self.changes(projects, project, custom_views, beads_on);
         let mut blocks = vec![self.project_header(p, projects, project, alone, changes, cx)];
@@ -137,12 +138,6 @@ impl ProjectsTab {
         } else {
             Default::default()
         };
-        // Something wrong is said first, above the group it is about.
-        blocks.extend(
-            cloud_box
-                .notice
-                .map(|notice| PageBlock::section("projectNotice", notice)),
-        );
         if shows(SETTINGS_SECTION) {
             let mut rows = Vec::new();
             let mut row = |tab: &mut Self, value: OwnValue, cx: &mut Context<Self>| {
@@ -169,11 +164,22 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section(SETTINGS_SECTION, section)),
             );
         }
+        // Something wrong is said right above the group it is about: it comes with an answer, and
+        // nothing that comes later goes in at the top of a page (CDXC:Settings 2026-12-29 in
+        // fields/steady.rs).
+        blocks.extend(
+            cloud_box
+                .notice
+                .map(|notice| PageBlock::section("projectNotice", notice)),
+        );
         blocks.extend(
             cloud_box
                 .section
                 .map(|section| PageBlock::section(CLOUD_BOX_SECTION, section)),
         );
+        if cloud_box.unread {
+            return (blocks, true);
+        }
         // The custom views have no catalog rows: a search shows them only when it names the page.
         if !search.tab.is_searching || search.tab.group_title_matches {
             let rows = self.view_rows(p, projects, project, alone, custom_views, window, cx);
@@ -182,7 +188,7 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section("projectViews", section)),
             );
         }
-        blocks
+        (blocks, false)
     }
 
     fn project_header(

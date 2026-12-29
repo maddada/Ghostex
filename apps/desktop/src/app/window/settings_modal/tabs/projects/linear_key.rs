@@ -8,15 +8,16 @@
 //! User: the Linear key is a "shared key, overridable per project".
 //! SEE-ALSO: server/src/server/route_http/work_mode.rs, server/src/work_mode/credentials.rs
 //! (project → workspace → shared lookup), settings_modal/tabs/workspaces.rs (the workspace key row).
+use super::super::super::fields::{keep_answer, last_answer};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
-use super::ProjectsTab;
 use super::items::{ProjectItem, parent_of};
 use super::own_values::save_for_project_label;
 use super::value_row::{
-    EditRow, TextKind, TextSpec, ValueRow, ValueState, edit_row, page_action, row_button,
-    save_button, value_row,
+    EditRow, RowControls, TextKind, TextSpec, ValueRow, ValueState, edit_row, page_action,
+    row_button, save_button, value_row_until_read,
 };
+use super::{PAGE, ProjectsTab};
 use gpui::{AnyElement, Context, SharedString, Window};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -33,7 +34,11 @@ const HELP: &str = "Lets Ghostex show and update this project's Linear tickets. 
 #[derive(Default)]
 pub(super) struct LinearKeys {
     requested: bool,
+    reading: bool,
+    /// The last read failed and nothing is known; it stays so until one answers.
     failed: bool,
+    /// The keys weren't known when what is on screen was opened (the list, or a project).
+    pub(super) came_late: bool,
     /// `linearKeys` from `/api/readWorkModeStatus`.
     keys: Option<Value>,
     /// Workspace names by id, from `/api/readWorkspaces`.
@@ -42,6 +47,23 @@ pub(super) struct LinearKeys {
     checking: HashSet<String>,
     /// The Linear account a key was saved for, per project, from this session's saves.
     accounts: HashMap<String, String>,
+}
+
+impl LinearKeys {
+    /// What an earlier visit read, until this one's read answers.
+    pub(super) fn last_known() -> Self {
+        let keys: Option<Value> = last_answer(PAGE, None, "linearKeys");
+        Self {
+            came_late: keys.is_none(),
+            keys,
+            workspace_names: last_answer(PAGE, None, "workspaceNames").unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn unread(&self) -> bool {
+        self.keys.is_none()
+    }
 }
 
 /// Whose key a project without its own uses.
@@ -94,11 +116,11 @@ impl ProjectsTab {
     /// Reads which Linear keys exist and the workspace names, once per page and after each save.
     pub(super) fn read_linear_keys(&mut self, cx: &mut Context<Self>) {
         self.linear.requested = true;
-        self.linear.failed = false;
         if !self.store.read(cx).request().gxserver_rpc_available {
-            self.linear.failed = true;
+            self.linear.failed = self.linear.keys.is_none();
             return;
         }
+        self.linear.reading = true;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -107,10 +129,16 @@ impl ProjectsTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |tab, cx| {
-                    match result {
-                        Ok(result) => tab.linear.keys = result.get("linearKeys").cloned(),
-                        Err(_) => tab.linear.failed = tab.linear.keys.is_none(),
+                    tab.linear.reading = false;
+                    // Which keys exist, never the keys.
+                    let keys = result
+                        .ok()
+                        .and_then(|result| result.get("linearKeys").cloned());
+                    if let Some(keys) = keys {
+                        keep_answer(PAGE, None, "linearKeys", keys.clone());
+                        tab.linear.keys = Some(keys);
                     }
+                    tab.linear.failed = tab.linear.keys.is_none();
                     cx.notify();
                 });
             },
@@ -125,7 +153,7 @@ impl ProjectsTab {
             move |result, cx| {
                 let _ = this.update(cx, |tab, cx| {
                     if let Ok(result) = result {
-                        tab.linear.workspace_names = result
+                        let names: HashMap<String, String> = result
                             .pointer("/sidebarWorkspaces/workspaces")
                             .and_then(Value::as_object)
                             .into_iter()
@@ -135,6 +163,8 @@ impl ProjectsTab {
                                 (!name.is_empty()).then(|| (id.clone(), name.to_string()))
                             })
                             .collect();
+                        keep_answer(PAGE, None, "workspaceNames", names.clone());
+                        tab.linear.workspace_names = names;
                         cx.notify();
                     }
                 });
@@ -284,13 +314,14 @@ impl ProjectsTab {
         }
         let own = self.has_own_linear_key(&project_id);
         let mut controls = Vec::new();
+        let mut may_come: Vec<RowControls> = Vec::new();
         let (value, state) = if self.linear.keys.is_none() {
             if self.linear.failed {
                 controls.push(row_button(
                     p,
                     format!("{key}-again"),
                     "Try again",
-                    false,
+                    self.linear.reading,
                     |tab, _window, cx| {
                         tab.read_linear_keys(cx);
                         cx.notify();
@@ -299,7 +330,12 @@ impl ProjectsTab {
                 ));
                 ("Ghostex couldn't read your keys".to_string(), None)
             } else {
-                ("Reading…".to_string(), None)
+                for (state, label) in [(None, "Add key"), (Some(ValueState::Shared), "Change")] {
+                    let id = format!("{key}-room");
+                    let button = row_button(p, id, label, false, |_, _, _| {}, cx);
+                    may_come.push((state, vec![button]));
+                }
+                (String::new(), None)
             }
         } else if own {
             let line = match self.linear.accounts.get(&project_id) {
@@ -345,7 +381,7 @@ impl ProjectsTab {
                 cx,
             ));
         }
-        value_row(
+        value_row_until_read(
             p,
             ValueRow {
                 key: key.into(),
@@ -356,6 +392,7 @@ impl ProjectsTab {
                 state,
                 controls,
             },
+            may_come,
         )
     }
 
