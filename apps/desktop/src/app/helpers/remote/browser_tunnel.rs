@@ -11,10 +11,10 @@ use crate::app::helpers::remote::types::*;
 use crate::app::helpers::remote::windows_client::*;
 use crate::app::model::runtime_state::*;
 use crate::prelude::*;
+use ghostex_paths::lasting_program::{LastingChild, Stream};
 use std::{
     io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::TcpListener,
-    process::{Child, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -36,7 +36,7 @@ enum BrowserTransport {
     Ssh {
         /// The tunnel's ssh process, which owns the forward; `None` when the forward lives in the
         /// user's own SSH master (GitHub #496).
-        child: Mutex<Option<Child>>,
+        child: Mutex<Option<LastingChild>>,
         /// The `-D` forward in the user's SSH master, taken back when the tunnel stops
         /// (GitHub #496).
         forward: Mutex<Option<GpuiRemoteSharedSshForward>>,
@@ -267,15 +267,11 @@ pub(crate) fn start_remote_browser_tunnel(
     ]);
     args.extend(gpui_remote_ssh_target_arguments(config)?);
     let mut command = gpui_remote_background_command(&gpui_remote_ssh_executable());
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    command.args(args);
     if let Some(environment) = gpui_remote_ssh_askpass_environment(askpass.as_ref()) {
         command.envs(environment);
     }
-    let mut child = gpui_spawn_remote_process(&mut command)
+    let mut child = gpui_spawn_remote_tunnel(&mut command, Stream::Piped)
         .map_err(|_| "Could not start the browser SSH tunnel.")?;
     gpui_record_remote_tunnel(child.id(), dynamic_forward.as_str());
     let listening = Arc::new(AtomicBool::new(false));

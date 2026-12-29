@@ -4,7 +4,9 @@
 // the core remote type/config definitions. See
 // docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
-use std::{fs, path::PathBuf, process::Child};
+use std::{fs, path::PathBuf};
+
+use ghostex_paths::lasting_program::LastingChild;
 
 use gpui::{AnyElement, FontWeight, div, px, rgb};
 use gpui_component::v_flex;
@@ -499,7 +501,7 @@ pub(crate) struct GpuiRemoteAskpassScript {
 pub(crate) struct GpuiRemoteSpawnedTunnel {
     /// The tunnel's ssh process, which owns the forward; `None` when the forward lives in the
     /// user's own SSH master instead (GitHub #496).
-    pub(crate) child: Option<Child>,
+    pub(crate) child: Option<LastingChild>,
     /// The forward this tunnel registered in the user's SSH master, taken back when the tunnel
     /// ends (GitHub #496).
     pub(crate) forward: Option<GpuiRemoteSharedSshForward>,

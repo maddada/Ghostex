@@ -7,7 +7,6 @@
 use std::{
     collections::HashSet,
     net::TcpListener,
-    process::Stdio,
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -15,6 +14,8 @@ use std::{
     thread,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+
+use ghostex_paths::lasting_program::{LastingChild, Stream};
 
 use crate::app::helpers::*;
 use crate::*;
@@ -261,15 +262,11 @@ pub(crate) fn gpui_spawn_remote_gxserver_tunnel(
         ));
     }
     let mut command = gpui_remote_background_command(&gpui_remote_ssh_executable());
-    command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    command.args(arguments);
     if let Some(environment) = gpui_remote_ssh_askpass_environment(askpass.as_ref()) {
         command.envs(environment);
     }
-    let mut child = gpui_spawn_remote_process(&mut command)
+    let mut child = gpui_spawn_remote_tunnel(&mut command, Stream::Nowhere)
         .map_err(|_| "Could not start the SSH tunnel.".to_string())?;
     gpui_record_remote_tunnel(child.id(), forward.as_str());
     // Do not sleep 350 ms unconditionally here: `gpui_wait_for_remote_authenticated_health`
@@ -366,7 +363,7 @@ pub(crate) enum GpuiRemoteHealthWaitFailure {
 pub(crate) fn gpui_wait_for_remote_authenticated_health(
     local_port: u16,
     token: &str,
-    mut tunnel: Option<&mut std::process::Child>,
+    mut tunnel: Option<&mut LastingChild>,
 ) -> Result<GpuiRemoteGxserverCapabilities, GpuiRemoteHealthWaitFailure> {
     let has_ssh_process = tunnel.is_some();
     let deadline = Instant::now() + GPUI_REMOTE_GXSERVER_HEALTH_DEADLINE;

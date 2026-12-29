@@ -1,0 +1,449 @@
+//! Starts a program that keeps running (gxserver, an ssh connection, the Easy Connect helper) without handing it what other parts of this app have open.
+//!
+//! CDXC:BrowserPane 2026-12-29 WHY:
+//! On Windows a web page stayed white or dark until Ghostex was restarted, now and then after a start. Chromium makes the pipe to its graphics process inheritable while it launches it (measured: 0.75 s at every start, 3.5 s after a usual start and 16 s after a first one), and `std::process::Command` hands a child every inheritable handle. So a program started in that moment keeps a copy for as long as it runs, and connections to other computers start just then. Chromium learns only from that pipe closing that its graphics process ended: with a copy open elsewhere it waits for the dead one and starts no new one, and neither a reload nor a second page helps. Tried on Windows 11 with a copy held on purpose: no new graphics process in 40 s, and 0.1 s after letting go one was there and the page drew again. Programs that stay running now get their three standard streams and nothing else.
+//! WHY not `CommandExt::inherit_handles(false)`: the child then gets no usable standard streams, and gxserver's launch log and ssh's errors are read from them.
+//! WHY only programs that keep running: a short one lets go when it ends, and its output is read to the end. Rust's own starts wait for each other so that none gets another's pipes; these starts can't join that wait, so a pipe of theirs can still reach a program started in the same moment. The readers here don't wait for the end of the output to know that a program ended.
+//! On macOS and Linux Rust opens everything closed to children, so there this is a usual start.
+
+use std::fs::File;
+use std::io;
+use std::process::Command;
+
+/// Where one standard stream of the program leads.
+pub enum Stream {
+    Nowhere,
+    /// To this app, through the child's `stdin`, `stdout` or `stderr`.
+    Piped,
+    File(File),
+}
+
+/// How a program that keeps running is started. Its program must be a full path, and what
+/// `command` says about streams, creation flags or a cleared environment doesn't count.
+pub struct LastingProgram {
+    pub stdin: Stream,
+    pub stdout: Stream,
+    pub stderr: Stream,
+    /// Windows: it leads its own Ctrl+C group.
+    pub own_ctrl_c_group: bool,
+}
+
+#[cfg(not(windows))]
+pub use std::process::Child as LastingChild;
+
+#[cfg(not(windows))]
+impl LastingProgram {
+    pub fn spawn(self, command: &mut Command) -> io::Result<LastingChild> {
+        use std::process::Stdio;
+        let stdio = |stream| match stream {
+            Stream::Nowhere => Stdio::null(),
+            Stream::Piped => Stdio::piped(),
+            Stream::File(file) => Stdio::from(file),
+        };
+        command
+            .stdin(stdio(self.stdin))
+            .stdout(stdio(self.stdout))
+            .stderr(stdio(self.stderr))
+            .spawn()
+    }
+}
+
+#[cfg(windows)]
+pub use windows::LastingChild;
+
+#[cfg(windows)]
+mod windows {
+    use std::collections::BTreeMap;
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use std::os::windows::process::ExitStatusExt;
+    use std::path::Path;
+    use std::process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus};
+    use std::{io, ptr};
+
+    use windows_sys::Win32::Foundation::{
+        SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows_sys::Win32::System::Pipes::CreatePipe;
+    use windows_sys::Win32::System::Threading::{
+        CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+        InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
+        WaitForSingleObject, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+        CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE, PROCESS_INFORMATION,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    };
+
+    use super::{Command, File, LastingProgram, Stream};
+
+    /// The started program, used like a `std::process::Child`, which can't be made from outside.
+    pub struct LastingChild {
+        process: OwnedHandle,
+        pid: u32,
+        pub stdin: Option<ChildStdin>,
+        pub stdout: Option<ChildStdout>,
+        pub stderr: Option<ChildStderr>,
+    }
+
+    impl AsRawHandle for LastingChild {
+        fn as_raw_handle(&self) -> RawHandle {
+            self.process.as_raw_handle()
+        }
+    }
+
+    impl LastingChild {
+        pub fn id(&self) -> u32 {
+            self.pid
+        }
+
+        pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            self.ended_within(0)
+        }
+
+        pub fn wait(&mut self) -> io::Result<ExitStatus> {
+            drop(self.stdin.take());
+            self.ended_within(INFINITE)?
+                .ok_or_else(|| io::ErrorKind::TimedOut.into())
+        }
+
+        pub fn kill(&mut self) -> io::Result<()> {
+            // SAFETY: the process handle is open as long as `self` is.
+            if unsafe { TerminateProcess(self.process.as_raw_handle() as HANDLE, 1) } != 0 {
+                return Ok(());
+            }
+            let error = io::Error::last_os_error();
+            // One that ended already can't be ended again.
+            match self.try_wait() {
+                Ok(Some(_)) => Ok(()),
+                _ => Err(error),
+            }
+        }
+
+        fn ended_within(&self, milliseconds: u32) -> io::Result<Option<ExitStatus>> {
+            let process = self.process.as_raw_handle() as HANDLE;
+            let mut code = 0;
+            // SAFETY: the process handle is open as long as `self` is.
+            unsafe {
+                match WaitForSingleObject(process, milliseconds) {
+                    WAIT_OBJECT_0 => {}
+                    WAIT_TIMEOUT => return Ok(None),
+                    _ => return Err(io::Error::last_os_error()),
+                }
+                if GetExitCodeProcess(process, &mut code) == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(Some(ExitStatus::from_raw(code)))
+        }
+    }
+
+    impl LastingProgram {
+        pub fn spawn(self, command: &mut Command) -> io::Result<LastingChild> {
+            let program = Path::new(command.get_program());
+            if !program.is_absolute() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a program that keeps running is started by its full path",
+                ));
+            }
+            let application = wide(program.as_os_str())?;
+            let mut command_line = command_line(command)?;
+            let environment = environment(command)?;
+            let folder = command
+                .get_current_dir()
+                .map(|folder| wide(folder.as_os_str()))
+                .transpose()?;
+
+            let (stdin, our_stdin) = child_end(self.stdin, true)?;
+            let (stdout, our_stdout) = child_end(self.stdout, false)?;
+            let (stderr, our_stderr) = child_end(self.stderr, false)?;
+            let streams: [HANDLE; 3] =
+                [&stdin, &stdout, &stderr].map(|end| end.as_raw_handle() as HANDLE);
+            let only_these = HandleList::new(&streams)?;
+
+            // SAFETY: a zeroed STARTUPINFOEXW is a valid empty one.
+            let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            [
+                startup.StartupInfo.hStdInput,
+                startup.StartupInfo.hStdOutput,
+                startup.StartupInfo.hStdError,
+            ] = streams;
+            startup.lpAttributeList = only_these.list();
+            let mut flags =
+                CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+            if self.own_ctrl_c_group {
+                flags |= CREATE_NEW_PROCESS_GROUP;
+            }
+            // SAFETY: a zeroed PROCESS_INFORMATION is a valid empty one.
+            let mut started: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: every pointer is to a value above that lives past the call, the text ends
+            // in a zero, and the handles in the list are open and inheritable.
+            let created = unsafe {
+                CreateProcessW(
+                    application.as_ptr(),
+                    command_line.as_mut_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    1,
+                    flags,
+                    environment.as_ptr().cast(),
+                    folder
+                        .as_ref()
+                        .map_or(ptr::null(), |folder| folder.as_ptr()),
+                    &startup.StartupInfo,
+                    &mut started,
+                )
+            };
+            if created == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: both handles are new and nobody else's.
+            let process = unsafe {
+                drop(OwnedHandle::from_raw_handle(started.hThread as RawHandle));
+                OwnedHandle::from_raw_handle(started.hProcess as RawHandle)
+            };
+            Ok(LastingChild {
+                process,
+                pid: started.dwProcessId,
+                stdin: our_stdin.map(ChildStdin::from),
+                stdout: our_stdout.map(ChildStdout::from),
+                stderr: our_stderr.map(ChildStderr::from),
+            })
+        }
+    }
+
+    /// The child's end of a stream, inheritable, and for a pipe this app's end, which is not.
+    fn child_end(
+        stream: Stream,
+        child_reads: bool,
+    ) -> io::Result<(OwnedHandle, Option<OwnedHandle>)> {
+        let (child, ours) = match stream {
+            Stream::Nowhere => {
+                let nowhere = File::options()
+                    .read(child_reads)
+                    .write(!child_reads)
+                    .open("NUL")?;
+                (OwnedHandle::from(nowhere), None)
+            }
+            Stream::File(file) => (OwnedHandle::from(file), None),
+            Stream::Piped => {
+                let (mut read, mut write): (HANDLE, HANDLE) = (ptr::null_mut(), ptr::null_mut());
+                // SAFETY: both results are ours when the call succeeds.
+                let (read, write) = unsafe {
+                    if CreatePipe(&mut read, &mut write, ptr::null(), 0) == 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    (
+                        OwnedHandle::from_raw_handle(read as RawHandle),
+                        OwnedHandle::from_raw_handle(write as RawHandle),
+                    )
+                };
+                if child_reads {
+                    (read, Some(write))
+                } else {
+                    (write, Some(read))
+                }
+            }
+        };
+        // SAFETY: the handle is open.
+        let inheritable = unsafe {
+            SetHandleInformation(
+                child.as_raw_handle() as HANDLE,
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            )
+        };
+        if inheritable == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((child, ours))
+    }
+
+    /// The start attribute that names the only handles the child gets.
+    struct HandleList<'a> {
+        attributes: Vec<usize>,
+        _handles: &'a [HANDLE],
+    }
+
+    impl<'a> HandleList<'a> {
+        fn new(handles: &'a [HANDLE]) -> io::Result<Self> {
+            let mut size = 0;
+            // SAFETY: the first call only says how much room one attribute takes; the second gets
+            // that room, and the handles outlive the list (`'a`).
+            unsafe {
+                InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size);
+                let mut attributes = vec![0usize; size.div_ceil(size_of::<usize>())];
+                if InitializeProcThreadAttributeList(
+                    attributes.as_mut_ptr().cast(),
+                    1,
+                    0,
+                    &mut size,
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                let list = Self {
+                    attributes,
+                    _handles: handles,
+                };
+                if UpdateProcThreadAttribute(
+                    list.list(),
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    handles.as_ptr().cast(),
+                    size_of_val(handles),
+                    ptr::null_mut(),
+                    ptr::null(),
+                ) == 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(list)
+            }
+        }
+
+        fn list(&self) -> *mut core::ffi::c_void {
+            self.attributes.as_ptr().cast_mut().cast()
+        }
+    }
+
+    impl Drop for HandleList<'_> {
+        fn drop(&mut self) {
+            // SAFETY: only an initialized list becomes a `HandleList`.
+            unsafe { DeleteProcThreadAttributeList(self.list()) }
+        }
+    }
+
+    /// `text` with the zero Windows ends it at; a zero inside would cut it short.
+    fn wide(text: &OsStr) -> io::Result<Vec<u16>> {
+        let mut wide: Vec<u16> = text.encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        wide.push(0);
+        Ok(wide)
+    }
+
+    /// The program and its arguments as one line, quoted the way `std::process::Command` does it.
+    fn command_line(command: &Command) -> io::Result<Vec<u16>> {
+        const QUOTE: u16 = b'"' as u16;
+        const BACKSLASH: u16 = b'\\' as u16;
+        let mut line = vec![QUOTE];
+        line.extend(command.get_program().encode_wide());
+        line.push(QUOTE);
+        for argument in command.get_args() {
+            line.push(b' ' as u16);
+            let bytes = argument.as_encoded_bytes();
+            let quoted = bytes.is_empty() || bytes.iter().any(|byte| matches!(byte, b' ' | b'\t'));
+            if quoted {
+                line.push(QUOTE);
+            }
+            let mut backslashes = 0;
+            for unit in argument.encode_wide() {
+                if unit == BACKSLASH {
+                    backslashes += 1;
+                } else {
+                    if unit == QUOTE {
+                        // Doubles those before it and escapes the quote itself.
+                        line.extend(std::iter::repeat_n(BACKSLASH, backslashes + 1));
+                    }
+                    backslashes = 0;
+                }
+                line.push(unit);
+            }
+            if quoted {
+                line.extend(std::iter::repeat_n(BACKSLASH, backslashes));
+                line.push(QUOTE);
+            }
+        }
+        wide(&OsString::from_wide(&line))
+    }
+
+    /// This app's environment with what `command` sets and removes. Windows looks a name up
+    /// whatever its letter case and wants the names sorted that way.
+    fn environment(command: &Command) -> io::Result<Vec<u16>> {
+        let key = |name: &OsStr| name.to_string_lossy().to_uppercase();
+        let mut variables: BTreeMap<String, (OsString, OsString)> = std::env::vars_os()
+            .map(|(name, value)| (key(&name), (name, value)))
+            .collect();
+        for (name, value) in command.get_envs() {
+            match value {
+                Some(value) => {
+                    variables.insert(key(name), (name.to_owned(), value.to_owned()));
+                }
+                None => {
+                    variables.remove(&key(name));
+                }
+            }
+        }
+        let mut block = Vec::new();
+        for (name, value) in variables.into_values() {
+            let mut entry = name;
+            entry.push("=");
+            entry.push(value);
+            block.extend(wide(&entry)?);
+        }
+        // An empty block still ends in two zeros.
+        if block.is_empty() {
+            block.push(0);
+        }
+        block.push(0);
+        Ok(block)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::{LastingProgram, Stream};
+    use std::io::Read;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT};
+
+    /// A pipe another part of the app has open while the program starts, as Chromium's to its
+    /// graphics process: it must close when that part closes it, not when the program ends.
+    #[test]
+    fn a_program_that_keeps_running_holds_no_pipe_of_others() {
+        let (mut read, write) = std::io::pipe().unwrap();
+        // SAFETY: the handle is open.
+        let inheritable = unsafe {
+            SetHandleInformation(
+                write.as_raw_handle() as HANDLE,
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            )
+        };
+        assert_ne!(inheritable, 0);
+        let system = std::env::var("SystemRoot").unwrap();
+        let mut command = Command::new(format!(r"{system}\System32\cmd.exe"));
+        command
+            .args(["/d", "/c", "echo %SAID% & ping -n 6 127.0.0.1 >nul"])
+            .env("said", "hello there");
+        let started = Instant::now();
+        let mut child = LastingProgram {
+            stdin: Stream::Nowhere,
+            stdout: Stream::Piped,
+            stderr: Stream::Nowhere,
+            own_ctrl_c_group: false,
+        }
+        .spawn(&mut command)
+        .unwrap();
+        drop(write);
+        assert_eq!(read.read(&mut [0; 1]).unwrap(), 0);
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "it held the pipe"
+        );
+        assert!(child.try_wait().unwrap().is_none());
+
+        let mut said = [0; 11];
+        child.stdout.take().unwrap().read_exact(&mut said).unwrap();
+        assert_eq!(&said, b"hello there");
+        child.kill().unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+        child.kill().unwrap();
+    }
+}

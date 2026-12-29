@@ -119,7 +119,7 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     pub(crate) machine_id: String,
     /// The tunnel's ssh process, which owns the forward; `None` when the forward lives in the
     /// user's own SSH master (GitHub #496).
-    pub(crate) child: Option<Child>,
+    pub(crate) child: Option<ghostex_paths::lasting_program::LastingChild>,
     /// The tunnel's forward in the user's SSH master, taken back when this connection ends
     /// (GitHub #496); `None` unless the machine reuses an existing connection.
     pub(crate) forward: Option<crate::app::helpers::GpuiRemoteSharedSshForward>,
