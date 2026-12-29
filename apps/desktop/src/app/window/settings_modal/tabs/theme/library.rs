@@ -411,10 +411,7 @@ impl ThemeTab {
             .into_iter()
             .filter(|card| card.matches(&query, light))
             .collect();
-        let community_count = match self.community.catalog {
-            CatalogState::Ready(_) => Some(community.len().to_string().into()),
-            _ => None,
-        };
+        let community_count = late_count(self.community.is_ready().then_some(community.len()));
         let saved_count = saved_themes(&raw).len();
         let tabs = [
             ModalRailItem {
@@ -424,7 +421,7 @@ impl ThemeTab {
             },
             ModalRailItem {
                 label: "Community".into(),
-                trailing: community_count,
+                trailing: Some(community_count.into()),
                 dot: None,
             },
             ModalRailItem {
@@ -459,9 +456,7 @@ impl ThemeTab {
                             "{} {}",
                             ghostex_i18n::tr(&item.label),
                             item.trailing.as_deref().unwrap_or_default()
-                        )
-                        .trim_end()
-                        .to_string(),
+                        ),
                         value: index.to_string(),
                     })
                     .collect();

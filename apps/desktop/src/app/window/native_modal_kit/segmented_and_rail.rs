@@ -8,6 +8,17 @@ use gpui::{
 use gpui_component::h_flex;
 use std::sync::Arc;
 
+/// Digits that all take the same width, so a number can change without moving what is beside it.
+pub(crate) fn digits_of_one_width() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
+
+/// A count of a tab that comes later, in the room of two digits: blank until it is known.
+pub(crate) fn late_count(count: Option<usize>) -> String {
+    let count = count.map(|count| count.to_string()).unwrap_or_default();
+    format!("{count:\u{2007}<2}")
+}
+
 /// One segment of [`modal_segmented_control`]: an optional 16px leading icon (a computer's carries
 /// its letters) and the label.
 pub(crate) struct ModalSegmentedItem {
@@ -390,7 +401,7 @@ pub(crate) fn modal_bordered_segmented_control<V: 'static>(
                 // Digits of one width: a count that changes, or comes later, moves no segment.
                 div()
                     .flex_shrink_0()
-                    .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                    .font_features(digits_of_one_width())
                     .text_color(hsla(trailing))
                     .child(note)
             }))

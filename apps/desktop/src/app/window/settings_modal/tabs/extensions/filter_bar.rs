@@ -176,10 +176,7 @@ impl ExtensionsTab {
     /// tab moves when they come.
     pub(crate) fn page_tab_counts(&self, cx: &gpui::App) -> Vec<String> {
         let unread = self.browser.unread();
-        let once_read = |count: usize, digits: usize| match unread {
-            true => "\u{2007}".repeat(digits),
-            false => count.to_string(),
-        };
+        let once_read = |count: usize| late_count((!unread).then_some(count));
         use super::page_tabs::PageTab;
         let filter = self.page_filter(cx);
         let built_in = |tab: PageTab| {
@@ -210,11 +207,11 @@ impl ExtensionsTab {
         PageTab::ALL
             .iter()
             .map(|tab| match tab {
-                PageTab::StaffPicks => once_read(self.staff_picks_count(cx), 2),
-                PageTab::On => once_read(self.on_count(cx), 2),
+                PageTab::StaffPicks => once_read(self.staff_picks_count(cx)),
+                PageTab::On => once_read(self.on_count(cx)),
                 PageTab::Views => (built_in(*tab) + custom).to_string(),
-                PageTab::Installed => once_read(installed + collab, 1),
-                PageTab::Community => once_read(community, 2),
+                PageTab::Installed => once_read(installed + collab),
+                PageTab::Community => once_read(community),
                 _ => built_in(*tab).to_string(),
             })
             .collect()
