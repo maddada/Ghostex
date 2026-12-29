@@ -15,6 +15,7 @@ use super::super::super::fields::card_inset;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::RemoteTab;
 use super::style::*;
+use super::your_devices::Answer;
 use crate::app::window::{CodeSize, older_there, pairing_code_boxes};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -102,6 +103,14 @@ fn read_rows(answer: &Value) -> Vec<LinkRow> {
         .collect()
 }
 
+/// The links the page may remember to draw. `None` while a pairing waits: its code stays out, and
+/// its row would go again once it was answered. The page then waits for the answer.
+pub(super) fn rows_to_keep(rows: &[LinkRow]) -> Option<Vec<LinkRow>> {
+    let waits =
+        |row: &LinkRow| row.state == "pairing" || row.pin.is_some() || !row.words.is_empty();
+    (!rows.iter().any(waits)).then(|| rows.to_vec())
+}
+
 /// Where the link stands, in a line.
 fn row_detail(row: &LinkRow) -> String {
     match row.state.as_str() {
@@ -154,6 +163,7 @@ impl RemoteTab {
         cx: &mut Context<Self>,
     ) {
         let slot = key(machine.as_deref());
+        let this_computer = machine.is_none();
         self.server_links.entry(slot.clone()).or_default().busy = busy;
         let weak = cx.weak_entity();
         store_machine_gxserver_rpc(
@@ -171,6 +181,9 @@ impl RemoteTab {
                         Ok(answer) => {
                             view.rows = read_rows(&answer);
                             view.error = None;
+                            if this_computer {
+                                tab.answered(Answer::Links);
+                            }
                         }
                         // An older gxserver has no such route: no card. Anything else says so.
                         Err(error) if !view.rows.is_empty() => view.error = Some(error),
@@ -226,6 +239,8 @@ fn link_rows(
     cx: &mut Context<RemoteTab>,
 ) -> Option<Vec<AnyElement>> {
     let view = tab.server_links.get(&key(machine.as_deref()))?;
+    // Only this computer's are drawn from the last time.
+    let old = machine.is_none() && !tab.is_fresh(Answer::Links);
     let rows: Vec<AnyElement> = view
         .rows
         .iter()
@@ -233,6 +248,7 @@ fn link_rows(
             link_row(
                 t,
                 view,
+                old,
                 row,
                 machine.clone(),
                 tab.computer_menu.as_deref(),
@@ -315,13 +331,14 @@ pub(super) fn server_links_panel(
 fn link_row(
     t: &RemoteTokens,
     view: &LinksView,
+    old: bool,
     row: &LinkRow,
     machine: Option<String>,
     menu: Option<&str>,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let id = format!("{}-{}", key(machine.as_deref()), row.server_id);
-    let busy = view.busy.as_deref() == Some(row.server_id.as_str());
+    let busy = old || view.busy.as_deref() == Some(row.server_id.as_str());
     let confirming = view.confirming.as_deref() == Some(row.server_id.as_str());
     let settled = row.state == "linked" || row.state == "incomingOnly";
     let on = row.agent_access;
@@ -447,6 +464,26 @@ fn link_row(
 #[cfg(test)]
 mod agent_menu_tests {
     use super::*;
+
+    #[test]
+    fn links_are_remembered_only_while_none_waits_with_its_code() {
+        let linked = json!({"serverId":"a","state":"linked","agentAccess":true});
+        let rows = read_rows(&json!({ "links": [linked] }));
+        assert_eq!(rows_to_keep(&rows).unwrap()[0].server_id, "a");
+        for code in [
+            json!({"pin":"1234"}),
+            json!({"words":["red","tree"]}),
+            json!({}),
+        ] {
+            let mut waits = json!({"serverId":"b","state":"pairing"});
+            waits
+                .as_object_mut()
+                .unwrap()
+                .extend(code.as_object().unwrap().clone());
+            let rows = read_rows(&json!({ "links": [linked, waits] }));
+            assert!(rows_to_keep(&rows).is_none());
+        }
+    }
 
     #[test]
     fn off_is_visible_without_opening_the_menu_and_pending_keeps_approval_details() {

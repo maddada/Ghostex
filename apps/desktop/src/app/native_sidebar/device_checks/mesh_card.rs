@@ -1028,6 +1028,7 @@ impl GhostexGpuiApp {
             let button = match add {
                 Some(new) => Some(
                     button("Connect", 9700 + index, Look::Primary, None)
+                        .when(c.mesh.old, |b| b.opacity(0.6).cursor_default())
                         .on_click(cx.listener(move |app, _, window, cx| {
                             cx.stop_propagation();
                             app.ask_about_mesh(

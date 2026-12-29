@@ -8,6 +8,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{RowSpec, editor_row};
 use super::RemoteTab;
 use super::model::TailcatRelay;
+use super::reach::shown_status;
 use super::style::*;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Styled as _,
@@ -44,14 +45,11 @@ fn send_relay(tab: &mut RemoteTab, mode: &str, custom_host: &str, cx: &mut Conte
 }
 
 fn select_mode(tab: &mut RemoteTab, index: usize, cx: &mut Context<RemoteTab>) {
-    let Some(mode) = MODES.get(index).copied() else {
+    // Which hostname is saved is known only then.
+    let Some((mode, status)) = MODES.get(index).copied().zip(tab.easy_connect.as_ref()) else {
         return;
     };
-    let saved_host = tab
-        .easy_connect
-        .as_ref()
-        .map(|status| status.relay.custom_host.trim().to_string())
-        .unwrap_or_default();
+    let saved_host = status.relay.custom_host.trim().to_string();
     if mode == "custom" && saved_host.is_empty() {
         tab.relay.custom_open = true;
         cx.notify();
@@ -99,9 +97,7 @@ fn host_input(
         |tab: &mut RemoteTab, input, event: &InputEvent, _window, cx| match event {
             InputEvent::Change => {
                 let text = input.read(cx).value().to_string();
-                let saved = tab
-                    .easy_connect
-                    .as_ref()
+                let saved = shown_status(tab)
                     .map(|status| status.relay.custom_host.clone())
                     .unwrap_or_default();
                 if tab.relay.host_draft.is_some() || text != saved {
@@ -156,11 +152,10 @@ pub(super) fn relay_rows(
     window: &mut Window,
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
-    let relay = tab
-        .easy_connect
-        .as_ref()
-        .map(|status| status.relay.clone())
-        .unwrap_or_default();
+    // Until it answers the rows show what was saved the last time, and nothing can be changed.
+    let relay = shown_status(tab).map(|status| status.relay.clone());
+    let relay = relay.unwrap_or_default();
+    let can_change = rpc && tab.easy_connect.is_some();
     let custom_open = tab.relay.custom_open;
     let selected = if custom_open {
         2
@@ -208,7 +203,7 @@ pub(super) fn relay_rows(
     );
     let picker = div()
         .w_full()
-        .opacity(if rpc { 1.0 } else { 0.5 })
+        .opacity(if can_change { 1.0 } else { 0.5 })
         .child(control)
         .into_any_element();
     let row = editor_row(
@@ -249,7 +244,7 @@ pub(super) fn relay_rows(
                 12.0,
                 Some(220.0),
                 true,
-                !rpc,
+                !can_change,
                 window,
                 cx,
             ),
