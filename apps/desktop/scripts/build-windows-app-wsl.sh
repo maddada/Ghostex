@@ -382,13 +382,14 @@ EOF
 	# INSIDE the batch rather than exported from WSL, because the WSL->Win32 hop
 	# drops the environment unless the name is also listed in WSLENV. server/build.rs
 	# bakes it in; without it gxserver reports its 0.1.0 placeholder crate version.
+	# relocation-model=static: CDXC:Memory 2026-12-29 in server/package-remote-linux.mjs.
 	printf '%s\r\n' \
 		'@echo off' \
 		"set \"PATH=$WINDOWS_CARGO_DIR_WIN;%PATH%\"" \
 		"set \"CC_${WSL_RUST_TARGET//-/_}=$cc_wrapper_win\"" \
 		"set \"AR_${WSL_RUST_TARGET//-/_}=$ar_wrapper_win\"" \
 		"set \"CARGO_TARGET_${WSL_RUST_ENV_SUFFIX}_LINKER=$rust_lld_win\"" \
-		"set \"CARGO_TARGET_${WSL_RUST_ENV_SUFFIX}_RUSTFLAGS=-C linker-flavor=ld.lld\"" \
+		"set \"CARGO_TARGET_${WSL_RUST_ENV_SUFFIX}_RUSTFLAGS=-C linker-flavor=ld.lld -C relocation-model=static\"" \
 		"set \"CARGO_TARGET_DIR=$WSL_GXSERVER_CARGO_OUTPUT_ROOT_WIN\"" \
 		"set \"GHOSTEX_GPUI_MARKETING_VERSION=$RELEASE_VERSION\"" \
 		"cd /d \"$REPO_ROOT_WIN\"" \
