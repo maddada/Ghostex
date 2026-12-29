@@ -10921,5 +10921,8 @@
   "{made} of {count} were made.": "已生成 {made} 张，共 {count} 张。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今天 {spent} / {limit}"
+  "{spent} of {limit} today": "今天 {spent} / {limit}",
+  "Couldn't reset the settings": "无法重置设置",
+  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers} 上的设置保持不变，并且会在你的所有电脑上关闭同步。少数内容始终同步，在那里也会恢复为默认值，例如直播模式和消息的发送方式。",
+  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers} 上的设置保持不变，并且会在这台电脑上关闭同步。少数内容始终同步，在那里也会恢复为默认值，例如直播模式和消息的发送方式。"
 }

@@ -10916,5 +10916,8 @@
   "{made} of {count} were made.": "{count} taneden {made} tanesi oluşturuldu.",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "bugün {spent} / {limit}"
+  "{spent} of {limit} today": "bugün {spent} / {limit}",
+  "Couldn't reset the settings": "Ayarlar sıfırlanamadı",
+  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers} üzerindeki ayarlar olduğu gibi kalır ve eşitleme tüm bilgisayarlarınızda kapatılır. Broadcast modu ve mesajların nasıl gönderildiği gibi birkaç şey her zaman eşitlenir ve orada da varsayılana döner.",
+  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers} üzerindeki ayarlar olduğu gibi kalır ve eşitleme bu bilgisayarda kapatılır. Broadcast modu ve mesajların nasıl gönderildiği gibi birkaç şey her zaman eşitlenir ve orada da varsayılana döner."
 }

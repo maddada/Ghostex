@@ -10914,5 +10914,8 @@
   "{made} of {count} were made.": "{made} dari {count} berhasil dibuat.",
   "{now} of {most}": "{now} dari {most}",
   "{spent} of {limit}": "{spent} dari {limit}",
-  "{spent} of {limit} today": "{spent} dari {limit} hari ini"
+  "{spent} of {limit} today": "{spent} dari {limit} hari ini",
+  "Couldn't reset the settings": "Tidak dapat mereset pengaturan",
+  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Pengaturan di {computers} tetap seperti sekarang, dan sinkronisasi dimatikan di semua komputer Anda. Beberapa hal selalu disinkronkan dan di sana juga kembali ke default, seperti mode Broadcast dan cara pesan dikirim.",
+  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Pengaturan di {computers} tetap seperti sekarang, dan sinkronisasi dimatikan di komputer ini. Beberapa hal selalu disinkronkan dan di sana juga kembali ke default, seperti mode Broadcast dan cara pesan dikirim."
 }

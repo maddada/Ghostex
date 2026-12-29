@@ -489,6 +489,30 @@ impl Engine<'_> {
         Ok(true)
     }
 
+    /// Turns every Sync switch off before this computer's settings go back to their defaults (About >
+    /// Reset all settings), with a main computer for every computer, else for this one. `false` when
+    /// no other computer is in the group: the switches stay as they are.
+    ///
+    /// CDXC:SettingsSync 2026-12-29 WHY:
+    /// A reset on one computer must not reset the others. The app's one save, with the switches off in it, isn't enough: a switch turned on elsewhere a moment ago is still off in this computer's file, so nothing about it would change, it would stay on for everyone, and the defaults would go out as edits. So the switches go off here first, and the app saves the defaults once this has answered. A computer that is away counts too: it would get them when it is back.
+    pub(super) fn stop_sharing(&mut self) -> Result<bool, DomainStateError> {
+        // What was changed here since goes out first, as it would have a moment later.
+        self.export()?;
+        if self.other_computers().is_empty() {
+            return Ok(false);
+        }
+        let has_main = self.primary().is_some();
+        for category in SYNC_CATEGORIES.iter().filter(|category| category.available) {
+            if has_main {
+                self.edit(&shared_switch_key(category), Some(Value::Bool(false)));
+            }
+            self.want_back(category.setting_key, Value::Bool(false));
+            self.forget_baseline(category.prefix);
+        }
+        self.store.everything_else_decided = true;
+        Ok(true)
+    }
+
     /// Asks the app to save `to`, again every round until the file says something else than now:
     /// a closed app saves nothing, and nothing else here remembers what was wanted.
     fn want_back(&mut self, key: &str, to: Value) {

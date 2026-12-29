@@ -10916,5 +10916,8 @@
   "{made} of {count} were made.": "Utworzono {made} z {count}.",
   "{now} of {most}": "{now} z {most}",
   "{spent} of {limit}": "{spent} z {limit}",
-  "{spent} of {limit} today": "{spent} z {limit} dzisiaj"
+  "{spent} of {limit} today": "{spent} z {limit} dzisiaj",
+  "Couldn't reset the settings": "Nie udało się zresetować ustawień",
+  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Ustawienia na {computers} pozostają bez zmian, a synchronizacja zostaje wyłączona na wszystkich Twoich komputerach. Kilka rzeczy synchronizuje się zawsze i tam także wraca do wartości domyślnych, na przykład tryb Broadcast i sposób wysyłania wiadomości.",
+  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Ustawienia na {computers} pozostają bez zmian, a synchronizacja zostaje wyłączona na tym komputerze. Kilka rzeczy synchronizuje się zawsze i tam także wraca do wartości domyślnych, na przykład tryb Broadcast i sposób wysyłania wiadomości."
 }

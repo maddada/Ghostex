@@ -10919,5 +10919,8 @@
   "{made} of {count} were made.": "{count}枚中 {made}枚を作成しました。",
   "{now} of {most}": "{now} / {most}",
   "{spent} of {limit}": "{spent} / {limit}",
-  "{spent} of {limit} today": "今日 {spent} / {limit}"
+  "{spent} of {limit} today": "今日 {spent} / {limit}",
+  "Couldn't reset the settings": "設定をリセットできませんでした",
+  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers}の設定はそのまま残り、同期はすべてのコンピューターでオフになります。ブロードキャストモードやメッセージの送信方法など、常に同期される一部の項目は、そちらでもデフォルトに戻ります。",
+  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "{computers}の設定はそのまま残り、同期はこのコンピューターでオフになります。ブロードキャストモードやメッセージの送信方法など、常に同期される一部の項目は、そちらでもデフォルトに戻ります。"
 }

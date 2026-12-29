@@ -26,6 +26,7 @@ pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
     "/api/restoreSettingsSyncBackup",
     "/api/previewSettingsSync",
     "/api/turnOnSettingsSync",
+    "/api/stopSettingsSync",
 ];
 
 pub(crate) fn handle_settings_sync_http(
@@ -127,6 +128,7 @@ pub(crate) fn handle_settings_sync_http(
             engine.turn_on(&switches(&params))?;
             Ok(status(engine))
         }
+        "/api/stopSettingsSync" => Ok(json!({ "stopped": engine.stop_sharing()? })),
         "/api/deleteSyncedProjectGroup" => {
             let group = text("collectionId")
                 .ok_or_else(|| DomainStateError::bad_request("collectionId is required."))?;

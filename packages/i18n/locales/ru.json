@@ -10918,5 +10918,8 @@
   "{made} of {count} were made.": "Создано {made} из {count}.",
   "{now} of {most}": "{now} из {most}",
   "{spent} of {limit}": "{spent} из {limit}",
-  "{spent} of {limit} today": "{spent} из {limit} сегодня"
+  "{spent} of {limit} today": "{spent} из {limit} сегодня",
+  "Couldn't reset the settings": "Не удалось сбросить настройки",
+  "The settings on {computers} stay as they are, and Sync is turned off on all your computers. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Настройки на {computers} останутся как есть, а синхронизация будет выключена на всех ваших компьютерах. Кое-что синхронизируется всегда и там тоже вернётся к значениям по умолчанию, например режим Broadcast и способ отправки сообщений.",
+  "The settings on {computers} stay as they are, and Sync is turned off on this computer. A few things always sync and go back to their defaults there too, such as Broadcast mode and how messages are sent.": "Настройки на {computers} останутся как есть, а синхронизация будет выключена на этом компьютере. Кое-что синхронизируется всегда и там тоже вернётся к значениям по умолчанию, например режим Broadcast и способ отправки сообщений."
 }
