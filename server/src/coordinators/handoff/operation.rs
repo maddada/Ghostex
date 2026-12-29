@@ -577,6 +577,14 @@ pub(crate) async fn handle_role_handoff_http(
                 Ok((out, PostStep::None))
             }
             "transfer" | "resume" => {
+                // Before any lock: it reads the old coordinator's transcript.
+                if let Some(rec) = text("handoffId").and_then(|id| read_handoff(&db, &id).ok()?) {
+                    crate::session_chat_open_questions::index_only(
+                        &run_state,
+                        &rec.source_project_id,
+                        &rec.source_session_id,
+                    );
+                }
                 // Canonical lock order: session_needs_you::write_lock() ->
                 // presentation_event_sequence -> SQLite BEGIN IMMEDIATE (presentation_write).
                 let needs_you_lock = crate::session_needs_you::write_lock();
@@ -763,6 +771,14 @@ pub(crate) async fn handle_role_handoff_http(
                 Ok((rec.to_json(), PostStep::None))
             }
             "commit" => {
+                // Before any lock: the re-check below reads the old coordinator's transcript.
+                if let Some(rec) = text("handoffId").and_then(|id| read_handoff(&db, &id).ok()?) {
+                    crate::session_chat_open_questions::index_only(
+                        &run_state,
+                        &rec.source_project_id,
+                        &rec.source_session_id,
+                    );
+                }
                 let (out, post_step, delta_keys) =
                     crate::server::presentation_write(&run_state, &db, |events| {
                         let hid = text("handoffId").ok_or_else(|| {
@@ -912,7 +928,7 @@ pub(crate) async fn handle_role_handoff_http(
                             .as_ref()
                             == Some(&source_key)
                         {
-                            set_main_coordinator(&db, &repository, &target_key)?
+                            hand_over_main_coordinator(&db, &repository, &source_key, &target_key)?
                         } else {
                             Vec::new()
                         };

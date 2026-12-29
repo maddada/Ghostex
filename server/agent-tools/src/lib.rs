@@ -19,3 +19,6 @@ pub mod stdio;
 pub mod tools;
 #[cfg(windows)]
 pub mod windows_job;
+
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("ghostex-agent-tools");

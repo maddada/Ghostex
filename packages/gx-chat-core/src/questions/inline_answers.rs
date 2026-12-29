@@ -352,7 +352,7 @@ fn run_or_defer_edits(
                 &picked,
             );
         } else {
-            effects.extend(answer(state, context, &form, &picked, true));
+            effects.extend(answer(state, context, &form, &picked, "", true));
         }
     }
     effects
@@ -516,8 +516,15 @@ pub(crate) fn newest_for_tag(state: &ChatState, tag: &str) -> Option<String> {
         .map(|form| form.id.clone())
 }
 
-/// `inlineAnswer {form, choice}`: a click on one of a question's answers, on any copy of it.
-pub fn pick(state: &mut ChatState, context: &ChatContext, id: &str, choice: usize) -> Vec<Effect> {
+/// `inlineAnswer {form, choice, note?}`: a click on one of a question's answers, on any copy of it.
+/// `note` is what the reader wrote beside it, sent as a form's note is.
+pub fn pick(
+    state: &mut ChatState,
+    context: &ChatContext,
+    id: &str,
+    choice: usize,
+    note: &str,
+) -> Vec<Effect> {
     let Some(picked) = crate::questions::forms::form(state, id)
         .and_then(|form| form.questions.first())
         .and_then(|question| question.choices.get(choice))
@@ -526,7 +533,7 @@ pub fn pick(state: &mut ChatState, context: &ChatContext, id: &str, choice: usiz
         return Vec::new();
     };
     let owner = owner(state, id);
-    answer(state, context, &owner, &picked, false)
+    answer(state, context, &owner, &picked, note.trim(), false)
 }
 
 /// `inlineAnswerText {form | tag, text}`: the reader's own words as the answer (the Reply popover a
@@ -551,7 +558,7 @@ pub fn answer_text(
         return Vec::new();
     };
     let owner = owner(state, &id);
-    answer(state, context, &owner, text, true)
+    answer(state, context, &owner, text, "", true)
 }
 
 /// Sends `picked` as the answer of the one-click form `id`: at once while it waits, as a change
@@ -561,6 +568,7 @@ fn answer(
     context: &ChatContext,
     id: &str,
     picked: &str,
+    note: &str,
     change: bool,
 ) -> Vec<Effect> {
     let Some(form) = crate::questions::forms::form(state, id).cloned() else {
@@ -580,12 +588,11 @@ fn answer(
                 draft.indices = index.map(|index| vec![index as u32]).unwrap_or_default();
             }
         }
-        return crate::questions::forms::dispatch_answers(
-            state,
-            context,
-            &form,
-            answers_for(&form, picked, None),
-        );
+        let mut answers = answers_for(&form, picked, None);
+        if let Some(question) = form.questions.first().filter(|_| !note.is_empty()) {
+            answers[format!("{}{NOTE_SUFFIX}", question.key)] = json!(note);
+        }
+        return crate::questions::forms::dispatch_answers(state, context, &form, answers);
     }
     // Sent already: only a change takes another pick, and only one at a time.
     if !(change || state.questions.inline_answers.changing.contains(id))
@@ -1399,13 +1406,13 @@ mod tests {
     fn a_click_sends_the_form_envelope_once() {
         let (mut state, id) = state_with_question();
         let context = ChatContext::default();
-        let text = sent_text(&pick(&mut state, &context, &id, 0));
+        let text = sent_text(&pick(&mut state, &context, &id, 0, ""));
         assert!(text.starts_with(&format!(
             "<ghostex-page-answers page=\"{id}\" title=\"Merge it?\">"
         )));
         assert!(text.contains("\"Q9\": \"Yes\""));
         // A second click, on any answer, sends nothing while the first is on its way.
-        assert!(pick(&mut state, &context, &id, 1).is_empty());
+        assert!(pick(&mut state, &context, &id, 1, "").is_empty());
         let projected = crate::questions::forms::project(&state);
         assert_eq!(projected[&id]["state"], "sending");
         assert_eq!(projected[&id]["drafts"][0]["indices"][0], 0);
@@ -1415,7 +1422,7 @@ mod tests {
     fn a_change_after_the_agent_read_it_goes_as_a_correction() {
         let (mut state, id) = state_with_question();
         let context = ChatContext::default();
-        let effects = pick(&mut state, &context, &id, 0);
+        let effects = pick(&mut state, &context, &id, 0, "");
         let Effect::SendRpc { request_id, .. } = &effects[0] else {
             unreachable!()
         };
@@ -1425,13 +1432,13 @@ mod tests {
             &RpcOutcome::Ok { result: json!({}) },
         );
         // Without Change, the other answer takes no click.
-        assert!(pick(&mut state, &context, &id, 1).is_empty());
+        assert!(pick(&mut state, &context, &id, 1, "").is_empty());
         toggle_change(&mut state, &id);
         assert_eq!(
             crate::questions::forms::project(&state)[&id]["changing"],
             true
         );
-        let text = sent_text(&pick(&mut state, &context, &id, 1));
+        let text = sent_text(&pick(&mut state, &context, &id, 1, ""));
         assert!(text.contains("\"Q9\": \"No\""));
         assert!(text.contains("\"Q9 (note)\": \"Changed from Yes\""));
         assert!(!state.questions.inline_answers.changing.contains(&id));
@@ -1441,12 +1448,12 @@ mod tests {
     fn a_change_while_queued_in_ghostex_rewrites_the_queued_answers() {
         let (mut state, id) = state_with_question();
         let context = ChatContext::default();
-        let first = sent_text(&pick(&mut state, &context, &id, 0));
+        let first = sent_text(&pick(&mut state, &context, &id, 0, ""));
         *state.session.queue_prompts = Some(vec![json!({"id": "p1", "text": first})]);
         state.questions.forms.get_mut(&id).unwrap().send = None;
         state.questions.forms.get_mut(&id).unwrap().sent = Some(json!({"Q9": "Yes"}));
         toggle_change(&mut state, &id);
-        let effects = pick(&mut state, &context, &id, 1);
+        let effects = pick(&mut state, &context, &id, 1, "");
         let [Effect::SendRpc { method, params, .. }] = &effects[..] else {
             panic!("expected one call, got {effects:?}")
         };
@@ -1537,12 +1544,12 @@ mod tests {
         let mut state = state_after(&[("m1", FIRST), ("m2", AGAIN)]);
         let (old, new) = ids(&state);
         let context = ChatContext::default();
-        let text = sent_text(&pick(&mut state, &context, &old, 1));
+        let text = sent_text(&pick(&mut state, &context, &old, 1, ""));
         assert!(text.contains(&format!("page=\"{new}\"")), "{text}");
         assert!(text.contains("\"Q7\": \"Leave it\""));
         // The newest copy now has it on its way, so no copy takes a second click.
-        assert!(pick(&mut state, &context, &new, 0).is_empty());
-        assert!(pick(&mut state, &context, &old, 0).is_empty());
+        assert!(pick(&mut state, &context, &new, 0, "").is_empty());
+        assert!(pick(&mut state, &context, &old, 0, "").is_empty());
         let projected = crate::questions::forms::project(&state);
         for id in [&old, &new] {
             assert_eq!(projected[id]["state"], "sending", "{id}");
@@ -1626,9 +1633,9 @@ mod tests {
         assert_eq!(projected[&new]["askedAgain"], false);
         // A click on the later copy sends nothing, and a change goes against the answered copy.
         let context = ChatContext::default();
-        assert!(pick(&mut state, &context, &new, 1).is_empty());
+        assert!(pick(&mut state, &context, &new, 1, "").is_empty());
         toggle_change(&mut state, &new);
-        let text = sent_text(&pick(&mut state, &context, &new, 1));
+        let text = sent_text(&pick(&mut state, &context, &new, 1, ""));
         assert!(text.contains(&format!("page=\"{old}\"")), "{text}");
         assert!(text.contains("Changed from Yes, build iOS too"), "{text}");
     }
@@ -1709,7 +1716,7 @@ mod tests {
         assert_eq!(projected[&old]["askedAgain"], false);
         assert_eq!(projected[&new]["state"], "open");
         let context = ChatContext::default();
-        let text = sent_text(&pick(&mut state, &context, &new, 1));
+        let text = sent_text(&pick(&mut state, &context, &new, 1, ""));
         assert!(text.contains(&format!("page=\"{new}\"")), "{text}");
         assert!(!text.contains("Changed from"), "{text}");
     }

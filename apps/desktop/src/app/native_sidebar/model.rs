@@ -124,6 +124,9 @@ pub(crate) struct NativeSidebarGroup {
     /// (gx-core `GroupView::only_coordinator`).
     #[serde(default)]
     pub(crate) only_coordinator: Option<String>,
+    /// Unfolding the project would show nothing else (gx-core `GroupView::nothing_to_unfold`).
+    #[serde(default)]
+    pub(crate) nothing_to_unfold: bool,
     /// The machines a project the one-list sidebar merged is on (gx-core `GroupCore::machine_names`),
     /// drawn after its name.
     /// The chip draws that computer's icon (gx-core `MachineChip`, computer_icons.rs).

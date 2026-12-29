@@ -222,6 +222,15 @@ pub(super) fn delete_pages(
     (gone, tally)
 }
 
+/// Deletes a page nobody was shown: what it was written for did not happen.
+pub(crate) fn discard_page(gxserver_state_dir: &Path, id: &str) {
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let record = dir.join(format!("{id}.json"));
+    let _ = fs::remove_file(dir.join(format!("{id}.html")));
+    let _ = fs::remove_file(&record);
+    invalidate_record_cache(&record);
+}
+
 /// 128 random bits from the operating system's generator, as 32 lowercase hex characters.
 pub(super) fn new_page_id() -> String {
     let mut bytes = [0u8; 16];
@@ -293,10 +302,15 @@ pub(super) fn write_page_marked(
         record[*key] = value.clone();
     }
     let record_file = dir.join(format!("{id}.json"));
-    fs::write(
+    let written = fs::write(
         &record_file,
         serde_json::to_vec_pretty(&record).unwrap_or_default(),
-    )?;
+    );
+    if let Err(error) = written {
+        let _ = fs::remove_file(&record_file);
+        let _ = fs::remove_file(&html_path);
+        return Err(error);
+    }
     store_record_cache(&record_file, Arc::new(record));
     Ok(id)
 }
