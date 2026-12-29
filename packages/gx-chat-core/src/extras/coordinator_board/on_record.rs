@@ -142,6 +142,16 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
         let answer = panels.board_answers.get(key)?.clone();
         Some((answer, panels.board_answer_versions.get(key).cloned()))
     };
+    let taken_back = |key: &str| {
+        let requests = panels.board_change_requests.values();
+        let mut back = requests.filter_map(|request| match request {
+            PendingBoardChange::MarkNoteSeen {
+                key, seen: false, ..
+            } => Some(key),
+            _ => None,
+        });
+        back.any(|taken| taken.eq_ignore_ascii_case(key))
+    };
     let change = |request: u64, change: &PendingBoardChange, call: &Value| {
         let (way, typed, bubble) = match change {
             PendingBoardChange::RecentReply {
@@ -159,6 +169,10 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
                 words.clone(),
                 bubble.clone(),
             ),
+            // Pressed Take back since: told again after a restart, it would be queued once more.
+            PendingBoardChange::AnswerSuggestion {
+                key, queued: true, ..
+            } if taken_back(key) => return None,
             PendingBoardChange::AnswerSuggestion {
                 key,
                 reply_text,
