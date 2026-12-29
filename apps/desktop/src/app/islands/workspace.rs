@@ -54,8 +54,13 @@ impl GhostexGpuiApp {
         let (mut project, mut chat) = (None, None);
         if let Some(lane) = before.and_then(|before| self.strip_of(before, cx)) {
             project = self.projects_of_strip(lane).into_iter().next();
-            let contents = Self::contents_of_strip(lane).into_iter();
-            let mut chats = contents.filter_map(|id| self.islands.contents.key(id));
+            // With a page in front it is the chat the user was in before.
+            let contents = Self::contents_of_strip(lane);
+            let last = self.islands.last_chats.get(&lane.id).map(|(chat, _)| *chat);
+            let last = last.filter(|chat| contents.contains(chat));
+            let first = contents.first().copied().into_iter().chain(last);
+            let ids = first.chain(contents.iter().copied());
+            let mut chats = ids.filter_map(|id| self.islands.contents.key(id));
             chat = chats.next().cloned();
         }
         if let Some((stage, before)) = self.islands.stage.clone().zip(before) {
@@ -142,8 +147,9 @@ impl GhostexGpuiApp {
         open
     }
 
-    /// The projects a strip is about, that of the focused pane first. What the sidebar last said comes
-    /// after what is open (empty_project.rs).
+    /// The projects a strip is about, that of the focused pane first: the window has to be in that one's
+    /// workspace, also for a chat brought here from another project's strip. What the sidebar last
+    /// said comes after what is open (empty_project.rs).
     fn projects_of_strip(&self, lane: &Lane) -> Vec<ProjectKey> {
         let contents = Self::contents_of_strip(lane).into_iter();
         let open = contents.filter_map(|id| self.project_of_content(id));

@@ -218,6 +218,10 @@ impl Scene {
     /// Goes to it where it is open. Otherwise it takes the place of the first of `over` that is the
     /// tab in front of an island of `row`'s lane, and with none of them there it opens as in `open`.
     pub fn open_over(&mut self, content: Content, row: &Row, over: &[ContentId]) {
+        // With another chat the user is somewhere else than where they walked to.
+        if matches!(content.kind, ContentKind::Chat | ContentKind::Terminal) {
+            self.lanes.end_walk();
+        }
         self.recall(|l| l.id == row.lane || l.place(content.id).is_some());
         let front = |id: &ContentId| {
             let place = self.lanes.get(row.lane)?.place(*id)?;
