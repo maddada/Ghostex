@@ -72,6 +72,13 @@ const COMMANDS: &[Entry] = &[
     (&["lanes", "show"], JSON, 1, &[]),
     (&["lanes", "history"], JSON, 0, &[]),
     (&["lanes", "suggestions"], JSON, 0, &[]),
+    // One question of the chat's own: whose it is, decide.rs asks (`Lookup::own_questions`), so
+    // another chat's still shows a card.
+    (&["question", "show"], JSON, 1, &[]),
+    // Each account's room and resets. Not `--refresh`, and not `accounts use-reset`, which spends one.
+    (&["accounts", "status"], JSON, 0, &[]),
+    // The same read as `coordinator status thread <ref>`.
+    (&["coordinator", "thread"], JSON, 1, &[]),
     // Reading sessions, projects and settings.
     (&["agents", "whoami"], JSON, 0, &[]),
     (&["agents", "types"], JSON, 0, &[]),
@@ -318,7 +325,8 @@ pub(super) fn quiet_for(args: &[String]) -> Option<Quiet> {
 
 /// Commands that talk to or start another agent, or change the lanes. Their card's Always allow
 /// covers the command in this project, with only these flags and only on this computer; every other
-/// command's covers exactly what the card shows.
+/// command's covers exactly what the card shows. A thread started for a named account, project
+/// or computer gets an Always allow of its own (scope.rs).
 pub(super) struct Reaches {
     pub(super) command: &'static [&'static str],
     /// The card's question: "Allow this agent to <asks>?"
@@ -366,7 +374,8 @@ pub(super) const REACHES: &[Reaches] = &[
     Reaches {
         command: &["coordinator", "start-thread"],
         asks: "start a thread",
-        covers: "every thread started in this project",
+        covers:
+            "every thread started in this project, also on the computer the Control panel picks",
         flags: &[
             ("title", true),
             ("task", true),

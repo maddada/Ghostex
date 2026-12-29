@@ -120,6 +120,11 @@ step 7 below). Do not poll or sleep to watch it; end your turn and wait.
    (`whoami` in the agents help), never from whichever pane has focus. Pass
    the project id explicitly when you create sessions so they land in the
    right project; `ghostex projects` lists every project with its id.
+   A temporary folder you work in is not a project of its own:
+   `--path <folder>` adds the folder to the user's sidebar, where it stays, so
+   pass your project's id instead and name the folder in the task. For a
+   terminal there, run `ghostex terminal --cwd <folder>`: it is listed under
+   your chat's project.
 2. **Pick the agent, model, and effort.** List the configured agent types and
    use their ids. An agent the user turned off is not listed and is refused;
    pick a listed one instead of passing `--allow-hidden`, unless the user asked

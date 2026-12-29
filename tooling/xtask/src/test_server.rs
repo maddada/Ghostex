@@ -17,10 +17,12 @@ use std::time::{Duration, Instant};
 
 use crate::bail;
 use crate::gxserver::health;
+mod screen;
+
 use crate::util::{home_dir, kill_pid, output, root, sleep_ms, stdout_if_ok, xdg_state_root, Res};
 
 const USAGE: &str = "Usage: cargo xtask test-server <command>
-  start [--name <n>] [--projects <path>...] [--port <p>] [--network online|offline|probe] [--no-build] [--dry-run] [--binaries <dir>] [--real-home] [--keep]
+  start [--name <n>] [--projects <path>...] [--port <p>] [--network online|offline|probe] [--no-build] [--dry-run] [--binaries <dir>] [--display <:n>] [--real-home] [--keep]
                 build (or reuse) the debug gxserver, start it on its own GHOSTEX_HOME and port,
                 add the projects, and print the env lines for the ghostex CLI and `ghostex web`;
                 --binaries runs the gxserver and ghostex in <dir> instead (an older release's, to check
@@ -29,6 +31,9 @@ const USAGE: &str = "Usage: cargo xtask test-server <command>
                 XDG config, data, state and cache folders inside it and no session bus (so no desktop
                 keyring), so its agents use no login of yours (~/.claude, ~/.claude.json, ~/.codex,
                 saved accounts, keyring logins) and pairing writes no SSH key line into your ~/.ssh;
+                it and what you start from its env.sh never open a browser, folder or notification on
+                your screen: the address goes into opened.log in its folder; --display :150 names a
+                display of the test's own (from :10 up), where pages then open;
                 --real-home gives it your real HOME, XDG folders and session bus instead
                 (warned: its agents then run on your own logins and write into your home files);
                 a server nobody used for 3 hours (no `source env.sh`, `env`, `start` or `network`) is
@@ -361,6 +366,7 @@ impl Server {
             ("GHOSTEX_TELEMETRY_DISABLED", "1".into()),
         ]
         .into_iter()
+        .chain(self.screen_environment())
         .chain(self.isolated_home_environment())
         .collect()
     }
@@ -434,6 +440,9 @@ impl Server {
                 command.env_remove(&key);
             }
         }
+        for key in screen::SCREEN_VARIABLES {
+            command.env_remove(key);
+        }
         if self.has_isolated_home() {
             for (key, _) in std::env::vars_os() {
                 if is_login_store_variable(&key.to_string_lossy()) {
@@ -452,7 +461,14 @@ impl Server {
         if self.has_isolated_home() {
             path = without_agent_account_dispatchers(&path);
         }
-        command.env("PATH", format!("{}:{path}", self.bin().display()));
+        command.env(
+            "PATH",
+            format!(
+                "{}:{}:{path}",
+                self.bin().display(),
+                self.openers().display()
+            ),
+        );
         command
     }
 
@@ -476,6 +492,8 @@ impl Server {
                     .join("|")
             ),
         ];
+        lines.push("# Nothing opens on your screen (test_server/screen.rs). Your own display? `start --display :150`.".to_string());
+        lines.push(format!("unset {}", screen::SCREEN_VARIABLES.join(" ")));
         if self.has_isolated_home() {
             lines.push("# Its own HOME: no variable that leads to your real keyring, GnuPG, pass store, agent config folders or API keys.".to_string());
             lines.push(format!("unset {}", LOGIN_STORE_VARIABLES.join(" ")));
@@ -495,8 +513,9 @@ impl Server {
             lines.push(format!("export {key}={}", shell_quote(&value)));
         }
         lines.push(format!(
-            "export PATH={}:\"$PATH\"",
-            shell_quote(&self.bin().display().to_string())
+            "export PATH={}:{}:\"$PATH\"",
+            shell_quote(&self.bin().display().to_string()),
+            shell_quote(&self.openers().display().to_string())
         ));
         lines.push(format!(
             "touch {} 2>/dev/null || :",
@@ -574,6 +593,7 @@ fn start(args: &[String]) -> Res<i32> {
     let mut network: Option<String> = None;
     let mut isolated_home = true;
     let mut keep = false;
+    let mut display: Option<String> = None;
     let mut index = 0;
     while index < args.len() {
         let value = |index: usize| -> Res<&String> {
@@ -603,6 +623,12 @@ fn start(args: &[String]) -> Res<i32> {
                 let state = value(index)?.clone();
                 check_network_state(&state)?;
                 network = Some(state);
+                index += 1;
+            }
+            "--display" => {
+                let own = value(index)?.clone();
+                screen::check_display(&own)?;
+                display = Some(own);
                 index += 1;
             }
             "--no-build" => build = false,
@@ -676,6 +702,12 @@ fn start(args: &[String]) -> Res<i32> {
                 println!("Its online check now sees: {state}.");
                 warn_if_other_build(existing);
             }
+            if !existing.openers().is_dir() {
+                eprintln!("Warning: it was started before test servers kept off your screen, so it and its env.sh can still open windows there. Run `cargo xtask test-server stop {}` and start it again.", existing.name);
+            }
+            if display.is_some() && display != existing.display() {
+                bail!("A running test server keeps the display it started with. Run `cargo xtask test-server stop {}` and start it with --display again.", existing.name);
+            }
             existing.set_keep(keep);
             existing.touch_last_used();
             add_projects(existing, &projects)?;
@@ -713,6 +745,7 @@ fn start(args: &[String]) -> Res<i32> {
         linked,
         isolated_home,
         network.as_deref(),
+        display.as_deref(),
         dry_run,
     );
     if leave_nothing {
@@ -748,9 +781,11 @@ fn prepare_and_check(
     linked: bool,
     isolated_home: bool,
     network: Option<&str>,
+    display: Option<&str>,
     dry_run: bool,
 ) -> Res {
     prepare_folder(server, debug, linked)?;
+    server.prepare_screen(display)?;
     if isolated_home {
         let user_home = server.home().join("user-home");
         fs::create_dir_all(&user_home)?;
@@ -1325,6 +1360,15 @@ fn print_isolation(server: &Server) -> Res {
         ]
         .map(|name| format!("{name}={}", seen_value(name)))
         .join(", ")
+    );
+    println!(
+        "  screen it sees: {}; xdg-open is {}",
+        ["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"]
+            .map(|name| format!("{name}={}", seen_value(name)))
+            .join(", "),
+        output(server.command("sh").args(["-c", "command -v xdg-open"]))
+            .map(|found| String::from_utf8_lossy(&found.stdout).trim().to_string())
+            .unwrap_or_default()
     );
     Ok(())
 }
@@ -1925,8 +1969,9 @@ fn env_lines(server: &Server) -> Res<String> {
 fn env_help(server: &Server) -> String {
     let env_file = shell_quote(&server.folder.join("env.sh").display().to_string());
     format!(
-        "\nUse it from any shell (each agent Bash call is a new shell, so prefix every call):\n  source {env_file}\n  ghostex sessions\n  ghostex create-agent claude --project-id <id>\n  ghostex web --dist-dir \"$PWD/apps/gpui-web/www/dist\" --no-open --port <free port>\nOr: eval \"$(cargo xtask test-server env {name})\". Never source <(...): macOS /bin/bash 3.2 reads it as empty, and the shell stays on the real gxserver.\n\nWhen done: cargo xtask test-server stop {name}   (or remove {name} to delete its folder too); it also ends a `ghostex web` you started from this env.\nStop anything else you started by its pid, never with pkill/killall by pattern: macOS pkill reads every word after the first pattern as one more pattern.\n",
-        name = server.name
+        "\nUse it from any shell (each agent Bash call is a new shell, so prefix every call):\n  source {env_file}\n  ghostex sessions\n  ghostex create-agent claude --project-id <id>\n  ghostex web --dist-dir \"$PWD/apps/gpui-web/www/dist\" --no-open --port <free port>\nOr: eval \"$(cargo xtask test-server env {name})\". Never source <(...): macOS /bin/bash 3.2 reads it as empty, and the shell stays on the real gxserver.\n\nWhen done: cargo xtask test-server stop {name}   (or remove {name} to delete its folder too); it also ends a `ghostex web` you started from this env.\nNothing opens on the user's screen: what was asked to open is in {opened}.\nStop anything else you started by its pid, never with pkill/killall by pattern: macOS pkill reads every word after the first pattern as one more pattern.\n",
+        name = server.name,
+        opened = server.folder.join("opened.log").display()
     )
 }
 
@@ -2161,15 +2206,17 @@ fn kill_leftover_daemons(zmx_names: &[String]) -> Vec<(i32, String)> {
 /// session on the user's real gxserver (17 agents' terminals ended at 05:14:52 and were restarted), the tailcat
 /// helpers, app shims and system extensions. A process is matched here by the real path of its executable, which
 /// lies inside this server's own `gxserver/` folder, never by its command line, so nothing of the user's or of
-/// another server is ever signalled.
+/// another server is ever signalled. The one exception is the browser of a `--display` server: its executable
+/// must be a Chromium one and its profile the folder inside this server's own.
 fn kill_own_programs(server: &Server, signalled: &[i32]) -> Vec<(i32, String)> {
     let Ok(package) = fs::canonicalize(server.folder.join("gxserver")) else {
         return Vec::new();
     };
     let me = std::process::id() as i32;
+    let browser = server.browser_argument();
     let processes =
         stdout_if_ok(Command::new("ps").args(["-axwwo", "pid=,command="])).unwrap_or_default();
-    processes
+    let ended: Vec<(i32, String)> = processes
         .lines()
         .filter_map(|line| {
             let (pid, command) = line.trim().split_once(' ')?;
@@ -2177,12 +2224,24 @@ fn kill_own_programs(server: &Server, signalled: &[i32]) -> Vec<(i32, String)> {
                 .parse::<i32>()
                 .ok()
                 .filter(|pid| *pid != me && !signalled.contains(pid))?;
-            executable_path(pid).filter(|path| path.starts_with(&package))?;
+            executable_path(pid).filter(|path| {
+                path.starts_with(&package)
+                    || (command.contains(&browser)
+                        && path
+                            .file_name()
+                            .is_some_and(|name| name.to_string_lossy().starts_with("chrom")))
+            })?;
             kill_pid(pid, false);
             let command: String = command.trim().chars().take(80).collect();
             Some((pid, format!("{command} (pid {pid})")))
         })
-        .collect()
+        .collect();
+    // `remove` deletes the folders next, and a browser still writes into its profile as it closes.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ended.iter().any(|(pid, _)| pid_alive(*pid as u32)) && Instant::now() < deadline {
+        sleep_ms(100);
+    }
+    ended
 }
 
 #[cfg(target_os = "macos")]

@@ -261,7 +261,9 @@ mod linux {
     }
 
     /// The environment to reopen the app in: the desktop's (the systemd user manager's), on the
-    /// display the quit app used when that display is still there.
+    /// display the quit app used when that display is still there. A test copy gets the one it had:
+    /// the desktop's would give it the user's HOME and browser
+    /// (tooling/xtask/src/test_server/screen.rs).
     fn desktop(app_environ: &[u8]) -> Result<Desktop, String> {
         let app_env: Vec<(String, String)> = app_environ
             .split(|byte| *byte == 0)
@@ -271,6 +273,16 @@ mod linux {
                 Some((key.to_string(), value.to_string()))
             })
             .collect();
+        if get(&app_env, ghostex_owner_keys::STORE_VARIABLE) == Some(ghostex_owner_keys::FILE_STORE)
+        {
+            let display = live_display(&app_env)
+                .ok_or_else(|| "the test copy's display is gone".to_string())?;
+            return Ok(Desktop {
+                env: app_env,
+                via_systemd: false,
+                summary: format!("the test copy's own environment ({display})"),
+            });
+        }
         let manager = systemd_user_environment();
         let systemd_run = Command::new("systemd-run")
             .arg("--version")

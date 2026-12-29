@@ -267,8 +267,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Extensions 2026-10-19 DECISION: Connectors, OS Integration and Debugging are on by default; their old gates still apply (official_extensions.rs).
     // Off by default since Experimental features became one switch each (2026-11-09).
     ("connectorsHidden", J::Bool(true)),
-    // CDXC:Connectors 2026-12-28 DECISION: User (Q3443, "build"): Start connectors only when used is off by default (server/src/connectors/agent/when_used.rs). The list names the ones that start with every chat all the same.
-    ("connectorsStartWhenUsed", J::Bool(false)),
+    // CDXC:Connectors 2026-12-28 DECISION: User (Q3443, "build"): Start connectors only when used puts a relay in front of an agent's own local connectors (server/src/connectors/agent/when_used.rs). The list names the ones that start with every chat all the same.
+    // CDXC:Connectors 2026-12-29 DECISION: User (Q3531, "default-on" on "Native chat: saving memory on connectors"): Start connectors only when used is on by default (supersedes Q3443's off-by-default). Existing settings files get turned on once (`apps/desktop/src/shared_settings/connectors_when_used_default.rs`).
+    ("connectorsStartWhenUsed", J::Bool(true)),
     ("connectorsStartWithEveryChat", J::Arr(&[])),
     ("osIntegrationHidden", J::Bool(true)),
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user sees it in Settings > Power & Sleep and the sidebar menu; `keepAwakeEnabled` is retired and ignored.
@@ -730,6 +731,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatComposerTerminalButton", J::Bool(true)),
     ("chatComposerContextRing", J::Bool(true)),
     ("chatComposerMaximize", J::Bool(true)),
+    (
+        "chatComposerMinLines",
+        J::Num(super::DEFAULT_CHAT_COMPOSER_MIN_LINES),
+    ),
     ("chatQuietViewCalm", J::Bool(false)),
     ("chatVariedWorkingWords", J::Bool(false)),
     // CDXC:Experience 2026-12-27 WHY: Chill, Regular and Advanced are gone and nothing here reads
@@ -739,6 +744,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionChatMutedThinking", J::Bool(true)),
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
     ("chatTabQueues", J::Bool(true)),
+    ("chatTabIndents", J::Bool(false)),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Auto List, off by default (the user's words are in packages/gx-chat-core/src/composer/auto_list.rs).
     ("chatAutoList", J::Bool(false)),
     // CDXC:Coordinators 2026-12-09 SEE-ALSO: Work item topics, off by default (the user's words are in apps/desktop/src/app/native_chat/work_topic.rs).
