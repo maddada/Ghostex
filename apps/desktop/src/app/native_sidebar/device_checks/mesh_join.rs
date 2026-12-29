@@ -7,7 +7,9 @@
 //! or the card that names it (main_card.rs). gxserver also adds saved computers on its own word
 //! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
 //! never count: they are on the card, or wait in Settings › Devices.
-use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, look};
+use super::mesh::{
+    Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, comes_back, look,
+};
 use super::mesh_easy::is_setting_up;
 use super::mesh_saved::{
     DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_at, known_here, last_clicked,
@@ -16,7 +18,7 @@ use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
     owner_security::{
-        mesh_sign::{MeshNote, Wanted, change_mesh_note},
+        mesh_sign::{MeshNote, Wanted, change_mesh_note, mesh_note},
         re_added,
     },
     window::EasyPick,
@@ -182,40 +184,67 @@ impl GhostexGpuiApp {
                 let Some((server, target)) = targets.iter().find(its_own).cloned() else {
                     continue;
                 };
-                let new = Candidate {
+                let port = target.local_port;
+                let mut new = Candidate {
                     server: want.server.clone(),
                     machine: target.machine_id.clone(),
                     name: want.name.clone(),
                     target: Some(target),
                 };
-                let done = async {
-                    if server != want.server {
-                        return Err(DIFFERENT.to_owned());
-                    }
-                    let shown = look(&executor, background).await?;
-                    let change = Change::new(shown.clone(), &executor, background).await?;
-                    if !change.is_wanted(&want).await? {
-                        return Ok(Came::No);
-                    }
-                    if want.on && !want.picked {
-                        if others.is_none() {
-                            others = Some(Others::ask(&executor, &targets).await);
+                let mut again = !background;
+                let done = loop {
+                    let done = async {
+                        if server != want.server {
+                            return Err(DIFFERENT.to_owned());
                         }
-                        let others = others.as_ref().expect("asked above");
-                        // Taken out elsewhere, or since the click.
-                        if others.took_out(&server) {
+                        let shown = look(&executor, background).await?;
+                        let change = Change::new(shown.clone(), &executor, background).await?;
+                        if !change.is_wanted(&want).await? {
+                            return Ok(Came::No);
+                        }
+                        if want.on && !want.picked {
+                            if others.is_none() {
+                                others = Some(Others::ask(&executor, &targets).await);
+                            }
+                            let others = others.as_ref().expect("asked above");
+                            // Taken out elsewhere, or since the click.
+                            if others.took_out(&server) {
+                                change.forget(&want).await?;
+                                return Err(TOOK_OUT.to_owned());
+                            }
+                            want.on = others.starts_on(&shown, &server);
+                        }
+                        let came = change.add(&new, &want).await?;
+                        if matches!(came, Came::Asks(..)) {
                             change.forget(&want).await?;
-                            return Err(TOOK_OUT.to_owned());
                         }
-                        want.on = others.starts_on(&shown, &server);
+                        Ok(came)
                     }
-                    let came = change.add(&new, &want).await?;
-                    if matches!(came, Came::Asks(..)) {
-                        change.forget(&want).await?;
+                    .await;
+                    // One that was just added can connect twice in a row, and the click's question
+                    // then went to the connection that is gone. It is still that click: an ask that
+                    // is there by now is read, not made again.
+                    if !again || !matches!(&done, Err(error) if *error == comes_back(&new.name)) {
+                        break done;
                     }
-                    Ok(came)
-                }
-                .await;
+                    again = false;
+                    let now = this.update(cx, |app, _| app.collect_pair_remote_targets());
+                    let moved = now.unwrap_or_default().into_iter().find(|(id, target)| {
+                        *id == server
+                            && target.machine_id == new.machine
+                            && target.local_port != port
+                    });
+                    let Some((_, target)) = moved else {
+                        break done;
+                    };
+                    new.target = Some(target);
+                    // As the try that broke off left it.
+                    let note = executor.spawn(async { mesh_note() }).await;
+                    let mut kept = note.into_iter().flat_map(|note| note.wanted);
+                    if let Some(kept) = kept.find(|kept| kept.same(&want)) {
+                        want = kept;
+                    }
+                };
                 // The group it is taken into has to hear of the off right after.
                 soon |= matches!(done, Ok(Came::TheyDo)) && note.easy == Some(false);
                 if let Err(error) = &done {

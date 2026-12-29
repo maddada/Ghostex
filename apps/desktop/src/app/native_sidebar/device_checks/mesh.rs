@@ -492,6 +492,14 @@ pub(super) fn no_answer(name: &str) -> String {
     ghostex_i18n::tr_args("No answer on {name}. Try again.", &[("name", name)])
 }
 
+/// What a wished computer that gave no answer does next.
+pub(super) fn comes_back(name: &str) -> String {
+    ghostex_i18n::tr_args(
+        "{name} didn’t answer. It comes in by itself when it’s back.",
+        &[("name", name)],
+    )
+}
+
 pub(super) fn approve_there(name: &str, pin: &str) -> String {
     ghostex_i18n::tr_args(
         "Press Approve on {name}. PIN: {pin}",
@@ -857,12 +865,6 @@ impl Change {
         let others = self.shown.mesh.iter().flat_map(|mesh| mesh.members());
         let others = others.filter(|m| m.member.end.server_id != new.server);
         let computers = others.count().max(1) + 1;
-        let comes_back = || {
-            ghostex_i18n::tr_args(
-                "{name} didn’t answer. It comes in by itself when it’s back.",
-                &[("name", &new.name)],
-            )
-        };
         let there = async |mut params: Value| {
             params["expected"] = json!(new.server);
             params["background"] = json!(self.background);
@@ -870,7 +872,7 @@ impl Change {
                 .await
                 .map_err(|error| {
                     if error == no_answer(&new.name) {
-                        comes_back()
+                        comes_back(&new.name)
                     } else {
                         with_count(error, computers)
                     }
@@ -1051,7 +1053,7 @@ impl Change {
                 log::warn!("a computer that was added didn't join: {error}");
             }
         }
-        Err(comes_back())
+        Err(comes_back(&new.name))
     }
 
     /// The same with the computers as they are now.
