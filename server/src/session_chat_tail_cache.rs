@@ -244,6 +244,23 @@ fn kept() -> &'static Mutex<HashMap<Key, Kept>> {
     KEPT.get_or_init(Default::default)
 }
 
+#[cfg(test)]
+type KeptCache = std::sync::Arc<Mutex<HashMap<Key, Kept>>>;
+
+#[cfg(test)]
+std::thread_local! {
+    static TEST_KEPT: std::cell::RefCell<Option<KeptCache>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn with_kept<R>(f: impl FnOnce(&Mutex<HashMap<Key, Kept>>) -> R) -> R {
+    #[cfg(test)]
+    if let Some(cache) = TEST_KEPT.with(|slot| slot.borrow().clone()) {
+        return f(&cache);
+    }
+    f(kept())
+}
+
 /// Whether a cached page satisfies a request asking for `wanted` at `picture_gen`.
 /// - `Skip` can reuse any cached page (even `Save`, avoiding a second disk read).
 /// - `ExistingOnly` can reuse a live `Save` entry (whose `<data>/i/` files still exist) or an
@@ -371,7 +388,10 @@ pub(crate) fn tail_page(
         }
         None
     };
-    if let Ok(mut kept) = kept().lock() {
+    let hit = with_kept(|cache| {
+        let Ok(mut kept) = cache.lock() else {
+            return None;
+        };
         let hit_key = if let Some(hit) = find_hit(&kept, &key) {
             Some((hit, false))
         } else if before_offset == Some(version.size)
@@ -389,25 +409,23 @@ pub(crate) fn tail_page(
         } else {
             None
         };
-        if let Some((hit_key, strip_live_fields)) = hit_key {
-            if let Some(entry) = kept.get_mut(&hit_key) {
-                entry.used = Instant::now();
-                entry.asked = entry.asked.max(limit);
-                let cached_limit = entry.limit;
-                let page = entry.page.clone();
-                drop(kept);
-                note_read(path, caller, false, tail);
-                return Ok(slice_cached_page(
-                    agent,
-                    &page,
-                    cached_limit,
-                    limit,
-                    before_offset,
-                    version.size,
-                    strip_live_fields,
-                ));
-            }
-        }
+        let (hit_key, strip_live_fields) = hit_key?;
+        let entry = kept.get_mut(&hit_key)?;
+        entry.used = Instant::now();
+        entry.asked = entry.asked.max(limit);
+        Some((entry.limit, entry.page.clone(), strip_live_fields))
+    });
+    if let Some((cached_limit, page, strip_live_fields)) = hit {
+        note_read(path, caller, false, tail);
+        return Ok(slice_cached_page(
+            agent,
+            &page,
+            cached_limit,
+            limit,
+            before_offset,
+            version.size,
+            strip_live_fields,
+        ));
     }
     note_read(path, caller, true, tail);
     if let Some(page) = grow(agent, limit, &key, &version, rewinds, pictures, picture_gen) {
@@ -469,56 +487,58 @@ pub(crate) fn tail_page(
             HISTORICAL_PAGES_BYTES
         };
         if bytes <= max_entry_bytes {
-            if let Ok(mut kept) = kept().lock() {
-                // Earlier versions of a growing transcript can never hit again; drop them right
-                // away so dead pages do not linger in memory until `KEPT_BYTES` fills, sparing
-                // only the sibling `pictures_resolved` slot when it can still grow incrementally
-                // to `version`.
-                kept.retain(|existing_key, existing| {
-                    existing_key.path != key.path
-                        || (existing.version == version
-                            && existing.omp_sidecar_len == omp_sidecar_len)
-                        || is_compatible_sibling_slot(
-                            existing_key,
-                            existing,
-                            &key,
-                            &version,
-                            rewinds,
-                            omp_sidecar_len,
-                        )
-                });
-                let now_picture_gen = crate::session_chat_files::saved_picture_generation();
-                // Never downgrade an already-cached wider page for the exact same file version,
-                // except when upgrading picture mode or refreshing stale/missing pictures. A wider
-                // non-`Save` read still replaces a narrower `Save` page so repeated wide reads on
-                // an idle chat stay cached (GitHub #668).
-                let keep_existing = kept.get(&key).is_some_and(|existing| {
-                    existing.version == version
-                        && existing.rewinds == rewinds
-                        && existing.omp_sidecar_len == omp_sidecar_len
-                        && existing.limit >= limit
-                        && entry_satisfies_pictures(existing, pictures, now_picture_gen)
-                });
-                if !keep_existing {
-                    kept.insert(
-                        key.clone(),
-                        Kept {
-                            version,
-                            rewinds,
-                            omp_sidecar_len,
-                            limit,
-                            pictures,
-                            picture_gen: stored_picture_gen,
-                            page: shared.clone(),
-                            bytes,
-                            growth,
-                            asked: limit,
-                            used: Instant::now(),
-                        },
-                    );
-                    trim(&mut kept, &key);
+            with_kept(|cache| {
+                if let Ok(mut kept) = cache.lock() {
+                    // Earlier versions of a growing transcript can never hit again; drop them right
+                    // away so dead pages do not linger in memory until `KEPT_BYTES` fills, sparing
+                    // only the sibling `pictures_resolved` slot when it can still grow incrementally
+                    // to `version`.
+                    kept.retain(|existing_key, existing| {
+                        existing_key.path != key.path
+                            || (existing.version == version
+                                && existing.omp_sidecar_len == omp_sidecar_len)
+                            || is_compatible_sibling_slot(
+                                existing_key,
+                                existing,
+                                &key,
+                                &version,
+                                rewinds,
+                                omp_sidecar_len,
+                            )
+                    });
+                    let now_picture_gen = crate::session_chat_files::saved_picture_generation();
+                    // Never downgrade an already-cached wider page for the exact same file version,
+                    // except when upgrading picture mode or refreshing stale/missing pictures. A wider
+                    // non-`Save` read still replaces a narrower `Save` page so repeated wide reads on
+                    // an idle chat stay cached (GitHub #668).
+                    let keep_existing = kept.get(&key).is_some_and(|existing| {
+                        existing.version == version
+                            && existing.rewinds == rewinds
+                            && existing.omp_sidecar_len == omp_sidecar_len
+                            && existing.limit >= limit
+                            && entry_satisfies_pictures(existing, pictures, now_picture_gen)
+                    });
+                    if !keep_existing {
+                        kept.insert(
+                            key.clone(),
+                            Kept {
+                                version,
+                                rewinds,
+                                omp_sidecar_len,
+                                limit,
+                                pictures,
+                                picture_gen: stored_picture_gen,
+                                page: shared.clone(),
+                                bytes,
+                                growth,
+                                asked: limit,
+                                used: Instant::now(),
+                            },
+                        );
+                        trim(&mut kept, &key);
+                    }
                 }
-            }
+            });
         }
     }
     Ok(shared)
@@ -538,8 +558,8 @@ fn grow(
     pictures: DecodePictures,
     picture_gen: u64,
 ) -> Option<std::sync::Arc<SessionChatTailPage>> {
-    let (page, growth, from, kept_limit) = {
-        let kept = kept().lock().ok()?;
+    let (page, growth, from, kept_limit) = with_kept(|cache| {
+        let kept = cache.lock().ok()?;
         let can_grow = |entry: &&Kept| {
             entry.version.identity == version.identity
                 && entry.version.size < version.size
@@ -561,8 +581,8 @@ fn grow(
         })?;
         let growth = entry.growth.clone()?;
         let kept_limit = entry.grown_limit(limit);
-        (entry.page.clone(), growth, entry.version.size, kept_limit)
-    };
+        Some((entry.page.clone(), growth, entry.version.size, kept_limit))
+    })?;
     let to = version.size;
     let path = &key.path;
     let (page, growth) = grown_page(agent, path, &page, &growth, kept_limit, from, to, pictures)?;
@@ -581,34 +601,36 @@ fn grow(
     if bytes > KEPT_BYTES {
         return Some(answer);
     }
-    if let Ok(mut kept) = kept().lock() {
-        let now_picture_gen = crate::session_chat_files::saved_picture_generation();
-        // Another reader may have kept a newer or higher-rank page for this version meanwhile.
-        let keep_existing = kept.get(key).is_some_and(|entry| {
-            entry.version.identity == version.identity
-                && entry.version.size >= version.size
-                && entry_satisfies_pictures(entry, pictures, now_picture_gen)
-        });
-        if !keep_existing {
-            retain_compatible_historical_entries(&mut kept, key, from, version, rewinds);
-            let entry = Kept {
-                version: version.clone(),
-                rewinds,
-                // Only a Pi page has one, and those never grow.
-                omp_sidecar_len: 0,
-                limit: kept_limit,
-                pictures,
-                picture_gen: stored_picture_gen,
-                bytes,
-                page,
-                growth: Some(growth),
-                asked: limit,
-                used: Instant::now(),
-            };
-            kept.insert(key.clone(), entry);
-            trim(&mut kept, key);
+    with_kept(|cache| {
+        if let Ok(mut kept) = cache.lock() {
+            let now_picture_gen = crate::session_chat_files::saved_picture_generation();
+            // Another reader may have kept a newer or higher-rank page for this version meanwhile.
+            let keep_existing = kept.get(key).is_some_and(|entry| {
+                entry.version.identity == version.identity
+                    && entry.version.size >= version.size
+                    && entry_satisfies_pictures(entry, pictures, now_picture_gen)
+            });
+            if !keep_existing {
+                retain_compatible_historical_entries(&mut kept, key, from, version, rewinds);
+                let entry = Kept {
+                    version: version.clone(),
+                    rewinds,
+                    // Only a Pi page has one, and those never grow.
+                    omp_sidecar_len: 0,
+                    limit: kept_limit,
+                    pictures,
+                    picture_gen: stored_picture_gen,
+                    bytes,
+                    page,
+                    growth: Some(growth),
+                    asked: limit,
+                    used: Instant::now(),
+                };
+                kept.insert(key.clone(), entry);
+                trim(&mut kept, key);
+            }
         }
-    }
+    });
     Some(answer)
 }
 
@@ -843,49 +865,56 @@ mod tests {
 
     #[test]
     fn before_offset_at_eof_reuses_live_tail_cache_with_live_fields_stripped() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("eof-reuse.jsonl");
-        let u1 = json!({
-            "type": "user",
-            "uuid": "u1",
-            "parentUuid": null,
-            "timestamp": "2026-12-28T10:00:00.000Z",
-            "message": {"role": "user", "content": "hello"}
-        });
-        let a1 = json!({
-            "type": "assistant",
-            "uuid": "a1",
-            "parentUuid": "u1",
-            "timestamp": "2026-12-28T10:00:01.000Z",
-            "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "world"}]}
-        });
-        let content = format!("{u1}\n{a1}\n");
-        std::fs::write(&path, &content).unwrap();
-        let len = content.len() as u64;
+        with_isolated_cache(|| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("eof-reuse.jsonl");
+            let u1 = json!({
+                "type": "user",
+                "uuid": "u1",
+                "parentUuid": null,
+                "timestamp": "2026-12-28T10:00:00.000Z",
+                "message": {"role": "user", "content": "hello"}
+            });
+            let a1 = json!({
+                "type": "assistant",
+                "uuid": "a1",
+                "parentUuid": "u1",
+                "timestamp": "2026-12-28T10:00:01.000Z",
+                "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "world"}]}
+            });
+            let content = format!("{u1}\n{a1}\n");
+            std::fs::write(&path, &content).unwrap();
+            let len = content.len() as u64;
 
-        let live = read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 10, None)
+            let live =
+                read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 10, None)
+                    .unwrap();
+            let at_eof = read_session_chat_tail_page(
+                SessionChatTranscriptAgent::Claude,
+                &path,
+                10,
+                Some(len),
+            )
             .unwrap();
-        let at_eof =
-            read_session_chat_tail_page(SessionChatTranscriptAgent::Claude, &path, 10, Some(len))
-                .unwrap();
-        let (
-            SessionChatTailPage::Page {
-                messages: live_msgs,
-                ..
-            },
-            SessionChatTailPage::Page {
-                messages: eof_msgs,
-                lifecycle,
-                codex_stats,
-                ..
-            },
-        ) = (&*live, &*at_eof)
-        else {
-            panic!("expected Page");
-        };
-        assert_eq!(live_msgs.len(), eof_msgs.len());
-        assert!(lifecycle.is_none());
-        assert!(codex_stats.is_none());
+            let (
+                SessionChatTailPage::Page {
+                    messages: live_msgs,
+                    ..
+                },
+                SessionChatTailPage::Page {
+                    messages: eof_msgs,
+                    lifecycle,
+                    codex_stats,
+                    ..
+                },
+            ) = (&*live, &*at_eof)
+            else {
+                panic!("expected Page");
+            };
+            assert_eq!(live_msgs.len(), eof_msgs.len());
+            assert!(lifecycle.is_none());
+            assert!(codex_stats.is_none());
+        });
     }
 
     #[test]
@@ -967,6 +996,22 @@ mod tests {
         assert!(!map.contains_key(&hist_wrong_inode));
     }
 
+    /// Runs `f` with a fresh thread-local tail cache so earlier or parallel tests in the same
+    /// `cargo test --lib` process cannot saturate `KEPT_ANSWERS` (which causes `trim()` to drop
+    /// historical `before_offset: Some(_)` entries) or evict this test's live slots mid-run.
+    fn with_isolated_cache<R>(f: impl FnOnce() -> R) -> R {
+        struct Reset(Option<KeptCache>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TEST_KEPT.with(|slot| *slot.borrow_mut() = self.0.take());
+            }
+        }
+        let fresh: KeptCache = std::sync::Arc::new(Mutex::new(HashMap::new()));
+        let previous = TEST_KEPT.with(|slot| slot.borrow_mut().replace(fresh));
+        let _guard = Reset(previous);
+        f()
+    }
+
     fn shared_cache_counters() -> (u64, u64) {
         (
             crate::session_chat_files::saved_picture_generation(),
@@ -990,144 +1035,150 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         for attempt in 0..8 {
-            let start_counters = shared_cache_counters();
-            let dir = tempfile::tempdir().expect("tempdir");
-            let path = dir.path().join("idle-after-save.jsonl");
-            let u1 = json!({
-                "type": "user",
-                "uuid": "u1",
-                "parentUuid": null,
-                "timestamp": "2026-12-29T10:00:00.000Z",
-                "message": {"role": "user", "content": "one"}
-            });
-            let a1 = json!({
-                "type": "assistant",
-                "uuid": "a1",
-                "parentUuid": "u1",
-                "timestamp": "2026-12-29T10:00:01.000Z",
-                "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "two"}]}
-            });
-            let u2 = json!({
-                "type": "user",
-                "uuid": "u2",
-                "parentUuid": "a1",
-                "timestamp": "2026-12-29T10:00:02.000Z",
-                "message": {"role": "user", "content": "three"}
-            });
-            let a2 = json!({
-                "type": "assistant",
-                "uuid": "a2",
-                "parentUuid": "u2",
-                "timestamp": "2026-12-29T10:00:03.000Z",
-                "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "four"}]}
-            });
-            std::fs::write(&path, format!("{u1}\n{a1}\n{u2}\n{a2}\n")).unwrap();
+            let done = with_isolated_cache(|| {
+                let start_counters = shared_cache_counters();
+                let dir = tempfile::tempdir().expect("tempdir");
+                let path = dir.path().join("idle-after-save.jsonl");
+                let u1 = json!({
+                    "type": "user",
+                    "uuid": "u1",
+                    "parentUuid": null,
+                    "timestamp": "2026-12-29T10:00:00.000Z",
+                    "message": {"role": "user", "content": "one"}
+                });
+                let a1 = json!({
+                    "type": "assistant",
+                    "uuid": "a1",
+                    "parentUuid": "u1",
+                    "timestamp": "2026-12-29T10:00:01.000Z",
+                    "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "two"}]}
+                });
+                let u2 = json!({
+                    "type": "user",
+                    "uuid": "u2",
+                    "parentUuid": "a1",
+                    "timestamp": "2026-12-29T10:00:02.000Z",
+                    "message": {"role": "user", "content": "three"}
+                });
+                let a2 = json!({
+                    "type": "assistant",
+                    "uuid": "a2",
+                    "parentUuid": "u2",
+                    "timestamp": "2026-12-29T10:00:03.000Z",
+                    "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "four"}]}
+                });
+                std::fs::write(&path, format!("{u1}\n{a1}\n{u2}\n{a2}\n")).unwrap();
 
-            // Part 1: Save read with a narrow limit (2), then two Skip reads with a wider limit (10)
-            // on the unchanged file. First wide Skip reads once and caches; second hits cache directly.
-            let _narrow_save = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                2,
-                None,
-                DecodePictures::Save,
-            )
-            .unwrap();
-            let wide_reads = AtomicUsize::new(0);
-            let wide_first = tail_page(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                10,
-                None,
-                DecodePictures::Skip,
-                Location::caller(),
-                || {
-                    wide_reads.fetch_add(1, Ordering::SeqCst);
-                    Ok((empty_page(false, 0), None))
-                },
-            )
-            .unwrap();
-            let wide_second = tail_page(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                10,
-                None,
-                DecodePictures::Skip,
-                Location::caller(),
-                || {
-                    wide_reads.fetch_add(1, Ordering::SeqCst);
-                    Ok((empty_page(false, 0), None))
-                },
-            )
-            .unwrap();
-
-            // Part 2: Save read (limit 10), append a new row, then two Skip reads on the grown file.
-            // First Skip grows from the cached Save entry (0 full reads) and stores the grown entry;
-            // second Skip hits cache directly (0 reads, 0 grows — identical Arc pointer).
-            let _saved_before_append =
-                crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                // Part 1: Save read with a narrow limit (2), then two Skip reads with a wider limit (10)
+                // on the unchanged file. First wide Skip reads once and caches; second hits cache directly.
+                let _narrow_save =
+                    crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                        SessionChatTranscriptAgent::Claude,
+                        &path,
+                        2,
+                        None,
+                        DecodePictures::Save,
+                    )
+                    .unwrap();
+                let wide_reads = AtomicUsize::new(0);
+                let wide_first = tail_page(
                     SessionChatTranscriptAgent::Claude,
                     &path,
                     10,
                     None,
-                    DecodePictures::Save,
+                    DecodePictures::Skip,
+                    Location::caller(),
+                    || {
+                        wide_reads.fetch_add(1, Ordering::SeqCst);
+                        Ok((empty_page(false, 0), None))
+                    },
                 )
                 .unwrap();
-            let u3 = json!({
-                "type": "user",
-                "uuid": "u3",
-                "parentUuid": "a2",
-                "timestamp": "2026-12-29T10:00:04.000Z",
-                "message": {"role": "user", "content": "five"}
-            });
-            {
-                let mut file = std::fs::OpenOptions::new()
-                    .append(true)
-                    .open(&path)
-                    .unwrap();
-                writeln!(file, "{u3}").unwrap();
-            }
-            let grow_reads = AtomicUsize::new(0);
-            let skip_after_append_1 = tail_page(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                10,
-                None,
-                DecodePictures::Skip,
-                Location::caller(),
-                || {
-                    grow_reads.fetch_add(1, Ordering::SeqCst);
-                    Ok((empty_page(false, 0), None))
-                },
-            )
-            .unwrap();
-            let skip_after_append_2 = tail_page(
-                SessionChatTranscriptAgent::Claude,
-                &path,
-                10,
-                None,
-                DecodePictures::Skip,
-                Location::caller(),
-                || {
-                    grow_reads.fetch_add(1, Ordering::SeqCst);
-                    Ok((empty_page(false, 0), None))
-                },
-            )
-            .unwrap();
+                let wide_second = tail_page(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    10,
+                    None,
+                    DecodePictures::Skip,
+                    Location::caller(),
+                    || {
+                        wide_reads.fetch_add(1, Ordering::SeqCst);
+                        Ok((empty_page(false, 0), None))
+                    },
+                )
+                .unwrap();
 
-            // Retry with a fresh file if a parallel test moved the process-wide rewind or picture
-            // generation counter mid-run.
-            if shared_cache_counters() != start_counters && attempt < 7 {
-                continue;
+                // Part 2: Save read (limit 10), append a new row, then two Skip reads on the grown file.
+                // First Skip grows from the cached Save entry (0 full reads) and stores the grown entry;
+                // second Skip hits cache directly (0 reads, 0 grows — identical Arc pointer).
+                let _saved_before_append =
+                    crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                        SessionChatTranscriptAgent::Claude,
+                        &path,
+                        10,
+                        None,
+                        DecodePictures::Save,
+                    )
+                    .unwrap();
+                let u3 = json!({
+                    "type": "user",
+                    "uuid": "u3",
+                    "parentUuid": "a2",
+                    "timestamp": "2026-12-29T10:00:04.000Z",
+                    "message": {"role": "user", "content": "five"}
+                });
+                {
+                    let mut file = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&path)
+                        .unwrap();
+                    writeln!(file, "{u3}").unwrap();
+                }
+                let grow_reads = AtomicUsize::new(0);
+                let skip_after_append_1 = tail_page(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    10,
+                    None,
+                    DecodePictures::Skip,
+                    Location::caller(),
+                    || {
+                        grow_reads.fetch_add(1, Ordering::SeqCst);
+                        Ok((empty_page(false, 0), None))
+                    },
+                )
+                .unwrap();
+                let skip_after_append_2 = tail_page(
+                    SessionChatTranscriptAgent::Claude,
+                    &path,
+                    10,
+                    None,
+                    DecodePictures::Skip,
+                    Location::caller(),
+                    || {
+                        grow_reads.fetch_add(1, Ordering::SeqCst);
+                        Ok((empty_page(false, 0), None))
+                    },
+                )
+                .unwrap();
+
+                // Retry with a fresh file if a parallel test moved the process-wide rewind or picture
+                // generation counter mid-run.
+                if shared_cache_counters() != start_counters && attempt < 7 {
+                    return false;
+                }
+                assert_eq!(wide_reads.load(Ordering::SeqCst), 1);
+                assert!(std::sync::Arc::ptr_eq(&wide_first, &wide_second));
+                assert_eq!(grow_reads.load(Ordering::SeqCst), 0);
+                assert!(
+                    std::sync::Arc::ptr_eq(&skip_after_append_1, &skip_after_append_2),
+                    "second Skip read must return cached Arc directly without re-growing"
+                );
+                true
+            });
+            if done {
+                return;
             }
-            assert_eq!(wide_reads.load(Ordering::SeqCst), 1);
-            assert!(std::sync::Arc::ptr_eq(&wide_first, &wide_second));
-            assert_eq!(grow_reads.load(Ordering::SeqCst), 0);
-            assert!(
-                std::sync::Arc::ptr_eq(&skip_after_append_1, &skip_after_append_2),
-                "second Skip read must return cached Arc directly without re-growing"
-            );
-            return;
         }
     }
 
@@ -1136,84 +1187,10 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         for attempt in 0..8 {
-            let start_counters = shared_cache_counters();
-            let dir = tempfile::tempdir().expect("tempdir");
-            let path = dir.path().join("alternating-45.jsonl");
-            let mut lines = Vec::new();
-            for idx in 1..=45 {
-                let parent = if idx == 1 {
-                    serde_json::Value::Null
-                } else {
-                    json!(format!("u-{}", idx - 1))
-                };
-                lines.push(
-                    json!({
-                        "type": "user",
-                        "uuid": format!("u-{idx}"),
-                        "parentUuid": parent,
-                        "timestamp": format!("2026-12-29T10:00:{:02}.000Z", idx % 60),
-                        "message": {"role": "user", "content": format!("msg {idx}")}
-                    })
-                    .to_string(),
-                );
-            }
-            std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
-
-            let reads = AtomicUsize::new(0);
-            for _ in 0..20 {
-                let _ = tail_page(
-                    SessionChatTranscriptAgent::Claude,
-                    &path,
-                    20,
-                    None,
-                    DecodePictures::ExistingOnly,
-                    Location::caller(),
-                    || {
-                        reads.fetch_add(1, Ordering::SeqCst);
-                        Ok((empty_page(true, 100), None))
-                    },
-                )
-                .unwrap();
-                let _ = tail_page(
-                    SessionChatTranscriptAgent::Claude,
-                    &path,
-                    400,
-                    None,
-                    DecodePictures::Skip,
-                    Location::caller(),
-                    || {
-                        reads.fetch_add(1, Ordering::SeqCst);
-                        Ok((empty_page(false, 0), None))
-                    },
-                )
-                .unwrap();
-            }
-            if shared_cache_counters() != start_counters && attempt < 7 {
-                continue;
-            }
-            assert_eq!(
-                reads.load(Ordering::SeqCst),
-                2,
-                "20 rounds of alternating small ExistingOnly (limit=20) and wider Skip (limit=400) must read disk only twice"
-            );
-            return;
-        }
-    }
-
-    #[test]
-    fn growing_chat_alternating_existing_only_and_skip_grows_without_full_rereads_in_both_orders() {
-        use std::io::Write;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        for skip_first in [true, false] {
-            for attempt in 0..8 {
+            let done = with_isolated_cache(|| {
                 let start_counters = shared_cache_counters();
                 let dir = tempfile::tempdir().expect("tempdir");
-                let path = dir.path().join(if skip_first {
-                    "growing-skip-first.jsonl"
-                } else {
-                    "growing-existing-first.jsonl"
-                });
+                let path = dir.path().join("alternating-45.jsonl");
                 let mut lines = Vec::new();
                 for idx in 1..=45 {
                     let parent = if idx == 1 {
@@ -1234,117 +1211,207 @@ mod tests {
                 }
                 std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
 
-                // Prime both picture slots (with real TailGrowth) plus one historical page.
-                let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
-                    SessionChatTranscriptAgent::Claude,
-                    &path,
-                    20,
-                    None,
-                    DecodePictures::ExistingOnly,
-                )
-                .unwrap();
-                let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
-                    SessionChatTranscriptAgent::Claude,
-                    &path,
-                    400,
-                    None,
-                    DecodePictures::Skip,
-                )
-                .unwrap();
-                let hist_offset = std::fs::metadata(&path).unwrap().len() / 2;
-                let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
-                    SessionChatTranscriptAgent::Claude,
-                    &path,
-                    10,
-                    Some(hist_offset),
-                    DecodePictures::Skip,
-                )
-                .unwrap();
-
-                let full_reads = AtomicUsize::new(0);
-                let mut last_ids_ok = true;
-                for round in 1..=6 {
-                    let idx = 45 + round;
-                    let row = json!({
-                        "type": "user",
-                        "uuid": format!("u-{idx}"),
-                        "parentUuid": format!("u-{}", idx - 1),
-                        "timestamp": format!("2026-12-29T10:01:{:02}.000Z", round),
-                        "message": {"role": "user", "content": format!("grown {idx}")}
-                    });
-                    {
-                        let mut file = std::fs::OpenOptions::new()
-                            .append(true)
-                            .open(&path)
-                            .unwrap();
-                        writeln!(file, "{row}").unwrap();
-                    }
-
-                    let order = if skip_first {
-                        [
-                            (400usize, DecodePictures::Skip),
-                            (20, DecodePictures::ExistingOnly),
-                        ]
-                    } else {
-                        [
-                            (20usize, DecodePictures::ExistingOnly),
-                            (400, DecodePictures::Skip),
-                        ]
-                    };
-                    for (limit, mode) in order {
-                        let page = tail_page(
-                            SessionChatTranscriptAgent::Claude,
-                            &path,
-                            limit,
-                            None,
-                            mode,
-                            Location::caller(),
-                            || {
-                                full_reads.fetch_add(1, Ordering::SeqCst);
-                                Ok((empty_page(false, 0), None))
-                            },
-                        )
-                        .unwrap();
-                        let SessionChatTailPage::Page { messages, .. } = &*page else {
-                            last_ids_ok = false;
-                            continue;
-                        };
-                        if messages.last().map(|m| m.id.as_str())
-                            != Some(format!("u-{idx}").as_str())
-                        {
-                            last_ids_ok = false;
-                        }
-                    }
-
-                    // Historical page must still hit cache after BOTH slots caught up to this version.
+                let reads = AtomicUsize::new(0);
+                for _ in 0..20 {
                     let _ = tail_page(
+                        SessionChatTranscriptAgent::Claude,
+                        &path,
+                        20,
+                        None,
+                        DecodePictures::ExistingOnly,
+                        Location::caller(),
+                        || {
+                            reads.fetch_add(1, Ordering::SeqCst);
+                            Ok((empty_page(true, 100), None))
+                        },
+                    )
+                    .unwrap();
+                    let _ = tail_page(
+                        SessionChatTranscriptAgent::Claude,
+                        &path,
+                        400,
+                        None,
+                        DecodePictures::Skip,
+                        Location::caller(),
+                        || {
+                            reads.fetch_add(1, Ordering::SeqCst);
+                            Ok((empty_page(false, 0), None))
+                        },
+                    )
+                    .unwrap();
+                }
+                if shared_cache_counters() != start_counters && attempt < 7 {
+                    return false;
+                }
+                assert_eq!(
+                    reads.load(Ordering::SeqCst),
+                    2,
+                    "20 rounds of alternating small ExistingOnly (limit=20) and wider Skip (limit=400) must read disk only twice"
+                );
+                true
+            });
+            if done {
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn growing_chat_alternating_existing_only_and_skip_grows_without_full_rereads_in_both_orders() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for skip_first in [true, false] {
+            for attempt in 0..8 {
+                let done = with_isolated_cache(|| {
+                    let start_counters = shared_cache_counters();
+                    let dir = tempfile::tempdir().expect("tempdir");
+                    let path = dir.path().join(if skip_first {
+                        "growing-skip-first.jsonl"
+                    } else {
+                        "growing-existing-first.jsonl"
+                    });
+                    let mut lines = Vec::new();
+                    for idx in 1..=45 {
+                        let parent = if idx == 1 {
+                            serde_json::Value::Null
+                        } else {
+                            json!(format!("u-{}", idx - 1))
+                        };
+                        lines.push(
+                            json!({
+                                "type": "user",
+                                "uuid": format!("u-{idx}"),
+                                "parentUuid": parent,
+                                "timestamp": format!("2026-12-29T10:00:{:02}.000Z", idx % 60),
+                                "message": {"role": "user", "content": format!("msg {idx}")}
+                            })
+                            .to_string(),
+                        );
+                    }
+                    std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
+
+                    // Prime both picture slots (with real TailGrowth) plus one historical page.
+                    let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                        SessionChatTranscriptAgent::Claude,
+                        &path,
+                        20,
+                        None,
+                        DecodePictures::ExistingOnly,
+                    )
+                    .unwrap();
+                    let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
+                        SessionChatTranscriptAgent::Claude,
+                        &path,
+                        400,
+                        None,
+                        DecodePictures::Skip,
+                    )
+                    .unwrap();
+                    let hist_offset = std::fs::metadata(&path).unwrap().len() / 2;
+                    let _ = crate::session_chat_tail::read_session_chat_tail_page_with_pictures(
                         SessionChatTranscriptAgent::Claude,
                         &path,
                         10,
                         Some(hist_offset),
                         DecodePictures::Skip,
-                        Location::caller(),
-                        || {
-                            full_reads.fetch_add(1, Ordering::SeqCst);
-                            Ok((empty_page(true, hist_offset), None))
-                        },
                     )
                     .unwrap();
-                }
 
-                if shared_cache_counters() != start_counters && attempt < 7 {
-                    continue;
+                    let live_full_reads = AtomicUsize::new(0);
+                    let hist_full_reads = AtomicUsize::new(0);
+                    let mut last_ids_ok = true;
+                    for round in 1..=6 {
+                        let idx = 45 + round;
+                        let row = json!({
+                            "type": "user",
+                            "uuid": format!("u-{idx}"),
+                            "parentUuid": format!("u-{}", idx - 1),
+                            "timestamp": format!("2026-12-29T10:01:{:02}.000Z", round),
+                            "message": {"role": "user", "content": format!("grown {idx}")}
+                        });
+                        {
+                            let mut file = std::fs::OpenOptions::new()
+                                .append(true)
+                                .open(&path)
+                                .unwrap();
+                            writeln!(file, "{row}").unwrap();
+                        }
+
+                        let order = if skip_first {
+                            [
+                                (400usize, DecodePictures::Skip),
+                                (20, DecodePictures::ExistingOnly),
+                            ]
+                        } else {
+                            [
+                                (20usize, DecodePictures::ExistingOnly),
+                                (400, DecodePictures::Skip),
+                            ]
+                        };
+                        for (limit, mode) in order {
+                            let page = tail_page(
+                                SessionChatTranscriptAgent::Claude,
+                                &path,
+                                limit,
+                                None,
+                                mode,
+                                Location::caller(),
+                                || {
+                                    live_full_reads.fetch_add(1, Ordering::SeqCst);
+                                    Ok((empty_page(false, 0), None))
+                                },
+                            )
+                            .unwrap();
+                            let SessionChatTailPage::Page { messages, .. } = &*page else {
+                                last_ids_ok = false;
+                                continue;
+                            };
+                            if messages.last().map(|m| m.id.as_str())
+                                != Some(format!("u-{idx}").as_str())
+                            {
+                                last_ids_ok = false;
+                            }
+                        }
+
+                        // Historical page must still hit cache after BOTH slots caught up to this version.
+                        let _ = tail_page(
+                            SessionChatTranscriptAgent::Claude,
+                            &path,
+                            10,
+                            Some(hist_offset),
+                            DecodePictures::Skip,
+                            Location::caller(),
+                            || {
+                                hist_full_reads.fetch_add(1, Ordering::SeqCst);
+                                Ok((empty_page(true, hist_offset), None))
+                            },
+                        )
+                        .unwrap();
+                    }
+
+                    if shared_cache_counters() != start_counters && attempt < 7 {
+                        return false;
+                    }
+                    assert_eq!(
+                        live_full_reads.load(Ordering::SeqCst),
+                        0,
+                        "growing alternating chat (skip_first={skip_first}) must grow both live slots incrementally without full reads"
+                    );
+                    assert_eq!(
+                        hist_full_reads.load(Ordering::SeqCst),
+                        0,
+                        "growing alternating chat (skip_first={skip_first}) must keep cached historical page across both slots catching up"
+                    );
+                    assert!(
+                        last_ids_ok,
+                        "each grown page must include the newly appended row (skip_first={skip_first})"
+                    );
+                    true
+                });
+                if done {
+                    break;
                 }
-                assert_eq!(
-                    full_reads.load(Ordering::SeqCst),
-                    0,
-                    "growing alternating chat (skip_first={skip_first}) must grow incrementally without full reads"
-                );
-                assert!(
-                    last_ids_ok,
-                    "each grown page must include the newly appended row (skip_first={skip_first})"
-                );
-                break;
             }
         }
     }
