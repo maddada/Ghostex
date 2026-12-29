@@ -273,7 +273,7 @@ fn work_ask(db: &Connection, key: &SessionKey, tag: &str) -> Option<FoundQuestio
                 )
             })
             .collect(),
-        answer: (!ask.answered.is_empty()).then(|| ask.answered.clone()),
+        answer: (!ask.answered.is_empty()).then(|| ask.answer_words()),
         asked_by: ask
             .from_thread
             .as_ref()
