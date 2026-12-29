@@ -324,7 +324,10 @@ impl GhostexGpuiApp {
             .filter(|project_id| self.gx_store_project_outside_window_workspace(project_id))
             .collect();
         for project_id in &outside {
-            self.sleep_project_views(project_id, cx);
+            // Classic's project on screen stays the old one while Flow shows, and its VS Code server
+            // is that of Flow's panes too, also of those of the workspace the window went to. With
+            // it they would lose what isn't saved.
+            self.sleep_project_views(project_id, true, cx);
         }
     }
 
