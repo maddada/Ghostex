@@ -2936,6 +2936,7 @@
  "Switches you turned on from here go off. To come back, it has to be connected again.": "你从这里打开的开关会关闭。要恢复，必须重新连接它。",
  "Switches you turned on from here go off. To come back, it has to be added again.": "你在这里开启的开关会关闭。要回来，必须重新添加它。",
  "Switching reopens its history and keeps new chat defaults.": "切换会重新打开其历史记录，并保留新聊天的默认设置。",
+ "Switching…": "正在切换…",
  "System does what your computer's settings ask; otherwise they show always, or only while you scroll or point at them.": "“系统”遵循你电脑的设置；其他选项则始终显示，或仅在滚动或指向时显示。",
  "System logo": "系统标志",
  "System permissions": "系统权限",
