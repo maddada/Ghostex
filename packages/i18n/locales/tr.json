@@ -10554,6 +10554,7 @@
  "not known yet": "henüz bilinmiyor",
  "the same": "aynı",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "{computer} eski bir Ghostex kullanıyor ya da son zamanlarda açılmadı, bu yüzden nelerin değişeceği henüz bilinmiyor. Görmek için önce orada Ghostex'i güncelleyin.",
+ "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.": "{computer} bunun için ayarlarını henüz göndermedi, bu yüzden neyin değişeceği bilinmiyor. Görmek için iptal edip birazdan yeniden deneyin.",
  "{count} settings": "{count} ayar",
  "{count} settings changed on this computer.": "Bu bilgisayarda {count} ayar değişti.",
  "{count} settings on {computers} change.": "{computers} bilgisayarlarında {count} ayar değişecek.",

@@ -10334,6 +10334,7 @@
  "{a}, {b} and {count} more",
  "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.",
+ "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.",
  "{computer} isn't answering",
  "{computer} isn't connected",
  "{computer} keeps your keys and runs an older Ghostex without sound. Update it, then try again.",

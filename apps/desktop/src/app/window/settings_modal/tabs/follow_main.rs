@@ -34,6 +34,8 @@ pub(crate) struct FollowQuestion {
     store: WeakEntity<SettingsStore>,
     key: &'static str,
     turn_on: TurnOnState,
+    /// The answer or the save is on its way; the row shows on until then.
+    waiting: bool,
 }
 
 impl FollowQuestion {
@@ -43,6 +45,7 @@ impl FollowQuestion {
             store: store.downgrade(),
             key,
             turn_on: TurnOnState::new(cx.focus_handle()),
+            waiting: false,
         });
         store.update(cx, |store, cx| {
             store.follow_question = Some(question.clone());
@@ -63,7 +66,9 @@ impl AsksFirst for FollowQuestion {
         &mut self.turn_on
     }
 
-    fn reading(&mut self, _reading: bool) {}
+    fn reading(&mut self, reading: bool) {
+        self.waiting = reading;
+    }
 
     fn failed(&mut self, error: String, cx: &mut Context<Self>) {
         if let Some(store) = self.store() {
@@ -76,12 +81,19 @@ impl AsksFirst for FollowQuestion {
             return;
         };
         let weak = store.downgrade();
+        self.waiting = true;
+        cx.notify();
+        let question = cx.weak_entity();
         store_gxserver_rpc(
             &store,
             path,
             params,
             SAVE_TIMEOUT,
             move |result, cx| {
+                let _ = question.update(cx, |question, cx| {
+                    question.waiting = false;
+                    cx.notify();
+                });
                 let Some(store) = weak.upgrade() else {
                     return;
                 };
@@ -127,11 +139,14 @@ pub(crate) fn follow_main_row<V: SettingsPage>(
 ) -> Option<AnyElement> {
     let name = followed_primary_name(cx)?;
     let store = page.settings_store().read(cx);
-    let on = store.values().bool(key);
     let question = store
         .follow_question
         .clone()
         .filter(|question| question.read(cx).key == key);
+    let waiting = question
+        .as_ref()
+        .is_some_and(|question| question.read(cx).waiting);
+    let on = waiting || store.values().bool(key);
     let row = toggle_field_with(
         p,
         key,
@@ -146,7 +161,11 @@ pub(crate) fn follow_main_row<V: SettingsPage>(
             if next {
                 FollowQuestion::ask(&store, key, cx);
             } else {
-                store.update(cx, |store, cx| store.update_setting(key, json!(false), cx));
+                store.update(cx, |store, cx| {
+                    // Pressed again before the question came: it doesn't come any more.
+                    store.follow_question = None;
+                    store.update_setting(key, json!(false), cx);
+                });
             }
         },
         cx,
@@ -340,6 +359,32 @@ mod tests {
         question.update(cx, |question, cx| question.do_what_was_asked(cx));
         cx.run_until_parked();
         assert_eq!(asked(&host), ["/api/turnOnSettingsSync"]);
+    }
+
+    #[gpui::test]
+    fn the_row_shows_on_while_it_waits(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        cx.update(|cx| FollowQuestion::ask(&store, "syncAgents", cx));
+        cx.run_until_parked();
+        let question = store.read_with(cx, |store, _| store.follow_question.clone());
+        let question = question.expect("the question");
+        let waits =
+            |cx: &mut TestAppContext| question.read_with(cx, |question, _| question.waiting);
+        assert!(waits(cx), "while gxserver looks what changes");
+
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        let changes = json!([{ "title": "Codex", "from": "off", "to": "on" }]);
+        cx.update(|cx| reply(Ok(preview(changes)), cx));
+        cx.run_until_parked();
+        assert!(!waits(cx), "the question is there");
+
+        question.update(cx, |question, cx| question.do_what_was_asked(cx));
+        cx.run_until_parked();
+        assert!(waits(cx), "while it is saved");
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        cx.update(|cx| reply(Err("no answer".to_string()), cx));
+        cx.run_until_parked();
+        assert!(!waits(cx), "off again when it isn't saved");
     }
 
     #[gpui::test]

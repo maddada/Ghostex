@@ -10554,6 +10554,7 @@
  "not known yet": "belum diketahui",
  "the same": "sama",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "{computer} memakai Ghostex versi lama atau belum menyala belakangan ini, jadi belum diketahui apa yang berubah. Perbarui Ghostex di sana dulu untuk melihatnya.",
+ "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.": "{computer} belum mengirim pengaturannya untuk ini, jadi belum diketahui apa yang berubah. Batalkan dan coba lagi sebentar lagi untuk melihatnya.",
  "{count} settings": "{count} pengaturan",
  "{count} settings changed on this computer.": "{count} pengaturan berubah di komputer ini.",
  "{count} settings on {computers} change.": "{count} pengaturan di {computers} berubah.",

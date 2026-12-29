@@ -10551,6 +10551,7 @@
  "not known yet": "noch nicht bekannt",
  "the same": "gleich",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "{computer} hat ein älteres Ghostex oder war länger nicht an, daher ist noch nicht bekannt, was sich ändert. Aktualisieren Sie Ghostex dort zuerst, um es zu sehen.",
+ "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.": "{computer} hat seine Einstellungen dafür noch nicht geschickt, daher ist nicht bekannt, was sich ändert. Brechen Sie ab und versuchen Sie es gleich noch einmal, um es zu sehen.",
  "{count} settings": "{count} Einstellungen",
  "{count} settings changed on this computer.": "{count} Einstellungen auf diesem Computer haben sich geändert.",
  "{count} settings on {computers} change.": "{count} Einstellungen auf {computers} ändern sich.",

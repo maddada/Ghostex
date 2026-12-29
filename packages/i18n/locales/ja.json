@@ -10557,6 +10557,7 @@
  "not known yet": "まだ不明",
  "the same": "同じ",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "{computer}のGhostexが古いか、最近オンになっていないため、何が変わるかまだわかりません。確認するには、先にそちらのGhostexを更新してください。",
+ "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.": "{computer}がこの項目の設定をまだ送っていないため、何が変わるかわかりません。確認するには、キャンセルして少し後にもう一度お試しください。",
  "{count} settings": "{count}件の設定",
  "{count} settings changed on this computer.": "このコンピューターで{count}件の設定が変わりました。",
  "{count} settings on {computers} change.": "{computers}で{count}件の設定が変わります。",

@@ -10559,6 +10559,7 @@
  "not known yet": "尚不清楚",
  "the same": "相同",
  "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.": "{computer} 的 Ghostex 版本较旧，或最近没有开机，因此尚不清楚会更改什么。请先更新那里的 Ghostex 再查看。",
+ "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.": "{computer} 尚未发送这一项的设置，因此还不知道会有哪些更改。请取消，稍后再试即可查看。",
  "{count} settings": "{count} 项设置",
  "{count} settings changed on this computer.": "此电脑上有 {count} 项设置已更改。",
  "{count} settings on {computers} change.": "{computers} 上有 {count} 项设置会更改。",

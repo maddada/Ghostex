@@ -520,6 +520,28 @@ async fn a_computer_nobody_heard_from_stops_everything_else_from_turning_on_by_i
 }
 
 #[tokio::test]
+async fn right_after_a_switch_went_off_the_main_computer_is_the_one_not_heard_from() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({}))).await;
+    follow(&mut main, &mut laptop).await;
+    turn_on_everything_else(&main).await;
+    meet(&mut main, &mut laptop).await;
+    let mut off = laptop.settings();
+    off["syncEverythingElse"] = json!(false);
+    laptop.write(off);
+
+    let asked = json!({ "switches": ["syncEverythingElse"] });
+    let preview = laptop.call("/api/previewSettingsSync", asked.clone()).await;
+    assert_eq!(preview["main"]["known"], json!(true));
+    assert_eq!(preview["categories"][0]["mainKnown"], json!(false));
+
+    meet(&mut main, &mut laptop).await;
+    let preview = laptop.call("/api/previewSettingsSync", asked).await;
+    assert_eq!(preview["categories"][0]["mainKnown"], json!(true));
+    changes(&preview, "S2b");
+}
+
+#[tokio::test]
 async fn without_a_main_computer_everything_else_stays_on_each_computer() {
     let on = |copy: bool| existing(json!({ "chatCopyOnSelect": copy, "syncEverythingElse": true }));
     let mut one = Computer::new("S1a", on(true)).await;
