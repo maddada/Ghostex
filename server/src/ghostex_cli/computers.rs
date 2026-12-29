@@ -284,6 +284,9 @@ fn check_other_computer(
 /// Refuses `--computer <other>` on commands that only act on this computer, so passing
 /// `--computer` never silently reads or changes this computer's state.
 pub fn refuse_other_computer(args: &[String], command: &str) -> CliResult<()> {
+    if explicit_computer_arg(args)?.is_none() {
+        return Ok(());
+    }
     let this_server_id = super::rpc::local_gxserver_server_id();
     let this_name = crate::connected_computers::this_computer_name();
     check_other_computer(args, command, this_server_id.as_deref(), &this_name, || {
