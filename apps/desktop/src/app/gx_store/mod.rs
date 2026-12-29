@@ -73,6 +73,7 @@ mod computer_icons;
 pub(crate) mod computer_input_report;
 pub(crate) mod computer_presence;
 pub(crate) mod coordinator_actions;
+pub(crate) mod coordinator_move;
 mod create;
 mod custom_tags_sync;
 mod default_agent;

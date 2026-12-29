@@ -1037,6 +1037,8 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
+            #[cfg(not(ghostex_web))]
+            Some("moveCoordinator") => self.open_move_coordinator(session, cx),
             // Lead links (server/src/agents/lead_links): Unlink from Lead on a linked session. Its row
             // and its lead's redraw from gxserver's presentation deltas.
             Some("unlinkLead") => {
