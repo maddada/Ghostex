@@ -7,6 +7,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::model::{BoxRow, agent_label, provider_label, state_label};
+use super::rows::stale_note;
 use super::{CloudBoxesTab, info_row};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
@@ -146,8 +147,15 @@ impl CloudBoxesTab {
             cx,
         );
         let mut rows: Vec<AnyElement> = Vec::new();
+        // Rows from before stay, with why they are old beside the heading.
+        let stale = (self.boxes_error.as_ref())
+            .filter(|_| self.boxes.is_some())
+            .map(|error| {
+                let why = format!("Ghostex could not read your boxes: {error}");
+                stale_note(p, "cloud-boxes-list-stale", why)
+            });
         match (&self.boxes, &self.boxes_error) {
-            (_, Some(error)) => rows.push(info_row(
+            (None, Some(error)) => rows.push(info_row(
                 p,
                 "boxes-error",
                 Some(ListItemStatus::Warning),
@@ -165,7 +173,7 @@ impl CloudBoxesTab {
                 Some(div().child(ghostex_i18n::tr("Reading your boxes…")).into_any_element()),
                 None,
             )),
-            (Some(boxes), None) if boxes.is_empty() => rows.push(info_row(
+            (Some(boxes), _) if boxes.is_empty() => rows.push(info_row(
                 p,
                 "boxes-empty",
                 None,
@@ -175,7 +183,7 @@ impl CloudBoxesTab {
                 None,
                 Vec::new(),
             )),
-            (Some(boxes), None) => {
+            (Some(boxes), _) => {
                 for row in boxes.clone() {
                     let confirming = self.confirm_destroy.as_deref() == Some(row.name.as_str());
                     rows.push(self.box_row(p, &row, cx));
@@ -185,7 +193,13 @@ impl CloudBoxesTab {
                 }
             }
         }
-        settings_section(p, "Your agentbox boxes", None, Some(refresh), rows)
+        let actions = h_flex()
+            .items_center()
+            .gap(px(8.0))
+            .children(stale)
+            .child(refresh);
+        let actions = Some(actions.into_any_element());
+        settings_section(p, "Your agentbox boxes", None, actions, rows)
             .map(IntoElement::into_any_element)
     }
 

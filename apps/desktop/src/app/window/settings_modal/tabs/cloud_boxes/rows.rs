@@ -1,15 +1,16 @@
 //! The rows of the page's groups: an icon, a name, a quiet line under it that starts with a status
 //! dot and wraps, and at the right a price and the buttons.
 use super::super::super::fields::{
-    LIST_ITEM_DOT, ListItemStatus, description_info_button, settings_icon,
-    settings_list_item_wrapped_with_icon,
+    LIST_ITEM_DOT, ListItemStatus, RoomSide, description_info_button, room_for, settings_icon,
+    settings_list_item_wrapped_with_icon, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::agents::logos::agent_logo;
 use crate::app::window::native_modal_kit::tr_text;
 use gpui::{
     AnyElement, ElementId, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, StyledText, div, px,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -20,6 +21,8 @@ pub(super) struct Line {
     pub(super) facts: Vec<String>,
     /// The last fact, in the text's full colour: what it cost.
     pub(super) strong: Option<String>,
+    /// What will most likely stand here once it is known; the line already takes its room.
+    pub(super) awaited: Option<String>,
 }
 
 impl Line {
@@ -28,6 +31,7 @@ impl Line {
             dot,
             facts: vec![text.into()],
             strong: None,
+            awaited: None,
         }
     }
 
@@ -48,6 +52,10 @@ impl Line {
             };
             (start..text.len(), style)
         });
+        let text = in_room_of(
+            StyledText::new(text).with_highlights(highlight),
+            self.awaited,
+        );
         h_flex()
             .w_full()
             .items_start()
@@ -61,13 +69,7 @@ impl Line {
                     .rounded_full()
                     .bg(Hsla::from(self.dot.dot_color(p))),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .child(StyledText::new(text).with_highlights(highlight)),
-            )
+            .child(div().flex_1().min_w_0().whitespace_normal().child(text))
             .into_any_element()
     }
 }
@@ -128,13 +130,46 @@ impl Row<'_> {
     }
 }
 
-/// The row that says what could not be read, above what is known.
+/// `text` with the room of `other`, when there is one, also where that takes more lines.
+pub(super) fn in_room_of(text: impl IntoElement, other: Option<String>) -> AnyElement {
+    let line = |text: AnyElement| {
+        div()
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .child(text)
+            .into_any_element()
+    };
+    let text = line(text.into_any_element());
+    match other {
+        Some(other) => {
+            let other = line(other.into_any_element());
+            room_for(RoomSide::Start, Some(text), vec![other]).into_any_element()
+        }
+        None => text,
+    }
+}
+
+/// Beside a heading whose rows are from before, because they couldn't be read again.
+pub(super) fn stale_note(p: &SettingsPalette, id: &'static str, why: String) -> AnyElement {
+    div()
+        .id(id)
+        .text_size(px(13.0))
+        .line_height(px(18.85))
+        .text_color(Hsla::from(p.muted))
+        .child(ghostex_i18n::tr("Last check failed"))
+        .tooltip(tooltip_text(why))
+        .into_any_element()
+}
+
+/// The row that says what could not be read, in the place of what is missing.
 pub(super) fn failed_row(
     p: &SettingsPalette,
     id: &str,
     icon: &'static str,
     title: &'static str,
     error: String,
+    retry: Option<AnyElement>,
 ) -> AnyElement {
     Row {
         id,
@@ -142,7 +177,7 @@ pub(super) fn failed_row(
         title: tr_text(title).into_any_element(),
         info: None,
         line: Line::new(ListItemStatus::Warning, error),
-        controls: Vec::new(),
+        controls: retry.into_iter().collect(),
     }
     .render(p)
 }

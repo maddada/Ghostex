@@ -6,8 +6,10 @@
 //!
 //! CDXC:AgentProviders 2026-11-13 DECISION:
 //! User (Q2779 B): "Settings › Accounts gets a computer switch, so the user can manage (sign in, reconnect, see usage of) another computer's saved accounts from this device." Every request goes to the machine the page's machine picker shows (`machine`): this computer's gxserver, or a connected remote machine's through its tunnel (`store_machine_gxserver_rpc`, allowed in remote_conn/settings_rpc.rs). A sign-in there runs on that machine and is asked for from this device (`fromAnotherDevice`, server/src/accounts/setup.rs), under an owner of its own, so that machine's own Settings never shows it as its sign-in.
+use super::super::super::fields::{keep_answer, last_answer};
 use super::super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::data::AccountsState;
+use super::widgets::account_text;
 use gpui::{App, Context, Entity, Task};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -16,6 +18,10 @@ use std::time::Duration;
 const POLL_INTERVAL: Duration = Duration::from_secs(30);
 /// A refreshed list asks the helpers for live usage, which can take a while.
 pub(crate) const ACCOUNTS_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Whose last answers these are (`keep_answer`), and the list's key among them.
+pub(super) const PAGE: &str = "accounts";
+pub(super) const LIST: &str = "list";
 
 /// The owner the modal host's gxserver bootstrap names (`accountSetupOwner()` is its
 /// `clientId`).
@@ -47,14 +53,16 @@ fn for_machine(mut params: Value, machine: Option<&str>) -> Value {
 pub(crate) struct AccountsClient {
     store: Entity<SettingsStore>,
     pub(crate) data: Option<AccountsState>,
+    /// Why the accounts could not be read, until a read succeeds.
     pub(crate) error: String,
-    pub(crate) save_error: Option<(String, String)>,
     pub(crate) busy: bool,
     pub(crate) refreshing: bool,
     generation: u64,
     pending: bool,
     active: bool,
     refresh_on_open: bool,
+    /// The open page has an answer of its own; until then it draws the last one.
+    pub(crate) answered: bool,
     poll: Option<Task<()>>,
     /// The remote machine whose accounts these are; `None` is this computer.
     machine: Option<String>,
@@ -68,15 +76,15 @@ impl AccountsClient {
     ) -> Self {
         Self {
             store,
-            data: None,
+            data: last_answer(PAGE, None, LIST).map(|raw| AccountsState { raw }),
             error: String::new(),
-            save_error: None,
             busy: false,
             refreshing: false,
             generation: 0,
             pending: false,
             active: false,
             refresh_on_open,
+            answered: false,
             poll: None,
             machine: None,
         }
@@ -111,16 +119,16 @@ impl AccountsClient {
         if self.machine == machine {
             return;
         }
+        self.data = last_answer(PAGE, machine.as_deref(), LIST).map(|raw| AccountsState { raw });
         self.machine = machine;
-        self.data = None;
         self.error.clear();
-        self.save_error = None;
         self.start_reading(cx);
     }
 
     /// The reads of an open page (the last reading, then a fresh one, then every 30 seconds), or
     /// none while it is closed.
     fn start_reading(&mut self, cx: &mut Context<Self>) {
+        self.answered = false;
         let active = self.active;
         if !active || !self.connected(cx) {
             self.poll = None;
@@ -189,25 +197,17 @@ impl AccountsClient {
         self.generation += 1;
         let generation = self.generation;
         let mutation = params["operation"] != "list";
-        if mutation {
-            self.save_error = None;
-        }
-        let edited = params["id"]
-            .as_str()
-            .or_else(|| params["firstId"].as_str())
-            .map(str::to_owned);
         let meter_id = matches!(
             params["operation"].as_str(),
             Some("setTitlebar" | "setEnabled")
         )
-        .then(|| edited.clone())
+        .then(|| params["id"].as_str().map(str::to_owned))
         .flatten();
         self.pending = true;
         // A re-read of accounts already shown runs in the background and leaves every control
         // usable; only the first read and changes mark the page busy.
-        self.busy = !(params["operation"] == "list" && self.data.is_some());
+        self.busy = !(params["operation"] == "list" && self.answered);
         self.refreshing = params["refresh"].as_bool() == Some(true);
-        self.error.clear();
         cx.notify();
         let this = cx.weak_entity();
         store_machine_gxserver_rpc(
@@ -219,6 +219,7 @@ impl AccountsClient {
             move |result, cx| {
                 let succeeded = result.is_ok();
                 let mut meter = None;
+                let mut not_saved = None;
                 let mut current = false;
                 let _ = this.update(cx, |client, cx| {
                     if client.generation != generation {
@@ -243,24 +244,40 @@ impl AccountsClient {
                                     }),
                                 ));
                             }
+                            keep_answer(PAGE, client.machine(), LIST, data.raw.clone());
                             client.data = Some(data);
+                            client.error.clear();
                         }
                         Err(error) => {
-                            client.error = if error.trim().is_empty() {
+                            let error = if error.trim().is_empty() {
                                 "Account request failed.".to_string()
                             } else {
                                 error
                             };
-                            if let Some(id) = edited {
-                                client.save_error = Some((id, client.error.clone()));
+                            if mutation {
+                                not_saved = Some((client.store.clone(), error));
+                            } else {
+                                client.error = error;
                             }
                         }
                     }
+                    client.answered = true;
                     client.busy = false;
                     client.refreshing = false;
                     client.pending = false;
                     cx.notify();
                 });
+                // The app's notice says why; the row shows what is saved, and nothing moves.
+                if let Some((store, error)) = not_saved {
+                    let hide = {
+                        let store = store.read(cx);
+                        store.bool("hideAccountEmails") || store.bool("screenshotMode")
+                    };
+                    let error = account_text(&error, hide);
+                    store.update(cx, |store, cx| {
+                        store.toast("error", "Couldn't save the setting", &error, cx)
+                    });
+                }
                 if let Some((store, message)) = meter {
                     super::super::super::store::store_host_message(&store, message, cx);
                 }

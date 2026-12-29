@@ -324,6 +324,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 reply,
                 ..
             } => {
+                if late_answers::never(&path, &params) {
+                    return;
+                }
                 let reply = late_answers::late(reply);
                 if path != "/api/cloudBoxes" {
                     eprintln!("gxserver rpc: {path} {params}");
@@ -544,6 +547,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 reply,
                 ..
             } => {
+                if late_answers::never(&path, &params) {
+                    return;
+                }
                 let reply = late_answers::late(reply);
                 if path != "/api/cloudBoxes" {
                     eprintln!("remote gxserver rpc ({machine_id}): {path} {params}");
@@ -842,6 +848,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         cx,
     );
     settings_f2::after_open(window, cx);
+    late_answers::reopen(view.clone(), cx);
     *slot.borrow_mut() = Some((window, view));
     for payload in EARLY_PAYLOADS.with(|early| std::mem::take(&mut *early.borrow_mut())) {
         deliver(&slot, payload, cx);

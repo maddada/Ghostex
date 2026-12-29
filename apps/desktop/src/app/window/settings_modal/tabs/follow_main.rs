@@ -4,17 +4,117 @@
 //!
 //! CDXC:SettingsSync 2026-12-18 DECISION:
 //! User (issue #1814, Live page Q1935 "follow=page"): a page with a Sync category gets a row under the picker, "Use <main>'s settings", which is that category's existing Sync switch (Coordinators: Coordinator, Agents: Agents, Accounts: Accounts, Background model: Agent defaults). Permissions never gets one. It shows only while this computer's own settings are on the page and a main computer other than this one is set.
+//!
+//! CDXC:SettingsSync 2026-12-29 FIX:
+//! Turning the row on saved the switch at once and replaced those settings on every computer whose own differed, while the same switch on Settings > Sync shows first what changes (2026-12-28 DECISION in tabs/sync/turn_on.rs). It asks the same question now, here for every page that has the row.
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/sync.rs, apps/desktop/src/app/window/settings_modal/fields/primary_line.rs, apps/mobile/app/src/screens/settings/FollowMainRow.tsx.
 use super::super::fields::primary_line::{
-    followed_primary_name, main_computer, no_main_with_others,
+    followed_primary_name, main_computer, no_main_with_others, remember_followed_settings,
 };
 use super::super::fields::{
-    ButtonVariant, RowSpec, SettingsPage, setting_row, settings_button, settings_section,
-    toggle_field,
+    ButtonVariant, RowSpec, SettingsPage, reset_key, setting_row, settings_button,
+    settings_section, toggle_field_with,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
-use gpui::{AnyElement, Context, IntoElement as _};
+use super::super::store::{SettingsStore, store_gxserver_rpc};
+use super::sync::turn_on::{Ask, AsksFirst, TurnOnState};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, WeakEntity, Window, div,
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+const SAVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The question a pressed "Use <main>'s settings" row asks, drawn over the window by its row. The
+/// store keeps it, so it stays while the page draws itself again.
+pub(crate) struct FollowQuestion {
+    store: WeakEntity<SettingsStore>,
+    key: &'static str,
+    turn_on: TurnOnState,
+}
+
+impl FollowQuestion {
+    /// Turns Sync switch `key` on: at once when nothing changes anywhere, else after a yes.
+    fn ask(store: &Entity<SettingsStore>, key: &'static str, cx: &mut App) {
+        let question = cx.new(|cx| Self {
+            store: store.downgrade(),
+            key,
+            turn_on: TurnOnState::new(cx.focus_handle()),
+        });
+        store.update(cx, |store, cx| {
+            store.follow_question = Some(question.clone());
+            cx.notify();
+        });
+        question.update(cx, |question, cx| {
+            question.ask_first(Ask::Switches(vec![key]), cx)
+        });
+    }
+}
+
+impl AsksFirst for FollowQuestion {
+    fn store(&self) -> Option<Entity<SettingsStore>> {
+        self.store.upgrade()
+    }
+
+    fn question(&mut self) -> &mut TurnOnState {
+        &mut self.turn_on
+    }
+
+    fn reading(&mut self, _reading: bool) {}
+
+    fn failed(&mut self, error: String, cx: &mut Context<Self>) {
+        if let Some(store) = self.store() {
+            say_not_saved(&store, &error, cx);
+        }
+    }
+
+    fn save(&mut self, path: &'static str, params: Value, cx: &mut Context<Self>) {
+        let Some(store) = self.store() else {
+            return;
+        };
+        let weak = store.downgrade();
+        store_gxserver_rpc(
+            &store,
+            path,
+            params,
+            SAVE_TIMEOUT,
+            move |result, cx| {
+                let Some(store) = weak.upgrade() else {
+                    return;
+                };
+                match result {
+                    Ok(status) => {
+                        remember_followed_settings(&status, cx);
+                        store.update(cx, |_, cx| cx.notify());
+                    }
+                    Err(error) => say_not_saved(&store, &error, cx),
+                }
+            },
+            cx,
+        );
+    }
+}
+
+impl Render for FollowQuestion {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.store().map(|store| store.read(cx).palette());
+        div().children(p.and_then(|p| self.render_turn_on_dialog(&p, window, cx)))
+    }
+}
+
+fn say_not_saved(store: &Entity<SettingsStore>, why: &str, cx: &mut App) {
+    store.update(cx, |store, cx| {
+        store.toast(
+            "error",
+            ghostex_i18n::tr("Couldn't save the setting"),
+            why,
+            cx,
+        )
+    });
+}
 
 /// The row for Sync switch `key` (`syncCoordinator` and the like), or `None` while this computer
 /// follows no main computer. `what` names what follows ("Thread models and usage rules").
@@ -26,17 +126,38 @@ pub(crate) fn follow_main_row<V: SettingsPage>(
     cx: &mut Context<V>,
 ) -> Option<AnyElement> {
     let name = followed_primary_name(cx)?;
-    let on = page.settings_store().read(cx).values().bool(key);
-    Some(toggle_field(
-        page,
+    let store = page.settings_store().read(cx);
+    let on = store.values().bool(key);
+    let question = store
+        .follow_question
+        .clone()
+        .filter(|question| question.read(cx).key == key);
+    let row = toggle_field_with(
         p,
         key,
         RowSpec::new(format!("Use {name}'s settings")).description(format!(
             "{what} follow {name}, the main computer in Settings > Sync. Off, this computer keeps its own."
         )),
         on,
+        // Every one of these switches is off by default, so a reset asks nothing either.
+        Some(reset_key::<V>(key)),
+        move |page: &mut V, next, _window, cx| {
+            let store = page.settings_store().clone();
+            if next {
+                FollowQuestion::ask(&store, key, cx);
+            } else {
+                store.update(cx, |store, cx| store.update_setting(key, json!(false), cx));
+            }
+        },
         cx,
-    ))
+    );
+    Some(
+        div()
+            .w_full()
+            .child(row)
+            .children(question)
+            .into_any_element(),
+    )
 }
 
 /// [`follow_main_row`] in a card of its own, for a page whose computer picker isn't showing.
@@ -159,4 +280,90 @@ pub(crate) fn refuses_while_main_offline(
         store.toast("info", "Main computer offline", &why, cx)
     });
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::model::SettingsTabId;
+    use super::super::sync::tests::{Host, settings};
+    use super::*;
+    use gpui::TestAppContext;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// The row pressed, and gxserver's answer to what that changes on "Laptop".
+    fn press(
+        preview: Result<Value, String>,
+        cx: &mut TestAppContext,
+    ) -> (Entity<SettingsStore>, Rc<RefCell<Host>>) {
+        let (store, host) = settings(cx);
+        cx.update(|cx| FollowQuestion::ask(&store, "syncAgents", cx));
+        cx.run_until_parked();
+        let (path, reply) = host.borrow_mut().asked.remove(0);
+        assert_eq!(path, "/api/previewSettingsSync");
+        cx.update(|cx| reply(preview, cx));
+        cx.run_until_parked();
+        assert_eq!(host.borrow().saved, Vec::<Value>::new());
+        (store, host)
+    }
+
+    fn preview(changes: Value) -> Value {
+        json!({
+            "main": { "serverId": "a", "name": "Atlas", "known": true },
+            "categories": [{
+                "settingKey": "syncAgents",
+                "label": "Agents",
+                "merged": false,
+                "computers": [{
+                    "serverId": "b", "name": "Laptop", "known": true, "changes": changes,
+                }],
+            }],
+        })
+    }
+
+    fn asked(host: &Rc<RefCell<Host>>) -> Vec<String> {
+        host.borrow()
+            .asked
+            .iter()
+            .map(|ask| ask.0.clone())
+            .collect()
+    }
+
+    #[gpui::test]
+    fn it_asks_when_settings_would_change(cx: &mut TestAppContext) {
+        let changes = json!([{ "title": "Codex", "from": "off", "to": "on" }]);
+        let (store, host) = press(Ok(preview(changes)), cx);
+        assert_eq!(asked(&host), Vec::<String>::new());
+
+        let question = store.read_with(cx, |store, _| store.follow_question.clone());
+        let question = question.expect("the question");
+        question.update(cx, |question, cx| question.do_what_was_asked(cx));
+        cx.run_until_parked();
+        assert_eq!(asked(&host), ["/api/turnOnSettingsSync"]);
+    }
+
+    #[gpui::test]
+    fn leaving_the_page_takes_the_question_away(cx: &mut TestAppContext) {
+        let changes = json!([{ "title": "Codex", "from": "off", "to": "on" }]);
+        let (store, host) = press(Ok(preview(changes)), cx);
+        store.update(cx, |store, cx| {
+            store.set_active_tab(SettingsTabId::Agents, cx);
+            store.set_active_tab(SettingsTabId::About, cx);
+        });
+        assert!(store.read_with(cx, |store, _| store.follow_question.is_none()));
+        assert_eq!(asked(&host), Vec::<String>::new());
+    }
+
+    #[gpui::test]
+    fn it_turns_on_at_once_when_nothing_would_change(cx: &mut TestAppContext) {
+        let (_store, host) = press(Ok(preview(json!([]))), cx);
+        assert_eq!(asked(&host), ["/api/turnOnSettingsSync"]);
+    }
+
+    #[gpui::test]
+    fn it_stays_off_when_the_changes_cant_be_read(cx: &mut TestAppContext) {
+        let (_store, host) = press(Err("no answer".to_string()), cx);
+        assert_eq!(asked(&host), Vec::<String>::new());
+        assert_eq!(host.borrow().told, ["no answer"]);
+    }
 }

@@ -367,6 +367,8 @@ pub(crate) struct SettingsStore {
     /// The optional page left last, until gxserver's next answer says whether it is set up now, and
     /// whether that was asked already (page_listing.rs).
     optional_page_left: Option<(SettingsTabId, bool)>,
+    /// What turning "Use <main>'s settings" on would change, once it was pressed (tabs/follow_main.rs).
+    pub(crate) follow_question: Option<Entity<super::tabs::follow_main::FollowQuestion>>,
     closed: bool,
     /// The dialogs and forms the last visit left open (settings_modal/restore.rs).
     open_forms: OpenFormMemory,
@@ -457,6 +459,7 @@ impl SettingsStore {
             advanced_folds: HashMap::new(),
             power_user_folds: HashMap::new(),
             optional_page_left: None,
+            follow_question: None,
             closed: false,
             open_forms,
             picked_machine: None,
@@ -1692,6 +1695,10 @@ impl SettingsStore {
         self.group_last_tab.insert(tab.tier(), tab);
         if !self.request.leaves_no_memory() {
             REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
+        }
+        if self.active_tab != tab {
+            // Its list of changes would be an old one by the time the page comes back.
+            self.follow_question = None;
         }
         self.active_tab = tab;
         self.schedule_navigation_persist(cx);

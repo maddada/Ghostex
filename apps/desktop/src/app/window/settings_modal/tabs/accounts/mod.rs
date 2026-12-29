@@ -38,6 +38,7 @@ mod preview;
 mod remembered_form;
 mod rows;
 mod rules;
+mod settled;
 pub(crate) mod sign_in_code_box;
 mod sign_in_watch;
 mod sign_ins;
@@ -68,6 +69,7 @@ use helper_tools::HelperToolsState;
 use manager::SetupDraft;
 use overview::AccountsView;
 use serde_json::{Value, json};
+use settled::Notice;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -167,6 +169,8 @@ pub(crate) struct AccountsTab {
     change_access: bool,
     /// The page shown while no focused pane is open (`overview.rs`).
     pub(crate) view: AccountsView,
+    /// Where the accounts and the notices stand while the page is open (`settled.rs`).
+    pub(crate) settled: settled::Settled,
     /// The agent whose rules More rules shows.
     pub(crate) rules_provider: &'static str,
     /// The agents whose Install & sign in waits for its install to open the browser.
@@ -174,6 +178,9 @@ pub(crate) struct AccountsTab {
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
+    /// The rows drawn in an account's Sign-ins since its page opened. They stay until it is opened
+    /// again, whatever the answers say (`computers.rs`, `long_token.rs`).
+    pub(crate) sign_in_rows: HashSet<String>,
     /// The Claude accounts' one-year tokens, one account at a time (`long_token.rs`).
     long_tokens: long_token::LongTokens,
     /// Sign in to Claude once a year, all accounts and computers at once (`year_sign_in.rs`).
@@ -316,11 +323,13 @@ impl AccountsTab {
             sign_ins_details: false,
             change_access: false,
             view: AccountsView::Overview,
+            settled: Default::default(),
             rules_provider: "claude",
             install_then_sign_in: HashSet::new(),
             computer_reads: HashMap::new(),
+            sign_in_rows: HashSet::new(),
             long_tokens: Default::default(),
-            year: Default::default(),
+            year: year_state::YearSignIn::remembered(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -432,6 +441,7 @@ impl AccountsTab {
             self.install_then_sign_in.clear();
             self.editors.clear();
             self.setups.clear();
+            self.settled.forget();
             self.open_menu = None;
             self.hub_oauth = None;
             self.hub_account_remove = None;
@@ -525,6 +535,8 @@ impl AccountsTab {
             }
             return;
         }
+        self.settled.forget();
+        self.sign_in_rows.clear();
         sign_in_watch::stop();
         // The machine picker and the can't-reach line need the machines' connection states.
         super::machine_picker::request_machine_states(&self.store, cx);
@@ -545,6 +557,10 @@ impl AccountsTab {
             }
         }));
         self.load_helper_tools(false, false, cx);
+        // With the accounts, not once they are drawn: its card stands above them.
+        if !self.sign_ins_denied(cx) && !self.store.read(cx).request().air {
+            self.read_year(cx);
+        }
     }
 
     /// The manager's watch: the sign-in in progress, and a finished one highlights and opens its
@@ -877,26 +893,45 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    /// `None` when it has no rows (accounts read, nothing to set up): an empty block only left a gap
-    /// above the next section.
-    fn render_accounts_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The notices above the lists there would be now.
+    fn settle_page(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.read(cx);
+        // What was known the last time doesn't say yet who needs the user now.
+        let Some(data) = client.data.clone().filter(|_| client.answered) else {
+            return;
+        };
+        let mut notices = Vec::new();
+        for provider in data::PROVIDERS {
+            if self.helper_setup_needed(provider, cx).is_some() {
+                notices.push(Notice::Setup(provider));
+            }
+            if self.flow_active(&format!("setup:{provider}:new")) {
+                notices.push(Notice::Waiting(provider));
+            }
+        }
+        self.settled.settle(&data, notices);
+    }
+
+    /// The setup rows and a failed read, `top` those above the lists, else those that came once the
+    /// lists stood. `None` when it has no rows (accounts read, nothing to set up): an empty block
+    /// only left a gap above the next section.
+    fn render_accounts_section(&mut self, top: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
         let hide = self.hide_emails(cx);
         let (connected, data, error, busy) = {
             let client = self.client.read(cx);
             (
                 client.connected(cx),
-                client.data.is_some(),
+                client.data.is_some() && !self.waits_for_year(cx),
                 client.error.clone(),
                 client.busy,
             )
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         if connected && data {
-            let setup = self.render_helper_setup_rows(&p, cx);
-            rows.splice(0..0, setup);
+            rows.extend(self.render_helper_setup_rows(&p, top, cx));
         }
-        if !connected {
+        if !connected && top {
             rows.push(settings_list_item(
                 &p,
                 None,
@@ -912,7 +947,8 @@ impl AccountsTab {
                 None,
             ));
         }
-        if connected && !error.is_empty() {
+        // The accounts read before stay, and this stands under them.
+        if connected && !error.is_empty() && data != top {
             let retry = settings_sized_button(
                 &p,
                 "accounts-try-again",
@@ -956,7 +992,7 @@ impl AccountsTab {
                 Some(retry),
             ));
         }
-        if connected && !data && error.is_empty() {
+        if connected && !data && error.is_empty() && top {
             rows.push(settings_list_item(
                 &p,
                 None,
@@ -1089,7 +1125,16 @@ impl Render for AccountsTab {
         // settings and accounts are left out instead of showing as empty; Cursor, Copilot and
         // Antigravity stay
         // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
-        let data = self.client.read(cx).data.clone();
+        let waits_for_year = self.waits_for_year(cx);
+        if waits_for_year {
+            self.read_year(cx);
+        }
+        let data = self
+            .client
+            .read(cx)
+            .data
+            .clone()
+            .filter(|_| !waits_for_year);
         let providers = self.sign_in_providers(cx);
         // A denial can arrive from another computer while this page is open.
         if denied {
@@ -1110,7 +1155,14 @@ impl Render for AccountsTab {
             .as_ref()
             .and_then(|data| self.effective_pane(data, providers));
         let view = self.view;
-        if focused.is_none() || searching {
+        // Opened on an account: its page's frame stands while the accounts are read.
+        let opening = data.is_none() && self.pane.is_some() && !searching;
+        if opening {
+            let reading = self.render_accounts_section(true, cx);
+            let body = div().w_full().children(reading).into_any_element();
+            let frame = self.render_focused(&p, None, body, cx);
+            blocks.push(PageBlock::section("accounts-focused", frame));
+        } else if focused.is_none() || searching {
             let fresh = !denied
                 && view == AccountsView::Overview
                 && data.as_ref().is_some_and(|data| {
@@ -1123,18 +1175,23 @@ impl Render for AccountsTab {
             blocks.push(PageBlock::plain(self.render_toolbar(&p, fresh, cx)));
         }
         match (&focused, &data) {
+            _ if opening => {}
             (Some(pane), Some(data)) if !searching => {
                 let focused = self.render_focused_pane(&p, pane.clone(), data, window, cx);
                 blocks.push(PageBlock::section("accounts-focused", focused));
             }
             _ => {
+                let overview = view == AccountsView::Overview;
+                if overview {
+                    self.settle_page(cx);
+                }
                 if !denied
-                    && matches!(view, overview::AccountsView::Overview)
-                    && let Some(section) = self.render_accounts_section(cx)
+                    && overview
+                    && let Some(section) = self.render_accounts_section(true, cx)
                 {
                     blocks.push(PageBlock::section("accounts", section));
                 }
-                if denied && matches!(view, overview::AccountsView::Overview) {
+                if denied && overview {
                     blocks.push(PageBlock::section(
                         "accounts-access-off",
                         self.render_access_off_section(&p, cx),
@@ -1156,6 +1213,15 @@ impl Render for AccountsTab {
                 };
                 for (anchor, element) in sections {
                     blocks.push(PageBlock::section(anchor, element));
+                }
+                if !denied && overview {
+                    let late = [
+                        ("accounts-waiting", self.render_late_sign_ins(&p, cx)),
+                        ("accounts-late", self.render_accounts_section(false, cx)),
+                    ];
+                    for (anchor, section) in late {
+                        blocks.extend(section.map(|section| PageBlock::section(anchor, section)));
+                    }
                 }
             }
         }

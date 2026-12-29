@@ -8088,6 +8088,7 @@
  "{name} can’t use this computer yet": "{name} bu bilgisayarı henüz kullanamıyor",
  "{name} comes in when it’s back.": "{name} geri geldiğinde katılır.",
  "{name} connects this computer to its others.": "{name}, bu bilgisayarı kendi diğer bilgisayarlarına bağlar.",
+ "{name} deleted": "{name} silindi",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} {count} kez yanıt vermedi. Ayarlar › Cihazlar bölümünden yeniden bağlayın.",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} yanıt vermedi. Geri geldiğinde kendiliğinden katılır.",
  "{name} has no Tailscale, and Easy Connect couldn’t be set up there. Connect it to Tailscale.": "{name} bilgisayarında Tailscale yok ve Kolay Bağlan orada kurulamadı. Onu Tailscale'e bağlayın.",

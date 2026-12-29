@@ -1,8 +1,11 @@
 //! What gxserver says about one-year Claude sign-ins (`longTokenWizard…` of `/api/agentAccounts`),
 //! how the page asks for it, and what the user picked but hasn't started yet. The screens are in
 //! `year_sign_in.rs`.
+use super::super::super::fields::{keep_answer, last_answer};
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AccountsTab;
+use super::client::PAGE;
+use super::overview::AccountsView;
 use ghostex_gx_protocol::year_sign_in::{
     YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearSignInResult, YearUse,
     YearUseState,
@@ -17,6 +20,7 @@ const READ_AGAIN_AFTER: Duration = Duration::from_secs(20);
 /// While the browser, Claude or another computer is awaited.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
 const TIMEOUT: Duration = Duration::from_secs(60);
+const YEAR: &str = "year";
 /// No computer goes on with normal sign-ins (server/src/accounts/long_token/wizard.rs).
 pub(super) const KEEP_NONE: &str = "none";
 
@@ -34,6 +38,8 @@ pub(super) enum Step {
 pub(crate) struct YearSignIn {
     pub(super) step: Step,
     pub(super) answer: Option<YearSignInResult>,
+    /// gxserver answered, or said why it can't.
+    answered: bool,
     read_at: Option<Instant>,
     /// Computers are asked in the background, so what they said is only in the second answer.
     reads: u32,
@@ -57,6 +63,14 @@ pub(crate) struct YearSignIn {
 }
 
 impl YearSignIn {
+    /// Starts with how it stood the last time.
+    pub(super) fn remembered() -> Self {
+        Self {
+            answer: last_answer(PAGE, None, YEAR),
+            ..Self::default()
+        }
+    }
+
     /// Forgets the ticks of the screen that was open.
     pub(super) fn show(&mut self, step: Step) {
         self.step = step;
@@ -150,6 +164,22 @@ pub(super) fn is_ready(state: &YearAccountState) -> bool {
 }
 
 impl AccountsTab {
+    /// The first time, the accounts wait for the answer about the card that stands above them.
+    pub(super) fn waits_for_year(&self, cx: &gpui::App) -> bool {
+        let client = self.client.read(cx);
+        !self.year.answered
+            && self.year.answer.is_none()
+            && self.pane.is_none()
+            && self.view == AccountsView::Overview
+            && client.machine().is_none()
+            && !self.store.read(cx).request().air
+            && !self.sign_ins_denied(cx)
+            && client
+                .data
+                .as_ref()
+                .is_some_and(|data| !data.listed("claude").is_empty())
+    }
+
     /// Reads how it stands unless that was just done. Only this computer's accounts can be set up
     /// here: Claude's page opens in the browser of the computer whose accounts these are.
     pub(super) fn read_year(&mut self, cx: &mut Context<Self>) {
@@ -187,6 +217,7 @@ impl AccountsTab {
                         page.year.changing = false;
                     }
                     if page.year.asked == asked {
+                        page.year.answered = true;
                         page.take_year_answer(&operation, result, cx);
                     }
                     page.watch_year(cx);
@@ -231,6 +262,11 @@ impl AccountsTab {
             .is_some_and(|before| ready(before) != ready(&answer));
         let waits = answer.current.is_some();
         self.year.reads = self.year.reads.saturating_add(1);
+        let mut kept = answer.clone();
+        for account in &mut kept.accounts {
+            account.auth_url = None;
+        }
+        keep_answer(PAGE, None, YEAR, kept);
         self.year.answer = Some(answer);
         match operation {
             "longTokenWizardStart" | "longTokenWizardAgain" => {

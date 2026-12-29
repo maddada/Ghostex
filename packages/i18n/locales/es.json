@@ -8088,6 +8088,7 @@
  "{name} can’t use this computer yet": "{name} aún no puede usar este equipo",
  "{name} comes in when it’s back.": "{name} entra cuando vuelva.",
  "{name} connects this computer to its others.": "{name} conecta este equipo con los demás suyos.",
+ "{name} deleted": "{name} eliminado",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} no respondió {count} veces. Vuelve a conectarlo en Ajustes › Dispositivos.",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} no respondió. Entra solo cuando vuelva.",
  "{name} has no Tailscale, and Easy Connect couldn’t be set up there. Connect it to Tailscale.": "{name} no tiene Tailscale y no se pudo configurar Easy Connect allí. Conéctalo a Tailscale.",

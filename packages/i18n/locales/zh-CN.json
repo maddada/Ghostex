@@ -8092,6 +8092,7 @@
  "{name} can’t use this computer yet": "{name} 尚不能使用这台电脑",
  "{name} comes in when it’s back.": "{name} 恢复后加入。",
  "{name} connects this computer to its others.": "{name} 会将这台电脑与它的其他电脑连接。",
+ "{name} deleted": "{name} 已删除",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} 已 {count} 次没有应答。请在“设置 › 设备”中重新连接。",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} 没有应答。它恢复后会自动加入。",
  "{name} has no Tailscale, and Easy Connect couldn’t be set up there. Connect it to Tailscale.": "{name} 没有 Tailscale，也无法在那里设置 Easy Connect。请将它连接到 Tailscale。",

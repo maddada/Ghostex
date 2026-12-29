@@ -8087,6 +8087,7 @@
  "{name} can’t use this computer yet": "{name} belum dapat memakai komputer ini",
  "{name} comes in when it’s back.": "{name} masuk saat kembali aktif.",
  "{name} connects this computer to its others.": "{name} menghubungkan komputer ini ke komputer lainnya.",
+ "{name} deleted": "{name} dihapus",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} tidak menjawab {count} kali. Hubungkan lagi di Pengaturan › Perangkat.",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} tidak menjawab. Komputer itu masuk sendiri saat kembali aktif.",
  "{name} has no Tailscale, and Easy Connect couldn’t be set up there. Connect it to Tailscale.": "{name} tidak punya Tailscale, dan Easy Connect tidak dapat disiapkan di sana. Hubungkan ke Tailscale.",
