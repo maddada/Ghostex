@@ -61,6 +61,27 @@ case ":${PATH:-}:" in
       esac
     done
     unset IFS
+    mise_data="${MISE_DATA_DIR:-${XDG_DATA_HOME:-${orig_home:+$orig_home/.local/share}}/mise}"
+    for tool in bun node; do
+      case ":$promoted:" in
+        *"/mise/installs/$tool/"*) continue ;;
+      esac
+      ver_var="MISE_$(printf '%s' "$tool" | tr 'a-z' 'A-Z')_VERSION"
+      pinned="${!ver_var:-}"
+      if [ -n "$pinned" ] && [ -d "$mise_data/installs/$tool/$pinned/bin" ]; then
+        promoted="${promoted:+$promoted:}$mise_data/installs/$tool/$pinned/bin"
+      elif [ -d "$mise_data/installs/$tool/latest/bin" ]; then
+        promoted="${promoted:+$promoted:}$mise_data/installs/$tool/latest/bin"
+      elif [ -d "$mise_data/installs/$tool" ]; then
+        best=""
+        for candidate in "$mise_data/installs/$tool"/*/bin; do
+          [ -d "$candidate" ] && best="$candidate"
+        done
+        if [ -n "$best" ]; then
+          promoted="${promoted:+$promoted:}$best"
+        fi
+      fi
+    done
     if [ -n "$promoted" ]; then
       export PATH="$promoted:$PATH"
     fi

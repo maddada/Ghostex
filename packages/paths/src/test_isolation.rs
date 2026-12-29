@@ -116,25 +116,19 @@ static STATE: OnceLock<IsolationState> = OnceLock::new();
 pub fn activate(tag: &str, set_ghostex_home: bool) -> &'static Path {
     let state = STATE.get_or_init(|| {
         let temp_dir = env::temp_dir();
-        let safe_tag: String = tag
-            .chars()
-            .map(|ch| {
-                if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-                    ch
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let root = create_unique_root(&temp_dir, &safe_tag).unwrap_or_else(|error| {
+        let root = create_unique_root(&temp_dir).unwrap_or_else(|error| {
             eprintln!(
                 "ghostex test isolation could not create temporary root in {}: {error}",
                 temp_dir.display()
             );
             std::process::abort();
         });
-        let home = root.join("home");
-        let ghostex_home = set_ghostex_home.then(|| root.join("ghostex"));
+        let _ = fs::write(
+            root.join("meta"),
+            format!("tag={tag}\npid={}\n", std::process::id()),
+        );
+        let home = root.join("h");
+        let ghostex_home = set_ghostex_home.then(|| root.join("g"));
 
         if let Err(error) = fs::create_dir_all(&home) {
             eprintln!(
@@ -184,10 +178,11 @@ pub fn activate(tag: &str, set_ghostex_home: bool) -> &'static Path {
     &state.root
 }
 
-/// Atomically creates a brand-new directory under `temp_dir` with pid + wall-clock nanos + ASLR
-/// stack-address entropy so two isolated PID namespaces sharing `/tmp` never collide or delete
-/// each other's test home.
-fn create_unique_root(temp_dir: &Path, safe_tag: &str) -> io::Result<PathBuf> {
+/// Atomically creates a short, brand-new directory under `temp_dir` (`gxt-<12 hex>`) using pid +
+/// wall-clock nanos + ASLR stack-address entropy so two isolated PID namespaces sharing `/tmp`
+/// never collide, while keeping Unix domain socket paths under `<GHOSTEX_HOME>/state/gxserver/runtime/...`
+/// well below macOS's 104-byte `sun_path` limit (`server/src/acp/codex_share/connect.rs`).
+fn create_unique_root(temp_dir: &Path) -> io::Result<PathBuf> {
     let pid = std::process::id();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -201,10 +196,8 @@ fn create_unique_root(temp_dir: &Path, safe_tag: &str) -> io::Result<PathBuf> {
         seed = seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        let candidate = temp_dir.join(format!(
-            "ghostex-tests-{safe_tag}-{pid}-{:016x}",
-            seed ^ u64::from(attempt)
-        ));
+        let short_hex = (seed ^ u64::from(attempt)) & 0xffff_ffff_ffff;
+        let candidate = temp_dir.join(format!("gxt-{short_hex:012x}"));
         match fs::create_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,

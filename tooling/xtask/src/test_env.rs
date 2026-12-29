@@ -107,7 +107,8 @@ fn create_unique_temp_dir(prefix: &str) -> io::Result<PathBuf> {
         seed = seed
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
-        let candidate = temp_dir.join(format!("{prefix}-{pid}-{:016x}", seed ^ u64::from(attempt)));
+        let short_hex = (seed ^ u64::from(attempt)) & 0xffff_ffff_ffff;
+        let candidate = temp_dir.join(format!("{prefix}-{short_hex:012x}"));
         match fs::create_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -124,7 +125,7 @@ fn create_unique_temp_dir(prefix: &str) -> io::Result<PathBuf> {
 /// caches (`CARGO_HOME`, `RUSTUP_HOME`, `BUN_INSTALL`) if unset, and points `HOME` and
 /// `USERPROFILE` at a fresh unique temporary directory owned by the returned guard.
 pub fn isolate_command(command: &mut Command) -> Res<IsolatedTestHome> {
-    let dir = create_unique_temp_dir("ghostex-xtask-test-home")?;
+    let dir = create_unique_temp_dir("gxt-x")?;
 
     if let Some(orig_home) = env::var_os("HOME")
         .filter(|value| !value.is_empty())
@@ -255,9 +256,10 @@ mod xtask_self_isolation {
     static TEST_HOME: OnceLock<PathBuf> = OnceLock::new();
 
     extern "C" fn isolate() {
-        let Ok(home) = create_unique_temp_dir("ghostex-tests-xtask") else {
-            return;
-        };
+        let home = create_unique_temp_dir("gxt-xt").unwrap_or_else(|error| {
+            eprintln!("xtask test isolation could not create temporary home: {error}");
+            std::process::abort();
+        });
         let home = TEST_HOME.get_or_init(|| home);
         if let Some(path) = path_with_promoted_mise_installs() {
             env::set_var("PATH", path);
