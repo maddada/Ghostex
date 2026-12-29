@@ -13,7 +13,7 @@ clean() { local p; [ -z "$WD" ] || kill "$WD" 2>/dev/null; stop "$P"; stop "$SV"
 trap clean EXIT; trap 'say "STOPPED: $(cat "$W/why" 2>/dev/null || echo from outside)"; exit 3' TERM INT
 for x in vdisplay look; do [ -x "$W/$x" ] || { case $x in vdisplay) clang -fobjc-arc -framework Foundation -framework CoreGraphics -o "$W/vdisplay" "$HERE/vdisplay.m";; look) swiftc -O -o "$W/look" "$HERE/look.swift";; esac; } 2>&1 | grep error; done; [ -x "$W/vdisplay" ] && [ -x "$W/look" ] || { say "STOP: the small tools did not build"; exit 1; }
 say "macOS $(sw_vers -productVersion) $(uname -m)"; mkdir "$W/mnt"; hdiutil attach -quiet -nobrowse -readonly -mountpoint "$W/mnt" "$D" </dev/null; ditto "$W/mnt/Ghostex.app" "$A"; hdiutil detach -quiet "$W/mnt"
-v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$A/Contents/Info.plist"); codesign --verify --deep --strict "$A" 2>/dev/null && spctl -a -vv "$A" 2>&1 | grep -q "Notarized Developer ID"; ok $? "this is $v, unchanged and notarized"
+v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$A/Contents/Info.plist"); codesign --verify --deep --strict "$A" 2>/dev/null && [[ "$(spctl -a -vv "$A" 2>&1)" == *"Notarized Developer ID"* ]]; ok $? "this is $v, unchanged and notarized"
 # macOS keeps preferences by the app's identity, whatever HOME says: with the same identity as the installed app nothing starts
 me=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$A/Contents/Info.plist"); it=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /Applications/Ghostex.app/Contents/Info.plist 2>/dev/null); say "      this copy is $me, the installed app is ${it:-not there}"
 [ "$me" != "$it" ] || [ "${NOBODY:-}" = 1 ] || { say "STOP: the same identity, so not fully apart"; exit 4; }
