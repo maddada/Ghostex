@@ -3,7 +3,7 @@
 //! did since it came to be, until the other one has it:
 //! - what still waits in its queue and its box, as it is,
 //! - the workers it started, which report to the other one from then on,
-//! - one message that names the rest: what it was told, what it answered, its work and its asks.
+//! - one message that names the rest: what it was told, what it answered, its notes, work and asks.
 //!
 //! CDXC:Coordinators 2026-12-29 WHY:
 //! Nothing of it is merged into the other one's goal, notes or work. Both may have changed the same
@@ -29,8 +29,8 @@ use crate::session_needs_you::NeedsYouRecord;
 const LEFT: &str = "coordinatorMoveLeft:";
 /// The message that names what it did, among its messages.
 const NAMED: &str = "between";
-/// How much of one thing that was said comes along, and how many of them.
-const SAID_CHARS: usize = 1_500;
+/// How much of one thing that was said comes along, and how many of them: the newest.
+const SAID_CHARS: usize = 800;
 const SAID_COUNT: usize = 40;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -150,10 +150,9 @@ pub(super) fn told(db: &Connection, id: &str, mail: &[String]) -> Result<()> {
 pub(super) fn messages(state: &AppState, db: &Connection, left: &Left) -> Result<Vec<Value>> {
     let key = (left.project_id.clone(), left.session_id.clone());
     let (_, session) = parcel::row(db, &state.metadata.server_id, &key)?;
-    let said = crate::session_chat_question_resend::transcript_tail(&session).unwrap_or_default();
     let mut messages = vec![json!({
         "id": NAMED,
-        "text": named(db, &key, &session, left, &said)?,
+        "text": named(state, db, &key, &session, left)?,
         "images": [],
         "workers": left.workers,
     })];
@@ -166,11 +165,11 @@ pub(super) fn messages(state: &AppState, db: &Connection, left: &Left) -> Result
 }
 
 fn named(
+    state: &AppState,
     db: &Connection,
     key: &Key,
     session: &Value,
     left: &Left,
-    said: &[SessionChatMessage],
 ) -> Result<String> {
     let since = chrono::DateTime::parse_from_rfc3339(&left.since).map_err(internal)?;
     let at = |time: chrono::DateTime<chrono::Utc>| {
@@ -193,20 +192,31 @@ fn named(
             text.push_str(&format!("\n\n{title}\n{}", lines.join("\n")));
         }
     };
-    let spoken: Vec<String> = said
-        .iter()
-        .filter(|message| {
-            let known = message.timestamp;
-            known.is_none_or(|time| time >= since.timestamp_millis())
-        })
-        .filter_map(line_of)
-        .collect();
-    let skipped = spoken.len().saturating_sub(SAID_COUNT);
-    let title = match skipped {
-        0 => "What was said there:".to_string(),
-        count => format!("What was said there, without the first {count}:"),
+    let mut spoken = said_since(session, since.timestamp_millis())?;
+    let title = match spoken.len() > SAID_COUNT {
+        false => "What was said there:".to_string(),
+        true => format!(
+            "The last {SAID_COUNT} of {} things said there. The whole chat is still on \
+             {computer}, as {}.",
+            spoken.len(),
+            crate::ids::create_global_session_ref(&state.metadata.server_id, &key.0, &key.1),
+        ),
     };
-    part(&title, spoken.into_iter().skip(skipped).collect());
+    part(
+        &title,
+        spoken.split_off(spoken.len().saturating_sub(SAID_COUNT)),
+    );
+    let notes = coordinators::read_coordinator(db, &key.0, &key.1)?;
+    let notes = notes
+        .into_iter()
+        .flat_map(|coordinator| coordinator.memory)
+        .filter(|note| note.created_at.as_str() > left.since.as_str());
+    part(
+        "Notes it wrote down:",
+        notes
+            .map(|note| format!("- {}", short(&note.text)))
+            .collect(),
+    );
     part(
         "Work items it added or changed:",
         work(db, key, &left.since)?,
@@ -226,6 +236,27 @@ fn named(
         workers.collect(),
     );
     Ok(text)
+}
+
+/// What was said in the chat since then: every message to it, and the last thing it said before the
+/// next one.
+fn said_since(session: &Value, since_ms: i64) -> Result<Vec<String>> {
+    // Since the move its agent has a conversation of its own.
+    let rows = crate::joined_chat::current_part(session).map_err(internal)?;
+    let rows = rows
+        .iter()
+        .filter(|row| row.timestamp.is_none_or(|time| time >= since_ms));
+    let mut said: Vec<(SessionChatRole, String)> = Vec::new();
+    for row in rows {
+        let Some(line) = line_of(row) else {
+            continue;
+        };
+        if row.role == SessionChatRole::Assistant {
+            said.pop_if(|(role, _)| *role == SessionChatRole::Assistant);
+        }
+        said.push((row.role, line));
+    }
+    Ok(said.into_iter().map(|(_, line)| line).collect())
 }
 
 fn line_of(message: &SessionChatMessage) -> Option<String> {
