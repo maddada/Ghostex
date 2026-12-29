@@ -23,8 +23,13 @@ const STOPPING: &str =
     "Stopping takes up to ten minutes, and people who had the link may still open the old copy.";
 
 /// Over the link of a page that has a copy online.
-pub(super) fn note() -> SharedString {
-    format!("Anyone with the link can view this Live page, also while this computer is off. Answers arrive in this chat when this computer is on and their page is open.\n\n{STOPPING}").into()
+pub(super) fn note(online: &Value) -> SharedString {
+    let answers = if online["answersViaRelay"] == true {
+        "Answers arrive in this chat, through our relay in case it is offline."
+    } else {
+        "Answers arrive in this chat when this computer is on and their page is open."
+    };
+    format!("Anyone with the link can view this Live page, also while this computer is off. {answers}\n\n{STOPPING}").into()
 }
 
 /// What the popover knows of the GitHub account a copy would go to.
@@ -51,11 +56,19 @@ impl OnlineAccount {
                 .as_str()
                 .unwrap_or("Needs GitHub.")
                 .to_string(),
-            Self::Known(account) if account["first"] == true => {
-                "Opens while this computer is off. We'll create a public GitHub repository for your Live pages and serve them from there, so don't use this for private content.".to_string()
-            }
-            Self::Known(_) => {
-                "Opens while this computer is off. It is served from the public GitHub repository for your Live pages, so don't use this for private content.".to_string()
+            Self::Known(account) => {
+                let page = if account["first"] == true {
+                    "Opens while this computer is off. We'll create a public GitHub repository for your Live pages and serve them from there, so don't use this for private content."
+                } else {
+                    "Opens while this computer is off. It is served from the public GitHub repository for your Live pages, so don't use this for private content."
+                };
+                if account["answersViaRelay"] == true {
+                    format!(
+                        "{page}\n\nAnswers come back through our relay in case this computer is offline."
+                    )
+                } else {
+                    page.to_string()
+                }
             }
         }
     }

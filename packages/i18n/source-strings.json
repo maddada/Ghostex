@@ -561,7 +561,7 @@
  "Agents open pages in",
  "Agents read a backup inside a skills folder as one more skill.",
  "Agents read this line to decide when to use it. Letters, numbers and dashes in the name.",
- "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.",
+ "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.",
  "Agents started in this workspace use these sign-ins, so work and personal accounts stay apart.",
  "Agents still get the real text, and Copy copies it. To see a hidden value, turn Broadcast mode off.",
  "Agents stop at ${limit} a day until you allow more, and idle boxes stop by themselves.",

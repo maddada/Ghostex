@@ -399,7 +399,7 @@ mod tests {
         assert_eq!((why.as_str(), spent), ("No key.", Some(4.5)));
     }
 
-    /// Two lost tries for one picture, and one that is deleted, are all still spent.
+    /// Two lost tries for one picture are both spent. What a plan makes is not.
     #[test]
     fn lost_tries_never_replace_each_other() {
         let home = tempfile::tempdir().expect("a folder");

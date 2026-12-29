@@ -10467,7 +10467,7 @@
  "About ${price} an hour for a build box, to the service you pick and not to Ghostex. In our runs a 4 minute build cost half a cent.": "Etwa {price} $ pro Stunde für eine Build-Box, an den Dienst Ihrer Wahl und nicht an Ghostex. Bei uns kostete ein 4-Minuten-Build einen halben Cent.",
  "Accounts your boxes may use": "Konten, die Ihre Boxen nutzen dürfen",
  "Advanced: your own server and more clouds": "Erweitert: Ihr eigener Server und weitere Clouds",
- "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.": "Agenten führen darauf Befehle aus. Sie schläft 5 Minuten nach dem letzten ein und wird nach 3 Stunden ohne Befehl gelöscht.",
+ "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.": "Agenten führen darauf Befehle aus. Sie schläft 5 Minuten nach dem letzten ein und wird nach 45 Minuten ohne Befehl gelöscht.",
  "Agents stop at ${limit} a day until you allow more, and idle boxes stop by themselves.": "Agenten hören bei {limit} $ pro Tag auf, bis Sie mehr erlauben, und inaktive Boxen stoppen von selbst.",
  "Agents stop at a daily limit until you allow more, and idle boxes stop by themselves.": "Agenten hören bei einem Tageslimit auf, bis Sie mehr erlauben, und inaktive Boxen stoppen von selbst.",
  "All Prices": "Alle Preise",

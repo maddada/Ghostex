@@ -184,7 +184,7 @@ impl CloudBoxesTab {
             format!("{title} ({})", row.name)
         };
         let about = ghostex_i18n::tr(
-            "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.",
+            "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.",
         );
         let place = [row.label.as_str(), row.worktree.as_str()]
             .into_iter()

@@ -1032,12 +1032,6 @@ fn a_row_without_an_offset_after_a_wake_up_turn_draws_the_same_from_a_retained_p
 /// work without a prompt was missing from the page.
 #[test]
 fn work_that_ends_in_a_sound_opens_again() {
-    let sounds = |rows: &[Value]| {
-        json!(items(&mut chat_state(rows)))
-            .to_string()
-            .matches("s2.wav")
-            .count()
-    };
     let reopened = reopen(
         &[
             ("u1", "user"),
@@ -1054,8 +1048,15 @@ fn work_that_ends_in_a_sound_opens_again() {
         ranges(&reopened.snapshot),
         [("u1".to_string(), "u1".to_string(), "s2".to_string())]
     );
-    assert_eq!(shape(&reopened.expanded), shape(&reopened.full));
-    assert!(sounds(&reopened.snapshot) > 0, "the sound stays in view");
+    // A turn with no last reply is folded only by gxserver, so the shapes differ; what it holds
+    // must not.
+    assert_eq!(calls(&reopened.expanded), calls(&reopened.full));
+    let fold = reopened
+        .expanded
+        .iter()
+        .find(|item| item["kind"] == "completed-work" && item["id"] == "u1")
+        .expect("the folded turn");
+    assert_eq!(ids(fold["artifacts"].as_array().unwrap()), ["s2:sounds"]);
 
     let path = transcript_file(&records(&[
         ("c1", "call"),

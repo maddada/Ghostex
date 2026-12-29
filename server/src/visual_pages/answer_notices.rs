@@ -86,6 +86,7 @@ fn current(root: &Path, id: &str) -> String {
 fn plain(text: &str, most: usize) -> String {
     let kept: String = text
         .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
         .filter(|c| {
             !c.is_control()
                 && !matches!(*c as u32, 0xAD | 0x61C | 0x180E | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xE0000..=0xE0FFF)
@@ -322,12 +323,18 @@ pub(crate) fn local_page_url(state: &crate::server::AppState, id: &str) -> Strin
 
 #[cfg(test)]
 mod tests {
-    use super::super::store::{visual_pages_dir, write_record};
+    use super::super::store::visual_pages_dir;
     use super::*;
 
+    fn page_with(root: &Path, id: &str, record: Value) {
+        let dir = visual_pages_dir(root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{id}.html")), "<!doctype html>").unwrap();
+        std::fs::write(dir.join(format!("{id}.json")), record.to_string()).unwrap();
+    }
+
     fn page(root: &Path, id: &str, title: &str) {
-        std::fs::create_dir_all(visual_pages_dir(root)).unwrap();
-        write_record(root, id, &json!({ "title": title })).unwrap();
+        page_with(root, id, json!({ "title": title }));
     }
 
     fn id(number: u128) -> String {
@@ -368,7 +375,7 @@ mod tests {
         let (root, old, new) = (dir.path(), id(0xd1), id(0xd2));
         page(root, &new, "Pick a logo");
         let record = json!({ "title": "Pick a logo", "replacedBy": { "id": new } });
-        write_record(root, &old, &record).unwrap();
+        page_with(root, &old, record);
         assert!(note(root, &old, "Sam", 5_000));
         assert_eq!(standing(root)[0]["pageId"], new.as_str());
         let as_of = newest_at(root, &new).unwrap();

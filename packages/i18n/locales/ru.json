@@ -10472,7 +10472,7 @@
  "About ${price} an hour for a build box, to the service you pick and not to Ghostex. In our runs a 4 minute build cost half a cent.": "Около ${price} в час за бокс для сборок, выбранному сервису, а не Ghostex. У нас сборка на 4 минуты стоила полцента.",
  "Accounts your boxes may use": "Аккаунты, доступные вашим боксам",
  "Advanced: your own server and more clouds": "Дополнительно: свой сервер и другие облака",
- "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 3 hours without one.": "Агенты выполняют на нём команды. Он засыпает через 5 минут после последней и удаляется через 3 часа без команд.",
+ "Agents run commands on it. It goes to sleep 5 minutes after the last one, and is deleted after 45 minutes without one.": "Агенты выполняют на нём команды. Он засыпает через 5 минут после последней и удаляется через 45 минут без команд.",
  "Agents stop at ${limit} a day until you allow more, and idle boxes stop by themselves.": "Агенты останавливаются на ${limit} в день, пока вы не разрешите больше, а неактивные боксы останавливаются сами.",
  "Agents stop at a daily limit until you allow more, and idle boxes stop by themselves.": "Агенты останавливаются на дневном лимите, пока вы не разрешите больше, а неактивные боксы останавливаются сами.",
  "All Prices": "Все цены",

@@ -369,18 +369,24 @@ fn check_answers_rate_limit(state: &ProxyState) -> bool {
         .answer_timestamps
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    answer_may_come(&mut guard)
+}
+
+/// Whether one more answer may come in now after the ones `before`. What waited on the relay keeps to
+/// it as well (`answer_box.rs`).
+pub(super) fn answer_may_come(before: &mut VecDeque<Instant>) -> bool {
     let now = Instant::now();
     let window = Duration::from_secs(ANSWERS_RATE_LIMIT_WINDOW_SECS);
-    while guard
+    while before
         .front()
         .is_some_and(|ts| now.duration_since(*ts) > window)
     {
-        guard.pop_front();
+        before.pop_front();
     }
-    if guard.len() >= ANSWERS_RATE_LIMIT_MAX {
+    if before.len() >= ANSWERS_RATE_LIMIT_MAX {
         return false;
     }
-    guard.push_back(now);
+    before.push_back(now);
     true
 }
 
@@ -975,9 +981,7 @@ mod tests {
         let html = "<!doctype html><title>Pick a logo</title><gx-questions>\
             <gx-question name=\"logo\" title=\"Which logo?\"><gx-choice value=\"loaf\">Loaf</gx-choice></gx-question>\
             </gx-questions>";
-        let id = publish_page(&app, "Pick a logo", html, Some(&chat), None, false)
-            .ok()
-            .expect("published");
+        let id = publish_page(&app, "Pick a logo", html, Some(&chat), None, false).unwrap();
         let link = || {
             let page = shared_page(&app.paths.root_dir, &id).unwrap();
             assert!(page.answerable);
@@ -998,7 +1002,7 @@ mod tests {
             })
         };
         let ask = |state: Arc<ProxyState>, method: Method, path: String, body: Value| async move {
-            let request = Request::builder()
+            let request = axum::http::Request::builder()
                 .method(method)
                 .uri(path)
                 .body(Body::from(body.to_string()))
@@ -1010,11 +1014,11 @@ mod tests {
         };
         let before = link();
         let sent = json!({
-            "name": "Samantha", "answers": { "Which logo?": "loaf" },
+            "name": "Samantha", "answers": { "logo": "loaf" },
             "submissionId": uuid::Uuid::from_u128(7).to_string(),
         });
-        let (_, reply) = ask(before.clone(), Method::POST, ANSWERS_PATH.into(), sent).await;
-        assert!(!reply.contains("Samantha"), "{reply}");
+        let (status, reply) = ask(before.clone(), Method::POST, ANSWERS_PATH.into(), sent).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
         let told = answer_notices(&app.paths.root_dir);
         assert_eq!(told.len(), 1, "the owner hears of it");
         assert_eq!(told[0]["who"], "Samantha");
