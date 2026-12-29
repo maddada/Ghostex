@@ -1657,6 +1657,17 @@ impl ReplyPopover {
                 return;
             }
             let words = self.input.read(cx).value();
+            // An empty box sends nothing while its words are still being said or its picture saved.
+            let note_comes = action == Some(ReplyAction::Send)
+                && words.trim().is_empty()
+                && self.chat.upgrade().is_some_and(|chat| {
+                    let chat = chat.read(cx);
+                    chat.reply_dictation(cx) != super::reply_attachments::ReplyDictation::Idle
+                        || chat.reply_popover.pending > 0
+                });
+            if note_comes {
+                return;
+            }
             if self.holds_key(&words, cx) {
                 self.error = self
                     .question
