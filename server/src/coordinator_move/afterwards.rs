@@ -38,6 +38,7 @@ use crate::domain::DomainRepository;
 use crate::joined_chat::switch;
 use crate::server::{read_session_text, AppState};
 use crate::session_chat::{SessionChatBlock, SessionChatMessage, SessionChatRole};
+use crate::session_chat_native_watch;
 use crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_SENDING;
 use crate::session_needs_you::NeedsYouRecord;
 
@@ -253,17 +254,17 @@ pub(super) async fn stop(state: &Arc<AppState>, id: &str) -> Result<()> {
     if !left.closed {
         let _ = switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1).await;
     }
-    let (worker, wanted) = (state.clone(), key.clone());
+    let (worker, wanted) = (state.clone(), id.to_string());
     switch::blocking(move || {
         let db = switch::open(&worker)?;
-        let (_, session) = parcel::row(&db, &worker.metadata.server_id, &wanted)?;
-        match crate::zmx::proven_stopped(&crate::zmx::provider_zmx_session_name(&session)?) {
-            true => Ok(()),
-            false => Err(refuse("Its agent is still running here.")),
+        let (_, session) = parcel::row(&db, &worker.metadata.server_id, &key)?;
+        if !crate::zmx::proven_stopped(&crate::zmx::provider_zmx_session_name(&session)?) {
+            return Err(refuse("Its agent is still running here."));
         }
+        put_back(&worker, &db, &wanted, &session)
     })
     .await?;
-    let shown = leaving::shown_by_workers(state, &key).await?;
+    let shown = leaving::shown_by_workers(state, &left.key()).await?;
     let (worker, id) = (state.clone(), id.to_string());
     switch::blocking(move || {
         durable::write(&*switch::open(&worker)?, |step| {
@@ -272,6 +273,20 @@ pub(super) async fn stop(state: &Arc<AppState>, id: &str) -> Result<()> {
         })
     })
     .await
+}
+
+/// What the agent of the copy `id`, which is gone, was given in its last moment and never recorded
+/// waits in its queue again, so the other copy gets it. Not what came with the move: the other one
+/// had that itself.
+pub(super) fn put_back(state: &AppState, db: &Connection, id: &str, session: &Value) -> Result<()> {
+    let came = coordinators::read_metadata(db, &format!("{CAME}{id}"))?;
+    let had = |text: &str| {
+        let words = json!(parcel::hash(text.as_bytes()));
+        came.as_object()
+            .is_some_and(|came| came.values().any(|came| *came == words))
+    };
+    let paused = leaving::was_stopped_by_user(session);
+    session_chat_native_watch::put_back(state, db, session, paused, had, || true).map(|_| ())
 }
 
 /// The workers that were linked to the copy `id` after it was put to sleep.

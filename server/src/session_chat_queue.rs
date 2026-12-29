@@ -2379,7 +2379,7 @@ omitted keep their relative order AFTER the listed ones. That is what stops a
 stale client from dropping a row queued from another device mid-drag — the
 missing row is appended rather than deleted.
 */
-fn reorder_queue(
+pub(crate) fn reorder_queue(
     db: &Connection,
     project_id: &str,
     session_id: &str,

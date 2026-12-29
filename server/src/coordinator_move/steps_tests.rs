@@ -660,6 +660,72 @@ fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
 }
 
 #[test]
+fn what_an_agent_got_in_its_last_moment_waits_in_the_queue_again() {
+    use crate::session_chat_native_watch as watch;
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let gives = |on: &Computer, key: &Key, text: &str| {
+        let (_, session) = parcel::row(&on.db(), on.id(), key).expect("row");
+        let to = crate::session_chat_send::SessionChatSendTarget {
+            project_id: key.0.clone(),
+            session_id: key.1.clone(),
+            zmx_name: String::new(),
+            session: session.clone(),
+        };
+        let (agent, answer) = (Some("claude"), json!({}));
+        watch::accepted(
+            &on.state,
+            &to,
+            agent,
+            text,
+            text,
+            text,
+            &[],
+            1_000,
+            false,
+            &answer,
+        );
+        session
+    };
+
+    // Before it is packed: in front of what waits, so it goes along, and once.
+    let here = old.with_coordinator();
+    old.queue(&here, "And the glue");
+    let session = gives(&old, &here, "The hinges are on");
+    let back = |stopped: bool| {
+        let db = old.db();
+        watch::put_back(&old.state, &db, &session, false, |_| false, || stopped).expect("put back")
+    };
+    let waiting = old.queued(&here);
+    assert!(!back(false), "its agent may still have it");
+    assert_eq!(old.queued(&here), waiting);
+    assert!(back(true));
+    let mut all = vec!["The hinges are on".to_string()];
+    all.extend(waiting);
+    assert_eq!(old.queued(&here), all);
+    assert!(back(true));
+    assert_eq!(old.queued(&here), all);
+
+    // The copy that lost: the other one gets it, but not what it had itself.
+    let (old, new) = (Computer::new("S1a"), new);
+    let (here, there, parcel) = on_both(&old, &new);
+    afterwards::note_came(
+        &new.db(),
+        &parcel.move_id,
+        &[("Q1".into(), "Merge the paint".into())],
+        None,
+    )
+    .expect("noted");
+    sleeps(&new, &there, &old, &here);
+    let before = new.queued(&there).len();
+    gives(&new, &there, "Merge the paint");
+    let session = gives(&new, &there, "The door is in");
+    afterwards::put_back(&new.state, &new.db(), &parcel.move_id, &session).expect("put back");
+    let waiting = new.queued(&there);
+    assert_eq!(waiting.len(), before + 1);
+    assert_eq!(waiting[0], "The door is in");
+}
+
+#[test]
 fn an_upgrade_that_waits_makes_no_second_one_on_the_way() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
     let here = old.with_coordinator();

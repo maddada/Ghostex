@@ -330,6 +330,64 @@ fn look(state: &AppState, sends: Vec<WatchedSend>, followed: &mut HashMap<String
     }
 }
 
+/// BLOCKING. Puts what the stopped agent of the chat `session` was given and never recorded back
+/// into the queue, in front, for a chat that moves: a Not sent row would come when the chat here is
+/// closed. `paused` for one whose turn the user stopped, `had` names the words that need no
+/// second one. Asks `stopped` only when there is such a message, and answers whether that holds.
+pub(crate) fn put_back(
+    state: &AppState,
+    db: &Connection,
+    session: &Value,
+    paused: bool,
+    had: impl Fn(&str) -> bool,
+    stopped: impl FnOnce() -> bool,
+) -> Result<bool, crate::domain::DomainStateError> {
+    use crate::session_chat_queue as queue;
+    let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (project_id, session_id) = (of("projectId"), of("sessionId"));
+    let sends: Vec<WatchedSend> = watched()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .filter(|send| send.project_id == project_id && send.session_id == session_id)
+        .cloned()
+        .collect();
+    if sends.is_empty() {
+        return Ok(true);
+    }
+    if !stopped() {
+        return Ok(false);
+    }
+    let waiting = queue::read_snapshot(db, project_id, session_id)?.queue;
+    let mut first = Vec::new();
+    for send in &sends {
+        let waits = waiting
+            .iter()
+            .any(|row| row.text == send.text && row.image_paths.len() == send.image_paths.len());
+        if waits
+            || had(&send.text)
+            || recorded(session, send, &mut Default::default()) == Some(true)
+        {
+            continue;
+        }
+        let (paths, images) = (Some(&state.paths), &send.image_paths);
+        let put = queue::append_prompt(
+            paths, db, project_id, session_id, &send.text, false, images, None, None,
+        )?;
+        if paused {
+            queue::set_prompt_paused(db, project_id, session_id, &put.id, true)?;
+        }
+        first.push(put.id);
+    }
+    if !first.is_empty() {
+        queue::reorder_queue(db, project_id, session_id, &first)?;
+    }
+    change(state, |kept| {
+        kept.retain(|kept| !sends.iter().any(|send| send.id == kept.id))
+    });
+    Ok(true)
+}
+
 /// Makes the Not sent row, unless the message already waits or failed in the queue.
 fn not_sent(state: &AppState, session: &Value, send: &WatchedSend) {
     let queue = crate::session_chat_queue::read_session_chat_queue_snapshot(

@@ -20,6 +20,7 @@ use crate::joined_chat::computer::{self, Still};
 use crate::joined_chat::role::Role;
 use crate::joined_chat::{open_asks, switch};
 use crate::server::AppState;
+use crate::session_chat_native_watch;
 
 /// How long a packed coordinator waits for a word of the app that carries it.
 const HOLD_MS: i64 = 5 * 60 * 1000;
@@ -126,7 +127,7 @@ pub(super) async fn pack(
     };
     held().insert(found.id.clone(), still);
     tokio::spawn(watch(state.clone(), found.id.clone()));
-    match wrap(state, &found, names).await {
+    match wrap(state, &found, names, was_stopped_by_user(&session)).await {
         Ok(parcel) => Ok(json!({ "moveId": found.id, "pack": parcel })),
         Err(error) => {
             end(state, &found.id).await?;
@@ -135,11 +136,32 @@ pub(super) async fn pack(
     }
 }
 
-async fn wrap(state: &Arc<AppState>, found: &Move, names: (String, String)) -> Result<Parcel> {
+/// `stopped`: the user had stopped its turn before the move did.
+async fn wrap(
+    state: &Arc<AppState>,
+    found: &Move,
+    names: (String, String),
+    stopped: bool,
+) -> Result<Parcel> {
     let shown = shown_by_workers(state, &found.key).await?;
     let (worker, found) = (state.clone(), found.clone());
-    switch::blocking(move || wrap_with(&worker, &*switch::open(&worker)?, &found, names, &shown))
-        .await
+    switch::blocking(move || {
+        let db = switch::open(&worker)?;
+        let (_, session) = parcel::row(&db, &worker.metadata.server_id, &found.key)?;
+        let zmx = crate::zmx::provider_zmx_session_name(&session)?;
+        let gone = || crate::zmx::proven_stopped(&zmx);
+        if !session_chat_native_watch::put_back(&worker, &db, &session, stopped, |_| false, gone)? {
+            return Err(refuse("Its agent still runs. Try again in a moment."));
+        }
+        wrap_with(&worker, &db, &found, names, &shown)
+    })
+    .await
+}
+
+/// Whether the user pressed Stop and nothing was sent since. A move that stops the turn leaves the
+/// same mark, so this is for the row as it was before.
+pub(super) fn was_stopped_by_user(session: &Value) -> bool {
+    session.pointer("/activity/userInterrupted") == Some(&Value::Bool(true))
 }
 
 /// What the open workers here of the coordinator `key` show.
