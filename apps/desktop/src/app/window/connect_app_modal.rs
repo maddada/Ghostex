@@ -1196,7 +1196,8 @@ impl Render for GpuiConnectAppWindow {
             Stage::Opening if self.busy => {
                 self.spinner_row("Getting an address for this computer…")
             }
-            Stage::Opening => div().into_any_element(),
+            // The tunnel didn't open: the user's own address may still do.
+            Stage::Opening => self.own_address_part(window, cx),
             Stage::Hand => self.hand_body(window, cx),
             Stage::Ask => self.ask_body(cx),
             Stage::Finishing if self.error.is_some() => div().into_any_element(),

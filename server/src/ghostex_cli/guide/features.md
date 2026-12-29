@@ -525,7 +525,7 @@ Connects an app outside Ghostex, so the user can ask it about their projects and
 - **What an app can never do**: approve anything, answer in the user's name, merge, change settings, accounts or its own level, open files or a terminal, close or delete chats. Its messages say in the chat that they come from the app. But an app that may send messages can ask a chat to do things, also to read files and tell it what is in them.
 - **When the user is asked**: a message to a chat that skips permissions, that Autopilot answers for, that is a coordinator, or whose mode Ghostex can't read waits for a yes in Ghostex. After a no, that app sends nothing to that chat for 10 minutes. Messages also wait while the chat works or the user types in its terminal, 10 minutes at most.
 - **Manage**: **Settings > Devices > Apps** lists each app with what it may do and when it last did something, with **Change…**, **Remove…** and a switch; **Let other apps in** turns all of them off at once. What an app sent and started is in the activity log (**Settings > Agent Permissions**).
-- **Address**: Ghostex's built-in tunnel (the OpenTunnel service) or the user's own https address that leads to this computer (**Use my own address** in the window shows the port). On Windows only the own address works for now.
+- **Address**: Ghostex's built-in tunnel (the OpenTunnel service) or the user's own https address that leads to this computer (**Use my own address** in the window shows the port).
 - **Gotchas**: The computer has to be awake with Ghostex running. The app reaches this computer only, not the user's other ones. Agents can't connect or approve an app or turn this on; they can only turn it off or remove an app.
 
 ---
