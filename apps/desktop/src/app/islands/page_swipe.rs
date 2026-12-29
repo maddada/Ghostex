@@ -18,7 +18,8 @@ const PATIENCE: Duration = Duration::from_millis(100);
 
 /// What the page under the fingers was asked.
 pub(super) struct Asked {
-    page: Rc<CefBrowser>,
+    /// Not held: a page whose pane closes would go on, with its sound, until the next touch.
+    page: Weak<CefBrowser>,
     /// Not held: it has the page's last picture.
     frame: Weak<RefCell<PageFrame>>,
     question: PageSwipe,
@@ -105,7 +106,11 @@ impl IslandsStage {
                     frame.borrow_mut().end_coasting();
                 }
             }
-            seen => asked.page.end_swipe(seen == Some(Phase::Momentum)),
+            seen => {
+                if let Some(page) = asked.page.upgrade() {
+                    page.end_swipe(seen == Some(Phase::Momentum));
+                }
+            }
         }
     }
 
@@ -124,10 +129,10 @@ impl IslandsStage {
         let content = self.scene.lanes.tile(tile)?.content().id;
         let body = self.face(content)?.body.as_ref()?;
         let surface = body.page(cx)?.read(cx);
-        let page = surface.browser().clone();
+        let page = surface.browser();
         Some(Asked {
             question: page.ask_about_swipe()?,
-            page,
+            page: Rc::downgrade(page),
             frame: Rc::downgrade(surface.frame()),
             at: Instant::now(),
             seen: None,
