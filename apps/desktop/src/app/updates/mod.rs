@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::window::settings_modal::store as settings_store;
 
 const ENDPOINT: &str = "/api/updates";
 const RPC_TIMEOUT: Duration = Duration::from_secs(90);
@@ -121,6 +122,24 @@ fn without_dismissed_failure(mut item: Value, dismissed: &HashMap<String, String
     let actionable = older && item["topBar"] == true;
     item["counts"] = json!(actionable);
     item
+}
+
+/// Asks once, as soon as gxserver answers, which pages Settings lists on this computer, so its
+/// first window opens with the rail complete (settings_modal/page_listing.rs).
+async fn read_settings_rail(cx: &mut gpui::AsyncApp) {
+    let background = cx.background_executor().clone();
+    let (components, pages) = background
+        .spawn(async move {
+            let ask = |path, params| {
+                gpui_gxserver_rpc_result(path, &params, Duration::from_secs(10)).ok()
+            };
+            (
+                ask("/api/extensionComponents", json!({ "op": "list" })),
+                ask("/api/readSettingsPagesInUse", json!({})),
+            )
+        })
+        .await;
+    settings_store::keep_rail_answers(components.as_ref(), pages);
 }
 
 impl GhostexGpuiApp {
@@ -342,6 +361,10 @@ impl GhostexGpuiApp {
             let result = background
                 .spawn(async move { gpui_gxserver_rpc_result(ENDPOINT, &params, RPC_TIMEOUT) })
                 .await;
+            if result.is_ok() && settings_store::rail_answers_missing() {
+                cx.spawn(async move |cx| read_settings_rail(cx).await)
+                    .detach();
+            }
             with_snapshot(|snapshot| {
                 snapshot.in_flight = false;
                 snapshot.refreshed_at = Some(Instant::now());
@@ -468,6 +491,9 @@ impl GhostexGpuiApp {
             // Settings > Updates > Go back (go_back.rs).
             "goBack": go_back::offer_payload(),
         });
+        if with_snapshot(|snapshot| snapshot.refreshed_at.is_some()) {
+            settings_store::keep_updates(&message);
+        }
         // CDXC:Updates 2026-11-19 WHY: the watch publishes whenever a computer's list comes back,
         // and each publish redrew every workspace window whole even when nothing it shows had
         // moved. A Settings window is still handed the list every time (one that just opened asked

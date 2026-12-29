@@ -142,6 +142,17 @@ pub(crate) fn asks_gxserver(tab: SettingsTabId) -> bool {
     SET_UP_PAGES.contains(&tab)
 }
 
+pub(crate) fn pages_in_use_unread() -> bool {
+    LAST_ANSWER.with(|last| last.borrow().is_none())
+}
+
+/// Keeps an answer the app asked for before Settings was opened, unless a window read one since.
+pub(crate) fn keep_pages_in_use(answer: Value) {
+    if answer["pages"].is_object() {
+        LAST_ANSWER.with(|last| _ = last.borrow_mut().get_or_insert(answer));
+    }
+}
+
 /// Asks this computer's gxserver what is set up here, when Settings opens and when a page that
 /// sets something up is left.
 pub(crate) fn refresh_pages_in_use(store: &Entity<SettingsStore>, cx: &mut App) {

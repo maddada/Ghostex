@@ -2225,6 +2225,46 @@ pub(crate) fn store_host_message(store: &Entity<SettingsStore>, message: Value, 
     host(SettingsModalCommand::HostMessage(message), cx);
 }
 
+/// The name the window's own answers are kept under while the app runs (fields/steady.rs).
+const ANSWERS: &str = "window";
+
+/// The app's list of updates (app/updates/), as Settings > Updates and the rail's count read it.
+const UPDATES_PAYLOAD: &str = "updatesState";
+
+/// Keeps the app's latest list of updates for the first frame of the next Settings window.
+pub(crate) fn keep_updates(list: &Value) {
+    super::fields::keep_answer(ANSWERS, None, UPDATES_PAYLOAD, list.clone());
+}
+
+/// Nothing answered yet which pages the rail lists here.
+pub(crate) fn rail_answers_missing() -> bool {
+    super::page_listing::pages_in_use_unread()
+}
+
+/// Keeps what the app asked before Settings was ever opened: Collab's component and the pages in
+/// use (page_listing.rs), so the first window's rail is complete too.
+pub(crate) fn keep_rail_answers(components: Option<&Value>, pages_in_use: Option<Value>) {
+    if let Some(item) = components.and_then(collab_payload)
+        && super::fields::last_answer::<Value>(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD).is_none()
+    {
+        super::fields::keep_answer(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD, item);
+    }
+    if let Some(answer) = pages_in_use {
+        super::page_listing::keep_pages_in_use(answer);
+    }
+}
+
+/// Collab's component in a `/api/extensionComponents` list, as the payload the store reads.
+fn collab_payload(answer: &Value) -> Option<Value> {
+    let mut item = answer["components"]
+        .as_array()?
+        .iter()
+        .find(|component| component["name"] == "collab")?
+        .clone();
+    item["type"] = Value::String(COLLAB_COMPONENT_PAYLOAD.to_string());
+    Some(item)
+}
+
 /// The host payload kind [`refresh_collab_component`] keeps Collab's component under.
 pub(crate) const COLLAB_COMPONENT_PAYLOAD: &str = "collabComponent";
 
@@ -2241,17 +2281,10 @@ pub(crate) fn refresh_collab_component(store: &Entity<SettingsStore>, cx: &mut A
         serde_json::json!({ "op": "list" }),
         Duration::from_secs(10),
         move |result, cx| {
-            let Some(mut item) = result.ok().and_then(|answer| {
-                answer["components"].as_array().and_then(|components| {
-                    components
-                        .iter()
-                        .find(|component| component["name"] == "collab")
-                        .cloned()
-                })
-            }) else {
+            let Some(item) = result.ok().as_ref().and_then(collab_payload) else {
                 return;
             };
-            item["type"] = Value::String(COLLAB_COMPONENT_PAYLOAD.to_string());
+            super::fields::keep_answer(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD, item.clone());
             let _ = weak.update(cx, |store, cx| store.receive_host_payload(item, cx));
         },
         cx,
@@ -2293,7 +2326,17 @@ pub(crate) fn new_settings_store(
     cx: &mut App,
 ) -> Entity<SettingsStore> {
     let refresh_updates = host.clone();
-    let store = cx.new(|_| SettingsStore::new(host, palette, request, sidebar_state, open_forms));
+    let store = cx.new(|_| {
+        let mut store = SettingsStore::new(host, palette, request, sidebar_state, open_forms);
+        // What the app knows already stands there from the first frame; the reads below replace
+        // it in place (CDXC:Settings 2026-12-29 in fields/steady.rs).
+        for kind in [UPDATES_PAYLOAD, COLLAB_COMPONENT_PAYLOAD] {
+            if let Some(payload) = super::fields::last_answer(ANSWERS, None, kind) {
+                store.host_payloads.insert(kind.to_string(), payload);
+            }
+        }
+        store
+    });
     // The rail's Updates count needs the list before the Updates page is ever opened.
     refresh_updates(
         SettingsModalCommand::PostMessage(
