@@ -536,7 +536,7 @@ impl SecurityState {
             return self.keeps_door(caller);
         }
         let you = caller.is_owner_device();
-        // The list Settings > Security shows is the rule (`approval::STILL_ASKS`).
+        // The rule is the list `approval::STILL_ASKS`.
         match asks_when(&action.action) {
             // Someone new asks to come in: always a card.
             Some(AsksWhen::Always) => false,

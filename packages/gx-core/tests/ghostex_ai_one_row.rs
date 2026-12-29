@@ -443,3 +443,38 @@ fn the_dot_comes_and_goes_with_the_other_computer() {
     model.update(&core, &connected, &changes, NOW_MS + 2);
     assert_eq!(row_dot(model.view()), None);
 }
+
+/// Its finished answer shows no blue while a thread under it still works, as on its own computer
+/// (issue #3128); a question shows at once.
+#[test]
+fn another_computers_finished_answer_waits_for_its_threads() {
+    let connected = inputs(Some(MACHINE_STATE_CONNECTED));
+    let finished = json!({ "activity": "attention" });
+    let asks = json!({ "activity": "attention", "pendingQuestionCount": 1 });
+    for (theirs, thread, dot) in [
+        (&finished, "working", None),
+        (&finished, "done", Some(TileStatus::Attention)),
+        (&asks, "working", Some(TileStatus::Question)),
+    ] {
+        let mut core = Core::new();
+        let local = computer("1", Some("S1"), false);
+        feed(&mut core, MachineId::Local, "S1", local);
+        let (projects, mut sessions) = computer("2", Some("S1"), false);
+        for (key, value) in theirs.as_object().expect("flags") {
+            sessions[0][key] = value.clone();
+        }
+        sessions.push(session(
+            "P2",
+            "WORKER2",
+            "running",
+            json!({
+                "coordinatorProjectId": "HOME2",
+                "coordinatorSessionId": "AI2",
+                "coordinatorThreadState": thread,
+            }),
+        ));
+        let other = MachineId::Remote("m2".to_string());
+        feed(&mut core, other, "S2", (projects, sessions));
+        assert_eq!(row_dot(&build(&core, &connected)), dot, "{theirs} {thread}");
+    }
+}

@@ -345,7 +345,7 @@ pub const PAGES: &[PageFlags] = &[
         ],
     },
     PageFlags {
-        page: "remote",
+        page: "easyConnect",
         keys: &[
             "easyConnectRelay",
             "servedPorts",

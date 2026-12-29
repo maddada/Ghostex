@@ -45,6 +45,7 @@ pub(super) fn build(
             nesting: Default::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         })
         .collect();
     GroupBuild {
