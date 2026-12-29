@@ -9,7 +9,7 @@ use crate::coordinators::{
     now_iso, read_coordinator, read_handoff, read_item_outcome, run_coordinator_import,
     session_in_active_handoff, stamp_coordinator, standing_rules, upsert_item_outcome,
     write_coordinator, write_work_item, CoordinatorMemoryNote, CoordinatorVersion, ImportOptions,
-    WorkAsk, WorkEvent, WorkItem, WorkRequest, WorkWait,
+    WorkAsk, WorkEvent, WorkItem, WorkRequestLink, WorkWait,
 };
 use crate::security::SessionRole;
 use crate::session_needs_you::{NeedsYouItem, NeedsYouRecord};
@@ -185,10 +185,11 @@ impl V2HandoffFixture {
             number: 3,
             title: "Open v2 task".to_string(),
             status: "now".to_string(),
-            requests: vec![WorkRequest {
+            requests: vec![WorkRequestLink {
                 id: "R1".to_string(),
                 text: "Close all v1 coordinator gaps".to_string(),
                 at: now.clone(),
+                ..WorkRequestLink::default()
             }],
             asks: vec![WorkAsk {
                 tag: "Q2".to_string(),
@@ -711,11 +712,8 @@ async fn successor_approval_level_carries_stricter_and_never_raises() {
         &prepared_req,
     )
     .expect("resolve permissive");
-    let default_level = out_no_raise
-        .create_params
-        .pointer(&format!(
-            "/runtimeSettings/{SESSION_ACP_APPROVAL_LEVEL_KEY}"
-        ))
+    let default_level = out_no_raise.create_params["runtimeSettings"]
+        .get(SESSION_ACP_APPROVAL_LEVEL_KEY)
         .and_then(Value::as_str)
         .and_then(AcpApprovalLevel::parse)
         .unwrap_or(AcpApprovalLevel::Ask);
@@ -743,11 +741,8 @@ async fn successor_approval_level_carries_stricter_and_never_raises() {
         &prepared_req,
     )
     .expect("resolve strict");
-    let carried_level = out_strict
-        .create_params
-        .pointer(&format!(
-            "/runtimeSettings/{SESSION_ACP_APPROVAL_LEVEL_KEY}"
-        ))
+    let carried_level = out_strict.create_params["runtimeSettings"]
+        .get(SESSION_ACP_APPROVAL_LEVEL_KEY)
         .and_then(Value::as_str)
         .and_then(AcpApprovalLevel::parse)
         .unwrap_or(AcpApprovalLevel::Ask);
@@ -1069,9 +1064,8 @@ async fn successor_approval_level_never_raises_for_terminal_and_native_commands(
         &term_prepared,
     )
     .expect("terminal successor params");
-    let term_cmd = term_out
-        .create_params
-        .pointer("/launchSettings/agentLaunchPlan/command")
+    let term_cmd = term_out.create_params["launchSettings"]
+        .pointer("/agentLaunchPlan/command")
         .and_then(Value::as_str)
         .expect("terminal command");
     assert!(
@@ -1098,9 +1092,8 @@ async fn successor_approval_level_never_raises_for_terminal_and_native_commands(
         &native_prepared,
     )
     .expect("native successor params");
-    let native_cmd = native_out
-        .create_params
-        .pointer("/launchSettings/agentLaunchPlan/command")
+    let native_cmd = native_out.create_params["launchSettings"]
+        .pointer("/agentLaunchPlan/command")
         .and_then(Value::as_str)
         .expect("native command");
     assert!(
@@ -1143,9 +1136,8 @@ async fn successor_approval_level_never_raises_for_terminal_and_native_commands(
             &prepared,
         )
         .expect("successor params");
-        let cmd = out
-            .create_params
-            .pointer("/launchSettings/agentLaunchPlan/command")
+        let cmd = out.create_params["launchSettings"]
+            .pointer("/agentLaunchPlan/command")
             .and_then(Value::as_str)
             .expect("launch command");
         assert!(
