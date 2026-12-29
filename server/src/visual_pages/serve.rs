@@ -13,8 +13,8 @@ use crate::server::RoutedResponse;
 use super::{
     assets::{self, ASSETS_QUERY},
     builtin::{
-        block_kit_rev, block_len_hint, published_block, push_block, relayed_block,
-        with_current_block, KIT_REV,
+        block_kit_version, block_len_hint, local_kit_version, published_block, push_block,
+        relayed_block, with_current_block,
     },
     file_page::opened_from_file,
     prepare::PAGE_CONTENT_SECURITY_POLICY,
@@ -389,7 +389,7 @@ pub(super) fn upgrade_relayed_page(page: Vec<u8>, policy: &str, page_script: boo
 fn upgrade_relayed_html(html: &str, policy: &str, page_script: bool) -> Option<String> {
     let block = relayed_block(html)?;
     let old = &html[block.clone()];
-    if block_kit_rev(old) >= KIT_REV {
+    if block_kit_version(old) >= local_kit_version() {
         return None;
     }
     const STATE_OPEN: &str = "<script>window.ghostex&&ghostex.__state(";
@@ -873,7 +873,7 @@ mod tests {
             true,
         ))
         .unwrap();
-        assert!(upgraded.contains("<!--gx-kit:1-->"), "{upgraded}");
+        assert!(upgraded.contains("<!--gx-kit:"), "{upgraded}");
         assert!(
             upgraded.contains("data-gx-solo"),
             "newest kit CSS/JS swapped in"
@@ -893,8 +893,8 @@ mod tests {
         let state = state_of(upgraded.as_bytes().to_vec());
         assert_eq!(state["draft"]["kit"]["merge"], "merge");
 
-        // A peer at a newer kit revision is never downgraded.
-        let newer_peer_html = "<!doctype html><html><head><!--gx-builtin--><!--gx-kit:999--><style id=\"ghostex-kit\">/* future kit */</style><script>window.ghostex&&ghostex.__state({\"answered\":false});</script><!--/gx-builtin--><title>Future</title></head><body></body></html>";
+        // A peer at a newer marketing version is never downgraded.
+        let newer_peer_html = "<!doctype html><html><head><!--gx-builtin--><!--gx-kit:99.0.0:1--><style id=\"ghostex-kit\">/* future kit */</style><script>window.ghostex&&ghostex.__state({\"answered\":false});</script><!--/gx-builtin--><title>Future</title></head><body></body></html>";
         let kept = String::from_utf8(upgrade_relayed_page(
             newer_peer_html.as_bytes().to_vec(),
             &local_policy,

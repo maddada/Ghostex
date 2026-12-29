@@ -451,6 +451,11 @@ fn build_section(
             "Section {number} needs at least two options or choices to pick from."
         ));
     }
+    if cards && section_is_verdict(section) {
+        return Err(format!(
+            "Section {number} asks a yes/change question (\"{question}\"): use \"choices\", not \"options\", and put any pictures in plain sections above it."
+        ));
+    }
     let mut values: Vec<String> = Vec::new();
     let mut choices = String::new();
     let mut row = String::new();
@@ -1342,5 +1347,21 @@ mod tests {
         });
         let err = build_page(&verdict_pick_spec, Path::new("/tmp")).unwrap_err();
         assert!(err.contains("yes/change question"), "{err}");
+
+        // Refuses `"options"` on a yes/change verdict question so the builder never writes
+        // option cards that `visual check` would then refuse.
+        let verdict_options_spec = json!({
+            "title": "Merge approval",
+            "sections": [{
+                "question": "Merge it?",
+                "name": "merge",
+                "options": [
+                    { "title": "Merge it", "value": "merge", "picture": "after.png", "recommended": true },
+                    { "title": "Change something", "value": "change", "picture": "before.png" }
+                ]
+            }]
+        });
+        let err = build_page(&verdict_options_spec, Path::new("/tmp")).unwrap_err();
+        assert!(err.contains("use \"choices\", not \"options\""), "{err}");
     }
 }

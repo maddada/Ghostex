@@ -1,3 +1,4 @@
+/* Whenever you change this file, bump `KIT_REV` in `server/src/visual_pages/builtin.rs` so relayed pages from older connected computers pick up the change. */
 function setup(root){
   /* A page that asks nothing and waits to be seen (SEEN_FOOTER in kit.rs): the same bar (kit/send_bar.js), whose main button says Seen where a question page's says Submit, and a reply box. `bare`: the Catch up around it has Seen and Reply in its own bar, so the page leaves those two out. */
   var seen=root.hasAttribute("data-gx-seen"),bare=seen&&/[?&]gx-bar=1(&|$)/.test(location.search);

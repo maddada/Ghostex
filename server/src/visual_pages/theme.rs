@@ -1,3 +1,8 @@
+//! Theme tokens, page bootstrap and `window.ghostex` page API injected into every Live page.
+//! Whenever you change `THEME_STYLE`, `PAGE_BOOTSTRAP` or `PAGE_API`, bump `KIT_REV` in
+//! `server/src/visual_pages/builtin.rs` so relayed pages from older connected computers pick up
+//! the change even within the same release version.
+
 /// CDXC:SessionChat 2026-12-24 WHY:
 /// The page's frame in the web app has no origin of its own, so the app can't put the picture in the page's style as the desktop does (apps/desktop/src/app/window/visual_page_modal/glass.rs). It posts `ghostexHostGlass` instead: the picture (a JPEG data URL, sent again only when it changes), its size and place in the page's pixels and the tint over it; or `flat`, one colour, when the theme has no picture. Only the frame's own parent is heard, and every value is checked before it reaches the page's style.
 /// SEE-ALSO: apps/gpui-web/www/src/catch-up-page.js (`postGlass`).

@@ -1,5 +1,8 @@
 //! The question kit every published page carries: an agent writes its questions as markup and the
 //! kit draws them the same way on every page.
+//! Whenever you change `KIT_STYLE` or `KIT_SCRIPT` (or any file included into them), bump
+//! `KIT_REV` in `server/src/visual_pages/builtin.rs` so computers relaying pages from an older
+//! connected computer upgrade them to your fix.
 //!
 //! ```html
 //! <gx-questions>
@@ -247,7 +250,7 @@ gx-wide>.gx-options{width:100%}
 .gx-ribbon::before,.gx-rec::before{content:"\2605";font-size:10px;color:color-mix(in srgb,var(--gx-pick) 75%,transparent)}
 /* A card with no Pick button (`attachPick`, KIT_SCRIPT, gives the others a star) says Recommended on its first line; its neighbours in the row keep the same line empty, so every title starts at the same height. */
 .gx-ribbon{order:-1;align-self:flex-start;line-height:16px}
-.gx-options:has(>*>.gx-ribbon:not(.gx-starred))>[data-question][data-choice]:not(:has(>.gx-ribbon:not(.gx-starred)))::before{content:"";display:block;height:16px;order:-1}
+.gx-options:has(>*:not([data-gx-solo])>.gx-ribbon:not(.gx-starred))>[data-question][data-choice]:not([data-gx-solo]):not(:has(>.gx-ribbon:not(.gx-starred)))::before{content:"";display:block;height:16px;order:-1}
 .gx-chips{display:flex;flex-wrap:wrap;gap:6px}
 .gx-chip{display:inline-flex;flex:none;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--gx-line-strong);background:transparent;color:var(--gx-text);font-size:12px;line-height:1.5;white-space:nowrap}
 .gx-chip b,.gx-stat b{color:var(--gx-fg);font-weight:650}

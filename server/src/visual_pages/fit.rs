@@ -1,5 +1,8 @@
 //! The kit's phone fit: every published page holds up on a phone (360–430px) whatever its own CSS
 //! does, the way the theme makes every page follow light and dark.
+//! Whenever you change `FIT_STYLE` or `FIT_SCRIPT`, bump `KIT_REV` in
+//! `server/src/visual_pages/builtin.rs` so relayed pages from older connected computers pick up
+//! the change even within the same release version.
 //!
 //! The style narrows the template's gutters on a small screen, keeps the phone's browser from
 //! inflating text, lets pictures shrink to the column (a tap opens them full size in the phone's

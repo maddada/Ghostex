@@ -15,13 +15,16 @@ use super::{
 /// Where the built-in block starts and ends in a page published since 2026-10-26.
 pub(super) const BUILTIN_START: &str = "<!--gx-builtin-->";
 pub(super) const BUILTIN_END: &str = "<!--/gx-builtin-->";
-/// Monotonic revision of the built-in page kit emitted inside [`BUILTIN_START`], used when a
-/// computer relays a Live page from an older connected computer (`computer.rs`, `serve.rs
-/// upgrade_relayed_page`): a newer viewer upgrades the peer's older built-in block to its own
+/// Revision of the built-in page kit within the current Ghostex release, stamped beside
+/// `GHOSTEX_BUILD_MARKETING_VERSION` inside [`BUILTIN_START`] as `<!--gx-kit:<version>:<rev>-->`.
+/// Used when a computer relays a Live page from an older connected computer (`computer.rs`,
+/// `serve.rs upgrade_relayed_page`): any newer Ghostex release upgrades older peers automatically
+/// without a manual bump, and bumping `KIT_REV` upgrades dev builds within the same version
 /// without ever downgrading a newer peer's block.
 pub(super) const KIT_REV: u32 = 1;
 const KIT_REV_PREFIX: &str = "<!--gx-kit:";
 const KIT_REV_SUFFIX: &str = "-->";
+const MARKETING_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
 
 /// The tags `prepare` adds before the block when the page has none of its own; they never change,
 /// so a stored page keeps the ones it has.
@@ -64,6 +67,8 @@ pub(super) fn block_len_hint(policy: &str) -> usize {
 pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
     out.push_str(BUILTIN_START);
     out.push_str(KIT_REV_PREFIX);
+    out.push_str(MARKETING_VERSION);
+    out.push(':');
     out.push_str(&KIT_REV.to_string());
     out.push_str(KIT_REV_SUFFIX);
     out.push_str(POLICY_META_START);
@@ -213,19 +218,48 @@ pub(super) fn relayed_block(html: &str) -> Option<std::ops::Range<usize>> {
     Some(at..end)
 }
 
-/// The kit revision stamped inside a served built-in block (`<!--gx-kit:<n>-->`), or `0` for
-/// older Ghostex versions (15.0.0 and earlier) that did not stamp one.
-pub(super) fn block_kit_rev(block: &str) -> u32 {
+/// This binary's `(major, minor, patch, kit_rev)` tuple for comparing relayed built-in blocks.
+pub(super) fn local_kit_version() -> (u32, u32, u32, u32) {
+    parse_version_and_rev(MARKETING_VERSION, KIT_REV)
+}
+
+/// The `(major, minor, patch, kit_rev)` tuple stamped inside a served built-in block
+/// (`<!--gx-kit:<version>:<rev>-->`), or `(0, 0, 0, 0)` for older Ghostex versions (15.0.0 and
+/// earlier) that did not stamp one.
+pub(super) fn block_kit_version(block: &str) -> (u32, u32, u32, u32) {
     let Some(after) = block
         .strip_prefix(BUILTIN_START)
         .and_then(|rest| rest.strip_prefix(KIT_REV_PREFIX))
     else {
-        return 0;
+        return (0, 0, 0, 0);
     };
     let Some(end) = after.find(KIT_REV_SUFFIX) else {
-        return 0;
+        return (0, 0, 0, 0);
     };
-    after[..end].parse::<u32>().unwrap_or(0)
+    let stamp = &after[..end];
+    if let Some((ver, rev)) = stamp.split_once(':') {
+        parse_version_and_rev(ver, rev.parse::<u32>().unwrap_or(0))
+    } else {
+        (0, 0, 0, stamp.parse::<u32>().unwrap_or(0))
+    }
+}
+
+fn parse_version_and_rev(version: &str, rev: u32) -> (u32, u32, u32, u32) {
+    let core = version.split(['-', '+']).next().unwrap_or("");
+    let mut parts = core.split('.');
+    let major = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    let patch = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    (major, minor, patch, rev)
 }
 
 /// The end of the element at `at` that opens with `opening` and closes at the first `closing`.
