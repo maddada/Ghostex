@@ -73,6 +73,10 @@ impl ClipState {
     fn mark_applied(&mut self, seq: u64) {
         self.applied_seq = self.applied_seq.max(seq);
     }
+
+    fn read_still_current(&self, seq_before_read: u64) -> bool {
+        self.latest_seq == seq_before_read
+    }
 }
 
 /// Sets the Mac's clipboard; returns once it holds the new contents (or after `WRITE_WAIT` if a
@@ -96,7 +100,10 @@ impl ClipboardHandle {
         let deadline = Instant::now() + WRITE_WAIT;
         while st.applied_seq < seq {
             if self.wake.wait_until(&mut st, deadline).timed_out() {
-                st.cancel_if_still_pending(seq);
+                if st.applied_seq < seq {
+                    st.cancel_if_still_pending(seq);
+                    log::warn!("clipboard busy; paste dropped");
+                }
                 break;
             }
         }
@@ -271,18 +278,18 @@ fn clipboard_loop(
     let mut seen = objc2::rc::autoreleasepool(|_| pb.changeCount());
     let mut next_poll = Instant::now() + POLL_EVERY;
     loop {
-        let pending = {
+        let (pending, seq_before_read) = {
             let mut st = state.lock();
             loop {
                 if let Some(write) = st.pending.take() {
-                    break Some(write);
+                    break (Some(write), st.latest_seq);
                 }
                 if !to_client {
                     wake.wait(&mut st);
                     continue;
                 }
                 if wake.wait_until(&mut st, next_poll).timed_out() {
-                    break None;
+                    break (None, st.latest_seq);
                 }
             }
         };
@@ -303,7 +310,13 @@ fn clipboard_loop(
         if !to_client {
             continue;
         }
-        match read_pasteboard(&pb, &mut seen) {
+        let read = read_pasteboard(&pb, &mut seen);
+        // Drop a held read if the viewer sent a newer copy while it was blocked, so the Mac's
+        // older text cannot overwrite or swap with the viewer's copy.
+        if !state.lock().read_still_current(seq_before_read) {
+            continue;
+        }
+        match read {
             Some(ReadClipboard::Text { text, html }) => {
                 hub.send_copied_text(&text, html.as_deref());
             }
@@ -438,5 +451,17 @@ mod tests {
         let seq = st.queue_write(ClipContent::Text("stale".into()));
         assert!(st.cancel_if_still_pending(seq));
         assert!(st.pending.is_none());
+    }
+
+    #[test]
+    fn viewer_write_during_held_read_marks_read_stale_even_if_cancelled() {
+        let mut st = ClipState::default();
+        let seq_before_read = st.latest_seq;
+        assert!(st.read_still_current(seq_before_read));
+        let seq = st.queue_write(ClipContent::Text("newer viewer copy".into()));
+        assert!(!st.read_still_current(seq_before_read));
+        // Even if the viewer write times out and cancels, the held read must still be dropped.
+        assert!(st.cancel_if_still_pending(seq));
+        assert!(!st.read_still_current(seq_before_read));
     }
 }
