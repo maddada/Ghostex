@@ -413,6 +413,7 @@ pub(crate) fn session_row(
             .is_some_and(|attention| attention.handover_needs_you),
         agent_icon: agent_icon.map(str::to_string),
         session_kind: Some(session_kind),
+        is_plain_terminal: matches!(session.kind, SessionKind::Terminal) && agent_icon.is_none(),
         lifecycle_state: lifecycle_state.to_string(),
         is_native_chat: session.non_cli_mode,
         is_pinned: session.is_pinned || session.is_chief,
@@ -499,6 +500,13 @@ pub(crate) fn session_row(
         is_coordinator,
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
+        is_computers_main: context
+            .store
+            .loaded(&key.machine)
+            .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
+            .is_some_and(|own| {
+                own.is_main_coordinator && own.coordinator_role.as_deref() == Some("coordinator")
+            }),
         last_message: session
             .last_message
             .as_ref()

@@ -87,6 +87,7 @@ fn group(project: &str, path: &str, origin: Option<&str>, sessions: Vec<SessionR
         }),
         holds_active_session_group: false,
         only_coordinator: None,
+        nothing_to_unfold: false,
     }
 }
 

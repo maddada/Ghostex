@@ -13,7 +13,7 @@ use ghostex_gx_chat_core::transcript::session_mentions::{
 use ghostex_gx_chat_core::KnownSession;
 use serde_json::{json, Value};
 
-use crate::coordinators::{list_coordinators, main_coordinators};
+use crate::coordinators::{joined_main::remembered_mains, list_coordinators};
 use crate::domain::DomainRepository;
 use crate::server::{read_runtime_text, AppState, RoutedResponse};
 use crate::session_chat_agent_tasks::claude_config_directory;
@@ -55,10 +55,8 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
     let Some(id) = page_of(&path) else {
         return no_such_page();
     };
-    let paths = state.paths.clone();
-    let server_id = state.metadata.server_id.clone();
-    let payload =
-        tokio::task::spawn_blocking(move || build_mentions(&paths, &server_id, &id)).await;
+    let asked = state.clone();
+    let payload = tokio::task::spawn_blocking(move || build_mentions(&asked, &id)).await;
     match payload {
         Ok(MentionsResult::Ready(value)) => reply(StatusCode::OK, value),
         Ok(MentionsResult::NotFound) => no_such_page(),
@@ -72,11 +70,9 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
     }
 }
 
-fn build_mentions(
-    paths: &crate::paths::GxserverPaths,
-    server_id: &str,
-    page_id: &str,
-) -> MentionsResult {
+fn build_mentions(state: &AppState, page_id: &str) -> MentionsResult {
+    let paths = &state.paths;
+    let server_id = &state.metadata.server_id;
     let Some(record) = read_record(&paths.root_dir, page_id) else {
         return MentionsResult::NotFound;
     };
@@ -127,7 +123,10 @@ fn build_mentions(
         .into_iter()
         .map(|record| record.key())
         .collect();
-    let mains = main_coordinators(&db, &repository);
+    // Its one main coordinator can be on another computer, and then none here has the mark.
+    let main = remembered_mains(state, Some(&page_project_id))
+        .pop()
+        .map(|project| project.leads);
 
     // Scope agent mentions strictly to the publishing session's own project so a page URL can
     // never enumerate sessions from other projects on the computer.
@@ -142,7 +141,12 @@ fn build_mentions(
                 .unwrap_or_else(|| field(&session, "agentId"));
             let agent_name = read_runtime_text(&session, "agentName").unwrap_or_default();
             let coordinator = coordinators.contains(&(project_id.clone(), session_id.clone()));
-            let main_coordinator = coordinator && mains.get(&project_id) == Some(&session_id);
+            let main_coordinator = coordinator
+                && main.as_ref().is_some_and(|main| {
+                    main.server_id == *server_id
+                        && main.project_id == project_id
+                        && main.session_id == session_id
+                });
             let active_at = {
                 let last = field(&session, "lastActiveAt");
                 if last.is_empty() {

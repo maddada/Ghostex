@@ -183,8 +183,11 @@ impl GhostexGpuiApp {
                 machine_id: storage_id,
                 // Its projects only: a project's session groups, which follow it in the
                 // collection's ids, keep their own collapse.
-                group_ids: ghostex_gx_core::toggle_all_project_ids(
-                    &self.sidebar_collection_group_ids(collection_id),
+                group_ids: ghostex_gx_core::foldable_project_ids(
+                    ghostex_gx_core::collection_groups(
+                        &self.gx_store.sidebar_list.view().groups,
+                        &self.sidebar_collection_group_ids(collection_id),
+                    ),
                 ),
             })),
             _ => None,
@@ -253,14 +256,7 @@ impl GhostexGpuiApp {
 impl GhostexGpuiApp {
     /// The projects the machine draws, which Collapse All and Expand Previous act on, without their session groups.
     fn sidebar_drawn_project_group_ids(&self) -> Vec<String> {
-        ghostex_gx_core::toggle_all_project_ids(
-            self.gx_store
-                .sidebar_list
-                .view()
-                .groups
-                .iter()
-                .map(|group| &group.core.group_id),
-        )
+        ghostex_gx_core::foldable_project_ids(self.gx_store.sidebar_list.view().groups.iter())
     }
 
     /// The `<section key>:<collection id>` a collection's own state is stored under.
@@ -325,7 +321,7 @@ impl GhostexGpuiApp {
                     .unwrap_or_default(),
             })
             .filter_map(|group_id| view.group(&group_id))
-            .filter(|group| !group.core.collapsed)
+            .filter(|group| !group.is_folded())
             .flat_map(|group| {
                 group
                     .core

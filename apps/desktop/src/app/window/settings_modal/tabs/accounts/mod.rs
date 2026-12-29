@@ -386,12 +386,16 @@ impl AccountsTab {
         self.pending_reconnect = None;
         match account {
             // A Cursor, Antigravity or Copilot account signs in through its own flow (its Sign in again).
-            Some(account) if account.usage_only() => {
-                self.start_usage_sign_in(&account.provider(), Some(account.id()), cx)
-            }
+            Some(account) if account.usage_only() => self.reconnect_usage_account(&account, cx),
             Some(account) => self.start_reconnect(&account, cx),
             None => {}
         }
+    }
+
+    /// The computer the page shows, for an answer to check that it still does when it arrives:
+    /// one that was asked for on the computer shown before is dropped.
+    pub(crate) fn shown_computer(&self, cx: &App) -> Option<String> {
+        self.client.read(cx).machine().map(str::to_string)
     }
 
     /// The saved name of the remote machine the page shows, `None` for this computer.
@@ -420,7 +424,11 @@ impl AccountsTab {
             self.duplicate = None;
             self.connected = None;
             self.flows.clear();
-            self.cli_login = None;
+            self.leave_cli_login_step(cx);
+            // Each computer has an Antigravity sign-in of its own.
+            self.usage_sign_in = None;
+            self.antigravity_sign_in = None;
+            self.antigravity_looked = None;
             self.install_then_sign_in.clear();
             self.editors.clear();
             self.setups.clear();
