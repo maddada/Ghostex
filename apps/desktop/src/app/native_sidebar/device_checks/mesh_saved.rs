@@ -10,9 +10,9 @@ use crate::app::{
     },
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{LazyLock, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What a computer that was taken out reads.
@@ -44,6 +44,8 @@ pub(super) struct Saved {
 #[derive(Default)]
 struct Run {
     connected: HashSet<String>,
+    /// When the user last connected each.
+    clicked: HashMap<String, Instant>,
     uninvited: HashSet<String>,
 }
 
@@ -56,6 +58,22 @@ fn run() -> std::sync::MutexGuard<'static, Run> {
 /// The user added or connected `machine` here. Every way of adding one in this app says so: an
 /// entry nobody said it of came by itself.
 pub(crate) fn connected_here(machine: &str, cx: &gpui::App) {
+    connected_at(machine, Instant::now(), cx);
+}
+
+/// As [`connected_here`], with a click at `clicked`.
+pub(super) fn connected_at(machine: &str, clicked: Instant, cx: &gpui::App) {
+    run().clicked.insert(machine.to_owned(), clicked);
+    known_here(machine, cx);
+}
+
+/// Whether the user connected `machine` here after `since`.
+pub(super) fn connected_since(machine: &str, since: Instant) -> bool {
+    run().clicked.get(machine).is_some_and(|at| *at > since)
+}
+
+/// `machine` is one the user added, whenever that was.
+pub(super) fn known_here(machine: &str, cx: &gpui::App) {
     {
         let mut run = run();
         run.uninvited.remove(machine);

@@ -28,6 +28,7 @@ use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
     owner_security::mesh_sign::{MeshNote, MeshSigner, Wanted, change_mesh_note, mesh_note},
 };
+use futures::future::{Either, select};
 use ghostex_gx_protocol::approval::APPROVAL_ID_PARAM;
 use ghostex_pair_route::{
     mesh::{Access, Bundle, Listed, Member, MemberId, Mesh, NEW_MEMBER_ACCESS_ON, Record},
@@ -49,8 +50,9 @@ pub(super) type Target = Option<GpuiRemoteGxserverRequestTarget>;
 /// that they came too late.
 static ADDING: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
 
-/// How long a removal waits for a computer that is just being brought in.
-const ENDS_WITHIN: Duration = Duration::from_secs(50);
+/// How long a removal waits for a computer that is just being brought in, and for the key store.
+const ENDS_WITHIN: Duration = Duration::from_secs(45);
+const KEYS_WITHIN: Duration = Duration::from_secs(8);
 
 /// One turn at a time for each computer that is being brought in: a click and the round that runs
 /// when it connects may both start, and a computer keeps only the newest place it was asked for.
@@ -589,30 +591,36 @@ pub(super) async fn end_bringing_in(
         let its = (machine.is_some() && w.machine == machine) || server.as_ref() == Some(&w.server);
         its && w.at <= before
     };
-    let ended = async {
-        let _adding = ADDING.lock().await;
-        let ended = executor.spawn(async move {
-            let Err(error) = change_mesh_note(|note| note.wanted.retain(|w| !gone(w))) else {
-                return Ok(());
-            };
-            match mesh_note() {
-                Ok(note) if note.wanted.iter().any(&gone) => Err(error),
-                Ok(_) => Ok(()),
-                // Without the key store nothing can be brought in either, and a removal has to go on.
-                Err(_) => {
-                    log::warn!("could not end bringing in a computer that is removed: {error}");
-                    Ok(())
-                }
-            }
-        });
-        ended.await
-    };
-    // Nothing goes on waiting after that.
     let limit = executor.timer(ENDS_WITHIN);
-    match futures::future::select(Box::pin(ended), Box::pin(limit)).await {
-        futures::future::Either::Left((ended, _)) => ended,
-        futures::future::Either::Right(_) => Err("it took too long. Try again.".to_owned()),
-    }
+    let adding = match select(Box::pin(ADDING.lock()), Box::pin(limit)).await {
+        Either::Left((adding, _)) => adding,
+        Either::Right(_) => return Err("it took too long. Try again.".to_owned()),
+    };
+    let ended = executor.spawn(async move {
+        let Err(error) = change_mesh_note(|note| note.wanted.retain(|w| !gone(w))) else {
+            return Ok(());
+        };
+        match mesh_note() {
+            Ok(note) if note.wanted.iter().any(&gone) => Err(error),
+            Ok(_) => Ok(()),
+            // Without the key store nothing can be brought in either, and a removal has to go on.
+            Err(_) => {
+                log::warn!("could not end bringing in a computer that is removed: {error}");
+                Ok(())
+            }
+        }
+    });
+    let limit = executor.timer(KEYS_WITHIN);
+    let ended = match select(ended, limit).await {
+        Either::Left((ended, _)) => ended,
+        // The same goes for one that doesn't answer. The wish ends once it does.
+        Either::Right((_, ended)) => {
+            ended.detach();
+            Ok(())
+        }
+    };
+    drop(adding);
+    ended
 }
 
 impl Change {

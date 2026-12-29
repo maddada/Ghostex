@@ -3,7 +3,21 @@
 use super::mesh::{end_bringing_in, look, now_ms};
 #[cfg(not(ghostex_web))]
 use super::mesh_answer::No;
+#[cfg(not(ghostex_web))]
+use super::mesh_saved::connected_since;
 use super::*;
+#[cfg(not(ghostex_web))]
+use crate::app::owner_security::re_added::{another_saved_with, first_server_id};
+#[cfg(not(ghostex_web))]
+use std::time::Instant;
+
+/// What a removal can't say for certain ended, or knows didn't.
+#[cfg(not(ghostex_web))]
+#[derive(Clone, Copy)]
+enum StillIn {
+    Yes,
+    Maybe,
+}
 
 pub(super) struct Remove {
     machine: Value,
@@ -215,27 +229,32 @@ impl GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     fn end_then_forget(&mut self, id: String, cx: &mut Context<Self>) {
         let checks = &self.native_sidebar.checks;
-        let server = server_id(checks, &id)
-            .or_else(|| direct_row(checks, &id)?["serverId"].as_str())
-            .map(str::to_owned)
-            .or_else(|| crate::app::owner_security::re_added::first_server_id(&id));
-        No::to_removed(server.as_deref(), Some(&id)).say(cx);
+        let says = server_id(checks, &id).or_else(|| direct_row(checks, &id)?["serverId"].as_str());
+        // Only while it is certain which computer this is.
+        let server = first_server_id(&id).filter(|first| says.is_none_or(|says| says == first));
+        // Saved twice, the other entry may still be wanted.
+        let its_own = server.clone();
+        let its_own = its_own.filter(|server| another_saved_with(server, &id).is_none());
+        No::to_removed(its_own.as_deref(), Some(&id)).say(cx);
         self.main_card_without_removed(cx);
-        let before = now_ms();
+        let (pressed, before) = (Instant::now(), now_ms());
         let executor = cx.background_executor().clone();
         cx.spawn(async move |app, cx| {
-            let ended = end_bringing_in(&executor, Some(id.clone()), server.clone(), before).await;
-            let still_in = match &server {
-                Some(server) if ended.is_ok() => {
-                    let now = look(&executor, true).await;
-                    now.is_ok_and(|now| now.has(server))
+            let ended = end_bringing_in(&executor, Some(id.clone()), its_own, before).await;
+            let still_in = match (&server, ended) {
+                (_, Err(why)) => {
+                    log::warn!("a connect still runs while its computer is removed: {why}");
+                    Some(StillIn::Maybe)
                 }
-                _ => false,
+                (Some(server), Ok(())) => {
+                    let now = look(&executor, true).await;
+                    now.is_ok_and(|now| now.has(server)).then_some(StillIn::Yes)
+                }
+                (None, Ok(())) => None,
             };
             let _ = app.update(cx, |app, cx| {
-                if let Err(error) = &ended {
-                    log::warn!("a computer wasn't removed: {error}");
-                    return app.finish_forgetting(&id, false, false, cx);
+                if connected_since(&id, pressed) {
+                    return app.stays_saved(&id, cx);
                 }
                 // Also when the page was closed meanwhile: the user confirmed it.
                 let mut list = saved();
@@ -253,8 +272,31 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// The user connected `id` again while its removal still ran.
     #[cfg(not(ghostex_web))]
-    fn finish_forgetting(&mut self, id: &str, ok: bool, still_in: bool, cx: &mut Context<Self>) {
+    fn stays_saved(&mut self, id: &str, cx: &mut Context<Self>) {
+        let checks = &mut self.native_sidebar.checks;
+        if let Some(remove) = checks
+            .removal
+            .take_if(|r| r.saving && r.machine["id"] == id)
+        {
+            let stays = format!(
+                "{} was connected again meanwhile, so it stays.",
+                remove.name
+            );
+            checks.notice = Some(stays);
+            cx.notify();
+        }
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn finish_forgetting(
+        &mut self,
+        id: &str,
+        ok: bool,
+        still_in: Option<StillIn>,
+        cx: &mut Context<Self>,
+    ) {
         let c = &mut self.native_sidebar.checks;
         let Some(remove) = c
             .removal
@@ -265,9 +307,15 @@ impl GhostexGpuiApp {
         };
         if ok {
             let mut notice = format!("Removed {} from this computer.", remove.name);
-            if still_in {
-                notice += " It is still one of your connected computers. To take it out, choose Remove… in its ⋯ menu.";
-            }
+            notice += match still_in {
+                Some(StillIn::Yes) => {
+                    " It is still one of your connected computers. To take it out, choose Remove… in its ⋯ menu."
+                }
+                Some(StillIn::Maybe) => {
+                    " It was still connecting, so it may show up among your connected computers. To take it out, choose Remove… in its ⋯ menu."
+                }
+                None => "",
+            };
             c.notice = Some(notice);
             c.removal = None;
             c.stale = true;

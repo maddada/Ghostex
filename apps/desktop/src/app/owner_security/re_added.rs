@@ -120,6 +120,19 @@ pub(crate) fn first_server_id(machine_id: &str) -> Option<String> {
     first_registration(machine_id).map(|first| first.server_id)
 }
 
+/// Another entry in Settings > Devices that first registered with `server_id`: the same computer
+/// saved twice, or two that share an id.
+pub(crate) fn another_saved_with(server_id: &str, machine_id: &str) -> Option<String> {
+    let saved = configured_machine_ids()?;
+    with_first_ids(|ids| {
+        let mut all = ids?.iter();
+        all.find(|(id, first)| {
+            first.server_id == server_id && *id != machine_id && saved.contains(*id)
+        })
+        .map(|(id, _)| id.clone())
+    })
+}
+
 /// The machine ids in Settings > Devices now; `None` when the settings say nothing about remote
 /// machines (not read yet), so nothing counts as removed.
 pub(crate) fn configured_machine_ids() -> Option<HashSet<String>> {

@@ -210,6 +210,8 @@ mod tests {
         wish_in(&mut note, saved_as("a", 4), before, &noes);
         assert!(note.wanted.is_empty());
         wish_in(&mut note, saved_as("b", 4), before, &noes);
+        // Saved twice, only the removed entry's wish ends.
+        no.end(&mut note, 5);
         assert_eq!(servers(&note), ["Sa"]);
         // A click after the removal counts, also when the removal gets to its note later.
         wish_in(&mut note, saved_as("a", 6), after, &noes);

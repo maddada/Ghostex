@@ -9,7 +9,9 @@
 //! never count: they are on the card, or wait in Settings › Devices.
 use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, look};
 use super::mesh_easy::is_setting_up;
-use super::mesh_saved::{DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_here};
+use super::mesh_saved::{
+    DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_at, connected_here, known_here,
+};
 use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
@@ -243,7 +245,7 @@ impl GhostexGpuiApp {
                 let mut off: Vec<String> = vec![];
                 for one in &joined {
                     if let Ok(Came::In(went_off)) = &one.done {
-                        connected_here(&one.machine, cx);
+                        known_here(&one.machine, cx);
                         off.extend(went_off.iter().cloned());
                     }
                 }
@@ -396,7 +398,7 @@ impl GhostexGpuiApp {
     ) {
         self.main_card.connecting(machine_id);
         if let Some(pressed) = asking_key.and_then(take_approved) {
-            connected_here(machine_id, cx);
+            connected_at(machine_id, pressed, cx);
             self.join_once_registered(machine_id, Some(pressed), cx);
         } else {
             came_by_itself(machine_id, cx);
