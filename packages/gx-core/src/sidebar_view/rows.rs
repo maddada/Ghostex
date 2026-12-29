@@ -500,6 +500,13 @@ pub(crate) fn session_row(
         is_coordinator,
         is_main_coordinator: session.is_main_coordinator
             && session.coordinator_role.as_deref() == Some("coordinator"),
+        is_computers_main: context
+            .store
+            .loaded(&key.machine)
+            .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
+            .is_some_and(|own| {
+                own.is_main_coordinator && own.coordinator_role.as_deref() == Some("coordinator")
+            }),
         last_message: session
             .last_message
             .as_ref()
