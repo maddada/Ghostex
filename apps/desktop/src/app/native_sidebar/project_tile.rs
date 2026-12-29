@@ -7,10 +7,11 @@
 
 use crate::app::window::native_modal_kit::modal_icon;
 use crate::app::window::space_editor_modal::project_icon_asset;
+use crate::data_url_image::sharp_picture;
 use ghostex_gx_protocol::{ProjectIconTile, project_letter};
 use gpui::{
     AnyElement, BoxShadow, FontWeight, Hsla, IntoElement as _, ParentElement as _, Styled as _,
-    div, img, linear_color_stop, linear_gradient, point, px, rgb,
+    div, linear_color_stop, linear_gradient, point, px, rgb,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -62,14 +63,27 @@ pub(crate) fn project_icon_element(
 ///
 /// CDXC:Icons 2026-12-25 DECISION:
 /// User: "i want the generated image icons to always be shown with the same rounded square corners look please". A picture, chosen or found, sits in the letters' own rounded square, whose glass shows through a see-through one. gxserver cuts a wide or tall picture square (server/src/project_icon/pictures.rs).
+///
+/// CDXC:Icons 2026-12-29 DECISION:
+/// User (Q3564, issue #3190): "give the images 1px margin around vs the square around them so they dont touch the borders". 1px in a sidebar row, and grown with the icon; only pictures, not letters and chosen icons.
 pub(crate) fn project_picture(image: Arc<gpui::Image>, light: bool, size: f32) -> AnyElement {
-    let inside = size - 2.0 * glass_line(size);
-    glass(light, size)
+    let line = glass_line(size);
+    let margin = size / ROW_SIZE;
+    let radius = glass_radius(size) * (size - 2.0 * (line + margin)) / size;
+    // Whole pixels of their own, so the margin is as wide on every side: the line as gpui rounds it.
+    let inset =
+        move |scale: f32| (line * scale - 0.5).ceil().max(1.0) + (margin * scale).round().max(1.0);
+    div()
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .child(glass(light, size))
         .child(
-            img(image)
-                .size(px(inside))
-                .flex_shrink_0()
-                .rounded(px(glass_radius(size) * inside / size)),
+            sharp_picture(image, radius, inset)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size(px(size)),
         )
         .into_any_element()
 }

@@ -1,5 +1,6 @@
 use super::project_tile::{ProjectMark, ROW_SIZE, project_icon_element};
 use crate::app::helpers::gpui_sidebar_command_icon_asset_path;
+use crate::data_url_image::sharp_picture;
 use gpui::{
     AnyElement, Bounds, Hsla, IntoElement, ParentElement, Pixels, Point, Styled, Window, div, px,
     rgb,
@@ -59,10 +60,9 @@ pub(crate) fn space_tile_mark(
             .into_any_element();
     }
     if let Some(image) = logo.and_then(super::images::sidebar_image) {
-        return gpui::img(image)
-            .size(px(SPACE_LOGO_SIZE * scale))
-            .rounded(px(4.0 * scale))
+        return div()
             .opacity(opacity)
+            .child(sharp_picture(image, 4.0 * scale, |_| 0.0).size(px(SPACE_LOGO_SIZE * scale)))
             .into_any_element();
     }
     if icon == ghostex_gx_protocol::SPACE_COLOR_TILE_ICON {
