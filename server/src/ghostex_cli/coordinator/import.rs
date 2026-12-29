@@ -145,13 +145,25 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             None => format!("{tag}: {title}"),
         }
     });
-    print_group(&result["forms"], "Inline question forms", |row| {
-        format!(
-            "{}: {}",
-            agents::text(row, "tag"),
-            agents::text(row, "title")
-        )
-    });
+    print_group(
+        &result["forms"],
+        "Question forms (each becomes a Live page)",
+        |row| {
+            let title = agents::text(row, "title");
+            let tags = row["tags"]
+                .as_array()
+                .map(|tags| tags.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+                .unwrap_or_default()
+                .join(", ");
+            match row["url"].as_str() {
+                Some(url) => format!("{tags}: [{title}]({url})"),
+                None if row["textMissing"] == true => {
+                    format!("{tags}: {title} (a to-do: its text can't be read back)")
+                }
+                None => format!("{tags}: {title}"),
+            }
+        },
+    );
     print_group(&result["pages"], "Live pages", |row| {
         let title = agents::text(row, "title");
         let kind = agents::text(row, "kind");

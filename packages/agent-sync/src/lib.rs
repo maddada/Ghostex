@@ -19,6 +19,9 @@ pub mod plan;
 pub mod pointer;
 pub mod scan;
 
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("ghostex-agent-sync");
+
 pub use apply::{apply, ApplyFailure, ApplyResult};
 pub use catalog::{agent_catalog, AgentKind, AgentSpec, InstructionKind, SOURCE_DIR_NAME};
 pub use plan::{

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::alive::{Alive, Look, QUESTION};
 use super::outbox::OutboxIn;
 use super::{EndReason, GOODBYE, NOT_STOPPED};
 
@@ -70,6 +71,7 @@ struct State {
     /// Set once Codex must be ended although nobody else ended it.
     end: Option<EndReason>,
     codex_ended: bool,
+    alive: Alive,
 }
 
 /// A request on its way to Codex.
@@ -87,6 +89,8 @@ enum CallKind {
     /// The router's own question whose conversation this is.
     WhoseIs(String),
     LetsGo(String),
+    /// The router's own question whether Codex still answers.
+    StillThere,
     Other,
 }
 
@@ -311,6 +315,7 @@ impl Router {
             return false;
         };
         self.change(|state, follow_up| {
+            state.alive.said_something();
             if message.get("method").is_some() {
                 state.sent_by_codex(message, follow_up);
             } else {
@@ -423,6 +428,25 @@ impl Router {
         }
         drop(state);
         self.changed.notify_all();
+    }
+
+    /// Called twice a second or so, `passed` after the last time; says whether Codex is to be asked if
+    /// it still answers ([`Self::ask_if_there`]).
+    pub(super) fn look_whether_alive(&self, passed: Duration) -> bool {
+        let mut state = self.state();
+        match state.alive.look(passed) {
+            Look::Fine => false,
+            Look::Ask => true,
+            Look::Frozen => {
+                state.end.get_or_insert(EndReason::Frozen);
+                false
+            }
+        }
+    }
+
+    /// Waits as long as Codex reads nothing.
+    pub(super) fn ask_if_there(&self) {
+        self.own_call(QUESTION, json!({ "limit": 1 }), CallKind::StillThere);
     }
 
     /// Why Codex has to be ended, once it has to.
@@ -579,6 +603,8 @@ impl State {
         let Some(call) = answer["id"].as_u64().and_then(|id| self.calls.remove(&id)) else {
             return;
         };
+        self.alive
+            .answered(matches!(call.kind, CallKind::StillThere));
         let Some(host) = call.host else {
             match call.kind {
                 CallKind::WhoseIs(thread) => self.told_whose(thread, &answer, follow_up),
@@ -616,7 +642,8 @@ impl State {
                     }
                 }
             }
-            CallKind::WhoseIs(_) | CallKind::LetsGo(_) | CallKind::Other => {}
+            CallKind::WhoseIs(_) | CallKind::LetsGo(_) | CallKind::StillThere | CallKind::Other => {
+            }
         }
         answer["id"] = call.id;
         self.tell(host, &answer);

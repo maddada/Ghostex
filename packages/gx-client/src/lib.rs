@@ -28,6 +28,9 @@ mod socket;
 mod ureq_loopback;
 mod worker;
 
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("ghostex-gx-client");
+
 pub use crate::client::{GxClient, StartError};
 pub use crate::config::{
     GxClientConfig, FORCED_RESUBSCRIBE_INTERVAL, HEALTHY_STREAM_DURATION, RECONNECT_LADDER_MS,

@@ -27,13 +27,7 @@ pub(crate) struct ClaudeSlot {
 /// as cswap does), `~/.claude-swap-backup` elsewhere.
 pub(crate) fn swap_root(home: &Path) -> PathBuf {
     if cfg!(target_os = "linux") {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .map(|p| match p.strip_prefix("~") {
-                Ok(rest) => home.join(rest),
-                Err(_) => p,
-            })
-            .filter(|p| p.is_absolute())
+        ghostex_paths::env_dir_for_home_expanding_tilde(home, "XDG_DATA_HOME")
             .unwrap_or_else(|| home.join(".local/share"))
             .join("claude-swap")
     } else {
