@@ -17,9 +17,14 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSAttributedString, NSData, NSDictionary, NSRange, NSRect, NSSize, NSString,
 };
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const POLL_EVERY: Duration = Duration::from_millis(250);
+/// Most a viewer clipboard write waits if the clipboard thread is held on a macOS permission
+/// question or a slow pasteboard promise, so mouse and keyboard input stay live.
+const WRITE_WAIT: Duration = Duration::from_secs(1);
 
 /// Clipboard contents exchanged with clients.
 pub enum ClipContent {
@@ -40,16 +45,43 @@ pub struct ClipboardMode {
 
 #[derive(Default)]
 struct ClipState {
-    /// Pasteboard change count after our own last write (not echoed back to clients).
-    own_change: isize,
+    /// Monotonic sequence number of the newest write handed to the clipboard thread.
+    latest_seq: u64,
+    /// Pending write waiting for the clipboard thread; a newer write replaces an older one so a
+    /// late write can never overwrite a newer one.
+    pending: Option<(u64, ClipContent)>,
+    /// Highest sequence number the clipboard thread has finished applying.
+    applied_seq: u64,
 }
 
-/// Sets the Mac's clipboard; returns once it holds the new contents, so a paste
-/// shortcut injected right afterwards pastes them.
+impl ClipState {
+    fn queue_write(&mut self, content: ClipContent) -> u64 {
+        self.latest_seq += 1;
+        let seq = self.latest_seq;
+        self.pending = Some((seq, content));
+        seq
+    }
+
+    fn cancel_if_still_pending(&mut self, seq: u64) -> bool {
+        if self.pending.as_ref().is_some_and(|(s, _)| *s == seq) {
+            self.pending = None;
+            return true;
+        }
+        false
+    }
+
+    fn mark_applied(&mut self, seq: u64) {
+        self.applied_seq = self.applied_seq.max(seq);
+    }
+}
+
+/// Sets the Mac's clipboard; returns once it holds the new contents (or after `WRITE_WAIT` if a
+/// clipboard read is held on a macOS prompt), so a paste shortcut injected right afterwards pastes
+/// them without freezing mouse and keyboard input.
 #[derive(Clone)]
 pub struct ClipboardHandle {
-    hub: Arc<Hub>,
     state: Arc<Mutex<ClipState>>,
+    wake: Arc<Condvar>,
     to_server: bool,
 }
 
@@ -58,42 +90,16 @@ impl ClipboardHandle {
         if !self.to_server {
             return;
         }
-        // Ghostex: `NSPasteboard.generalPasteboard` is not thread-safe; keep every read and write
-        // serialized on the main queue (`dispatch_main` in lib.rs) inside an autorelease pool.
-        let state = &self.state;
-        dispatch2::run_on_main(|_| {
-            objc2::rc::autoreleasepool(|_| {
-                let pb = NSPasteboard::generalPasteboard();
-                pb.clearContents();
-                match &content {
-                    ClipContent::Text(t) => {
-                        unsafe {
-                            pb.setString_forType(&NSString::from_str(t), NSPasteboardTypeString)
-                        };
-                    }
-                    ClipContent::Rich { text, html } => {
-                        unsafe {
-                            pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString);
-                            // Without this a Mac app takes the bytes for Latin-1.
-                            let html = format!("<meta charset=\"utf-8\">{html}");
-                            pb.setString_forType(&NSString::from_str(&html), NSPasteboardTypeHTML);
-                        }
-                    }
-                    ClipContent::Image(png) => {
-                        let data = NSData::with_bytes(png);
-                        unsafe { pb.setData_forType(Some(&data), NSPasteboardTypePNG) };
-                        // Many Mac apps only read TIFF images from the pasteboard.
-                        if let Some(tiff) = NSBitmapImageRep::imageRepWithData(&data)
-                            .and_then(|rep| rep.TIFFRepresentation())
-                        {
-                            unsafe { pb.setData_forType(Some(&tiff), NSPasteboardTypeTIFF) };
-                        }
-                    }
-                }
-                state.lock().own_change = pb.changeCount();
-            });
-        });
-        self.hub.viewer_copied();
+        let mut st = self.state.lock();
+        let seq = st.queue_write(content);
+        self.wake.notify_all();
+        let deadline = Instant::now() + WRITE_WAIT;
+        while st.applied_seq < seq {
+            if self.wake.wait_until(&mut st, deadline).timed_out() {
+                st.cancel_if_still_pending(seq);
+                break;
+            }
+        }
     }
 }
 
@@ -110,9 +116,10 @@ pub fn spawn(
     mode: ClipboardMode,
 ) -> Result<ClipboardHandle, String> {
     let state = Arc::new(Mutex::new(ClipState::default()));
+    let wake = Arc::new(Condvar::new());
     let handle = ClipboardHandle {
-        hub: hub.clone(),
         state: state.clone(),
+        wake: wake.clone(),
         to_server: mode.to_server,
     };
     if !super::show_cursor() {
@@ -122,10 +129,14 @@ pub fn spawn(
             .spawn(move || cursor_loop(h))
             .unwrap();
     }
-    if mode.to_client {
+    // Ghostex: all `NSPasteboard` and `NSAttributedString` calls stay serialized on this single
+    // dedicated thread (not the main dispatch queue, so a held read never stalls `layout_map` or
+    // remote mouse/keyboard input).
+    if mode.to_client || mode.to_server {
+        let to_client = mode.to_client;
         std::thread::Builder::new()
             .name("clipboard".into())
-            .spawn(move || clipboard_loop(hub, state))
+            .spawn(move || clipboard_loop(hub, state, wake, to_client))
             .unwrap();
     }
     Ok(handle)
@@ -185,57 +196,114 @@ enum ReadClipboard {
     Picture(Vec<u8>),
 }
 
-fn read_clipboard_on_main(seen: &mut isize, state: &Mutex<ClipState>) -> Option<ReadClipboard> {
-    dispatch2::run_on_main(|_| {
-        objc2::rc::autoreleasepool(|_| unsafe {
-            let pb = NSPasteboard::generalPasteboard();
-            let n = pb.changeCount();
-            if n == *seen {
+fn write_pasteboard(pb: &NSPasteboard, content: &ClipContent) {
+    pb.clearContents();
+    match content {
+        ClipContent::Text(t) => {
+            unsafe { pb.setString_forType(&NSString::from_str(t), NSPasteboardTypeString) };
+        }
+        ClipContent::Rich { text, html } => {
+            unsafe {
+                pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString);
+                // Without this a Mac app takes the bytes for Latin-1.
+                let html = format!("<meta charset=\"utf-8\">{html}");
+                pb.setString_forType(&NSString::from_str(&html), NSPasteboardTypeHTML);
+            }
+        }
+        ClipContent::Image(png) => {
+            let data = NSData::with_bytes(png);
+            unsafe { pb.setData_forType(Some(&data), NSPasteboardTypePNG) };
+            // Many Mac apps only read TIFF images from the pasteboard.
+            if let Some(tiff) =
+                NSBitmapImageRep::imageRepWithData(&data).and_then(|rep| rep.TIFFRepresentation())
+            {
+                unsafe { pb.setData_forType(Some(&tiff), NSPasteboardTypeTIFF) };
+            }
+        }
+    }
+}
+
+fn read_pasteboard(pb: &NSPasteboard, seen: &mut isize) -> Option<ReadClipboard> {
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let n = pb.changeCount();
+        if n == *seen {
+            return None;
+        }
+        *seen = n;
+        let types = pb.types()?;
+        if hidden_types(&types) {
+            return None;
+        }
+        if has_type(&types, NSPasteboardTypeString) {
+            let s = pb.stringForType(NSPasteboardTypeString)?;
+            let text = s.to_string();
+            if text.is_empty() {
                 return None;
             }
-            *seen = n;
-            if state.lock().own_change == n {
-                return None;
-            }
-            let types = pb.types()?;
-            if hidden_types(&types) {
-                return None;
-            }
-            if has_type(&types, NSPasteboardTypeString) {
-                let s = pb.stringForType(NSPasteboardTypeString)?;
-                let text = s.to_string();
-                if text.is_empty() {
-                    return None;
-                }
-                let html = formatted(&pb, &types);
-                // Something else was copied meanwhile, a password maybe: the next look takes it.
-                return (pb.changeCount() == n).then_some(ReadClipboard::Text { text, html });
-            }
-            let png = if has_type(&types, NSPasteboardTypePNG) {
-                pb.dataForType(NSPasteboardTypePNG)
-            } else if has_type(&types, NSPasteboardTypeTIFF) {
-                pb.dataForType(NSPasteboardTypeTIFF).and_then(|tiff| {
-                    NSBitmapImageRep::imageRepWithData(&tiff)?.representationUsingType_properties(
-                        NSBitmapImageFileType::PNG,
-                        &NSDictionary::new(),
-                    )
-                })
-            } else {
-                None
-            }?;
-            let data = png.to_vec();
-            (pb.changeCount() == n).then_some(ReadClipboard::Picture(data))
-        })
+            let html = formatted(pb, &types);
+            // Something else was copied meanwhile, a password maybe: the next look takes it.
+            return (pb.changeCount() == n).then_some(ReadClipboard::Text { text, html });
+        }
+        let png = if has_type(&types, NSPasteboardTypePNG) {
+            pb.dataForType(NSPasteboardTypePNG)
+        } else if has_type(&types, NSPasteboardTypeTIFF) {
+            pb.dataForType(NSPasteboardTypeTIFF).and_then(|tiff| {
+                NSBitmapImageRep::imageRepWithData(&tiff)?.representationUsingType_properties(
+                    NSBitmapImageFileType::PNG,
+                    &NSDictionary::new(),
+                )
+            })
+        } else {
+            None
+        }?;
+        let data = png.to_vec();
+        (pb.changeCount() == n).then_some(ReadClipboard::Picture(data))
     })
 }
 
-fn clipboard_loop(hub: Arc<Hub>, state: Arc<Mutex<ClipState>>) {
-    let mut seen = dispatch2::run_on_main(|_| {
-        objc2::rc::autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount())
-    });
+fn clipboard_loop(
+    hub: Arc<Hub>,
+    state: Arc<Mutex<ClipState>>,
+    wake: Arc<Condvar>,
+    to_client: bool,
+) {
+    let pb = NSPasteboard::generalPasteboard();
+    let mut seen = objc2::rc::autoreleasepool(|_| pb.changeCount());
+    let mut next_poll = Instant::now() + POLL_EVERY;
     loop {
-        std::thread::sleep(Duration::from_millis(250));
-        match read_clipboard_on_main(&mut seen, &state) {
+        let pending = {
+            let mut st = state.lock();
+            loop {
+                if let Some(write) = st.pending.take() {
+                    break Some(write);
+                }
+                if !to_client {
+                    wake.wait(&mut st);
+                    continue;
+                }
+                if wake.wait_until(&mut st, next_poll).timed_out() {
+                    break None;
+                }
+            }
+        };
+        if let Some((seq, content)) = pending {
+            objc2::rc::autoreleasepool(|_| {
+                write_pasteboard(&pb, &content);
+                seen = pb.changeCount();
+            });
+            {
+                let mut st = state.lock();
+                st.mark_applied(seq);
+                wake.notify_all();
+            }
+            hub.viewer_copied();
+            continue;
+        }
+        next_poll = Instant::now() + POLL_EVERY;
+        if !to_client {
+            continue;
+        }
+        match read_pasteboard(&pb, &mut seen) {
             Some(ReadClipboard::Text { text, html }) => {
                 hub.send_copied_text(&text, html.as_deref());
             }
@@ -342,4 +410,33 @@ fn render(image: &objc2_app_kit::NSImage, scale: f64) -> Option<(usize, usize, V
         }
     }
     Some((w, h, px))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newer_write_replaces_pending_and_late_timeout_never_drops_it() {
+        let mut st = ClipState::default();
+        let first = st.queue_write(ClipContent::Text("old".into()));
+        let second = st.queue_write(ClipContent::Text("new".into()));
+        assert_eq!(first, 1);
+        assert_eq!(second, 2);
+        // The first write timing out must not discard the newer pending write.
+        assert!(!st.cancel_if_still_pending(first));
+        let (seq, content) = st.pending.take().expect("newer write still queued");
+        assert_eq!(seq, second);
+        assert!(matches!(content, ClipContent::Text(ref t) if t == "new"));
+        st.mark_applied(seq);
+        assert_eq!(st.applied_seq, second);
+    }
+
+    #[test]
+    fn timed_out_write_is_cancelled_so_it_never_runs_late() {
+        let mut st = ClipState::default();
+        let seq = st.queue_write(ClipContent::Text("stale".into()));
+        assert!(st.cancel_if_still_pending(seq));
+        assert!(st.pending.is_none());
+    }
 }

@@ -24,30 +24,31 @@ int64_t GhostexGpuiLocalClipboardMark(void) {
   }
 }
 
-/* Keeps the child copy of Ghostex out of the Dock and app switcher if AppKit connects to WindowServer. */
-void GhostexGpuiLocalClipboardPrepareHelper(void) {
-  @autoreleasepool {
-    [[NSApplication sharedApplication]
-        setActivationPolicy:NSApplicationActivationPolicyProhibited];
-  }
-}
-
-static BOOL GhostexPasteboardAlwaysDenied(NSPasteboard *pasteboard) {
+/* macOS 15.4+ accessBehavior values (checked via selector so older SDKs compile):
+   0 = Default, 1 = Ask, 2 = AlwaysAllow, 3 = AlwaysDeny. */
+static NSInteger GhostexPasteboardAccessBehavior(NSPasteboard *pasteboard) {
   if (@available(macOS 15.4, *)) {
     SEL sel = @selector(accessBehavior);
     if ([pasteboard respondsToSelector:sel]) {
-      // NSPasteboardAccessBehaviorAlwaysDeny == 3 (checked via selector so older SDKs compile).
-      NSInteger behavior = ((NSInteger (*)(id, SEL))objc_msgSend)(pasteboard, sel);
-      return behavior == 3;
+      return ((NSInteger (*)(id, SEL))objc_msgSend)(pasteboard, sel);
     }
   }
-  return NO;
+  return 2;
 }
 
-static int GhostexTake(NSData *data, size_t most, int kind, GhostexLocalClipboardTake take,
-                       void *context) {
+static BOOL GhostexPasteboardAlwaysDenied(NSPasteboard *pasteboard) {
+  return GhostexPasteboardAccessBehavior(pasteboard) == 3;
+}
+
+static BOOL GhostexPasteboardMayAsk(NSPasteboard *pasteboard) {
+  NSInteger behavior = GhostexPasteboardAccessBehavior(pasteboard);
+  return behavior == 0 || behavior == 1;
+}
+
+static int GhostexTake(NSData *data, size_t most, int kind, int emptyKind,
+                       GhostexLocalClipboardTake take, void *context) {
   if (data.length == 0) {
-    return GhostexCopyNothing;
+    return emptyKind;
   }
   if (data.length > most) {
     return GhostexCopyTooLarge;
@@ -117,10 +118,13 @@ int GhostexGpuiLocalClipboardRead(size_t maxText, size_t maxPicture,
     if (GhostexPasteboardAlwaysDenied(pasteboard)) {
       return GhostexCopyNothing;
     }
+    // When macOS may prompt, stop after an empty/refused read instead of prompting five times;
+    // when access is already allowed, let the settle loop retry an app that declared the type first.
+    int emptyKind = GhostexPasteboardMayAsk(pasteboard) ? GhostexCopyNothing : GhostexCopyEmpty;
     if (hasString) {
       NSString *text = [pasteboard stringForType:NSPasteboardTypeString];
       NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
-      int kind = GhostexTake(utf8, maxText, GhostexCopyText, take, context);
+      int kind = GhostexTake(utf8, maxText, GhostexCopyText, emptyKind, take, context);
       if (kind == GhostexCopyText && takeFormatting != NULL && utf8.length < maxText) {
         size_t formattingBudget = maxText - utf8.length;
         NSData *html = GhostexReadFormatting(pasteboard, types, formattingBudget);
@@ -138,6 +142,6 @@ int GhostexGpuiLocalClipboardRead(size_t maxText, size_t maxPicture,
       NSBitmapImageRep *picture = tiff == nil ? nil : [NSBitmapImageRep imageRepWithData:tiff];
       png = [picture representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     }
-    return GhostexTake(png, maxPicture, GhostexCopyPicture, take, context);
+    return GhostexTake(png, maxPicture, GhostexCopyPicture, emptyKind, take, context);
   }
 }

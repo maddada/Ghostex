@@ -20,7 +20,7 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{Copied, Found, LOOK_EVERY, MAX_PICTURE, MAX_TEXT, picture_found, text_found};
 
@@ -31,6 +31,9 @@ const SETTLES_IN: Duration = Duration::from_millis(40);
 const SETTLE_TRIES: usize = 5;
 
 const RESTART_BACKOFF: Duration = Duration::from_secs(1);
+/// A helper only resets the restart count once it has stayed alive this long (its first frame
+/// arrives immediately on start).
+const HEALTHY_RUN: Duration = Duration::from_secs(30);
 const MAX_RESTARTS: usize = 3;
 
 const FRAME_NOTHING: u8 = 0;
@@ -40,7 +43,6 @@ const FRAME_TEXT: u8 = 3;
 const FRAME_PICTURE: u8 = 4;
 
 unsafe extern "C" {
-    fn GhostexGpuiLocalClipboardPrepareHelper();
     fn GhostexGpuiLocalClipboardMark() -> i64;
     fn GhostexGpuiLocalClipboardRead(
         max_text: usize,
@@ -137,6 +139,7 @@ pub(super) fn run(stop: &AtomicBool, found: &Sender<Found>, control: &HelperCont
             return;
         }
         let mut reader = BufReader::new(stdout);
+        let started_at = Instant::now();
         let mut saw_frame = false;
         let mut receiver_closed = false;
         loop {
@@ -166,7 +169,7 @@ pub(super) fn run(stop: &AtomicBool, found: &Sender<Found>, control: &HelperCont
         if stop.load(Ordering::Relaxed) || receiver_closed {
             return;
         }
-        if saw_frame {
+        if saw_frame && started_at.elapsed() >= HEALTHY_RUN {
             restarts = 0;
         } else {
             restarts += 1;
@@ -193,7 +196,6 @@ pub(crate) fn run_mac_helper_instead_of_app() {
     if spawn_stdin_exit_watcher().is_err() {
         unsafe { libc::_exit(1) };
     }
-    unsafe { GhostexGpuiLocalClipboardPrepareHelper() };
     watch_on_main_thread(&mut out);
     unsafe { libc::_exit(0) };
 }
