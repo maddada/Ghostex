@@ -830,6 +830,17 @@ impl Scene {
         self.relayout(true);
     }
 
+    /// Ends a gap drag whose pointer is no longer holding it because something opened: a moved
+    /// gap settles where it is, one that never moved is dropped without blurring, so the opener
+    /// decides where the focus goes.
+    pub(crate) fn resize_drop(&mut self) {
+        if self.resized {
+            self.resize_end();
+        } else {
+            self.resize = None;
+        }
+    }
+
     /// The last bit of a gap's way in a lane that scrolls, where it was let go.
     fn settle_gap(&mut self, left: usize, right: usize) {
         let limits = Room::of(self.view.w);
