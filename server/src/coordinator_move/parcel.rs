@@ -194,6 +194,7 @@ pub(super) fn pack(
                 &held,
             ),
             images: Vec::new(),
+            paused: false,
         });
     }
     let typed =
@@ -294,7 +295,10 @@ pub(super) fn seal(
         "questions": KEPT_WITH_THE_CHAT.map(|name| runtime.get(name)),
         "needsYou": runtime.get(crate::session_needs_you::RUNTIME_KEY),
         "held": held,
-        "queue": queue.iter().map(|prompt| (&prompt.text, &prompt.image_paths)).collect::<Vec<_>>(),
+        "queue": queue
+            .iter()
+            .map(|prompt| (&prompt.text, &prompt.image_paths, prompt.paused))
+            .collect::<Vec<_>>(),
         "reminders": crate::automations::pending_reminders(db, &key.0, &key.1)?,
         "pages": crate::joined_chat::open_asks::open_page_ids(state, db, key),
         "transcript": transcript,

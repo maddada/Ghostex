@@ -396,6 +396,8 @@ struct Late {
     id: String,
     text: String,
     images: Vec<String>,
+    /// The user paused it.
+    paused: bool,
     /// It isn't sent: it is what the box held before this, when it holds something else now.
     instead_of: Option<Option<String>>,
 }
@@ -412,6 +414,7 @@ fn late_messages(state: &AppState, db: &Connection, row: &Move) -> Result<Vec<La
             id: prompt.id,
             text: prompt.text,
             images: prompt.image_paths,
+            paused: prompt.paused,
             instead_of: None,
         })
         .collect();
@@ -422,6 +425,7 @@ fn late_messages(state: &AppState, db: &Connection, row: &Move) -> Result<Vec<La
             id: format!("typed:{}", parcel::hash(text.as_bytes())),
             text,
             images: Vec::new(),
+            paused: false,
             instead_of: Some(packed.typed),
         });
     }
@@ -453,7 +457,7 @@ pub(super) fn mail(state: &AppState, db: &Connection, move_id: &str) -> Result<V
                 }
             }
             json!({
-                "id": late.id, "text": text, "images": images,
+                "id": late.id, "text": text, "images": images, "paused": late.paused,
                 "typed": late.instead_of.is_some(), "insteadOf": late.instead_of.flatten(),
             })
         })

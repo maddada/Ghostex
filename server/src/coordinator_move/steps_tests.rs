@@ -270,6 +270,54 @@ fn a_message_that_comes_on_the_way_follows_once() {
 }
 
 #[test]
+fn a_paused_message_waits_there_too() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let pause = |text: &str| {
+        let db = old.db();
+        let queue = crate::session_chat_queue::read_snapshot(&db, &here.0, &here.1);
+        let queue = queue.expect("queue").queue;
+        let prompt = queue.iter().find(|prompt| prompt.text == text);
+        let id = &prompt.expect("in the queue").id;
+        crate::session_chat_queue::set_prompt_paused(&db, &here.0, &here.1, id, true)
+            .expect("paused");
+    };
+    old.queue(&here, "Not yet: sell it");
+    let stale = old.pack(&here, &new);
+    let there = place(&new.receive(&stale).expect("received"));
+    pause("Not yet: sell it");
+    assert!(
+        old.let_go(&stale, &there).is_err(),
+        "it was packed as one to send"
+    );
+    durable::write(&old.db(), |step| ledger::end(step, &stale.move_id)).expect("ended");
+
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    old.queue(&here, "Late, and not yet");
+    pause("Late, and not yet");
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    let mail = leaving::mail(&old.state, &old.db(), &parcel.move_id).expect("mail");
+    arriving::deliver(&new.state, &new.db(), &parcel.move_id, &mail["messages"][0])
+        .expect("delivered");
+
+    let there = key(&there);
+    let queue = crate::session_chat_queue::read_snapshot(&new.db(), &there.0, &there.1);
+    let queue = queue.expect("queue").queue.into_iter();
+    let told: Vec<(String, bool)> = queue.map(|prompt| (prompt.text, prompt.paused)).collect();
+    let waits = |text: &str| (text.to_string(), true);
+    assert_eq!(
+        told,
+        [
+            ("What about the door?".to_string(), false),
+            waits("Not yet: sell it"),
+            waits("Late, and not yet"),
+        ]
+    );
+}
+
+#[test]
 fn a_change_after_it_was_packed_keeps_the_key_here() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
     let here = old.with_coordinator();

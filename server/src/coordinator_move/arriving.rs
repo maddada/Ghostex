@@ -266,17 +266,8 @@ pub(super) fn deliver(
             type_on(step, &key, text, before)?;
             had["typed"] = json!(text);
         } else {
-            crate::session_chat_queue::append_prompt(
-                Some(&state.paths),
-                step,
-                &key.0,
-                &key.1,
-                text,
-                false,
-                &images,
-                None,
-                None,
-            )?;
+            let paused = message["paused"] == true;
+            put_in_queue(Some(&state.paths), step, &key, text, &images, paused)?;
         }
         had[id] = json!(true);
         coordinators::write_metadata(step, &got, &had)?;
@@ -287,6 +278,26 @@ pub(super) fn deliver(
     }
     crate::session_chat_queue_runtime::kick_session_chat_queue();
     Ok(json!({ "delivered": id }))
+}
+
+/// Puts one message at the end of the coordinator's queue here. One the user paused stays so, in
+/// the same transaction: an agent with nothing to do would be sent it otherwise.
+fn put_in_queue(
+    paths: Option<&crate::paths::GxserverPaths>,
+    db: &Connection,
+    key: &Key,
+    text: &str,
+    images: &[String],
+    paused: bool,
+) -> Result<()> {
+    let (project_id, session_id) = (&key.0, &key.1);
+    let prompt = crate::session_chat_queue::append_prompt(
+        paths, db, project_id, session_id, text, false, images, None, None,
+    )?;
+    if paused {
+        crate::session_chat_queue::set_prompt_paused(db, project_id, session_id, &prompt.id, true)?;
+    }
+    Ok(())
 }
 
 /// Puts what was typed into the old box into the box here, for what came of it before (`before`).
@@ -518,16 +529,14 @@ fn put_in(
             .filter(|path| for_good && Path::new(path).is_file())
             .cloned()
             .collect();
-        crate::session_chat_queue::append_prompt(
-            for_good.then_some(&state.paths),
+        let paths = for_good.then_some(&state.paths);
+        put_in_queue(
+            paths,
             db,
-            project_id,
-            session_id,
+            &row.key,
             &message.text,
-            false,
             &pictures,
-            None,
-            None,
+            message.paused,
         )?;
     }
     if let Some(draft) = &chat.draft {

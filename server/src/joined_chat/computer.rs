@@ -130,6 +130,8 @@ pub(crate) struct Pack {
 pub(crate) struct QueuedMessage {
     pub(crate) text: String,
     pub(crate) images: Vec<String>,
+    /// The user paused it: it waits there too.
+    pub(crate) paused: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -486,6 +488,7 @@ pub(crate) fn pack_of(
         .map(|prompt| QueuedMessage {
             text: lead_in::without_lead_in(&prompt.text).unwrap_or_else(|| prompt.text.clone()),
             images: prompt.image_paths.clone(),
+            paused: prompt.paused,
         })
         .collect();
     let mut draft = crate::session_chat_queue::read_session_chat_draft_content(db, &key.0, &key.1)?;

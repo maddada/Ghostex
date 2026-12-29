@@ -2277,7 +2277,7 @@ fn remove_prompt(
 /// Pauses or resumes one row. Pausing moves it to the very bottom; resuming puts it back in line
 /// at the bottom of the rows that are not paused, ahead of any still paused. A row going to the
 /// agent right now can't be paused.
-fn set_prompt_paused(
+pub(crate) fn set_prompt_paused(
     db: &Connection,
     project_id: &str,
     session_id: &str,
