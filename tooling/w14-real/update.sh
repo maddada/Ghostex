@@ -1,0 +1,16 @@
+#!/bin/bash
+# update.sh   the published FROM finds TO in the real feed, downloads and installs it with its own updater, two terminals go on; then the browser part
+HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/rig.sh"; mkdir -p "$S/State"; echo seen >"$S/State/flow-hello-v1"; cp "$HERE/onb.json" "$S/State/gpui-first-run-onboarding-state.json"
+f=$(/usr/bin/curl -fsSL https://raw.githubusercontent.com/maddada/Ghostex/main/appcast.xml | grep -oE '<sparkle:shortVersionString>[^<]+' | head -1 | cut -d'>' -f2); [ "$f" = "$TO" ]; ok $? "the real feed offers $TO (it says ${f:-nothing})"; [ "$f" = "$TO" ] || finish
+fetch "$FROM"; hdiutil attach -quiet -nobrowse -readonly -mountpoint "$W/mnt" "$W/ghostex-$FROM-arm64.dmg" </dev/null; ditto "$W/mnt/Ghostex.app" "$APP"; hdiutil detach -quiet "$W/mnt"
+open "$APP"; ready; sleep 5; cli add-project "$PROJ" >/dev/null 2>&1; P=$(cli projects | grep -oE '\bP[0-9a-z]{3,5}\b' | head -1); [ "$(ver)" = "$FROM" ]; ok $? "this is $(ver)"
+for n in 1 2; do T[n]=$(newterm "Terminal $n"); sleep 3; cli send-text "${T[n]}" "echo \$\$ >$W/shell$n; i=0; while :; do i=\$((i+1)); echo tick$n-\$i; echo \$i >$W/tick$n; sleep 1; done" >/dev/null; cli send-key "${T[n]}" enter >/dev/null; done; sleep 4
+alive() { local n a b r=0; : >"$W/alive"; for n in 1 2; do a=$(cat "$W/tick$n" 2>/dev/null || echo 0); sleep 2.5; b=$(cat "$W/tick$n" 2>/dev/null || echo 0); kill -0 "$(cat "$W/shell$n" 2>/dev/null)" 2>/dev/null && [ "${b:-0}" -gt "${a:-0}" ] && cli read-text "${T[n]}" 2>/dev/null | grep -q "tick$n-" || r=1; echo -n "terminal $n: $a -> $b; " >>"$W/alive"; done; return $r; }
+alive; ok $? "$FROM: both terminals run ($(cat "$W/alive"))"; front; pic 1-before; o=$(lsof -nP -tiTCP:58744 -sTCP:LISTEN | sort -u); P0=$(apid)
+# its own updater, pressed like a person
+t0=$(date +%s); eye menu "$P0" "Check for Updates"; ok $? "the menu has Check for Updates"; eye wait "Install Update" 60 >/dev/null; ok $? "the app offers the update"; pic 2-offer; eye see >"$OUT/2-offer.txt"; grep -qF "$TO" "$OUT/2-offer.txt"; ok $? "the offer names $TO"; eye tap "Install Update" 5 >/dev/null
+came() { [ "$(ver)" = "$TO" ] && [ -n "$(apid)" ] && [ "$(apid)" != "$P0" ]; }
+for i in $(seq 200); do came && break; if eye wait "Install and Relaunch" 1 >/dev/null; then pic 3-ready; eye tap "Install and Relaunch" 3 >/dev/null; sleep 4; fi; sleep 1; done; came; ok $? "the app's own updater brought $(ver) and opened it, $(($(date +%s) - t0)) s"; came || { pic 3-stuck; eye see >"$OUT/3-stuck.txt"; finish; }
+ready; for i in $(seq 60); do cli server status --json 2>/dev/null | grep -q "\"version\": *\"$TO\"" && break; sleep 1; done; cli server status --json 2>/dev/null | grep -q "\"version\": *\"$TO\""; ok $? "the server is $TO"; sleep 8
+n=$(lsof -nP -tiTCP:58744 -sTCP:LISTEN | sort -u); [ "$(wc -w <<<"$n" | tr -d ' ')" = 1 ] && [ "$n" != "$o" ] && ! kill -0 "$o" 2>/dev/null; ok $? "exactly one server, the old one is gone"; alive; ok $? "both terminals go on, same shells ($(cat "$W/alive"))"; genuine "after the update"; asks "after the update"; front; pic 4-after
+say "      menu bar helpers running: $(pgrep -f "$APP/.*ghostex-tray" | wc -l | tr -d ' ')"; browser "after the update"; alive; ok $? "both terminals still run at the end ($(cat "$W/alive"))"; asks "at the end"; finish

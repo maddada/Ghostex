@@ -1,0 +1,25 @@
+name: Real Mac update
+# TEST ONLY, never merge. Published Ghostex on throwaway Macs, real update feed and real addresses. No secret, nothing published.
+on:
+  push:
+    branches: ['test/w14-real-update']
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      max-parallel: 1 # one Mac at a time: the release may need the others
+      matrix:
+        include:
+          - { part: update, os: macos-15 }
+          - { part: fresh, os: macos-26 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - run: /bin/bash tooling/w14-real/${{ matrix.part }}.sh
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: 'w14-real-${{ matrix.part }}', path: '${{ runner.temp }}/w14/out', retention-days: 3 }
