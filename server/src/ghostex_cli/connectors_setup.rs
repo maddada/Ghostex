@@ -678,7 +678,7 @@ pub(super) fn server_sign_in_step(
         open,
         open_in_browser,
     )?;
-    follow(flags, tag.as_deref(), check, &|| {
+    let signed_in = follow(flags, tag.as_deref(), check, &|| {
         let all =
             rpc::call_gxserver_rpc("/api/readConnectors", &Value::Object(params.clone()), flags)?;
         let signed_in = all
@@ -692,6 +692,10 @@ pub(super) fn server_sign_in_step(
             format!("{name} is connected. Agents in this workspace find its tools with mcp_search_tools.")
         }))
     })?;
+    // The Sign in button reads the exit code: a wait that ran out must not count as done.
+    if !signed_in && wait_minutes(flags).is_some() {
+        return Err(CliError::Other(format!("Nobody signed in to {name} yet.")));
+    }
     Ok(())
 }
 

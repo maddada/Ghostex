@@ -41,9 +41,14 @@ pub(super) async fn call(
             .await
             .unwrap_or_else(|| Err("The call stopped unexpectedly.".to_string()))
     };
+    let connection = arguments
+        .get("connection")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     let planned: servers::PlannedCall = match planned {
         Ok(planned) => planned,
-        Err(error) => return text_result(error, true),
+        Err(error) => return failed(state, session, connection, error).await,
     };
     let tool_arguments = arguments
         .get("arguments")
@@ -70,7 +75,20 @@ pub(super) async fn call(
     match blocking(move || servers::call_tool(&paths, &workspace, &planned, &tool_arguments)).await
     {
         Some(Ok((text, is_error))) => text_result(text, is_error),
-        Some(Err(error)) => text_result(error, true),
+        Some(Err(error)) => failed(state, session, connection, error).await,
         None => text_result("The call stopped unexpectedly.", true),
     }
+}
+
+/// A call that didn't run: with a Sign in row above the chat when its connection isn't signed in
+/// (sign_in_row.rs), else `error` as it is.
+async fn failed(
+    state: &Arc<AppState>,
+    session: &AgentSession,
+    connection: String,
+    error: String,
+) -> Value {
+    let (state, session) = (state.clone(), session.clone());
+    let asked = blocking(move || super::sign_in_row::ask(&state, &session, &connection)).await;
+    text_result(asked.flatten().unwrap_or(error), true)
 }

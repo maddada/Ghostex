@@ -114,7 +114,10 @@ Agents may add a service Ghostex knows, connect a Composio app, start a sign-in
 (Composio, a service's server, gh, gws, executor.sh), sign a connection in
 again, pick the main computer and check what works. Each sign-in they start
 shows above their chat as a to-do with the link; you sign in on the service's
-own page.
+own page. When an agent needs a connection whose sign-in has ended, that to-do has a
+**Sign in** button, on the computer and on the phone: it opens the service's own
+page in the browser of the computer the chat runs on, and the chat goes on by
+itself once you signed in.
 
 These stay yours, in Settings › Connectors (an agent opens it for you with
 `ghostex connectors open <section>` and says what to click):
