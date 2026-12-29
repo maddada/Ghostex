@@ -36,7 +36,7 @@ function editableState(target){
   if(target.classList&&target.classList.contains("gx-box")){
     var area=target.__gxArea,c=caretIn(target);
     if(!area||!c)return null;
-    return{text:area.value,start:c.start,end:c.end,box:target,area:area};
+    return{text:boxText(target),start:c.start,end:c.end,box:target,area:area};
   }
   var s=typeof target.selectionStart==="number"?target.selectionStart:target.value.length;
   var e=typeof target.selectionEnd==="number"?target.selectionEnd:s;
@@ -206,6 +206,8 @@ function pickMention(index){
   if(!mentionState)return;
   var target=mentionState.target,pop=mentionState.popup,row=pop.rows[index];
   if(!row){hideMention();return;}
+  /* A phone keyboard keeps the letters after "@" as an open word. */
+  if(target.__gxArea)finishWord(target);
   var ed=editableState(target);
   if(!ed){hideMention();return;}
   var tr=pop.trigger,before=ed.text.slice(0,tr.start),after=ed.text.slice(tr.end);
