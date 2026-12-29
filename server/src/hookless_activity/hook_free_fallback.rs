@@ -429,16 +429,29 @@ fn log_fallback(
     };
 }
 
-/// Clears in-memory fallback notices and asked flags for an agent whose hooks were uninstalled.
-pub(crate) fn forget_fallback_agent_state(agent_id: &str, sessions: &[(String, String)]) {
-    lock(&FALLBACK_CARDS).retain(|_, (agent, _)| agent != agent_id);
-    lock(&ASK_CARDS).retain(|_, (agent, _)| agent != agent_id);
-    if !sessions.is_empty() {
+/// Clears in-memory "hooks turned on" notices and asked flags for an agent whose hooks were
+/// uninstalled, leaving unanswered "Turn on hooks?" questions on other chats intact. Returns the
+/// panes whose notice was removed so the caller can publish their cleared notice.
+pub(crate) fn forget_fallback_agent_state(
+    agent_id: &str,
+    sessions: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut cleared = Vec::new();
+    lock(&FALLBACK_CARDS).retain(|pane, (agent, _)| {
+        if agent == agent_id {
+            cleared.push(pane.clone());
+            false
+        } else {
+            true
+        }
+    });
+    if !sessions.is_empty() || !cleared.is_empty() {
         let mut asked = lock(&ASKED);
-        for pane in sessions {
+        for pane in sessions.iter().chain(cleared.iter()) {
             asked.remove(pane);
         }
     }
+    cleared
 }
 
 /// The card that asks whether to turn the agent's hook on, until it is answered or dismissed; then
@@ -678,18 +691,27 @@ fn prune_closed_fallback_sessions(state: &AppState) {
     if !hook_free::has_fallback_sessions(&state.paths) {
         return;
     }
-    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
-        return;
-    };
-    let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
-    let Ok(open) = repository.list_open_session_keys() else {
+    let open = crate::storage::open_gxserver_database(&state.paths)
+        .map_err(|_| ())
+        .and_then(|db| {
+            let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
+            repository.list_open_session_keys().map_err(|_| ())
+        });
+    prune_closed_fallback_sessions_with(&state.paths, open);
+}
+
+fn prune_closed_fallback_sessions_with<E>(
+    paths: &crate::paths::GxserverPaths,
+    open_sessions: Result<Vec<(String, String)>, E>,
+) {
+    let Ok(open) = open_sessions else {
         return;
     };
     let open_keys: HashSet<String> = open
         .into_iter()
         .map(|(project_id, session_id)| hook_free::session_key(&project_id, &session_id))
         .collect();
-    hook_free::prune_closed_fallbacks(&state.paths, &open_keys);
+    hook_free::prune_closed_fallbacks(paths, &open_keys);
 }
 
 /// One upkeep pass; returns the setting it saw.
@@ -1011,32 +1033,46 @@ mod tests {
     fn startup_pruning_drops_nothing_when_the_database_cannot_be_read() {
         let temp = tempfile::tempdir().expect("tempdir");
         let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
-        std::fs::create_dir_all(paths.config_file.parent().expect("config dir")).expect("dir");
-        let state = crate::server::tests::helpers::test_app_state(paths.clone());
         hook_free::record_fallback(&paths, "claude", "P1", "G1", "test");
-        // Make state_db_file unreadable by placing a directory at its path.
-        std::fs::create_dir_all(&paths.state_db_file).expect("dir at db path");
 
-        prune_closed_fallback_sessions(&state);
+        prune_closed_fallback_sessions_with(&paths, Err("db unavailable"));
         assert!(hook_free::session_fell_back(&paths, "P1", "G1"));
         assert!(hook_free::fallback_agents(&paths).contains("claude"));
     }
 
     #[test]
-    fn forgetting_an_uninstalled_agent_clears_its_cards_and_asked_flag() {
+    fn forgetting_an_uninstalled_agent_clears_its_cards_and_keeps_open_questions() {
         let pane = ("Pforget".to_string(), "Gforget".to_string());
+        let open_question = ("Pforget".to_string(), "Gask".to_string());
         let other = ("Pforget".to_string(), "Gother".to_string());
         lock(&ASKED).insert(pane.clone());
+        lock(&ASKED).insert(open_question.clone());
         lock(&ASKED).insert(other.clone());
         lock(&FALLBACK_CARDS).insert(pane.clone(), ("claude".into(), Unseen::NoSessionRecord));
+        lock(&ASK_CARDS).insert(
+            open_question.clone(),
+            ("claude".into(), Unseen::NoSessionRecord),
+        );
         lock(&FALLBACK_CARDS).insert(other.clone(), ("codex".into(), Unseen::NoRollout));
 
-        forget_fallback_agent_state("claude", std::slice::from_ref(&pane));
+        let cleared = forget_fallback_agent_state("claude", std::slice::from_ref(&pane));
+        assert_eq!(cleared, vec![pane.clone()]);
         assert!(!lock(&ASKED).contains(&pane));
-        assert!(lock(&ASKED).contains(&other));
         assert!(fallback_notice("Pforget", "Gforget").is_none());
+        // A second chat with an unanswered "Turn on hooks?" question keeps its question and ASKED entry.
+        assert!(lock(&ASKED).contains(&open_question));
+        assert_eq!(
+            fallback_notice("Pforget", "Gask")
+                .expect("open question")
+                .kind,
+            ASK_NOTICE_KIND
+        );
+        // Other agents are untouched.
+        assert!(lock(&ASKED).contains(&other));
         assert!(fallback_notice("Pforget", "Gother").is_some());
 
+        lock(&ASKED).remove(&open_question);
+        lock(&ASK_CARDS).remove(&open_question);
         lock(&ASKED).remove(&other);
         lock(&FALLBACK_CARDS).remove(&other);
     }

@@ -385,9 +385,31 @@ fn refusal_key(agent_id: &str, provider_paths: &[std::path::PathBuf]) -> String 
     key
 }
 
+/// Prefix of the detail string when another Ghostex copy owns the agent's hooks.
+pub(super) const FOREIGN_OWNER_DETAIL_PREFIX: &str = "Installed by another Ghostex";
+
 pub fn uninstall_agent_hooks(
     paths: &GxserverPaths,
     params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    uninstall_agent_hooks_with_notice(paths, params, |_| {})
+}
+
+pub(crate) fn uninstall_agent_hooks_for_server(
+    state: &crate::server::AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    uninstall_agent_hooks_with_notice(&state.paths, params, |pane| {
+        crate::session_chat_options::session_chat_terminal_notice_publisher(
+            state, &pane.0, &pane.1,
+        )();
+    })
+}
+
+fn uninstall_agent_hooks_with_notice(
+    paths: &GxserverPaths,
+    params: &Map<String, Value>,
+    mut on_card_cleared: impl FnMut(&(String, String)),
 ) -> Result<Value, DomainStateError> {
     let hook_paths = HookPaths::from_paths(paths);
     let agent_ids = normalize_agent_ids(params.get("agentIds"));
@@ -421,10 +443,13 @@ pub fn uninstall_agent_hooks(
                     push_unique_path(&mut removed_paths, removed_path);
                 }
                 let forgotten = super::hook_free::forget_agent(paths, definition.agent_id);
-                crate::hookless_activity::forget_fallback_agent_state(
+                let cleared = crate::hookless_activity::forget_fallback_agent_state(
                     definition.agent_id,
                     &forgotten,
                 );
+                for pane in &cleared {
+                    on_card_cleared(pane);
+                }
             }
             Err(error) => refused_agents.push(json!({
                 "agentId": definition.agent_id,
@@ -493,7 +518,7 @@ fn read_hook_status(
             "cliCommand": definition.cli_command,
             "cliInstalled": true,
             "detail": format!(
-                "Installed by another Ghostex on this computer in {}; its hooks serve this copy's sessions too.",
+                "{FOREIGN_OWNER_DETAIL_PREFIX} on this computer in {}; its hooks serve this copy's sessions too.",
                 display_path(paths.first().map(String::as_str).unwrap_or_default(), &hook_paths.home_dir)
             ),
             "hookInstalled": true,

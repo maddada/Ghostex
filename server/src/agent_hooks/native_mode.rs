@@ -49,7 +49,7 @@ pub(super) fn apply_native_session_mode(paths: &GxserverPaths, rows: &mut [Value
         let foreign_owner = row
             .get("detail")
             .and_then(Value::as_str)
-            .is_some_and(|detail| detail.starts_with("Installed by another Ghostex"));
+            .is_some_and(|detail| detail.starts_with(super::api::FOREIGN_OWNER_DETAIL_PREFIX));
         let name = crate::acp::spec::spec_for_family(family)
             .map(|spec| spec.display_name)
             .unwrap_or(family);
@@ -78,7 +78,7 @@ mod tests {
     use super::*;
 
     fn native_paths(temp: &std::path::Path) -> GxserverPaths {
-        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let paths = crate::paths::get_gxserver_paths(Some(temp.to_path_buf()));
         std::fs::create_dir_all(&paths.app_config_dir).expect("config dir");
         std::fs::write(
             crate::shared_settings_file::shared_settings_path(&paths),

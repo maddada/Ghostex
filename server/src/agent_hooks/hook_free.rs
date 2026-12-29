@@ -325,9 +325,29 @@ pub(crate) fn prune_closed_fallbacks(
             .map(|record| record.agent_id.clone())
             .collect();
         let before_sessions = fallbacks.sessions.len();
-        fallbacks
-            .sessions
-            .retain(|key, _| open_sessions.contains(key));
+        let mut moved_updates = Vec::new();
+        let mut rekeyed = false;
+        fallbacks.sessions.retain(|key, record| {
+            if open_sessions.contains(key) {
+                return true;
+            }
+            if let Some((project_id, session_id)) = key.split_once(':') {
+                let (moved_project, moved_session) =
+                    crate::no_project::moved_refs::followed_pair(project_id, session_id);
+                if moved_project != project_id || moved_session != session_id {
+                    let moved_key = session_key(&moved_project, &moved_session);
+                    if open_sessions.contains(&moved_key) {
+                        moved_updates.push((moved_key, record.clone()));
+                        rekeyed = true;
+                        return false;
+                    }
+                }
+            }
+            false
+        });
+        for (moved_key, record) in moved_updates {
+            fallbacks.sessions.entry(moved_key).or_insert(record);
+        }
         let agents_with_sessions_after: HashSet<String> = fallbacks
             .sessions
             .values()
@@ -343,7 +363,7 @@ pub(crate) fn prune_closed_fallbacks(
             }
             keep
         });
-        let changed = fallbacks.sessions.len() != before_sessions || !dropped.is_empty();
+        let changed = rekeyed || fallbacks.sessions.len() != before_sessions || !dropped.is_empty();
         (dropped, changed.then(|| fallbacks.clone()))
     });
     if let Some(snapshot) = snapshot {
