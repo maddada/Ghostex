@@ -1,7 +1,7 @@
 //! Rewind in a stopped Native chat wakes the agent, waits for its host channel, and then rewinds
 //! (GitHub #3118). Messages from before a compaction fail fast without waking the stopped agent.
 use super::*;
-use crate::session_chat_rewind_native::test_wake;
+use crate::session_chat_rewind::native::test_wake;
 use crate::session_chat_send_wake::WakeOutcome;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -252,9 +252,9 @@ async fn rewind_before_compaction_in_stopped_chat_fails_fast_without_waking() {
 
     let (status, payload) = chat.rewind("u1").await;
     assert!(!status.is_success(), "{payload}");
-    assert_eq!(payload["error"]["code"], "beforeCompaction", "{payload}");
+    assert_eq!(payload["error"], "beforeCompaction", "{payload}");
     assert!(
-        payload["error"]["message"]
+        payload["message"]
             .as_str()
             .unwrap_or_default()
             .contains("Fork from here"),
@@ -284,9 +284,9 @@ async fn rewind_reports_wake_failure_when_stopped_agent_cannot_start() {
 
     let (status, payload) = chat.rewind("u2").await;
     assert!(!status.is_success(), "{payload}");
-    assert_eq!(payload["error"]["code"], "sessionNotRunning", "{payload}");
+    assert_eq!(payload["error"], "sessionNotRunning", "{payload}");
     assert!(
-        payload["error"]["message"]
+        payload["message"]
             .as_str()
             .unwrap_or_default()
             .contains("Couldn't start Claude Code to rewind"),

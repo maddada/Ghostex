@@ -35,7 +35,7 @@ mod codex;
 mod latest;
 
 #[path = "session_chat_rewind_native.rs"]
-mod native;
+pub(crate) mod native;
 
 #[path = "session_chat_rewind_step.rs"]
 mod step;
