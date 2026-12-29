@@ -398,9 +398,9 @@ struct ThreadRelay {
     settled: Vec<(i64, Value)>,
     /// Answers sent from the coordinator's chat, by card key.
     answered_here: HashMap<String, AnsweredHere>,
-    /// The card the thread itself last said it shows, by key (`None`: none), and when that changed:
-    /// the truth for every list and every pass that began before.
-    shown: Option<(i64, Option<String>)>,
+    /// The card the thread itself last said it shows (`None`: none), and when that changed: the truth
+    /// for every list and every pass that began before.
+    shown: Option<(i64, Option<Value>)>,
     /// When a pass last listed the thread.
     listed_ms: i64,
 }
@@ -470,14 +470,15 @@ impl ThreadRelay {
     /// The thread says that it shows the card `current` now, or none: the one it showed ends and
     /// `current` takes its place, so a second approval is never out of the lists or unguarded
     /// ([`thread_card_waits_on_user`]) while it waits for a pass. A card with none to replace waits
-    /// for the pass, which knows whose coordinator lists it. `false` when no list has to follow.
+    /// for the pass that is on its way, which knows whose coordinator lists it ([`Self::current`]).
+    /// `false` when no list has to follow.
     fn show(&mut self, current: Option<&Value>, now: i64) -> bool {
         let key = key_of(current);
-        let said = self.shown.as_ref().map(|(_, said)| said.as_deref());
-        if self.live_key() == key && (key.is_some() || said.is_none_or(|said| said.is_none())) {
+        let waited = matches!(&self.shown, Some((_, Some(_))));
+        if self.live_key() == key && (key.is_some() || !waited) {
             return false;
         }
-        self.shown = Some((now, key.map(str::to_string)));
+        self.shown = Some((now, current.cloned()));
         let since_listed = |(at, card): &(i64, Value)| (*at > self.listed_ms).then(|| card.clone());
         let last = match &self.live {
             Some(live) => Some(live.card.clone()),
@@ -506,9 +507,7 @@ impl ThreadRelay {
     fn current(&mut self, of_row: Option<Value>, read_from: i64) -> Option<Value> {
         self.shown.take_if(|(at, _)| *at < read_from);
         match &self.shown {
-            Some((_, said)) if said.as_deref() != key_of(of_row.as_ref()) => {
-                self.live.as_ref().map(|live| live.card.clone())
-            }
+            Some((_, said)) if key_of(said.as_ref()) != key_of(of_row.as_ref()) => said.clone(),
             _ => of_row,
         }
     }
