@@ -164,7 +164,7 @@ click() {
 		}' "$1" "$2" >>"$REPORT/details.txt" 2>&1
 }
 
-# macOS's own permission question: its words, or nothing. With "press", its Allow is pressed.
+# macOS's own permission question: its words, or nothing. "press" presses Allow, for the microphone only.
 question() {
 	osascript -l JavaScript - "${1:-}" 2>>"$REPORT/details.txt" <<'JS'
 function run(argv) {
@@ -181,9 +181,13 @@ function run(argv) {
 				if (role === 'AXButton' && ['Allow', 'OK'].includes(part.name() || part.title())) allow = part
 				try { left.push(...part.uiElements()) } catch (err) {}
 			}
+			const words = texts.join(' ')
 			if (!allow) continue
-			if (argv[0] === 'press') allow.actions.byName('AXPress').perform()
-			return texts.join(' ')
+			if (argv[0] === 'press') {
+				if (!/microphone/i.test(words)) continue
+				allow.actions.byName('AXPress').perform()
+			}
+			return words
 		}
 	}
 	return ''
