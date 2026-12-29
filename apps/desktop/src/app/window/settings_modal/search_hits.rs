@@ -872,16 +872,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn descriptions_explain_both_default_agent_matches() {
-        let query = "default agent";
-        for (tab, title) in [
-            (SettingsTabId::CloudBoxes, "Start boxes from your phone"),
-            (SettingsTabId::Collab, "Guest messages"),
+    fn a_match_in_a_description_shows_its_words() {
+        for (query, tab, title) in [
+            (
+                "default accounts",
+                SettingsTabId::CloudBoxes,
+                "Start boxes from your phone",
+            ),
+            ("default agent", SettingsTabId::Collab, "Guest messages"),
         ] {
             let found = extra_tab_search(query, tab.id(), false, &[]);
             let detail = page_detail(query, tab, &found);
             assert_eq!(detail.title, title);
-            for word in ["agent", "default"] {
+            for word in query.split(' ') {
                 assert!(
                     detail.reason.to_lowercase().contains(word),
                     "{}",
@@ -894,7 +897,7 @@ mod tests {
     #[test]
     fn hidden_keys_stay_hidden_and_direct_titles_need_no_excerpt() {
         let keys = [PHONE_START_ENABLED];
-        assert!(keys_match("default agent", &keys, &keys).is_none());
+        assert!(keys_match("default accounts", &keys, &keys).is_none());
         assert!(
             keys_match("start boxes", &keys, &[])
                 .unwrap()

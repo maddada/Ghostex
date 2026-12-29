@@ -82,8 +82,23 @@ impl NativeChatView {
         self.paste_attachments(&clipboard, PasteInto::Reply(input), window, cx);
     }
 
-    pub(super) fn reply_paste_started(&mut self, cx: &mut Context<Self>) {
-        self.reply_popover.pending += 1;
+    /// Whether `input` is the field of the Reply card that is open now.
+    fn reply_card_is_open(&self, input: &Entity<TextareaState>) -> bool {
+        let field = self.reply_popover.input.as_ref();
+        self.reply_popover.handle.is_some()
+            && (field.and_then(|kept| kept.upgrade())).is_some_and(|kept| kept == *input)
+    }
+
+    /// Each card counts its own pictures from 0: one of a card that closed meanwhile is not counted
+    /// here nor in [`Self::finish_reply_attachments`].
+    pub(super) fn reply_paste_started(
+        &mut self,
+        input: &Entity<TextareaState>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reply_card_is_open(input) {
+            self.reply_popover.pending += 1;
+        }
         self.reply_popover.attach_error = None;
         cx.notify();
     }
@@ -98,16 +113,12 @@ impl NativeChatView {
         mut error: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.reply_popover.pending = self.reply_popover.pending.saturating_sub(1);
         // The card closed while the picture was saved: it goes at the end of the draft
         // that card wrote to, and it opens with it next time.
-        let open = self.reply_popover.handle.is_some()
-            && self
-                .reply_popover
-                .input
-                .as_ref()
-                .and_then(|kept| kept.upgrade())
-                .is_some_and(|kept| kept == input);
+        let open = self.reply_card_is_open(&input);
+        if open {
+            self.reply_popover.pending = self.reply_popover.pending.saturating_sub(1);
+        }
         let (original, start, end) = if open {
             (original, start, end)
         } else {

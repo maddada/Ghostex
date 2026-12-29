@@ -116,6 +116,9 @@ impl ChatOptionMenuPanel {
                     } else if children.iter().any(|row| row["description"].is_string()) {
                         // Rows with a one-line subtitle (the Skills list): room for its first words.
                         320.0
+                    } else if children.iter().any(|row| row["command"]["op"] == "rate") {
+                        // A suggestion's ratings: whole sentences, in every language.
+                        440.0
                     } else {
                         256.0
                     },

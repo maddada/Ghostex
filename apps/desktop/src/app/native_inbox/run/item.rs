@@ -12,7 +12,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::Value;
 
 use super::ANSWER_KEYS;
-use super::bar::{ANSWERS_FOOT, NoticePlace, queue_icon, run_item_answers};
+use super::bar::{ANSWERS_FOOT, BAR_BUTTON, NoticePlace, queue_icon, run_item_answers};
 use super::deck::{GONE, deck_colors, gone_note};
 use super::parts::{Look, RunButton, key_cap, key_of, tick_box};
 use crate::app::native_chat::card_deck::{CARD_WIDTH, CardDeck as _, PageCard};
@@ -25,7 +25,7 @@ use crate::app::native_chat::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{COMMAND_TEXT, ROW_TEXT, at, icon_at, icon_button};
-use crate::app::native_inbox::rows::text;
+use crate::app::native_inbox::rows::{row_rating, text};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
     MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
@@ -221,7 +221,7 @@ impl InboxPage {
                             .child(masked_string(run_title(&entry.row))),
                     )
                     .when(!from.is_empty(), |head| {
-                        head.child(small(masked_string(from), p))
+                        head.child(from_line(&entry.row, &entry.key, from, p))
                     })
                     .children(
                         (self.run(cx).and_then(|run| run.session(entry)))
@@ -405,9 +405,12 @@ impl InboxPage {
             })
             .collect();
         let mut lines = answer_lines(lines, per_line, at(ANSWERS_GAP));
-        if several.is_some() {
+        if several.is_some() && self.run_view.reply.is_some() {
+            // The box's own Send takes the ticks along. Its room stays, so no answer moves away
+            // from under the pointer when the box opens.
+            lines.push(div().h(at(BAR_BUTTON + 2.0)).into_any_element());
+        } else if several.is_some() {
             let ready = !self.run_view.ticks.is_empty();
-            let row = row.clone();
             lines.push(
                 h_flex()
                     .w_full()
@@ -420,11 +423,7 @@ impl InboxPage {
                             .draw("inbox-run-send-ticks", p)
                             .when(!ready, |send| send.opacity(0.45))
                             .when(ready, |send| {
-                                send.on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.send_run_ticks(&row, cx)
-                                    }),
-                                )
+                                send.on_click(cx.listener(|this, _, _, cx| this.run_send_reply(cx)))
                             }),
                     )
                     .into_any_element(),
@@ -596,6 +595,16 @@ pub(super) fn small(words: String, p: &ModalPalette) -> gpui::Div {
         .line_height(at(19.0))
         .text_color(hsla(p.muted))
         .child(words)
+}
+
+/// What the item is and who it is from, after its rating.
+pub(super) fn from_line(row: &Value, key: &str, from: &str, p: &ModalPalette) -> gpui::Div {
+    let words = crate::app::native_chat::without_rating(row, from);
+    h_flex()
+        .w_full()
+        .gap(at(8.0))
+        .children(row_rating("inbox-run-card-rating", key, row, p))
+        .child(small(masked_string(words), p).min_w_0())
 }
 
 /// An answer's words and what they mean, when that is more.

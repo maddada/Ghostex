@@ -156,13 +156,20 @@ fn write_changes(db: &Connection, k: &SessionKey, mut changes: Vec<Change>) -> R
 }
 
 /// The record moves with the settings to the coordinator's next chat, so what the user turned
-/// back stays theirs there too.
+/// back stays theirs there too. Replaces any stale history at `to` and removes `from`'s row.
 pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
-    let changes = read_changes(db, from)?;
-    if changes.is_empty() {
+    if from == to {
         return Ok(());
     }
-    write_changes(db, to, changes)
+    let changes = read_changes(db, from)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [changes_key(to)])
+        .map_err(super::records::sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [changes_key(from)])
+        .map_err(super::records::sql_error)?;
+    if !changes.is_empty() {
+        write_changes(db, to, changes)?;
+    }
+    Ok(())
 }
 
 /// The newest change of `switch`, when it still stands: not undone, and nothing changed it since.

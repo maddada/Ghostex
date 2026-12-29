@@ -101,8 +101,10 @@ CHOOSE AND CREATE
 ANOTHER PROJECT: ITS MAIN COORDINATOR
   To get something from another project (or a project on another computer),
   contact its main coordinator: the default one to contact. Each project has
-  one per computer (`ghostex coordinator list` marks it "main"), and
-  --main-coordinator reaches it without its session ref:
+  one (`ghostex coordinator list` marks it "main"), also when the project is on
+  several computers, and --main-coordinator reaches it without its session ref,
+  on whichever computer it is. While that one is away it reaches the one here
+  and says so; --computer <name> means that computer's own:
     ghostex agents send --main-coordinator --project-id <id> "<what you need>"
     ghostex agents send --main-coordinator --path ~/dev/app --computer studio "<what you need>"
   It answers you through your own ref, like any reply.

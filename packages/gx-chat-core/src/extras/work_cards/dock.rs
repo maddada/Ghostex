@@ -501,7 +501,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "outcome": "Dismissed",
             "age": crate::transcript::message_time::age_label(now_ms, at),
             "at": at,
-            "readOnly": super::recent_answers::read_only(&[], ""),
+            "readOnly": super::recent_answers::read_only(&[], "", ""),
             "markUnread": super::relayed_approvals::dismiss_command(&card_key, false),
             "asker": asker,
         });
@@ -1455,6 +1455,7 @@ pub(in crate::extras) fn answered_ask_row(
         "readOnly": super::recent_answers::read_only(
             &super::recent_answers::labels_of(&ask["answers"]),
             text(ask, "answered"),
+            text(ask, "answerNote"),
         ),
         "tag": text(ask, "tag"),
         "item": text(item, "ref"),
