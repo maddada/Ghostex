@@ -18,7 +18,8 @@ use super::super::catalog::{SettingOption, settings_catalog};
 use super::super::fields::{
     ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, bool_segmented_key,
     keep_answer, last_answer, reset_key, row_card, select_field, setting_row, settings_button,
-    settings_section, settings_text_input, static_note, with_row_card,
+    settings_section, settings_text_input, settings_text_input_with_disabled, static_note,
+    with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -166,6 +167,9 @@ pub(crate) struct VoiceAgentTab {
     /// Why the last save on the remote machine failed.
     remote_note: Option<String>,
     read_error: Option<String>,
+    /// The status shown is this visit's own answer. Until then what the last visit knew is only
+    /// drawn: the turn words wait, because they are saved as one list.
+    own_status: bool,
     /// The remembered last conversation (`memory` of `/api/readVoiceAgent`); `None` until read.
     memory: Option<serde_json::Value>,
     memory_pending: bool,
@@ -184,6 +188,10 @@ pub(crate) struct VoiceAgentTab {
     turn_words_input: Entity<InputState>,
     /// The language whose words `turn_words_input` holds; `None` refills it on the next render.
     turn_words_shown: Option<String>,
+    /// What the page itself put into `turn_words_input` last. Anything else there was typed.
+    turn_words_filled: String,
+    /// The text of a save that went through, until the read after it brings the saved words.
+    turn_words_sent: Option<String>,
     /// A Language or turn-word save is on its way.
     language_busy: bool,
     /// Why the last Language save failed.
@@ -265,12 +273,15 @@ impl VoiceAgentTab {
             remote_busy: false,
             remote_note: None,
             read_error: None,
+            own_status: false,
             language: None,
             languages: Vec::new(),
             turn_words: serde_json::Value::Null,
             turn_words_input: cx
                 .new(|cx| InputState::new(window, cx).placeholder("reply, over, go ahead")),
             turn_words_shown: None,
+            turn_words_filled: String::new(),
+            turn_words_sent: None,
             language_busy: false,
             language_note: None,
             turn_words_note: None,
@@ -310,25 +321,7 @@ impl VoiceAgentTab {
         let machine = self.store.read(cx).picked_machine().map(str::to_string);
         if machine != self.keys_machine {
             // Another computer: nothing of the last one's keys stays on screen.
-            for provider in [Provider::Xai, Provider::OpenAi] {
-                let field = self.key(provider);
-                field.configured = None;
-                field.unreadable = false;
-                field.reference = None;
-                field.chatgpt_signin = false;
-                field.note = None;
-            }
-            self.chatgpt_signin_available = false;
-            self.remote_provider = None;
-            self.remote_status = None;
-            self.language = None;
-            self.turn_words_shown = None;
-            self.language_note = None;
-            self.turn_words_note = None;
-            self.memory = None;
-            self.memory_error = None;
-            self.provider_choice = false;
-            self.remote_note = None;
+            self.forget_status();
             self.keys_machine = machine.clone();
         }
         if self.unread()
@@ -352,16 +345,48 @@ impl VoiceAgentTab {
                     match result {
                         Ok(status) => {
                             page.read_error = None;
+                            page.own_status = true;
                             keep_answer("voiceAgent", asked.as_deref(), "status", status.clone());
                             page.take_status(&status);
                         }
-                        Err(error) => page.read_error = Some(error),
+                        Err(error) => {
+                            // Known values make way for the error: they may be old.
+                            if !page.own_status {
+                                page.forget_status();
+                            }
+                            page.read_error = Some(error);
+                        }
                     }
                     cx.notify();
                 });
             },
             cx,
         );
+    }
+
+    /// Nothing is known of what is set up on the computer the page shows.
+    fn forget_status(&mut self) {
+        for provider in [Provider::Xai, Provider::OpenAi] {
+            let field = self.key(provider);
+            field.configured = None;
+            field.unreadable = false;
+            field.reference = None;
+            field.chatgpt_signin = false;
+            field.note = None;
+        }
+        self.own_status = false;
+        self.chatgpt_signin_available = false;
+        self.remote_provider = None;
+        self.remote_status = None;
+        self.language = None;
+        self.turn_words_shown = None;
+        self.turn_words_sent = None;
+        self.language_note = None;
+        self.turn_words_note = None;
+        self.memory = None;
+        self.memory_error = None;
+        self.provider_choice = false;
+        self.remote_note = None;
     }
 
     /// Shows a `/api/readVoiceAgent` answer of the computer the page shows.
@@ -399,7 +424,10 @@ impl VoiceAgentTab {
             })
             .unwrap_or_default();
         self.turn_words = status["turnWords"].clone();
-        self.turn_words_shown = None;
+        if let Some(sent) = self.turn_words_sent.take() {
+            // Saved: the field shows the words as gxserver keeps them, unless typing went on.
+            self.turn_words_filled = sent;
+        }
     }
 
     /// Nothing answered yet what is set up here, so where the rows stand isn't known.
@@ -1172,6 +1200,7 @@ impl VoiceAgentTab {
         self.language_busy = true;
         self.language_note = None;
         self.turn_words_note = None;
+        let sent = turn_words.then(|| self.turn_words_input.read(cx).value().to_string());
         let page = cx.entity().downgrade();
         store_machine_gxserver_rpc(
             &self.store,
@@ -1183,7 +1212,12 @@ impl VoiceAgentTab {
                 let _ = page.update(cx, |page, cx| {
                     page.language_busy = false;
                     match result {
-                        Ok(_) => page.read_status(cx),
+                        Ok(_) => {
+                            if sent.is_some() {
+                                page.turn_words_sent = sent;
+                            }
+                            page.read_status(cx);
+                        }
                         Err(error) if turn_words => page.turn_words_note = Some(error),
                         Err(error) => page.language_note = Some(error),
                     }
@@ -1233,15 +1267,21 @@ impl VoiceAgentTab {
     ) -> Option<AnyElement> {
         let code = self.turn_words_language()?;
         let (title, subtitle, _) = Self::catalog_row(TURN_WORDS)?;
-        // The editor holds the shown language's words, refilled after a read or a language change.
-        if self.turn_words_shown.as_deref() != Some(code.as_str()) && !self.language_busy {
-            let words: Vec<&str> = self.turn_words[code.as_str()]
-                .as_array()
-                .map(|words| words.iter().filter_map(|word| word.as_str()).collect())
-                .unwrap_or_default();
-            let text = words.join(", ");
+        // The editor holds the shown language's words, refilled after a language change, and after
+        // a read while nothing was typed.
+        let words: Vec<&str> = self.turn_words[code.as_str()]
+            .as_array()
+            .map(|words| words.iter().filter_map(|word| word.as_str()).collect())
+            .unwrap_or_default();
+        let words = words.join(", ");
+        let same_language = self.turn_words_shown.as_deref() == Some(code.as_str());
+        let in_field = self.turn_words_input.read(cx).value().to_string();
+        if !self.language_busy
+            && refills_words(same_language, &in_field, &self.turn_words_filled, &words)
+        {
+            self.turn_words_filled = words.clone();
             self.turn_words_input
-                .update(cx, |input, cx| input.set_value(text, window, cx));
+                .update(cx, |input, cx| input.set_value(words, window, cx));
             self.turn_words_shown = Some(code.clone());
         }
         let label = self.language_label(&code);
@@ -1252,7 +1292,7 @@ impl VoiceAgentTab {
         } else {
             format!("Words for {label}.")
         };
-        let busy = self.language_busy;
+        let busy = self.language_busy || !self.own_status;
         let note = self.turn_words_note.clone();
         let save_id = SharedString::from(format!("{TURN_WORDS}-save"));
         let reset_id = SharedString::from(format!("{TURN_WORDS}-reset"));
@@ -1265,11 +1305,12 @@ impl VoiceAgentTab {
                     .w_full()
                     .gap(px(8.0))
                     .items_center()
-                    .child(settings_text_input(
+                    .child(settings_text_input_with_disabled(
                         p,
                         &self.turn_words_input,
                         None,
                         false,
+                        !self.own_status,
                         window,
                         cx,
                     ))
@@ -1363,4 +1404,24 @@ fn primary_language_subtag(tag: &str) -> Option<String> {
         .to_ascii_lowercase();
     (!primary.is_empty() && primary.len() <= 8 && primary.chars().all(|c| c.is_ascii_alphabetic()))
         .then_some(primary)
+}
+
+/// Whether the turn words' field takes `words`: always for another language, else only while it
+/// still shows what the page put there. Typed words stay when an answer comes.
+fn refills_words(same_language: bool, in_field: &str, filled: &str, words: &str) -> bool {
+    !same_language || (in_field == filled && words != filled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refills_words;
+
+    #[test]
+    fn an_answer_leaves_typed_turn_words_alone() {
+        assert!(refills_words(true, "over", "over", "over, done"));
+        assert!(!refills_words(true, "over", "over", "over"));
+        assert!(!refills_words(true, "over, and out", "over", "over"));
+        assert!(!refills_words(true, "over, and out", "over", "over, done"));
+        assert!(refills_words(false, "over, and out", "over", "fertig"));
+    }
 }
