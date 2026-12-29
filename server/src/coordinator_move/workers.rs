@@ -1,0 +1,324 @@
+//! A coordinator's workers when it moves: they stay on their computers and report to it there.
+//!
+//! CDXC:Coordinators 2026-12-29 DECISION:
+//! User, of the workers of a coordinator that moves: "they stay and we say this in the notice. but
+//! all new workers should be launched on that machine we moved to by default unless user specifies
+//! instructions how to start on another machine". So a worker here becomes a worker on another
+//! computer for the coordinator there, and one that was there already becomes its own computer's.
+//!
+//! CDXC:Coordinators 2026-12-29 WHY:
+//! The computer it goes to leads the workers from the moment it opens, so it makes its links from
+//! the pack, in the same write. The old computer may hear of that days later and only lets its own
+//! rows go then. What a worker said before the move was reported before it, so its last reply and
+//! the time of it go along: else the new computer would report that reply again, or not report one
+//! that came while the coordinator was on its way.
+
+use std::collections::HashMap;
+
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::ledger::Place;
+use super::{internal, Key, Result};
+use crate::coordinators::{
+    now_iso, CoordinatorThreadsWriteGuard, RemoteThreadsWriteGuard, REMOTE_COORDINATOR_THREAD_KEY,
+};
+use crate::domain::DomainRepository;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct Worker {
+    pub(super) server_id: String,
+    pub(super) project_id: String,
+    pub(super) session_id: String,
+    pub(super) title: String,
+    task: String,
+    pub(super) resolved_at: Option<String>,
+    observed_working: bool,
+    reported_at: Option<String>,
+    reported_prompt_key: Option<String>,
+    last_report: Option<String>,
+    last_state: Option<String>,
+    reported_message_id: Option<String>,
+    checked_activity_ms: Option<i64>,
+    created_at: String,
+}
+
+/// What a worker on this computer shows to one that watches it from elsewhere.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Shown {
+    pub(super) title: String,
+    /// Its last reply, when it isn't in the middle of a turn.
+    pub(super) reply_id: Option<String>,
+    pub(super) activity_ms: Option<i64>,
+}
+
+impl Worker {
+    pub(super) fn is_open(&self) -> bool {
+        self.resolved_at.is_none()
+    }
+}
+
+/// The coordinator's workers, here and elsewhere, as another computer keeps them.
+pub(super) fn read(
+    db: &Connection,
+    server_id: &str,
+    key: &Key,
+    shown: &HashMap<Key, Shown>,
+) -> Result<Vec<Worker>> {
+    let mut statement = db
+        .prepare(
+            "SELECT projectId, sessionId, task, resolvedAt, observedWorking, reportedAt, \
+             reportedPromptKey, lastReport, createdAt FROM coordinator_threads \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 ORDER BY rowid",
+        )
+        .map_err(internal)?;
+    let here = statement
+        .query_map(params![key.0, key.1], |row| {
+            Ok(Worker {
+                server_id: server_id.to_string(),
+                project_id: row.get(0)?,
+                session_id: row.get(1)?,
+                task: row.get(2)?,
+                resolved_at: row.get(3)?,
+                observed_working: row.get(4)?,
+                reported_at: row.get(5)?,
+                reported_prompt_key: row.get(6)?,
+                last_report: row.get(7)?,
+                created_at: row.get(8)?,
+                ..Worker::default()
+            })
+        })
+        .map_err(internal)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(internal)?;
+    let mut workers: Vec<Worker> = here
+        .into_iter()
+        .map(|mut worker| {
+            let its = (worker.project_id.clone(), worker.session_id.clone());
+            let seen = shown.get(&its).cloned().unwrap_or_default();
+            worker.title = seen.title;
+            // A turn that isn't reported yet has to be, there.
+            if worker.reported_at.is_some() && !worker.observed_working {
+                worker.reported_message_id = seen.reply_id;
+                worker.checked_activity_ms = seen.activity_ms;
+            }
+            worker
+        })
+        .collect();
+    let mut statement = db
+        .prepare(
+            "SELECT serverId, projectId, sessionId, title, task, resolvedAt, observedWorking, \
+             reportedAt, reportedPromptKey, lastReport, lastState, reportedMessageId, \
+             checkedActivityMs, createdAt FROM coordinator_remote_threads \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 ORDER BY rowid",
+        )
+        .map_err(internal)?;
+    let elsewhere = statement
+        .query_map(params![key.0, key.1], |row| {
+            Ok(Worker {
+                server_id: row.get(0)?,
+                project_id: row.get(1)?,
+                session_id: row.get(2)?,
+                title: row.get(3)?,
+                task: row.get(4)?,
+                resolved_at: row.get(5)?,
+                observed_working: row.get(6)?,
+                reported_at: row.get(7)?,
+                reported_prompt_key: row.get(8)?,
+                last_report: row.get(9)?,
+                last_state: row.get(10)?,
+                reported_message_id: row.get(11)?,
+                checked_activity_ms: row.get(12)?,
+                created_at: row.get(13)?,
+            })
+        })
+        .map_err(internal)?;
+    for worker in elsewhere {
+        workers.push(worker.map_err(internal)?);
+    }
+    Ok(workers)
+}
+
+/// Adds which workers there are, and which are done, to `seal`. How far one is changes all the
+/// time and is read anew where the coordinator goes.
+pub(super) fn seal(workers: &[Worker], seal: &mut sha2::Sha256) {
+    for worker in workers {
+        let kept = json!([
+            worker.server_id,
+            worker.project_id,
+            worker.session_id,
+            worker.task,
+            worker.resolved_at,
+        ]);
+        sha2::Digest::update(seal, kept.to_string().as_bytes());
+    }
+}
+
+/// Links them to the coordinator that opens here in the chat `key`, in that same transaction.
+/// Answers how many it has now.
+pub(super) fn link_here(
+    db: &Connection,
+    server_id: &str,
+    key: &Key,
+    workers: &[Worker],
+) -> Result<usize> {
+    let _threads = CoordinatorThreadsWriteGuard::new();
+    let _remote_threads = RemoteThreadsWriteGuard::new();
+    let repository = DomainRepository::new(db, server_id);
+    let now = now_iso();
+    for worker in workers {
+        // One that another coordinator here has taken over meanwhile stays with it.
+        if worker.server_id == server_id {
+            db.execute(
+                "INSERT INTO coordinator_threads (projectId, sessionId, coordinatorProjectId, \
+                 coordinatorSessionId, task, resolvedAt, observedWorking, reportedAt, \
+                 reportedPromptKey, lastReport, createdAt, updatedAt) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+                 ON CONFLICT(projectId, sessionId) DO NOTHING",
+                params![
+                    worker.project_id,
+                    worker.session_id,
+                    key.0,
+                    key.1,
+                    worker.task,
+                    worker.resolved_at,
+                    worker.observed_working,
+                    worker.reported_at,
+                    worker.reported_prompt_key,
+                    worker.last_report,
+                    worker.created_at,
+                    now,
+                ],
+            )
+            .map_err(internal)?;
+            name_coordinator(
+                &repository,
+                &(worker.project_id.clone(), worker.session_id.clone()),
+                None,
+            )?;
+            continue;
+        }
+        db.execute(
+            "INSERT INTO coordinator_remote_threads (serverId, projectId, sessionId, \
+             coordinatorProjectId, coordinatorSessionId, title, task, resolvedAt, observedWorking, \
+             reportedAt, reportedPromptKey, lastReport, lastState, reportedMessageId, \
+             checkedActivityMs, createdAt, updatedAt) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
+             ON CONFLICT(serverId, projectId, sessionId) DO NOTHING",
+            params![
+                worker.server_id,
+                worker.project_id,
+                worker.session_id,
+                key.0,
+                key.1,
+                worker.title,
+                worker.task,
+                worker.resolved_at,
+                worker.observed_working,
+                worker.reported_at,
+                worker.reported_prompt_key,
+                worker.last_report,
+                worker.last_state,
+                worker.reported_message_id,
+                worker.checked_activity_ms,
+                worker.created_at,
+                now,
+            ],
+        )
+        .map_err(internal)?;
+    }
+    db.query_row(
+        "SELECT (SELECT COUNT(*) FROM coordinator_threads \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2) + \
+         (SELECT COUNT(*) FROM coordinator_remote_threads \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2)",
+        params![key.0, key.1],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|count| usize::try_from(count).unwrap_or_default())
+    .map_err(internal)
+}
+
+/// The old computer lets its links go, once the coordinator is open at `to`: the workers here say
+/// whose they are now.
+pub(super) fn let_go(db: &Connection, server_id: &str, key: &Key, to: &Place) -> Result<()> {
+    let _threads = CoordinatorThreadsWriteGuard::new();
+    let _remote_threads = RemoteThreadsWriteGuard::new();
+    let repository = DomainRepository::new(db, server_id);
+    let coordinator =
+        crate::ids::create_global_session_ref(&to.server_id, &to.project_id, &to.session_id);
+    for worker in read(db, server_id, key, &HashMap::new())? {
+        if worker.server_id == server_id {
+            name_coordinator(
+                &repository,
+                &(worker.project_id, worker.session_id),
+                Some(&coordinator),
+            )?;
+        }
+    }
+    for table in ["coordinator_threads", "coordinator_remote_threads"] {
+        db.execute(
+            &format!(
+                "DELETE FROM {table} WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2"
+            ),
+            params![key.0, key.1],
+        )
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
+/// A worker on this computer whose coordinator went from `from` to `to`, two other computers: only
+/// the user's app can tell it, since a computer may name no coordinator but its own.
+pub(super) fn follow(
+    db: &Connection,
+    server_id: &str,
+    worker: &Key,
+    from: &str,
+    to: &str,
+) -> Result<bool> {
+    let repository = DomainRepository::new(db, server_id);
+    let Some(session) = repository.get_session(&worker.0, &worker.1)? else {
+        return Ok(false);
+    };
+    if crate::coordinators::remote_coordinator_of_session(&session).as_deref() != Some(from) {
+        return Ok(false);
+    }
+    name_coordinator(&repository, worker, Some(to))
+}
+
+/// Keeps on a worker's own row which coordinator on another computer it belongs to, or that it
+/// belongs to none. A worker that is gone needs nothing.
+fn name_coordinator(
+    repository: &DomainRepository<'_>,
+    worker: &Key,
+    coordinator: Option<&str>,
+) -> Result<bool> {
+    let Some(session) = repository.get_session(&worker.0, &worker.1)? else {
+        return Ok(false);
+    };
+    let mut runtime = crate::agents::object_field(&session, "runtimeSettings");
+    let before = match coordinator {
+        Some(coordinator) => runtime.insert(
+            REMOTE_COORDINATOR_THREAD_KEY.to_string(),
+            json!(coordinator),
+        ),
+        None => runtime.remove(REMOTE_COORDINATOR_THREAD_KEY),
+    };
+    if before.as_ref().and_then(Value::as_str) == coordinator {
+        return Ok(false);
+    }
+    let update = json!({
+        "projectId": worker.0,
+        "sessionId": worker.1,
+        "runtimeSettings": runtime,
+    });
+    repository.update_session(update.as_object().ok_or_else(|| internal("no update"))?)?;
+    Ok(true)
+}
+
+#[cfg(test)]
+#[path = "workers_tests.rs"]
+mod tests;

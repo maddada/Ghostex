@@ -8,6 +8,7 @@
 mod durable;
 mod ledger;
 mod records;
+mod workers;
 
 use rusqlite::Connection;
 
