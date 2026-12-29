@@ -6,7 +6,11 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use ghostex_gx_protocol::snooze::{SnoozeFor, MAX_HOURS};
+use ghostex_gx_protocol::{
+    answer_with_note,
+    snooze::{SnoozeFor, MAX_HOURS},
+    split_note,
+};
 use serde_json::{json, Map, Value};
 
 use super::store::{self, NeedsYouRecord, NewItem};
@@ -217,7 +221,7 @@ pub(crate) fn todo_question(
         answers: item.answers.clone(),
         asked_at: item.asked_at.clone(),
         outcome: Some(item.outcome.clone()),
-        answer: item.answer.clone(),
+        answer: answer_with_note(&item.answer, &item.answer_note),
     })
 }
 
@@ -1913,6 +1917,8 @@ pub(crate) fn route_board_answer(
             format!("This was already answered ({given}), so your answer was not sent.")
         }));
     }
+    let note = text(params, "note");
+    record.note_last_answer(&note);
     store::write(db, &project_id, &session_id, &record)?;
     changed(state, db, repository, &project_id, &session_id, &record);
     // Mark as read (the to-do's Dismiss) sends the agent nothing now: its next message says so
@@ -1930,6 +1936,7 @@ pub(crate) fn route_board_answer(
         &session_id,
         &tag,
         &words,
+        &note,
         owner_caller,
     ) {
         let mut reply = json!({ "item": tag, "answered": words, "settled": true });
@@ -1952,6 +1959,7 @@ pub(crate) fn route_board_answer(
         &tag,
         outcome,
         &words,
+        &note,
         owner_caller,
     ) {
         return Ok(Some(json!({
@@ -1966,7 +1974,8 @@ pub(crate) fn route_board_answer(
     if outcome != "answered" || !owner_caller {
         return Ok(Some(reply));
     }
-    let start_card = after_approval::answer_card(state, db, &project_id, &session_id, &tag, &words);
+    let start_card =
+        after_approval::answer_card(state, db, &project_id, &session_id, &tag, &words, &note);
     if start_card == Some(true) {
         // The coordinator hears it as its rules starting, so the clients send no message about it
         // and one from a phone app that still does (11.2.1) is dropped.
@@ -1984,7 +1993,7 @@ pub(crate) fn route_board_answer(
                 title: &open_title,
                 again: "",
             },
-            crate::coordinators::approval_in(&open_title, &words),
+            crate::coordinators::approval_with_note(&open_title, &words, &note),
         )
         .note_in(&mut reply);
     }
@@ -2213,14 +2222,16 @@ pub(crate) fn settle_chat_answers(
         crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
         // Words in a message never spend a reset, whatever they say.
         let _ = crate::accounts::reset_asks::note_answered(
-            state, db, project_id, session_id, tag, words, false,
+            state, db, project_id, session_id, tag, words, "", false,
         );
+        let (answer, note) = split_note(words);
         let _ = crate::coordinators::standing_rules::handle_confirm_answer(
             db,
             &(project_id.to_string(), session_id.to_string()),
             tag,
             "answered",
-            words,
+            answer,
+            note,
             true,
         );
     }

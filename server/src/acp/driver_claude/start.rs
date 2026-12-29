@@ -373,13 +373,15 @@ pub(super) fn spawn_and_init_claude(
                                             }
                                         });
                                     // A file Ghostex itself gave this chat is read without
-                                    // a card: one the user attached, or what its coordinator
-                                    // handed it with its brief. Looked up per flagged read: the
-                                    // folders appear with the first attachment, and a brief can
-                                    // come with any message.
+                                    // a card: one the user attached, a long connector answer
+                                    // saved for this chat, or what its coordinator handed it
+                                    // with its brief. Looked up per flagged read: the folders
+                                    // appear with the first attachment or long answer, and a
+                                    // brief can come with any message.
                                     let ghostex_file = is_read
                                         && flag == ClaudeFlag::OutsideFolders
                                         && handed_read(
+                                            &tool_name,
                                             &input,
                                             &cwd,
                                             grants_out.as_ref(),

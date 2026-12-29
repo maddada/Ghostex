@@ -58,6 +58,9 @@ pub const NOTES_KEY: &str = "Additional notes";
 const MAX_QUESTIONS: usize = 20;
 const MAX_CHOICES: usize = 26;
 
+/// What a form without a `title` is called.
+pub const DEFAULT_FORM_TITLE: &str = "Ghostex form";
+
 /// Whether a fence's language names a questions block.
 pub fn is_questions_language(language: &str) -> bool {
     language.trim().eq_ignore_ascii_case("questions")
@@ -619,7 +622,7 @@ pub fn check_form(body: &str) -> (QuestionForm, Vec<String>) {
             id: id.clone(),
             title: Some(string(object.get("title")))
                 .filter(|title| !title.is_empty())
-                .unwrap_or_else(|| "Ghostex form".to_string()),
+                .unwrap_or_else(|| DEFAULT_FORM_TITLE.to_string()),
             submit: Some(string(object.get("submit")))
                 .filter(|label| !label.is_empty())
                 .unwrap_or_else(|| "Send answers".to_string()),
@@ -632,7 +635,7 @@ pub fn check_form(body: &str) -> (QuestionForm, Vec<String>) {
     };
     let form = read().unwrap_or_else(|error| QuestionForm {
         id: id.clone(),
-        title: "Ghostex form".to_string(),
+        title: DEFAULT_FORM_TITLE.to_string(),
         error,
         ..QuestionForm::default()
     });

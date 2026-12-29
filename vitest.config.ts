@@ -1,3 +1,4 @@
+import './tooling/test-env-guard.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
@@ -19,6 +20,7 @@ export default defineConfig({
     },
   },
   test: {
+    setupFiles: [path.join(repoRoot, 'tooling/test-env-guard.mjs')],
     /*
      * Root test discovery is limited to Ghostex-owned suites. Imported apps,
      * vendored sources, generated output, dependencies, and build/cache trees

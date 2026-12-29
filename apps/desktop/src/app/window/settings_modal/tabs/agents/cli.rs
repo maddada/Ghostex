@@ -17,6 +17,7 @@ use super::super::super::store::{post_store_message, store_machine_gxserver_rpc}
 use super::AgentsTab;
 use super::icons;
 use super::logos::muted_fill;
+use super::roster::RowNote;
 use super::select::DropdownOption;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -1001,26 +1002,33 @@ impl AgentsTab {
             .and_then(|state| state.version_number())
     }
 
-    /// "Version 2.1.267 · 2.1.300 is out", a row's second line.
-    pub(super) fn cli_version_note(&self, agent_id: &str) -> Option<String> {
+    /// "2.1.267 → 2.1.300", a row's second line, and in its tooltip "Version 2.1.267 · 2.1.300 is
+    /// out": beside Update and the dropdowns the words left no room for the new version.
+    pub(super) fn cli_version_note(&self, agent_id: &str) -> Option<RowNote> {
         let state = self.cli_row_state(agent_id)?;
         state.executable_path.as_ref()?;
-        let version = match state.version_number() {
-            Some(version) => ghostex_i18n::tr_args("Version {version}", &[("version", &version)]),
+        let number = state.version_number();
+        let version = match &number {
+            Some(version) => ghostex_i18n::tr_args("Version {version}", &[("version", version)]),
             None => ghostex_i18n::tr("Installed").to_string(),
         };
-        Some(
-            match state
-                .latest_version
-                .filter(|_| state.update_available && state.update_held_back.is_none())
-            {
-                Some(latest) => format!(
-                    "{version} · {}",
-                    ghostex_i18n::tr_args("{version} is out", &[("version", &latest)])
-                ),
-                None => version,
+        let Some(latest) = state
+            .latest_version
+            .filter(|_| state.update_available && state.update_held_back.is_none())
+        else {
+            return Some(version.into());
+        };
+        let words = format!(
+            "{version} · {}",
+            ghostex_i18n::tr_args("{version} is out", &[("version", &latest)])
+        );
+        Some(match number {
+            Some(number) => RowNote {
+                line: format!("{number} → {latest}"),
+                words,
             },
-        )
+            None => words.into(),
+        })
     }
 
     /// Whether the last thing Ghostex ran for this CLI, if it failed, was an update.

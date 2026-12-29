@@ -3,11 +3,47 @@
 //! (`apps/desktop/views/manage/embed.tsx`) as a normal child of the document area, showing that
 //! one file.
 
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div};
+use gpui::{
+    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
+};
 
-use super::state::DocsFileKind;
+use super::state::{DocsDocument, DocsFileKind};
 use crate::GhostexGpuiApp;
 use crate::app::model::runtime_state::*;
+
+/// What the browser area last synced for: `(path, embed_revision, waiting_for_kept_draft)`.
+///
+/// CDXC:Docs 2026-12-29 WHY:
+/// While a Live page's kept draft is being sent, `native_docs_browser_area_url` returns `None` so the browser waits for the draft to land first. Leaving `waiting_for_kept_draft` out of the key made `native_docs_sync_browser_area` skip the reconcile once the send ended, leaving the Files view on "Loading file" until another view switch. Including it asks again right when the send finishes and stays quiet if another file is open by then.
+pub(crate) type DocsBrowserAreaKey = Option<(SharedString, u64, bool)>;
+
+pub(crate) fn browser_area_sync_key(
+    document: Option<&DocsDocument>,
+    waiting_for_kept_draft: bool,
+) -> DocsBrowserAreaKey {
+    document
+        .filter(|document| document.kind.uses_browser_area())
+        .map(|document| {
+            // Annotate is not part of it: the page switches it without reloading.
+            (
+                document.path.clone(),
+                document.embed_revision,
+                waiting_for_kept_draft,
+            )
+        })
+}
+
+/// Returns whether the browser area must reconcile for `current`, recording it as the last seen.
+pub(crate) fn browser_area_needs_sync(
+    last: &mut Option<DocsBrowserAreaKey>,
+    current: DocsBrowserAreaKey,
+) -> bool {
+    if last.as_ref() == Some(&current) {
+        return false;
+    }
+    *last = Some(current);
+    true
+}
 
 impl GhostexGpuiApp {
     /// The embed page's URL for the open HTML file or drawing, or `None` when another kind of
@@ -85,18 +121,13 @@ impl GhostexGpuiApp {
     /// composer and the rename dialog draw over the page, which shows its picture under them
     /// meanwhile (`app/element/page_cover.rs`).
     pub(crate) fn native_docs_sync_browser_area(&mut self, cx: &mut Context<Self>) {
-        let key = self
-            .native_docs
-            .active_document()
-            .filter(|document| document.kind.uses_browser_area())
-            .map(|document| {
-                // Annotate is not part of it: the page switches it without reloading.
-                (document.path.clone(), document.embed_revision)
-            });
-        if self.native_docs.browser_area_key.as_ref() == Some(&key) {
+        let waiting = self
+            .native_docs_active_page()
+            .is_some_and(|source| self.native_docs_page_waits_for_kept_draft(source));
+        let key = browser_area_sync_key(self.native_docs.active_document(), waiting);
+        if !browser_area_needs_sync(&mut self.native_docs.browser_area_key, key) {
             return;
         }
-        self.native_docs.browser_area_key = Some(key);
         let app = cx.entity().downgrade();
         cx.defer(move |cx| {
             let _ = app.update(cx, |this, cx| {
@@ -134,5 +165,76 @@ impl GhostexGpuiApp {
                 .child(change_box)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page_document(path: &str, kind: DocsFileKind, revision: u64) -> DocsDocument {
+        let mut document = DocsDocument::new(path.to_string(), path.to_string());
+        document.kind = kind;
+        document.embed_revision = revision;
+        document
+    }
+
+    #[test]
+    fn browser_area_asks_again_after_kept_draft_send_ends() {
+        let mut last = None;
+        let published = page_document(".ghostex-page/abc.html", DocsFileKind::Page, 0);
+
+        assert!(browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&published), true),
+        ));
+        assert!(!browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&published), true),
+        ));
+        assert!(browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&published), false),
+        ));
+        assert!(!browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&published), false),
+        ));
+
+        let page_file = page_document("docs/report.html", DocsFileKind::Html, 1);
+        assert!(browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&page_file), true),
+        ));
+        assert!(browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&page_file), false),
+        ));
+    }
+
+    #[test]
+    fn browser_area_stays_quiet_when_another_file_is_open_as_send_ends() {
+        let mut last = None;
+        let page_a = page_document(".ghostex-page/a.html", DocsFileKind::Page, 0);
+        let page_b = page_document("docs/other.html", DocsFileKind::Html, 1);
+
+        assert!(browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&page_a), true),
+        ));
+        assert!(browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&page_b), false),
+        ));
+        // Page A's kept-draft send finishes while page B is shown: B does not re-sync.
+        assert!(!browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&page_b), false),
+        ));
+        // Returning to page A (no longer waiting) asks for its browser.
+        assert!(browser_area_needs_sync(
+            &mut last,
+            browser_area_sync_key(Some(&page_a), false),
+        ));
     }
 }

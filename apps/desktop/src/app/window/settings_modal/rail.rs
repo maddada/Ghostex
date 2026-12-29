@@ -11,7 +11,7 @@ use super::super::native_modal_kit::*;
 use super::catalog::{module, settings_catalog};
 use super::fields::settings_icon;
 use super::model::{RailTier, SettingsTabId};
-use super::palette::SettingsPalette;
+use super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::search::{SectionSearch, should_show_section, title_matches};
 use super::shell::{BODY_PADDING, GpuiSettingsModalWindow};
 use super::store::SettingsStore;
@@ -817,7 +817,7 @@ pub(crate) fn render_rail(
         }
     }
 
-    rail_columns(
+    rail_columns_with(
         p,
         icon_buttons,
         sub_items,
@@ -826,7 +826,32 @@ pub(crate) fn render_rail(
             .map(|tier| ghostex_i18n::tr(tier.title()).into()),
         &shell.icon_rail_scroll,
         &shell.rail_scroll,
+        icon_rail_extra(window),
     )
+}
+
+/// How much wider than [`ICON_RAIL_WIDTH`] the Settings icon rail is, for a word that is longer in
+/// the app's language ("Erweiterungen") and would break in two. The page list keeps its width,
+/// since its own long words need it, so the page column gives the room.
+pub(crate) fn icon_rail_extra(window: &gpui::Window) -> f32 {
+    let mut style = window.text_style();
+    style.font_family = SETTINGS_FONT.into();
+    style.font_weight = FontWeight::MEDIUM;
+    let widest = RailTier::ALL
+        .into_iter()
+        .flat_map(|tier| ghostex_i18n::tr(tier.short_label()).split_whitespace())
+        .map(|word| {
+            let run = style.to_run(word.len());
+            let word = SharedString::from(word.to_owned());
+            f32::from(
+                window
+                    .text_system()
+                    .shape_line(word, px(UI_TEXT_MIN), &[run], None)
+                    .width,
+            )
+        })
+        .fold(0.0, f32::max);
+    (widest.ceil() + 1.0 + ICON_RAIL_AROUND_WORDS - ICON_RAIL_WIDTH).max(0.0)
 }
 
 /// The icon rail and the open group's page list; `list_name` is the group's name, `None` for a page
@@ -841,9 +866,30 @@ pub(crate) fn rail_columns(
     icon_scroll: &gpui::ScrollHandle,
     list_scroll: &gpui::ScrollHandle,
 ) -> AnyElement {
+    rail_columns_with(
+        p,
+        icon_buttons,
+        sub_items,
+        list_name,
+        icon_scroll,
+        list_scroll,
+        0.0,
+    )
+}
+
+/// [`rail_columns`] with the icon rail `icon_extra` wider.
+fn rail_columns_with(
+    p: &SettingsPalette,
+    icon_buttons: Vec<AnyElement>,
+    sub_items: Vec<AnyElement>,
+    list_name: Option<SharedString>,
+    icon_scroll: &gpui::ScrollHandle,
+    list_scroll: &gpui::ScrollHandle,
+    icon_extra: f32,
+) -> AnyElement {
     let shows_sub_rail = list_name.is_some();
     let icon_rail = v_flex()
-        .w(px(ICON_RAIL_WIDTH))
+        .w(px(ICON_RAIL_WIDTH + icon_extra))
         .flex_shrink_0()
         .h_full()
         .mt(px(-1.0))
@@ -921,6 +967,8 @@ pub(crate) fn rail_columns(
 const RAIL_PANEL_INSET: f32 = 3.0;
 const ICON_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
 const ICON_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
+/// The icon rail's border and inset and a button's own padding, on both sides of its word.
+const ICON_RAIL_AROUND_WORDS: f32 = 2.0 * (1.0 + ICON_RAIL_PADDING_X + 1.0);
 const SUB_RAIL_PADDING_X: f32 = RAIL_PANEL_INSET;
 const SUB_RAIL_PADDING_Y: f32 = RAIL_PANEL_INSET;
 /// The icon rail's button height, and its height in a window too short for the whole rail.

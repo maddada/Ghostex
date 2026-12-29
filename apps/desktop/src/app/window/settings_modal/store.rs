@@ -326,6 +326,7 @@ pub(crate) struct SettingsStore {
     page_history: Vec<SettingsTabId>,
     page_history_index: usize,
     search_query: String,
+    opened_by_search: Option<super::search::OpenedBySearch>,
     general_search: GeneralSearch,
     tab_searches: HashMap<String, TabSearch>,
     hotkey_searches: Vec<(String, String, SectionSearch)>,
@@ -435,6 +436,7 @@ impl SettingsStore {
             page_history: Vec::new(),
             page_history_index: 0,
             search_query: String::new(),
+            opened_by_search: None,
             general_search: GeneralSearch::default(),
             tab_searches: HashMap::new(),
             hotkey_searches: Vec::new(),
@@ -1122,9 +1124,10 @@ impl SettingsStore {
         if self.search_query == query {
             return;
         }
+        let step = super::search::SearchStep::between(&self.search_query, &query);
         self.search_query = query;
         self.refresh_search();
-        self.open_page_of_named_row(cx);
+        self.open_page_of_named_row(step, cx);
         self.notify_content(cx);
     }
 
@@ -1132,7 +1135,13 @@ impl SettingsStore {
     /// stayed on Chat, whose "Default view for compatible agents" holds the same words, and the row
     /// with that very name went unseen on Agents ("when i search i can't find the option"). A query
     /// that is a row's whole name opens that row's page; every other query stays where it is.
-    fn open_page_of_named_row(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// CDXC:Settings 2026-12-29 WHY: names are typed letter by letter, so "worktree command" passed
+    /// the Extensions row "Work" and stayed on Extensions, which has nothing by those words, even
+    /// when typed on Projects, which has. A page opened by a name the words only pass is left again
+    /// for the one before, once that one matches or the opened one no longer does. Turning around at
+    /// the name (typed, then deleted) is no passing: the page found stays open.
+    fn open_page_of_named_row(&mut self, step: super::search::SearchStep, cx: &mut Context<Self>) {
         let shown = |tab: SettingsTabId, section: &str, key: &str| {
             self.resolve_tab(tab) == tab
                 && self.page_turned_off(tab).is_none()
@@ -1149,13 +1158,52 @@ impl SettingsStore {
                 }
         };
         let pages = super::search::pages_with_row_named(&self.search_query, shown);
+        let opened = self.opened_by_search.take().filter(|opened| {
+            opened.page == self.active_tab
+                && opened.step == step
+                && step != super::search::SearchStep::Replaced
+        });
+        if pages.is_empty() {
+            let Some(opened) = opened else {
+                return;
+            };
+            let matching = super::rail::rail_pages(self);
+            let matches = |tab: SettingsTabId| matching.iter().any(|page| page.tab == tab);
+            if matches(opened.from) || !matches(opened.page) {
+                self.leave_page_opened_by_search(opened, cx);
+            } else {
+                self.opened_by_search = Some(opened);
+            }
+            return;
+        }
         // Devices is the app's own page and hears the words another way (`forward_devices_search`).
         if let Some(page) = pages.first().copied()
             && !pages.contains(&self.active_tab)
             && !page.is_devices_page()
         {
+            let from = opened.map_or(self.active_tab, |opened| opened.from);
             self.set_active_tab_from_group(page, true, cx);
+            self.opened_by_search = (!from.is_devices_page())
+                .then_some(super::search::OpenedBySearch { from, page, step });
+        } else {
+            self.opened_by_search = opened;
         }
+    }
+
+    /// Shows the page before again and takes the opened one out of the Back and Forward history.
+    fn leave_page_opened_by_search(
+        &mut self,
+        opened: super::search::OpenedBySearch,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(before) = self.page_history_index.checked_sub(1)
+            && self.page_history.get(before) == Some(&opened.from)
+            && self.page_history.get(self.page_history_index) == Some(&opened.page)
+        {
+            self.page_history.truncate(self.page_history_index);
+            self.page_history_index = before;
+        }
+        self.set_active_tab_from_group(opened.from, true, cx);
     }
 
     fn refresh_search(&mut self) {

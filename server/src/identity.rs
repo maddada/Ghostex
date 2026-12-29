@@ -44,6 +44,9 @@ pub fn ensure_gxserver_identity(paths: &GxserverPaths) -> Result<GxserverIdentit
 /// zmx/screen_capture.rs). Ids are short (360 of them), so a clash is a real chance. A separate
 /// profile also avoids the default profile's id, whose daemons may simply not be running now.
 fn new_server_id() -> String {
+    if ghostex_paths::test_isolation::is_active() {
+        return ids::create_server_id();
+    }
     #[cfg(unix)]
     let mut taken = crate::zmx::server_ids_with_live_zmx_sockets();
     #[cfg(not(unix))]

@@ -22,6 +22,10 @@ const CHAT_MIRROR_MAX_AGE: Duration = Duration::from_secs(30 * DAY.as_secs());
 /// Transient command-action `.state` and `.command.tmp` files written by desktop command panes.
 const COMMAND_ACTION_MAX_AGE: Duration = Duration::from_secs(7 * DAY.as_secs());
 
+/// Saved long connector answers (connectors/agent/long_answer.rs): also removed when their chat
+/// is deleted; this bounds how long answers of long-lived chats stay on disk.
+const CONNECTOR_ANSWER_MAX_AGE: Duration = Duration::from_secs(7 * DAY.as_secs());
+
 /// Only derived transcript mirrors that (1) rebuild unconditionally from the agent's own on-disk
 /// store on open and (2) hold no Ghostex-only data.
 ///
@@ -89,4 +93,45 @@ pub(crate) fn prune_command_actions(app_state_dir: &Path, now: SystemTime) -> Ta
         }
     }
     tally
+}
+
+/// Deletes saved long connector answers older than [`CONNECTOR_ANSWER_MAX_AGE`] and removes any
+/// empty per-chat or per-project folders left behind.
+pub(crate) fn prune_connector_answers(app_data_dir: &Path, now: SystemTime) -> Tally {
+    prune_tree(
+        &app_data_dir.join(crate::connectors::CONNECTOR_ANSWERS_DIR),
+        Since::Modified,
+        CONNECTOR_ANSWER_MAX_AGE,
+        now,
+    )
+}
+
+#[cfg(test)]
+mod connector_answers_tests {
+    use super::*;
+
+    #[test]
+    fn prunes_old_connector_answers_and_keeps_recent_ones() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp
+            .path()
+            .join(crate::connectors::CONNECTOR_ANSWERS_DIR)
+            .join("projhash")
+            .join("sesshash");
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("answer-1.txt");
+        fs::write(&file, b"hello").unwrap();
+
+        let now = SystemTime::now();
+        let keep = prune_connector_answers(tmp.path(), now);
+        assert_eq!(keep.files, 0);
+        assert!(file.exists());
+
+        let later = now + CONNECTOR_ANSWER_MAX_AGE + Duration::from_secs(60);
+        let removed = prune_connector_answers(tmp.path(), later);
+        assert_eq!(removed.files, 1);
+        assert_eq!(removed.bytes, 5);
+        assert!(!file.exists());
+        assert!(!root.exists());
+    }
 }
