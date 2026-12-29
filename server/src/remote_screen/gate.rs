@@ -441,9 +441,12 @@ mod tests {
         assert!(!remote_screen_never_chosen(&paths));
         std::fs::remove_file(chosen_mark(&paths)).unwrap();
         assert!(remote_screen_never_chosen(&paths));
-        // It was switched off once, which is counted in a file of its own.
+        // An "off" is counted in a file of its own as it is saved, also where it was never on: nobody
+        // looked before the settings file lost it.
         let offs = settings_path.with_file_name("native-sidebar-settings.json.offs");
-        std::fs::write(&offs, r#"{"remoteScreenEnabled":1}"#).unwrap();
+        let off = br#"{"remoteScreenEnabled":false}"#;
+        ghostex_paths::settings_file::save(&settings_path, off).unwrap();
+        std::fs::write(&settings_path, "{}").unwrap();
         assert!(!remote_screen_never_chosen(&paths));
         std::fs::remove_file(&offs).unwrap();
         std::fs::remove_file(chosen_mark(&paths)).unwrap();
