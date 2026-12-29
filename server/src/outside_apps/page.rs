@@ -51,7 +51,6 @@ fn page(title: &str, body: &str, script: Option<&str>) -> Page {
         ("referrer-policy", "no-referrer".into()),
         ("cache-control", "no-store".into()),
         ("x-content-type-options", "nosniff".into()),
-        ("cross-origin-opener-policy", "same-origin".into()),
         ("cross-origin-resource-policy", "same-origin".into()),
     ];
     Page { html, headers }
@@ -70,7 +69,8 @@ pub(crate) fn window_closed() -> Page {
     )
 }
 
-/// The page with the characters to type. `code` and `secret` are made here, never sent by anybody.
+/// The page with the characters to type. It has no Cross-Origin-Opener-Policy on purpose: an app
+/// that opens it as a popup would lose its hold on it, take it for closed and give up. `code` and `secret` are made here, never sent by anybody.
 pub(crate) fn waiting(code: &str, secret: &str) -> Page {
     let boxes: String = code
         .chars()
@@ -85,11 +85,13 @@ pub(crate) fn waiting(code: &str, secret: &str) -> Page {
     let script = format!(
         "const ask={ask};\
 const end=(title,text)=>{{document.getElementById('title').textContent=title;document.getElementById('text').textContent=text;document.getElementById('code').remove();document.getElementById('note').remove()}};\
-const look=async()=>{{let answer;try{{const reply=await fetch('{STATUS_PATH}',{{method:'POST',headers:{{'content-type':'application/json'}},body:JSON.stringify(ask),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'}});if(!reply.ok)throw 0;answer=await reply.json()}}catch{{setTimeout(look,3000);return}}\
-if(answer.state==='waiting'){{setTimeout(look,1500);return}}\
+let timer;const later=ms=>{{clearTimeout(timer);timer=setTimeout(look,ms)}};let busy=false,over=false;\
+const look=async()=>{{if(busy||over)return;busy=true;let answer;try{{const reply=await fetch('{STATUS_PATH}',{{method:'POST',headers:{{'content-type':'application/json'}},body:JSON.stringify(ask),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'}});if(!reply.ok)throw 0;answer=await reply.json()}}catch{{busy=false;later(3000);return}}\
+busy=false;if(answer.state==='waiting'){{later(1500);return}}\
+over=true;\
 if(answer.state==='go'){{end('Back to the app','This page goes on by itself.');location.replace(answer.location);return}}\
 end('This sign-in has ended','Start it again in the app. The Ghostex window must be open.')}};\
-setTimeout(look,1500);"
+document.addEventListener('visibilitychange',()=>{{if(!document.hidden)look()}});later(1500);"
     );
     page("Connect to Ghostex", &body, Some(&script))
 }

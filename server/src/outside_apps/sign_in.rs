@@ -21,8 +21,12 @@ pub(crate) const TRIES_MAX: u32 = 5;
 /// Sign-ins that may wait. A new one past this pushes out the oldest, so strangers can't take every
 /// place and keep it.
 const WAITING_MAX: usize = 64;
+/// New sign-ins taken in a minute: so few that nobody's page is pushed out in under two.
+const BEGUN_A_MINUTE_MAX: usize = 30;
 const CODE_CHARS: usize = 6;
-/// The app has this long to fetch its tokens after the user said yes.
+/// The page may be behind Ghostex, where a browser slows its timers: the answer waits this long.
+const ANSWER_MS: i64 = 10 * 60 * 1000;
+/// The app has this long to fetch its tokens after the page went on to it.
 const GRANT_MS: i64 = 60_000;
 /// A spent grant is remembered this long: used again, somebody copied it.
 const SPENT_MS: i64 = 10 * 60 * 1000;
@@ -52,6 +56,7 @@ struct Window {
     picked: Picked,
     wrong: u32,
     waiting: Vec<Waiting>,
+    begun_at_ms: Vec<i64>,
 }
 
 struct Waiting {
@@ -73,8 +78,13 @@ struct Grant {
 /// How a page's sign-in ended; its next look takes it.
 struct Ended {
     page_hash: String,
-    location: Option<String>,
+    answer: Option<Answer>,
     until_ms: i64,
+}
+
+enum Answer {
+    Yes(SignIn, Picked),
+    No(SignIn),
 }
 
 #[derive(Default)]
@@ -88,6 +98,13 @@ pub(crate) struct SignIns {
 pub(crate) struct Begun {
     pub(crate) code: String,
     pub(crate) page_secret: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NotBegun {
+    /// No connect window is open.
+    Closed,
+    TooMany,
 }
 
 /// What the connect window shows once the characters were right, before Approve.
@@ -152,6 +169,7 @@ impl SignIns {
             picked: Picked::default(),
             wrong: 0,
             waiting: Vec::new(),
+            begun_at_ms: Vec::new(),
         });
         id
     }
@@ -179,10 +197,15 @@ impl SignIns {
         Ok(())
     }
 
-    /// An app sent the user's browser here. `None` while no connect window is open.
-    pub(crate) fn begin(&mut self, sign_in: SignIn, now_ms: i64) -> Option<Begun> {
+    /// An app sent the user's browser here.
+    pub(crate) fn begin(&mut self, sign_in: SignIn, now_ms: i64) -> Result<Begun, NotBegun> {
         self.tidy(now_ms);
-        let window = self.window.as_mut()?;
+        let window = self.window.as_mut().ok_or(NotBegun::Closed)?;
+        window.begun_at_ms.retain(|at| at + 60_000 > now_ms);
+        if window.begun_at_ms.len() >= BEGUN_A_MINUTE_MAX {
+            return Err(NotBegun::TooMany);
+        }
+        window.begun_at_ms.push(now_ms);
         let code = loop {
             let code = new_code();
             if !window.waiting.iter().any(|waiting| waiting.code == code) {
@@ -198,7 +221,7 @@ impl SignIns {
             code: code.clone(),
             sign_in,
         });
-        Some(Begun { code, page_secret })
+        Ok(Begun { code, page_secret })
     }
 
     /// Finds the sign-in the typed characters belong to. Five wrong tries close the window.
@@ -250,39 +273,43 @@ impl SignIns {
         }
         let picked = window.picked.clone();
         let waiting = window.waiting.remove(at);
-        let location = if yes {
-            let code = random_token();
-            let location = waiting.sign_in.code_location(&code);
+        let answer = if yes {
             self.window = None;
-            self.grants.push(Grant {
-                code_hash: token_hash(&code),
-                sign_in: waiting.sign_in,
-                picked,
-                ends_at_ms: now_ms + GRANT_MS,
-                app_id: None,
-            });
-            location
+            Answer::Yes(waiting.sign_in, picked)
         } else {
-            waiting.sign_in.denied_location()
+            Answer::No(waiting.sign_in)
         };
         self.ended.push(Ended {
             page_hash: waiting.page_hash,
-            location: Some(location),
-            until_ms: now_ms + GRANT_MS,
+            answer: Some(answer),
+            until_ms: now_ms + ANSWER_MS,
         });
         Ok(())
     }
 
-    /// The page asks how its sign-in stands. The address to go to is given once.
+    /// The page asks how its sign-in stands. The address to go to is given once, and the app's code
+    /// is made only then, so its minute starts when the browser goes on.
     pub(crate) fn page(&mut self, page_secret: &str, now_ms: i64) -> PageAnswer {
         self.tidy(now_ms);
         let hash = token_hash(page_secret);
         let is = |kept: &str| bool::from(kept.as_bytes().ct_eq(hash.as_bytes()));
         if let Some(ended) = self.ended.iter_mut().find(|ended| is(&ended.page_hash)) {
-            return ended
-                .location
-                .take()
-                .map_or(PageAnswer::Over, PageAnswer::Go);
+            return match ended.answer.take() {
+                None => PageAnswer::Over,
+                Some(Answer::No(sign_in)) => PageAnswer::Go(sign_in.denied_location()),
+                Some(Answer::Yes(sign_in, picked)) => {
+                    let code = random_token();
+                    let location = sign_in.code_location(&code);
+                    self.grants.push(Grant {
+                        code_hash: token_hash(&code),
+                        sign_in,
+                        picked,
+                        ends_at_ms: now_ms + GRANT_MS,
+                        app_id: None,
+                    });
+                    PageAnswer::Go(location)
+                }
+            };
         }
         let waits = self
             .window
@@ -295,12 +322,13 @@ impl SignIns {
         }
     }
 
-    /// The app trades its code for tokens. A code is spent by its first try, right or wrong.
+    /// The app trades its code for tokens. A code is spent by its first try, right or wrong. The
+    /// redirect address may be missing (OAuth 2.1 dropped it here); sent, it has to be the same.
     pub(crate) fn redeem(
         &mut self,
         code: &str,
         client_id: &str,
-        redirect: &str,
+        redirect: Option<&str>,
         verifier: &str,
         now_ms: i64,
     ) -> Redeemed {
@@ -319,7 +347,7 @@ impl SignIns {
         }
         let grant = &self.grants[at];
         let good = grant.sign_in.client.id == client_id
-            && grant.sign_in.redirect == redirect
+            && redirect.is_none_or(|redirect| redirect == grant.sign_in.redirect)
             && verifier_matches(verifier, &grant.sign_in.challenge);
         if !good {
             self.grants.remove(at);
@@ -402,10 +430,10 @@ mod tests {
     #[test]
     fn nobody_waits_without_an_open_window() {
         let mut all = SignIns::default();
-        assert!(all.begin(from("Claude"), 0).is_none());
+        assert_eq!(all.begin(from("Claude"), 0).err(), Some(NotBegun::Closed));
         let id = all.open(0);
-        assert!(all.begin(from("Claude"), WINDOW_MS - 1).is_some());
-        assert!(all.begin(from("Claude"), WINDOW_MS).is_none());
+        assert!(all.begin(from("Claude"), WINDOW_MS - 1).is_ok());
+        assert!(all.begin(from("Claude"), WINDOW_MS).is_err());
         assert_eq!(all.look(&id, "AAAAAA", WINDOW_MS), Err(Refused::Closed));
     }
 
@@ -422,7 +450,7 @@ mod tests {
         let code = code_in(all.page(&mine.page_secret, 4));
         // The address to go to is given once.
         assert_eq!(all.page(&mine.page_secret, 5), PageAnswer::Over);
-        let good = all.redeem(&code, "client of Claude", BACK, VERIFIER, 5);
+        let good = all.redeem(&code, "client of Claude", None, VERIFIER, 5);
         assert!(matches!(good, Redeemed::Good { picked, .. } if picked.level == Level::Send));
         // The characters worked once, and their window is gone.
         assert_eq!(all.look(&id, &mine.code, 6), Err(Refused::Closed));
@@ -489,19 +517,25 @@ mod tests {
             ("client of Claude", BACK, VERIFIER, GRANT_MS),
         ] {
             let code = granted(&mut all);
-            let answer = all.redeem(&code, client, back, verifier, at);
+            let answer = all.redeem(&code, client, Some(back), verifier, at);
             assert!(matches!(answer, Redeemed::Invalid));
-            let after = all.redeem(&code, "client of Claude", BACK, VERIFIER, 1);
+            let after = all.redeem(&code, "client of Claude", Some(BACK), VERIFIER, 1);
             assert!(
                 matches!(after, Redeemed::Invalid),
                 "a wrong try spends the code"
             );
         }
         let code = granted(&mut all);
-        let good = all.redeem(&code, "client of Claude", BACK, VERIFIER, 1);
+        let good = all.redeem(&code, "client of Claude", Some(BACK), VERIFIER, 1);
         assert!(matches!(good, Redeemed::Good { .. }));
         all.spent(&code, "app-1");
-        let again = all.redeem(&code, "client of Claude", BACK, VERIFIER, GRANT_MS + 1);
+        let again = all.redeem(
+            &code,
+            "client of Claude",
+            Some(BACK),
+            VERIFIER,
+            GRANT_MS + 1,
+        );
         assert!(matches!(again, Redeemed::Again { app_id } if app_id == "app-1"));
     }
 
@@ -519,13 +553,38 @@ mod tests {
     }
 
     #[test]
+    fn a_page_behind_ghostex_still_gets_its_answer() {
+        let mut all = SignIns::default();
+        let id = all.open(0);
+        all.pick(&id, picked(Level::Look), 0).unwrap();
+        let begun = all.begin(from("Claude"), 0).unwrap();
+        all.decide(&id, &begun.code, true, 0).unwrap();
+        let late = ANSWER_MS - 1;
+        let code = code_in(all.page(&begun.page_secret, late));
+        let good = all.redeem(
+            &code,
+            "client of Claude",
+            None,
+            VERIFIER,
+            late + GRANT_MS - 1,
+        );
+        assert!(matches!(good, Redeemed::Good { .. }));
+    }
+
+    #[test]
     fn strangers_cannot_keep_the_places() {
         let mut all = SignIns::default();
         let id = all.open(0);
-        for _ in 0..WAITING_MAX * 2 {
-            all.begin(from("Stranger"), 0).unwrap();
+        let mine = all.begin(from("Claude"), 0).unwrap();
+        let mut taken = 0;
+        for at in (0..120_000).step_by(500) {
+            taken += usize::from(all.begin(from("Stranger"), at).is_ok());
         }
-        let mine = all.begin(from("Claude"), 1).unwrap();
-        assert_eq!(all.look(&id, &mine.code, 1).unwrap().name, "Claude");
+        assert!(taken < WAITING_MAX);
+        assert_eq!(all.look(&id, &mine.code, 120_000).unwrap().name, "Claude");
+        assert_eq!(
+            all.begin(from("Claude"), 119_900).err(),
+            Some(NotBegun::TooMany)
+        );
     }
 }

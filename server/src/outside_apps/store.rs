@@ -1,8 +1,9 @@
 //! What gxserver keeps for the apps outside Ghostex that may use it: one owner-only file,
 //! `auth/outside-apps.json`. Tokens are kept as SHA-256 only, so the file opens nothing.
 //!
-//! The file is read once, at the start; from then on memory counts and [`Store::change`] is the only
-//! writer. A program running as the user can still edit the file before a start: that is the same
+//! The file is read once, at the start; from then on memory counts and [`Store`] is the only
+//! writer. What lets an app in or gives it more counts once it is saved. What closes
+//! ([`Closing`]) counts at once, saved or not. A program running as the user can still edit the file before a start: that is the same
 //! limit gxserver's other owner-only files have, not something this module can prevent.
 
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use std::sync::Mutex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use ring::hmac;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -23,7 +24,7 @@ const REFRESH_GRACE_MS: i64 = 60_000;
 pub(crate) const ACCESS_MS: i64 = 60 * 60 * 1000;
 pub(crate) const REFRESH_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// Answers to one refresh token that may be unused at the same time.
-const SIBLINGS_MAX: usize = 4;
+const SIBLINGS_MAX: usize = 16;
 /// "Last used" is written with the next change, or on its own this seldom.
 const LAST_USED_EVERY_MS: i64 = 15 * 60 * 1000;
 
@@ -115,6 +116,9 @@ pub(crate) struct OutsideApp {
     pub(crate) last_used_at_ms: Option<i64>,
     #[serde(default)]
     pub(crate) tokens: Tokens,
+    /// What a later version wrote here, kept for it.
+    #[serde(flatten)]
+    pub(crate) later: Map<String, Value>,
 }
 
 /// An app's tokens. A refresh token is signed for its `family`, so one replaced long ago is still
@@ -131,9 +135,12 @@ pub(crate) struct Tokens {
     /// and both stay good until one of them is used.
     #[serde(default)]
     unused: Vec<StoredToken>,
-    /// The refresh token used last, and until when it is taken once more.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    used_last: Option<StoredToken>,
+    /// Refresh tokens used in the last minute, the newest last. That one is taken again until its
+    /// time here is over; none of them signs the app out before that.
+    #[serde(default)]
+    used: Vec<StoredToken>,
+    #[serde(flatten)]
+    later: Map<String, Value>,
 }
 
 /// The tokens an app gets, in clear: they are in no file and no log.
@@ -150,6 +157,16 @@ pub(crate) enum Refreshed {
         app_id: String,
         name: String,
     },
+    /// Many requests at once, or it couldn't be saved: the same token works again shortly.
+    Later,
+    Unknown,
+}
+
+/// What one app's tokens say to a refresh token.
+enum Renewal {
+    New(NewTokens),
+    Reuse,
+    Later,
     Unknown,
 }
 
@@ -171,37 +188,49 @@ impl Tokens {
         NewTokens { access, refresh }
     }
 
-    /// `None`: this app never had the token.
-    fn refresh(&mut self, key: &str, token: &str, now_ms: i64) -> Option<Result<NewTokens, Reuse>> {
+    fn refresh(&mut self, key: &str, token: &str, now_ms: i64) -> Renewal {
         let hash = token_hash(token);
         if let Some(at) = self.unused.iter().position(|kept| kept.is(&hash)) {
-            let kept = self.unused.swap_remove(at);
-            if kept.expires_at_ms <= now_ms {
-                return None;
+            // An expired one stays listed: its owner was away too long and is no thief.
+            if self.unused[at].expires_at_ms <= now_ms {
+                return Renewal::Unknown;
             }
+            let hash = self.unused.swap_remove(at).hash;
             // Its siblings end here: used later, they are a copy in other hands.
             self.unused.clear();
-            self.used_last = Some(StoredToken {
-                hash: kept.hash,
+            self.used.retain(|used| used.expires_at_ms > now_ms);
+            self.used.push(StoredToken {
+                hash,
                 expires_at_ms: now_ms + REFRESH_GRACE_MS,
             });
-            return Some(Ok(self.issue(key, now_ms)));
+            return Renewal::New(self.issue(key, now_ms));
         }
-        let again = self.used_last.as_ref().is_some_and(|last| {
-            last.is(&hash) && last.expires_at_ms > now_ms && self.unused.len() < SIBLINGS_MAX
-        });
-        if again {
-            return Some(Ok(self.issue(key, now_ms)));
+        let in_grace = self
+            .used
+            .iter()
+            .rposition(|used| used.is(&hash) && used.expires_at_ms > now_ms);
+        if let Some(at) = in_grace {
+            let newest = at + 1 == self.used.len();
+            return if newest && self.unused.len() < SIBLINGS_MAX {
+                Renewal::New(self.issue(key, now_ms))
+            } else {
+                Renewal::Later
+            };
         }
         if self.family.is_empty() || !is_signed_refresh(key, &self.family, token) {
-            return None;
+            return Renewal::Unknown;
         }
-        *self = Self::default();
-        Some(Err(Reuse))
+        self.clear();
+        Renewal::Reuse
+    }
+
+    fn clear(&mut self) {
+        *self = Self {
+            later: std::mem::take(&mut self.later),
+            ..Self::default()
+        };
     }
 }
-
-struct Reuse;
 
 fn refresh_key(key: &str) -> hmac::Key {
     let mut bytes = Sha256::new();
@@ -244,6 +273,8 @@ pub(crate) struct OutsideApps {
     pub(crate) signing_key: String,
     #[serde(default, rename = "apps")]
     entries: Vec<Entry>,
+    #[serde(flatten)]
+    later: Map<String, Value>,
 }
 
 /// An entry this version can't read (a later version's level, say) lets nobody in, and is written
@@ -253,6 +284,32 @@ pub(crate) struct OutsideApps {
 enum Entry {
     App(Box<OutsideApp>),
     Unreadable(Value),
+}
+
+impl Entry {
+    fn id(&self) -> String {
+        match self {
+            Self::App(app) => app.id.clone(),
+            Self::Unreadable(value) => match value["id"].as_str() {
+                Some(id) => id.to_string(),
+                None => format!("unreadable-{}", &token_hash(&value.to_string())[..16]),
+            },
+        }
+    }
+}
+
+/// Everything that takes something away from an app. None of it can give more than there was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Closing {
+    /// "Let other apps in" off.
+    Off,
+    AppOff(String),
+    Remove(String),
+    SignOut(String),
+    /// At most this level; a lower one stays.
+    LevelAtMost(String, Level),
+    /// Only those of these projects it already had.
+    OnlyProjects(String, Vec<String>),
 }
 
 impl OutsideApps {
@@ -278,11 +335,45 @@ impl OutsideApps {
         self.apps_mut().find(|app| app.id == id)
     }
 
-    pub(crate) fn remove(&mut self, id: &str) -> bool {
-        let before = self.entries.len();
-        self.entries
-            .retain(|entry| !matches!(entry, Entry::App(app) if app.id == id));
-        self.entries.len() != before
+    /// Id and name of the entries a newer Ghostex wrote and this one can't read: listed so the
+    /// user can remove them.
+    pub(crate) fn from_newer(&self) -> impl Iterator<Item = (String, String)> + '_ {
+        self.entries.iter().filter_map(|entry| match entry {
+            Entry::App(_) => None,
+            Entry::Unreadable(value) => {
+                let name = value["name"].as_str().unwrap_or_default();
+                Some((entry.id(), super::oauth::clean_name(name)))
+            }
+        })
+    }
+
+    fn close(&mut self, closing: &Closing) {
+        match closing {
+            Closing::Off => self.on = false,
+            Closing::Remove(id) => self.entries.retain(|entry| entry.id() != *id),
+            Closing::AppOff(id) => {
+                if let Some(app) = self.app_mut(id) {
+                    app.enabled = false;
+                }
+            }
+            Closing::SignOut(id) => {
+                if let Some(app) = self.app_mut(id) {
+                    app.tokens.clear();
+                }
+            }
+            Closing::LevelAtMost(id, level) => {
+                if let Some(app) = self.app_mut(id) {
+                    app.level = app.level.min(*level);
+                }
+            }
+            Closing::OnlyProjects(id, projects) => {
+                if let Some(app) = self.app_mut(id) {
+                    let mut kept = projects.clone();
+                    kept.retain(|project| app.projects.allows(project));
+                    app.projects = Projects::Only(kept);
+                }
+            }
+        }
     }
 
     /// Lets an app in and gives it its first tokens. `None` when there are too many.
@@ -312,18 +403,19 @@ impl OutsideApps {
         })
     }
 
-    pub(crate) fn refresh(&mut self, token: &str, client_id: &str, now_ms: i64) -> Refreshed {
+    fn refresh(&mut self, token: &str, client_id: &str, now_ms: i64) -> Refreshed {
         let key = self.signing_key.clone();
         for app in self.apps_mut().filter(|app| app.client_id == client_id) {
             match app.tokens.refresh(&key, token, now_ms) {
-                Some(Ok(tokens)) => return Refreshed::New(tokens),
-                Some(Err(Reuse)) => {
+                Renewal::New(tokens) => return Refreshed::New(tokens),
+                Renewal::Later => return Refreshed::Later,
+                Renewal::Reuse => {
                     return Refreshed::SignedOut {
                         app_id: app.id.clone(),
                         name: app.name.clone(),
                     }
                 }
-                None => {}
+                Renewal::Unknown => {}
             }
         }
         Refreshed::Unknown
@@ -331,10 +423,6 @@ impl OutsideApps {
 }
 
 impl OutsideApp {
-    pub(crate) fn sign_out(&mut self) {
-        self.tokens = Tokens::default();
-    }
-
     pub(crate) fn is_signed_in(&self, now_ms: i64) -> bool {
         let live = |kept: &StoredToken| kept.expires_at_ms > now_ms;
         self.tokens.unused.iter().any(live) || self.tokens.access.iter().any(live)
@@ -345,76 +433,187 @@ pub(crate) fn token_hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
-/// The connected apps in memory, and their file.
+/// The connected apps in memory, and their file. Everything that writes blocks on the disk, so call
+/// it off the async threads; [`Store::read`] never waits for a write.
 pub(crate) struct Store {
     path: PathBuf,
-    apps: Mutex<Kept>,
+    kept: Mutex<Kept>,
+    /// Held while the file is written, always taken before `kept`.
+    writing: Mutex<()>,
 }
 
 struct Kept {
     apps: OutsideApps,
+    /// The file is there but couldn't be read: nobody is let in and nothing is written over it.
+    unread: Option<String>,
+    /// Closed since the running [`Store::change`] took its copy.
+    closed: Vec<Closing>,
     used_written_at_ms: i64,
 }
 
+/// Whether what was closed is on the disk too. If not, it comes back when gxserver starts again,
+/// and the user has to hear that.
+#[derive(Debug, PartialEq, Eq)]
+#[must_use]
+pub(crate) enum Closed {
+    Saved,
+    NotSaved(String),
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn read_file(path: &Path) -> Result<OutsideApps, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).or_else(|_| {
+            // Not our format: set aside, never written over.
+            std::fs::rename(path, path.with_extension("json.unreadable"))
+                .map(|()| OutsideApps::default())
+                .map_err(|error| error.to_string())
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(OutsideApps::default()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 impl Store {
-    /// Reads the file, once. An unreadable one is set aside and lets nobody in.
     pub(crate) fn load(auth_dir: &Path) -> Self {
         let path = auth_dir.join(FILE);
-        let apps = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                let _ = std::fs::rename(&path, path.with_extension("json.unreadable"));
-                OutsideApps::default()
-            }),
-            Err(_) => OutsideApps::default(),
+        let (apps, unread) = match read_file(&path) {
+            Ok(apps) => (apps, None),
+            Err(reason) => (OutsideApps::default(), Some(reason)),
         };
         Self {
             path,
-            apps: Mutex::new(Kept {
+            kept: Mutex::new(Kept {
                 apps,
+                unread,
+                closed: Vec::new(),
                 used_written_at_ms: 0,
             }),
+            writing: Mutex::new(()),
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Kept> {
-        self.apps
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     pub(crate) fn read<T>(&self, read: impl FnOnce(&OutsideApps) -> T) -> T {
-        read(&self.lock().apps)
+        read(&locked(&self.kept).apps)
     }
 
-    /// Changes and saves. When it can't be saved, nothing changed.
+    /// Reads the file again when the start couldn't. Call with `writing` held.
+    fn make_readable(&self) -> Result<(), String> {
+        if locked(&self.kept).unread.is_none() {
+            return Ok(());
+        }
+        let apps = read_file(&self.path)
+            .map_err(|reason| format!("Couldn't read the connected apps: {reason}"))?;
+        let mut kept = locked(&self.kept);
+        kept.apps = apps;
+        kept.unread = None;
+        Ok(())
+    }
+
+    /// Lets in, gives more, or changes an address: it counts once it is saved, or not at all.
     pub(crate) fn change<T>(
         &self,
         change: impl FnOnce(&mut OutsideApps) -> T,
     ) -> Result<T, String> {
-        let mut kept = self.lock();
-        let mut next = kept.apps.clone();
+        let _writing = locked(&self.writing);
+        self.make_readable()?;
+        let before = {
+            let mut kept = locked(&self.kept);
+            kept.closed.clear();
+            kept.apps.clone()
+        };
+        let mut next = before.clone();
         if next.signing_key.is_empty() {
             next.signing_key = super::oauth::random_token();
         }
         let answer = change(&mut next);
-        if next != kept.apps {
-            self.write(&next)?;
-            kept.apps = next;
+        if next == before {
+            return Ok(answer);
         }
+        self.write(&next)?;
+        let mut kept = locked(&self.kept);
+        let closed = std::mem::take(&mut kept.closed);
+        for closing in &closed {
+            next.close(closing);
+        }
+        kept.apps = next;
+        // What closed meanwhile is written by its own [`Self::close`], which waits for this one.
         Ok(answer)
     }
 
-    /// Notes that an app was used; written seldom, so a call costs no write.
-    pub(crate) fn note_used(&self, app_id: &str, now_ms: i64) {
-        let mut kept = self.lock();
+    /// Takes something away: at once in memory, then on the disk.
+    pub(crate) fn close(&self, closing: Closing) -> Closed {
+        {
+            let mut kept = locked(&self.kept);
+            kept.apps.close(&closing);
+            kept.closed.push(closing.clone());
+        }
+        let _writing = locked(&self.writing);
+        if let Err(reason) = self.make_readable() {
+            return Closed::NotSaved(reason);
+        }
+        let apps = {
+            let mut kept = locked(&self.kept);
+            // Again, for a file that could only be read now.
+            kept.apps.close(&closing);
+            kept.apps.clone()
+        };
+        match self.write(&apps) {
+            Ok(()) => Closed::Saved,
+            Err(reason) => Closed::NotSaved(reason),
+        }
+    }
+
+    /// Trades a refresh token. New tokens count once saved; a sign-out counts at once.
+    pub(crate) fn refresh(&self, token: &str, client_id: &str, now_ms: i64) -> Refreshed {
+        match self.change(|apps| apps.refresh(token, client_id, now_ms)) {
+            Ok(Refreshed::SignedOut { app_id, name }) => Refreshed::SignedOut { app_id, name },
+            Ok(answer) => answer,
+            Err(_) => {
+                let reused = {
+                    let mut copy = self.read(OutsideApps::clone);
+                    copy.refresh(token, client_id, now_ms)
+                };
+                match reused {
+                    Refreshed::SignedOut { app_id, name } => {
+                        let _ = self.close(Closing::SignOut(app_id.clone()));
+                        Refreshed::SignedOut { app_id, name }
+                    }
+                    _ => Refreshed::Later,
+                }
+            }
+        }
+    }
+
+    /// Notes that an app was used. True now and then: then call [`Self::save_used`].
+    pub(crate) fn note_used(&self, app_id: &str, now_ms: i64) -> bool {
+        let mut kept = locked(&self.kept);
         let Some(app) = kept.apps.app_mut(app_id) else {
-            return;
+            return false;
         };
         app.last_used_at_ms = Some(now_ms);
-        if now_ms - kept.used_written_at_ms >= LAST_USED_EVERY_MS && self.write(&kept.apps).is_ok()
-        {
+        let due = now_ms - kept.used_written_at_ms >= LAST_USED_EVERY_MS;
+        if due {
             kept.used_written_at_ms = now_ms;
         }
+        due
+    }
+
+    pub(crate) fn save_used(&self) {
+        let _writing = locked(&self.writing);
+        let apps = {
+            let kept = locked(&self.kept);
+            if kept.unread.is_some() {
+                return;
+            }
+            kept.apps.clone()
+        };
+        let _ = self.write(&apps);
     }
 
     fn write(&self, apps: &OutsideApps) -> Result<(), String> {
@@ -441,6 +640,7 @@ mod tests {
             connected_at_ms: 0,
             last_used_at_ms: None,
             tokens: Tokens::default(),
+            later: Map::new(),
         }
     }
 
@@ -458,6 +658,7 @@ mod tests {
         match apps.refresh(token, "client", now_ms) {
             Refreshed::New(tokens) => tokens,
             Refreshed::SignedOut { .. } => panic!("signed out"),
+            Refreshed::Later => panic!("later"),
             Refreshed::Unknown => panic!("unknown"),
         }
     }
@@ -517,8 +718,26 @@ mod tests {
             assert!(matches!(answer, Refreshed::Unknown), "{token}");
         }
         assert!(apps.by_access_token(&tokens.access, 1).is_some());
-        let late = apps.refresh(&tokens.refresh, "client", REFRESH_MS);
-        assert!(matches!(late, Refreshed::Unknown));
+        for _ in 0..3 {
+            let late = apps.refresh(&tokens.refresh, "client", REFRESH_MS);
+            assert!(matches!(late, Refreshed::Unknown));
+        }
+    }
+
+    #[test]
+    fn many_requests_at_once_never_sign_the_app_out() {
+        let (mut apps, tokens) = connected();
+        let mut newest = None;
+        for _ in 0..SIBLINGS_MAX {
+            newest = Some(renewed(&mut apps, &tokens.refresh, 0));
+        }
+        let more = apps.refresh(&tokens.refresh, "client", REFRESH_GRACE_MS - 1);
+        assert!(matches!(more, Refreshed::Later));
+        // A late double of the first request, after a newer token was already used.
+        let newest = renewed(&mut apps, &newest.unwrap().refresh, 1);
+        let double = apps.refresh(&tokens.refresh, "client", 2);
+        assert!(matches!(double, Refreshed::Later));
+        assert!(apps.by_access_token(&newest.access, 2).is_some());
     }
 
     #[test]
@@ -528,29 +747,112 @@ mod tests {
         assert!(Level::Look < Level::Send && Level::Send < Level::Start);
     }
 
-    #[test]
-    fn a_later_versions_app_is_kept_but_not_let_in() {
+    fn stored() -> (tempfile::TempDir, Store, NewTokens) {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::load(folder.path());
-        store
+        let tokens = store
             .change(|apps| {
                 apps.on = true;
-                apps.add(app("a"), 0).map(|_| ())
+                apps.add(app("a"), 0).unwrap()
             })
             .unwrap();
-        let path = folder.path().join(FILE);
-        let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        (folder, store, tokens)
+    }
+
+    fn file_of(folder: &tempfile::TempDir) -> Value {
+        serde_json::from_slice(&std::fs::read(folder.path().join(FILE)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn what_a_later_version_wrote_is_kept_but_lets_nobody_in() {
+        let (folder, store, _) = stored();
+        let mut file = file_of(&folder);
+        file["apps"][0]["untilMs"] = 5.into();
         let mut later = file["apps"][0].clone();
         later["id"] = "b".into();
         later["level"] = "everything".into();
         file["apps"].as_array_mut().unwrap().push(later.clone());
-        std::fs::write(&path, file.to_string()).unwrap();
+        std::fs::write(folder.path().join(FILE), file.to_string()).unwrap();
         // The running store goes on with what it knows.
-        assert_eq!(store.read(|apps| apps.apps().count()), 1);
+        assert_eq!(store.read(|apps| apps.from_newer().count()), 0);
         let store = Store::load(folder.path());
         assert_eq!(store.read(|apps| apps.apps().count()), 1);
-        store.change(|apps| apps.on = false).unwrap();
-        let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(file["apps"][1], later);
+        let newer: Vec<_> = store.read(|apps| apps.from_newer().collect());
+        assert_eq!(newer, [("b".to_string(), "Grok Bot".to_string())]);
+        assert_eq!(store.close(Closing::Off), Closed::Saved);
+        let file = file_of(&folder);
+        assert_eq!(
+            (&file["apps"][1], &file["apps"][0]["untilMs"]),
+            (&later, &5.into())
+        );
+        assert_eq!(store.close(Closing::Remove("b".into())), Closed::Saved);
+        assert_eq!(file_of(&folder)["apps"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn closing_never_gives_more() {
+        let (_folder, store, _) = stored();
+        let app = |store: &Store| store.read(|apps| apps.app("a").unwrap().clone());
+        let _ = store.close(Closing::LevelAtMost("a".into(), Level::Start));
+        assert_eq!(app(&store).level, Level::Send);
+        let _ = store.close(Closing::OnlyProjects("a".into(), vec!["p1".into()]));
+        let _ = store.close(Closing::OnlyProjects(
+            "a".into(),
+            vec!["p1".into(), "p2".into()],
+        ));
+        assert_eq!(app(&store).projects, Projects::Only(vec!["p1".into()]));
+    }
+
+    /// A folder where the file belongs: it can be neither read nor replaced, like a full disk or a
+    /// lost permission, also for root.
+    fn block(folder: &tempfile::TempDir) {
+        let path = folder.path().join(FILE);
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(path.join("x")).unwrap();
+    }
+
+    #[test]
+    fn closing_counts_even_when_it_cannot_be_saved() {
+        let (folder, store, tokens) = stored();
+        let renewed = store.refresh(&tokens.refresh, "client", 0);
+        let Refreshed::New(newer) = renewed else {
+            panic!("no new tokens");
+        };
+        block(&folder);
+        // Letting in and new tokens need the disk.
+        assert!(store
+            .change(|apps| apps.own_address = Some("x".into()))
+            .is_err());
+        assert!(store.read(|apps| apps.own_address.is_none()));
+        let unsaved = store.refresh(&newer.refresh, "client", 1);
+        assert!(matches!(unsaved, Refreshed::Later));
+        // A copy in other hands is signed out all the same, and so is what the user closes.
+        let stolen = store.refresh(&tokens.refresh, "client", REFRESH_GRACE_MS);
+        assert!(matches!(stolen, Refreshed::SignedOut { .. }));
+        assert!(store.read(|apps| apps.by_access_token(&newer.access, 2).is_none()));
+        assert!(matches!(
+            store.close(Closing::Remove("a".into())),
+            Closed::NotSaved(_)
+        ));
+        assert_eq!(store.read(|apps| apps.apps().count()), 0);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_written_over() {
+        let (folder, _, _) = stored();
+        let path = folder.path().join(FILE);
+        let good = std::fs::read(&path).unwrap();
+        block(&folder);
+        let store = Store::load(folder.path());
+        assert_eq!(store.read(|apps| apps.apps().count()), 0);
+        assert!(store.change(|apps| apps.on = true).is_err());
+        assert!(!store.read(|apps| apps.on));
+        // Readable again: its apps are back, and the change is on top of them.
+        std::fs::remove_dir_all(&path).unwrap();
+        std::fs::write(&path, good).unwrap();
+        store
+            .change(|apps| apps.own_address = Some("x".into()))
+            .unwrap();
+        assert_eq!(file_of(&folder)["apps"].as_array().unwrap().len(), 1);
     }
 }
