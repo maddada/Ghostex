@@ -179,28 +179,6 @@ impl NativeChatView {
             && !self.chat_text_field_focused(window, cx)
     }
 
-    /// Tab or Shift+Tab while Tab indents: whether the key was the text's, not the focus's.
-    fn indent_with_tab(
-        &mut self,
-        outdent: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        use super::edit_shortcuts::ComposerLineCommand;
-        let writing = self.input.as_ref().is_some_and(|input| {
-            let input = input.read(cx);
-            input.focus_handle(cx).is_focused(window) && !input.value().is_empty()
-        });
-        if !writing {
-            return false;
-        }
-        if outdent {
-            return self.composer_line_edit(ComposerLineCommand::Outdent, window, cx);
-        }
-        self.composer_line_edit(ComposerLineCommand::Indent, window, cx);
-        true
-    }
-
     pub(super) fn composer_bound_key(
         &mut self,
         key: &str,
@@ -842,15 +820,6 @@ impl NativeChatView {
             cx.stop_propagation();
             window.prevent_default();
         } else if key.key == "tab"
-            && !key.modifiers.alt
-            && !key.modifiers.control
-            && !key.modifiers.platform
-            && tab_indents()
-            && this.indent_with_tab(key.modifiers.shift, window, cx)
-        {
-            cx.stop_propagation();
-            window.prevent_default();
-        } else if key.key == "tab"
             && !key.modifiers.shift
             && !key.modifiers.alt
             && !key.modifiers.control
@@ -1256,31 +1225,12 @@ fn auto_list(
 /// queues (and never sends): it does what it does in an empty box. The Send button's Queue row
 /// then shows no Tab key and the placeholder drops "Tab to Queue" (`desktop_composer_placeholder`
 /// in gx-chat-core composer/policy.rs). The phone has no Tab binding, so nothing changes there.
-/// While Tab indents (`tab_indents`) it never queues either.
-pub(in crate::app) fn tab_queues() -> bool {
-    if tab_indents() {
-        return false;
-    }
+pub(super) fn tab_queues() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("chatTabQueues")
         .and_then(serde_json::Value::as_bool)
         != Some(false)
-}
-
-/// Settings > Chat Box > Tab indents (`chatTabIndents`); a missing key reads as its default, off.
-///
-/// CDXC:SessionChat 2026-12-29 WHY: the user's decision (GitHub #2261) is on `composer_min_lines` in
-/// gx-chat-core composer/layout.rs. A box that keeps Tab for itself traps whoever works without a
-/// mouse, and Escape interrupts the agent, so the way out is Tab's own: Shift+Tab takes an indent
-/// away and leaves the box when there is none to take, and Tab in an empty box moves on as it does
-/// with the setting off.
-fn tab_indents() -> bool {
-    crate::shared_settings::shared_sidebar_settings_snapshot()
-        .object()
-        .get("chatTabIndents")
-        .and_then(serde_json::Value::as_bool)
-        == Some(true)
 }
 
 /// Settings > Agents > Claude Code > Suggested prompts (`claudePromptSuggestions`); a missing key

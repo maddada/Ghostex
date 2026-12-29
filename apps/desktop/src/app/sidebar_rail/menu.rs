@@ -361,12 +361,12 @@ impl GhostexGpuiApp {
                 }));
             }
             rows.push(json!({ "separator": true }));
-            // CDXC:Sidebar 2026-12-29 DECISION:
-            // User: "removing seaparator from rail shouldn't say are you sure". It goes on the first press; the "Separator removed" notice has Undo.
+            // Asks "Are you sure?" in its own row (gx-core confirm_in_place.rs).
             rows.push(json!({
                 "label": "Remove",
                 "icon": "trash",
                 "danger": true,
+                "confirm": true,
                 "command": {
                     "type": SIDEBAR_RAIL_COMMAND_TYPE,
                     "op": "pin",
