@@ -109,6 +109,12 @@ impl OpenAsks {
         let mut waiting = page_ids(db, key);
         waiting.retain(|id| !settled(id));
         let mut needs_you = NeedsYouRecord::of(session);
+        // Its button takes over a coordinator of this computer; there it would be a question whose
+        // answer does nothing.
+        let takeovers = crate::coordinators::main_import_confirm::pending_tags(db, key)?;
+        let stays = |tag: &str| takeovers.iter().any(|it| it.eq_ignore_ascii_case(tag));
+        needs_you.open.retain(|item| !stays(&item.tag));
+        needs_you.settled.retain(|item| !stays(&item.tag));
         for item in &mut needs_you.open {
             // A window of this computer's desktop.
             item.screen_target = None;

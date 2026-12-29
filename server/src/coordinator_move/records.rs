@@ -150,7 +150,7 @@ const OWN_LEFT: [(&str, &str); 3] = [
     ),
     (
         "coordinatorPendingMainImport/v1/",
-        "its card asks to take over a coordinator of this computer, which can't be done from there",
+        "its card asks to take over a coordinator of this computer, so it stays too and ends here",
     ),
 ];
 
@@ -294,6 +294,7 @@ impl Records {
         {
             return Err(newer(name));
         }
+        let notes = self.notes_not_shared(db, &key.0);
         for table in &TABLES {
             db.execute(
                 &format!(
@@ -319,6 +320,8 @@ impl Records {
                         }
                         return Err(newer(name));
                     }
+                    let is_notes = table.name == "coordinators" && name == "memoryJson";
+                    let value = notes.as_ref().filter(|_| is_notes).unwrap_or(value);
                     names.push(name.clone());
                     values.push(sql_of(value)?);
                 }
@@ -459,24 +462,25 @@ impl Records {
     /// Adds the notes and rules its whole project shares (coordinators/project_shared.rs) as its
     /// own. They stay with the project here and the project there has others, so it goes on by the
     /// same ones and no other coordinator there gets new ones.
-    pub(super) fn take_along_shared(&mut self, db: &Connection, key: &Key) {
-        self.add_notes(&coordinators::read_shared_memory(db, &key.0));
-        let mut rules = coordinators::read_shared_standing_rules(db, &key.0);
+    pub(super) fn take_along_shared(&mut self, db: &Connection, key: &Key) -> Result<()> {
+        // Nothing has moved yet, so what can't be read stops the move instead of staying behind.
+        self.add_notes(&coordinators::try_read_shared_memory(db, &key.0)?)?;
+        let mut rules = coordinators::try_read_shared_standing_rules(db, &key.0)?;
         // One that waits for a yes goes with the coordinator that has its card.
         rules.retain(|rule| rule.confirmed || rule.confirm_session_id == key.1);
-        self.add_rules(rules);
+        self.add_rules(rules)
     }
 
-    fn add_notes(&mut self, notes: &[coordinators::CoordinatorMemoryNote]) {
+    fn add_notes(&mut self, notes: &[coordinators::CoordinatorMemoryNote]) -> Result<()> {
         let given_out = self.own.get("coordinatorMemoryNextId/v1/{}");
         let given_out = given_out
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
             .and_then(|kept| kept["next"].as_u64().or_else(|| kept.as_u64()));
         let row = (self.rows.get_mut("coordinators")).and_then(|rows| rows.first_mut());
         let Some(Value::String(text)) = row.and_then(|row| row.get_mut("memoryJson")) else {
-            return;
+            return Err(internal("a coordinator without a place for notes"));
         };
-        let mut all: Vec<Value> = serde_json::from_str(text).unwrap_or_default();
+        let mut all = notes_in(text)?;
         let number = |note: &Value| {
             let id = note["id"].as_str()?.trim().to_ascii_uppercase();
             id.strip_prefix('M')?.parse::<u64>().ok()
@@ -495,35 +499,56 @@ impl Records {
             all.push(note);
         }
         *text = json!(all).to_string();
+        Ok(())
     }
 
-    fn add_rules(&mut self, rules: Vec<coordinators::StandingRule>) {
+    fn add_rules(&mut self, rules: Vec<coordinators::StandingRule>) -> Result<()> {
         if rules.is_empty() {
-            return;
+            return Ok(());
         }
-        let name = "coordinatorStandingRules/v1/{}";
-        (self.own.entry(name.to_string())).or_insert_with(|| json!({ "rules": [] }).to_string());
-        self.edit(name, |store| {
-            let mut last = store["nextId"].as_u64().unwrap_or_default();
-            let Some(own) = store["rules"].as_array_mut() else {
-                return;
-            };
-            for mut rule in rules {
-                let when = json!(rule.when);
-                let has = own.iter().any(|it| {
-                    let text = it["text"].as_str().unwrap_or_default();
-                    // One nobody said yes to doesn't stand for one that holds.
-                    let holds = it["confirmed"] == true || !rule.confirmed;
-                    holds && it["when"] == when && text.eq_ignore_ascii_case(rule.text.trim())
-                });
-                if !has {
-                    last += 1;
-                    rule.id = format!("SR{last}");
-                    own.push(json!(rule));
-                }
+        let kept = (self.own.entry("coordinatorStandingRules/v1/{}".to_string()))
+            .or_insert_with(|| json!({ "rules": [] }).to_string());
+        let mut store: Value = serde_json::from_str(kept).map_err(|_| unreadable("rules"))?;
+        let mut last = store["nextId"].as_u64().unwrap_or_default();
+        let own = store["rules"]
+            .as_array_mut()
+            .ok_or_else(|| unreadable("rules"))?;
+        for mut rule in rules {
+            let when = json!(rule.when);
+            let has = own.iter().any(|it| {
+                let text = it["text"].as_str().unwrap_or_default();
+                // One nobody said yes to doesn't stand for one that holds.
+                let holds = it["confirmed"] == true || !rule.confirmed;
+                holds && it["when"] == when && text.eq_ignore_ascii_case(rule.text.trim())
+            });
+            if !has {
+                last += 1;
+                rule.id = format!("SR{last}");
+                own.push(json!(rule));
             }
-            store["nextId"] = json!(last);
-        });
+        }
+        store["nextId"] = json!(last);
+        *kept = store.to_string();
+        Ok(())
+    }
+
+    /// Its notes without those the project `project_id` here shares already, or `None` when they
+    /// go in as they are. One that ends on another day is another note.
+    fn notes_not_shared(&self, db: &Connection, project_id: &str) -> Option<Value> {
+        let row = self.rows.get("coordinators")?.first()?;
+        let mut notes = notes_in(row.get("memoryJson")?.as_str()?).ok()?;
+        let shared = coordinators::read_shared_memory(db, project_id);
+        let shared = coordinators::shared_memory_value(&shared);
+        let of = |note: &Value| {
+            ["text", "until", "forRelease"].map(|name| {
+                let text = note[name].as_str().unwrap_or_default();
+                text.trim().to_string()
+            })
+        };
+        let shared: Vec<_> = shared.as_array()?.iter().map(of).collect();
+        let before = notes.len();
+        notes.retain(|note| !shared.contains(&of(note)));
+        (notes.len() < before).then(|| json!(json!(notes).to_string()))
     }
 
     /// The chat has another id there. Only a rule that still waits for the user's yes names it, for
@@ -590,6 +615,20 @@ impl Records {
         }
         sha2::Digest::update(seal, json!(kept).to_string().as_bytes());
     }
+}
+
+/// The notes in a `memoryJson`.
+fn notes_in(text: &str) -> Result<Vec<Value>> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(text).map_err(|_| unreadable("notes"))
+}
+
+fn unreadable(what: &str) -> crate::domain::DomainStateError {
+    refuse(format!(
+        "This coordinator's {what} can't be read, so it stays here."
+    ))
 }
 
 fn newer(what: &str) -> crate::domain::DomainStateError {

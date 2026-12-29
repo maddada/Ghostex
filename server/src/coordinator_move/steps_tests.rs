@@ -752,3 +752,59 @@ fn a_switch_typed_into_the_command_of_a_terminal_goes_along() {
     };
     assert!(native.lets_start(&db, &project(all), &chat(all)));
 }
+
+#[test]
+fn a_card_to_take_over_a_coordinator_here_stays_here() {
+    use coordinators::main_import_confirm as takeover;
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let other = old.chat("Other lead", json!({ "agentName": "claude" }));
+    let ask = |title: &str| {
+        let db = old.db();
+        let repository = DomainRepository::new(&db, old.id());
+        let (project, session, answers) = (&here.0, &here.1, ["Yes", "No"]);
+        crate::session_needs_you::add_ghostex_question_item(
+            &old.state,
+            &db,
+            &repository,
+            project,
+            session,
+            title,
+            "",
+            &answers,
+            "Yes",
+        )
+        .expect("a question")
+    };
+    ask("Green or blue?");
+    let posted = takeover::request_confirmation(
+        &old.state,
+        &old.db(),
+        &DomainRepository::new(&old.db(), old.id()),
+        &other,
+        &here,
+        &coordinators::ImportOptions::default(),
+        json!({}),
+    )
+    .expect("a card");
+    let tag = posted["confirmTag"].as_str().expect("tag").to_string();
+    let asks = |on: &Computer, key: &Key| -> Vec<String> {
+        let db = on.db();
+        let session = DomainRepository::new(&db, on.id()).get_session(&key.0, &key.1);
+        let session = session.expect("read").expect("a chat");
+        let open = crate::session_needs_you::NeedsYouRecord::of(&session).open;
+        open.into_iter().map(|item| item.title).collect()
+    };
+    assert_eq!(asks(&old, &here).len(), 2);
+
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    // Until it is open there, the card is here with what it does.
+    assert!(takeover::is_pending_tag(&old.db(), &here, &tag));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    assert_eq!(asks(&new, &key(&there)), ["Green or blue?"]);
+    old.close(&parcel, &there, &[]).expect("closed");
+    assert!(asks(&old, &here).is_empty());
+    assert!(!takeover::has_any_pending_tag(&old.db(), &here, &tag));
+}

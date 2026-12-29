@@ -423,9 +423,9 @@ fn what_the_project_shares_goes_along_as_its_own() {
     share(RuleTrigger::AfterDone, "Ring a bell", false);
 
     let mut records = Records::read(&old, &here).expect("read");
-    records.take_along_shared(&old, &here);
+    records.take_along_shared(&old, &here).expect("taken along");
     let once = records.clone();
-    records.take_along_shared(&old, &here);
+    records.take_along_shared(&old, &here).expect("again");
     assert_eq!(records, once, "twice is the same as once");
     records.write(&new, &there).expect("written");
     assert_eq!(
@@ -445,4 +445,45 @@ fn what_the_project_shares_goes_along_as_its_own() {
     // Nobody else there follows them.
     assert!(coordinators::read_shared_memory(&new, "P9").is_empty());
     assert!(coordinators::read_shared_standing_rules(&new, "P9").is_empty());
+}
+
+#[test]
+fn a_note_the_project_there_shares_stands_once() {
+    let (old, new) = (database(), database());
+    let (here, there) = (chat("G1"), ("P9".to_string(), "G9".to_string()));
+    a_whole_one(&old, &here);
+    let notes = ["The door is green", "Mail is read at noon"].map(str::to_string);
+    coordinators::save_owner_shared_memory(&old, "P1", &notes).expect("notes");
+    coordinators::save_owner_shared_memory(&new, "P9", &notes[..1]).expect("notes");
+
+    let mut records = Records::read(&old, &here).expect("read");
+    records.take_along_shared(&old, &here).expect("taken along");
+    records.write(&new, &there).expect("written");
+    let coordinator = coordinators::read_coordinator(&new, &there.0, &there.1).expect("read");
+    let memory = coordinator.expect("a coordinator").memory;
+    let texts: Vec<&str> = memory.iter().map(|note| note.text.as_str()).collect();
+    assert_eq!(texts, ["Mail is read at noon"]);
+}
+
+#[test]
+fn what_cannot_be_read_stops_the_move() {
+    let db = database();
+    let key = chat("G1");
+    a_whole_one(&db, &key);
+    let taken = |why: &str| {
+        let mut records = Records::read(&db, &key).expect("read");
+        assert!(records.take_along_shared(&db, &key).is_err(), "{why}");
+    };
+    for row in [
+        "coordinatorProjectMemory/v1/P1",
+        "coordinatorProjectStandingRules/v1/P1",
+    ] {
+        write_metadata(&db, row, "not a list").expect("metadata");
+        taken(row);
+        db.execute("DELETE FROM metadata WHERE key = ?1", [row])
+            .expect("gone");
+    }
+    db.execute("UPDATE coordinators SET memoryJson = '[{'", [])
+        .expect("broken");
+    taken("its own notes");
 }

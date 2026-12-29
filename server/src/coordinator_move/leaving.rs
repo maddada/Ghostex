@@ -579,6 +579,7 @@ pub(super) fn leave(
         if typed.is_some() {
             crate::session_chat_queue::put_moved_draft(step, project_id, session_id, "")?;
         }
+        coordinators::main_import_confirm::forget_pending(step, &row.key)?;
         workers::let_go(step, server_id, &row.key, &row.other)?;
         coordinators::repoint_roles_for_handoff(
             step,
