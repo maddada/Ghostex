@@ -130,17 +130,25 @@ pub(crate) fn prompt_is_answered(project_id: &str, session_id: &str, notice: &st
 }
 
 /// Whether a screen read at `read_at` that still shows the prompt seen at `notice` shows another
-/// one in the same words: that one had been answered long enough before.
+/// one in the same words: that one had been answered long enough before. The time runs from when
+/// the answer is typed, which a busy computer can keep waiting for seconds.
 pub(crate) fn is_asked_anew(
     project_id: &str,
     session_id: &str,
     notice: &str,
     read_at: Instant,
 ) -> bool {
-    last(project_id, session_id, |one| {
-        (one.notice.as_deref() == Some(notice)).then_some(one.at)
+    let typing = session_chat_send_writes_pending(project_id, session_id);
+    let mut sessions = sessions().lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (project_id.to_string(), session_id.to_string());
+    let answered = (sessions.get_mut(&key).into_iter().flatten().rev())
+        .find(|one| one.notice.as_deref() == Some(notice));
+    answered.is_some_and(|one| {
+        if typing {
+            one.at = Instant::now();
+        }
+        read_at.saturating_duration_since(one.at) >= ANSWER_TAKEN_WITHIN
     })
-    .is_some_and(|at| read_at.saturating_duration_since(at) >= ANSWER_TAKEN_WITHIN)
 }
 
 /// How the stored approval `prompt` was answered, when it was and nothing was asked since; the

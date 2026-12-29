@@ -30,6 +30,7 @@ use crate::session_chat_notice::{
     SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN, SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
     SESSION_CHAT_NOTICE_USAGE_LIMIT,
 };
+use crate::session_chat_send::over_approvals;
 
 /// How long an ended card stays in the coordinator's chat with its outcome, and in the dock's
 /// Recent drawer (gx-chat-core extras/recent_answers.rs `RECENT_KEPT_MS`).
@@ -136,16 +137,21 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             .and_then(|notice| notice.get("title"))
             .and_then(Value::as_str)
             == Some(crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE);
+    // A coordinator's chat finds the card an answer is for by its key alone, and two threads can ask
+    // for the same command at the same time: without the thread, Allow on the second one's card ran
+    // the first one's.
+    let (project, session_id) = super::state::session_key(session);
+    let key_of_thread = |asks: &str| short_hash(&format!("{project}:{session_id}:{asks}"));
     let (kind, key) = match &stored {
         // Its summary is being written: nothing to answer.
         Some(_) if crate::model_switch_question::writes_summary(session) => return None,
         Some(prompt) if is_users_card(prompt) => (
             "connector",
-            short_hash(stored_text.as_deref().unwrap_or_default()),
+            key_of_thread(stored_text.as_deref().unwrap_or_default()),
         ),
         Some(SessionChatInteractivePrompt::Approval { .. }) => (
             "permission",
-            short_hash(stored_text.as_deref().unwrap_or_default()),
+            key_of_thread(stored_text.as_deref().unwrap_or_default()),
         ),
         _ => {
             let Some(shown) = notice.as_ref() else {
@@ -175,7 +181,7 @@ pub fn relay_card(session: &Value) -> Option<Value> {
                 .and_then(|notice| notice.get("detectedAt"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            (kind, short_hash(&format!("{notice_kind}:{detected_at}")))
+            (kind, key_of_thread(&format!("{notice_kind}:{detected_at}")))
         }
     };
     let mut card = json!({ "key": key, "kind": kind });
@@ -448,7 +454,8 @@ impl ThreadRelay {
     /// `card`, which says whose it is, as the thread's open one: asked now, unless it was open.
     fn open(&mut self, key: String, mut card: Value, now: i64) -> (i64, Value) {
         // One that only waited its turn behind another did not end.
-        (self.settled).retain(|(_, card)| card["key"] != key.as_str() || card["status"] != "movedOn");
+        (self.settled)
+            .retain(|(_, card)| card["key"] != key.as_str() || card["status"] != "movedOn");
         let live = self.live.get_or_insert_with(|| LiveCard {
             key,
             card: Value::Null,
@@ -721,6 +728,22 @@ pub(super) fn since(card: &Value) -> Option<Since> {
         }),
         next: relay.live.as_ref().map(|live| live.card.clone()),
         waits: relay.waits(),
+    })
+}
+
+/// Whether `thread`'s open card was not answered, as far as anyone knows.
+pub(super) fn is_open_unanswered(thread: &SessionKey) -> bool {
+    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    let live = relays
+        .get(&local_key(thread))
+        .and_then(|relay| relay.live.as_ref());
+    live.is_some_and(|live| {
+        let prompt = parse_stored_session_chat_prompt(&live.card["prompt"].to_string());
+        let (project, session) = thread;
+        !prompt
+            .is_some_and(|it| over_approvals::stored_card_answer(project, session, &it).is_some())
+            && !(live.card["notice"]["detectedAt"].as_str())
+                .is_some_and(|it| over_approvals::prompt_is_answered(project, session, it))
     })
 }
 

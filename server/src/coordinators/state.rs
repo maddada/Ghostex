@@ -777,6 +777,13 @@ impl ThreadScreenWait {
         (self.request.as_ref()).is_some_and(|shown| asks_another(shown, card))
     }
 
+    /// A prompt that was answered and is still up at this reading.
+    pub(super) fn is_answered(&self, thread: &SessionKey) -> bool {
+        (self.notice.as_ref())
+            .and_then(|notice| notice["detectedAt"].as_str())
+            .is_some_and(|notice| over_approvals::prompt_is_answered(&thread.0, &thread.1, notice))
+    }
+
     /// A permission prompt that names itself (`detectedAt`), so its answer can be told apart.
     pub(super) fn is_permission_prompt(&self) -> bool {
         self.approval && self.notice.is_some()
@@ -1204,10 +1211,7 @@ pub(super) fn session_key(session: &Value) -> SessionKey {
 fn recorded_screen_wait(session: &Value) -> Option<ThreadScreenWait> {
     let thread = session_key(session);
     let wait = (thread_screen_waits().lock().ok()?.waits.get(&thread)).cloned()?;
-    let answered = (wait.notice.as_ref())
-        .and_then(|notice| notice["detectedAt"].as_str())
-        .is_some_and(|notice| over_approvals::prompt_is_answered(&thread.0, &thread.1, notice));
-    (!answered).then_some(wait)
+    (!wait.is_answered(&thread)).then_some(wait)
 }
 
 /// Whether the thread's screen asks something, at its last reading.

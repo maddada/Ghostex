@@ -26,6 +26,9 @@ use crate::session_chat_send::over_approvals;
 /// agent can show its input box for a moment.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
+/// How often a reading is tried that fails, as it can on a busy computer.
+const TRIES: usize = 3;
+
 type Left = HashMap<SessionKey, (Instant, ThreadScreenWait)>;
 
 /// The permission prompts that are gone from the screen, until a second look.
@@ -63,6 +66,10 @@ pub(crate) fn screen_was_read(state: &AppState, project_id: &str, session_id: &s
     let read = crate::session_chat_options::last_screen_reading(state, project_id, session_id);
     if wait.is_none() && read.is_some_and(|(_, whole)| !whole) {
         return;
+    }
+    if (wait.as_ref()).is_some_and(|wait| wait.is_answered(&thread)) {
+        // Until it is gone, or known for the next one in the same words (`is_asked_anew`).
+        read_screen(state, thread.clone(), LOOK_AGAIN);
     }
     let asks = wait.as_ref().is_some_and(ThreadScreenWait::is_question);
     let before = note_screen_wait(&thread, wait);
@@ -133,7 +140,7 @@ fn prompt_is_gone(
     true
 }
 
-/// Reads the thread's screen after `wait` and lets the lists follow, also when the reading fails.
+/// Reads the thread's screen after `wait` and lets the lists follow, at last also without a reading.
 fn read_screen(state: &AppState, thread: SessionKey, wait: Duration) {
     static READING: OnceLock<Mutex<HashSet<(SessionKey, Duration)>>> = OnceLock::new();
     let reading =
@@ -149,30 +156,42 @@ fn read_screen(state: &AppState, thread: SessionKey, wait: Duration) {
     let state = state.clone();
     runtime.spawn(async move {
         tokio::time::sleep(wait).await;
-        let _ =
-            tokio::task::spawn_blocking(move || {
-                reading().remove(&one);
+        for tries in 1..=TRIES {
+            let (state, thread, one) = (state.clone(), thread.clone(), one.clone());
+            let read = move || {
+                if tries == 1 {
+                    reading().remove(&one);
+                }
                 let Some(session) = stored_session(&state, &thread) else {
-                    return;
+                    return true;
                 };
                 let agent = crate::session_chat_composer::session_chat_composer_agent_id(&session);
-                crate::session_chat_options::SessionChatOptionDetector::new(&state)
+                let read = crate::session_chat_options::SessionChatOptionDetector::new(&state)
                     .detect_blocking(&thread.0, &thread.1, agent.as_deref(), true);
+                if !read.captured && tries < TRIES {
+                    return false;
+                }
                 if let Some(session) = stored_session(&state, &thread) {
                     show_session(&state, &session);
                     thread_card_changed();
                 }
-            })
-            .await;
+                true
+            };
+            if tokio::task::spawn_blocking(read).await.unwrap_or(true) {
+                return;
+            }
+            tokio::time::sleep(LOOK_AGAIN).await;
+        }
     });
 }
 
-/// The stored card of `session` is gone while its screen still asked at the last reading: the
-/// screen is read first, so the lists neither ask again what was answered nor hide what was not.
-/// `false` when its screen asks nothing.
+/// The stored card of `session` is gone, and nobody knows of an answer or its screen still asked at
+/// the last reading: the screen is read first, so the lists neither ask again what was answered nor
+/// hide what was not. `false` when there is nothing to find out.
 pub(super) fn reads_screen_first(state: &AppState, session: &Value) -> bool {
     let reads = session_chat_prompt_setting(session).is_none()
-        && screen_asks(session)
+        && !crate::acp::session_is_acp(session)
+        && (screen_asks(session) || super::relay::is_open_unanswered(&session_key(session)))
         && tokio::runtime::Handle::try_current().is_ok();
     if reads {
         read_screen(state, session_key(session), Duration::ZERO);
