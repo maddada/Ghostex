@@ -3,7 +3,7 @@
 
 use super::*;
 use std::process::Command;
-use tokio::io::AsyncWriteExt as _;
+use tokio::{io::AsyncWriteExt as _, time::timeout};
 
 const NAME: &str =
     "server::tests::remote_screen_switch::a_change_is_logged_when_its_caller_is_gone";
