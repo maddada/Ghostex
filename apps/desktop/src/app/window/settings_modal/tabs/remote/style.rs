@@ -356,6 +356,7 @@ pub(super) fn compact_button<V: 'static>(
 ) -> AnyElement {
     let id: SharedString = id.into();
     let label: SharedString = label.into();
+    let label: SharedString = ghostex_i18n::tr(&label).to_owned().into();
     let fills = look_colors(p, look);
     let text = color.unwrap_or_else(|| look_text(p, look));
     let side = if height <= 24.0 { 10.0 } else { 12.0 };

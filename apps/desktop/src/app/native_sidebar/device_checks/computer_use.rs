@@ -60,7 +60,8 @@ impl Panel {
         let mut letters = state.chars();
         let first = letters.next().map(|c| c.to_ascii_lowercase());
         format!(
-            "{line} · {}{}",
+            "{} · {}{}",
+            ghostex_i18n::tr(&line),
             first.map(String::from).unwrap_or_default(),
             letters.as_str()
         )

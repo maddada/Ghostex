@@ -10958,5 +10958,22 @@
  "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "切换后，你的聊天、项目、空间、固定项和设置都会保留。在“经典”移除之前，你可以随时返回：在 设置 > Flow 中关闭 Flow。",
  "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "每台电脑上的 Antigravity 只能使用一个账户：即在 {computer} 上登录的账户。根据 Google 的最新政策（2026 年 12 月 1 日），在 Ghostex 中正常使用 Antigravity 是安全的。不建议在一台电脑上切换多个账户，因为 Google 不允许这样做（不同于允许多个账户的 Claude 和 Codex）。要使用其他账户，请在另一台电脑上登录，并在那里运行协调器的线程。",
  "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "在此处打开的浏览器中使用 Google 登录，然后粘贴其最后一页显示的代码。这会登录 {computer} 上的 Antigravity。",
- "Switch Google account is running on the computer. Finish or cancel it there.": "该电脑上正在切换 Google 账户。请在那里完成或取消。"
+ "Switch Google account is running on the computer. Finish or cancel it there.": "该电脑上正在切换 Google 账户。请在那里完成或取消。",
+ "In use since {since}": "自 {since} 起使用中",
+ "Can't tell if it's in use": "无法判断是否在使用",
+ "Away since {since}": "自 {since} 起未使用",
+ "Not in use": "未使用",
+ "Away since {since}, low on memory": "自 {since} 起未使用，内存不足",
+ "Away since {since}, low on storage": "自 {since} 起未使用，磁盘空间不足",
+ "Free, away since {since}": "可用，自 {since} 起未使用",
+ "Not in use, low on memory": "未使用，内存不足",
+ "Not in use, low on storage": "未使用，磁盘空间不足",
+ "Paired {day}": "配对时间：{day}",
+ "Signs in over SSH · paired {day}": "通过 SSH 登录 · 配对时间：{day}",
+ "{paired} · connected now": "{paired} · 当前已连接",
+ "{paired} · last seen {day}": "{paired} · 上次在线：{day}",
+ "{paired} · not connected yet": "{paired} · 尚未连接",
+ "today": "今天",
+ "yesterday": "昨天",
+ "unknown": "未知"
 }

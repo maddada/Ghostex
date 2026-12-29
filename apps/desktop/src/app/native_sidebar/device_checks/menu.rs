@@ -32,8 +32,9 @@ pub(super) fn item(
     label: impl Into<String>,
     run: impl Fn(&mut GhostexGpuiApp, &mut Window, &mut Context<GhostexGpuiApp>) + 'static,
 ) -> MenuRow {
+    let label: String = label.into();
     MenuRow::Item(Item {
-        label: label.into(),
+        label: ghostex_i18n::tr(&label).to_owned(),
         checked: false,
         danger: false,
         run: Rc::new(run),
@@ -148,7 +149,7 @@ impl GhostexGpuiApp {
         let p = SettingsPalette::resolve(&self.gpui_native_panel_palette());
         self.popover(
             key.into(),
-            label.into(),
+            ghostex_i18n::tr(label).into(),
             "titlebar/info-circle.svg",
             |_| {
                 v_flex()
@@ -162,7 +163,7 @@ impl GhostexGpuiApp {
                                 div()
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(*title),
+                                    .child(ghostex_i18n::tr(title)),
                             )
                             .child(muted(*line))
                     }))

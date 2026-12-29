@@ -10952,5 +10952,22 @@
  "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "En changeant, vous gardez vos chats, projets, Spaces, épingles et réglages. Tant que Classique existe, vous pouvez revenir : désactivez Flow dans Paramètres > Flow.",
  "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "Antigravity fonctionne avec un seul compte par ordinateur : celui connecté sur {computer}. Utiliser Antigravity normalement dans Ghostex est sans risque d'après les dernières règles de Google (1er décembre 2026). Alterner entre plusieurs comptes sur un même ordinateur n'est pas recommandé, car Google ne l'autorise pas (contrairement à Claude et Codex, qui autorisent plusieurs comptes). Pour utiliser un autre compte, connectez-le sur un autre ordinateur et exécutez-y les fils d'un coordinateur.",
  "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "Connectez-vous avec Google dans le navigateur qui s'est ouvert ici, puis collez le code affiché sur sa dernière page. Cela connecte Antigravity sur {computer}.",
- "Switch Google account is running on the computer. Finish or cancel it there.": "Le changement de compte Google est en cours sur l'ordinateur. Terminez-le ou annulez-le là-bas."
+ "Switch Google account is running on the computer. Finish or cancel it there.": "Le changement de compte Google est en cours sur l'ordinateur. Terminez-le ou annulez-le là-bas.",
+ "In use since {since}": "Utilisé depuis {since}",
+ "Can't tell if it's in use": "Impossible de savoir s'il est utilisé",
+ "Away since {since}": "Inutilisé depuis {since}",
+ "Not in use": "Non utilisé",
+ "Away since {since}, low on memory": "Inutilisé depuis {since}, peu de mémoire",
+ "Away since {since}, low on storage": "Inutilisé depuis {since}, peu d'espace disque",
+ "Free, away since {since}": "Libre, inutilisé depuis {since}",
+ "Not in use, low on memory": "Non utilisé, peu de mémoire",
+ "Not in use, low on storage": "Non utilisé, peu d'espace disque",
+ "Paired {day}": "Associé : {day}",
+ "Signs in over SSH · paired {day}": "Se connecte via SSH · associé : {day}",
+ "{paired} · connected now": "{paired} · connecté maintenant",
+ "{paired} · last seen {day}": "{paired} · vu pour la dernière fois : {day}",
+ "{paired} · not connected yet": "{paired} · pas encore connecté",
+ "today": "aujourd'hui",
+ "yesterday": "hier",
+ "unknown": "inconnu"
 }

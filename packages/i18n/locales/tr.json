@@ -10953,5 +10953,22 @@
  "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "Geçiş yaptığında sohbetlerin, projelerin, alanların, sabitlediklerin ve ayarların kalır. Klasik kalkana kadar geri dönebilirsin: Ayarlar > Flow'da Flow'u kapat.",
  "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "Antigravity, bilgisayar başına tek hesapla çalışır: {computer} üzerinde oturum açılan hesap. Antigravity'yi Ghostex'te normal şekilde kullanmak, en son Google politikasına göre (1 Aralık 2026) güvenlidir. Bir bilgisayarda birkaç hesap arasında geçiş yapmak önerilmez, çünkü Google buna izin vermez (birkaç hesaba izin veren Claude ve Codex'in aksine). Başka bir hesap kullanmak için onunla başka bir bilgisayarda oturum açın ve bir koordinatörün iş parçacıklarını orada çalıştırın.",
  "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "Burada açılan tarayıcıda Google ile oturum açın, ardından son sayfasının gösterdiği kodu yapıştırın. Bu, {computer} üzerindeki Antigravity'de oturum açar.",
- "Switch Google account is running on the computer. Finish or cancel it there.": "Google hesabı değiştirme işlemi o bilgisayarda sürüyor. Orada tamamlayın veya iptal edin."
+ "Switch Google account is running on the computer. Finish or cancel it there.": "Google hesabı değiştirme işlemi o bilgisayarda sürüyor. Orada tamamlayın veya iptal edin.",
+ "In use since {since}": "Kullanımda, başlangıç: {since}",
+ "Can't tell if it's in use": "Kullanımda olup olmadığı bilinmiyor",
+ "Away since {since}": "Kullanılmıyor, başlangıç: {since}",
+ "Not in use": "Kullanılmıyor",
+ "Away since {since}, low on memory": "Kullanılmıyor, başlangıç: {since}, bellek az",
+ "Away since {since}, low on storage": "Kullanılmıyor, başlangıç: {since}, disk alanı az",
+ "Free, away since {since}": "Boş, kullanılmıyor, başlangıç: {since}",
+ "Not in use, low on memory": "Kullanılmıyor, bellek az",
+ "Not in use, low on storage": "Kullanılmıyor, disk alanı az",
+ "Paired {day}": "Eşleşti: {day}",
+ "Signs in over SSH · paired {day}": "SSH üzerinden oturum açar · eşleşti: {day}",
+ "{paired} · connected now": "{paired} · şu an bağlı",
+ "{paired} · last seen {day}": "{paired} · son görülme: {day}",
+ "{paired} · not connected yet": "{paired} · henüz bağlı değil",
+ "today": "bugün",
+ "yesterday": "dün",
+ "unknown": "bilinmiyor"
 }

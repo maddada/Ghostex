@@ -537,25 +537,30 @@ pub(super) fn format_paired_device_detail(device: &PairedDevice, now: i64) -> St
     if device.legacy {
         return "Paired before Ghostex 11.1.0, so it no longer connects. Pair it again from the phone, or remove it.".to_string();
     }
-    let paired = format!(
-        "{} {}",
-        if device.over_ssh {
-            "Signs in over SSH · paired"
-        } else {
-            "Paired"
-        },
-        format_paired_device_day(&device.paired_at, now)
-    );
+    let day = |iso: &str| {
+        let day = format_paired_device_day(iso, now);
+        match day.as_str() {
+            "today" => ghostex_i18n::tr("today").to_owned(),
+            "yesterday" => ghostex_i18n::tr("yesterday").to_owned(),
+            "unknown" => ghostex_i18n::tr("unknown").to_owned(),
+            _ => day,
+        }
+    };
+    let since = day(&device.paired_at);
+    let since = [("day", since.as_str())];
+    let paired = if device.over_ssh {
+        ghostex_i18n::tr_args("Signs in over SSH · paired {day}", &since)
+    } else {
+        ghostex_i18n::tr_args("Paired {day}", &since)
+    };
+    let paired = ("paired", paired.as_str());
     if is_paired_device_connected_now(device, now) {
-        return format!("{paired} · connected now");
+        return ghostex_i18n::tr_args("{paired} · connected now", &[paired]);
     }
     if let Some(seen) = device.last_seen_at.as_deref() {
-        return format!(
-            "{paired} · last seen {}",
-            format_paired_device_day(seen, now)
-        );
+        return ghostex_i18n::tr_args("{paired} · last seen {day}", &[paired, ("day", &day(seen))]);
     }
-    format!("{paired} · not connected yet")
+    ghostex_i18n::tr_args("{paired} · not connected yet", &[paired])
 }
 
 /// `isPhonePlatform`.

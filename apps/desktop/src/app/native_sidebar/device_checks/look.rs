@@ -17,6 +17,7 @@ pub(super) fn button(
     look: Look,
     icon: Option<&'static str>,
 ) -> gpui::Stateful<gpui::Div> {
+    let words = ghostex_i18n::tr(label);
     let ink = titlebar_active_text_color();
     let line = titlebar_popup_menu_border_color();
     let clear = gpui::transparent_black();
@@ -32,7 +33,7 @@ pub(super) fn button(
     h_flex()
         .id((label, index))
         .role(gpui::Role::Button)
-        .aria_label(label)
+        .aria_label(words)
         .focusable()
         .tab_stop(true)
         .flex_none()
@@ -65,7 +66,7 @@ pub(super) fn button(
                 .focus_visible(move |s| s.border_color(danger)),
         })
         .when_some(icon, |b, icon| b.child(titlebar_svg_icon(icon, 15., text)))
-        .when(!label.is_empty(), |b| b.child(label))
+        .when(!words.is_empty(), |b| b.child(words))
 }
 
 /// A secondary button: most Remote actions.

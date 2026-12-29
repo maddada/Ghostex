@@ -197,7 +197,7 @@ pub(super) fn main_tag() -> gpui::Div {
         .border_color(titlebar_popup_menu_border_color())
         .text_size(px(12.))
         .text_color(quiet_ink())
-        .child("Main computer")
+        .child(ghostex_i18n::tr("Main computer"))
 }
 
 /// Where a computer stands in the list: what is wrong first, then this one, hidden ones last.
@@ -231,6 +231,8 @@ fn warning(
     line: impl Into<gpui::SharedString>,
     action: Option<gpui::Stateful<gpui::Div>>,
 ) -> gpui::Div {
+    let title: gpui::SharedString = title.into();
+    let title = ghostex_i18n::tr(&title).to_owned();
     let line: gpui::SharedString = line.into();
     row_frame().child(
         h_flex()
@@ -246,7 +248,7 @@ fn warning(
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(crate::app::screenshot_mode::masked_string(title.into())),
+                            .child(crate::app::screenshot_mode::masked_string(title)),
                     )
                     .when(!line.is_empty(), |text| text.child(muted(line))),
             )
@@ -1161,7 +1163,7 @@ impl GhostexGpuiApp {
                             .text_size(px(16.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.foreground)
-                            .child("Your computers"),
+                            .child(ghostex_i18n::tr("Your computers")),
                     )
                     .children(about),
             )

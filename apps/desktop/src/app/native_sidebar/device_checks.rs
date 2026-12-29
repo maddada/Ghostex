@@ -199,10 +199,13 @@ fn stamp(v: &Value) -> String {
 /// and check details, removal notices) next to computer names; masking the one builder covers them
 /// all. A computer's name only changes if it contains a private value itself.
 fn muted(s: impl Into<gpui::SharedString>) -> gpui::Div {
+    let s: gpui::SharedString = s.into();
+    // A line that is translated already stays as it is.
+    let s = ghostex_i18n::tr(&s).to_owned();
     div()
         .text_size(px(13.))
         .text_color(titlebar_active_text_color().opacity(0.72))
-        .child(crate::app::screenshot_mode::masked_string(s.into()))
+        .child(crate::app::screenshot_mode::masked_string(s))
 }
 impl GhostexGpuiApp {
     /// The rail's Devices button (and older saved pins named Remote) opens Settings > Devices.

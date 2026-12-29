@@ -10955,5 +10955,22 @@
  "Switching keeps your chats, projects, Spaces, pins and settings. Until Classic is gone, you can go back: turn Flow off in Settings > Flow.": "При переходе сохраняются ваши чаты, проекты, зоны, закрепления и настройки. Пока «Классический» есть, к нему можно вернуться: выключите Flow в Настройки > Flow.",
  "Antigravity works with one account per computer: the one signed in on {computer}. Using Antigravity regularly in Ghostex is safe as per the latest Google policy (1 December 2026). Switching between several accounts on one computer isn't recommended, since Google doesn't allow it (unlike Claude and Codex, which allow several accounts). To use another account, sign it in on another computer and run a coordinator's threads there.": "Antigravity работает с одним аккаунтом на компьютер: с тем, в который выполнен вход на {computer}. Обычное использование Antigravity в Ghostex безопасно согласно последней политике Google (1 декабря 2026). Переключаться между несколькими аккаунтами на одном компьютере не рекомендуется, потому что Google этого не разрешает (в отличие от Claude и Codex, где можно иметь несколько аккаунтов). Чтобы использовать другой аккаунт, войдите в него на другом компьютере и запускайте там потоки координатора.",
  "Sign in with Google in the browser that opened here, then paste the code its last page shows. This signs in Antigravity on {computer}.": "Войдите через Google в браузере, открывшемся здесь, затем вставьте код, который показывает его последняя страница. Так выполняется вход в Antigravity на {computer}.",
- "Switch Google account is running on the computer. Finish or cancel it there.": "На том компьютере идёт смена аккаунта Google. Завершите или отмените её там."
+ "Switch Google account is running on the computer. Finish or cancel it there.": "На том компьютере идёт смена аккаунта Google. Завершите или отмените её там.",
+ "In use since {since}": "Используется с {since}",
+ "Can't tell if it's in use": "Неизвестно, используется ли он",
+ "Away since {since}": "Не используется с {since}",
+ "Not in use": "Не используется",
+ "Away since {since}, low on memory": "Не используется с {since}, мало памяти",
+ "Away since {since}, low on storage": "Не используется с {since}, мало места на диске",
+ "Free, away since {since}": "Свободен, не используется с {since}",
+ "Not in use, low on memory": "Не используется, мало памяти",
+ "Not in use, low on storage": "Не используется, мало места на диске",
+ "Paired {day}": "Сопряжено: {day}",
+ "Signs in over SSH · paired {day}": "Входит по SSH · сопряжено: {day}",
+ "{paired} · connected now": "{paired} · подключён сейчас",
+ "{paired} · last seen {day}": "{paired} · последний раз на связи: {day}",
+ "{paired} · not connected yet": "{paired} · ещё не подключён",
+ "today": "сегодня",
+ "yesterday": "вчера",
+ "unknown": "неизвестно"
 }
