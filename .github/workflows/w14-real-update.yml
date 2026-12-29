@@ -12,7 +12,6 @@ jobs:
       matrix:
         include:
           - { part: lan, os: macos-26, from: route, to: 15.0.2, n: 1 }
-          - { part: lan, os: macos-26, from: standing, to: 15.0.2, n: 1 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

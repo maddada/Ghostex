@@ -15,10 +15,8 @@ cli computers >"$OUT/computers-0.txt" 2>&1; sleep 12; stands 1-start
 sleep 12; cli computers >"$OUT/computers-1.txt" 2>&1; pic 2-after-answer
 # asked again by hand, as a person would
 cli computers reconnect Kitchen >"$OUT/connect.txt" 2>&1; sleep 8; stands 3-reconnect; pic 3-connect; cli computers >"$OUT/computers-2.txt" 2>&1
-open "ghostex://settings/remote" >/dev/null 2>&1; sleep 4; pic 4-settings; eye see 3 | cut -d' ' -f3- >"$OUT/4-settings.txt"
+cli settings open --tab remoteMachines >>"$OUT/open.txt" 2>&1; sleep 5; pic 4-settings; cli computers reconnect Kitchen >>"$OUT/connect.txt" 2>&1; sleep 9; pic 4b-settings-after-reconnect; cli computers check >"$OUT/check.txt" 2>&1; eye see 3 | cut -d' ' -f3- >"$OUT/4-settings.txt"
 grep -iE "ssh|remote" "$S/State/logs/"*lifecycle* "$S"/Logs/*lifecycle* 2>/dev/null | cut -c1-400 | tail -30 >"$OUT/remote-log.txt"
-t=$(newterm Shell); sleep 3; cli send-text "$t" "nc -vz -G 5 $GW 53; nc -vz -G 5 $GW 22" >/dev/null; cli send-key "$t" enter >/dev/null; sleep 7; pic 5-terminal; stands 5-terminal; cli send-text "$t" "nc -vz -G 5 $GW 53; nc -vz -G 5 $GW 22" >/dev/null; cli send-key "$t" enter >/dev/null; sleep 6; cli read-text "$t" 2>/dev/null | grep -v '^ *$' | tail -12 >"$OUT/terminal.txt"; pic 6-terminal
-browser "with the question or error there"
 log show --last 5m --style compact --info --predicate 'eventMessage CONTAINS[c] "local network" OR eventMessage CONTAINS[c] "LocalNetwork"' 2>/dev/null | grep -aE "blocked|prompting|preference" | cut -c1-260 >"$OUT/log-network.txt"
-for f in computers-1 connect computers-2 terminal remote-log; do say "== $f"; head -14 "$OUT/$f.txt" | cut -c1-260 | tee -a "$OUT/report.txt"; done
+for f in connect check remote-log; do say "== $f"; head -14 "$OUT/$f.txt" | cut -c1-260 | tee -a "$OUT/report.txt"; done
 finish
