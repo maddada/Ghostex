@@ -3137,7 +3137,7 @@
  "The desktop didn’t confirm opening. On the host, go to Settings → Devices → Saved computers and choose Remove.": "L'app de bureau n'a pas confirmé l'ouverture. Sur l'hôte, allez dans Paramètres → Appareils → Ordinateurs enregistrés et choisissez Retirer.",
  "The devices you answered Always allow. Remove one and it asks again next time.": "Les appareils pour lesquels vous avez répondu Toujours autoriser. Retirez-en un et il redemandera la prochaine fois.",
  "The docs didn't load": "La documentation ne s'est pas chargée",
- "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.": "L'effort avec lequel démarrent les nouveaux chats et fils d'un agent avec son Modèle par défaut, choisi dans la liste Raisonnement du sélecteur de Modèle par défaut. Un niveau que le modèle n'a pas démarre sur celui du modèle.",
+ "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "L'effort avec lequel démarrent les nouveaux chats et fils d'un agent avec son Modèle par défaut, choisi avec le curseur du sélecteur de Modèle par défaut. Un niveau que le modèle n'a pas démarre sur celui du modèle.",
  "The exact page to open: a project, a workspace or a filtered list.": "La page exacte à ouvrir : un projet, un espace de travail ou une liste filtrée.",
  "The guest page isn't working": "La page des invités ne fonctionne pas",
  "The home folder shows as ~.": "Le dossier personnel s'affiche sous la forme ~.",

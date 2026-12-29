@@ -1,4 +1,5 @@
 use super::super::window::ChatOptionMenuPanel;
+use crate::app::window::native_modal_kit::EffortDrag;
 use gpui::{Context, ScrollStrategy, Window};
 use serde_json::json;
 
@@ -63,10 +64,9 @@ pub(super) fn register(cx: &mut gpui::App) {
 }
 
 /// CDXC:SessionChat 2026-09-24 DECISION:
-/// User: each footer button has a letter hotkey: R Reasoning, C Context, F Fast mode, A Account ("i want a as hotkey for accounts"). Since 2026-12-12 the letter is named only in the button's tooltip, not drawn on the button (CDXC:SessionChat 2026-12-12 in render.rs). The picker had no search field ("just remove the search it's useless"), so the plain letter is the key; on a list long enough for the 2026-11-02 search field (`MODEL_MENU_SEARCH_THRESHOLD` in gx-chat-core), letters type into the field instead.
-/// The Mode row, above the buttons, answers to M (2026-12-23, when the mode moved into this list).
-const BUTTON_LETTERS: [(&str, &str); 5] = [
-    ("reasoning", "R"),
+/// User: each footer button has a letter hotkey: C Context, F Fast mode, A Account ("i want a as hotkey for accounts"). Since 2026-12-12 the letter is named only in the button's tooltip, not drawn on the button (CDXC:SessionChat 2026-12-12 in render.rs). The picker had no search field ("just remove the search it's useless"), so the plain letter is the key; on a list long enough for the 2026-11-02 search field (`MODEL_MENU_SEARCH_THRESHOLD` in gx-chat-core), letters type into the field instead.
+/// Mode answers to M (2026-12-23, when the mode moved into this list). R went when Reasoning became a slider (2026-12-30): Left and Right move it and there is no list left to open.
+const BUTTON_LETTERS: [(&str, &str); 4] = [
     ("context", "C"),
     ("fast", "F"),
     ("account", "A"),
@@ -151,20 +151,23 @@ impl ChatOptionMenuPanel {
     /// True when the picker used the key.
     ///
     /// CDXC:SessionChat 2026-09-24 DECISION:
-    /// User: the model pop-up is the one model picker and is driven from the keyboard (docs/2026-09-24/model-popup-keyboard/): Up and Down move through the models and then the footer buttons and stop at the top and bottom instead of wrapping round ("make it not loop to the top when I press down while I'm at the bottom", 2026-09-24, superseding the wrap); Left and Right move the highlighted model's reasoning a level (a shake at either end or on a model without levels) and move along the footer; Enter saves the highlighted model and level as the agent's default and Option+Enter uses them in this session only, and either one closes the pop-up ("I want holding option and hitting enter to do 'this session only' but otherwise we always don't do 'this session only'", 2026-09-29, superseding the 2026-09-24 Enter for this session and Shift+Enter for the default); Option+Enter on a footer button or a side-list choice likewise applies it to this session only; Option+1 to Option+9 only highlight that row and never apply it ("I should press enter to apply the model change", 2026-09-24; the modifier is Option, not Cmd, "since we use option + p for showing this modal", 2026-09-26); the footer buttons answer to their letters (see `BUTTON_LETTERS`); Tab and Shift+Tab switch agent tabs; Escape or the picker hotkey close without saving. The mouse keeps its old meaning: a click saves the default, a right-click this session only. Since 2026-12-12 Enter and a click do what Settings > Chat > Picking a model says and Option+Enter and a right-click do the other (CDXC:SessionChat 2026-12-12 on `model_pick_scope` in gx-chat-core), and the key reminder no longer lists Enter or Option+Enter (`render_key_hints`). Since 2026-12-25 Enter acts only on a stop the keys reached, never on a row the mouse is over (`ListCursor::reached`), and after a click on the pill while a message is half written, letters go on into the message instead of pressing the buttons (`typing_belongs_to_message`).
+    /// User: the model pop-up is the one model picker and is driven from the keyboard (docs/2026-09-24/model-popup-keyboard/): Up and Down move through the models and then the footer buttons and stop at the top and bottom instead of wrapping round ("make it not loop to the top when I press down while I'm at the bottom", 2026-09-24, superseding the wrap); Left and Right move the highlighted model's reasoning a level (a shake at either end or on a model without levels) and move along the footer; Enter saves the highlighted model and level as the agent's default and Option+Enter uses them in this session only, and either one closes the pop-up ("I want holding option and hitting enter to do 'this session only' but otherwise we always don't do 'this session only'", 2026-09-29, superseding the 2026-09-24 Enter for this session and Shift+Enter for the default); Option+Enter on a footer button or a side-list choice likewise applies it to this session only; Option+1 to Option+9 only highlight that row and never apply it ("I should press enter to apply the model change", 2026-09-24; the modifier is Option, not Cmd, "since we use option + p for showing this modal", 2026-09-26); the footer buttons answer to their letters (see `BUTTON_LETTERS`); Tab and Shift+Tab switch agent tabs; Escape or the picker hotkey close without saving. The mouse keeps its old meaning: a click saves the default, a right-click this session only. Since 2026-12-12 Enter and a click do what Settings > Chat > Picking a model says and Option+Enter and a right-click do the other (CDXC:SessionChat 2026-12-12 on `model_pick_scope` in gx-chat-core), and the key reminder no longer listed Enter or Option+Enter. Since 2026-12-30 the reminder is the ⓘ's (bottom_line.rs) and lists both again, without Escape: "Escape for close is useless ... the hotkey to use something just for this time is useful, so we can put that". Since 2026-12-25 Enter acts only on a stop the keys reached, never on a row the mouse is over (`ListCursor::reached`), and after a click on the pill while a message is half written, letters go on into the message instead of pressing the buttons (`typing_belongs_to_message`).
     fn model_menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(state) = self.model_menu.as_mut() else {
             return false;
         };
         let rows = state.rows().len();
-        // The cursor runs through the models, the Legacy models row (when the tab has one), the
-        // Mode row (when the agent has modes), then the footer buttons.
+        // The cursor runs through the models, the Legacy models row (when the tab has one), then the
+        // bottom line: Mode (when the agent has modes) and the other buttons.
         let fold = state.fold_stop();
         let mode = state.mode_stop();
+        let line = state.line_start();
         let footer = state.footer_start();
         let count = footer + state.traits().len();
         let search_enabled = state.view["searchEnabled"] == true;
         match key {
+            // Escape in the middle of a drag puts the old level back and nothing else.
+            "escape" if EffortDrag::cancel(&state.effort_drag, cx) => {}
             // Escape empties a typed filter first; only an empty one closes the picker.
             "escape" if search_enabled && !state.search.read(cx).value().is_empty() => {
                 state
@@ -204,10 +207,10 @@ impl ChatOptionMenuPanel {
                 state.cursor.reached = true;
                 state.cursor.pointed = None;
                 // Up and Down walk the stops in the order they are drawn: the current models, the
-                // Legacy models row, its models once it is open, Mode, then the footer (Left and Right
-                // move along its buttons); the first model and the footer are the ends.
+                // Legacy models row, its models once it is open, then the bottom line (Left and Right
+                // move along its buttons); the first model and that line are the ends.
                 let stops = state.drawn_stops();
-                state.cursor.active = if state.cursor.active >= footer {
+                state.cursor.active = if state.cursor.active >= line {
                     if up {
                         stops.last().copied().unwrap_or(state.cursor.active)
                     } else {
@@ -218,7 +221,7 @@ impl ChatOptionMenuPanel {
                     match at {
                         Some(at) if up => stops[at.saturating_sub(1)],
                         Some(at) if at + 1 < stops.len() => stops[at + 1],
-                        Some(_) if count > footer => footer,
+                        Some(_) if count > line => line,
                         _ => state.cursor.active,
                     }
                 };
@@ -263,9 +266,6 @@ impl ChatOptionMenuPanel {
                     self.model_menu_send(json!({"type":"modelMenuView","legacyOpen":!open}), cx);
                 }
             }
-            "left" | "right" if mode == Some(state.cursor.active) => {
-                self.open_model_mode_list(window, cx);
-            }
             // Left or Right opens a backend's side list (fx), whichever side it goes to; the arrow
             // back to the picker shuts it (`model_flyout_key`).
             "left" | "right"
@@ -275,10 +275,10 @@ impl ChatOptionMenuPanel {
                 let active = state.cursor.active;
                 self.open_model_side_list(active, window, cx);
             }
-            "left" | "right" if state.cursor.active >= footer => {
-                let buttons = count - footer;
-                let index = state.cursor.active - footer;
-                state.cursor.active = footer
+            "left" | "right" if state.cursor.active >= line => {
+                let buttons = count - line;
+                let index = state.cursor.active - line;
+                state.cursor.active = line
                     + if key == "left" {
                         (index + buttons - 1) % buttons
                     } else {

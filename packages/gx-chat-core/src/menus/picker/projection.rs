@@ -215,7 +215,7 @@ pub fn model_menu_pick(
 
 /// `modelMenuRowEfforts`: the reasoning levels a row's model offers and the one its pick starts
 /// on. For the session's own model the levels come from the session's live descriptor, so they
-/// match what the Reasoning button lists today; any other row asks its agent's catalog about the
+/// match what the effort slider shows today; any other row asks its agent's catalog about the
 /// model the pick would run.
 ///
 /// `provider_catalogs` holds each provider's session option catalog for the whole menu: building

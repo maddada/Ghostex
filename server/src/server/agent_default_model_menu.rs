@@ -8,7 +8,7 @@
 //! - `op: "menu"`: `agent` (the agent's icon or id), `model`, `effort`, the view the client keeps
 //!   (`tab`, `query`, `legacyOpen`) and its starred models (`favorites`); answers `{ menu }`.
 //! - `op: "pick"`: the same, plus `key` (a row of the tab, with `effort` when the keyboard or the
-//!   Reasoning list moved one) or `trait: { id, value }` (Reasoning or Context Window); answers
+//!   slider moved one) or `trait: { id, value }` (Reasoning or Context Window); answers
 //!   `{ pick: { model, effort }, menu }`.
 //! - `op: "save"`: a pick that is also saved as that agent's default, from the user's own devices
 //!   (`agentDefaultModelWrites` in cli.rs tells a phone this computer takes it).

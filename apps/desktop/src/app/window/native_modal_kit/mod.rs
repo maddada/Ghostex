@@ -14,6 +14,7 @@
 pub(crate) mod app_scrollbar;
 pub(crate) mod button_tooltip;
 pub(crate) mod controls;
+pub(crate) mod effort_slider;
 pub(crate) mod legacy;
 pub(crate) mod lettered_mark;
 pub(crate) mod markdown_box;
@@ -37,6 +38,7 @@ pub(crate) mod words;
 pub(crate) use app_scrollbar::*;
 pub(crate) use button_tooltip::*;
 pub(crate) use controls::*;
+pub(crate) use effort_slider::*;
 pub(crate) use legacy::*;
 pub(crate) use lettered_mark::*;
 pub(crate) use markdown_box::*;

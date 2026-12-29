@@ -3071,7 +3071,7 @@
  "The desktop didn’t confirm opening. On the host, go to Settings → Devices → Saved computers and choose Remove.": "Aplikacja na komputerze nie potwierdziła otwarcia. Na hoście przejdź do Ustawienia → Urządzenia → Zapisane komputery i wybierz Usuń.",
  "The devices you answered Always allow. Remove one and it asks again next time.": "Urządzenia, dla których wybrano Zawsze zezwalaj. Usuń urządzenie, a następnym razem znów zapyta.",
  "The docs didn't load": "Dokumentacja się nie załadowała",
- "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.": "Wysiłek, na którym zaczynają nowe czaty i wątki agenta z jego Domyślnym modelem, wybierany na liście Rozumowanie w oknie wyboru Domyślnego modelu. Gdy model nie ma danego poziomu, zaczyna na swoim własnym.",
+ "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "Wysiłek, na którym zaczynają nowe czaty i wątki agenta z jego Domyślnym modelem, wybierany suwakiem w oknie wyboru Domyślnego modelu. Gdy model nie ma danego poziomu, zaczyna na swoim własnym.",
  "The exact page to open: a project, a workspace or a filtered list.": "Dokładna strona do otwarcia: projekt, obszar roboczy lub przefiltrowana lista.",
  "The guest page isn't working": "Strona gościa nie działa",
  "The home folder shows as ~.": "Folder domowy jest widoczny jako ~.",

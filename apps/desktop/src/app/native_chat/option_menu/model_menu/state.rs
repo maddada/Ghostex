@@ -1,10 +1,11 @@
 use super::super::super::{mode_section::mode_view, state::NativeChatView};
 use super::super::window::{ChatOptionMenu, ChatOptionMenuPanel};
-use super::mode_row::{mode_row_height, mode_row_lines};
+use super::bottom_line::{LINE_HEIGHT, on_the_line};
 use super::style::{
-    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, ERROR_HEIGHT, HINTS_HEIGHT, LIST_HEIGHT, SEARCH_HEIGHT,
-    TRAIT_ROW_HEIGHT, button_lines,
+    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, DEGRADED_NOTE_HEIGHT, ERROR_HEIGHT, LIST_HEIGHT,
+    MODE_NOTE_HEIGHT, SEARCH_HEIGHT, TRAIT_ROW_HEIGHT, button_lines,
 };
+use crate::app::window::native_modal_kit::EffortDrag;
 use gpui::{
     AppContext as _, Bounds, Context, Entity, Focusable as _, Pixels, ScrollStrategy, Subscription,
     UniformListScrollHandle, Window,
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 /// Where the picker's keyboard and pointer are.
 #[derive(Debug, Default)]
 pub(super) struct ListCursor {
-    /// Model rows first, then the Legacy models row, the Mode row and the footer buttons, as one cursor the arrows walk straight through.
+    /// Model rows first, then the Legacy models row, the Mode button and the footer buttons, as one cursor the arrows walk straight through.
     pub(super) active: usize,
     /// The user put the cursor on `active` with the arrow keys, Option+1 to Option+9 or by typing in the search field.
     ///
@@ -55,10 +56,11 @@ pub(in crate::app::native_chat::option_menu) struct ModelMenuState {
     /// The open tab (its place and id) the row last scrolled into view, so a new one, or one a
     /// reorder moved, is brought into view once.
     pub(super) tab_in_view: Option<String>,
-    /// The model row the cursor last rested on, which the Reasoning button follows while the cursor is on the footer.
+    /// The model row the cursor last rested on, which the slider follows while the cursor is on the footer.
     pub(super) last_row: Option<String>,
-    /// When Left or Right last hit an end, which plays the Reasoning button's shake.
+    /// When Left or Right last hit an end, which plays the slider's shake.
     pub(super) shake_at: Option<web_time::Instant>,
+    pub(super) effort_drag: Entity<EffortDrag>,
     /// The search field a list longer than six models shows (`searchEnabled`); its text is the
     /// core's `modelMenuView` query.
     pub(super) search: Entity<InputState>,
@@ -71,8 +73,23 @@ fn menu_view(snapshot: &Value) -> Value {
     let mut view = snapshot["modelMenu"].clone();
     if view.is_object() {
         view["mode"] = mode_view(snapshot);
+        split_effort(&mut view);
     }
     view
+}
+
+/// Takes Reasoning out of the footer's settings and into `effort`, which the slider draws, and puts
+/// the buttons that share its line first, so Left and Right walk the buttons as they are drawn.
+fn split_effort(view: &mut Value) {
+    let Some(traits) = view["traits"].as_array_mut() else {
+        return;
+    };
+    let effort = traits
+        .iter()
+        .position(|setting| setting["id"] == "effort")
+        .map(|index| traits.remove(index));
+    traits.sort_by_key(|setting| !on_the_line(setting));
+    view["effort"] = effort.unwrap_or(Value::Null);
 }
 
 fn live_view(menu: &Entity<ChatOptionMenu>, cx: &gpui::App) -> Value {
@@ -87,24 +104,35 @@ fn live_view(menu: &Entity<ChatOptionMenu>, cx: &gpui::App) -> Value {
 /// is measured before it exists and re-placed when they change.
 fn shape(view: &Value) -> Value {
     json!({
-        "lines": button_lines(view["traits"].as_array().map_or(0, Vec::len)).0,
+        "lines": button_lines(
+            view["traits"]
+                .as_array()
+                .map_or(0, |traits| traits.iter().filter(|setting| !on_the_line(setting)).count()),
+        )
+        .0,
         "error": view["error"].is_string(),
         "search": view["searchEnabled"] == true,
-        "mode": mode_row_lines(view),
+        "note": view["mode"]["note"].is_string(),
+        "degraded": view["degradedNote"].is_string(),
     })
 }
 
 /// Where the footer buttons start in the cursor's one run of positions (models, the Legacy models
-/// row when the tab has one, the Mode row when the agent has modes, then the buttons).
+/// row when the tab has one, Mode when the agent has modes, then the buttons).
 pub(super) fn footer_start(view: &Value) -> usize {
     view["rows"].as_array().map_or(0, Vec::len)
         + usize::from(view["legacy"].is_object())
         + usize::from(view["mode"].is_object())
 }
 
-/// The cursor position of the Mode row, the last one before the buttons.
+/// The cursor position of the Mode button, the last one before the other buttons.
 fn mode_stop(view: &Value) -> Option<usize> {
     view["mode"].is_object().then(|| footer_start(view) - 1)
+}
+
+/// The first button of the bottom line: Mode where the agent has modes, else the first setting.
+fn line_start(view: &Value) -> usize {
+    mode_stop(view).unwrap_or_else(|| footer_start(view))
 }
 
 /// Where the open Legacy models list starts in `rows` (the core marks its models `legacy`), which
@@ -136,8 +164,8 @@ pub(super) fn list_item(view: &Value, stop: usize) -> Option<usize> {
 }
 
 /// The cursor positions above the footer in the order they are drawn: the current models, the
-/// Legacy models row (cursor position `rows.len()`), its models once it is open, then Mode. Up and Down
-/// walk this order, so the keyboard follows what is on screen.
+/// Legacy models row (cursor position `rows.len()`), its models once it is open. Up and Down walk
+/// this order, so the keyboard follows what is on screen; the line under them is `line_start`.
 pub(super) fn drawn_stops(view: &Value) -> Vec<usize> {
     let rows = view["rows"].as_array().map_or(0, Vec::len);
     let split = fold_split(view).unwrap_or(rows);
@@ -146,7 +174,6 @@ pub(super) fn drawn_stops(view: &Value) -> Vec<usize> {
         stops.push(rows);
     }
     stops.extend(split..rows);
-    stops.extend(mode_stop(view));
     stops
 }
 
@@ -182,7 +209,7 @@ fn kept_stop(view: &Value, cursor: &Value) -> Option<usize> {
 pub(in crate::app::native_chat::option_menu) fn menu_height(marker: &Value) -> f32 {
     let lines = marker["lines"].as_u64().unwrap_or(0) as f32;
     let tray = if lines > 0.0 {
-        9.0 + lines * TRAIT_ROW_HEIGHT + (lines - 1.0) * BUTTON_GAP
+        lines * (TRAIT_ROW_HEIGHT + BUTTON_GAP)
     } else {
         0.0
     };
@@ -196,8 +223,17 @@ pub(in crate::app::native_chat::option_menu) fn menu_height(marker: &Value) -> f
     } else {
         0.0
     };
-    let mode = mode_row_height(marker["mode"].as_u64().unwrap_or(0));
-    2.0 + BAR_HEIGHT + search + error + LIST_HEIGHT + mode + tray + HINTS_HEIGHT - 14.0
+    let note = if marker["note"] == true {
+        MODE_NOTE_HEIGHT
+    } else {
+        0.0
+    };
+    let degraded = if marker["degraded"] == true {
+        DEGRADED_NOTE_HEIGHT
+    } else {
+        0.0
+    };
+    2.0 + BAR_HEIGHT + search + error + LIST_HEIGHT + LINE_HEIGHT + note + tray + degraded - 14.0
 }
 
 impl ModelMenuState {
@@ -256,6 +292,7 @@ impl ModelMenuState {
             tab_in_view: None,
             last_row: cursor["lastRow"].as_str().map(str::to_owned),
             shake_at: None,
+            effort_drag: EffortDrag::new(cx),
             search,
             _search_subscription: search_subscription,
         };
@@ -288,9 +325,14 @@ impl ModelMenuState {
         self.has_fold().then(|| self.rows().len())
     }
 
-    /// The cursor position of the Mode row, when the agent has modes.
+    /// The cursor position of the Mode button, when the agent has modes.
     pub(super) fn mode_stop(&self) -> Option<usize> {
         mode_stop(&self.view)
+    }
+
+    /// The cursor position of the bottom line's first button; Left and Right walk on from it.
+    pub(super) fn line_start(&self) -> usize {
+        line_start(&self.view)
     }
 
     /// The cursor position of the first footer button: the models, the fold's one stop, Mode's.
@@ -333,7 +375,7 @@ impl ModelMenuState {
                 == self.search.read(cx).value().as_ref()
     }
 
-    /// The row the Reasoning button follows: the highlighted model, else the one the cursor last
+    /// The row the slider follows: the highlighted model, else the one the cursor last
     /// rested on, else the model in use.
     pub(super) fn browsed_row(&self) -> Option<&Value> {
         let rows = self.rows();
@@ -345,7 +387,7 @@ impl ModelMenuState {
             .or_else(|| rows.iter().find(|row| row["selected"] == true))
     }
 
-    /// The level a pick of `row` carries: where Left and Right (or the Reasoning list) last left it
+    /// The level a pick of `row` carries: where Left and Right (or the slider) last left it
     /// when `row` offers that level, else the row's own.
     ///
     /// CDXC:SessionChat 2026-10-01 DECISION:
@@ -379,22 +421,18 @@ impl ModelMenuState {
         degraded.then(|| note.to_owned())
     }
 
-    /// The footer buttons as drawn: the Reasoning button follows the browsed row.
-    pub(super) fn display_traits(&self, effort: Option<&str>) -> Vec<Value> {
+    /// The Reasoning setting as the slider draws it: it follows the browsed row.
+    pub(super) fn display_effort(&self, effort: Option<&str>) -> Value {
         let row = self.browsed_row();
         let effort = row.map(|row| self.effort_for(row, effort));
-        self.traits()
-            .iter()
-            .map(|setting| reasoning_for(setting, row, effort.as_deref()))
-            .collect()
+        reasoning_for(&self.view["effort"], row, effort.as_deref())
     }
 }
 
-/// The Reasoning button for the highlighted model: its levels, with the one Left and Right moved to
-/// marked. `browse` names the row, and `browseCurrent` says whether it is the model in use, whose
-/// level a choice applies at once as it always did.
+/// The Reasoning setting for the highlighted model: its levels, with the one Left and Right moved to
+/// marked.
 fn reasoning_for(setting: &Value, row: Option<&Value>, effort: Option<&str>) -> Value {
-    let (Some(row), Some(effort)) = (row, effort) else {
+    let (Some(row), Some(effort), true) = (row, effort, setting.is_object()) else {
         return setting.clone();
     };
     let Some(efforts) = row["efforts"]
@@ -445,12 +483,10 @@ fn reasoning_for(setting: &Value, row: Option<&Value>, effort: Option<&str>) -> 
     if row["effortIntro"].is_string() {
         setting["intro"] = row["effortIntro"].clone();
     }
-    setting["browse"] = row["key"].clone();
-    setting["browseCurrent"] = selected.into();
     setting
 }
 
-/// The Reasoning button for a model with no levels: dimmed at Default, as gx-chat-core's
+/// The Reasoning setting for a model with no levels: dimmed at Default, as gx-chat-core's
 /// `unavailable` draws it for a session on such a model.
 fn no_levels(setting: &Value) -> Value {
     let mut setting = setting.clone();
@@ -461,13 +497,6 @@ fn no_levels(setting: &Value) -> Value {
         object.remove("toggle");
     }
     setting
-}
-
-/// Whether Left and Right have levels to move on `row`.
-pub(super) fn has_efforts(row: &Value) -> bool {
-    row["efforts"]
-        .as_array()
-        .is_some_and(|efforts| !efforts.is_empty())
 }
 
 fn offers_effort(row: &Value, effort: &str) -> bool {
@@ -518,6 +547,10 @@ impl ChatOptionMenuPanel {
         if next == state.view {
             return;
         }
+        // A level the agent refused is not the one it runs on: the knob goes back.
+        if next["error"].is_string() && next["error"] != state.view["error"] {
+            self.menu.update(cx, |menu, _| menu.model_effort = None);
+        }
         let mut marker = shape(&next);
         let current = &self.rows[0]["modelMenu"];
         // A model with a different set of context variants can insert or remove a button.
@@ -535,7 +568,8 @@ impl ChatOptionMenuPanel {
             || marker["lines"] != current["lines"]
             || marker["error"] != current["error"]
             || marker["search"] != current["search"]
-            || marker["mode"] != current["mode"]
+            || marker["note"] != current["note"]
+            || marker["degraded"] != current["degraded"]
         {
             marker["reopen"] = true.into();
             // The card made again for the Mode row's note keeps its cursor (`kept_stop`).
@@ -600,7 +634,7 @@ impl ChatOptionMenuPanel {
     }
 
     /// Picks row `index`, true when the pick was sent. `effort` is the level the pick carries (the
-    /// keyboard's, or one browsed from the Reasoning list); `None` leaves the model's level as a
+    /// keyboard's, or the slider's); `None` leaves the model's level as a
     /// plain click always did.
     pub(super) fn model_menu_pick(
         &mut self,
@@ -626,6 +660,35 @@ impl ChatOptionMenuPanel {
         true
     }
 
+    /// The slider was let go on `value`: the model in use takes the level at once and the card stays
+    /// open; any other highlighted model takes it along when it is picked.
+    pub(super) fn set_model_effort(
+        &mut self,
+        value: String,
+        secondary: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = self.model_menu.as_ref() else {
+            return;
+        };
+        if state.view["disabled"] == true {
+            return;
+        }
+        let in_use = state
+            .browsed_row()
+            .is_none_or(|row| row["selected"] == true);
+        // Held here too, so the knob stays where it was let go until the chat answers.
+        self.menu
+            .update(cx, |menu, _| menu.model_effort = Some(value.clone()));
+        if in_use {
+            self.model_menu_send(
+                json!({"type":"modelMenuTrait","id":"effort","value":value,"secondary":secondary}),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     /// The pick the keyboard makes: the row with the level Left and Right left it on.
     pub(super) fn model_menu_pick_with_effort(
         &mut self,
@@ -643,7 +706,7 @@ impl ChatOptionMenuPanel {
         self.model_menu_pick(index, secondary, effort, cx)
     }
 
-    /// The level a mouse pick of row `index` carries: only one the keyboard or the Reasoning list
+    /// The level a mouse pick of row `index` carries: only one the keyboard or the slider
     /// moved, and only when that row offers it.
     pub(super) fn model_menu_browsed_effort(&self, index: usize, cx: &gpui::App) -> Option<String> {
         let state = self.model_menu.as_ref()?;
@@ -734,7 +797,7 @@ impl NativeChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ListCursor, drawn_stops, fold_split, footer_start, list_item};
+    use super::{ListCursor, drawn_stops, fold_split, footer_start, line_start, list_item};
     use serde_json::{Value, json};
 
     /// A Claude tab: four current models and, when `open`, Fable 5.1 from its Legacy models list.
@@ -775,10 +838,12 @@ mod tests {
     }
 
     #[test]
-    fn mode_is_the_last_stop_before_the_buttons() {
+    fn mode_starts_the_bottom_line() {
         let mut view = claude_tab(true);
+        assert_eq!(line_start(&view), 6);
         view["mode"] = json!({"label":"Auto","rows":[{"id":"mode-heading"}]});
-        assert_eq!(drawn_stops(&view), vec![0, 1, 2, 3, 5, 4, 6]);
+        assert_eq!(drawn_stops(&view), vec![0, 1, 2, 3, 5, 4]);
+        assert_eq!(line_start(&view), 6);
         assert_eq!(footer_start(&view), 7);
         assert_eq!(list_item(&view, 6), None);
     }

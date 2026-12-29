@@ -1,6 +1,7 @@
 //! The composer's merged model pill opens this picker: agent tabs, a model search, starred rows,
-//! and a footer of buttons that flip a setting or open its side list.
+//! and one line with the effort slider and the buttons that flip a setting or open its list.
 
+mod bottom_line;
 mod flyout;
 mod footer;
 mod keys;

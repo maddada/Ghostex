@@ -287,7 +287,7 @@ pub struct ModelMenuRow {
 pub struct ModelMenuEffort {
     pub value: String,
     pub label: String,
-    /// What the Reasoning list says beside the level.
+    /// What the slider's tooltip says about the level.
     #[serde(flatten)]
     pub guide: EffortGuide,
     /// In a coordinator's chat, the row's model at this level may give a degraded experience.

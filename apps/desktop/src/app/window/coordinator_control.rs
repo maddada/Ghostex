@@ -405,6 +405,7 @@ pub(crate) struct ControlPanel {
     inputs: HashMap<String, Entity<TextareaState>>,
     subscriptions: Vec<Subscription>,
     fields: fields::FieldStates,
+    effort_drag: Entity<EffortDrag>,
 }
 impl ControlPanel {
     pub(crate) fn new(
@@ -458,6 +459,7 @@ impl ControlPanel {
             inputs: HashMap::new(),
             subscriptions: vec![],
             fields: fields::FieldStates::default(),
+            effort_drag: EffortDrag::new(cx),
         };
         if has_cache {
             // Cached data renders immediately on frame 0; refresh quietly in the background while
@@ -936,6 +938,82 @@ impl ControlPanel {
         )
     }
 
+    /// The Effort row of a rule: Default leaves the level to the model, the slider sets one.
+    fn effort_row(
+        &mut self,
+        steps: Vec<EffortStep>,
+        value: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let current = steps.iter().position(|step| step.value == value);
+        let values: Vec<String> = steps.iter().map(|step| step.value.clone()).collect();
+        let panel = cx.weak_entity();
+        let slider = effort_slider(
+            "coordinator-rule-effort",
+            steps,
+            current,
+            value.clone(),
+            &self.effort_drag,
+            EffortLook {
+                text: hsla(p.foreground),
+                muted: hsla(p.muted),
+                ink: gpui::rgb(if p.light { 0x000000 } else { 0xffffff }).into(),
+                scale: 1.0,
+                disabled: self.busy,
+                takes_focus: true,
+            },
+            Rc::new(move |index, _, _, cx| {
+                let Some(value) = values.get(index).cloned() else {
+                    return;
+                };
+                let _ = panel.update(cx, |this, cx| this.set_rule_effort(value, cx));
+            }),
+            w,
+            cx,
+        );
+        let default = h_flex().flex_shrink_0().child(fields::settings_button(
+            &p,
+            "coordinator-rule-effort-default",
+            "Default".to_string(),
+            None,
+            if value.is_empty() {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Outline
+            },
+            self.busy,
+            None,
+            |this: &mut Self, _, cx| this.set_rule_effort(String::new(), cx),
+            cx,
+        ));
+        let control = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .when(!self.stacked, |d| d.w(px(fields::CONTROL_LANE_WIDTH)))
+            .child(default)
+            .child(slider);
+        fields::editor_row(
+            &self.p,
+            "effort",
+            RowSpec::new("Effort").stacked(self.stacked),
+            control.into_any_element(),
+        )
+    }
+
+    fn set_rule_effort(&mut self, value: String, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if let Some(rule) = self.draft.pointer_mut(&self.edit) {
+            rule["effort"] = json!(value);
+        }
+        self.reset();
+        cx.notify();
+    }
+
     /// The Computer row of a rule: the app's computer dropdown, with the choices that are no single
     /// computer first.
     fn computer_row(
@@ -1150,20 +1228,11 @@ impl ControlPanel {
                 );
                 picks.push(self.option_row("model", "Model", opts, text(&r["model"]), w, cx));
                 if !rows(&m["efforts"]).is_empty() {
-                    let mut opts = vec![("".into(), "Model default".into())];
-                    opts.extend(
-                        rows(&m["efforts"])
-                            .iter()
-                            .map(|v| (text(&v["value"]), text(&v["label"]))),
-                    );
-                    picks.push(self.option_row(
-                        "effort",
-                        "Effort",
-                        opts,
-                        text(&r["effort"]),
-                        w,
-                        cx,
-                    ));
+                    let steps = rows(&m["efforts"])
+                        .iter()
+                        .map(|v| EffortStep::plain(text(&v["value"]), text(&v["label"])))
+                        .collect();
+                    picks.push(self.effort_row(steps, text(&r["effort"]), w, cx));
                 }
             }
             let mut machine = text(&r["computer"]);

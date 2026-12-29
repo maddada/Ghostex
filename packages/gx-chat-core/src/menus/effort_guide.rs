@@ -1,9 +1,9 @@
-//! What the Reasoning list says about Claude's effort levels, on every client: the words are the
+//! What the effort slider says about Claude's effort levels, on every client: the words are the
 //! core's, each renderer only draws them.
 //!
 //! CDXC:ModelPicker 2026-12-22 DECISION:
-//! User: "please we need to show max and ultracode here in ghostex like claude code does", with pictures of Claude Code's own list. Claude's levels carry its guidance: a line on top about what higher effort costs, "Recommended" beside High, a note behind an ⓘ on Max, and Ultracode under a hairline with its description. Only Claude Code's levels; other agents' lists stay as they were.
-//! SEE-ALSO: apps/desktop/src/app/native_chat/option_menu/model_menu/flyout.rs, apps/desktop/src/app/window/settings_modal/fields/model_picker.rs (`render_flyout`), apps/mobile/app/src/chat/native/composer/ModelMenuTray.tsx (`ModelMenuChoices`).
+//! User: "please we need to show max and ultracode here in ghostex like claude code does", with pictures of Claude Code's own list. Claude's levels carry its guidance: a line on top about what higher effort costs, "Recommended" beside High, a note behind an ⓘ on Max, and Ultracode under a hairline with its description. Only Claude Code's levels; other agents' lists stay as they were. Since the levels stand on a slider (2026-12-30) the line on top is in the ⓘ, the rest in each level's tooltip, and Ultracode stands a little apart at the end.
+//! SEE-ALSO: apps/desktop/src/app/window/native_modal_kit/effort_slider.rs, apps/mobile/app/src/chat/native/composer/effortSteps.ts.
 
 use serde::{Deserialize, Serialize};
 

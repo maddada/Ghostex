@@ -3,11 +3,12 @@
 use super::dialog::{AutomationDialog, DialogField, DialogSelect};
 use super::drafts::{ExecutionKind, ReportToKind, ScheduleMode, SchedulePreset, TriggerEvent};
 use crate::app::window::{
-    ModalButtonTone, ModalSegmentedItem, SwitchRowExt as _, bind_press, capture_child_bounds,
-    hide_hosted_modal_popover, hsla, modal_action_button, modal_error, modal_footer, modal_header,
-    modal_hint, modal_section_title, modal_segmented_control, modal_select_menu,
-    modal_select_trigger, modal_shell_scrolling, modal_spinner, modal_switch, modal_text_area,
-    modal_text_input, switch_row_wash,
+    EffortLook, EffortStep, MODAL_CONTROL_HEIGHT, ModalButtonTone, ModalSegmentedItem,
+    SwitchRowExt as _, bind_press, capture_child_bounds, effort_slider, hide_hosted_modal_popover,
+    hsla, modal_action_button, modal_error, modal_footer, modal_header, modal_hint,
+    modal_section_title, modal_segmented_control, modal_select_menu, modal_select_trigger,
+    modal_shell_scrolling, modal_spinner, modal_switch, modal_text_area, modal_text_input,
+    switch_row_wash,
 };
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -15,6 +16,7 @@ use gpui::{
 };
 use gpui_component::input::Escape;
 use gpui_component::{h_flex, v_flex};
+use std::rc::Rc;
 
 impl AutomationDialog {
     /// A labelled field: the kit's 12px label over the control.
@@ -67,6 +69,52 @@ impl AutomationDialog {
             ))
             .into_any_element();
         self.field(label, trigger)
+    }
+
+    /// The slider starts on the level the model runs at by itself, until one is set here.
+    fn effort_field(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let steps = self
+            .launch_values(DialogSelect::Effort)
+            .into_iter()
+            .map(|(value, label)| EffortStep::plain(value, label))
+            .collect();
+        let dialog = cx.weak_entity();
+        let slider = effort_slider(
+            "automation-dialog-effort",
+            steps,
+            self.selected_index(DialogSelect::Effort),
+            self.selected_label(DialogSelect::Effort)
+                .unwrap_or_else(|| "Default".to_string()),
+            &self.effort_drag,
+            EffortLook {
+                text: hsla(self.palette.foreground),
+                muted: hsla(self.palette.muted),
+                ink: gpui::rgb(if self.palette.light {
+                    0x000000
+                } else {
+                    0xffffff
+                })
+                .into(),
+                scale: 1.0,
+                disabled: self.saving,
+                takes_focus: true,
+            },
+            Rc::new(move |index, _, _, cx| {
+                let _ = dialog.update(cx, |dialog, cx| {
+                    dialog.choose(DialogSelect::Effort, index, cx)
+                });
+            }),
+            window,
+            cx,
+        );
+        self.field(
+            "Effort",
+            h_flex()
+                .w_full()
+                .h(px(MODAL_CONTROL_HEIGHT))
+                .child(slider)
+                .into_any_element(),
+        )
     }
 
     /// Two fields side by side (`.project-automation-form-grid`).
@@ -352,7 +400,7 @@ impl AutomationDialog {
         let launch_choice = self.shows_launch_choice().then(|| {
             Self::grid(vec![
                 self.select_field("Model", DialogSelect::Model, "", false, cx),
-                self.select_field("Effort", DialogSelect::Effort, "", false, cx),
+                self.effort_field(window, cx),
             ])
         });
         v_flex()

@@ -8630,7 +8630,7 @@
  "The docs didn't load",
  "The easiest start. Costs nothing extra, but makes no video.",
  "The editors and apps a project or file can open in.",
- "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.",
+ "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.",
  "The exact page to open: a project, a workspace or a filtered list.",
  "The extension operation failed.",
  "The file changed while it was downloading. Try again.",

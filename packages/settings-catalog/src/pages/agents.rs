@@ -118,7 +118,7 @@ pub(crate) fn agent_list() -> Section {
             // CDXC:AgentProviders 2026-12-29 SEE-ALSO: in Codex's row panel, on Linux (server/src/acp/codex_share/identity.rs, where the decision to ship it off is).
             row("codexSharedByNativeChats", "Share one Codex between Native chats", "Every open Native Codex chat runs a Codex of its own. With this on, they run in one together, which takes much less memory: ten chats took 132 MB instead of 414 MB. If that Codex stops, all of these chats stop with it and come back by themselves.\n\nNew, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own."),
             row("agentDefaultModels", "Default model", "Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat."),
-            row("agentDefaultEfforts", "Default effort", "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own."),
+            row("agentDefaultEfforts", "Default effort", "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own."),
             row("preferredAgentInterfaceOverrides", "Opens as", "Default view per agent. Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting."),
         ],
     )

@@ -13070,7 +13070,7 @@
     {
       "key": "agentDefaultEfforts",
       "title": "Default effort",
-      "subtitle": "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.",
+      "subtitle": "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
