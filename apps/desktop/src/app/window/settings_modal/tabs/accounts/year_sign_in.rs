@@ -470,7 +470,7 @@ impl AccountsTab {
                     self.year
                         .failed
                         .clone()
-                        .unwrap_or_else(|| "Reading your accounts…".to_string()),
+                        .unwrap_or_else(|| tr("Reading your accounts…").to_string()),
                 )
                 .into_any_element();
         }
@@ -513,7 +513,7 @@ impl AccountsTab {
                             .line_height(px(24.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child(title.into()),
+                            .child(tr_text(title)),
                     )
                     .children(step.map(|step| step_label(p, step))),
             )
@@ -522,7 +522,7 @@ impl AccountsTab {
                     .text_size(px(13.0))
                     .line_height(px(18.5))
                     .text_color(hsla(p.muted))
-                    .child(detail.into()),
+                    .child(tr_text(detail)),
             )
             .into_any_element()
     }
@@ -604,7 +604,8 @@ impl AccountsTab {
                                         .text_size(px(12.5))
                                         .line_height(px(17.0))
                                         .text_color(hsla(p.muted))
-                                        .child(detail),
+                                        // Not `tr_text`: an email's "+" is no hotkey.
+                                        .child(tr(&detail).to_string()),
                                 )
                             }),
                     )
@@ -614,7 +615,7 @@ impl AccountsTab {
                             .text_size(px(12.5))
                             .line_height(px(17.0))
                             .text_color(hsla(if strong { p.foreground } else { p.muted }))
-                            .child(note)
+                            .child(tr_text(note))
                     })),
             )
             .into_any_element()
@@ -747,11 +748,11 @@ impl AccountsTab {
         let stops = settings_list_item_wrapped_with_status(
             p,
             ListItemStatus::Warning,
-            if kept.is_some() && picked.len() > 1 {
+            tr(if kept.is_some() && picked.len() > 1 {
                 "What stops on the other computers"
             } else {
                 "What stops with a one-year sign-in"
-            },
+            }),
             div()
                 .child("claude.ai's own connectors (Slack, Gmail, Drive and others) and Remote Control. Connectors you set up in Ghostex keep working, and so do your chats, models and limits.")
                 .into_any_element(),
@@ -823,7 +824,7 @@ impl AccountsTab {
                 vec![
                     settings_list_item_wrapped(
                         p,
-                        "Keep the normal sign-in on",
+                        tr("Keep the normal sign-in on"),
                         div().child(keep_detail).into_any_element(),
                         Some(picker),
                     ),
@@ -860,7 +861,7 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.5))
                     .text_color(hsla(color))
-                    .child(failed.unwrap_or_else(|| text.to_string())),
+                    .child(failed.unwrap_or_else(|| tr(text).to_string())),
             )
             .child(
                 h_flex()
@@ -1055,14 +1056,14 @@ impl AccountsTab {
                             .line_height(px(22.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(title),
+                            .child(tr(&title).to_string()),
                     )
                     .child(
                         div()
                             .text_size(px(13.0))
                             .line_height(px(18.5))
                             .text_color(hsla(p.muted))
-                            .child(detail),
+                            .child(tr(&detail).to_string()),
                     )
                     .when(!buttons.is_empty(), |this| {
                         this.child(
@@ -1111,7 +1112,7 @@ impl AccountsTab {
                         div()
                             .text_size(px(12.5))
                             .text_color(hsla(p.muted))
-                            .child(said)
+                            .child(tr_text(said))
                             .into_any_element(),
                     ),
                 )
@@ -1208,7 +1209,7 @@ impl AccountsTab {
                             .text_size(px(12.5))
                             .line_height(px(18.0))
                             .text_color(hsla(p.muted))
-                            .child(note)
+                            .child(tr_text(note))
                     })),
             )
             .children(trailing)
@@ -1329,7 +1330,7 @@ impl AccountsTab {
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(hsla(p.muted))
-                                .child(said),
+                                .child(tr_text(said)),
                         ),
                 )
             });
@@ -1420,7 +1421,7 @@ impl AccountsTab {
             .cursor_pointer()
             .hover(move |this| this.text_color(hover))
             .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| press(page, window, cx)))
-            .child(label)
+            .child(tr_text(label))
             .into_any_element()
     }
 
@@ -1829,7 +1830,7 @@ impl AccountsTab {
         let step = |title: &'static str, detail: String, trailing: AnyElement| {
             settings_list_item_wrapped(
                 p,
-                title,
+                tr(title),
                 div().child(detail).into_any_element(),
                 Some(trailing),
             )
