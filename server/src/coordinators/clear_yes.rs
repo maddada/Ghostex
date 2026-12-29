@@ -219,7 +219,7 @@ fn words_of(text: &str) -> Vec<String> {
 }
 
 /// What `answer`, given to the question `asked` ("" when it is not known), says.
-pub(crate) fn approval_in(asked: &str, answer: &str) -> Approval {
+fn approval_in(asked: &str, answer: &str) -> Approval {
     if is_clear_yes(asked, answer) {
         Approval::Yes
     } else if holds_back(asked, answer) {

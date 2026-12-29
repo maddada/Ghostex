@@ -120,7 +120,7 @@ pub use board::*;
 pub use brief::*;
 pub(crate) use card_wake::*;
 pub use card_words::*;
-pub(crate) use clear_yes::{approval_in, approval_on_page, approval_with_note, Approval};
+pub(crate) use clear_yes::{approval_on_page, approval_with_note, Approval};
 pub use close::*;
 pub use coming_pages::*;
 pub use compaction_policy::*;
