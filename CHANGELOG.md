@@ -48,7 +48,7 @@
 - **A chat you pop out is ready to type in,** without a click into its box first.
 - **New chats open even when an agent's command hangs.** Ghostex asks Claude, Codex, Pi and OpenCode what they can do before it starts them, and a command that never answered held up every new chat. It now waits three seconds at most, remembers the answer, and ends a command that hangs.
 - **Sounds play right in the chat.** When an agent makes a sound, or links a sound file, you get a small player with play, position and length, on the computer and on the phone.
-- **A Sign in button when an agent needs one.** When a connector needs you to sign in, a button shows above the chat box. Sign in on the service's page and the agent goes on by itself. On the phone too.
+- **A Sign in button when an agent needs one.** When a connector needs you to sign in, a button shows above the chat box. Sign in on the service's page and the agent goes on by itself. On the phone, the button opens the sign-in page on your computer.
 - **Text you select in the chat box stays highlighted** when you right-click it, and after you close the menu.
 
 ### 📥 Inbox, Catch up and the bell
