@@ -46,6 +46,8 @@ struct Pending {
 
 pub(crate) struct TurnOnState {
     pending: Option<Pending>,
+    /// The newest question: an answer to an older or ended one doesn't open anything.
+    asked: u64,
     focus: FocusHandle,
 }
 
@@ -53,8 +55,15 @@ impl TurnOnState {
     pub(crate) fn new(focus: FocusHandle) -> Self {
         Self {
             pending: None,
+            asked: 0,
             focus,
         }
+    }
+
+    /// The page is left: a question that still waits for its answer doesn't come any more.
+    pub(super) fn end(&mut self) {
+        self.asked += 1;
+        self.pending = None;
     }
 }
 
@@ -184,6 +193,8 @@ pub(crate) trait AsksFirst: Sized + 'static {
         };
         self.reading(true);
         cx.notify();
+        self.question().asked += 1;
+        let asked = self.question().asked;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &store,
@@ -193,6 +204,10 @@ pub(crate) trait AsksFirst: Sized + 'static {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.reading(false);
+                    if page.question().asked != asked {
+                        cx.notify();
+                        return;
+                    }
                     match result {
                         Ok(answer) => {
                             let chosen = match &ask {
