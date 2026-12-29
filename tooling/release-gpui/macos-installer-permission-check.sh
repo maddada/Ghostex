@@ -204,7 +204,12 @@ finish_the_setup() {
 }
 
 open_permissions_page() {
-	"$CLI" settings open --tab macPermissions >>"$REPORT/details.txt" 2>&1
+	local started=$SECONDS
+	# Just after its start Ghostex can still be out of the command line's reach.
+	until "$CLI" settings open --tab macPermissions >>"$REPORT/details.txt" 2>&1; do
+		((SECONDS - started < 30)) || return 1
+		sleep 1
+	done
 	sleep 2
 	osascript -e 'tell application id "com.madda.ghostex.host" to activate' -e 'delay 1' \
 		-e 'tell application "System Events" to keystroke "j" using {command down, shift down}' >>"$REPORT/details.txt" 2>&1
@@ -235,7 +240,7 @@ open "$APP"
 wait_for_ghostex "" || give_up "before: the older Ghostex did not open"
 OLD_VERSION="$(version)"
 "$CLI" create-session kept --no-project --start --cwd "$WORK/project" >>"$REPORT/details.txt" 2>&1
-open_permissions_page
+open_permissions_page || true
 STATE="$(microphone 'Not allowed')"
 [[ "$STATE" == 'Not allowed' ]] || give_up "before: the page says \"$STATE\" about the microphone in Ghostex $OLD_VERSION"
 pass "before: Ghostex $OLD_VERSION may not use the microphone yet"
