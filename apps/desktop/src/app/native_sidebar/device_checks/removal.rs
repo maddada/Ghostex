@@ -1067,6 +1067,8 @@ impl GhostexGpuiApp {
         } else {
             format!("{title} {more}")
         });
+        // What the list said last may be about the computer that is gone.
+        checks.mesh.notice.clear();
         checks.expanded = None;
         checks.pair = None;
         checks.stale = true;
