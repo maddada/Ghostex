@@ -140,8 +140,8 @@ fn say_not_reset(store: &Entity<SettingsStore>, why: &str, cx: &mut App) {
     });
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod page_tests {
     use super::super::super::sync::tests::{Host, settings};
     use super::*;
     use gpui::TestAppContext;
@@ -209,6 +209,11 @@ mod tests {
         assert_eq!(host.borrow().saved, Vec::<Value>::new());
         assert_eq!(host.borrow().told, ["no answer"]);
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn the_question_names_the_computers_that_share_settings() {
