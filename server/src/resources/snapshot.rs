@@ -52,11 +52,26 @@ pub(crate) fn build_snapshot(
         children_by_parent.entry(proc.ppid).or_default().push(proc);
     }
 
-    let ghostex_pids: HashSet<u32> = processes
+    let mut ghostex_pids: HashSet<u32> = processes
         .iter()
         .filter(|proc| is_ghostex_core_process(proc))
         .map(|proc| proc.pid)
         .collect();
+    // The Codex all Native chats share is no single chat's: it is part of Ghostex, and only the
+    // commands it runs are a chat's (they carry its session).
+    let shared_codex: HashSet<u32> = {
+        let table: Vec<_> = processes
+            .iter()
+            .map(|proc| (proc.pid, proc.ppid, proc.command.as_str()))
+            .collect();
+        let commands = processes
+            .iter()
+            .filter(|proc| proc.session_tag.is_some())
+            .map(|proc| proc.pid)
+            .collect();
+        crate::acp::shared_codex_processes::shared_codex_programs(&table, &commands)
+    };
+    ghostex_pids.extend(&shared_codex);
 
     let sessions = load_session_metadata(state);
     let zmx_names: Vec<String> = sessions.iter().map(|s| s.zmx_name.clone()).collect();
@@ -266,7 +281,7 @@ pub(crate) fn build_snapshot(
         for proc in &ghostex_procs {
             claimed.insert(proc.pid);
         }
-        rows.push(build_ghostex_app_row(&ghostex_procs));
+        rows.push(build_ghostex_app_row(&ghostex_procs, &shared_codex));
     }
 
     // 4. Remaining user processes -> read-only "Other apps" row (Hyprland, Chrome, quickshell, etc.).
@@ -730,7 +745,7 @@ fn build_agent_row(
     }
 }
 
-fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
+fn build_ghostex_app_row(procs: &[&SampledProcess], shared_codex: &HashSet<u32>) -> ResourceRow {
     let total_mb = bytes_to_mb(procs.iter().map(|p| p.memory_bytes).sum());
     let swap_mb = bytes_to_mb(procs.iter().map(|p| p.swap_bytes).sum());
     let total_cpu: f64 = procs.iter().map(|p| p.cpu).sum();
@@ -738,11 +753,14 @@ fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
     let mut helpers: Vec<&SampledProcess> = Vec::new();
     let mut singles: Vec<(&str, &SampledProcess)> = Vec::new();
     let mut other: Vec<&SampledProcess> = Vec::new();
+    let mut codex: Vec<&SampledProcess> = Vec::new();
 
     for &proc in procs {
         let lower = proc.command.to_ascii_lowercase();
         let exe = proc.exe_name.to_ascii_lowercase();
-        if is_cef_helper(proc) {
+        if shared_codex.contains(&proc.pid) {
+            codex.push(proc);
+        } else if is_cef_helper(proc) {
             helpers.push(proc);
         } else if exe == "gxserver" || exe == "gxserver.exe" {
             singles.push(("gxserver", proc));
@@ -766,6 +784,21 @@ fn build_ghostex_app_row(procs: &[&SampledProcess]) -> ResourceRow {
             cpu: Some(proc.cpu),
             memory_mb: bytes_to_mb(proc.memory_bytes),
             swap_mb: (proc.swap_bytes > 0).then(|| bytes_to_mb(proc.swap_bytes)),
+            safe_to_clean: None,
+            connector: false,
+            owner_project_id: None,
+            owner_session_id: None,
+        });
+    }
+    if !codex.is_empty() {
+        let swap: u64 = codex.iter().map(|p| p.swap_bytes).sum();
+        children.push(ResourceChild {
+            label: "Codex for all Native chats".to_string(),
+            subtitle: Some(format!("{} processes", codex.len())),
+            pid: None,
+            cpu: Some(codex.iter().map(|p| p.cpu).sum()),
+            memory_mb: bytes_to_mb(codex.iter().map(|p| p.memory_bytes).sum()),
+            swap_mb: (swap > 0).then(|| bytes_to_mb(swap)),
             safe_to_clean: None,
             connector: false,
             owner_project_id: None,

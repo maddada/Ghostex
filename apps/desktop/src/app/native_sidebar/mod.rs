@@ -9,6 +9,8 @@ pub(crate) mod automations_row;
 mod bots;
 mod bottom_rows;
 mod bring_back_fork;
+#[cfg(not(ghostex_web))]
+mod check_out_flow;
 pub(crate) mod chief;
 pub(crate) mod chief_agents;
 pub(crate) mod chief_row_view;

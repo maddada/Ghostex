@@ -401,6 +401,10 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             if endpoint_path == "/api/wakeSession" {
                 stop_orphaned_daemon_before_wake(repository, params)?;
             }
+            let was_closed = is_closed(repository, params)?;
+            if was_closed && params.get("unlessClosed") == Some(&Value::Bool(true)) {
+                return Err(DomainStateError::bad_request("This chat was closed.").into());
+            }
             let mut attach =
                 match create_attach_session_metadata(repository, params, context, agent_settings) {
                     Ok(attach) => attach,
@@ -468,7 +472,10 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                     observed_after_start,
                 )?;
             }
-            if endpoint_path == "/api/wakeSession" && !restore_blocked {
+            // Closed while it was starting: the close stands, and its daemon is being stopped
+            // (start_session_provider).
+            let closed_meanwhile = !was_closed && is_closed(repository, params)?;
+            if endpoint_path == "/api/wakeSession" && !restore_blocked && !closed_meanwhile {
                 let attach_session = attach
                     .get("session")
                     .cloned()
@@ -915,6 +922,19 @@ pub(super) fn native_host_process_found(zmx_name: &str) -> bool {
         crate::acp::find_running_host_pid(&paths, server_id, project_id, session_id, zmx_name),
         Ok(Some(_))
     )
+}
+
+/// Whether the session named by `params` is a closed one.
+fn is_closed(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+) -> Result<bool, DomainStateError> {
+    let lifecycle = read_lifecycle_params(params)?;
+    Ok(repository
+        .get_session(&lifecycle.project_id, &lifecycle.session_id)?
+        .is_some_and(|session| {
+            string_field(&session, "lifecycleState").as_deref() == Some("stopped")
+        }))
 }
 
 /// Waits for any in-flight background teardown of the target session's provider to finish.

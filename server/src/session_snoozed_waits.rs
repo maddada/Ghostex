@@ -423,7 +423,10 @@ fn load_wakes(db: &Connection) -> rusqlite::Result<()> {
                     .map(|at| at.timestamp_millis()),
                 _ => None,
             };
-            if let Some(until) = until.filter(|until| *until > now) {
+            // A question's end that passed meanwhile is due at once: its session forgets it as the
+            // question comes back.
+            let question = sql.contains(crate::session_chat_open_questions::LATER_UNTIL_KEY);
+            if let Some(until) = until.filter(|until| question || *until > now) {
                 wake_at(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, until);
             }
         }

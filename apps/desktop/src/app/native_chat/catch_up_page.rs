@@ -554,19 +554,20 @@ impl NativeChatView {
         }
     }
 
+    /// Whether Catch up shows a Live page now.
+    pub(super) fn catch_up_page_on_screen(&self, cx: &gpui::App) -> bool {
+        let page = &self.board.catch_up_page;
+        !page.hidden && (page.surface.as_ref()).is_some_and(|page| page.read(cx).is_visible())
+    }
+
     /// Cmd+F while Catch up shows a Live page: finds in the page rather than in the chat behind
     /// it (CDXC:SessionChat 2026-12-12 DECISION in app/page_find_bar.rs). Answers whether a page
     /// was there to find in.
     pub(super) fn open_catch_up_page_find(&mut self, cx: &mut Context<Self>) -> bool {
-        let page = &mut self.board.catch_up_page;
-        let shown = page
-            .surface
-            .as_ref()
-            .is_some_and(|surface| surface.read(cx).is_visible());
-        if page.hidden || !shown {
+        if !self.catch_up_page_on_screen(cx) {
             return false;
         }
-        page.find.open();
+        self.board.catch_up_page.find.open();
         cx.notify();
         true
     }

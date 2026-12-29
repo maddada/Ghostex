@@ -362,6 +362,31 @@ impl GxserverEndpoint {
         let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3));
     }
 
+    /// Tells gxserver Linux ended the agent because memory ran out (acp/out_of_memory.rs).
+    #[cfg(target_os = "linux")]
+    pub(in crate::acp) fn report_out_of_memory(
+        &self,
+        family: &str,
+        was_working: bool,
+        started_again: bool,
+    ) {
+        let mut params = json!({
+            "action": "outOfMemory",
+            "sessionRef": self.session_ref,
+            "family": family,
+            "wasWorking": was_working,
+            "startedAgain": started_again,
+        });
+        if let Some(secret) = self.channel_secret.as_deref() {
+            params["channelSecret"] = json!(secret);
+        }
+        let body = json!({
+            "requestId": format!("acp-out-of-memory-{}", now_ms()),
+            "params": params,
+        });
+        let _ = self.post_json("/api/agentChatChannel", body, Duration::from_secs(3));
+    }
+
     pub(in crate::acp) fn report_startup_error(&self, family: &str, message: &str, is_auth: bool) {
         let trimmed = message.trim();
         if trimmed.is_empty() {

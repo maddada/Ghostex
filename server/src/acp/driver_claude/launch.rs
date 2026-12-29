@@ -157,6 +157,13 @@ pub(super) fn claude_launch(
     }
     // Last: `--mcp-config` and `--allowedTools` each take several values.
     argv.extend(crate::connectors::native_connector_tool_args("claude"));
+    argv.extend(crate::connectors::when_used_args(
+        "claude",
+        &parsed.profile,
+        &acp_envs,
+        &argv,
+        Path::new(cwd),
+    ));
     argv.extend(crate::acp::spec::slack_args(&parsed.profile));
     Ok(ClaudeLaunch {
         acp_envs,

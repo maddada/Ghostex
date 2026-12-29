@@ -205,7 +205,8 @@ pub(crate) fn set_later(
     // A snooze's end, or none for For later with no end; back to unanswered forgets it.
     let ends_at = snooze_end.filter(|_| later);
     let changed = change_later(state, &db, project_id, session_id, |ids, ends| {
-        ends.retain(|_, at| at.as_i64().is_some_and(|at| at > now_ms()));
+        // An end of another one that has passed stays until `refresh` brings that one back: without
+        // it, it would be put off For later with no end.
         match ends_at {
             Some(at) => {
                 ends.insert(id.to_string(), json!(at));
@@ -311,16 +312,26 @@ fn over_already(
         .then_some("This was already dismissed.")
 }
 
-/// Takes `dropped` off the session's For later list as it is now, not as the caller read it.
+/// Takes `dropped` off the session's For later list as it is now, not as the caller read it. Unless
+/// `snoozed_too`, one whose snooze runs now stays: it was put off again since the caller read it.
 pub(super) fn forget_later(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     dropped: &HashSet<String>,
+    snoozed_too: bool,
 ) -> anyhow::Result<()> {
-    change_later(state, db, project_id, session_id, |ids, _| {
-        ids.retain(|id| !dropped.contains(id));
+    change_later(state, db, project_id, session_id, |ids, ends| {
+        let now = now_ms();
+        ids.retain(|id| {
+            !dropped.contains(id)
+                || (!snoozed_too
+                    && ends
+                        .get(id)
+                        .and_then(Value::as_i64)
+                        .is_some_and(|at| at > now))
+        });
     })?;
     Ok(())
 }

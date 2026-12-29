@@ -79,9 +79,13 @@ How to use this file:
 - **Terminal button in the chat box** `chatComposerTerminalButton` (boolean, default true) [power user flag]: Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem.
 - **Context ring in the phone's chat box** `chatComposerContextRing` (boolean, default true) [power user flag]: Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it.
 - **Maximize chat box button** `chatComposerMaximize` (boolean, default true) [power user flag]: Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu.
+- **Lines in the chat box** `chatComposerMinLines` (number 1 to 6 step 1 default 1): How many lines of text the chat box shows while it is empty. It still grows with a longer message, up to a third of the chat. The phone has its own in its Settings > Chat.
 - **Chat box matches transcript width** `chatComposerMatchesTranscriptWidth` (boolean, default false) [power user flag]: When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.
 - **Send with** `chatEnterSends` (boolean, default true): Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.
 - **Interrupt with** `sessionChatConfirmEscapeInterrupt` (boolean, default true) [power user flag]: While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.
+- **Tab indents** `chatTabIndents` (boolean, default false) [power user flag]: Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.
+
+To leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.
 - **Tab to queue** `chatTabQueues` (boolean, default true) [power user flag]: Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.
 - **Auto List** `chatAutoList` (boolean, default false) [power user flag]: On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same.
 - **Branch changed card** `chatBranchChangedCard` (boolean, default false) [power user flag]: When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.
@@ -677,6 +681,9 @@ Terminal-based is best if you prefer the terminal. It runs the agent's own CLI w
 - **Show my chats in the Codex app** `codexShowGhostexChats` (boolean, default true): Codex chats you start in Ghostex also show in the Codex app and in codex resume.
 
 Turn it off to keep that list to the chats you started in Codex. New ones, coordinators included, then stay in Ghostex, with the same sign-in, settings and connectors. Chats you already have stay where they are. Codex reads its memories in them but doesn't learn from them. Chats a coordinator's workers start never show there.
+- **Share one Codex between Native chats** `codexSharedByNativeChats` (boolean, default false): Every open Native Codex chat runs a Codex of its own. With this on, they run in one together, which takes much less memory: ten chats took 132 MB instead of 414 MB. If that Codex stops, all of these chats stop with it and come back by themselves.
+
+New, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own. Only on Linux.
 - **Default model** `agentDefaultModels` (structured value; change it in Settings, not with `ghostex settings set`): Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.
 - **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.
 - **Opens as** `preferredAgentInterfaceOverrides` (structured value; change it in Settings, not with `ghostex settings set`): Default view per agent. Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.
@@ -1086,7 +1093,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Install / Connect gxserver** `installGxserver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, or connect gxserver on a saved remote machine.
 ### Remote screen
 
-- **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Off by default; each new device asks first.
+- **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.
 - **Screen capture permission** `remoteScreenCapture` (Settings UI row without a settings key; use `ghostex settings open`): Whether this computer can share its screen, and the permission it needs.
 - **Picture while things move** `remoteScreenQuality` (one of sharp | balanced | smooth; default balanced): How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 60 on a fast connection and 30 on a slower one, Smooth always up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once. Option labels: sharp = Sharp, balanced = Balanced, smooth = Smooth.
 - **Sound** `remoteScreenSound` (boolean, default true) [not agent-writable]: Let viewers hear this computer. Nothing is captured until one turns sound on.
@@ -1214,6 +1221,12 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 - **Connect app** `connectorsConnectService` (Settings UI row without a settings key; use `ghostex settings open`): Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup, and apps already shared say Added. Any MCP server can be added by its address.
 - **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents. Disconnect one from its page under Shared with all agents.
 - **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.
+### When connectors start
+
+- **Start connectors only when used** `connectorsStartWhenUsed` (boolean, default false): Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.
+
+For Claude and Codex chats on this computer, from the next time each one starts. Connectors on the web don't take memory here and stay as they are.
+- **Start this one when used or with every chat** `connectorsStartWithEveryChat` (structured value; change it in Settings, not with `ghostex settings set`): With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.
 ### Composio
 
 - **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Connect app.

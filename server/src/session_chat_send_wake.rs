@@ -143,12 +143,7 @@ pub(crate) async fn wake_missing_acp_session(
         };
     }
     if crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_none() {
-        let zmx_name = target.zmx_name.clone();
-        let host_running =
-            tokio::task::spawn_blocking(move || crate::acp::host_process_running(&zmx_name))
-                .await
-                .unwrap_or(true);
-        if !host_running {
+        if !host_runs_or_comes(&target.project_id, &target.session_id, &target.zmx_name).await {
             let (heal_state, project_id, session_id) = (
                 state.clone(),
                 target.project_id.clone(),
@@ -285,21 +280,124 @@ pub(crate) enum WakeOutcome {
 /// queued command never start the same session's daemon twice at once.
 static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
+/// One wake in [`WAKING`], until it is dropped: a request that is cut off drops the wake it runs,
+/// and a mark left behind would keep the chat from changing its agent ([`wake_is_over`]).
+struct UnderWay(String);
+
+impl UnderWay {
+    /// None while another wake of the chat is under way.
+    fn begin(project_id: &str, session_id: &str) -> Option<UnderWay> {
+        let key = format!("{project_id}\u{1f}{session_id}");
+        let is_first = WAKING
+            .lock()
+            .is_ok_and(|mut waking| waking.insert(key.clone()));
+        is_first.then(|| UnderWay(key))
+    }
+}
+
+impl Drop for UnderWay {
+    fn drop(&mut self) {
+        if let Ok(mut waking) = WAKING.lock() {
+            waking.remove(&self.0);
+        }
+    }
+}
+
+/// How long a chat that is about to be put to sleep or moved waits for a wake to end.
+const WAKE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Waits until no wake of the chat is under way. For a change that holds the chat's send lock,
+/// before it reads the chat.
+///
+/// CDXC:SessionSleep 2026-12-29 WHY: a wake outlasts the lock of whoever began it (a draft lets go after 4 seconds, a send after 8). On a slow computer a change of agent then found the chat asleep, wrote the new agent, and the wake started the old one beside it.
+pub(crate) async fn wake_is_over(
+    project_id: &str,
+    session_id: &str,
+) -> Result<(), DomainStateError> {
+    wake_is_over_within(project_id, session_id, WAKE_WAIT).await
+}
+
+async fn wake_is_over_within(
+    project_id: &str,
+    session_id: &str,
+    limit: std::time::Duration,
+) -> Result<(), DomainStateError> {
+    let key = format!("{project_id}\u{1f}{session_id}");
+    let began = std::time::Instant::now();
+    while WAKING.lock().is_ok_and(|waking| waking.contains(&key)) {
+        if began.elapsed() >= limit {
+            return Err(DomainStateError {
+                code: "dependencyUnavailable",
+                message: "The chat is still starting. Try again in a moment.".to_string(),
+            });
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Ok(())
+}
+
+/// Whether the host of a Native session that has no channel yet runs or is still to come: a wake is
+/// under way, or its terminal was told to run it moments ago and no start error came back.
+///
+/// CDXC:SessionSleep 2026-12-28 WHY:
+/// A chat's agent now starts while the user types, so the message often arrives while the login shell still reads its startup files. zsh, fish and PowerShell show no `acp-host` in any process until then; the send took that for a dead agent and started it a second time.
+pub(crate) async fn host_runs_or_comes(project_id: &str, session_id: &str, zmx_name: &str) -> bool {
+    let waking = WAKING
+        .lock()
+        .is_ok_and(|waking| waking.contains(&format!("{project_id}\u{1f}{session_id}")));
+    if waking {
+        return true;
+    }
+    let zmx_name = zmx_name.to_string();
+    let host_running =
+        tokio::task::spawn_blocking(move || crate::acp::host_process_running(&zmx_name))
+            .await
+            .unwrap_or(true);
+    let launched_ago = crate::acp::startup_error::launched_ago(project_id, session_id);
+    host_running
+        || launched_ago.is_some()
+            && !crate::acp::startup_error::host_is_gone(
+                false,
+                crate::acp::startup_error::get(project_id, session_id).is_some(),
+                launched_ago,
+            )
+}
+
 #[crate::one_copy]
 pub(crate) async fn wake_session(
     state: &AppState,
     project_id: &str,
     session_id: &str,
 ) -> WakeOutcome {
-    let key = format!("{project_id}\u{1f}{session_id}");
-    if !WAKING
-        .lock()
-        .map(|mut waking| waking.insert(key.clone()))
-        .unwrap_or(false)
-    {
+    wake(state, project_id, session_id, false).await
+}
+
+/// [`wake_session`] for a start nobody asked for: a chat closed by now stays closed.
+pub(crate) async fn wake_sleeping_session(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+) -> WakeOutcome {
+    wake(state, project_id, session_id, true).await
+}
+
+async fn wake(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    unless_closed: bool,
+) -> WakeOutcome {
+    let Some(under_way) = UnderWay::begin(project_id, session_id) else {
         return WakeOutcome::AlreadyWaking;
+    };
+    let mut body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
+    if unless_closed {
+        body["params"]["unlessClosed"] = json!(true);
     }
-    let body = json!({ "params": { "projectId": project_id, "sessionId": session_id } });
+    #[cfg(test)]
+    if let Some(outcome) = stand_in::wake(state, session_id).await {
+        return outcome;
+    }
     let routed = crate::server::handle_zmx_lifecycle_http(
         state,
         "/api/wakeSession".to_string(),
@@ -311,9 +409,7 @@ pub(crate) async fn wake_session(
     let bytes = axum::body::to_bytes(routed.response.into_body(), 1024 * 1024)
         .await
         .unwrap_or_default();
-    if let Ok(mut waking) = WAKING.lock() {
-        waking.remove(&key);
-    }
+    drop(under_way);
     let reply: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if !success {
         let message = reply
@@ -412,10 +508,15 @@ pub(crate) fn wake_session_holding_startup_send(
         // The scheduler's call is for a held message: once the stale ones are retired, wake only
         // if one is left. The send's own call (no prompt id) is for the message it is sending.
         retire_stale_startup_sends(&state, &project_id, &session_id);
-        if prompt_id.is_some() && !startup_send_held(&state, &project_id, &session_id) {
-            return;
-        }
-        let outcome = wake_session(&state, &project_id, &session_id).await;
+        let outcome = match prompt_id.as_deref() {
+            Some(prompt_id) => {
+                match wake_for_waiting_message(&state, &project_id, &session_id, prompt_id).await {
+                    Some(outcome) => outcome,
+                    None => return,
+                }
+            }
+            None => wake_session(&state, &project_id, &session_id).await,
+        };
         record_wake(
             &state,
             &project_id,
@@ -435,7 +536,7 @@ pub(crate) fn wake_session_holding_startup_send(
                 forget_held_wake_failures(&project_id, &session_id);
                 // Every message it holds stops waiting, or the next one would start the count
                 // over and launch it again.
-                let mut held = held_startup_send_ids(&state, &project_id, &session_id);
+                let mut held = waiting_message_ids(&state, &project_id, &session_id);
                 if !held.contains(&prompt_id) {
                     held.push(prompt_id);
                 }
@@ -483,8 +584,86 @@ fn held_wake_failures_exhausted(project_id: &str, session_id: &str) -> bool {
     *count >= MAX_FAILED_HELD_MESSAGE_WAKES
 }
 
-/// The session's messages still held for its agent to start.
-fn held_startup_send_ids(state: &AppState, project_id: &str, session_id: &str) -> Vec<String> {
+/// The queue's wake of a chat whose daemon is gone: for a held message, or for the queued one at its
+/// head, which is held first. None when the chat is left alone.
+///
+/// CDXC:SessionChat 2026-12-29 WHY:
+/// A change of agent, a move and Retry on a slow start stop the daemon of a "running" chat for a moment while they hold its send lock. A wake then would start the old agent in place of the new one, so every try takes that lock too, looks again whether the daemon is gone, and leaves the chat alone while another holds it; the queue asks again. A chat closed meanwhile stays closed for a queued message; one sent with Enter may open it again. The lock is let go before a send gives up on it, as in session_draft_start.rs.
+async fn wake_for_waiting_message(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> Option<WakeOutcome> {
+    let sends_wait = crate::acp::channel::session_switch_lock(project_id, session_id)
+        .try_lock_owned()
+        .ok()?;
+    if crate::acp::channel::is_switching(project_id, session_id)
+        || !provider_missing(state, project_id, session_id).await
+    {
+        return None;
+    }
+    let was_held = startup_send_held(state, project_id, session_id);
+    if !was_held && !hold_queued_head_for_wake(state, project_id, session_id, prompt_id) {
+        return None;
+    }
+    let (state, project_id, session_id) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let mut wake =
+        tokio::spawn(async move { wake(&state, &project_id, &session_id, !was_held).await });
+    let in_time = tokio::time::timeout(crate::session_draft_start::HOLD_SENDS, &mut wake).await;
+    drop(sends_wait);
+    match in_time {
+        Ok(outcome) => outcome.ok(),
+        Err(_) => wake.await.ok(),
+    }
+}
+
+/// CDXC:SessionChat 2026-12-29 WHY:
+/// A Native chat whose daemon ended without the chat being put to sleep (a crash, a computer that restarted) stays "running", so the scheduler's sleeping branch never saw it. It called the wake above for the head row all the same, and that wake left because no startup send was held: messages queued with Tab or `--queue` and queued suggestions waited until the next message sent with Enter, with no backstop. Such a head row now becomes a startup send first, as a sleeping session's does (2026-10-29 above), under the same limits: not in a chat closed meanwhile, not when paused or taken back meanwhile, and not a row older than [`STARTUP_SEND_WAKE_MAX_AGE_HOURS`]. Seen on Windows before 15.0.0.
+fn hold_queued_head_for_wake(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> bool {
+    let may_wake = open_gxserver_database(&state.paths).is_ok_and(|db| {
+        let running = DomainRepository::new(&db, state.metadata.server_id.as_str())
+            .get_session(project_id, session_id)
+            .ok()
+            .flatten()
+            .is_some_and(|session| session["lifecycleState"] == "running");
+        running
+            && crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+                &db, project_id, session_id,
+            )
+            .deliverable_head()
+            .is_some_and(|head| {
+                head.id == prompt_id && wakes_sleeping_session_for(&head.created_at)
+            })
+    });
+    if !may_wake
+        || !crate::session_chat_queue::hold_queued_prompt_for_wake(
+            &state.paths,
+            project_id,
+            session_id,
+            prompt_id,
+        )
+    {
+        return false;
+    }
+    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+        state, project_id, session_id,
+    );
+    true
+}
+
+/// The session's messages that wait for its agent to start: the held ones, and the queued ones
+/// that would each be held next. Paused ones wait for the user.
+fn waiting_message_ids(state: &AppState, project_id: &str, session_id: &str) -> Vec<String> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
@@ -492,7 +671,7 @@ fn held_startup_send_ids(state: &AppState, project_id: &str, session_id: &str) -
         .queue
         .into_iter()
         .filter(|prompt| {
-            prompt.startup_send
+            (prompt.startup_send || !prompt.paused)
                 && prompt.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_QUEUED
         })
         .map(|prompt| prompt.id)
@@ -869,6 +1048,10 @@ fn starting(message: &str) -> DomainStateError {
 }
 
 async fn provider_missing(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    #[cfg(test)]
+    if let Some(missing) = stand_in::missing(state, session_id) {
+        return missing;
+    }
     let paths = state.paths.clone();
     let server_id = state.metadata.server_id.clone();
     let lifecycle = crate::zmx::LifecycleParams {
@@ -1158,4 +1341,97 @@ fn held_startup_send_with_text(
             && prompt.text == text
     })
     .map(|prompt| prompt.id)
+}
+
+/// A stand-in for a session's zmx daemon, for tests: gone until a wake brings it up.
+#[cfg(test)]
+pub(crate) mod stand_in {
+    use super::*;
+    use std::time::Duration;
+
+    #[derive(Clone, Default)]
+    pub(crate) struct Daemon {
+        pub(crate) up: bool,
+        /// Wakes that got as far as starting it.
+        pub(crate) wakes: u32,
+        /// How long a start takes.
+        pub(crate) slow: Duration,
+        pub(crate) cannot_start: bool,
+    }
+
+    /// By database folder and session: every test has a folder of its own.
+    static DAEMONS: LazyLock<Mutex<HashMap<String, Daemon>>> = LazyLock::new(Default::default);
+
+    fn key(state: &AppState, session_id: &str) -> String {
+        format!("{}|{session_id}", state.paths.app_state_dir.display())
+    }
+
+    pub(crate) fn set(state: &AppState, session_id: &str, daemon: Daemon) {
+        DAEMONS
+            .lock()
+            .unwrap()
+            .insert(key(state, session_id), daemon);
+    }
+
+    pub(crate) fn get(state: &AppState, session_id: &str) -> Option<Daemon> {
+        DAEMONS
+            .lock()
+            .unwrap()
+            .get(&key(state, session_id))
+            .cloned()
+    }
+
+    pub(super) fn missing(state: &AppState, session_id: &str) -> Option<bool> {
+        get(state, session_id).map(|daemon| !daemon.up)
+    }
+
+    pub(super) async fn wake(state: &AppState, session_id: &str) -> Option<WakeOutcome> {
+        let daemon = get(state, session_id)?;
+        tokio::time::sleep(daemon.slow).await;
+        let mut daemons = DAEMONS.lock().unwrap();
+        let daemon = daemons.get_mut(&key(state, session_id))?;
+        daemon.wakes += 1;
+        if daemon.cannot_start {
+            return Some(WakeOutcome::Failed("no such program".to_string()));
+        }
+        daemon.up = true;
+        Some(WakeOutcome::Woke)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const LIMIT: Duration = Duration::from_millis(120);
+
+    #[tokio::test]
+    async fn a_change_waits_for_a_wake_that_is_under_way() {
+        assert!(wake_is_over("Pwait", "S1").await.is_ok());
+        let under_way = UnderWay::begin("Pwait", "S1").unwrap();
+        // A second wake leaves the mark of the first alone.
+        assert!(UnderWay::begin("Pwait", "S1").is_none());
+        assert!(wake_is_over_within("Pwait", "S1", LIMIT).await.is_err());
+        assert!(wake_is_over_within("Pwait", "S2", LIMIT).await.is_ok());
+
+        let waits = tokio::spawn(async { wake_is_over("Pwait", "S1").await.is_ok() });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!waits.is_finished());
+        drop(under_way);
+        assert!(waits.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_wake_that_is_cut_off_leaves_no_mark() {
+        let request = tokio::spawn(async {
+            let _under_way = UnderWay::begin("Pcut", "S1").unwrap();
+            std::future::pending::<()>().await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(wake_is_over_within("Pcut", "S1", LIMIT).await.is_err());
+        request.abort();
+        let _ = request.await;
+        assert!(wake_is_over_within("Pcut", "S1", LIMIT).await.is_ok());
+    }
 }

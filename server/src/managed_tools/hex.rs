@@ -222,6 +222,9 @@ pub(crate) fn open_in_background(home: &Path) -> bool {
 /// Opens `Hex.app` with no window, the way it starts with the computer. Without `--hidden` a Hex
 /// that was never set up opens its own tour, which asks for permissions Ghostex doesn't need.
 fn open_mac_hidden(app: &Path) -> bool {
+    if crate::config::is_test_server() {
+        return false;
+    }
     crate::platform::process::background_command("/usr/bin/open")
         .arg("-g")
         .arg(app)
@@ -468,6 +471,11 @@ pub(crate) fn install_mac_zip(
     apps_dir: &Path,
     log: &Log,
 ) -> Result<(), MacInstall> {
+    if crate::config::is_test_server() {
+        return Err(MacInstall::Failed(
+            "A test server doesn't install Hex: it would quit and replace your own.".to_string(),
+        ));
+    }
     let scratch = Scratch::new().map_err(MacInstall::Failed)?;
     let unpacked = scratch.0.join("unpacked");
     let status = crate::platform::process::background_command("/usr/bin/ditto")

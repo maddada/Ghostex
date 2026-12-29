@@ -5,7 +5,7 @@
 //! the card's Details toggle. Messages to the agent open with "Ghostex:" like every message Ghostex
 //! types into a session.
 
-use super::usage::{ChildGroup, SessionUsage};
+use super::usage::{ChildGroup, SessionUsage, SharedCodexUsage};
 
 /// "9.8 GB" (one decimal from 1 GB, whole megabytes below).
 pub(crate) fn size_text(bytes: u64) -> String {
@@ -105,6 +105,66 @@ pub(crate) fn restarted_agent_message(usage: &SessionUsage) -> String {
     format!(
         "Ghostex: you were restarted because your own process used {} while this computer was running out of memory. Check where you were and carry on.",
         size_text(usage.agent_bytes)
+    )
+}
+
+/// What an agent that Linux ended does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AfterKernel {
+    /// It was working, runs again and was asked to carry on.
+    CarriesOn,
+    /// The same, but it was already asked to carry on a moment ago.
+    WaitsAgain,
+    /// It had nothing to do and runs again.
+    Started,
+    /// Its host stopped too.
+    Stopped,
+}
+
+/// The card of an agent Linux ended itself (acp/out_of_memory.rs).
+pub(crate) fn ended_by_kernel_card(agent: &str, next: AfterKernel) -> CardWords {
+    let next = match next {
+        AfterKernel::CarriesOn => "It was started again where it left off and asked to carry on.",
+        AfterKernel::WaitsAgain => "This happened for the second time within 10 minutes, so it was started again but waits for your message.",
+        AfterKernel::Started => "It was started again where it left off.",
+        AfterKernel::Stopped => "Your next message starts it again where it left off.",
+    };
+    CardWords {
+        title: format!("{agent} ran out of memory"),
+        detail: format!(
+            "{} had no memory left, so Linux ended {agent}. {next}",
+            crate::connected_computers::this_computer_name()
+        ),
+        details: String::new(),
+    }
+}
+
+pub(crate) fn ended_by_kernel_message() -> &'static str {
+    "Ghostex: this computer had no memory left, so Linux ended your process and you were started again. Check where you were and carry on, without starting anything big again unless you need it."
+}
+
+/// The card in each chat of a shared Codex that was restarted; `working`: Codex was in the middle
+/// of a reply there.
+pub(crate) fn restarted_shared_codex_card(usage: &SharedCodexUsage, working: bool) -> CardWords {
+    let then = if working {
+        "It was restarted where it left off and asked to carry on."
+    } else {
+        "It was restarted, and nothing in this chat was lost."
+    };
+    CardWords {
+        title: "Restarted Codex to free memory".to_string(),
+        detail: format!(
+            "Codex used {} for your Codex chats while this computer was running out of memory. {then}",
+            size_text(usage.total)
+        ),
+        details: String::new(),
+    }
+}
+
+pub(crate) fn restarted_shared_codex_message(usage: &SharedCodexUsage) -> String {
+    format!(
+        "Ghostex: you were restarted because Codex used {} for all its chats while this computer was running out of memory. Your last step was cut off. Check where you were and carry on.",
+        size_text(usage.total)
     )
 }
 

@@ -47,10 +47,11 @@ pub(crate) use api::{
     add_ghostex_question_item, add_question_item, changed as notify_changed,
     changed_without_delta as notify_changed_without_delta, drop_ghostex_item, ghostex_item_open,
     handle_needs_you_request_with_window, highest_tag, hold_tags, hold_tags_locked,
-    insert_needs_you, needs_you_identity, rate_suggestion, remind_of, require_writer, reserve_tag,
-    reserve_tag_in_tx, route_board_answer, settle_chat_answers, settle_done_statuses_for_page,
-    todo_pill_answers, todo_question, todo_tag_state, todo_tags, turn_ended, update_ghostex_item,
-    update_ghostex_question, withdraw_todos_with, GhostexQuestion, StatusNoteExtras,
+    insert_needs_you, needs_you_identity, rate_suggestion, remind_of, reports_to, require_writer,
+    reserve_tag, reserve_tag_in_tx, route_board_answer, settle_chat_answers,
+    settle_done_statuses_for_page, todo_pill_answers, todo_question, todo_tag_state, todo_tags,
+    turn_ended, update_ghostex_item, update_ghostex_question, withdraw_todos_with, GhostexQuestion,
+    StatusNoteExtras,
 };
 pub use review::what_to_check as review_what_to_check;
 pub(crate) use review::{
@@ -58,7 +59,7 @@ pub(crate) use review::{
     settle_pull_requests as settle_review_pull_requests,
     watched_pull_requests as watched_review_pull_requests,
 };
-pub(crate) use runner::handle_board_command_op;
+pub(crate) use runner::{command_runs, finish_elsewhere, handle_board_command_op};
 pub(crate) use store::NewItem;
 pub(crate) use store::{
     had_open_since as had_open_todo_since, has_any, is_snooze_active, open_count,

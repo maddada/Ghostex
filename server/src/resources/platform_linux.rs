@@ -153,6 +153,22 @@ pub(crate) fn sample_processes() -> Vec<SampledProcess> {
         ));
     }
 
+    {
+        let table: Vec<_> = raw_rows
+            .iter()
+            .map(|row| (row.0, row.1, row.6.as_str()))
+            .collect();
+        let mut commands =
+            crate::acp::shared_codex_processes::shared_codex_commands(&table, |pid| {
+                read_environ_value(pid, "ZMX_SESSION")
+            });
+        for row in &mut raw_rows {
+            if let Some(session) = commands.remove(&row.0) {
+                row.8 = Some(session);
+            }
+        }
+    }
+
     // Compute CPU% from previous tick sample; on cold start (no prior samples) seed from one fast `ps`.
     let mut prev = PREV_CPU.lock().unwrap_or_else(|e| e.into_inner());
     let cold_start = prev.is_empty();

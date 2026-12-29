@@ -35,7 +35,8 @@ pub(crate) struct SampledProcess {
     pub(crate) swap_bytes: u64,
     pub(crate) command: String,
     pub(crate) exe_name: String,
-    /// `ZMX_SESSION` from `/proc/<pid>/environ` or `KERN_PROCARGS2` for `ppid == 1` detached trees.
+    /// `ZMX_SESSION` from `/proc/<pid>/environ` or `KERN_PROCARGS2` for `ppid == 1` detached trees
+    /// and for the commands of a shared Codex.
     pub(crate) session_tag: Option<String>,
 }
 

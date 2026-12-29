@@ -267,6 +267,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:Extensions 2026-10-19 DECISION: Connectors, OS Integration and Debugging are on by default; their old gates still apply (official_extensions.rs).
     // Off by default since Experimental features became one switch each (2026-11-09).
     ("connectorsHidden", J::Bool(true)),
+    // CDXC:Connectors 2026-12-28 DECISION: User (Q3443, "build"): Start connectors only when used is off by default (server/src/connectors/agent/when_used.rs). The list names the ones that start with every chat all the same.
+    ("connectorsStartWhenUsed", J::Bool(false)),
+    ("connectorsStartWithEveryChat", J::Arr(&[])),
     ("osIntegrationHidden", J::Bool(true)),
     // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user sees it in Settings > Power & Sleep and the sidebar menu; `keepAwakeEnabled` is retired and ignored.
     ("allAutomationsEnabled", J::Bool(false)),
@@ -727,6 +730,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatComposerTerminalButton", J::Bool(true)),
     ("chatComposerContextRing", J::Bool(true)),
     ("chatComposerMaximize", J::Bool(true)),
+    (
+        "chatComposerMinLines",
+        J::Num(super::DEFAULT_CHAT_COMPOSER_MIN_LINES),
+    ),
     ("chatQuietViewCalm", J::Bool(false)),
     ("chatVariedWorkingWords", J::Bool(false)),
     // CDXC:Experience 2026-12-27 WHY: Chill, Regular and Advanced are gone and nothing here reads
@@ -736,6 +743,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sessionChatMutedThinking", J::Bool(true)),
     ("sessionChatConfirmEscapeInterrupt", J::Bool(true)),
     ("chatTabQueues", J::Bool(true)),
+    ("chatTabIndents", J::Bool(false)),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Auto List, off by default (the user's words are in packages/gx-chat-core/src/composer/auto_list.rs).
     ("chatAutoList", J::Bool(false)),
     // CDXC:Coordinators 2026-12-09 SEE-ALSO: Work item topics, off by default (the user's words are in apps/desktop/src/app/native_chat/work_topic.rs).
@@ -892,6 +900,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: Lean Codex workers, off by default (server/src/agents/codex_lean.rs).
     ("leanCodexWorkers", J::Bool(false)),
     ("codexShowGhostexChats", J::Bool(true)),
+    // CDXC:AgentProviders 2026-12-29 SEE-ALSO: off for everyone, new and existing (server/src/acp/codex_share/identity.rs, `SHARE_SETTING`).
+    ("codexSharedByNativeChats", J::Bool(false)),
     ("readAgentLiveStatus", J::Bool(true)),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (#263): "if user asks for browser we ask which the user prefers (internal ghostex browser, or external browser)", and (Q1069) the answer is kept in this setting, which the note and `ghostex agent-guide` then state so agents stop asking. Ask until the user picks.
     ("agentPreviewBrowser", J::Str("ask")),
@@ -1357,7 +1367,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("workspacePaneGap", J::Num(6.0)),
     ("remoteMachines", J::Arr(&[])),
     ("remoteTailscaleEnabled", J::Bool(true)),
-    // CDXC:RemoteScreen 2026-11-26: off until the person turns it on (server/src/remote_screen/gate.rs).
+    // CDXC:RemoteScreen 2026-12-28: off until the person turns it on or another of their computers connects (server/src/remote_screen/switch.rs, `byDefault`). A default of `true` here would also share the screen of a computer nobody connected to.
     ("remoteScreenEnabled", J::Bool(false)),
     ("remoteScreenSound", J::Bool(true)),
     // CDXC:RemoteScreen 2026-12-22: big moves at up to 60 frames a second on a fast connection, else 30 (server/src/remote_screen/gate.rs `Quality`).

@@ -297,15 +297,20 @@ async fn move_session(
         .await
         .map_err(internal)?;
     }
+    // Sends wait for the chat to be in its new place, and what the stopped agent still reports is
+    // left out meanwhile, as for a chat that changes its agent (joined_chat/switch.rs).
+    let (project_id, session_id) = (
+        required(&params, "projectId")?,
+        required(&params, "sessionId")?,
+    );
+    let _sends_wait = crate::acp::channel::session_switch_lock(&project_id, &session_id)
+        .lock_owned()
+        .await;
+    crate::session_chat_send_wake::wake_is_over(&project_id, &session_id).await?;
     let worker = state.clone();
     let plan = tokio::task::spawn_blocking(move || plan(&worker, &params))
         .await
         .map_err(internal)??;
-    // Sends wait for the chat to be in its new place, and what the stopped agent still reports is
-    // left out meanwhile, as for a chat that changes its agent (joined_chat/switch.rs).
-    let _sends_wait = crate::acp::channel::session_switch_lock(&plan.project_id, &plan.session_id)
-        .lock_owned()
-        .await;
     let _guard = crate::agents::DraftAgentSwitch::begin(&plan.project_id, &plan.session_id)?;
     crate::joined_chat::switch::stop_for_move(state, &plan.session, !ask_first).await?;
     if plan.running {

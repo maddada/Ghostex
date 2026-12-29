@@ -1155,7 +1155,16 @@ async fn answer_session_chat_prompt(
     }
     // A Media Gen model-picker or spend-approval card is answered in gxserver (crate::media::cards).
     if let Some(answered) = settles_card
-        .then(|| crate::media::answer_media_card_from_chat(state, &target.session, &params))
+        .then(|| {
+            let own_call = caller.is_some_and(|caller| {
+                crate::server::own_call_card_gate::is_session_itself(
+                    caller,
+                    &target.project_id,
+                    &target.session_id,
+                )
+            });
+            crate::media::answer_media_card_from_chat(state, &target.session, &params, own_call)
+        })
         .flatten()
     {
         return match answered {

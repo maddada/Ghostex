@@ -10,7 +10,9 @@
 //! the part of Q665 that hid the row while off) a connected computer whose gxserver has
 //! `remoteScreenSwitch` and has Remote screen off shows Turn on instead, on its card in the rail's
 //! Remote view and in its dialog in Settings > Devices, so it can be turned on without being at that
-//! computer (server/src/remote_screen/switch.rs). The ask-once prompt is "Allow screen control?" with "<device> wants to
+//! computer (server/src/remote_screen/switch.rs). Since 2026-12-28 ("make screen control enabled by
+//! default please for connected pcs") this app presses that Turn on by itself for a connected
+//! computer where nobody ever touched the switch. The ask-once prompt is "Allow screen control?" with "<device> wants to
 //! view and control this computer's screen. You can stop sharing at any time." and Decline, Allow
 //! once, Always allow, as drawn (Q666); while someone views this computer a thin bar runs across
 //! the top of the Ghostex window, "Your screen is shared with <device>", with Stop sharing (Q667).
@@ -26,7 +28,7 @@ mod guide;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ghostex_gx_core::MachineId;
 use ghostex_gx_protocol::remote_screen::{
@@ -53,6 +55,8 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 /// The ask-once notices' toast ids start with this, then the request's id.
 const ASK_ID_PREFIX: &str = "remote-screen-ask-";
 
+const ASK_BY_DEFAULT_EVERY: Duration = Duration::from_secs(10 * 60);
+
 thread_local! {
     /// Each computer's last status (`""` is this computer, else the saved machine id).
     static STATUS: RefCell<HashMap<String, RemoteScreenStatus>> = RefCell::new(HashMap::new());
@@ -61,6 +65,8 @@ thread_local! {
     static RECHECK_ASKS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// The connected computers whose Turn on is on its way.
     static TURNING_ON: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// When each connected computer was last asked to turn on by default.
+    static ASKED_BY_DEFAULT: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
 }
 
 fn machine_key(machine: &MachineId) -> String {
@@ -226,6 +232,7 @@ impl GhostexGpuiApp {
             }
         }
         let enabled = status.enabled;
+        let never_chosen = status.never_chosen;
         let was_enabled = STATUS
             .with(|all| all.borrow_mut().insert(key, status))
             .is_some_and(|old| old.enabled);
@@ -235,7 +242,47 @@ impl GhostexGpuiApp {
         if !machine.is_local() && enabled != was_enabled {
             self.publish_remote_machine_connect_states(cx);
         }
+        if let Some(machine_id) = machine.remote_id().filter(|_| !enabled && never_chosen) {
+            self.remote_screen_turn_on_by_default(machine_id.to_string(), cx);
+        }
         cx.notify();
+    }
+
+    /// Turns Remote screen on there while nobody has chosen (the CDXC 2026-12-28 decision in
+    /// server/src/remote_screen/switch.rs; that gxserver checks it again).
+    fn remote_screen_turn_on_by_default(
+        &mut self,
+        machine_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        // A saved entry can lead back to this computer, and a cloud box has no screen to share.
+        let this_computer = self
+            .remote_gxserver_connections
+            .get(&machine_id)
+            .is_some_and(|connection| connection.this_computer);
+        if this_computer
+            || ghostex_gx_core::cloud_boxes::is_cloud_box_machine(&MachineId::Remote(
+                machine_id.clone(),
+            ))
+            || !self.remote_screen_can_turn_on(&machine_id)
+        {
+            return;
+        }
+        // One that couldn't save it is asked again when it next says how it is, but not all the time.
+        let asked_lately = ASKED_BY_DEFAULT.with(|asked| {
+            let mut asked = asked.borrow_mut();
+            let lately = asked
+                .get(&machine_id)
+                .is_some_and(|at| at.elapsed() < ASK_BY_DEFAULT_EVERY);
+            if !lately {
+                asked.insert(machine_id.clone(), Instant::now());
+            }
+            lately
+        });
+        if asked_lately {
+            return;
+        }
+        self.remote_screen_send_turn_on(machine_id, true, cx);
     }
 
     /// A connected computer has Remote screen turned on, so its Open screen entries show.
@@ -301,6 +348,17 @@ impl GhostexGpuiApp {
         machine_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.remote_screen_send_turn_on(machine_id, false, cx);
+    }
+
+    /// `by_default`: nobody pressed anything, so it changes nothing where somebody has chosen and
+    /// a failure stays quiet; Turn on is still there.
+    fn remote_screen_send_turn_on(
+        &mut self,
+        machine_id: String,
+        by_default: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if self.remote_screen_turning_on(&machine_id) {
             return;
         }
@@ -318,7 +376,7 @@ impl GhostexGpuiApp {
             let (_, body) = gpui_remote_gxserver_post_typed_operation(
                 &target,
                 "/api/remoteScreenSwitch",
-                &json!({ "action": "set", "on": true }),
+                &json!({ "action": "set", "on": true, "byDefault": by_default }),
                 Duration::from_secs(30),
             )?;
             parse_gpui_gxserver_rpc_result(&body)
@@ -337,6 +395,7 @@ impl GhostexGpuiApp {
                             cx,
                         );
                     }
+                    Err(_) if by_default => {}
                     Err(error) => {
                         let name = crate::app::helpers::gpui_remote_machine_name_from_settings(
                             &machine_id,

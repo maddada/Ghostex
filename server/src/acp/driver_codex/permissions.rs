@@ -422,11 +422,11 @@ pub(super) fn apply_codex_approval_level(
             *active_transport.lock().unwrap_or_else(|p| p.into_inner()) = None;
             if let Some(mut old) = proc_opt.take() {
                 cancel_all_pending_codex(&old.transport, state);
-                stop_codex_gracefully(&old.transport, &mut old.child, &mut old.lifetime, child_pid);
+                stop_codex_gracefully(&old.transport, &mut old.agent, child_pid);
             }
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             s.working = false;
-            s.child_pid = 0;
+            s.no_agent();
             s.active_turn_id = None;
             s.awaiting_turn_start = false;
             s.file_change_items.clear();
