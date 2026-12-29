@@ -102,6 +102,14 @@ fn read_rows(answer: &Value) -> Vec<LinkRow> {
         .collect()
 }
 
+/// The links the page may remember to draw. `None` while a pairing waits: its code stays out, and
+/// its row would go again once it was answered. The page then waits for the answer.
+pub(super) fn rows_to_keep(rows: &[LinkRow]) -> Option<Vec<LinkRow>> {
+    let waits =
+        |row: &LinkRow| row.state == "pairing" || row.pin.is_some() || !row.words.is_empty();
+    (!rows.iter().any(waits)).then(|| rows.to_vec())
+}
+
 /// Where the link stands, in a line.
 fn row_detail(row: &LinkRow) -> String {
     match row.state.as_str() {
@@ -447,6 +455,26 @@ fn link_row(
 #[cfg(test)]
 mod agent_menu_tests {
     use super::*;
+
+    #[test]
+    fn links_are_remembered_only_while_none_waits_with_its_code() {
+        let linked = json!({"serverId":"a","state":"linked","agentAccess":true});
+        let rows = read_rows(&json!({ "links": [linked] }));
+        assert_eq!(rows_to_keep(&rows).unwrap()[0].server_id, "a");
+        for code in [
+            json!({"pin":"1234"}),
+            json!({"words":["red","tree"]}),
+            json!({}),
+        ] {
+            let mut waits = json!({"serverId":"b","state":"pairing"});
+            waits
+                .as_object_mut()
+                .unwrap()
+                .extend(code.as_object().unwrap().clone());
+            let rows = read_rows(&json!({ "links": [linked, waits] }));
+            assert!(rows_to_keep(&rows).is_none());
+        }
+    }
 
     #[test]
     fn off_is_visible_without_opening_the_menu_and_pending_keeps_approval_details() {

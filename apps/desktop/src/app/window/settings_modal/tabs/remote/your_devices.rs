@@ -11,10 +11,12 @@ use super::super::super::fields::{
     ButtonSize, ButtonVariant, card_inset, settings_button_sized, settings_dialog_surface,
 };
 use super::machine_dialog_list::{dialog_header, list_group, list_row, list_switch_row};
-use super::model::is_phone_platform;
+use super::model::{PairedDevice, is_phone_platform};
+use super::server_links::{LinkRow, rows_to_keep};
 use super::style::*;
 use super::{RemoteTab, SECTION_GAP, machines, pair_again, paired_devices, remote_screen};
 use crate::app::helpers::titlebar_active_text_color;
+use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -308,23 +310,28 @@ impl RemoteTab {
 
     /// The page opens with what it knew the last time, and reads it again.
     pub(super) fn start_with_the_last_answers(&mut self) {
-        self.paired_devices = last_answer(PAGE, None, "paired");
-        self.pending_devices = last_answer(PAGE, None, "waiting").unwrap_or_default();
+        let paired: Option<Option<Vec<PairedDevice>>> = last_answer(PAGE, None, "paired");
+        self.paired_devices = paired.flatten();
         self.still_open = last_answer(PAGE, None, "still open").unwrap_or_default();
         self.pair_again_waiting = last_answer(PAGE, None, "pair again").unwrap_or_default();
         self.access = last_answer(PAGE, None, "access");
         self.easy_before = last_answer(PAGE, None, "easy connect");
-        self.remote_screen.status = last_answer(PAGE, None, "screen");
-        if let Some(rows) = last_answer(PAGE, None, "links") {
+        let screen: Option<Option<RemoteScreenStatus>> = last_answer(PAGE, None, "screen");
+        self.remote_screen.status = screen.flatten();
+        let links: Option<Option<Vec<LinkRow>>> = last_answer(PAGE, None, "links");
+        if let Some(rows) = links.flatten() {
             let links = self.server_links.entry(String::new()).or_default();
             (links.rows, links.loaded) = (rows, true);
         }
     }
 
+    /// Nothing secret, and nothing that waits for an answer: it may have had one by the next time,
+    /// and would take its place away with it. The page then waits for what is true now.
     pub(super) fn keep_the_last_answers(&self) {
         if let Some(devices) = &self.paired_devices {
-            keep_answer(PAGE, None, "paired", devices.clone());
-            keep_answer(PAGE, None, "waiting", self.pending_devices.clone());
+            let none_waits = self.pending_devices.is_empty();
+            let devices = none_waits.then(|| devices.clone());
+            keep_answer(PAGE, None, "paired", devices);
             keep_answer(PAGE, None, "still open", self.still_open.clone());
             keep_answer(PAGE, None, "pair again", self.pair_again_waiting);
         }
@@ -335,10 +342,10 @@ impl RemoteTab {
             keep_answer(PAGE, None, "easy connect", status.without_secrets());
         }
         if let Some(status) = &self.remote_screen.status {
-            keep_answer(PAGE, None, "screen", status.clone());
+            keep_answer(PAGE, None, "screen", remote_screen::status_to_keep(status));
         }
         if let Some(links) = self.server_links.get("").filter(|links| links.loaded) {
-            keep_answer(PAGE, None, "links", links.rows.clone());
+            keep_answer(PAGE, None, "links", rows_to_keep(&links.rows));
         }
     }
 

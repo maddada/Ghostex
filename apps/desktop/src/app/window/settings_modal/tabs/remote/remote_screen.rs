@@ -233,6 +233,22 @@ impl RemoteTab {
     }
 }
 
+/// What the page may remember of `status`: the fields it draws and no others. `None` while somebody
+/// uses the screen, which may be over the next time. The page then waits for the answer.
+pub(super) fn status_to_keep(status: &RemoteScreenStatus) -> Option<RemoteScreenStatus> {
+    let in_use = status.running || status.agent_active;
+    (!in_use).then(|| RemoteScreenStatus {
+        enabled: status.enabled,
+        helper_installed: status.helper_installed,
+        helper_download: status.helper_download.clone(),
+        platform: status.platform.clone(),
+        portal_token_saved: status.portal_token_saved,
+        permissions: status.permissions,
+        approved_devices: status.approved_devices.clone(),
+        ..Default::default()
+    })
+}
+
 /// Who sees or uses the screen right now, under its switch; `None` while nobody does.
 fn in_use_line(tab: &RemoteTab) -> Option<String> {
     let status = tab.remote_screen.status.as_ref()?;
@@ -933,4 +949,26 @@ fn turn_on_panel(
             ))
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod remembered_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_the_page_draws_is_remembered_and_nothing_of_a_running_view() {
+        let mut status: RemoteScreenStatus = serde_json::from_value(json!({
+            "enabled":true,"helperInstalled":true,"platform":"macos","viewerDeviceId":"device-1",
+            "viewers":[{"leaseId":"lease-1","deviceName":"Phone","startedAtMs":1,"expiresAtMs":2}],
+            "approvedDevices":[{"deviceId":"device-2","deviceName":"Tablet","approvedAtMs":1}],
+        }))
+        .unwrap();
+        let kept = status_to_keep(&status).unwrap();
+        assert_eq!(kept.approved_devices[0].device_name, "Tablet");
+        assert_eq!(kept.platform, "macos");
+        let all = serde_json::to_string(&kept).unwrap();
+        assert!(!all.contains("lease-1") && !all.contains("device-1"));
+        status.running = true;
+        assert!(status_to_keep(&status).is_none());
+    }
 }

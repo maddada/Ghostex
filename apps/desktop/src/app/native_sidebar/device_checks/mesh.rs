@@ -92,7 +92,7 @@ impl Panel {
     /// What a page opened again starts with.
     pub(super) fn known(self) -> Self {
         Self {
-            shown: self.shown,
+            shown: self.shown.map(Shown::to_keep),
             old: true,
             ..Default::default()
         }
@@ -203,6 +203,17 @@ impl Shown {
             status,
             own,
         }
+    }
+
+    /// What a page may remember to draw: no Easy Connect addresses, and no phone that waits, which
+    /// may be let in by then.
+    fn to_keep(mut self) -> Self {
+        for (part, field) in [("easy", "doors"), ("phones", "waiting")] {
+            if let Some(part) = self.status.get_mut(part).and_then(Value::as_object_mut) {
+                part.remove(field);
+            }
+        }
+        self
     }
 
     pub(super) fn server(&self) -> &str {
