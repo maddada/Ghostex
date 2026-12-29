@@ -1,7 +1,8 @@
 //! A swipe to the side over a page, or over a view that scrolls that way: theirs while they can use
 //! it, the strip's from their edge on.
 
-use std::rc::Rc;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use ghostex_islands_core::{Hit, Phase, Point, Route, Sideways};
@@ -9,6 +10,7 @@ use gpui::{App, Window};
 use gpui_base::horizontal_scroll_room;
 
 use super::stage::IslandsStage;
+use crate::app::element::page_frame::PageFrame;
 use crate::cef::{CefBrowser, PageSwipe};
 
 /// A page too busy to say by then does not hold the strip up any longer.
@@ -17,6 +19,8 @@ const PATIENCE: Duration = Duration::from_millis(100);
 /// What the page under the fingers was asked.
 pub(super) struct Asked {
     page: Rc<CefBrowser>,
+    /// Not held: it has the page's last picture.
+    frame: Weak<RefCell<PageFrame>>,
     question: PageSwipe,
     at: Instant,
     /// The last of the swipe's events, while the page has them all.
@@ -95,6 +99,12 @@ impl IslandsStage {
         match asked.seen.take() {
             // It knows already that the fingers left.
             None | Some(Phase::Ended) => {}
+            // Where the system doesn't say the phases, the frame made up the coasting's beginning.
+            Some(Phase::Momentum) if !cfg!(target_os = "macos") => {
+                if let Some(frame) = asked.frame.upgrade() {
+                    frame.borrow_mut().end_coasting();
+                }
+            }
             seen => asked.page.end_swipe(seen == Some(Phase::Momentum)),
         }
     }
@@ -113,10 +123,12 @@ impl IslandsStage {
         }
         let content = self.scene.lanes.tile(tile)?.content().id;
         let body = self.face(content)?.body.as_ref()?;
-        let page = body.page(cx)?.read(cx).browser().clone();
+        let surface = body.page(cx)?.read(cx);
+        let page = surface.browser().clone();
         Some(Asked {
             question: page.ask_about_swipe()?,
             page,
+            frame: Rc::downgrade(surface.frame()),
             at: Instant::now(),
             seen: None,
         })

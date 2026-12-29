@@ -190,14 +190,8 @@ impl IslandsStage {
             sideways,
             at: self.driver.scrolled_at(),
         });
-        // Where the system doesn't say the phases the page makes them itself (`PageScroll`), so it
-        // hears of the coasting only once that is its own, and never has one without an end.
-        let withheld =
-            phase == Phase::Momentum && self.scene.waits_for_page() && !cfg!(target_os = "macos");
-        if !withheld {
-            self.swipe_went(route, phase);
-        }
-        let taken = route == Route::Taken || withheld;
+        self.swipe_went(route, phase);
+        let taken = route == Route::Taken;
         // Fingers that lift without a swipe send the strip they held on its way too.
         if taken || self.driver.moving || self.scene.gliding() {
             self.wake(window, cx);

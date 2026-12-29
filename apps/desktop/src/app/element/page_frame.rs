@@ -278,6 +278,14 @@ impl PageFrame {
         Rc::new(RefCell::new(Self::default()))
     }
 
+    /// The rest of a coasting the page heard the beginning of goes elsewhere. Nothing happens when
+    /// it is over already.
+    pub(crate) fn end_coasting(&mut self) {
+        if let Some(target) = &self.target {
+            self.scroll.let_go(target, (0.0, 0.0));
+        }
+    }
+
     /// A picture for an older size is drawn in the middle instead of from the left edge, for a page
     /// whose content is a column in its middle.
     ///
