@@ -603,8 +603,11 @@ async fn wake_for_queued_head(
     {
         return None;
     }
-    let (state, project_id, session_id) =
-        (state.clone(), project_id.to_string(), session_id.to_string());
+    let (state, project_id, session_id) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
     let mut wake =
         tokio::spawn(async move { wake_sleeping_session(&state, &project_id, &session_id).await });
     let in_time = tokio::time::timeout(crate::session_draft_start::HOLD_SENDS, &mut wake).await;
