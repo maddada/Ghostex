@@ -463,13 +463,15 @@ pub fn plan_section_move(
     let from = command.get("from")?.as_str()?;
     let to = command.get("section")?.as_str()?;
     let group = group_of_session(core, inputs, session_id)?;
-    let row = group
+    let pinned = group
         .rows
         .iter()
-        .find(|row| row.sidebar_session_id == session_id)?;
-    let pinned = row.is_pinned;
+        .find(|row| row.sidebar_session_id == session_id)?
+        .is_pinned;
     // Whether a row is a terminal or a chat is not the drag's to change.
-    if matches!(to, "sessions" | "terminals") && (to == "terminals") != row.is_plain_terminal {
+    if matches!(to, "sessions" | "terminals")
+        && (to == "terminals") != is_plain_terminal(model, session_id)
+    {
         return None;
     }
     // A coordinator's thread is never pinned or parked, so Pinned and Parked take no drop of one
@@ -525,6 +527,18 @@ pub fn plan_section_move(
         _ => return None,
     }
     Some(messages)
+}
+
+/// Whether the list draws `session_id` as a plain terminal (`SessionRow::is_plain_terminal`).
+fn is_plain_terminal(model: &SidebarViewModel, session_id: &str) -> bool {
+    model
+        .view()
+        .groups
+        .iter()
+        .flat_map(|group| group.core.sessions.iter())
+        .any(|session| {
+            session.row.sidebar_session_id == session_id && session.row.is_plain_terminal
+        })
 }
 
 /// Whether the list draws `session_id` as a coordinator's thread (`SessionRow::stays_under_coordinator`).
