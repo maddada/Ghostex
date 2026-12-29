@@ -339,3 +339,167 @@ fn the_chat_never_gets_more_than_the_users_level() {
         assert!(!more.iter().any(|flag| search.contains(flag)), "{search}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_a_v2_coordinator_from_no_project_keeps_v2_and_metadata() {
+    use crate::coordinators::{
+        add_standing_rule, coordinator_release, guide_read_state, is_coordinator_v2,
+        latest_release, promote_session_to_coordinator, read_item_outcomes, read_standing_rules,
+        upsert_item_outcome, CoordinatorVersion, RuleTrigger,
+    };
+
+    let computer = computer("S4v");
+    computer.first_project_is_no_project();
+    let from_key = (computer.projects[0].clone(), computer.chats[0].clone());
+    {
+        let db = open_gxserver_database(&computer.state.paths).expect("db");
+        db.execute(
+            "UPDATE sessions SET lifecycleState = 'sleeping' WHERE projectId = ?1 AND sessionId = ?2",
+            rusqlite::params![&from_key.0, &from_key.1],
+        )
+        .expect("sleep session");
+        let promote = json!({
+            "projectId": from_key.0,
+            "sessionId": from_key.1,
+            "goal": "No-project coordinator",
+        });
+        promote_session_to_coordinator(&db, "S4v", promote.as_object().expect("promote"))
+            .expect("promote to v2");
+        upsert_item_outcome(
+            &db,
+            &from_key,
+            3,
+            Some("2026-12-29T10:00:00Z"),
+            Some("move"),
+            Some("stays v2"),
+        );
+        add_standing_rule(
+            &db,
+            &from_key,
+            RuleTrigger::Always,
+            "Never drop v2 metadata on move",
+            true,
+        )
+        .expect("rule");
+        assert!(is_coordinator_v2(&db, &from_key));
+    }
+
+    let owner = computer.state.security.session_tokens.mint_owner("desktop");
+    let (status, body) = computer
+        .call(
+            MOVE,
+            &owner,
+            false,
+            json!({
+                "projectId": computer.projects[0],
+                "sessionId": computer.chats[0],
+                "targetProjectId": computer.projects[1],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let moved_sid = body["result"]["session"]["sessionId"]
+        .as_str()
+        .expect("moved sessionId")
+        .to_string();
+    let to_key = (computer.projects[1].clone(), moved_sid.clone());
+    {
+        let db = open_gxserver_database(&computer.state.paths).expect("db");
+        let repository = DomainRepository::new(&db, "S4v");
+        assert!(
+            is_coordinator_v2(&db, &to_key),
+            "moved coordinator must stay v2"
+        );
+        assert_eq!(
+            coordinator_release(&db, &to_key),
+            latest_release(CoordinatorVersion::V2)
+        );
+        assert!(
+            !is_coordinator_v2(&db, &from_key),
+            "old key must not retain stale v2 rollout state"
+        );
+        assert_eq!(
+            guide_read_state(&db, &repository, &to_key).expect("guide state")["state"],
+            json!("unread")
+        );
+        assert_eq!(
+            read_item_outcomes(&db, &to_key)
+                .get(&3)
+                .map(|m| m.done_when.as_str()),
+            Some("stays v2")
+        );
+        assert_eq!(read_standing_rules(&db, &to_key).len(), 1);
+    }
+
+    // Undo back to No project must also keep v2.
+    let (status, undo_body) = computer
+        .call(
+            MOVE,
+            &owner,
+            false,
+            json!({
+                "projectId": computer.projects[1],
+                "sessionId": moved_sid,
+                "targetProjectId": computer.projects[0],
+                "undo": true,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{undo_body}");
+    let back_sid = undo_body["result"]["session"]["sessionId"]
+        .as_str()
+        .expect("back sessionId")
+        .to_string();
+    let back_key = (computer.projects[0].clone(), back_sid);
+    let db = open_gxserver_database(&computer.state.paths).expect("db");
+    assert!(
+        is_coordinator_v2(&db, &back_key),
+        "undone move back to No project must stay v2"
+    );
+    assert!(!is_coordinator_v2(&db, &to_key));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_an_existing_v1_coordinator_from_no_project_keeps_it_v1() {
+    use crate::coordinators::{coordinator_version, insert_coordinator, CoordinatorVersion};
+
+    let computer = computer("S4w");
+    computer.first_project_is_no_project();
+    let from_key = (computer.projects[0].clone(), computer.chats[0].clone());
+    {
+        let db = open_gxserver_database(&computer.state.paths).expect("db");
+        db.execute(
+            "UPDATE sessions SET lifecycleState = 'sleeping' WHERE projectId = ?1 AND sessionId = ?2",
+            rusqlite::params![&from_key.0, &from_key.1],
+        )
+        .expect("sleep session");
+        insert_coordinator(&db, &from_key.0, &from_key.1, "Legacy goal", "").expect("insert v1");
+        assert_eq!(coordinator_version(&db, &from_key), CoordinatorVersion::V1);
+    }
+
+    let owner = computer.state.security.session_tokens.mint_owner("desktop");
+    let (status, body) = computer
+        .call(
+            MOVE,
+            &owner,
+            false,
+            json!({
+                "projectId": computer.projects[0],
+                "sessionId": computer.chats[0],
+                "targetProjectId": computer.projects[1],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let moved_sid = body["result"]["session"]["sessionId"]
+        .as_str()
+        .expect("moved sessionId")
+        .to_string();
+    let to_key = (computer.projects[1].clone(), moved_sid);
+    let db = open_gxserver_database(&computer.state.paths).expect("db");
+    assert_eq!(
+        coordinator_version(&db, &to_key),
+        CoordinatorVersion::V1,
+        "existing v1 coordinator must not be converted on move"
+    );
+}
