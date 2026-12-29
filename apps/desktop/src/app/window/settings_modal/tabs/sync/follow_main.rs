@@ -5,6 +5,7 @@ use super::super::super::fields::{
     ButtonVariant, RowSpec, setting_row, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
+use super::turn_on::AsksFirst as _;
 use super::{SyncTab, ago};
 use ghostex_gx_core::settings_sync::SYNC_CATEGORIES;
 use ghostex_i18n::{tr_args, tr_sent};
