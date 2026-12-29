@@ -59,6 +59,10 @@ impl Worker {
     pub(super) fn is_open(&self) -> bool {
         self.resolved_at.is_none()
     }
+
+    pub(super) fn began_after(&self, time: &str) -> bool {
+        self.created_at.as_str() > time
+    }
 }
 
 /// The coordinator's workers, here and elsewhere, as another computer keeps them.

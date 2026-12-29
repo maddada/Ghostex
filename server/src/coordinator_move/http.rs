@@ -20,7 +20,7 @@ use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 use super::ledger::{self, Lineage, Place};
-use super::{arriving, internal, leaving, look, workers, Key, Result};
+use super::{afterwards, arriving, internal, leaving, look, workers, Key, Result};
 use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::joined_chat::switch;
 use crate::protocol::rpc_success;
@@ -125,6 +125,12 @@ async fn step(state: &Arc<AppState>, params: Map<String, Value>) -> Result<Value
             let counts = asked.take("counts");
             leaving::close(state, id, there, counts, asked.texts("mail")).await
         }
+        "mail" => {
+            let id = asked.text("moveId")?;
+            afterwards::stop(state, &id).await?;
+            let worker = state.clone();
+            switch::blocking(move || leaving::mail(&worker, &*switch::open(&worker)?, &id)).await
+        }
         "takeBack" => leaving::take_back(state, asked.text("moveId")?, asked.yes("forced")).await,
         "overrule" => {
             let winner = Lineage {
@@ -161,7 +167,10 @@ fn at_once(state: &AppState, db: &Connection, action: &str, asked: &mut Asked) -
         "packAgain" => leaving::pack_again(state, db, &asked.text("moveId")?),
         "renew" => leaving::renew(db, &asked.text("moveId")?),
         "drop" => arriving::drop_it(state, db, &asked.text("moveId")?),
-        "mail" => leaving::mail(state, db, &asked.text("moveId")?),
+        "told" => {
+            afterwards::told(db, &asked.text("moveId")?, &asked.texts("mail"))?;
+            Ok(json!({ "told": true }))
+        }
         "deliver" => {
             let message = asked.take("message");
             arriving::deliver(state, db, &asked.text("moveId")?, &message)
@@ -237,5 +246,6 @@ fn list(db: &Connection, server_id: &str) -> Result<Value> {
         "unfinished": unfinished,
         "copies": copies,
         "arrived": arrived,
+        "asleep": afterwards::waiting(db)?,
     }))
 }

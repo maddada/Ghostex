@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 use super::durable::{self, Step};
 use super::ledger::{self, Lineage, Move, Place, State};
 use super::parcel::{self, Parcel};
-use super::{internal, now_ms, refuse, workers, Key, Result, Shown};
+use super::{afterwards, internal, now_ms, refuse, workers, Key, Result, Shown};
 use crate::coordinators;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::joined_chat::computer::{self, Still};
@@ -402,13 +402,46 @@ struct Late {
     instead_of: Option<Option<String>>,
 }
 
+impl Late {
+    /// Whole, with its pictures.
+    fn carried(self) -> Value {
+        let mut text = self.text;
+        let mut images = Vec::new();
+        for path in &self.images {
+            let name = Path::new(path).file_name().unwrap_or_default();
+            let name = name.to_string_lossy();
+            match std::fs::read(path) {
+                Ok(bytes) => images.push(json!({ "name": name, "base64": BASE64.encode(bytes) })),
+                Err(_) => text.push_str(&format!(
+                    "\n\n(Its picture {name} could not be read and didn't come along.)"
+                )),
+            }
+        }
+        json!({
+            "id": self.id, "text": text, "images": images, "paused": self.paused,
+            "typed": self.instead_of.is_some(), "insteadOf": self.instead_of.flatten(),
+        })
+    }
+}
+
 /// What came into its queue here after it was packed, such as an automation's report, and what was
 /// typed into its box. The app takes it along before it closes the row.
 fn late_messages(state: &AppState, db: &Connection, row: &Move) -> Result<Vec<Late>> {
     let packed = parcel_of(state, &row.id)?;
-    let (project_id, session_id) = (&row.key.0, &row.key.1);
+    waiting(db, &row.key, &packed.queued, packed.typed)
+}
+
+/// What waits in the queue and the box of the chat `key` but the messages `queued` and the words
+/// `typed`.
+fn waiting(
+    db: &Connection,
+    key: &Key,
+    queued: &[String],
+    typed_before: Option<String>,
+) -> Result<Vec<Late>> {
+    let (project_id, session_id) = (&key.0, &key.1);
     let queue = crate::session_chat_queue::read_snapshot(db, project_id, session_id)?.queue;
-    let late = (queue.into_iter()).filter(|prompt| !packed.queued.contains(&prompt.id));
+    let late = (queue.into_iter()).filter(|prompt| !queued.contains(&prompt.id));
     let mut late: Vec<Late> = late
         .map(|prompt| Late {
             id: prompt.id,
@@ -420,13 +453,13 @@ fn late_messages(state: &AppState, db: &Connection, row: &Move) -> Result<Vec<La
         .collect();
     let typed =
         crate::session_chat_queue::read_session_chat_draft_content(db, project_id, session_id)?;
-    if let Some(text) = typed.filter(|text| packed.typed.as_ref() != Some(text)) {
+    if let Some(text) = typed.filter(|text| typed_before.as_ref() != Some(text)) {
         late.push(Late {
             id: format!("typed:{}", parcel::hash(text.as_bytes())),
             text,
             images: Vec::new(),
             paused: false,
-            instead_of: Some(packed.typed),
+            instead_of: Some(typed_before),
         });
     }
     Ok(late)
@@ -434,35 +467,23 @@ fn late_messages(state: &AppState, db: &Connection, row: &Move) -> Result<Vec<La
 
 /// The late messages, for the computer the coordinator is on now.
 pub(super) fn mail(state: &AppState, db: &Connection, move_id: &str) -> Result<Value> {
+    // Or what a copy that lost has to tell the one that goes on.
+    if let Some(left) = afterwards::of(db, move_id)? {
+        return Ok(json!({ "messages": afterwards::messages(state, db, &left)? }));
+    }
     let row = leaving(db, move_id)?;
     let late = match row.state {
         State::Released => late_messages(state, db, &row)?,
         _ => Vec::new(),
     };
-    let messages: Vec<Value> = late
-        .into_iter()
-        .map(|late| {
-            let mut text = late.text;
-            let mut images = Vec::new();
-            for path in &late.images {
-                let name = Path::new(path).file_name().unwrap_or_default();
-                let name = name.to_string_lossy();
-                match std::fs::read(path) {
-                    Ok(bytes) => {
-                        images.push(json!({ "name": name, "base64": BASE64.encode(bytes) }));
-                    }
-                    Err(_) => text.push_str(&format!(
-                        "\n\n(Its picture {name} could not be read and didn't come along.)"
-                    )),
-                }
-            }
-            json!({
-                "id": late.id, "text": text, "images": images, "paused": late.paused,
-                "typed": late.instead_of.is_some(), "insteadOf": late.instead_of.flatten(),
-            })
-        })
-        .collect();
+    let messages: Vec<Value> = late.into_iter().map(Late::carried).collect();
     Ok(json!({ "messages": messages }))
+}
+
+/// Everything that waits in the queue and the box of the chat `key`, as [`mail`] carries it.
+pub(super) fn waiting_here(db: &Connection, key: &Key) -> Result<Vec<Value>> {
+    let late = waiting(db, key, &[], None)?;
+    Ok(late.into_iter().map(Late::carried).collect())
 }
 
 /// Refuses to go on while a message is here that isn't in `mail`, what the app took along.
@@ -471,10 +492,14 @@ fn all_carried(state: &AppState, db: &Connection, row: &Move, mail: &[String]) -
     if late.iter().all(|late| mail.contains(&late.id)) {
         return Ok(());
     }
-    Err(DomainStateError {
+    Err(mail_waits())
+}
+
+pub(super) fn mail_waits() -> DomainStateError {
+    DomainStateError {
         code: MAIL_WAITS_CODE,
         message: "New messages for the coordinator came meanwhile.".to_string(),
-    })
+    }
 }
 
 /// The code of a close that found messages the new computer doesn't have yet.
@@ -654,6 +679,7 @@ pub(super) fn put_to_sleep(
     parcel::row(db, server_id, key)?;
     durable::write(db, |step| {
         let going = ledger::open_move(step, key)?.map(|row| row.id);
+        afterwards::keep(step, server_id, key, place)?;
         ledger::overrule(step, key, winner, place)?;
         mark(step, state, key, &winner.id, Some(place))?;
         workers::let_go(step, server_id, key, place)?;

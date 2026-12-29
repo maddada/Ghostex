@@ -5,6 +5,7 @@
 //! does an ordinary chat (joined_chat/computer.rs). ledger.rs says how far a move is and holds the
 //! one rule about the key; durable.rs makes the writes behind it survive a power cut.
 
+mod afterwards;
 mod arriving;
 mod durable;
 mod http;

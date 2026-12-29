@@ -365,9 +365,37 @@ fn what_was_left_half_done_is_finished_when_both_are_back() {
         "New list",
         [list("S2b", vec![], vec![copy("b", json!(["a"]))])],
     );
+    script.answer("Old overrule", [Ok(json!({ "overruled": true }))]);
+    script.answer(
+        "Old mail",
+        [Ok(
+            json!({ "messages": [{ "id": "between", "text": "What it did" }] }),
+        )],
+    );
+    script.answer("Old told", [Ok(json!({ "told": true }))]);
     assert!(!finish(&script));
     assert_eq!(script.times("Old overrule"), 1);
     assert_eq!(script.times("New overrule"), 0);
+    assert_eq!(script.times("New deliver"), 1);
+    assert_eq!(script.times("Old told"), 1);
+
+    // It sleeps, and what it did couldn't be brought: that is still to do, and is done next time.
+    script.answer("New deliver", [lost()]);
+    assert!(finish(&script));
+    assert_eq!(script.times("Old told"), 1);
+    let mut asleep = list("S1a", vec![], vec![]).expect("list");
+    asleep["asleep"] = json!([{ "id": "a", "other": { "serverId": "S2b" } }]);
+    script.answer("Old list", [Ok(asleep)]);
+    script.answer("New deliver", [Ok(json!({ "delivered": "between" }))]);
+    assert!(!finish(&script));
+    assert_eq!(script.times("Old told"), 2);
+    // Its agent still runs there: nothing is handed over before it has stopped.
+    script.answer(
+        "Old mail",
+        [no("badRequest", "Its agent is still running here.")],
+    );
+    assert!(finish(&script));
+    assert_eq!(script.times("Old told"), 2);
 
     // Neither follows the other: the user decides.
     let script = Script::new();

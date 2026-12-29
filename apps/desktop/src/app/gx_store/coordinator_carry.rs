@@ -336,7 +336,7 @@ where
             };
             let mut brought = Vec::new();
             for message in mail["messages"].as_array().into_iter().flatten() {
-                if !self.deliver(move_id, message).await {
+                if !self.deliver(Side::New, move_id, message).await {
                     return false;
                 }
                 brought.push(message["id"].clone());
@@ -355,8 +355,7 @@ where
     }
 
     /// Brings one message to the coordinator, which may have gone on to another computer since.
-    async fn deliver(&self, move_id: &Value, message: &Value) -> bool {
-        let mut side = Side::New;
+    async fn deliver(&self, mut side: Side, move_id: &Value, message: &Value) -> bool {
         for _ in 0..FOLLOWED_AT_MOST {
             let deliver = json!({
                 "action": "deliver", "moveId": move_id, "message": message,
@@ -408,9 +407,12 @@ where
             let cancel = json!({ "action": "cancel", "moveId": row["moveId"] });
             let over = (self.ask)(Side::Old, cancel).await;
             left |= is_missing(&over);
-            if over
-                .is_ok_and(|answer| matches!(answer["state"].as_str(), Some("ended" | "takenBack")))
-            {
+            if over.is_ok_and(|answer| {
+                matches!(
+                    answer["state"].as_str(),
+                    Some("ended" | "takenBack" | "forced")
+                )
+            }) {
                 let drop = json!({ "action": "drop", "moveId": row["moveId"] });
                 left |= is_missing(&(self.ask)(Side::New, drop).await);
             }
@@ -421,10 +423,41 @@ where
         for (earlier, later) in earlier_and_later(&rows(&new, "copies"), &rows(&old, "copies")) {
             left |= self.overrule(Side::New, earlier, &old, later).await;
         }
+        // Those that were put to sleep before and lost the connection then.
+        for (side, of, other) in [(Side::Old, &old, &new), (Side::New, &new, &old)] {
+            for row in rows(of, "asleep") {
+                if row["other"]["serverId"] == other["serverId"] {
+                    left |= !self.tell_what_it_did(side.clone(), &row["id"]).await;
+                }
+            }
+        }
         left
     }
 
-    /// `later` was made from `earlier`, so that one sleeps. Answers whether that isn't known.
+    /// The copy on `side` sleeps: what it was told and did since goes to the one that goes on, on
+    /// the other side. Answers whether it has all of it.
+    async fn tell_what_it_did(&self, side: Side, copy: &Value) -> bool {
+        let to = match side {
+            Side::Old => Side::New,
+            _ => Side::Old,
+        };
+        let mail = json!({ "action": "mail", "moveId": copy });
+        let Ok(mail) = self.ask(side.clone(), mail).await else {
+            return false;
+        };
+        let mut brought = Vec::new();
+        for message in mail["messages"].as_array().into_iter().flatten() {
+            if !self.deliver(to.clone(), copy, message).await {
+                return false;
+            }
+            brought.push(message["id"].clone());
+        }
+        let told = json!({ "action": "told", "moveId": copy, "mail": brought });
+        self.ask(side, told).await.is_ok()
+    }
+
+    /// `later` was made from `earlier`, so that one sleeps and tells what it did meanwhile. Answers
+    /// whether anything of that isn't known to be done.
     async fn overrule(&self, side: Side, earlier: &Value, there: &Value, later: &Value) -> bool {
         let mut to = later.clone();
         to["serverId"] = there["serverId"].clone();
@@ -433,7 +466,10 @@ where
             "projectId": earlier["projectId"], "sessionId": earlier["sessionId"],
             "winner": later["id"], "winnerLine": later["line"], "to": to,
         });
-        is_missing(&(self.ask)(side, step).await)
+        match (self.ask)(side.clone(), step).await {
+            Ok(_) => !self.tell_what_it_did(side, &earlier["id"]).await,
+            answer => is_missing(&answer),
+        }
     }
 }
 

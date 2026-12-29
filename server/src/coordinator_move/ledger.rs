@@ -22,7 +22,8 @@
 //! and worked on, would count as the older copy of the one the user started meanwhile, and be put
 //! to sleep without a question ([`Lineage::follows`]).
 //!
-//! `overruled`: this computer's copy lost against another one.
+//! `overruled`: this computer's copy lost against another one, and hands over what it was told and
+//! did (afterwards.rs).
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};

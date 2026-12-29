@@ -542,6 +542,70 @@ fn a_copy_that_lost_takes_no_message_and_gives_its_pages_away() {
     assert_eq!(new.queued(&key(&there)), ["What about the door?"]);
 }
 
+#[test]
+fn what_the_other_copy_did_meanwhile_reaches_the_one_the_user_started() {
+    let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
+    let here = old.with_coordinator();
+    let parcel = old.pack(&here, &new);
+    let there = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &there).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    let there = key(&there);
+    // The new computer is away and works on; the user starts it here again.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    durable::write(&old.db(), |step| ledger::force(step, &parcel.move_id)).expect("forced");
+    new.work(&there, json!({ "op": "add", "title": "Order the hinges" }));
+    new.queue(&there, "The hinges are blue");
+    let helper = new.chat("Hinges", json!({ "agentName": "claude" }));
+    link_thread(
+        &new.db(),
+        &helper.0,
+        &helper.1,
+        &there.0,
+        &there.1,
+        "Hinges",
+    )
+    .expect("worker");
+
+    // Both are connected again.
+    let winner = ledger::Lineage::here(&old.db(), old.id(), &here).expect("copy");
+    assert!(winner.line.contains(&parcel.move_id), "the later one");
+    let mut to = place(&json!({}));
+    to.server_id = "S1a".into();
+    (to.project_id, to.session_id) = here.clone();
+    let sleeps = || leaving::put_to_sleep(&new.state, &new.db(), &there, &winner, &to);
+    sleeps().expect("asleep");
+    sleeps().expect("twice is the same as once");
+    assert!(!new.may_start(&there) && old.may_start(&here));
+    assert_eq!(afterwards::waiting(&new.db()).expect("list").len(), 1);
+
+    // The connection breaks before it is confirmed, so it is brought twice.
+    bring(&new, &old, &parcel.move_id).expect("brought");
+    bring(&new, &old, &parcel.move_id).expect("brought again");
+    let queued = old.queued(&here);
+    assert_eq!(queued.len(), 3, "{queued:?}");
+    assert_eq!(queued[0], "What about the door?", "it waited at both");
+    for named in ["\"Order the hinges\"", "Hinges", "Don't do it again"] {
+        assert!(queued[1].contains(named), "{named} in {}", queued[1]);
+    }
+    assert!(!queued[1].contains("Paint the door"), "that isn't new");
+    assert_eq!(queued[2], "The hinges are blue");
+    let led = coordinators::list_remote_threads(&old.db()).expect("workers");
+    assert!(led.iter().any(|worker| worker.key.2 == helper.1));
+
+    // One more came in between: it isn't over.
+    let (mut ids, _) = bring(&new, &old, &parcel.move_id).expect("brought");
+    new.queue(&there, "And one is missing");
+    let error = afterwards::told(&new.db(), &parcel.move_id, &ids).expect_err("not all of it");
+    assert_eq!(error.code, leaving::MAIL_WAITS_CODE);
+    ids = bring(&new, &old, &parcel.move_id).expect("brought").0;
+    assert_eq!(old.queued(&here)[3..], ["And one is missing"]);
+    afterwards::told(&new.db(), &parcel.move_id, &ids).expect("told");
+    assert!(afterwards::waiting(&new.db()).expect("list").is_empty());
+    let (ids, _) = (bring(&new, &old, &parcel.move_id)).unwrap_or_default();
+    assert!(ids.is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_goes_through_after_a_start_ended_the_move() {
     let old = Computer::new("S1a");
@@ -573,10 +637,17 @@ fn a_computer_that_lost_everything_gets_it_again_as_the_same_chat() {
     new.project = there.project_id.clone();
     let folder = new.state.paths.app_data_dir.join("shop");
     std::fs::create_dir_all(&folder).expect("folder");
-    let row = params(json!({ "projectId": new.project, "name": "Shop", "path": folder }));
-    DomainRepository::new(&new.db(), "S2b")
+    let row = params(json!({ "name": "Shop", "path": folder }));
+    let made = DomainRepository::new(&new.db(), "S2b")
         .create_project(&row)
         .expect("project");
+    let made = made["projectId"].as_str().expect("id");
+    new.db()
+        .execute(
+            "UPDATE projects SET projectId = ?1 WHERE projectId = ?2",
+            [there.project_id.as_str(), made],
+        )
+        .expect("the id it had");
     let again = leaving::pack_again(&old.state, &old.db(), &parcel.move_id).expect("again");
     let receive =
         |chat: &str| arriving::receive(&new.state, again["pack"].clone(), &new.project, Some(chat));
@@ -612,6 +683,8 @@ fn asks(on: &Computer, level: &str) {
     let settings = json!({
         "agentPermissionLevel": level,
         "agentPermissionLevelConfirmedAt": "2026-12-29T00:00:00Z",
+        // Set together with the level; off, it takes Skip permissions back.
+        "agentAcceptAllEnabled": level == "skip-permissions",
     });
     std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
     std::fs::write(path, settings.to_string()).expect("settings");

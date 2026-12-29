@@ -60,7 +60,16 @@ impl<R> Listed<R> {
 /// Whether anything between the two may have to be done, with `old` the one a coordinator leaves.
 fn is_something<R>(old: &Listed<R>, new: &Listed<R>) -> bool {
     let copies = |of: &Listed<R>| of.rows("copies").next().is_some();
-    old.has("released", new) || new.has("received", old) || (copies(old) && copies(new))
+    // A copy that sleeps and hasn't told yet what it did.
+    let tells = |of: &Listed<R>, other: &Listed<R>| {
+        of.rows("asleep")
+            .any(|row| row["other"]["serverId"].as_str() == Some(other.server_id()))
+    };
+    old.has("released", new)
+        || new.has("received", old)
+        || (copies(old) && copies(new))
+        || tells(old, new)
+        || tells(new, old)
 }
 
 /// Answers whether something is left for another time. A computer that gives no answer now, as right
@@ -250,6 +259,9 @@ mod tests {
             &nothing(),
             &listed("S1a", row("received", "S2b"), json!([]))
         ));
+        let mut asleep = nothing();
+        asleep.list["asleep"] = json!([{ "id": "a", "other": { "serverId": "S1a" } }]);
+        assert!(is_something(&listed("S1a", json!([]), json!([])), &asleep));
         let copy = || json!([{ "id": "a", "line": [] }]);
         assert!(is_something(
             &listed("S1a", json!([]), copy()),

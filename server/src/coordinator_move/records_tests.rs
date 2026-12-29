@@ -117,7 +117,14 @@ fn a_whole_one(db: &Connection, key: &Key) {
             json!({ format!("{}:{}", key.0, key.1): "then" }),
         ),
     ] {
-        write_metadata(db, &row, &value.to_string()).expect("metadata");
+        // The last two are rows that all chats share.
+        let mut all = coordinators::read_metadata(db, &row).expect("metadata");
+        let all_of_them = all.as_object_mut().expect("entries");
+        match value {
+            Value::Object(entries) => all_of_them.extend(entries),
+            list => all = list,
+        }
+        write_metadata(db, &row, &all.to_string()).expect("metadata");
     }
 }
 
@@ -389,7 +396,12 @@ fn every_metadata_row_of_a_coordinator_goes_along_or_says_why_not() {
         }
     }
     let mut found = std::collections::BTreeSet::new();
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // The crate's own folder, or the one below it for the crate that holds these sources.
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = [package.join("src"), package.join("../src")]
+        .into_iter()
+        .find(|folder| folder.join("coordinator_move").is_dir())
+        .expect("the sources");
     texts(&source, &mut found);
     assert!(found.contains("coordinatorDrift"), "{found:?}");
     let known: Vec<&str> = OWN

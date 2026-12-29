@@ -193,13 +193,14 @@ mod tests {
     use super::*;
 
     /// Requests that name a coordinator and change nothing it keeps.
-    const OTHERS: [(&str, &str); 6] = [
+    const OTHERS: [(&str, &str); 7] = [
         ("/api/coordinatorMove", "the move itself"),
         ("/api/coordinatorThreadTitleReminder", "only answers a text"),
         ("/api/coordinatorWorkMenu", "the project's, which stays"),
         ("/api/copyCoordinatorSettings", "the project's, which stays"),
         ("/api/setCoordinatorSettings", "the project's, which stays"),
         ("/api/openCoordinatorThread", "only shows it"),
+        ("/api/openCoordinatorsV2NumbersPage", "only shows a page"),
     ];
 
     #[test]

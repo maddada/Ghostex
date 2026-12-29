@@ -12,7 +12,8 @@ use serde_json::{json, Map, Value};
 use super::ledger::{self, Incoming, Lineage, Move, Place, State, With};
 use super::parcel::{self, Contents, Parcel};
 use super::records::Records;
-use super::{durable, internal, refuse, workers, Key, Result};
+use super::workers::{self, Worker};
+use super::{durable, internal, refuse, Key, Result};
 use crate::acp::AcpApprovalLevel;
 use crate::agents::{self, object_field};
 use crate::coordinators::{self, Allowed};
@@ -265,9 +266,13 @@ pub(super) fn deliver(
             let before = had["typed"].as_str().or(message["insteadOf"].as_str());
             type_on(step, &key, text, before)?;
             had["typed"] = json!(text);
-        } else {
+        } else if message["unlessThere"] != true || !waits(step, &key, text)? {
             let paused = message["paused"] == true;
             put_in_queue(Some(&state.paths), step, &key, text, &images, paused)?;
+        }
+        if let Some(workers) = message.get("workers") {
+            let workers: Vec<Worker> = serde_json::from_value(workers.clone()).map_err(internal)?;
+            workers::link_here(step, &state.metadata.server_id, &key, &workers)?;
         }
         had[id] = json!(true);
         coordinators::write_metadata(step, &got, &had)?;
@@ -278,6 +283,11 @@ pub(super) fn deliver(
     }
     crate::session_chat_queue_runtime::kick_session_chat_queue();
     Ok(json!({ "delivered": id }))
+}
+
+fn waits(db: &Connection, key: &Key, text: &str) -> Result<bool> {
+    let queue = crate::session_chat_queue::read_snapshot(db, &key.0, &key.1)?.queue;
+    Ok(queue.iter().any(|prompt| prompt.text == text))
 }
 
 /// Puts one message at the end of the coordinator's queue here. One the user paused stays so, in
