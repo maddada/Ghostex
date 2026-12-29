@@ -26,6 +26,8 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a failed `tools/list` waits before a read tries again on its own.
 const LIST_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// How long agents' tool lists wait for Composio's.
+const AGENTS_WAIT: Duration = Duration::from_secs(10);
 
 fn hidden(name: &str) -> bool {
     HIDDEN_TOOLS.iter().any(|hidden| name.contains(hidden))
@@ -148,7 +150,14 @@ pub(crate) fn mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
         return Vec::new();
     }
     if list_due(paths, workspace) {
-        let _ = refresh(paths, workspace);
+        // The other connectors' tools wait for this. A list that comes later announces itself.
+        let (done, finished) = std::sync::mpsc::channel();
+        let (paths, workspace) = (paths.clone(), workspace.to_string());
+        std::thread::spawn(move || {
+            let _ = refresh(&paths, &workspace);
+            let _ = done.send(());
+        });
+        let _ = finished.recv_timeout(AGENTS_WAIT);
     }
     with_live(paths, workspace, |live| {
         live.tools

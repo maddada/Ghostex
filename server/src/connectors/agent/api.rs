@@ -18,6 +18,8 @@ use super::rules_by_app;
 
 /// How long a workspace's tool list is reused while nothing about its connectors changed.
 const TOOLS_FRESH_FOR: Duration = Duration::from_secs(60);
+/// How long a helper waits for a new read when no connector changed since the last one.
+const RENEW_WITHIN: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5_000 });
 /// How long `waitConnectorAgentTools` holds a request before answering anyway.
 const WAIT_AT_MOST: Duration = Duration::from_secs(4 * 60);
 
@@ -30,14 +32,20 @@ struct ToolLists {
 }
 
 impl ToolLists {
-    /// The kept tools, unless a connector changed after they were read and before `asked_at`.
-    fn fresh(&self, workspace: &str, asked_at: u64) -> Option<Vec<Value>> {
+    /// The kept tools and whether they are still new, unless a connector changed after they were
+    /// read and before `asked_at`.
+    fn kept(&self, workspace: &str, asked_at: u64) -> Option<(Vec<Value>, bool)> {
         self.kept
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(workspace)
-            .filter(|(read_at, at, _)| *read_at >= asked_at && at.elapsed() < TOOLS_FRESH_FOR)
-            .map(|(_, _, tools)| tools.clone())
+            .filter(|(read_at, _, _)| *read_at >= asked_at)
+            .map(|(_, at, tools)| (tools.clone(), at.elapsed() < TOOLS_FRESH_FOR))
+    }
+
+    fn fresh(&self, workspace: &str, asked_at: u64) -> Option<Vec<Value>> {
+        self.kept(workspace, asked_at)
+            .and_then(|(tools, fresh)| fresh.then_some(tools))
     }
 
     /// The tools kept for `workspace`, or what the blocking `read` finds. `None` when it panicked.
@@ -46,7 +54,9 @@ impl ToolLists {
     /// Every chat's helper asks at once after a start and after each change (about 140 here on
     /// 2026-12-29), and each asked Executor or the main computer itself, holding a blocking thread
     /// until it answered. One reads, the others wait for its answer without a thread. The read
-    /// keeps the turn even when the helper that started it gives up, so no second one starts.
+    /// keeps the turn even when the helper that started it gives up, so no second one starts. A
+    /// service that hangs must not hold up every chat: with nothing changed since the last read,
+    /// they get that one's tools after a few seconds.
     async fn get(
         &'static self,
         workspace: &str,
@@ -54,9 +64,27 @@ impl ToolLists {
         read: impl FnOnce() -> Vec<Value> + Send + 'static,
     ) -> Option<Vec<Value>> {
         let asked_at = revision();
-        if let Some(tools) = self.fresh(workspace, asked_at) {
-            return Some(tools);
+        let last = match self.kept(workspace, asked_at) {
+            Some((tools, true)) => return Some(tools),
+            Some((tools, false)) => Some(tools),
+            None => None,
+        };
+        let new = self.read_in_turn(workspace, asked_at, revision, read);
+        match last {
+            Some(last) => tokio::time::timeout(RENEW_WITHIN, new)
+                .await
+                .unwrap_or(Some(last)),
+            None => new.await,
         }
+    }
+
+    async fn read_in_turn(
+        &'static self,
+        workspace: &str,
+        asked_at: u64,
+        revision: fn() -> u64,
+        read: impl FnOnce() -> Vec<Value> + Send + 'static,
+    ) -> Option<Vec<Value>> {
         let turn = Arc::clone(
             self.reading
                 .lock()
@@ -327,5 +355,37 @@ mod tests {
         answer.send(()).unwrap();
         assert_eq!(next.await.unwrap(), Some(named("home")));
         assert_eq!(READS.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_service_that_hangs_holds_up_nobody_who_has_a_list() {
+        static READS: AtomicU64 = AtomicU64::new(0);
+        let lists = lists();
+        let old = Instant::now() - TOOLS_FRESH_FOR;
+        lists
+            .kept
+            .lock()
+            .unwrap()
+            .insert("home".to_string(), (1, old, named("last")));
+        let (open, never) = mpsc::channel::<()>();
+        let never = Arc::new(Mutex::new(never));
+        let ask = || {
+            let never = Arc::clone(&never);
+            lists.get(
+                "home",
+                || 1,
+                move || {
+                    READS.fetch_add(1, SeqCst);
+                    let _ = never.lock().unwrap().recv();
+                    named("new")
+                },
+            )
+        };
+        for _ in 0..2 {
+            let (one, other) = tokio::join!(ask(), ask());
+            assert_eq!((one, other), (Some(named("last")), Some(named("last"))));
+        }
+        assert_eq!(READS.load(SeqCst), 1);
+        drop(open);
     }
 }
