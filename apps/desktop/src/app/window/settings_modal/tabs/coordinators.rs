@@ -75,6 +75,8 @@ pub(crate) struct CoordinatorsTab {
     work_pickers: work_picker::WorkPickers,
     /// The last `/api/readCoordinatorSettings` answer.
     view: Option<Value>,
+    /// `view` is this visit's own answer, not what an earlier one read.
+    own_answer: bool,
     /// The computer the page shows (`None` is this computer) and its name.
     machine: Option<String>,
     machine_name: Option<String>,
@@ -142,7 +144,11 @@ impl CoordinatorsTab {
             let active = store.read(cx).active_tab() == SettingsTabId::Coordinators;
             if active && !page.was_active {
                 machine_picker::request_machine_states(&page.store, cx);
+                page.own_answer = false;
                 page.reload(cx);
+            }
+            if !active && page.was_active {
+                page.leave_copy();
             }
             page.was_active = active;
             cx.notify();
@@ -166,6 +172,7 @@ impl CoordinatorsTab {
             copy: Default::default(),
             work_pickers,
             view: last_answer(PAGE, None, "setup"),
+            own_answer: false,
             machine: None,
             machine_name: None,
             error: None,
@@ -259,9 +266,14 @@ impl CoordinatorsTab {
                         Ok(answer) => {
                             keep_answer(PAGE, machine.as_deref(), "setup", answer.clone());
                             page.view = Some(answer);
+                            page.own_answer = true;
                             page.error = None;
                         }
                         Err(error) => {
+                            // An earlier visit's setup makes way for the error: it may be old.
+                            if read && !page.own_answer {
+                                page.view = None;
+                            }
                             page.error = Some(error);
                             if !read {
                                 page.reload(cx);
@@ -323,6 +335,7 @@ impl CoordinatorsTab {
         }
         self.machine = machine.clone();
         self.view = last_answer(PAGE, machine.as_deref(), "setup");
+        self.own_answer = false;
         self.error = None;
         self.reset_copy();
         for picker in self.work_pickers.clone() {
