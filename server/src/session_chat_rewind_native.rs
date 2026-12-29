@@ -450,7 +450,7 @@ async fn ensure_connected(
         crate::acp::startup_error::clear(&pid, &sid);
         match outcome {
             crate::session_chat_send_wake::WakeOutcome::Woke => {
-                crate::pi_chat_channel::close_for_session(&pid, &sid);
+                crate::pi_chat_channel::forget_for_session(&pid, &sid);
             }
             crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
             crate::session_chat_send_wake::WakeOutcome::Blocked(reason) => {
@@ -469,8 +469,9 @@ async fn ensure_connected(
         match crate::session_chat_send_wake::wake_session(state, &pid, &sid).await {
             crate::session_chat_send_wake::WakeOutcome::Woke => {
                 // Teardown is over once wake finishes; forget any unbanned dying channel (e.g.
-                // from an internal cycle) without banning so only a live host reconnects.
-                crate::pi_chat_channel::close_for_session(&pid, &sid);
+                // from an internal cycle) without banning or clearing a startup error the new
+                // host may already have reported.
+                crate::pi_chat_channel::forget_for_session(&pid, &sid);
             }
             crate::session_chat_send_wake::WakeOutcome::AlreadyWaking => {}
             crate::session_chat_send_wake::WakeOutcome::Blocked(reason) => {

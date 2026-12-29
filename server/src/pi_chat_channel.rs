@@ -140,20 +140,34 @@ pub(crate) fn mark_approval_sync_needed(project_id: &str, session_id: &str) {
 }
 
 /// Immediately drop any cached chat channel for `(project_id, session_id)` WITHOUT banning its
+/// instance or clearing `startup_error` (used after a wake so a startup error reported by the new
+/// host while wake was returning stays visible).
+pub(crate) fn forget_for_session(project_id: &str, session_id: &str) {
+    close_session_channel(project_id, session_id, false, false);
+}
+
+/// Immediately drop any cached chat channel for `(project_id, session_id)` WITHOUT banning its
 /// instance, so a healthy live host reconnects on its very next poll.
 pub(crate) fn close_for_session(project_id: &str, session_id: &str) {
-    close_session_channel(project_id, session_id, false);
+    close_session_channel(project_id, session_id, false, true);
 }
 
 /// Immediately drop any cached chat channel for `(project_id, session_id)` after its host process
 /// was actually stopped (non-declined sleep/kill/transition) and briefly reject polls from that
 /// exact dying instance so a final in-flight poll cannot re-register the dead host.
 pub(crate) fn close_and_ban_for_session(project_id: &str, session_id: &str) {
-    close_session_channel(project_id, session_id, true);
+    close_session_channel(project_id, session_id, true, true);
 }
 
-fn close_session_channel(project_id: &str, session_id: &str, ban_instance: bool) {
-    crate::acp::startup_error::clear(project_id, session_id);
+fn close_session_channel(
+    project_id: &str,
+    session_id: &str,
+    ban_instance: bool,
+    clear_startup_error: bool,
+) {
+    if clear_startup_error {
+        crate::acp::startup_error::clear(project_id, session_id);
+    }
     crate::acp::channel::invalidate_channel_state(project_id, session_id);
     let target = key(project_id, session_id);
     // Remove the channel and record the banned instance atomically under the `CHANNELS` lock so a
