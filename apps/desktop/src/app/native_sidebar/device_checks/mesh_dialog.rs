@@ -195,6 +195,7 @@ impl GhostexGpuiApp {
         panel.notice.clear();
         let focus = panel.focus.get_or_insert_with(|| cx.focus_handle());
         window.focus(focus, cx);
+        self.native_sidebar.checks.notice = None;
         cx.notify();
         if let Some(new) = leaves {
             self.read_whom_it_leaves(new, cx);

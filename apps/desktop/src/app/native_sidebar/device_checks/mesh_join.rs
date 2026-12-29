@@ -257,6 +257,11 @@ impl GhostexGpuiApp {
                         off.extend(went_off.iter().cloned());
                     }
                 }
+                if joined.iter().any(|j| matches!(j.done, Ok(Came::In(_)))) {
+                    // "Removed …" may be about the one that is back now.
+                    app.native_sidebar.checks.notice = None;
+                    app.recheck_remote_after_pairing(cx);
+                }
                 if let Ok(answer) = &answer {
                     app.connect_window_easy(answer.easy_pick(), cx);
                 }
