@@ -129,10 +129,12 @@ fn default_text(key: &str) -> String {
 
 fn format_activity_line(activity: &Value) -> String {
     let runs = activity["runsToday"].as_u64().unwrap_or(0);
+    // Broadcast mode masks what the error says.
     let last_error = activity["lastError"]
         .as_str()
         .map(str::trim)
-        .filter(|text| !text.is_empty());
+        .filter(|text| !text.is_empty())
+        .map(crate::app::screenshot_mode::mask_for_screen);
     let last_error_job = activity["lastErrorJob"]
         .as_str()
         .map(str::trim)

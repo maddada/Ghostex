@@ -78,14 +78,19 @@ impl AutopilotTab {
                 p,
                 Some(ListItemStatus::Warning),
                 None,
-                format!("{} ({})", text(&parked, "title"), text(&parked, "project")),
+                // Broadcast mode masks these as it does in the log.
+                crate::app::screenshot_mode::masked_string(format!(
+                    "{} ({})",
+                    text(&parked, "title"),
+                    text(&parked, "project")
+                )),
                 Some(
                     div()
-                        .child(format!(
+                        .child(crate::app::screenshot_mode::masked_string(format!(
                             "{} · {}",
                             text(&parked, "note"),
                             when(parked["at"].as_str())
-                        ))
+                        )))
                         .into_any_element(),
                 ),
                 None,
