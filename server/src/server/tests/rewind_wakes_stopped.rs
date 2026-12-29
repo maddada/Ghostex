@@ -1110,10 +1110,10 @@ async fn late_rewind_failure_pauses_sending_row_and_never_reaches_host() {
         .unwrap();
         db.execute(
             "UPDATE session_chat_queued_prompts SET state = 'sending' WHERE promptId = ?1",
-            rusqlite::params![prompt.prompt_id],
+            rusqlite::params![prompt.id],
         )
         .unwrap();
-        prompt.prompt_id
+        prompt.id
     };
 
     // Simulate `deliver_session_chat_queued_prompt` returning the row to `queued` on `agentBusy`
