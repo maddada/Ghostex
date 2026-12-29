@@ -147,10 +147,12 @@ fn effective_presence(check: &AutoInstallCheck) -> (Use, Option<i64>, bool) {
 /// "available"`) and again right before restarting once the download finishes (`phase == "ready"`,
 /// while the app holds before relaunch). It never restarts while an agent works, text is typed, a
 /// voice call or dictation runs, or someone controls this computer via Remote screen. Freefall and
-/// an open Remote screen viewer window also wait unless the screen has been locked or asleep for
-/// `OPEN_SURFACE_MAX_WAIT_MS` (2 hours), so leaving either on never blocks updates forever. An
-/// open card, Live page, question or pop-up waits while the screen is awake, up to 2 hours, and
-/// installs immediately once the screen is locked or asleep. When OS input cannot be read
+/// an open Remote screen viewer window wait while the screen stays awake (and while locked/asleep
+/// for less than 2 hours) and yield once the screen has been locked or asleep for
+/// `OPEN_SURFACE_MAX_WAIT_MS` (2 hours); on a machine whose display never sleeps or locks, leaving
+/// either open continues to hold automatic updates. An open card, Live page, question or pop-up
+/// waits while the screen is awake, up to 2 hours, and installs immediately once the screen is
+/// locked or asleep. When OS input cannot be read
 /// (`Use::NotSure`, or a reading older than 30 s), the check falls back to Ghostex's own
 /// interaction clock (`appIdleMs` / `appUptimeMs` / `local_client_active`) and the same 2-hour cap
 /// so those machines still receive updates once left idle. Manual updates (`start_install(state,

@@ -49,6 +49,7 @@ enum {
   GhostexGpuiSparkleUnattendedInstalling = 4,
   GhostexGpuiSparkleUnattendedEnded = 5,
   GhostexGpuiSparkleUnattendedReady = 6,
+  GhostexGpuiSparkleUnattendedCleared = 7,
 };
 /* SPUUserUpdateChoiceInstall in Sparkle 2's SPUUserUpdateChoice. */
 static const NSInteger GhostexGpuiSparkleChoiceInstall = 1;
@@ -561,9 +562,17 @@ void GhostexGpuiSparkleCheckForUpdates(void) {
         void (^held)(NSInteger) = gGhostexGpuiSparkleHeldReply;
         gGhostexGpuiSparkleHeldReply = nil;
         gGhostexGpuiSparkleAutoHold = NO;
-        GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedInstalling,
+        gGhostexGpuiSparkleUnattended = NO;
+        GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedCleared,
                                          nil);
-        held(GhostexGpuiSparkleChoiceInstall);
+        SEL sel = @selector(showReadyToInstallAndRelaunch:);
+        IMP superImp = GhostexGpuiSparkleSuperIMP(sel);
+        if (superImp != NULL && gGhostexGpuiSparkleUserDriver != nil) {
+          ((void (*)(id, SEL, id))superImp)(gGhostexGpuiSparkleUserDriver, sel,
+                                            held);
+        } else {
+          held(GhostexGpuiSparkleChoiceInstall);
+        }
         return;
       }
       if (gGhostexGpuiSparkleUpdater == nil) {

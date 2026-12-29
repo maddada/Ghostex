@@ -157,7 +157,10 @@ impl GhostexGpuiApp {
                     // A Linux package: its command and release page (server/src/app_update/linux_install.rs).
                     item.insert("note".into(), json!(text(status, "unsupportedReason")));
                     item.insert("linuxUpdate".into(), status["linuxUpdate"].clone());
-                } else if available && status["phase"] == "ready" {
+                } else if available
+                    && status["phase"] == "ready"
+                    && status["autoUpdate"] == true
+                {
                     item.insert(
                         "note".into(),
                         json!("Downloaded; waits until you're away. Agents keep running."),

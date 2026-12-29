@@ -462,6 +462,9 @@ impl GhostexGpuiApp {
                             .filter(|asset| asset.Version == update.version());
                         this.windows_update = Some(update);
                         this.windows_ready_update = ready_update;
+                        super::app_update_remote_control::sync_windows_ready_update(
+                            this.windows_ready_update.is_some(),
+                        );
                         this.set_gpui_update_available(true, cx);
                         if super::app_update_remote_control::REMOTE_INSTALL_REQUESTED
                             .load(Ordering::Acquire)
@@ -485,6 +488,7 @@ impl GhostexGpuiApp {
                     Ok(windows_updater::WindowsUpdateCheck::NoUpdateAvailable) => {
                         this.windows_update = None;
                         this.windows_ready_update = None;
+                        super::app_update_remote_control::sync_windows_ready_update(false);
                         this.set_gpui_update_available(false, cx);
                         super::app_update_remote_control::note_remote_install_failed(
                             "Ghostex is already up to date.",
@@ -622,6 +626,9 @@ impl GhostexGpuiApp {
                             match result {
                                 Ok(asset) => {
                                     this.windows_ready_update = Some(asset);
+                                    super::app_update_remote_control::sync_windows_ready_update(
+                                        true,
+                                    );
                                     this.set_gpui_update_available(true, cx);
                                     if super::app_update_remote_control::REMOTE_INSTALL_REQUESTED
                                         .load(Ordering::Acquire)

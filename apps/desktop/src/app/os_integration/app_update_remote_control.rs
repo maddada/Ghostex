@@ -24,6 +24,11 @@ pub(crate) static REMOTE_INSTALL_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// An automatic install is downloading first and must hold before restarting so gxserver can
 /// re-check that nobody came back during the download. Cleared if manual Update now is pressed.
 pub(crate) static AUTO_INSTALL_HOLD: AtomicBool = AtomicBool::new(false);
+/// Mirrors whether the lead window currently holds a downloaded Windows update matching the latest
+/// version (`windows_ready_update.is_some()`), so `phase: "ready"` and `autoHold` stay accurate
+/// even when a newer version replaces a held one or a non-lead window answers `appUpdate`.
+#[cfg(target_os = "windows")]
+static WINDOWS_READY_PRESENT: AtomicBool = AtomicBool::new(false);
 
 /// How long a requested check reads as `checking` unless its answer arrives sooner.
 const CHECK_PHASE_LIMIT: Duration = Duration::from_secs(20);
@@ -69,7 +74,25 @@ pub(crate) fn note_update_check_finished() {
 }
 
 /// A remote install ended without restarting: say why to whoever asks next.
+/// Ignores background check errors while an automatic update is held at ready (`ready_waiting`).
 pub(crate) fn note_remote_install_failed(message: impl Into<String>) {
+    if !REMOTE_INSTALL_REQUESTED.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    AUTO_INSTALL_HOLD.store(false, Ordering::Release);
+    let message = message.into();
+    with_track(|track| {
+        track.error = Some((message, Instant::now()));
+        track.installing = false;
+        track.downloaded = false;
+        track.ready_waiting = false;
+        track.checking_since = None;
+    });
+}
+
+/// Sparkle's own unattended session failed (including while an automatic update was held ready).
+#[cfg(target_os = "macos")]
+pub(crate) fn note_sparkle_unattended_failed(message: impl Into<String>) {
     AUTO_INSTALL_HOLD.store(false, Ordering::Release);
     let was_requested = REMOTE_INSTALL_REQUESTED.swap(false, Ordering::AcqRel);
     let was_ready = with_track(|track| track.ready_waiting);
@@ -120,10 +143,22 @@ pub(crate) fn note_auto_install_ready() {
         });
 }
 
-/// Clears any held automatic update state when a manual restart runs directly in the app.
+/// Records whether the lead window currently has a matching downloaded Windows update ready.
+/// Clears any held-ready state whenever the ready update disappears (e.g. a newer release came out).
 #[cfg(target_os = "windows")]
+pub(crate) fn sync_windows_ready_update(present: bool) {
+    WINDOWS_READY_PRESENT.store(present, Ordering::Release);
+    if !present {
+        with_track(|track| track.ready_waiting = false);
+    }
+}
+
+/// Clears any held automatic update state when a manual restart or interactive Sparkle dialog
+/// takes over directly in the app.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(crate) fn clear_auto_install_ready() {
     AUTO_INSTALL_HOLD.store(false, Ordering::Release);
+    REMOTE_INSTALL_REQUESTED.store(false, Ordering::Release);
     with_track(|track| track.ready_waiting = false);
 }
 
@@ -246,6 +281,8 @@ impl GhostexGpuiApp {
         let (supported, unsupported_reason) = self.app_update_support();
         let available_version = self.app_update_available_version();
         let available = self.update_available || available_version.is_some();
+        #[cfg(target_os = "windows")]
+        let ready_waiting = ready_waiting && WINDOWS_READY_PRESENT.load(Ordering::Acquire);
         let phase = if installing {
             "installing"
         } else if self.update_downloading {
@@ -425,9 +462,10 @@ impl GhostexGpuiApp {
                 .unwrap_or("This Ghostex build cannot update itself.")
                 .to_string());
         }
-        let already_ready = with_track(|track| track.ready_waiting);
         #[cfg(target_os = "windows")]
-        let already_ready = already_ready || self.windows_ready_update.is_some();
+        let already_ready = WINDOWS_READY_PRESENT.load(Ordering::Acquire);
+        #[cfg(not(target_os = "windows"))]
+        let already_ready = with_track(|track| track.ready_waiting);
         if self.update_downloading && !REMOTE_INSTALL_REQUESTED.load(Ordering::Acquire) {
             return Err(
                 "An update is already downloading on this computer; finish it there.".to_string(),
@@ -453,16 +491,21 @@ impl GhostexGpuiApp {
             with_track(|track| track.ready_waiting = false);
         }
         if !self.forward_to_lead_window(cx, move |app, _window, cx| {
-            app.run_remote_update_install(hold_at_ready, cx)
+            app.run_remote_update_install(auto, hold_at_ready, cx)
         }) {
-            self.run_remote_update_install(hold_at_ready, cx);
+            self.run_remote_update_install(auto, hold_at_ready, cx);
         }
         Ok(hold_at_ready)
     }
 
     /// Sparkle's standard flow with the update-found and ready-to-install answers given for the user (`GhostexGpuiSparkleInstallUnattended`).
     #[cfg(target_os = "macos")]
-    fn run_remote_update_install(&mut self, hold_at_ready: bool, _cx: &mut gpui::Context<Self>) {
+    fn run_remote_update_install(
+        &mut self,
+        _auto: bool,
+        hold_at_ready: bool,
+        _cx: &mut gpui::Context<Self>,
+    ) {
         let hold = i32::from(hold_at_ready);
         match unsafe { crate::app::helpers::GhostexGpuiSparkleInstallUnattended(hold) } {
             1 => {}
@@ -475,18 +518,25 @@ impl GhostexGpuiApp {
 
     /// The Windows dialog's steps without the dialog: check if needed, download, then either hold
     /// at ready (automatic) or restart and apply (manual / after fresh away check).
+    /// Always re-checks `self.windows_ready_update` on the lead window so a stale ready state that
+    /// was replaced by a newer version always downloads with `AUTO_INSTALL_HOLD = auto`.
     #[cfg(target_os = "windows")]
-    fn run_remote_update_install(&mut self, hold_at_ready: bool, cx: &mut gpui::Context<Self>) {
+    fn run_remote_update_install(
+        &mut self,
+        auto: bool,
+        _hold_at_ready: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if self.windows_ready_update.is_some() {
-            if hold_at_ready {
-                note_auto_install_ready();
-            } else {
-                self.restart_for_remote_windows_update(cx);
-            }
-        } else if self.windows_update.is_some() {
-            self.download_windows_update(cx);
+            AUTO_INSTALL_HOLD.store(false, Ordering::Release);
+            self.restart_for_remote_windows_update(cx);
         } else {
-            self.begin_windows_update_check(false, cx);
+            AUTO_INSTALL_HOLD.store(auto, Ordering::Release);
+            if self.windows_update.is_some() {
+                self.download_windows_update(cx);
+            } else {
+                self.begin_windows_update_check(false, cx);
+            }
         }
     }
 
@@ -504,7 +554,12 @@ impl GhostexGpuiApp {
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    fn run_remote_update_install(&mut self, _hold_at_ready: bool, _cx: &mut gpui::Context<Self>) {
+    fn run_remote_update_install(
+        &mut self,
+        _auto: bool,
+        _hold_at_ready: bool,
+        _cx: &mut gpui::Context<Self>,
+    ) {
         note_remote_install_failed(
             "Linux updates come from the package you installed Ghostex with.",
         );
