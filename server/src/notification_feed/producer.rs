@@ -11,9 +11,10 @@ use crate::storage::open_gxserver_database_with_busy_timeout;
 use super::api::broadcast_notification_feed_changed;
 use super::body::last_assistant_message_words;
 use super::store::{
-    bounded_notification_body, insert_notification_feed_row, mark_session_notifications_read,
-    notification_agent_icon, NewNotificationFeedRow, NOTIFICATION_FEED_KIND_BELL,
-    NOTIFICATION_FEED_KIND_FINISHED, NOTIFICATION_FEED_KIND_NEEDS_INPUT,
+    bounded_notification_body, insert_notification_feed_row, mark_event_notifications_read,
+    mark_session_notifications_read, notification_agent_icon, NewNotificationFeedRow,
+    NOTIFICATION_FEED_KIND_BELL, NOTIFICATION_FEED_KIND_FINISHED,
+    NOTIFICATION_FEED_KIND_NEEDS_INPUT,
 };
 
 pub(super) const OBSERVER_BUSY_TIMEOUT: Duration = Duration::from_millis(2_000);
@@ -83,12 +84,13 @@ pub(crate) fn observe_agent_activity_result(
         )
         && next != "attention"
         && activity.get("isAcknowledged").and_then(Value::as_bool) == Some(true);
-    // A stopped turn may have held the unread row of the answer before it
-    // (coordinators/unread_answer.rs).
-    let stopped = previous == "working"
-        && next == "idle"
-        && activity.get("userInterrupted").and_then(Value::as_bool) == Some(true);
-    if !entered_attention && !left_attention && !explicitly_acknowledged && !stopped {
+    if let Some(event) = result
+        .get("session")
+        .and_then(|session| crate::coordinators::seen_with_turn_end(session, previous, next))
+    {
+        read_event_rows(state, event);
+    }
+    if !entered_attention && !left_attention && !explicitly_acknowledged {
         return;
     }
     let Some(session) = result
@@ -539,9 +541,12 @@ pub(super) fn session_row_heading(
     Ok((title, subtitle))
 }
 
-/// Marks the session's rows read, as looking at the chat does.
-pub(crate) fn read_rows_of(state: &AppState, session_id: &str) {
-    if record_attention_left(state, session_id, false).is_ok_and(|changed| changed) {
+/// Marks the rows of one finished turn read.
+pub(crate) fn read_event_rows(state: &AppState, event_id: &str) {
+    let changed = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
+        .ok()
+        .and_then(|db| mark_event_notifications_read(&db, event_id).ok());
+    if changed.is_some_and(|changed| changed > 0) {
         broadcast_notification_feed_changed(state);
     }
 }

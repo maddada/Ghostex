@@ -1144,8 +1144,8 @@ fn note_send_over_unread_answer(
     let session = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
         .get_session(project_id, session_id);
     if let Ok(Some(session)) = session {
-        if crate::coordinators::note_send(&db, &session, text, users) {
-            crate::notification_feed::producer::read_rows_of(state, session_id);
+        if let Some(seen) = crate::coordinators::note_send(&db, &session, text, users) {
+            crate::notification_feed::producer::read_event_rows(state, &seen);
         }
     }
 }
