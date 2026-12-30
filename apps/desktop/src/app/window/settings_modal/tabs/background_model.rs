@@ -140,10 +140,12 @@ fn activity_hint(activity: Option<&Value>, failed: bool) -> String {
 
 fn format_activity_line(activity: &Value) -> String {
     let runs = activity["runsToday"].as_u64().unwrap_or(0);
+    // Broadcast mode masks what the error says.
     let last_error = activity["lastError"]
         .as_str()
         .map(str::trim)
-        .filter(|text| !text.is_empty());
+        .filter(|text| !text.is_empty())
+        .map(crate::app::screenshot_mode::mask_for_screen);
     let last_error_job = activity["lastErrorJob"]
         .as_str()
         .map(str::trim)
@@ -175,7 +177,10 @@ fn format_test_outcome(outcome: &TestOutcome) -> String {
                 format!("Working · {secs:.1}s")
             }
         }
-        TestOutcome::Err(error) => format!("Test failed: {error}"),
+        TestOutcome::Err(error) => format!(
+            "Test failed: {}",
+            crate::app::screenshot_mode::mask_for_screen(error)
+        ),
     }
 }
 
@@ -680,7 +685,7 @@ impl BackgroundModelTab {
 
                 let mut model_hints: Vec<String> = Vec::new();
                 if let Some(error) = self.picker_error.clone() {
-                    model_hints.push(error);
+                    model_hints.push(crate::app::screenshot_mode::masked_string(error));
                 } else if let Some(outcome) = self.test_result.as_ref() {
                     model_hints.push(format_test_outcome(outcome));
                 } else if let Some(fallback) = fallback_message {

@@ -11,10 +11,11 @@ use serde_json::{Map, Value};
 
 use crate::effect::Effect;
 use crate::session::constants::{
-    not_found_retry_delay_ms, resync_retry_delay_ms, unreachable_retry_delay_ms,
-    LIGHT_SEED_GRACE_MS, MAX_RESYNC_FOLLOW_UPS, NOT_FOUND_RETRY_WINDOW_MS, PAGE, READ_TIMEOUT_MS,
-    RESYNC_FOLLOW_UP_DELAY_MS, TIMER_LIGHT_SEED_FALLBACK, TIMER_READ_DEADLINE,
-    TIMER_RESYNC_FOLLOW_UP, TIMER_RESYNC_RETRY, TIMER_SEED_RETRY,
+    not_found_retry_delay_ms, resync_retry_delay_ms, spread_ms, unreachable_retry_delay_ms,
+    LIGHT_SEED_GRACE_MS, MAX_RESYNC_FOLLOW_UPS, NOT_FOUND_RETRY_WINDOW_MS, PAGE, READ_ENDS_MS,
+    READ_TIMEOUT_MS, RESYNC_FOLLOW_UP_DELAY_MS, RESYNC_RETRY_MAX_DELAY_MS, SILENT_READ_STEP,
+    TIMER_LIGHT_SEED_FALLBACK, TIMER_READ_DEADLINE, TIMER_RESYNC_FOLLOW_UP, TIMER_RESYNC_RETRY,
+    TIMER_SEED_RETRY,
 };
 use crate::state::{ChatContext, ChatState, OutstandingRead, ReadKind};
 use crate::wire::ChatRpcMethod;
@@ -118,24 +119,50 @@ fn issue_read_sized(
     }
 }
 
-/// Wakes the core when the oldest read in flight hits its deadline.
-///
-/// The deadline does not cancel the request, it settles the state machine: a read that never
-/// resolves would otherwise pin the resync flight and freeze every later gap verdict.
-pub fn arm_read_deadline(state: &mut ChatState, context: &ChatContext) {
-    match state
+/// The reads on their way whose answer still counts. One from before the chat was started again
+/// (`start` in session/events.rs) brings nothing and arms nothing when it fails, so nothing may
+/// wait for it.
+pub fn open_reads(state: &ChatState) -> impl Iterator<Item = &OutstandingRead> {
+    let generation = state.messages.generation;
+    state
         .messages
         .reads
         .iter()
-        .map(|read| read.started_at_ms)
-        .fold(None, |oldest: Option<f64>, at| {
-            Some(match oldest {
-                Some(current) if current <= at => current,
-                _ => at,
-            })
-        }) {
-        Some(oldest) => {
-            let delay = (oldest + READ_TIMEOUT_MS as f64 - context.now_ms).max(0.0);
+        .filter(move |read| read.generation == generation)
+}
+
+/// Whether a read of the chat's newest rows is on its way: the next one waits for it.
+pub fn asking(state: &ChatState) -> bool {
+    open_reads(state).any(|read| !matches!(read.kind, ReadKind::Page))
+}
+
+/// When this read is given up ([`READ_ENDS_MS`]).
+fn ends_at_ms(read: &OutstandingRead) -> f64 {
+    let ends = match read.kind {
+        ReadKind::Page => READ_TIMEOUT_MS,
+        ReadKind::Seed | ReadKind::Resync => READ_ENDS_MS,
+    };
+    read.started_at_ms + ends as f64
+}
+
+/// Wakes the core when a read in flight reaches the next of its two deadlines.
+pub fn arm_read_deadline(state: &mut ChatState, context: &ChatContext) {
+    let next = state
+        .messages
+        .reads
+        .iter()
+        .map(|read| {
+            let late_at = read.started_at_ms + READ_TIMEOUT_MS as f64;
+            if late_at > context.now_ms {
+                late_at
+            } else {
+                ends_at_ms(read)
+            }
+        })
+        .reduce(f64::min);
+    match next {
+        Some(at) => {
+            let delay = (at - context.now_ms).max(0.0);
             state
                 .core
                 .timers
@@ -213,17 +240,20 @@ pub fn inside_seed_window(state: &ChatState, context: &ChatContext) -> bool {
     context.now_ms - state.messages.seed_started_at_ms < NOT_FOUND_RETRY_WINDOW_MS
 }
 
-/// A read that never landed. Settles the state machine exactly as a rejection would, so the lane
-/// that was waiting for it can retry.
+/// A read past a deadline. One that is late says that the service does not answer, and stays open;
+/// one that never landed settles the state machine exactly as a rejection would, so the lane that
+/// was waiting for it can retry.
 pub fn expire_overdue_reads(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
-    let deadline = context.now_ms - READ_TIMEOUT_MS as f64;
-    let (overdue, kept): (Vec<OutstandingRead>, Vec<OutstandingRead>) =
+    let (ended, kept): (Vec<OutstandingRead>, Vec<OutstandingRead>) =
         std::mem::take(&mut state.messages.reads)
             .into_iter()
-            .partition(|read| read.started_at_ms <= deadline);
+            .partition(|read| ends_at_ms(read) <= context.now_ms);
     state.messages.reads = kept;
+    if open_reads(state).any(|read| read.started_at_ms + READ_TIMEOUT_MS as f64 <= context.now_ms) {
+        note_reachable(state, context, false);
+    }
     let mut effects = Vec::new();
-    for read in overdue {
+    for read in ended {
         // No answer in time is the service not answering, which a refusal never is.
         effects.extend(fail_read(state, context, &read, true));
     }
@@ -309,8 +339,18 @@ pub fn fail_read(
     }
     if !matches!(read.kind, ReadKind::Page) {
         note_reachable(state, context, !unreachable);
+        if unreachable && context.now_ms - read.started_at_ms >= READ_TIMEOUT_MS as f64 {
+            let failures = &mut state.messages.unreachable_failures;
+            *failures = (*failures).max(SILENT_READ_STEP);
+        }
     }
-    let unreachable_delay = || unreachable_retry_delay_ms(state.messages.unreachable_failures);
+    let session_id = state.identity.session_id.as_str();
+    let unreachable_delay = || {
+        spread_ms(
+            session_id,
+            unreachable_retry_delay_ms(state.messages.unreachable_failures),
+        )
+    };
     match read.kind {
         ReadKind::Resync if unreachable => {
             let delay = unreachable_delay();
@@ -369,6 +409,13 @@ pub fn fail_read(
             }
             state.session.error = Some(READ_FAILED_MESSAGE.to_string());
             state.session.server_status = ChatStatus::Error;
+            // The error stays on screen until a read is answered, which the chat asks for by
+            // itself (CDXC:SessionChat 2026-12-29 at `INITIAL_STALL_THRESHOLDS_MS`).
+            let delay = spread_ms(&state.identity.session_id, RESYNC_RETRY_MAX_DELAY_MS);
+            state
+                .core
+                .timers
+                .arm(TIMER_SEED_RETRY, context.now_ms, delay as f64);
         }
         ReadKind::Page => {
             // A failed page must not become the view's error state: the live tail is still valid.
@@ -417,7 +464,11 @@ mod tests {
 
     /// Fails one unanswered read of `kind` at `now` and returns the delay its retry was armed for.
     fn fail_unanswered(state: &mut ChatState, kind: ReadKind, now: f64) -> u64 {
-        fail_read(state, &context(now), &read(kind, 1), true);
+        let refused = OutstandingRead {
+            started_at_ms: now,
+            ..read(kind, 1)
+        };
+        fail_read(state, &context(now), &refused, true);
         state
             .core
             .timers
@@ -445,12 +496,12 @@ mod tests {
         }
         assert_eq!(
             delays,
-            [2_000, 2_000, 2_000, 2_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000]
+            [2_000, 2_000, 2_000, 2_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000]
         );
         // An hour of a dead tunnel is now a few hundred reads per chat, not 1,800.
         let per_hour =
             3_600_000 / UNREACHABLE_RETRY_DELAYS_MS[UNREACHABLE_RETRY_DELAYS_MS.len() - 1];
-        assert!(per_hour <= 240);
+        assert!(per_hour <= 120);
         // The view never turns into an error for a service that is not answering.
         assert_eq!(state.session.error, None);
     }
@@ -462,11 +513,50 @@ mod tests {
         for _ in 0..8 {
             now += fail_unanswered(&mut state, ReadKind::Seed, now) as f64;
         }
-        assert_eq!(fail_unanswered(&mut state, ReadKind::Seed, now), 15_000);
+        assert_eq!(fail_unanswered(&mut state, ReadKind::Seed, now), 30_000);
         assert!(state.messages.unreachable_since_ms.is_some());
         note_reachable(&mut state, &context(now), true);
         assert_eq!(state.messages.unreachable_since_ms, None);
         assert_eq!(fail_unanswered(&mut state, ReadKind::Seed, now), 2_000);
+    }
+
+    #[test]
+    fn a_seed_refused_for_over_a_minute_shows_the_error_and_asks_again() {
+        let mut state = ChatState::default();
+        let late = NOT_FOUND_RETRY_WINDOW_MS + 1.0;
+        fail_read(&mut state, &context(late), &read(ReadKind::Seed, 1), false);
+        assert_eq!(state.session.error.as_deref(), Some(READ_FAILED_MESSAGE));
+        assert_eq!(state.core.timers.next_wake_ms(late), Some(15_000));
+    }
+
+    #[test]
+    fn a_read_that_was_silent_for_long_skips_the_two_second_steps() {
+        let mut state = ChatState::default();
+        let late = READ_ENDS_MS as f64;
+        fail_read(&mut state, &context(late), &read(ReadKind::Seed, 1), true);
+        assert_eq!(state.core.timers.next_wake_ms(late), Some(15_000));
+        fail_read(&mut state, &context(late), &read(ReadKind::Seed, 2), true);
+        assert_eq!(state.core.timers.next_wake_ms(late), Some(30_000));
+    }
+
+    #[test]
+    fn a_silent_history_page_does_not_slow_the_next_read() {
+        let mut state = ChatState::default();
+        let late = READ_TIMEOUT_MS as f64;
+        fail_read(&mut state, &context(late), &read(ReadKind::Page, 1), true);
+        assert_eq!(
+            fail_unanswered(&mut state, ReadKind::Resync, late),
+            UNREACHABLE_RETRY_DELAYS_MS[0]
+        );
+    }
+
+    #[test]
+    fn a_read_from_before_the_chat_was_started_again_is_not_waited_for() {
+        let mut state = ChatState::default();
+        state.messages.reads.push(read(ReadKind::Seed, 1));
+        assert!(asking(&state));
+        state.messages.generation += 1;
+        assert!(!asking(&state));
     }
 
     #[test]
