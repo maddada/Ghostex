@@ -22,6 +22,7 @@ use super::{
     history_parser::{Entry, KeptParser, Parser, Parts},
     model::Provider,
 };
+use crate::transcript_incremental::file_number;
 
 pub(super) type Files = BTreeMap<(Provider, PathBuf), CachedFile>;
 /// Files as they were kept, by [`name`], until a scan finds them again.
@@ -68,11 +69,6 @@ impl Resume {
     pub(super) fn is(&self, identity: &str, seam: &str) -> bool {
         self.file == file_number(identity) && self.seam == seam
     }
-}
-
-/// The file's own number, without the disk's: Linux numbers a btrfs disk anew at each start.
-fn file_number(identity: &str) -> &str {
-    identity.rsplit(':').next().unwrap_or(identity)
 }
 
 fn digest(bytes: &[u8]) -> String {

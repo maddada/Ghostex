@@ -1,0 +1,144 @@
+{
+  "answered": [
+    "ffb2fed6bf9a5e4a59497b2e9a16b299"
+  ],
+  "answersAt": {
+    "ffb2fed6bf9a5e4a59497b2e9a16b299": 1262
+  },
+  "asking": [
+    [
+      {
+        "blocks": [
+          {
+            "text": "```questions\n{\"title\":\"One\",\"questions\":[{\"tag\":\"Q1\",\"title\":\"One?\",\"choices\":[\"A\",\"B\"]}]}\n```",
+            "type": "text"
+          }
+        ],
+        "byteOffset": 131,
+        "id": "a1",
+        "role": "assistant",
+        "source": "transcript",
+        "timestamp": 1794045601000
+      },
+      1
+    ],
+    [
+      {
+        "blocks": [
+          {
+            "text": "- Q2: Two?\n  - [Yes](ghostex-answer:Q2) [No](ghostex-answer:Q2)",
+            "type": "text"
+          }
+        ],
+        "byteOffset": 406,
+        "id": "a2",
+        "role": "assistant",
+        "source": "transcript",
+        "timestamp": 1794045601000
+      },
+      1
+    ],
+    [
+      {
+        "blocks": [
+          {
+            "text": "Q1: A",
+            "type": "text"
+          }
+        ],
+        "byteOffset": 629,
+        "id": "u2",
+        "role": "user",
+        "source": "transcript",
+        "timestamp": 1794045601000
+      },
+      2
+    ],
+    [
+      {
+        "blocks": [
+          {
+            "text": "```visual\n{\"title\":\"Page\",\"url\":\"https://example.com/p\",\"awaitsSeen\":true}\n```",
+            "type": "text"
+          }
+        ],
+        "byteOffset": 1013,
+        "id": "a4",
+        "role": "assistant",
+        "source": "transcript",
+        "timestamp": 1794045601000
+      },
+      2
+    ],
+    [
+      {
+        "blocks": [
+          {
+            "text": "<ghostex-page-answers page=\"ffb2fed6bf9a5e4a59497b2e9a16b299\" title=\"Three?\">\n{\n  \"Q3\": \"Yes\"\n}\n</ghostex-page-answers>",
+            "type": "text"
+          }
+        ],
+        "byteOffset": 1262,
+        "id": "u3",
+        "role": "user",
+        "source": "transcript",
+        "timestamp": 1794045601000
+      },
+      3
+    ]
+  ],
+  "boundary": "IlRocmVlP1wiPlxue1xuICBcIlEzXCI6IFwiWWVzXCJcbn1cbjwvZ2hvc3RleC1wYWdlLWFuc3dlcnM+In19Cg==",
+  "entries": [
+    {
+      "atMs": 1794045601000,
+      "id": "2d245d013b8247c84489c0b2c470e005",
+      "kind": "form",
+      "offset": 131,
+      "status": "",
+      "tags": [
+        "Q1"
+      ],
+      "title": "One?",
+      "turnEnd": 629
+    },
+    {
+      "atMs": 1794045601000,
+      "id": "d8af8404a9cede52a5de44478bcb6679",
+      "kind": "form",
+      "offset": 406,
+      "status": "",
+      "tags": [
+        "Q2"
+      ],
+      "title": "Two?",
+      "turnEnd": 629
+    },
+    {
+      "atMs": 1794045601000,
+      "id": "chart-141ea825",
+      "kind": "chart",
+      "offset": 758,
+      "status": "",
+      "title": "Runs",
+      "turnEnd": 1262
+    },
+    {
+      "atMs": 1794045601000,
+      "id": "chart-9c7c0868",
+      "kind": "chart",
+      "offset": 1013,
+      "status": "",
+      "title": "",
+      "turnEnd": 1262
+    }
+  ],
+  "format": 8,
+  "identity": "",
+  "lastMessageTimestamp": 1794045601000,
+  "notified": [
+    "turn-1"
+  ],
+  "offset": 1517,
+  "path": "",
+  "turns": 3
+}
