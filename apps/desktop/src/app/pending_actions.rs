@@ -705,7 +705,7 @@ fn drop_failed_changes(page_id: &str, machine_id: Option<&str>, cx: &mut App) {
     }
 }
 
-fn tell_inbox_page_asked(page_id: &str, ask: PageAsk, cx: &mut App) {
+pub(crate) fn tell_inbox_page_asked(page_id: &str, ask: PageAsk, cx: &mut App) {
     let apps = cx
         .try_global::<PendingActions>()
         .map(|queue| queue.apps.clone())

@@ -97,6 +97,11 @@ window.addEventListener('message', (event) => {
     if (pageId && frame && event.source === frame.contentWindow) {
       inFlightPageId = pageId;
       failedPageId = null;
+      // The page moved on to its newer version in here: the one its card was opened on is done too.
+      const opened = /\/visual\/([0-9a-f]{32})/.exec(frame.dataset.url || '')?.[1];
+      if (opened && opened !== pageId && typeof globalThis.ghostexPageSaid === 'function') {
+        globalThis.ghostexPageSaid(JSON.stringify({ phase: 'settled', pageId: opened }));
+      }
     }
   } else if (data.phase === 'settled' || data.phase === 'failed') {
     if (pageId && inFlightPageId === pageId && frame && event.source === frame.contentWindow) {

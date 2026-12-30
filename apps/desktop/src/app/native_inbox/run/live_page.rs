@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::page_bar::{PageBar, PageItem};
 use super::pages_ahead::{PageOf, PagesAhead, SENDS};
 use crate::app::element::CefSurface;
+use crate::app::gx_store::PageAsk;
 use crate::app::helpers::{GpuiRemoteProjectReference, cef_parent_native_view};
 use crate::app::native_chat::card_deck::{CardDeck as _, PageBehind};
 use crate::app::native_inbox::page::InboxPage;
@@ -561,8 +562,14 @@ impl InboxPage {
         }
         pending_actions::answer_hand_off(page.as_ref(), said, true, cx);
         let said = said.clone();
+        // The one its card was opened on, where the page moved on to its newer version in here: the
+        // card leaves with the send, although another page's answers go out.
+        let replaced = page_id(&opened).filter(|opened| *opened != id);
         // Sending tells the Inbox at once, which this page may be drawing.
         cx.defer(move |cx| {
+            if let Some(replaced) = replaced {
+                pending_actions::tell_inbox_page_asked(&replaced, PageAsk::Taken, cx);
+            }
             pending_actions::enqueue_live_page_hand_off(
                 &said,
                 &id,
