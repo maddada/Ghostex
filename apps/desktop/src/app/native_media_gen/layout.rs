@@ -1,5 +1,5 @@
-//! How Media Gen is laid out: the title line with one row of tabs, the gallery, and the box that
-//! says what to make at the bottom.
+//! How Media Gen is laid out in the Library: one row of tabs above the list, and the box that says
+//! what to make under it.
 //!
 //! CDXC:MediaGen 2026-12-29 DECISION:
 //! User, about the top of Media Gen: "please this area not the best gimme live page how to make it better". Of three ways built in a test copy they picked "Pictures first, box at the bottom": the pictures get the page and the box stays in place under them, as in a chat; one row of tabs says both what you see and what you make; the model, its price and the one that steps in are in one menu; the button shows the price before it is pressed.
@@ -23,49 +23,8 @@ use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};
 const BOX_WIDTH: f32 = 860.0;
 
 impl MediaGenPage {
-    pub(super) fn page_body(
-        &self,
-        p: &ModalPalette,
-        gallery: AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let tabs = self.tabs(p, cx);
-        let (middle, under) = if self.narrow() {
-            (None, Some(tabs))
-        } else {
-            (Some(tabs), None)
-        };
-        let content = v_flex()
-            .w_full()
-            .px(px(20.0))
-            .pb(px(20.0))
-            .gap(px(8.0))
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .child(self.gallery_search(p, cx)),
-            )
-            .child(gallery);
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(self.page_header(p, middle, cx))
-            .children(under.map(|tabs| div().flex_none().px(px(16.0)).pb(px(6.0)).child(tabs)))
-            .child(
-                div()
-                    .id("ghostex-media-gen-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(content),
-            )
-            .child(self.bottom(p, cx))
-            .into_any_element()
-    }
-
     /// What is shown and what is made next.
-    fn tabs(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_tabs(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let kinds = [
             GenKind::Image,
             GenKind::Edit,
@@ -94,7 +53,7 @@ impl MediaGenPage {
     }
 
     /// The box, with what needs an answer above it.
-    fn bottom(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn bottom(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let paused = self.pause_message.clone().map(|words| {
             div()
                 .text_size(px(12.5))

@@ -58,8 +58,6 @@ pub(super) struct BarState {
     pub(super) anchors: Vec<Rc<Cell<Bounds<Pixels>>>>,
     pub(super) shape: Option<&'static str>,
     pub(super) count: u32,
-    /// The gallery's search field is open.
-    pub(super) finds: bool,
     pub(super) width: Rc<Cell<f32>>,
     /// The model list, and whether it still has to show the chosen model.
     pub(super) list: ScrollHandle,
@@ -101,7 +99,6 @@ impl BarState {
             anchors: (0..MENUS).map(|_| Rc::default()).collect(),
             shape: None,
             count: 1,
-            finds: false,
             width: Rc::new(Cell::new(0.0)),
             list: ScrollHandle::new(),
             finds_chosen: Cell::new(false),
@@ -110,16 +107,6 @@ impl BarState {
             sources: Vec::new(),
         }
     }
-}
-
-/// Typing in the gallery's search looks at once.
-pub(super) fn search_as_typed(search: &Entity<InputState>, cx: &mut Context<MediaGenPage>) {
-    cx.subscribe(search, |this, _, event: &InputEvent, cx| {
-        if matches!(event, InputEvent::Change) {
-            this.reload(cx);
-        }
-    })
-    .detach();
 }
 
 pub(super) fn kind_icon(kind: GenKind) -> &'static str {
@@ -738,13 +725,8 @@ impl MediaGenPage {
         notes
     }
 
-    /// The title line: where it runs, what today cost, and the way to the keys.
-    pub(super) fn page_header(
-        &self,
-        p: &ModalPalette,
-        middle: Option<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// Where it runs, what today cost, and the way to the keys, for the Library's title line.
+    pub(crate) fn render_tools(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let part = if self.daily_cap_usd > 0.0 {
             (self.today_spend_usd / self.daily_cap_usd).clamp(0.0, 1.0) as f32
         } else {
@@ -753,158 +735,75 @@ impl MediaGenPage {
         let tone = if part >= 0.9 { p.destructive } else { p.muted };
         let hover = hsla(p.raised_hover);
         let narrow = self.narrow();
+        let place = (!narrow).then(|| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(hsla(p.muted))
+                .child(tr_args("on {computer}", &[("computer", &self.main_name)]))
+        });
         h_flex()
-            .w_full()
-            .flex_none()
-            .h(px(52.0))
-            .px(px(20.0))
-            .gap(px(10.0))
-            .justify_between()
+            .min_w_0()
+            .gap(px(4.0))
+            .children(place)
             .child(
                 h_flex()
-                    .min_w_0()
+                    .id("mg-spend")
+                    .role(gpui::Role::Button)
+                    .aria_label(tr("Today's spending limit"))
+                    .h(px(28.0))
+                    .px(px(8.0))
                     .gap(px(8.0))
-                    .child(modal_icon("titlebar/photo.svg", 18.0, p.foreground))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(p.foreground))
-                            .child("Media Gen"),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .text_color(hsla(p.muted))
-                            .child(tr_args("on {computer}", &[("computer", &self.main_name)])),
-                    ),
-            )
-            .children(middle)
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap(px(4.0))
-                    .child(
-                        h_flex()
-                            .id("mg-spend")
-                            .role(gpui::Role::Button)
-                            .aria_label(tr("Today's spending limit"))
-                            .h(px(28.0))
-                            .px(px(8.0))
-                            .gap(px(8.0))
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(hover))
-                            .tooltip(|window, cx| {
-                                crate::app::screenshot_mode::tooltip(tr(
-                                    "What Media Gen spent today and your limit. Click to change it.",
-                                ))
-                                .build(window, cx)
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.open_media_settings(cx)))
-                            .when(!narrow, |el| {
-                                el.child(
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip(tr(
+                            "What Media Gen spent today and your limit. Click to change it.",
+                        ))
+                        .build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.open_media_settings(cx)))
+                    .when(!narrow, |el| {
+                        el.child(
+                            div()
+                                .w(px(48.0))
+                                .h(px(4.0))
+                                .rounded_full()
+                                .bg(hsla(p.raised_hover))
+                                .child(
                                     div()
-                                        .w(px(48.0))
-                                        .h(px(4.0))
+                                        .h_full()
+                                        .w(gpui::relative(part))
                                         .rounded_full()
-                                        .bg(hsla(p.raised_hover))
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(gpui::relative(part))
-                                                .rounded_full()
-                                                .bg(hsla(tone)),
-                                        ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(hsla(tone))
-                                    .whitespace_nowrap()
-                                    .child({
-                                        let spent = format!("${:.2}", self.today_spend_usd);
-                                        let limit = format!("${:.2}", self.daily_cap_usd);
-                                        let spent = [("spent", &*spent), ("limit", &*limit)];
-                                        if narrow {
-                                            tr_args("{spent} of {limit}", &spent)
-                                        } else {
-                                            tr_args("{spent} of {limit} today", &spent)
-                                        }
-                                    }),
-                            ),
-                    )
-                    .child(self.icon_button(
-                        p,
-                        "mg-refresh",
-                        tr("Refresh"),
-                        "titlebar/refresh.svg",
-                        act(|this, _, cx| this.reload(cx)),
-                        cx,
-                    ))
-                    .child(self.icon_button(
-                        p,
-                        "mg-settings",
-                        tr("Providers, keys and limits"),
-                        "titlebar/settings.svg",
-                        act(|this, _, cx| this.open_media_settings(cx)),
-                        cx,
-                    )),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn gallery_search(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        if !self.bar.finds {
-            return self.icon_button(
-                p,
-                "mg-find",
-                tr("Search your gallery"),
-                "titlebar/search.svg",
-                act(|this, window, cx| {
-                    this.bar.finds = true;
-                    this.search_input
-                        .update(cx, |search, cx| search.focus(window, cx));
-                    cx.notify();
-                }),
-                cx,
-            );
-        }
-        h_flex()
-            .w(px(230.0))
-            .h(px(30.0))
-            .pl(px(10.0))
-            .pr(px(2.0))
-            .gap(px(6.0))
-            .rounded_full()
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .child(modal_icon("titlebar/search.svg", 13.0, p.muted))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.search_input)
-                        .with_size(ComponentSize::Small)
-                        .appearance(false)
-                        .bordered(false)
-                        .focus_bordered(false)
-                        .px(px(0.0)),
-                ),
+                                        .bg(hsla(tone)),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(hsla(tone))
+                            .whitespace_nowrap()
+                            .child({
+                                let spent = format!("${:.2}", self.today_spend_usd);
+                                let limit = format!("${:.2}", self.daily_cap_usd);
+                                let spent = [("spent", &*spent), ("limit", &*limit)];
+                                if narrow {
+                                    tr_args("{spent} of {limit}", &spent)
+                                } else {
+                                    tr_args("{spent} of {limit} today", &spent)
+                                }
+                            }),
+                    ),
             )
             .child(self.icon_button(
                 p,
-                "mg-find-off",
-                tr("Close the search"),
-                "titlebar/x.svg",
-                act(|this, window, cx| {
-                    this.bar.finds = false;
-                    this.search_input
-                        .update(cx, |search, cx| search.set_value("", window, cx));
-                    this.reload(cx);
-                }),
+                "mg-settings",
+                tr("Providers, keys and limits"),
+                "titlebar/settings.svg",
+                act(|this, _, cx| this.open_media_settings(cx)),
                 cx,
             ))
             .into_any_element()

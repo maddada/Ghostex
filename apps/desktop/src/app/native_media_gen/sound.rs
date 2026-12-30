@@ -22,7 +22,6 @@ use serde_json::{Value, json};
 
 use super::model::{GalleryItem, GenKind, MediaGenPage, ModelOption};
 use crate::app::gx_store::gx_rpc_with_timeout;
-use crate::app::helpers::download_button::DownloadPress;
 use crate::app::sound_player::{
     SoundData, SoundFailure, SoundLoad, SoundLook, SoundSource, sound_player,
 };
@@ -460,46 +459,9 @@ impl MediaGenPage {
         cx.notify();
     }
 
-    /// The player of a finished sound, on its card and in its details.
-    pub(super) fn render_sound_item(
-        &self,
-        p: &ModalPalette,
-        item: &GalleryItem,
-        shows_name: bool,
-        download: Option<DownloadPress>,
-    ) -> AnyElement {
-        let mut look = SoundLook::of_palette(p);
-        look.shows_name = shows_name;
-        // Playing is not picking the card under it.
-        div()
-            .w_full()
-            .block_mouse_except_scroll()
-            .child(sound_player(
-                self.sound_source(item).download(download),
-                look,
-            ))
-            .into_any_element()
-    }
-
-    pub(super) fn render_sound_card(
-        &self,
-        p: &ModalPalette,
-        item: &GalleryItem,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        v_flex()
-            .w_full()
-            .px(px(8.0))
-            .gap(px(10.0))
-            .items_center()
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(p.muted))
-                    .child(sound_kind_words(item)),
-            )
-            .child(self.render_sound_item(p, item, false, self.item_download_press(item, cx)))
-            .into_any_element()
+    /// The player of a finished sound in its details.
+    pub(super) fn render_sound_item(&self, p: &ModalPalette, item: &GalleryItem) -> AnyElement {
+        sound_player(self.sound_source(item), SoundLook::of_palette(p))
     }
 
     fn sound_source(&self, item: &GalleryItem) -> SoundSource {
@@ -585,11 +547,4 @@ pub(super) fn file_bytes(answer: &Value) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD
         .decode(answer["dataBase64"].as_str()?)
         .ok()
-}
-
-/// How long a sound is, or whatever else tells a card's item from others.
-pub(super) fn length_words(item: &GalleryItem) -> String {
-    item.duration_secs.map_or_else(String::new, |seconds| {
-        ghostex_gx_protocol::sound_file::clock(Duration::from_secs(seconds.into()))
-    })
 }

@@ -132,6 +132,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:LivePages 2026-12-29 DECISION:
     // User, on a place for all Live pages: "yes put it as an icon in the rail"; then, with it built right under Search: "Pls put this one in rail under the 3 dots sub menu". So it is a row of ⋯ for everyone until it is pinned, never pinned by default or on saved pins. A click opens the page in the work area (apps/desktop/src/app/native_live_pages/).
     item("livePages", "Live pages", "General"),
+    // Everything the agents made (apps/desktop/src/app/native_library/): a row of ⋯ until it is
+    // pinned, as Live pages is. Media Gen's button below opens the same page with Media Gen on.
+    item("library", "Library", "General"),
     item("commands", "Commands", "General"),
     // CDXC:RemoteMachines 2026-12-14 DECISION:
     // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
@@ -215,6 +218,11 @@ pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
         "achievements",
         "achievements",
         "badges trophies progress what have i done learn ghostex",
+    ),
+    place(
+        "library",
+        "library",
+        "agents folder files made by agents pictures films sounds documents downloads find a file gallery",
     ),
     place(
         "livePages",

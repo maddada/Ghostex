@@ -43,9 +43,9 @@ impl GhostexGpuiApp {
                 state.available =
                     crate::app::native_storage::storage_installed_here(cx) || state.showing;
             }
-            "mediaGen" => {
+            "library" | "mediaGen" => {
                 state.available = true;
-                state.showing = self.media_gen_open;
+                state.showing = self.library_open == Some(key == "mediaGen");
             }
             "achievements" => {
                 state.available = true;
@@ -89,7 +89,7 @@ impl GhostexGpuiApp {
             "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "storage" => self.web_toggle_storage(cx),
-            "mediaGen" => self.web_toggle_media_gen(cx),
+            "library" | "mediaGen" => self.web_toggle_library(key == "mediaGen", cx),
             "achievements" => self.web_toggle_achievements(cx),
             "livePages" => self.web_toggle_live_pages(cx),
             "docs" => crate::app::helpers::gpui_open_external_url("https://ghostex.dev/docs", cx),
@@ -109,7 +109,13 @@ impl GhostexGpuiApp {
             Some(item)
                 if matches!(
                     item.key,
-                    "storage" | "mediaGen" | "achievements" | "livePages" | "gbots" | "hermes"
+                    "storage"
+                        | "library"
+                        | "mediaGen"
+                        | "achievements"
+                        | "livePages"
+                        | "gbots"
+                        | "hermes"
                 ) =>
             {
                 self.run_sidebar_rail_item(item.key, None, window, cx)

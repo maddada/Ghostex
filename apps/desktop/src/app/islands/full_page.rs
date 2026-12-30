@@ -1,6 +1,6 @@
 //! What takes Classic's work area over (claude_web/takeover.rs), and every other way to a view
 //! that comes from outside the strip: the app's own pages (Agents Hub, All Automations, Usage,
-//! Storage, Media Gen) are in the strip's place like the Inbox (inbox.rs), and a web page (Claude,
+//! Storage, the Library) are in the strip's place like the Inbox (inbox.rs), and a web page (Claude,
 //! Grok, Codex, Hermes, a link of the sidebar) is a pane of the strip.
 
 use std::path::PathBuf;
@@ -47,9 +47,13 @@ impl GhostexGpuiApp {
             TakeoverPage::Inbox => self.islands_show_inbox(cx),
             _ if self.islands_full_page() == Some(page) => {}
             _ => {
+                let switches = page.is_library()
+                    && (self.islands_full_page()).is_some_and(TakeoverPage::is_library);
                 self.islands_uncover();
                 // Made anew, for what it shows is of now. Classic's own stays as it is there.
-                self.forget_takeover_page(page);
+                if !switches {
+                    self.forget_takeover_page(page);
+                }
                 self.islands.full_page = Some(page);
                 self.islands_reconcile(cx);
                 self.islands_hand_over_keyboard();
@@ -64,7 +68,7 @@ impl GhostexGpuiApp {
             TakeoverPage::AgentsHub => self.agents_hub_takeover = None,
             TakeoverPage::Usage => self.usage_takeover = None,
             TakeoverPage::Storage => self.storage_takeover = None,
-            TakeoverPage::MediaGen => self.media_gen_takeover = None,
+            TakeoverPage::Library | TakeoverPage::MediaGen => self.library_takeover = None,
             TakeoverPage::Achievements => self.achievements_takeover = None,
             TakeoverPage::LivePages => self.live_pages_takeover = None,
             TakeoverPage::AllAutomations | TakeoverPage::Inbox | TakeoverPage::Web(_) => {}
@@ -98,8 +102,8 @@ impl GhostexGpuiApp {
             Some(TakeoverPage::Storage) => {
                 Some(self.storage_takeover.as_ref()?.read(cx).focus.clone())
             }
-            Some(TakeoverPage::MediaGen) => {
-                Some(self.media_gen_takeover.as_ref()?.read(cx).focus.clone())
+            Some(TakeoverPage::Library | TakeoverPage::MediaGen) => {
+                Some(self.library_takeover.as_ref()?.read(cx).focus.clone())
             }
             Some(TakeoverPage::Achievements) => {
                 Some(self.achievements_takeover.as_ref()?.read(cx).focus.clone())
@@ -123,7 +127,9 @@ impl GhostexGpuiApp {
             }
             TakeoverPage::Usage => self.usage_takeover_view(window, cx).into_any_element(),
             TakeoverPage::Storage => self.render_storage_page(window, cx),
-            TakeoverPage::MediaGen => self.media_gen_takeover_view(window, cx).into_any_element(),
+            page @ (TakeoverPage::Library | TakeoverPage::MediaGen) => self
+                .library_takeover_view(page == TakeoverPage::MediaGen, window, cx)
+                .into_any_element(),
             TakeoverPage::Achievements => self
                 .achievements_takeover_view(window, cx)
                 .into_any_element(),

@@ -10,6 +10,7 @@ use gpui::{AppContext as _, Context, Task};
 use sha2::{Digest as _, Sha256};
 
 use crate::app::helpers::manage_docs::files_bridge::*;
+use crate::app::helpers::remote::types::GpuiRemoteAttachSessionKey;
 use crate::app::native_docs::download::{
     DownloadError, DownloadPlace, DownloadProgress, bring_file,
 };
@@ -82,6 +83,18 @@ impl GhostexGpuiApp {
                     .ok_or(SoundFailure::Gone)
             }));
         };
+        self.remote_sound(key, path, coming, cx)
+    }
+
+    /// The sound at `path` on another computer, which hands it out for `key`'s project.
+    pub(crate) fn remote_sound(
+        &mut self,
+        key: GpuiRemoteAttachSessionKey,
+        path: String,
+        coming: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<SoundData, SoundFailure>> {
+        let executor = cx.background_executor().clone();
         let Some(target) = self.gpui_remote_gxserver_request_target(&key.remote_machine_id) else {
             return Task::ready(Err(SoundFailure::Unreachable));
         };

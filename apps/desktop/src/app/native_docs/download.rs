@@ -447,7 +447,8 @@ impl GhostexGpuiApp {
         .unwrap_or_else(|| tr("that computer").to_string())
     }
 
-    fn download_chat_file(
+    /// Download of a file a chat of another computer names, or the Library lists there.
+    pub(crate) fn download_chat_file(
         &mut self,
         session: GpuiRemoteAttachSessionKey,
         path: &str,

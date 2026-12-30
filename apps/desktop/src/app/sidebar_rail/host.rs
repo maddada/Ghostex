@@ -43,6 +43,7 @@ impl GhostexGpuiApp {
                     key,
                     "usage"
                         | "storage"
+                        | "library"
                         | "mediaGen"
                         | "achievements"
                         | "livePages"
@@ -95,6 +96,11 @@ impl GhostexGpuiApp {
                 state.available =
                     crate::app::native_storage::storage_installed_here(cx) || state.showing;
             }
+            "library" => {
+                state.available = true;
+                state.showing = self.takeover_page_on() == Some(TakeoverPage::Library);
+            }
+            // The Library with Media Gen on.
             "mediaGen" => {
                 state.available = true;
                 state.showing = self.takeover_page_on() == Some(TakeoverPage::MediaGen);
@@ -339,6 +345,7 @@ impl GhostexGpuiApp {
         }
         let page = match key {
             "storage" => TakeoverPage::Storage,
+            "library" => TakeoverPage::Library,
             "mediaGen" => TakeoverPage::MediaGen,
             "achievements" => TakeoverPage::Achievements,
             "livePages" => TakeoverPage::LivePages,
@@ -442,6 +449,7 @@ impl GhostexGpuiApp {
             "heyGhostex" => self.toggle_hey_ghostex_from_rail(cx),
             "usage" => self.toggle_usage_takeover(cx),
             "storage" => self.toggle_takeover_page(TakeoverPage::Storage, window, cx),
+            "library" => self.toggle_takeover_page(TakeoverPage::Library, window, cx),
             "mediaGen" => self.toggle_takeover_page(TakeoverPage::MediaGen, window, cx),
             "achievements" => self.toggle_takeover_page(TakeoverPage::Achievements, window, cx),
             "livePages" => self.toggle_takeover_page(TakeoverPage::LivePages, window, cx),

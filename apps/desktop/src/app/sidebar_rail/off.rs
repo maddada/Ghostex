@@ -221,6 +221,7 @@ mod desktop {
                 "allAutomations" => Some(TakeoverPage::AllAutomations),
                 "usage" => Some(TakeoverPage::Usage),
                 "storage" => Some(TakeoverPage::Storage),
+                "library" => Some(TakeoverPage::Library),
                 "mediaGen" => Some(TakeoverPage::MediaGen),
                 "achievements" => Some(TakeoverPage::Achievements),
                 "livePages" => Some(TakeoverPage::LivePages),

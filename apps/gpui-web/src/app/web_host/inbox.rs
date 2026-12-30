@@ -51,19 +51,19 @@ impl GhostexGpuiApp {
     pub(crate) fn web_hub_page_open(&self) -> bool {
         self.inbox_open
             || self.storage_open
-            || self.media_gen_open
+            || self.library_open.is_some()
             || self.achievements_open
             || self.live_pages_open
     }
 
-    /// The Inbox, Storage, Media Gen, Achievements and Live pages share the work area column: one of them shows at a time.
+    /// The Inbox, Storage, the Library, Achievements and Live pages share the work area column: one of them shows at a time.
     pub(crate) fn close_web_hub_pages(&mut self) {
         self.inbox_open = false;
         self.inbox_takeover = None;
         self.storage_open = false;
         self.storage_takeover = None;
-        self.media_gen_open = false;
-        self.media_gen_takeover = None;
+        self.library_open = None;
+        self.library_takeover = None;
         self.achievements_open = false;
         self.achievements_takeover = None;
         self.live_pages_open = false;

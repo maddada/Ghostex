@@ -417,8 +417,8 @@ pub struct GhostexGpuiApp {
         Option<Entity<crate::app::native_achievements::AchievementsPage>>,
     /// The Live pages place while its takeover is on (app/native_live_pages/).
     pub(crate) live_pages_takeover: Option<Entity<crate::app::native_live_pages::LivePagesPage>>,
-    /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
-    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
+    /// The Library while its takeover is on (app/native_library/ `library_takeover_view`).
+    pub(crate) library_takeover: Option<Entity<crate::app::native_library::LibraryPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The cards of `Open a view` in the view panel (render/view_picker.rs).

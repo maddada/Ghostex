@@ -122,7 +122,9 @@ pub(crate) enum TakeoverPage {
     Usage,
     /// Storage (app/native_storage/), from the rail's Storage button while its scanner is installed.
     Storage,
-    /// Media Gen (app/native_media_gen/), from the rail's Media Gen button.
+    /// The Library (app/native_library/), from the rail's Library button.
+    Library,
+    /// The Library with Media Gen on, from the rail's Media Gen button.
     MediaGen,
     /// Achievements (app/native_achievements/), from the rail's ⋯ menu.
     Achievements,
@@ -140,11 +142,17 @@ impl TakeoverPage {
             | Self::AllAutomations
             | Self::Usage
             | Self::Storage
+            | Self::Library
             | Self::MediaGen
             | Self::Achievements
             | Self::LivePages
             | Self::Inbox => None,
         }
+    }
+
+    /// Whether it is the Library, whose one view the two buttons switch between.
+    pub(crate) fn is_library(self) -> bool {
+        matches!(self, Self::Library | Self::MediaGen)
     }
 
     /// The name the window's shell state saves it under.
@@ -155,6 +163,7 @@ impl TakeoverPage {
             Self::AllAutomations => "allAutomations",
             Self::Usage => "usage",
             Self::Storage => "storage",
+            Self::Library => "library",
             Self::MediaGen => "mediaGen",
             Self::Achievements => "achievements",
             Self::LivePages => "livePages",
@@ -171,7 +180,7 @@ impl TakeoverPage {
     /// CDXC:Sidebar 2026-12-28 DECISION:
     /// User: "in the agents hub, keep the sidebar shown so i can switch between stuff", then picked the layout that keeps it (Q3325): Agents Hub opened from the rail keeps the sidebar like Usage. For the Hub this supersedes "the sidebar steps aside" of the 2026-11-20 decision above.
     ///
-    /// Storage, Media Gen, Achievements, Live pages and the Inbox are hub pages like Usage, so they keep the sidebar the same
+    /// Storage, the Library, Achievements, Live pages and the Inbox are hub pages like Usage, so they keep the sidebar the same
     /// way (the Inbox's own row is in it).
     pub(crate) fn keeps_sidebar(self) -> bool {
         matches!(
@@ -179,6 +188,7 @@ impl TakeoverPage {
             Self::AgentsHub
                 | Self::Usage
                 | Self::Storage
+                | Self::Library
                 | Self::MediaGen
                 | Self::Achievements
                 | Self::LivePages
@@ -192,6 +202,7 @@ impl TakeoverPage {
             "allAutomations" => Some(Self::AllAutomations),
             "usage" => Some(Self::Usage),
             "storage" => Some(Self::Storage),
+            "library" => Some(Self::Library),
             "mediaGen" => Some(Self::MediaGen),
             "achievements" => Some(Self::Achievements),
             "livePages" => Some(Self::LivePages),

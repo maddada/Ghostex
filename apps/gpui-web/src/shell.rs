@@ -211,7 +211,7 @@ impl Render for GhostexGpuiApp {
         let side_panel = self.render_web_side_panel(window, cx);
         let inbox = self.render_web_inbox_page(window, cx);
         let storage = self.render_web_storage_page(window, cx);
-        let media_gen = self.render_web_media_gen_page(window, cx);
+        let library = self.render_web_library(window, cx);
         let achievements = self.render_web_achievements_page(window, cx);
         let live_pages = self.render_web_live_pages(window, cx);
         let terminal_bar = (shows_terminal
@@ -246,8 +246,8 @@ impl Render for GhostexGpuiApp {
         // The Inbox, or the rail's Storage or Media Gen page, takes the whole column while open.
         let column = if let Some(inbox) = inbox {
             column.child(inbox)
-        } else if let Some(media_gen) = media_gen {
-            column.child(media_gen)
+        } else if let Some(library) = library {
+            column.child(library)
         } else if let Some(achievements) = achievements {
             column.child(achievements)
         } else if let Some(live_pages) = live_pages {

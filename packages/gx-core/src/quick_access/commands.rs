@@ -852,6 +852,7 @@ fn page_icon(key: &str) -> &'static str {
         "mediaGen" => "photo",
         "achievements" => "trophy",
         "livePages" => "file-type-html",
+        "library" => "folders",
         _ => "ghost",
     }
 }
