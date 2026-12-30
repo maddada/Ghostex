@@ -42,6 +42,8 @@ pub fn change_ask_answer(
             )));
         }
         let was = std::mem::replace(&mut ask.answered, answer.to_string());
+        // The note was about the answer it stood beside.
+        ask.answer_note.clear();
         if was == answer {
             return Err(DomainStateError::bad_request(
                 "That is your answer already.",

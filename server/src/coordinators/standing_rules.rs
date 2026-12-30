@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::playbook::{read_metadata, write_metadata};
-use super::records::{now_iso, SessionKey};
+use super::records::{now_iso, sql_error, SessionKey};
 use crate::domain::DomainStateError as Error;
 
 const STANDING_RULES_KEY_PREFIX: &str = "coordinatorStandingRules/v1";
@@ -346,7 +346,235 @@ pub fn active_rules_for_trigger(
         .collect()
 }
 
-/// Carries standing rules onto a restored coordinator session (`restore.rs`).
+/// Copies standing rules from `from` onto a handoff successor `to` while keeping `from` intact
+/// until commit. Never promotes unconfirmed rules and clears stale `confirm_tag` pointers since
+/// the successor is a fresh chat without the old confirmation card. Deduplicates by `(when, text)`
+/// so handoff `resume` is idempotent. Returns `(copied_count, fingerprint)`.
+pub fn copy_standing_rules_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    dry_run: bool,
+) -> Result<(usize, String), Error> {
+    let source = read_store(db, from);
+    if source.rules.is_empty() {
+        return Ok((0, String::new()));
+    }
+    let serialized = serde_json::to_string(&source.rules).unwrap_or_default();
+    let fp = super::handoff::handoff_item_fingerprint(&["standing_rules", &serialized]);
+    let mut target = read_store(db, to);
+    let mut copied = 0usize;
+    for mut rule in source.rules {
+        let already = target
+            .rules
+            .iter()
+            .any(|r| r.when == rule.when && r.text.eq_ignore_ascii_case(rule.text.trim()));
+        if already {
+            continue;
+        }
+        rule.confirm_tag.clear();
+        rule.confirm_session_id.clear();
+        if !rule.confirmed {
+            rule.confirmed_at.clear();
+        }
+        target.next_id += 1;
+        rule.id = format!("SR{}", target.next_id);
+        target.rules.push(rule);
+        copied += 1;
+    }
+    if copied > 0 && !dry_run && from != to {
+        write_store(db, to, &target)?;
+    }
+    Ok((copied, fp))
+}
+
+/// Removes characters (`"`, `]`, line breaks) from a coordinator title so it can never break a
+/// `[From "<title>" (<ref>)]` attribution prefix or duplicate detection.
+pub(super) fn sanitize_attribution_title(raw: &str) -> String {
+    raw.chars()
+        .map(|c| match c {
+            '\r' | '\n' | '\t' | ']' | '[' | '"' => ' ',
+            other => other,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Returns `true` when `token` looks like a Ghostex session ID (e.g. `G1abc`, `G7y7e`,
+/// `sess-...`, or a global ref `S...:P...:G...`) rather than an arbitrary human name like `Bob`.
+fn is_attribution_session_id(token: &str) -> bool {
+    if token.is_empty() || token.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if token.starts_with('G')
+        && token.len() >= 4
+        && token.bytes().all(|b| b.is_ascii_alphanumeric())
+        && token.bytes().any(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
+    if token.starts_with("sess") && token.len() >= 5 {
+        return true;
+    }
+    // Global ref `S<server>:P<proj>:G<sess>`
+    token.starts_with('S') && token.matches(':').count() == 2
+}
+
+/// Strips ONLY our two own attribution prefixes (`[From "<title>" (<ref>)] ` and
+/// `[From <sessionId>] `) so deduplication compares the underlying text without ever conflating
+/// user notes like `[From Bob] call back` vs `[From Ann] call back`.
+pub(super) fn strip_from_attribution(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("[From \"") {
+        if let Some(end) = rest.find(")] ") {
+            if rest[..end].contains("\" (") {
+                return rest[end + 3..].trim();
+            }
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("[From ") {
+        if let Some(end) = rest.find("] ") {
+            if is_attribution_session_id(&rest[..end]) {
+                return rest[end + 2..].trim();
+            }
+        }
+    }
+    trimmed
+}
+
+/// Attaches `full_prefix` (or `short_prefix` when `full_prefix` would exceed `max_chars`) to
+/// `body` without ever cutting a single character of `body`. Returns `None` if even `short_prefix`
+/// + `body` exceeds `max_chars` so callers leave the item behind whole instead of truncating it.
+pub(super) fn fit_with_attribution(
+    full_prefix: &str,
+    short_prefix: &str,
+    body: &str,
+    max_chars: usize,
+) -> Option<String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let body_len = trimmed.chars().count();
+    if (trimmed.starts_with(full_prefix) || trimmed.starts_with(short_prefix))
+        && body_len <= max_chars
+    {
+        return Some(trimmed.to_string());
+    }
+    if full_prefix.chars().count() + body_len <= max_chars {
+        return Some(format!("{full_prefix}{trimmed}"));
+    }
+    if short_prefix.chars().count() + body_len <= max_chars {
+        return Some(format!("{short_prefix}{trimmed}"));
+    }
+    None
+}
+
+/// Result of per-rule standing-rule merging into a project's main coordinator.
+#[derive(Default)]
+pub(super) struct StandingRuleMergeOutcome {
+    pub added: Vec<(String, String)>,
+    pub already_owned: Vec<(String, String)>,
+    pub skipped_too_long: Vec<(String, String)>,
+    pub skipped_cap: Vec<(String, String)>,
+}
+
+/// Merges standing rules from `from` into `to` per rule:
+/// - Checks `handoff_imported_items` BEFORE touching `to` so a rule the user deleted from main
+///   after an earlier import is never re-added.
+/// - Never shortens a rule: tries `full_prefix`, falls back to `short_prefix`, and leaves the rule
+///   behind whole if neither fits within `MAX_STANDING_RULE_CHARS`.
+/// - Keeps unconfirmed rules unconfirmed and clears `confirm_tag` / `confirm_session_id`.
+/// - Updates the in-memory `target` store during `dry_run` too so limits near `MAX_STANDING_RULES`
+///   predict the exact same result as a real run, writing to SQLite only when `!dry_run`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn merge_standing_rules_per_rule(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    dest_ref: &str,
+    full_prefix: &str,
+    short_prefix: &str,
+    handoff_id: Option<&str>,
+    dry_run: bool,
+) -> Result<StandingRuleMergeOutcome, Error> {
+    let source = read_store(db, from);
+    if source.rules.is_empty() {
+        return Ok(StandingRuleMergeOutcome::default());
+    }
+    let mut target = read_store(db, to);
+    let mut outcome = StandingRuleMergeOutcome::default();
+    let mut newly_recorded: Vec<(String, String)> = Vec::new();
+    for mut rule in source.rules {
+        let trimmed = rule.text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let base_body = strip_from_attribution(trimmed);
+        let fp = super::handoff::handoff_item_fingerprint(&[
+            "main_merge_standing_rule",
+            rule.when.as_str(),
+            base_body,
+        ]);
+        let preview: String = base_body.chars().take(90).collect();
+        let already_recorded =
+            super::handoff::find_imported_item(db, from, to, "main_merge_standing_rule", &fp)
+                .is_some();
+        let already_in_target = target.rules.iter().any(|r| {
+            r.when == rule.when && strip_from_attribution(&r.text).eq_ignore_ascii_case(base_body)
+        });
+        if already_recorded || already_in_target {
+            if !already_recorded && !dry_run {
+                newly_recorded.push((fp, dest_ref.to_string()));
+            }
+            outcome.already_owned.push((rule.id.clone(), preview));
+            continue;
+        }
+        if target.rules.len() >= MAX_STANDING_RULES {
+            outcome.skipped_cap.push((rule.id.clone(), preview));
+            continue;
+        }
+        let Some(fitted) =
+            fit_with_attribution(full_prefix, short_prefix, trimmed, MAX_STANDING_RULE_CHARS)
+        else {
+            outcome.skipped_too_long.push((rule.id.clone(), preview));
+            continue;
+        };
+        let src_id = rule.id.clone();
+        rule.text = fitted;
+        rule.confirm_tag.clear();
+        rule.confirm_session_id.clear();
+        if !rule.confirmed {
+            rule.confirmed_at.clear();
+        }
+        target.next_id += 1;
+        rule.id = format!("SR{}", target.next_id);
+        target.rules.push(rule);
+        outcome.added.push((src_id, preview));
+        newly_recorded.push((fp, dest_ref.to_string()));
+    }
+    if !dry_run && from != to {
+        if !outcome.added.is_empty() {
+            write_store(db, to, &target)?;
+        }
+        for (fp, target_ref) in newly_recorded {
+            super::handoff::record_imported_item(
+                db,
+                from,
+                to,
+                "main_merge_standing_rule",
+                &fp,
+                &target_ref,
+                handoff_id,
+            )?;
+        }
+    }
+    Ok(outcome)
+}
+
+/// Moves standing rules onto a restored or handed-over coordinator session (`restore.rs`,
+/// `chief/session.rs`), replacing any stale row at `to` and removing `from`'s row.
 /// Never promotes pending rules to confirmed, and clears stale confirmation card tags on any
 /// unconfirmed rule so a closed session's `Q<n>` tag can never collide with a new card on the
 /// restored session.
@@ -355,20 +583,50 @@ pub fn carry_standing_rules(
     from: &SessionKey,
     to: &SessionKey,
 ) -> Result<(), Error> {
+    carry_standing_rules_inner(db, from, to, false)
+}
+
+/// Moves standing rules with an in-place chat move (`agents/drafts.rs`, `no_project/upgrade.rs`),
+/// replacing any stale row at `to` and removing `from`'s row while keeping active `confirm_tag`
+/// pointers so open confirmation cards that moved with the chat stay clickable.
+pub fn move_standing_rules(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), Error> {
+    carry_standing_rules_inner(db, from, to, true)
+}
+
+fn carry_standing_rules_inner(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    keep_confirm_tags: bool,
+) -> Result<(), Error> {
+    if from == to {
+        return Ok(());
+    }
     let mut existing = read_store(db, from);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage_key(to)])
+        .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage_key(from)])
+        .map_err(sql_error)?;
     if existing.rules.is_empty() {
         return Ok(());
     }
     for rule in &mut existing.rules {
         if !rule.confirmed {
-            rule.confirm_tag.clear();
-            rule.confirmed_at.clear();
+            if keep_confirm_tags {
+                if !rule.confirm_session_id.is_empty() && rule.confirm_session_id == from.1 {
+                    rule.confirm_session_id = to.1.clone();
+                }
+            } else {
+                rule.confirm_tag.clear();
+                rule.confirmed_at.clear();
+            }
         }
     }
-    let target = read_store(db, to);
-    if target.rules.is_empty() {
-        write_store(db, to, &existing)?;
-    }
+    write_store(db, to, &existing)?;
     Ok(())
 }
 
@@ -769,6 +1027,19 @@ pub fn restore_rejected_rule(
     write_store(db, coord, &store).is_ok()
 }
 
+/// Whether an answer on a rule's card saves the rule. A `note` beside Confirm that is no yes itself
+/// asks for another rule, so this one is not saved and the coordinator reads the note.
+pub(super) fn confirms_rule(outcome: &str, answer: &str, note: &str) -> bool {
+    let answer = answer.trim().to_ascii_lowercase();
+    outcome == "answered"
+        && (answer.starts_with("confirm")
+            || answer.starts_with("approve")
+            || answer.starts_with("yes")
+            || answer == "ok"
+            || answer == "done")
+        && super::note_agrees(note)
+}
+
 /// Handles a 1-click Confirm / Reject / Dismiss answer on a standing-rule confirmation card.
 /// Activating (`confirmed = true`) is strictly limited to `owner_caller == true` (W218 review B1);
 /// non-owner callers can only dismiss/reject a pending rule.
@@ -779,6 +1050,7 @@ pub fn handle_confirm_answer(
     tag: &str,
     outcome: &str,
     answer: &str,
+    note: &str,
     owner_caller: bool,
 ) -> Option<(String, bool)> {
     let tag_upper = tag.trim().to_ascii_uppercase();
@@ -798,16 +1070,11 @@ pub fn handle_confirm_answer(
             &tag_upper,
             outcome,
             answer,
+            note,
             owner_caller,
         );
     };
-    let ans_lower = answer.trim().to_ascii_lowercase();
-    let wants_confirm = outcome == "answered"
-        && (ans_lower.starts_with("confirm")
-            || ans_lower.starts_with("approve")
-            || ans_lower.starts_with("yes")
-            || ans_lower == "ok"
-            || ans_lower == "done");
+    let wants_confirm = confirms_rule(outcome, answer, note);
     if wants_confirm && !owner_caller {
         return None;
     }

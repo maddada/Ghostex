@@ -4,6 +4,7 @@ pub(crate) mod clipboard_image;
 /// The web reads through GPUI Kit fields, apart from the Space editor's logo paste.
 #[allow(dead_code)]
 pub(crate) mod clipboard_read;
+pub(crate) mod download_button;
 /// The shared drag ghost look; the web draws only some of the ghosts that use it.
 #[allow(dead_code)]
 pub(crate) mod drag_ghost;

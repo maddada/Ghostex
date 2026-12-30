@@ -22,7 +22,7 @@ const PAGE_LIMIT: usize = 50;
 const MAX_PAGES: usize = 20;
 
 pub(super) fn read_opencode_conversations(home: &Path) -> Vec<Conversation> {
-    let service = crate::session_chat_opencode::Client::discover()
+    let service = crate::session_chat_opencode::Client::discover_for_home(home)
         .ok()
         .filter(|client| client.request("GET", "/api/info", None).is_ok());
     let program = match service {
@@ -47,10 +47,8 @@ pub(super) fn read_opencode_conversations(home: &Path) -> Vec<Conversation> {
             (None, None) => None,
         }
     };
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share"))
-        .join("opencode");
+    let data_home =
+        ghostex_paths::xdg_dir_for_home(home, "XDG_DATA_HOME", ".local/share").join("opencode");
     let mut conversations = Vec::new();
     let mut cursor: Option<String> = None;
     let mut seen = std::collections::HashSet::new();

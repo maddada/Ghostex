@@ -430,7 +430,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     if !session_ids.insert(session.row.sidebar_session_id.as_str()) {
                         continue;
                     }
-                    counts.count(session.row.counted_tile_status());
+                    counts.count_row(session);
                     row.muted_waiting += usize::from(session.row.waits_muted());
                 }
             }
@@ -496,6 +496,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     space_project: None,
                     holds_active_session_group: false,
                     only_coordinator: None,
+                    nothing_to_unfold: false,
                 });
             }
             continue;
@@ -511,6 +512,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     space_project: None,
                     holds_active_session_group: false,
                     only_coordinator: None,
+                    nothing_to_unfold: false,
                 });
             }
             continue;
@@ -531,6 +533,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             space_project: space_project_of_group(&plan.group_id),
             holds_active_session_group: false,
             only_coordinator: None,
+            nothing_to_unfold: false,
         };
         if !input.ui.show_hidden && input.ui.hidden_items.hides_group(&plan.group_id) {
             left_out.push(view());
@@ -597,7 +600,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         }
     }
     mark_inactive_projects(&mut groups);
-    mark_only_coordinators(&mut groups);
+    mark_only_coordinators(&mut groups, input.ui);
     mark_projects_holding_active_session_group(&mut groups);
     let mut collections: Vec<CollectionView> = Vec::new();
     let mut order: Vec<OrderItem> = Vec::new();
@@ -810,7 +813,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             .iter()
             .filter(|session| !session.row.is_borrowed_thread())
         {
-            machine_summary.count(session.row.counted_tile_status());
+            machine_summary.count_row(session);
         }
     }
     // The selected machine's tab draws the counts of the list just built; every other tab draws the
@@ -1111,6 +1114,17 @@ pub fn toggle_all_project_ids<'a>(group_ids: impl IntoIterator<Item = &'a String
         .collect()
 }
 
+/// The drawn projects Collapse All and Expand Previous act on: `toggle_all_project_ids` without
+/// those that cannot be unfolded, which would read as expanded for ever.
+pub fn foldable_project_ids<'a>(groups: impl IntoIterator<Item = &'a GroupView>) -> Vec<String> {
+    toggle_all_project_ids(
+        groups
+            .into_iter()
+            .filter(|group| !group.nothing_to_unfold)
+            .map(|group| &group.core.group_id),
+    )
+}
+
 /// Marks the project whose session group holds the focused session, so a collapsed project, which
 /// hides its session groups, still draws as active.
 fn mark_projects_holding_active_session_group(groups: &mut [GroupView]) {
@@ -1126,17 +1140,25 @@ fn mark_projects_holding_active_session_group(groups: &mut [GroupView]) {
     }
 }
 
-/// Finds the projects whose only chat is a coordinator.
+/// Finds the projects whose only chat is a coordinator, and those of them with nothing else to show.
 ///
-/// CDXC:Projects 2026-12-28 DECISION:
-/// User (Q3451, picked "Open the coordinator when it's the only chat", in Ghostex Flow and Classic): a click on a project opens its coordinator while that is the project's only chat, and its arrow still folds the project. With other chats a click folds, as before. So this is an exception to the 2026-12-25 decision that Flow's sidebar works as Classic's did, made in both. A coordinator with everything under it is one chat (own_rows.rs); a parked, snoozed or sleeping chat, a browser tab and a chat in one of the project's session groups each count as another, because unfolding the project shows them. Main Hub, No project, bots and GBots have no coordinator of their own and always fold.
+/// CDXC:Projects 2026-12-29 DECISION:
+/// User: "when i click on project that has just 1 coordinataor we go and just show that coordiantor without expanding the project", "there's no indicator that this is what happened vs why sometimes we expand", "i think we just need to show crown and u hover says "Showing main coordinator"", "and we dont allow expanding it so chevron is dimmed basically". A click on a project opens its coordinator while that is the project's only chat (Q3451, 2026-12-28), the row shows the coordinator's crown, and it cannot be unfolded. This supersedes that day's "its arrow still folds the project". With other chats a click folds, as before. A coordinator with everything under it is one chat (own_rows.rs); a parked, snoozed or sleeping chat, a terminal, a browser tab and a chat in one of the project's session groups each count as another. Main Hub, No project, bots and GBots have no coordinator of their own and always fold.
+///
+/// CDXC:Projects 2026-12-29 WHY:
+/// What only the unfolded project shows must stay reachable, so the chevron still works while the coordinator has threads under it (its chat lists only those that work or need the user), while the project has a session group, and while a tag filter or a hidden computer leaves some of its chats out.
 /// SEE-ALSO: apps/desktop/src/app/native_sidebar/project_header.rs.
-fn mark_only_coordinators(groups: &mut [GroupView]) {
-    let with_group_chats: BTreeSet<String> = groups
-        .iter()
-        .filter(|group| !group.core.sessions.is_empty())
-        .filter_map(|group| owner_project_group_id(&group.core.group_id))
-        .collect();
+fn mark_only_coordinators(groups: &mut [GroupView], ui: &SidebarUiState) {
+    let mut with_groups = BTreeSet::new();
+    let mut with_group_chats = BTreeSet::new();
+    for group in groups.iter() {
+        if let Some(owner) = owner_project_group_id(&group.core.group_id) {
+            if !group.core.sessions.is_empty() {
+                with_group_chats.insert(owner.clone());
+            }
+            with_groups.insert(owner);
+        }
+    }
     for group in groups {
         let core = &group.core;
         let is_project = core.lane.is_none()
@@ -1153,11 +1175,17 @@ fn mark_only_coordinators(groups: &mut [GroupView]) {
             .sessions
             .iter()
             .filter(|session| session.nesting.is_own_row());
-        if let (Some(only), None) = (own.next(), own.next()) {
-            if only.row.is_coordinator {
-                group.only_coordinator = Some(only.row.sidebar_session_id.clone());
-            }
+        let (Some(only), None) = (own.next(), own.next()) else {
+            continue;
+        };
+        if !only.row.is_coordinator {
+            continue;
         }
+        group.only_coordinator = Some(only.row.sidebar_session_id.clone());
+        group.nothing_to_unfold = core.sessions.len() == 1
+            && !with_groups.contains(&core.group_id)
+            && ui.selected_tag_filters.is_empty()
+            && !core.machine_names.iter().any(|machine| machine.hidden);
     }
 }
 

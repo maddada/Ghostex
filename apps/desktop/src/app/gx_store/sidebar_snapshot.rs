@@ -613,7 +613,9 @@ fn more_menu(
             continue;
         }
         group.core.group_id.hash(&mut hasher);
-        any_expanded |= !input.collapsed_groups.contains(&group.core.group_id);
+        group.nothing_to_unfold.hash(&mut hasher);
+        any_expanded |=
+            !group.nothing_to_unfold && !input.collapsed_groups.contains(&group.core.group_id);
     }
     let identity = (
         hasher.finish(),
@@ -675,7 +677,7 @@ pub(super) fn group_element(
             "inactive": core.summary.inactive,
             "muted": core.project_context.as_ref().is_some_and(|project| project.muted || project.muted_by_space),
         }),
-        collapsed: core.collapsed,
+        collapsed: group.is_folded(),
         hover_actions_expanded: core.hover_actions_expanded,
         menu,
         header_actions,
@@ -733,6 +735,7 @@ pub(super) fn group_element(
             .collect(),
         holds_active_session_group: group.holds_active_session_group,
         only_coordinator: group.only_coordinator.clone(),
+        nothing_to_unfold: group.nothing_to_unfold,
         folder_problem: core
             .project_context
             .as_ref()
@@ -1299,6 +1302,7 @@ fn build_session(
         named_by_computer: row.named_by_computer,
         is_coordinator_thread: row.coordinator_parent.is_some() && !row.lead_linked,
         hides_status: !row.shows_status_dot(),
+        elsewhere_dot: row.elsewhere_dot(session.nesting.team_status),
         worker_working_dot: row.shows_worker_working_dot(),
         display_title: Some(row.display_title.clone()),
         alias: row.alias.clone(),

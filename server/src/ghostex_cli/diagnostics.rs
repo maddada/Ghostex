@@ -223,6 +223,7 @@ fn collect_logs(lines: f64) -> Value {
 // ---------------------------------------------------------------------------
 
 pub fn screenshot_command(args: &[String]) -> CliResult<()> {
+    super::computers::refuse_other_computer_or_server(args, "ghostex screenshot")?;
     let parsed = parse_args(args);
     let output = launchers::js_path_resolve(&match parsed.rest.first() {
         Some(target) => PathBuf::from(target),
@@ -239,6 +240,7 @@ pub fn screenshot_command(args: &[String]) -> CliResult<()> {
 /// CDXC:Diagnostics 2026-10-16 WHY:
 /// `ghostex logs --grep emptySessionClosed` found nothing while the line was in the log: the CLI asked `/api/queryLogs` for 200 entries in its default ascending order (the 200 OLDEST lines in the file, despite "Print recent logs") and filtered those on the client. The newest lines are asked for now (`order: desc`, put back in time order for printing), the text match runs inside the query before the limit (`text`), and the client filter stays for an older gxserver that ignores `text`. `--file` names another file in the logs folder, so it reads that file instead of the query, which only reads `gxserver.jsonl`.
 pub fn logs_command(args: &[String]) -> CliResult<()> {
+    super::computers::refuse_other_computer(args, "ghostex logs")?;
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let lines = number_flag_or(flags, "lines", 200.0);
@@ -355,6 +357,7 @@ fn print_no_log_match_note() {
 /// CDXC:Diagnostics 2026-10-22 WHY:
 /// The bundle is what a user is asked for when Ghostex is broken, yet it stopped at its first step whenever gxserver was down (it asked gxserver for the app state first) and on Windows always failed on its macOS-only screenshot tool, and it left out `gxserver.jsonl`. Every part is now collected on its own; a part that cannot be collected is recorded in `problems` with its reason, and `server.json` says what the CLI found about gxserver without needing it to answer.
 pub fn bundle_command(args: &[String]) -> CliResult<()> {
+    super::computers::refuse_other_computer_or_server(args, "ghostex bundle")?;
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let output_dir = launchers::js_path_resolve(&match parsed.rest.first() {

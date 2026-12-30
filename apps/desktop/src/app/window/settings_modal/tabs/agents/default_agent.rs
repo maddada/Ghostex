@@ -2,13 +2,14 @@
 //! everyone, and the line under it while some projects keep starting another agent
 //! (CDXC:AgentLauncher 2026-12-20 in packages/settings-catalog/src/default_agent.rs).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, setting_row, settings_button, static_note,
+    ButtonVariant, RowSpec, fitted_select_width, setting_row, settings_button, static_note,
 };
 use super::super::super::model::{DefaultAgentAction, DefaultAgentFacts, SettingsModalCommand};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
 use super::AgentsTab;
 use super::model::AgentButton;
+use super::roster::lower_first;
 use super::select::DropdownOption;
 use gpui::{AnyElement, Context, Window};
 use serde_json::json;
@@ -20,6 +21,10 @@ pub(super) const DEFAULT_AGENT: &str =
 pub(super) const PROMPT_AGENT_LABEL: &str = "Agent for Ghostex's own prompts";
 /// Wide enough for "Last one you picked" beside its logo.
 const CONTROL_WIDTH: f32 = 224.0;
+/// The same in the longest language.
+const CONTROL_WIDTH_MAX: f32 = 300.0;
+/// The logo and its gap.
+const LOGO_ROOM: f32 = 24.0;
 /// How many projects the line under the row names before it counts the rest.
 const NAMED_OTHERS: usize = 3;
 /// A select with this many options gets a search box.
@@ -54,6 +59,38 @@ impl AgentsTab {
     pub(super) fn default_agent_refresh(&mut self, cx: &mut Context<Self>) {
         if self.active {
             self.default_agent_action(DefaultAgentAction::Read, cx);
+        }
+    }
+
+    /// The saved agent only runs in a terminal while those are hidden.
+    pub(super) fn terminal_agent_hidden(&self, agent_id: &str, cx: &Context<Self>) -> bool {
+        !self.terminal_agents_shown(cx)
+            && self
+                .roster
+                .iter()
+                .flatten()
+                .any(|agent| agent.agent_id == agent_id && agent.terminal_only)
+    }
+
+    /// How a saved agent reads that the launcher's list left out: that list has no agent that is
+    /// off and, while those are hidden, none that only runs in a terminal
+    /// (server/src/agents/terminal_only.rs). The page's own list still knows both by name.
+    pub(super) fn unlisted_agent_label(&self, agent_id: &str, cx: &Context<Self>) -> String {
+        let roster = self.roster.as_deref().unwrap_or_default();
+        let name = agent_name(roster, agent_id);
+        if self.terminal_agent_hidden(agent_id, cx) {
+            return format!(
+                "{name} ({})",
+                lower_first(ghostex_i18n::tr("Terminal only"))
+            );
+        }
+        let turned_off = roster
+            .iter()
+            .any(|agent| agent.agent_id == agent_id && !agent.enabled);
+        if turned_off {
+            ghostex_i18n::tr_args("{name} (turned off)", &[("name", &name)])
+        } else {
+            ghostex_i18n::tr_args("Unavailable ({name})", &[("name", &name)])
         }
     }
 
@@ -93,13 +130,11 @@ impl AgentsTab {
         // chats start with the last one picked. The choice stays saved for Daily (CDXC:Settings
         // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs).
         let terminal_shown = self.terminal_agents_shown(cx);
-        let hidden_default = !terminal_shown
-            && self
-                .roster
-                .iter()
-                .flatten()
-                .any(|agent| agent.agent_id == saved && agent.terminal_only);
-        let saved = if hidden_default { String::new() } else { saved };
+        let saved = if self.terminal_agent_hidden(&saved, cx) {
+            String::new()
+        } else {
+            saved
+        };
         let shown = match &current {
             Some(current) if everywhere && !saved.is_empty() => current.clone(),
             _ => saved.clone(),
@@ -135,7 +170,13 @@ impl AgentsTab {
                 0,
                 DropdownOption {
                     value: shown.clone(),
-                    label: format!("{} (turned off)", agent_name(agents, &shown)),
+                    label: ghostex_i18n::tr_args(
+                        "{name} (turned off)",
+                        &[(
+                            "name",
+                            &agent_name(self.roster.as_deref().unwrap_or(agents), &shown),
+                        )],
+                    ),
                     icon: Some(icon.unwrap_or_else(|| "custom".to_string())),
                 },
             );
@@ -154,6 +195,13 @@ impl AgentsTab {
                     .filter(|_| saved.is_empty()),
             },
         );
+        let width = LOGO_ROOM
+            + fitted_select_width(
+                options.iter().map(|option| option.label.as_str()),
+                CONTROL_WIDTH - LOGO_ROOM,
+                CONTROL_WIDTH_MAX - LOGO_ROOM,
+                window,
+            );
         let control = self.dropdown(
             p,
             DEFAULT_AGENT,
@@ -161,7 +209,7 @@ impl AgentsTab {
             Some(&shown),
             "",
             options.len() >= SEARCHABLE_OPTIONS,
-            Some(CONTROL_WIDTH),
+            Some(width),
             false,
             None,
             |page, value, _window, cx| page.pick_default_agent(value, cx),

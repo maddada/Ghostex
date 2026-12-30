@@ -20,7 +20,7 @@ pub(super) fn read_open(
                           mut flags: Option<&mut ReadOpenFlags>|
      -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
         let empty_times = TranscriptTagTimes::default();
-        let (unpasted_open, unpasted_entries) = unpasted_published_pages(
+        let (mut unpasted_open, mut unpasted_entries) = unpasted_published_pages(
             state,
             db,
             session,
@@ -30,6 +30,18 @@ pub(super) fn read_open(
             &cli_withdrawn,
             flags.as_deref_mut(),
         );
+        // A chat that has not begun may hold sections too: they came with their cover.
+        let (linked_open, linked_entries) = linked_pages(
+            state,
+            db,
+            project_id,
+            session_id,
+            &[],
+            &empty_times,
+            &cli_withdrawn,
+        );
+        unpasted_open.extend(linked_open);
+        unpasted_entries.extend(linked_entries);
         if unpasted_open.is_empty() && unpasted_entries.is_empty() {
             return None;
         }
@@ -57,22 +69,7 @@ pub(super) fn read_open(
         };
         Some((unpasted_open, newly))
     };
-    let Some(agent) =
-        resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())
-    else {
-        return published_only(notify_turn, flags);
-    };
-    let Some(path) = resolve_session_chat_transcript_path(
-        agent,
-        read_runtime_text(session, "agentSessionId").as_deref(),
-        read_runtime_text(session, "agentSessionPath").as_deref(),
-    ) else {
-        return published_only(notify_turn, flags);
-    };
-    if agent == SessionChatTranscriptAgent::OpenCode {
-        crate::session_chat_opencode::refresh_for_path(&path);
-    }
-    let Ok(version) = read_transcript_file_version(&path) else {
+    let Some((agent, path, version)) = transcript_of(session, true) else {
         return published_only(notify_turn, flags);
     };
     // Read before the ledger is taken: none of it needs the ledger.
@@ -224,6 +221,33 @@ pub(super) fn read_open(
         ledger.stored = stored;
     }
     Some((open, newly))
+}
+
+/// The session's transcript as it is now, when it has one Ghostex reads. When `refresh_remote` is
+/// false, OpenCode reads only the mirror file already on disk instead of asking OpenCode over
+/// HTTP (callers that hold a database write lock refresh ahead of it via [`index_only`]).
+pub(super) fn transcript_of(
+    session: &Value,
+    refresh_remote: bool,
+) -> Option<(SessionChatTranscriptAgent, PathBuf, TranscriptFileVersion)> {
+    let agent =
+        resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())?;
+    let session_id = read_runtime_text(session, "agentSessionId");
+    let session_path = read_runtime_text(session, "agentSessionPath");
+    // For OpenCode, `resolve_session_chat_transcript_path` already fetches a fresh snapshot into
+    // the mirror file when `refresh_remote` is true, and `resolve_session_chat_transcript_path_local`
+    // checks only existing mirror files on disk with no HTTP calls.
+    let path = if refresh_remote {
+        resolve_session_chat_transcript_path(agent, session_id.as_deref(), session_path.as_deref())?
+    } else {
+        crate::session_chat_paths::resolve_session_chat_transcript_path_local(
+            agent,
+            session_id.as_deref(),
+            session_path.as_deref(),
+        )?
+    };
+    let version = read_transcript_file_version(&path).ok()?;
+    Some((agent, path, version))
 }
 
 /// Brings `ledger` up to the end of the transcript at `path`: from where it stopped, else from the

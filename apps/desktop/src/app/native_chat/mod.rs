@@ -100,7 +100,10 @@ pub(crate) mod item_sender;
 pub(crate) mod steady_list;
 pub(crate) use inbox_statuses::{review_blue, review_icon, suggestion_icon, suggestion_word};
 pub(crate) use notice_card::{answers_explained, short_label};
-pub(crate) use row_rest::{AGE_WIDTH, mark_text, pointer_can_hover, rating_mark, rest_mark};
+pub(crate) use row_rest::{
+    AGE_WIDTH, mark_text, pointer_can_hover, rating_mark, rating_of, repeat_mark, rest_mark,
+    without_rating,
+};
 pub(crate) use suggestion_queue::{COMMENT_ICON, DISMISS_ICON, QUEUE_ICON};
 pub(crate) use tone_card::secret_lock_color;
 pub(crate) use work_cards::dock_row_mark;
@@ -217,6 +220,7 @@ pub(crate) mod marked_sections;
 mod math;
 mod math_render;
 mod maximized;
+mod media_files;
 mod mermaid;
 mod mermaid_render;
 mod message_actions;

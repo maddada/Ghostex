@@ -146,7 +146,7 @@ impl RemoteTab {
                         .as_deref()
                         .is_some_and(|state| state.starts_with("remote-screen"))
                     {
-                        this.scroll_to_folds_after_layout();
+                        this.scroll_to("remoteScreen", cx);
                     }
                     cx.notify();
                 }

@@ -10,13 +10,14 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, run_in_terminal_button,
-    settings_button_sized, settings_icon, settings_list_item, tooltip_text,
+    settings_button_sized, settings_icon, settings_list_item, settings_text_width, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::AgentsTab;
 use super::icons;
 use super::logos::muted_fill;
+use super::roster::RowNote;
 use super::select::DropdownOption;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -1001,26 +1002,33 @@ impl AgentsTab {
             .and_then(|state| state.version_number())
     }
 
-    /// "Version 2.1.267 · 2.1.300 is out", a row's second line.
-    pub(super) fn cli_version_note(&self, agent_id: &str) -> Option<String> {
+    /// "2.1.267 → 2.1.300", a row's second line, and in its tooltip "Version 2.1.267 · 2.1.300 is
+    /// out": beside Update and the dropdowns the words left no room for the new version.
+    pub(super) fn cli_version_note(&self, agent_id: &str) -> Option<RowNote> {
         let state = self.cli_row_state(agent_id)?;
         state.executable_path.as_ref()?;
-        let version = match state.version_number() {
-            Some(version) => ghostex_i18n::tr_args("Version {version}", &[("version", &version)]),
+        let number = state.version_number();
+        let version = match &number {
+            Some(version) => ghostex_i18n::tr_args("Version {version}", &[("version", version)]),
             None => ghostex_i18n::tr("Installed").to_string(),
         };
-        Some(
-            match state
-                .latest_version
-                .filter(|_| state.update_available && state.update_held_back.is_none())
-            {
-                Some(latest) => format!(
-                    "{version} · {}",
-                    ghostex_i18n::tr_args("{version} is out", &[("version", &latest)])
-                ),
-                None => version,
+        let Some(latest) = state
+            .latest_version
+            .filter(|_| state.update_available && state.update_held_back.is_none())
+        else {
+            return Some(version.into());
+        };
+        let words = format!(
+            "{version} · {}",
+            ghostex_i18n::tr_args("{version} is out", &[("version", &latest)])
+        );
+        Some(match number {
+            Some(number) => RowNote {
+                line: format!("{number} → {latest}"),
+                words,
             },
-        )
+            None => words.into(),
+        })
     }
 
     /// Whether the last thing Ghostex ran for this CLI, if it failed, was an update.
@@ -1880,6 +1888,7 @@ fn cli_quiet_link(
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
     let fills = neutral_button_fills(p.light);
+    let label = ghostex_i18n::tr(label);
     h_flex()
         .id(id)
         .role(gpui::Role::Button)
@@ -1909,6 +1918,17 @@ fn cli_quiet_link(
         .child(settings_icon(icons::REFRESH, 14.0, p.foreground))
         .child(label)
         .into_any_element()
+}
+
+/// How wide a row's Update button is in the app's language: its border, padding, icon, gap and word.
+pub(super) fn update_button_width(window: &Window) -> f32 {
+    let word = settings_text_width(
+        ghostex_i18n::tr("Update"),
+        12.5,
+        gpui::FontWeight::NORMAL,
+        window,
+    );
+    2.0 * (1.0 + 8.0) + 14.0 + 5.0 + word
 }
 
 /// A filled `size='sm'` action with a `title` (the Kit tooltip stands in for the native one).

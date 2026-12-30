@@ -388,9 +388,13 @@ named states behind its buttons, such as `["Working", "Asked first"]`) and
 `script` (JavaScript as a string, a list of lines, or a `.js` file next to the
 spec), which goes at the end of the page and can use `ghostex.picks` and
 `ghostex.example`. Put the example's question in the same section, so its
-cards sit right under the example. A report section that shows one choice of a
-question asked further down takes `"pick": {"question": "merge", "choice": "merge"}`
-(that question's `name` and the choice's `value`): it gets that choice's Pick button.
+cards sit right under the example. When two or more sections each show a
+competing choice of a question asked further down, give each one
+`"pick": {"question": "layout", "choice": "tabs"}` (that question's `name` and
+the choice's `value`) so each gets its Pick button. Never put `"pick"` (or
+`data-question` / `data-choice`) on pictures for a yes/change question
+("Merge it?", "Build it?", "Repair it?", "Seen") or on a single choice: leave
+them as plain sections or figures.
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -881,6 +885,12 @@ works.
    block. In your final report, cite the clickable `[Title](url)` `/visual/<id>`
    link printed on stderr, never a raw local `.html` file path.
 
+   **Workers of a lead:** by default `ghostex show` delivers your page to your
+   lead's chat. Pass `--keep-local` when you are talking directly to the user
+   (for example, as a sub-lead) and want the page to stay in this chat instead
+   (then paste the ```visual block as usual). Coordinator threads cannot use
+   `--keep-local`; their pages always go to their coordinator's Inbox.
+
 Publishing a newer version of the same file with `ghostex show` replaces its
 older cards by itself. To replace an older page from a different file, pass
 `--replaces <id|url|file.html>` to `ghostex show` (the reader's draft picks
@@ -1004,7 +1014,15 @@ and `data-choice` (first bullet below), which gives it a Pick button:
     another heading, gets no button, because a wrong Pick is worse than none.
   - When a question sits under mockups and no Pick could be tied,
     `ghostex visual check` fails and `ghostex show` says so, naming the
-    question. Add the attributes and check again.
+    question. Add the attributes and check again. Never put `data-question` /
+    `data-choice` (or `"pick"`) on pictures for a yes/change question
+    ("Merge it?", "Build it?", "Repair it?", "Seen") or on a single choice —
+    leave them as plain sections or figures, and they pass without Pick buttons.
+    For other context pictures (such as a before-and-after pair above a
+    non-yes/no question), put `data-gx-no-pick` on each `<figure>` or on the
+    element around them so the checker leaves them alone — never use
+    `data-gx-no-pick` on designs the reader chooses between. (`ghostex visual build`
+    adds it automatically for a report section's own pictures.)
 - **A list you ask about carries its picks on its rows** (see "Lists you
   ask about" below): never list the items above a question and then again
   as its choices.

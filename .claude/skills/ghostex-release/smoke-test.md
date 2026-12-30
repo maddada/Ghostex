@@ -58,7 +58,8 @@ saved cswap accounts (see "Claude on a saved cswap account").
   yet).
 - **Windows and Linux** run a short GUI pass of their own in parallel (see
   "Windows pass" and "8. Linux GUI pass" below), and the phone gets its own
-  step (7), on the Android emulator on m7-arch.
+  step (7), on the Android emulator on m7-arch. 8.1 (windows on several screens)
+  runs on m7-arch too and is required.
 
 ### Prepare a private test copy
 
@@ -902,6 +903,42 @@ don't count as a Stop; any other `NOT RUN` on a Linux Stop step counts as a
 Stop, as on the Mac. Report the Linux lines under the Mac's, each marked
 `Linux`.
 
+### 8.1 Windows stay in sight on several screens (Linux, required)
+
+User, 2026-12-29, after 15.0.0 opened Live pages outside every screen on Hyprland (issue #3243):
+"i would like if we would test this kind of thing to avoid it happening again. add it to our
+testing steps before a release." It runs on m7-arch for every release, before the dispatch, on
+the app built from the release commit:
+
+```bash
+~/.local/share/agent-work/Ghostex/build-slot cargo xtask start --build-only   # opens and installs nothing
+tooling/test-slot app python3 .claude/skills/ghostex-release/scripts/linux/screens-check.py apps/desktop/build/linux/Ghostex
+```
+
+- **What it does:** opens a Live page and Settings, leaves them on the other screen, opens them
+  again, starts Ghostex anew and opens them once more. A window must be in sight, where it was
+  left and as large. Hyprland: screens above each other, side by side with the right one
+  connected first, a screen that is gone (then over the main window), and two layouts with
+  different scales. KDE: screens above each other, and a screen that is gone. With different
+  scales it only checks that the window is in sight and has the same place and size at the next
+  open, not that it is where it was left.
+- **How long:** 3 to 5 minutes for all seven layouts, without the build. It starts at most two at
+  once, fewer when memory is short, and one run at a time per computer.
+- **Nothing real is touched:** hidden desktops, a made-up profile and a stand-in for Claude, in
+  sealed rooms without the real home, screen or logins. Only the first room, which makes the
+  profile, has the Internet (and so the home network, but not this computer); the others have no
+  network. It also takes a release's `.tar.zst`.
+- **Stop rule:** `FAIL` (exit 1) stops the release: a window was out of sight or Ghostex crashed.
+  `STOPPED` and `NOT RUN` (exit 2) mean that nothing is known: read the log in the folder the last
+  line names and run it once more. Twice is a Stop too, because a page that doesn't open at all
+  looks like that. `NOT COVERED: KDE` alone is a warning.
+- **When it was made:** the official 15.0.0 failed 16 of 57 checks, the same app with the repair
+  that is in 15.0.1 none.
+- **Still by hand, when the release changed how windows open or remember their place:** dragging
+  a window to the other screen with a real mouse; GNOME and niri (niri opens only one hidden
+  screen); different scales on KDE; three screens; the session popup and Capture windows; macOS
+  and Windows with two screens. Name in the report what nobody looked at.
+
 ### Windows pass: steps 2, 4 and 5 (runs beside the Mac smoke)
 
 *From Win Chungus's trial; its text, with the script paths changed to the
@@ -1142,6 +1179,7 @@ Claude account: real accounts | #N <email> (cswap bridge on the test server)
 5.5 PASS  hidden on a fresh home; Default Apps appears when on; Collab half NOT RUN (needs the owner's approval)
 6.2 PASS
 7 (phone), Windows, Linux: <their lines, or NOT RUN: why>
+8.1 PASS  7 layouts, 57 checks; by hand: <what was looked at, or not needed>
 9.1 PASS  <published> -> signed <commit> -> <published>, 3 terminals, same processes, no line lost
 Crashes: none | <step, file or panic line>
 Stops: none | <step list>     Warnings: none | <step list>
@@ -1191,6 +1229,6 @@ palette half, so it doesn't count either, though all four checks passed in it):
 - A crash fixed in a release adds a step in section 1 with the same columns.
   Steps 2 to 6 are permanent: the user's list. Step 7 and the Windows and
   Linux pass are coverage the user added (2026-11-20), not crash checks, so
-  they don't expire either. Neither does 9.1.
+  they don't expire either. Neither do 8.1 and 9.1.
 - The model-change, terminal-paste and long-message fixes live in 4.1, 5.4, 6.1
   and 6.2, which stay because they are the user's permanent list.

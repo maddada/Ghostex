@@ -1540,7 +1540,7 @@ async fn h2_removing_endpoint_on_main_ends_hub_relay_and_retires_pair() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Remove EndA from Saved computers and unregister it on Main.
+    // Remove EndA from the saved computers and unregister it on Main.
     std::fs::write(
         &settings_path,
         serde_json::to_vec(&json!({
@@ -1641,7 +1641,7 @@ async fn h3_removing_paired_main_via_remove_paired_device_disables_backup() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Remove MainPC via Pairing & access (/api/removePairedDevice).
+    // Remove MainPC's pairing (/api/removePairedDevice).
     let (status, body) = post(
         &end_a,
         "/api/removePairedDevice",
@@ -2321,6 +2321,59 @@ async fn private_pair_participant() {
                 )
                 .await;
                 json!({"status":status.as_u16(),"ok":body["ok"],"error":body["error"],"message":body["message"]})
+            }
+            // A project every participant has, with a coordinator the user makes main or not.
+            "add_main" => {
+                let db = crate::storage::open_gxserver_database(&state.paths).unwrap();
+                let repository = crate::domain::DomainRepository::new(&db, &server);
+                let folder = _dir.path().join("garden");
+                std::fs::create_dir_all(&folder).unwrap();
+                let origin = "git@github.com:example/garden.git";
+                for args in [&["init", "-q"][..], &["remote", "add", "origin", origin]] {
+                    let git = std::process::Command::new("git")
+                        .arg("-C")
+                        .arg(&folder)
+                        .args(args)
+                        .status();
+                    assert!(git.unwrap().success());
+                }
+                let object = |value: Value| value.as_object().unwrap().clone();
+                let project = repository
+                    .create_project(&object(json!({ "name": "garden", "path": folder })))
+                    .unwrap();
+                crate::project_git_remote::ensure_published_project_git_remote_probed(
+                    &project, true,
+                );
+                let project = project["projectId"].as_str().unwrap().to_string();
+                let session = repository
+                    .create_session(
+                        &object(json!({
+                            "projectId": project, "kind": "agent", "agentId": "codex",
+                            "title": params["title"], "lifecycleState": "running",
+                            "providerState": { "lifecycleState": "exists" },
+                        })),
+                        false,
+                    )
+                    .unwrap();
+                let key = (project, session["sessionId"].as_str().unwrap().to_string());
+                crate::coordinators::insert_coordinator(&db, &key.0, &key.1, "", "").unwrap();
+                if params["picked"] == true {
+                    crate::coordinators::set_main_coordinator(&db, &repository, &key, None)
+                        .unwrap();
+                }
+                json!({"projectId": key.0, "sessionId": key.1})
+            }
+            // Which main coordinator this computer says leads, over the approved link.
+            "joined_main" => {
+                let (status, body) = post(
+                    &state,
+                    crate::coordinators::JOINED_MAIN_ENDPOINT,
+                    &state.auth_token,
+                    json!({}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                body["result"].clone()
             }
             _ => {
                 let (status, response) = post_with_owner_header(

@@ -4,12 +4,15 @@
 //! links rows also carry the two actions as buttons.
 //!
 //! CDXC:SessionChat 2026-10-17 DECISION:
-//! User: "also we should have "show in folder" and copy path for all files in the chat view yea?". Every file the chat shows offers Copy Path and the folder row next to its other file actions. The folder row keeps the "Open File/Folder Location" wording of CDXC:OsIntegration 2026-09-16. It shows only where this app can reveal the file: a chat on this computer in the desktop app, not a remote session's file (it is on the other computer, and has Download in its place) and not Ghostex web. The phone gets Copy Path only, in its long-press menus (apps/mobile/app/src/chat/).
+//! User: "also we should have "show in folder" and copy path for all files in the chat view yea?". Every file the chat shows offers Copy Path and the folder row next to its other file actions. The folder row keeps the "Open File/Folder Location" wording of CDXC:OsIntegration 2026-09-16. It shows only where this app can reveal the file: a chat on this computer in the desktop app, not a remote session's file (it is on the other computer, and has only Download) and not Ghostex web. The phone gets Copy Path only, in its long-press menus (apps/mobile/app/src/chat/).
 //!
 //! CDXC:SessionChat 2026-12-28 DECISION:
-//! User: "pls allow me to download video from other machine that's posted in the chat". A file of a chat on another computer has Download where a file here has the folder row: in its menu, in Files and links and on file edit cards. It comes through the links Files' Download, the phone and the browser rows already use, with their limits (native_docs/download_transfer.rs), so a kind of file those refuse outside the project has no Download.
+//! User: "pls allow me to download video from other machine that's posted in the chat". A file of a chat on another computer has Download where a file here has the folder row: in its menu, in Files and links and on file edit cards. It comes through the links Files' Download, the phone and the browser rows already use, with their limits (native_docs/download_transfer.rs), so a kind of file those refuse outside the project has no Download. Since 2026-12-29 a file on this computer has Download too, beside the folder row (the decision in native_docs/download.rs), and pictures, sounds and file cards carry it as a button.
 
 use super::state::NativeChatView;
+use std::rc::Rc;
+
+use crate::app::helpers::download_button::DownloadPress;
 use gpui::{Context, MouseDownEvent, Window};
 use serde_json::{Value, json};
 
@@ -88,11 +91,19 @@ impl NativeChatView {
             })
     }
 
-    /// Whether Download is offered for a file of this chat: one on another computer, which
-    /// gxserver there hands out.
+    /// Whether Download is offered for a file of this chat: any file on this computer, and one on
+    /// another computer that gxserver there hands out.
     pub(super) fn file_downloadable(&self, path: &str) -> bool {
-        if cfg!(ghostex_web) || self.config.machine_id == "local" {
+        // A private lock-link file is never copied anywhere (`private_secret_file`).
+        if cfg!(ghostex_web)
+            || path.is_empty()
+            || ghostex_gx_chat_core::composer::links::private_secret_file(path)
+        {
             return false;
+        }
+        if self.config.machine_id == "local" {
+            use ghostex_gx_chat_core::composer::reference_pills::{ReferenceKind, reference_kind};
+            return reference_kind("", path) != ReferenceKind::Folder;
         }
         let folder = self
             .where_pill()
@@ -105,22 +116,108 @@ impl NativeChatView {
 
     /// The Download row's words: it cancels while the file is on its way.
     pub(super) fn file_download_label(&self, path: &str) -> &'static str {
-        #[cfg(not(ghostex_web))]
-        if crate::app::native_docs::download::is_downloading_chat_file(
-            &self.config.machine_id,
-            &self.config.project_id,
-            path,
-        ) {
-            return ghostex_i18n::tr("Cancel Download");
+        download_label(&self.config.machine_id, &self.config.project_id, path)
+    }
+
+    /// The Download button of a card that shows the file at `path`, when it has one.
+    pub(super) fn file_download_press(
+        &self,
+        path: &str,
+        cx: &Context<Self>,
+    ) -> Option<DownloadPress> {
+        if !self.file_downloadable(path) {
+            return None;
         }
-        #[cfg(ghostex_web)]
-        let _ = path;
-        ghostex_i18n::tr("Download")
+        let chat = cx.weak_entity();
+        let (machine, project) = (
+            self.config.machine_id.clone(),
+            self.config.project_id.clone(),
+        );
+        let (path, saved) = (path.to_string(), path.to_string());
+        Some(DownloadPress {
+            label: Rc::new(move || download_label(&machine, &project, &path)),
+            press: Rc::new(move |cx| {
+                let _ = chat.update(cx, |chat, cx| chat.download_file(&saved, cx));
+            }),
+        })
+    }
+
+    /// The Download button of a picture: its file, or what the chat shows of a pasted picture and
+    /// of one whose file no link hands out.
+    pub(super) fn picture_download_press(
+        &self,
+        image: &Value,
+        cx: &Context<Self>,
+    ) -> Option<DownloadPress> {
+        let path = image_file_path(image);
+        if let Some(press) = path.and_then(|path| self.file_download_press(&path, cx)) {
+            return Some(press);
+        }
+        if cfg!(ghostex_web) {
+            return None;
+        }
+        let (chat, image) = (cx.weak_entity(), image.clone());
+        Some(DownloadPress {
+            label: Rc::new(|| ghostex_i18n::tr("Download")),
+            press: Rc::new(move |cx| {
+                let _ = chat.update(cx, |chat, cx| chat.save_shown_picture(&image, cx));
+            }),
+        })
+    }
+
+    /// Download on a picture (its tile, its preview).
+    pub(super) fn download_picture(&mut self, image: &Value, cx: &mut Context<Self>) {
+        match image_file_path(image).filter(|path| self.file_downloadable(path)) {
+            Some(path) => self.download_file(&path, cx),
+            None => self.save_shown_picture(image, cx),
+        }
+    }
+
+    /// Saves a picture from the bytes the chat shows, read again first when it let them go.
+    #[cfg(not(ghostex_web))]
+    fn save_shown_picture(&mut self, image: &Value, cx: &mut Context<Self>) {
+        use super::images::ChatImageSource;
+        const TRIES: usize = 60;
+        const EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+        let Some(app) = self.config.app.clone() else {
+            return;
+        };
+        let image = image.clone();
+        cx.spawn(async move |this, cx| {
+            let mut shown = None;
+            for _ in 0..TRIES {
+                match this.update(cx, |chat, cx| chat.chat_image(&image, cx)) {
+                    Ok(ChatImageSource::Loading) => cx.background_executor().timer(EVERY).await,
+                    Ok(ChatImageSource::Bytes(picture)) => {
+                        shown = Some(picture);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            let _ = app.update(cx, |app, cx| match shown {
+                Some(picture) => {
+                    let name = picture_file_name(&image, picture.format);
+                    app.save_to_downloads(name, picture.bytes.clone(), cx);
+                }
+                None => {
+                    app.download_failed_toast(ghostex_i18n::tr("The picture couldn't be read."), cx)
+                }
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(ghostex_web)]
+    fn save_shown_picture(&mut self, _image: &Value, cx: &mut Context<Self>) {
+        // Says that only the app can save it (apps/gpui-web/src/app/chat_host.rs).
+        self.host("saveImageStart", json!({}), cx);
     }
 
     /// Makes a menu's file rows fit where the file is: Copy Path names another computer, Download
-    /// stands where this computer's folder row would, and that row goes when
-    /// [`Self::file_locate_available`] says it cannot work.
+    /// comes after it, and the folder row goes when [`Self::file_locate_available`] says it cannot
+    /// work.
     pub(super) fn keep_available_file_rows(&self, rows: &mut Vec<Value>) {
         if let Some(at) = rows
             .iter()
@@ -188,10 +285,22 @@ impl NativeChatView {
         );
     }
 
-    /// Download's button: the host brings the file into this computer's Downloads folder, or
-    /// cancels that while it runs.
+    /// Download: the host puts the file in this computer's Downloads folder, or cancels that while
+    /// it runs.
     pub(super) fn download_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.host("downloadFile", json!({ "path": path }), cx);
+        let mut fields = json!({ "path": path });
+        let near = self
+            .runtime
+            .as_ref()
+            .filter(|_| self.config.machine_id == "local")
+            .and_then(|runtime| {
+                let wait = std::time::Duration::from_millis(200);
+                runtime.query_for_gesture("nearFolders", vec![json!(path)], wait)
+            });
+        if let Some(near) = near {
+            fields["near"] = near;
+        }
+        self.host("downloadFile", fields, cx);
         cx.notify();
     }
 
@@ -199,6 +308,32 @@ impl NativeChatView {
     pub(super) fn locate_file(&mut self, path: &str, cx: &mut Context<Self>) {
         self.host("locateFile", json!({ "path": path }), cx);
     }
+}
+
+fn download_label(machine_id: &str, project_id: &str, path: &str) -> &'static str {
+    #[cfg(not(ghostex_web))]
+    if crate::app::native_docs::download::is_downloading_chat_file(machine_id, project_id, path) {
+        return ghostex_i18n::tr("Cancel Download");
+    }
+    #[cfg(ghostex_web)]
+    let _ = (machine_id, project_id, path);
+    ghostex_i18n::tr("Download")
+}
+
+/// What a picture saved from its bytes is called, with the ending its bytes call for.
+#[cfg(not(ghostex_web))]
+fn picture_file_name(image: &Value, format: gpui::ImageFormat) -> String {
+    let named = image_file_path(image).unwrap_or_else(|| {
+        let name = image["fileName"].as_str().unwrap_or_default();
+        if name.is_empty() { "image" } else { name }.to_string()
+    });
+    let name = named.rsplit(['/', '\\']).next().unwrap_or(&named);
+    if std::path::Path::new(name).extension().is_some() {
+        return name.to_string();
+    }
+    let ending = format.mime_type().rsplit('/').next().unwrap_or("png");
+    let ending = ending.split('+').next().unwrap_or(ending);
+    format!("{name}.{}", if ending == "jpeg" { "jpg" } else { ending })
 }
 
 /// Puts a file's right-click menu on an element that shows the file (a picture tile, an

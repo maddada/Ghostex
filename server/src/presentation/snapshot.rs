@@ -1575,6 +1575,8 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         `awaitingAnswer` promises that this daemon publishes `awaitingAnswer` on a running session holding a question card, so a client may read its absence as "no card". Without the flag the client cannot tell "no card" from "too old to say".
         */
         "awaitingAnswer": true,
+        // `/api/draftWorktree` looks into a draft before it closes one that was left as unused.
+        "unusedDrafts": true,
         /*
         CDXC:Git 2026-07-29-00:00:
         `sessionGitStatus` promises the `gitStatus` FIELD exists on this
@@ -1614,6 +1616,10 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         // Mutes hide dots here and a Space can be muted (inbox_list/mutes.rs): a phone offers neither
         // Mute for an older computer.
         "mutes": true,
+        // This computer says when the user made a coordinator main (coordinators/main_coordinator.rs).
+        // Where none of a project's computers does, a phone keeps one gold crown per computer: Make
+        // Main could not move a joined one (apps/mobile/app/src/contract/oneMainCoordinator.ts).
+        "oneMainCoordinator": true,
         /*
         CDXC:Spaces 2026-08-27:
         `spaces` promises `/api/readSidebarSpaces` and `/api/updateSidebarSpaces`

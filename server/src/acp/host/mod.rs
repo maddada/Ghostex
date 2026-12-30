@@ -44,6 +44,7 @@ mod approval_mode;
 mod args;
 mod endpoint;
 mod entry;
+mod held_id;
 mod live_stream;
 mod permissions;
 mod prompt;

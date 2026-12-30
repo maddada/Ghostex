@@ -421,9 +421,7 @@ fn change_block(
 /// Whether the agent the page answers to runs on this computer, where `ghostex page card` finds the
 /// page.
 fn agent_reports_here(record: &Value, server_id: &str) -> bool {
-    let reference = record["replyToSessionRef"]
-        .as_str()
-        .filter(|reference| !reference.trim().is_empty())
+    let reference = super::store::reply_session_ref(record)
         .or_else(|| record["sessionRef"].as_str())
         .unwrap_or_default();
     reference.starts_with(&format!("{server_id}:"))

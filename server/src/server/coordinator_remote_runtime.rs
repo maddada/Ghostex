@@ -144,7 +144,12 @@ fn remote_turn_running(computer: &ConnectedComputer, thread: &RemoteThreadRecord
     remote_rpc(
         computer,
         "/api/readSessionChat",
-        json!({ "projectId": thread.project_id, "sessionId": thread.session_id, "limit": 1 }),
+        json!({
+            "projectId": thread.project_id,
+            "sessionId": thread.session_id,
+            "limit": 1,
+            "omitPictures": true,
+        }),
     )
     .is_some_and(|chat| chat.pointer("/lifecycle/state").and_then(Value::as_str) == Some("working"))
 }
@@ -817,13 +822,27 @@ pub(crate) async fn send_to_moved_chat(
     path: &'static str,
     params: Value,
 ) -> Option<(ureq::http::StatusCode, Value)> {
+    send_to_other_computer(server_id, path, params, false).await
+}
+
+/// A message to a chat on the computer `server_id`; `as_user` when one of the user's own devices
+/// sent it. `None` when it can't be reached from here, or doesn't let this computer's agents in.
+pub(crate) async fn send_to_other_computer(
+    server_id: &str,
+    path: &'static str,
+    mut params: Value,
+    as_user: bool,
+) -> Option<(ureq::http::StatusCode, Value)> {
+    if as_user {
+        params[crate::session_chat_send::sender_mark::RELAYED_USER_SEND] = json!(true);
+    }
     // A send answers once the agent took it, which a busy one may do minutes later: giving up
     // earlier would call a message that did arrive "not sent".
     const SEND_TIMEOUT: Duration = Duration::from_secs(5 * 60);
     let computer = crate::connected_computers::find(server_id)
         .filter(|computer| computer.agent_access && computer.waiting.is_none())?;
     tokio::task::spawn_blocking(move || {
-        let response = send_remote_rpc_within(&computer, path, params, false, SEND_TIMEOUT)?;
+        let response = send_remote_rpc_within(&computer, path, params, as_user, SEND_TIMEOUT)?;
         let status = response.status();
         Some((status, crate::http_agent::read_json(response).ok()?))
     })
@@ -1490,6 +1509,7 @@ fn check_remote_stall(
     let ids = json!({ "projectId": thread.project_id, "sessionId": thread.session_id });
     let mut chat_params = ids.clone();
     chat_params["limit"] = json!(REMOTE_STALL_CHAT_ROWS);
+    chat_params["omitPictures"] = json!(true);
     let chat = remote_rpc(computer, "/api/readSessionChat", chat_params);
     let reading = remote_chat_reading(chat.as_ref());
     let screen = if reading.rows.is_some() && watch.wants_screen(now) {
@@ -1700,6 +1720,7 @@ async fn deliver(
     let chat_params = json!({
         "projectId": report.thread.project_id,
         "sessionId": report.thread.session_id,
+        "omitPictures": true,
         // A round of quiet is checked against the same page its watch hashed.
         "limit": match report.kind {
             RemoteReport::Stalled { .. } | RemoteReport::TurnEnded { .. } => REMOTE_STALL_CHAT_ROWS,

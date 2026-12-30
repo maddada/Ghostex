@@ -154,14 +154,14 @@ fn start_easy_connect_forward_alone(
         EasyConnectBinary::TooOld(path, version) => {
             request_easy_connect_install();
             return Err(format!(
-                "Easy Connect's helper on this computer ({version} at {}) is older than {TAILCAT_MIN_VERSION} and can't reach this machine. Ghostex is installing the current one (Settings → Devices → Pairing & access shows its progress); reconnect when it finishes.",
+                "Easy Connect's helper on this computer ({version} at {}) is older than {TAILCAT_MIN_VERSION} and can't reach this machine. Ghostex is installing the current one (Settings → Devices → Ways to connect shows its progress); reconnect when it finishes.",
                 path.display()
             ));
         }
         EasyConnectBinary::Missing => {
             request_easy_connect_install();
             return Err(
-                "Easy Connect is not installed on this computer. Ghostex is installing it now (Settings → Devices → Pairing & access shows its progress); reconnect when it finishes."
+                "Easy Connect is not installed on this computer. Ghostex is installing it now (Settings → Devices → Ways to connect shows its progress); reconnect when it finishes."
                     .to_string(),
             );
         }
@@ -493,7 +493,7 @@ fn read_easy_connect_binary_version(path: &Path) -> Option<String> {
 }
 
 /// Asks this computer's gxserver, once per app run, to install the current helper (the job
-/// Settings › Devices › Pairing & access › Install runs), so a missing or old helper heals itself.
+/// Settings › Devices › Ways to connect › Install runs), so a missing or old helper heals itself.
 fn request_easy_connect_install() {
     static REQUESTED: AtomicBool = AtomicBool::new(false);
     if REQUESTED.swap(true, Ordering::SeqCst) {

@@ -154,6 +154,10 @@ impl GhostexGpuiApp {
         let path = document.path.clone();
         let review = document.review_session_title.clone();
         let deleted = document.disk == super::state::DocsDiskState::Deleted;
+        let downloadable = !deleted
+            && self.native_docs_can_download(&path)
+            && !self.native_docs_body_downloads(document);
+        let download_label = ghostex_i18n::tr(self.native_docs_download_label(&path));
         let wraps =
             document.editor.is_some() && kind != DocsFileKind::Markdown && !document.data_view_open;
         let word_wrap = self.native_docs.word_wrap;
@@ -455,6 +459,26 @@ impl GhostexGpuiApp {
                             )),
                         )
                     })
+                    .when(downloadable, |this| {
+                        let download_path = path.clone();
+                        this.child(
+                            header_tile(
+                                "native-docs-download",
+                                header_icon("titlebar/download.svg", false, p),
+                                false,
+                                false,
+                                p,
+                            )
+                            .role(gpui::Role::Button)
+                            .aria_label(download_label)
+                            .tooltip(move |window, cx| titlebar_tooltip(download_label, window, cx))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.native_docs_download(&download_path, cx);
+                                },
+                            )),
+                        )
+                    })
                     // The page's theme row, which the page no longer draws itself here
                     // (CDXC:SessionChat 2026-12-06 DECISION in server/src/visual_pages/kit.rs).
                     .when(published_page || page_file, |this| {
@@ -573,6 +597,18 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
+    /// Whether the view offers Download in the file's place: one of another computer that nothing
+    /// here can show. The header has no second button then.
+    fn native_docs_body_downloads(&self, document: &super::state::DocsDocument) -> bool {
+        self.native_docs_on_another_computer()
+            && self.native_docs_can_download(&document.path)
+            && match &document.load {
+                DocsDocumentLoad::Unsupported(_) => document.kind != DocsFileKind::Markdown,
+                DocsDocumentLoad::Ready => document.kind == DocsFileKind::SystemApp,
+                _ => false,
+            }
+    }
+
     fn render_native_docs_body(
         &mut self,
         p: &DocsPalette,
@@ -624,7 +660,7 @@ impl GhostexGpuiApp {
                 .child(label)
         };
         // A file on another computer can't open in this computer's apps: its button downloads it.
-        let can_download = self.native_docs_can_download(&document.path);
+        let can_download = self.native_docs_body_downloads(document);
         let download_label = self.native_docs_download_label(&document.path);
         let open_externally = |path: String, reason: String, cx: &mut Context<Self>| {
             div()

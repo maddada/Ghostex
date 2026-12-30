@@ -45,12 +45,14 @@ pub fn insert_reference(params: &serde_json::Map<String, Value>) -> Vec<crate::e
     }]
 }
 
-/// `coordinatorBoardAnswer {key, item, label, text, ask?, picks?}`: one of a card's answers (a board card's,
+/// `coordinatorBoardAnswer {key, item, label, text, ask?, picks?, note?}`: one of a card's answers (a board card's,
 /// or a work item ask card's, which names its `ask` tag; "Done" on a task). It is recorded with
 /// gxserver first (op `answer`, which refuses a second answer from any client), and only then sent
 /// to the coordinator as a message ("B4: Yes"), without touching the chat box. A card already
 /// answered here takes no second click. A Dismiss (op `cancel`, no `text`) is only recorded. A
 /// pick-several ask's Send names its ticked answers in `picks` instead of `label` and `text`.
+/// `note` is what the user wrote beside the answer: it is kept beside it and reaches the
+/// coordinator on a line of its own ("W5 Q12: macOS, Windows", then "Note: Linux later").
 ///
 /// CDXC:Coordinators 2026-11-05 WHY:
 /// The coordinator received "B7: Yes" three times for one decision: three clicks a second and six
@@ -75,6 +77,25 @@ pub fn answer(
         .filter(|pick| !pick.trim().is_empty())
         .collect();
     let joined = picks.join(", ");
+    let note = field("note").trim();
+    // A gxserver from before notes would record the answers alone and could start approved work on
+    // them, so it gets both as the user's own words.
+    let ask = crate::extras::work_cards::open_ask(state, field("key"));
+    if !note.is_empty() && !joined.is_empty() && ask.is_some_and(|ask| ask["takesNote"] != true) {
+        let words = answer_in_words(&joined, note);
+        let mut reply = params.clone();
+        reply.retain(|name, _| name != "picks" && name != "note");
+        reply.insert("op".into(), json!("reply"));
+        reply.insert(
+            "text".into(),
+            json!(format!("{} {}: {words}", field("item"), field("ask"))),
+        );
+        reply.insert("label".into(), json!(words));
+        let sent = answer(state, &reply, request_id)?;
+        let notes = &mut state.extras.panels.board_answer_notes;
+        notes.insert(field("key").to_string(), note.to_string());
+        return Some(sent);
+    }
     let several = format!("{} {}: {joined}", field("item"), field("ask"));
     let (key, item) = (field("key"), field("item"));
     let (label, text) = if picks.is_empty() {
@@ -82,6 +103,8 @@ pub fn answer(
     } else {
         (joined.as_str(), several.as_str())
     };
+    let text = answer_with_note(text, note);
+    let text = text.as_str();
     // A Dismiss (`cancel`) is recorded and sends the agent nothing: gxserver tells it with the next
     // message it gets anyway (server/src/session_chat_dismissed.rs, where the decision lives).
     let cancel = field("op") == "cancel";
@@ -116,9 +139,11 @@ pub fn answer(
         } else {
             String::new()
         };
-        answer_send_id(&state.identity.session_id, key, label, &salt)
+        let answer = answer_with_note(label, note);
+        answer_send_id(&state.identity.session_id, key, &answer, &salt)
     });
     let panels = &mut state.extras.panels;
+    panels.board_answer_notes.remove(key);
     panels
         .board_answers
         .insert(key.to_string(), label.to_string());
@@ -156,6 +181,9 @@ pub fn answer(
     }
     if !picks.is_empty() {
         body["picks"] = json!(picks);
+    }
+    if !note.is_empty() {
+        body["note"] = json!(note);
     }
     state
         .extras
@@ -482,6 +510,19 @@ fn holds_answer(refusal: &str, label: &str) -> bool {
             || refusal.contains(&format!("already answered ({given})")))
 }
 
+/// Whether `call` gave a note that did not go where gxserver sent the answer (`noteKept`): one from
+/// before notes knows none, and what an answer starts by itself (a rule, a limit reset) reads none.
+fn note_lost(call: Option<&Value>, recorded: &Value) -> bool {
+    call.is_some_and(|call| call["note"].is_string()) && recorded["noteKept"] != true
+}
+
+/// Whether the coordinator still gets a message once gxserver `recorded` the answer `request_id`
+/// gave: not when its thread has it, note and all.
+pub fn message_follows(state: &ChatState, request_id: u64, recorded: &Value) -> bool {
+    let call = state.extras.panels.board_answer_calls.get(&request_id);
+    recorded["forwardedToThread"] != true || note_lost(call, recorded)
+}
+
 /// A Reply that did not go: the card unlocks, and the Reply box opens again with the words and
 /// why (desktop `workReplyFailed`), so nothing typed is lost.
 pub(in crate::extras) fn reply_failed(
@@ -497,7 +538,7 @@ pub(in crate::extras) fn reply_failed(
 
 /// Takes gxserver's answer to [`answer`]'s record: once recorded, the message goes; refused because
 /// the card was already answered, nothing goes and the card stays locked; refused otherwise, the
-/// card unlocks and says why. A Reply refused either way opens again with its words. `None` when
+/// card unlocks and says why. Words refused either way are in their Reply again. `None` when
 /// `request_id` is not such a record.
 pub fn settle_answer(
     state: &mut ChatState,
@@ -510,7 +551,9 @@ pub fn settle_answer(
         let text = call.as_ref().and_then(|call| call["text"].as_str());
         let bubble = answer.as_ref().map(|value| *value).map_err(|_| ());
         settle_bubble(state, &key, text.unwrap_or_default(), bubble);
-        return Some(settle_answer_message(state, &key, &label, reply, answer));
+        let note = text.and_then(|text| note_beside(text, &label));
+        let written = note.or(reply.then_some(label.as_str()));
+        return Some(settle_answer_message(state, &key, written, answer));
     }
     let (key, label, text, reply) = state
         .extras
@@ -527,8 +570,11 @@ pub fn settle_answer(
     };
     Some(match answer {
         // A Dismiss has no message; an answer already routed directly to an open worker thread
-        // does not wake the coordinator either (Coordinators v2).
-        Ok(value) if text.is_empty() || value["forwardedToThread"] == true => {
+        // does not wake the coordinator either (Coordinators v2), unless its note went nowhere.
+        Ok(value)
+            if text.is_empty()
+                || (value["forwardedToThread"] == true && !note_lost(call.as_ref(), value)) =>
+        {
             settle_bubble(state, &key, &text, Err(()));
             state.extras.panels.board_answer_delivery_ids.remove(&key);
             Vec::new()
@@ -545,7 +591,11 @@ pub fn settle_answer(
                 reply,
             )]
         }
-        Err(message) if message.contains("already answered") && !reply => {
+        Err(message)
+            if message.contains("already answered")
+                && !reply
+                && !(call.as_ref()).is_some_and(|call| call["note"].is_string()) =>
+        {
             settle_bubble(state, &key, &text, Err(()));
             state.extras.panels.board_answer_delivery_ids.remove(&key);
             Vec::new()
@@ -563,8 +613,12 @@ pub fn settle_answer(
                 level: "error".to_string(),
                 message: message.clone(),
             }];
-            if reply {
-                effects.push(reply_failed(&key, &label, &message));
+            let note = call.as_ref().and_then(|call| call["note"].as_str());
+            // The picks are still ticked on the card.
+            let joined = state.extras.panels.board_answer_notes.get(&key);
+            let note = note.or(joined.map(String::as_str));
+            if let Some(words) = note.or(reply.then_some(label.as_str())) {
+                effects.push(reply_failed(&key, words, &message));
             }
             effects
         }
@@ -572,12 +626,11 @@ pub fn settle_answer(
 }
 
 /// Takes the answer to an answer's message: sent, nothing more; failed, the card unlocks and a try
-/// again sends the message alone (it is recorded), and a Reply opens again with its words.
+/// again sends the message alone (it is recorded), and what was `written` is in its Reply again.
 fn settle_answer_message(
     state: &mut ChatState,
     key: &str,
-    label: &str,
-    reply: bool,
+    written: Option<&str>,
     answer: Result<&Value, String>,
 ) -> Vec<crate::effect::Effect> {
     let panels = &mut state.extras.panels;
@@ -585,6 +638,7 @@ fn settle_answer_message(
         Ok(_) => {
             panels.board_answer_unsent.remove(key);
             panels.board_answer_delivery_ids.remove(key);
+            panels.board_answer_notes.remove(key);
             Vec::new()
         }
         Err(message) => {
@@ -597,8 +651,9 @@ fn settle_answer_message(
                 level: "error".to_string(),
                 message: message.clone(),
             }];
-            if reply {
-                effects.push(reply_failed(key, label, &message));
+            let joined = panels.board_answer_notes.get(key).map(String::as_str);
+            if let Some(words) = joined.or(written) {
+                effects.push(reply_failed(key, words, &message));
             }
             effects
         }

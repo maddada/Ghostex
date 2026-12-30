@@ -1144,6 +1144,9 @@ pub fn detect_session_chat_terminal_state(
                     "codex" => crate::session_details::read_codex_running_background_tasks(session),
                     _ => Vec::new(),
                 };
+                if !tasks.is_empty() && !crate::session_details::agent_job_runs(session) {
+                    tasks.clear();
+                }
                 if !tasks.is_empty() {
                     let count = tasks.len() as u64;
                     let (stoppable, stop_unsupported_reason) =
@@ -1833,9 +1836,18 @@ pub fn detect_session_chat_terminal_state(
             .get_session(project_id, session_id)
             .ok()
             .flatten()
-            .filter(|s| s.get("lifecycleState").and_then(Value::as_str) == Some("running"))
+            .filter(|s| {
+                s.get("lifecycleState").and_then(Value::as_str) == Some("running")
+                    && crate::presentation::presentation_activity(
+                        s,
+                        &crate::presentation::now_iso(),
+                    ) != "working"
+            })
         {
-            let tasks = crate::session_details::read_codex_running_background_tasks(&session);
+            let mut tasks = crate::session_details::read_codex_running_background_tasks(&session);
+            if !tasks.is_empty() && !crate::session_details::agent_job_runs(&session) {
+                tasks.clear();
+            }
             if !tasks.is_empty() {
                 let count = tasks.len() as u64;
                 let (stoppable, stop_unsupported_reason) =

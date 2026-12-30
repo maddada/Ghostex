@@ -6,7 +6,11 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use ghostex_gx_protocol::snooze::{SnoozeFor, MAX_HOURS};
+use ghostex_gx_protocol::{
+    answer_with_note,
+    snooze::{SnoozeFor, MAX_HOURS},
+    split_note,
+};
 use serde_json::{json, Map, Value};
 
 use super::store::{self, NeedsYouRecord, NewItem};
@@ -217,7 +221,7 @@ pub(crate) fn todo_question(
         answers: item.answers.clone(),
         asked_at: item.asked_at.clone(),
         outcome: Some(item.outcome.clone()),
-        answer: item.answer.clone(),
+        answer: answer_with_note(&item.answer, &item.answer_note),
     })
 }
 
@@ -987,6 +991,15 @@ pub(crate) fn handle_needs_you_request_with_window(
             if after_approval::is_card(db, &project_id, &session_id, &tag) {
                 return Err(bad(after_approval::ONLY_THE_USER));
             }
+            if crate::coordinators::main_import_confirm::is_pending_tag(
+                db,
+                &(project_id.clone(), session_id.clone()),
+                &tag,
+            ) {
+                return Err(bad(
+                    "Only the user can approve or cancel taking over another coordinator.",
+                ));
+            }
             {
                 let _lock = store::write_lock();
                 let session = session_of(repository, &project_id, &session_id)?;
@@ -1090,7 +1103,7 @@ pub(crate) fn add_question_item(
     let free_text = answers.is_empty();
     let new = NewItem {
         title: title.to_string(),
-        detail: detail.to_string(),
+        detail: store::shortened_detail(detail),
         command: String::new(),
         answers,
         recommended: recommended.to_string(),
@@ -1816,6 +1829,17 @@ pub(crate) fn route_board_answer(
                 ));
             }
             if !owner_caller
+                && crate::coordinators::main_import_confirm::has_any_pending_tag(
+                    db,
+                    &(project_id.clone(), session_id.clone()),
+                    &tag,
+                )
+            {
+                return Err(bad(
+                    "Only the user can restore a takeover confirmation card.",
+                ));
+            }
+            if !owner_caller
                 && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
             {
                 return Err(bad(
@@ -1857,6 +1881,11 @@ pub(crate) fn route_board_answer(
                     &tag,
                 );
                 crate::accounts::reset_asks::note_restored(db, &project_id, &session_id, &tag);
+                crate::coordinators::main_import_confirm::restore_dismissed(
+                    db,
+                    &(project_id.clone(), session_id.clone()),
+                    &tag,
+                );
             }
             return Ok(Some(json!({ "item": tag, "restored": true })));
         }
@@ -1888,6 +1917,13 @@ pub(crate) fn route_board_answer(
     if !owner_caller && after_approval::is_card(db, &project_id, &session_id, &tag) {
         return Err(bad(after_approval::ONLY_THE_USER));
     }
+    if !owner_caller
+        && crate::coordinators::main_import_confirm::is_pending_tag(db, &coord_key, &tag)
+    {
+        return Err(bad(
+            "Only the user can approve taking over another coordinator. Tell them the confirmation card is waiting in chat and Inbox.",
+        ));
+    }
     let open_title = record
         .open
         .iter()
@@ -1913,6 +1949,8 @@ pub(crate) fn route_board_answer(
             format!("This was already answered ({given}), so your answer was not sent.")
         }));
     }
+    let note = text(params, "note");
+    record.note_last_answer(&note);
     store::write(db, &project_id, &session_id, &record)?;
     changed(state, db, repository, &project_id, &session_id, &record);
     // Mark as read (the to-do's Dismiss) sends the agent nothing now: its next message says so
@@ -1930,6 +1968,7 @@ pub(crate) fn route_board_answer(
         &session_id,
         &tag,
         &words,
+        &note,
         owner_caller,
     ) {
         let mut reply = json!({ "item": tag, "answered": words, "settled": true });
@@ -1952,6 +1991,7 @@ pub(crate) fn route_board_answer(
         &tag,
         outcome,
         &words,
+        &note,
         owner_caller,
     ) {
         return Ok(Some(json!({
@@ -1962,11 +2002,24 @@ pub(crate) fn route_board_answer(
             "standingRuleActivated": activated,
         })));
     }
+    if let Some(reply) = crate::coordinators::main_import_confirm::handle_confirm_answer(
+        &std::sync::Arc::new(state.clone()),
+        db,
+        repository,
+        &coord_key,
+        &tag,
+        outcome,
+        &words,
+        owner_caller,
+    )? {
+        return Ok(Some(reply));
+    }
     let mut reply = json!({ "item": tag, "answered": words, "settled": true });
     if outcome != "answered" || !owner_caller {
         return Ok(Some(reply));
     }
-    let start_card = after_approval::answer_card(state, db, &project_id, &session_id, &tag, &words);
+    let start_card =
+        after_approval::answer_card(state, db, &project_id, &session_id, &tag, &words, &note);
     if start_card == Some(true) {
         // The coordinator hears it as its rules starting, so the clients send no message about it
         // and one from a phone app that still does (11.2.1) is dropped.
@@ -1984,7 +2037,7 @@ pub(crate) fn route_board_answer(
                 title: &open_title,
                 again: "",
             },
-            crate::coordinators::approval_in(&open_title, &words),
+            crate::coordinators::approval_with_note(&open_title, &words, &note),
         )
         .note_in(&mut reply);
     }
@@ -2192,6 +2245,15 @@ pub(crate) fn settle_chat_answers(
         let now = crate::coordinators::now_iso();
         let mut settled_tags: Vec<(String, String)> = Vec::new();
         for (tag, words) in answers {
+            // A pending main-coordinator takeover card can only be decided by clicking its
+            // buttons (never silently closed by a chat reply that does not run the takeover).
+            if crate::coordinators::main_import_confirm::is_pending_tag(
+                db,
+                &(project_id.to_string(), session_id.to_string()),
+                &tag,
+            ) {
+                continue;
+            }
             let answer = if !words.is_empty() {
                 words
             } else if pictures > 0 {
@@ -2213,14 +2275,16 @@ pub(crate) fn settle_chat_answers(
         crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
         // Words in a message never spend a reset, whatever they say.
         let _ = crate::accounts::reset_asks::note_answered(
-            state, db, project_id, session_id, tag, words, false,
+            state, db, project_id, session_id, tag, words, "", false,
         );
+        let (answer, note) = split_note(words);
         let _ = crate::coordinators::standing_rules::handle_confirm_answer(
             db,
             &(project_id.to_string(), session_id.to_string()),
             tag,
             "answered",
-            words,
+            answer,
+            note,
             true,
         );
     }
@@ -2253,6 +2317,11 @@ pub(crate) fn withdraw_todos_with(
                 // Ghostex asked it, not this session: only the user takes it off their list.
                 !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
                     && !after_approval::is_card(db, project_id, session_id, &item.tag)
+                    && !crate::coordinators::main_import_confirm::is_pending_tag(
+                        db,
+                        &(project_id.to_string(), session_id.to_string()),
+                        &item.tag,
+                    )
             })
             .filter(|item| {
                 let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())

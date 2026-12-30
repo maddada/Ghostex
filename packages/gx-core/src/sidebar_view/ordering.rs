@@ -97,7 +97,17 @@ pub(crate) fn held_out_of_working(sessions: &[SessionView]) -> HashSet<String> {
     held
 }
 
-/// `getProjectSessionSection`, plus the Working heading. `group_working` is false for a row
+/// Whether a row sits in its project's Terminals section: a terminal with no agent in it. One an
+/// agent was started in reads as that agent's chat (it has its icon) and sits in Sessions.
+///
+/// CDXC:Sidebar 2026-12-29 DECISION:
+/// User, of the terminals agents open: "we need those as a new section called terminals should be below sessions section in the sidebar". Every plain terminal of a project sits there, whoever opened it. Pinned, parked and snoozed ones keep their own headings.
+/// SEE-ALSO: apps/mobile/app/src/contract/grouping.ts `sessionKindSection`.
+pub(crate) fn is_plain_terminal(row: &SessionRow) -> bool {
+    row.is_plain_terminal
+}
+
+/// `getProjectSessionSection`, plus the Working and Terminals headings. `group_working` is false for a row
 /// [`held_out_of_working`] names.
 pub(crate) fn section_of(
     row: &SessionRow,
@@ -126,6 +136,8 @@ pub(crate) fn section_of(
     }
     if row.is_pinned {
         SectionId::Pinned
+    } else if is_plain_terminal(row) {
+        SectionId::Terminals
     } else if group_working && is_grouped_working(row) {
         SectionId::Working
     } else {
@@ -154,7 +166,7 @@ pub(crate) fn row_deadline_ms(row: &SessionRow, now_ms: u64) -> Option<u64> {
 
 /// `createDisplaySessionLayout` for one group: browser rows first, then terminal rows, each split
 /// into pinned, drafts, working (while `group_working` is on, except the `held` rows), new, the
-/// rest, parked, and snoozed.
+/// rest, plain terminals, parked, and snoozed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn order_rows_for_display(
     rows: &[std::sync::Arc<SessionRow>],
@@ -224,6 +236,7 @@ fn order_kind(
     let mut working: Vec<usize> = Vec::new();
     let mut new_sessions: Vec<usize> = Vec::new();
     let mut other: Vec<usize> = Vec::new();
+    let mut terminals: Vec<usize> = Vec::new();
     let mut parked: Vec<usize> = Vec::new();
     let mut snoozed: Vec<usize> = Vec::new();
     for index in indices {
@@ -240,6 +253,8 @@ fn order_kind(
             drafts.push(*index);
         } else if row.is_pinned {
             pinned.push(*index);
+        } else if is_plain_terminal(row) {
+            terminals.push(*index);
         } else if group_working
             && is_grouped_working(row)
             && !held.contains(&row.sidebar_session_id)
@@ -266,7 +281,7 @@ fn order_kind(
     // User (Q473, "yes, as built" with the review's bugs fixed; Q474 both places): Settings > Sessions' Session order (`projectSessionOrder`, also in Sort & Filter) orders the Project sidebar's Working and Sessions by Recent activity (`sort_by_activity`, the default), Alphabetical, Created (newest first) or Manual (the dragged `sidebarOrder`, a new session first). Only Recent activity keeps the 10-minute New bucket: under Alphabetical and Created a new session takes its place in that order at once, and Manual never moves a row on its own. Pinned, Drafts, Autopilot, Parked and Snoozed keep their own order. Supersedes the 2026-12-03 WHY.
     // SEE-ALSO: unified_sidebar/build.rs `unified_session_cmp` (same title comparison).
     if sort_by_last_activity || manual {
-        for section in [&mut working, &mut other] {
+        for section in [&mut working, &mut other, &mut terminals] {
             match session_order {
                 ProjectSessionOrder::Recent => sort_by_activity(rows, section),
                 ProjectSessionOrder::Alphabetical => section.sort_by(|left, right| {
@@ -313,6 +328,7 @@ fn order_kind(
     ordered.extend(working);
     ordered.extend(new_sessions);
     ordered.extend(other);
+    ordered.extend(terminals);
     ordered.extend(parked);
     ordered.extend(snoozed);
     ordered
@@ -576,6 +592,48 @@ mod tests {
         .into_iter()
         .map(|index| rows[index].sidebar_session_id.clone())
         .collect()
+    }
+
+    #[test]
+    fn plain_terminals_follow_sessions_under_their_own_heading() {
+        let terminal = |id: &str| {
+            let mut row = (*row(id, id, 0, 900, "working")).clone();
+            row.is_plain_terminal = true;
+            row
+        };
+        // A working terminal stays put while Group working sessions is on.
+        assert_eq!(
+            section_of(&terminal("t"), true, true, NOW),
+            SectionId::Terminals
+        );
+        let mut pinned = terminal("pinned");
+        pinned.is_pinned = true;
+        assert_eq!(section_of(&pinned, true, true, NOW), SectionId::Pinned);
+        let mut parked = terminal("parked");
+        parked.is_parked = true;
+        assert_eq!(section_of(&parked, true, true, NOW), SectionId::Parked);
+
+        let rows = vec![
+            Arc::new(parked),
+            Arc::new(terminal("t")),
+            row("chat", "chat", 0, 100, "idle"),
+            Arc::new(pinned),
+        ];
+        let order: Vec<&str> = order_rows_for_display(
+            &rows,
+            SessionSortMode::LastActivity,
+            ProjectSessionOrder::Recent,
+            PinnedSessionOrder::Manual,
+            true,
+            true,
+            &HashSet::new(),
+            true,
+            NOW,
+        )
+        .into_iter()
+        .map(|index| rows[index].sidebar_session_id.as_str())
+        .collect();
+        assert_eq!(order, ["pinned", "chat", "t", "parked"]);
     }
 
     #[test]
