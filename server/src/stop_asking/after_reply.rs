@@ -30,12 +30,18 @@ fn waits() -> MutexGuard<'static, Waits> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Starts a wait for this chat in place of an older one, and gives its number.
-pub(super) fn begin(project_id: &str, session_id: &str) -> u64 {
+/// Starts a wait for this chat and gives its number. `None` when one runs already, from another
+/// card of the same reply: it raises the chat for both, whatever becomes of this press.
+pub(super) fn begin(project_id: &str, session_id: &str) -> Option<u64> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut waits = waits();
+    let key = (project_id.to_string(), session_id.to_string());
+    if waits.contains_key(&key) {
+        return None;
+    }
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    waits().insert((project_id.to_string(), session_id.to_string()), number);
-    number
+    waits.insert(key, number);
+    Some(number)
 }
 
 pub(super) fn still_waits(project_id: &str, session_id: &str, number: u64) -> bool {

@@ -255,8 +255,10 @@ async fn stop_asking(
         Err(error) => return Err(refuse(error.code, &error.message)),
     };
     // Begun before the answer, so a pick of the user's own right after it ends the wait.
-    let wait =
-        (counts == "afterReply").then(|| super::after_reply::begin(&project_id, &session_id));
+    let after_reply = counts == "afterReply";
+    let wait = after_reply
+        .then(|| super::after_reply::begin(&project_id, &session_id))
+        .flatten();
     // One allow, for this request only.
     if let Err(error) = crate::acp::channel::answer_permission(
         &project_id,
@@ -281,8 +283,10 @@ async fn stop_asking(
         true,
     );
     let mut answer = json!({ "allowed": true, "stopped": true, "counts": counts });
-    if let Some(wait) = wait {
-        super::after_reply::raise_after_reply(state, &project_id, &session_id, wait, level);
+    if after_reply {
+        if let Some(wait) = wait {
+            super::after_reply::raise_after_reply(state, &project_id, &session_id, wait, level);
+        }
     } else {
         match raise(state, &project_id, &session_id, || true).await {
             Raised::Now => log_raise(&actor, &project_id, &session_id, None),
