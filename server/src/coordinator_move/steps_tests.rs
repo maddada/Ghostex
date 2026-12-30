@@ -1136,15 +1136,11 @@ fn a_short_text_is_not_taken_for_a_part_of_a_word() {
     assert_eq!(typed("look\n\nok"), "look\n\nok");
 }
 
-/// The permission level of the whole computer, where Claude runs in a terminal.
+/// The permission level of the whole computer. Its agents run in a terminal: whether they start in
+/// Native isn't read from a test's own folder.
 fn asks(on: &Computer, level: &str) {
-    asks_in(on, level, "agent-cli");
-}
-
-fn asks_in(on: &Computer, level: &str, mode: &str) {
     let path = crate::shared_settings_file::shared_settings_path(&on.state.paths);
     let settings = json!({
-        "agentSessionMode": { "claude": mode },
         "agentPermissionLevel": level,
         "agentPermissionLevelConfirmedAt": "2026-12-29T00:00:00Z",
         // Set together with the level; off, it takes Skip permissions back.
@@ -1240,46 +1236,51 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
         );
     }
 
-    // In Native the command runs as it is.
-    asks_in(&on, "ask-everything", "non-cli");
-    let fine = there("/opt/team/start-claude --model opus", &asked);
-    assert_eq!(
-        (&fine["refused"], &fine["approval"]),
-        (&Value::Null, &asked)
-    );
-    let refused = there(skips, &asked);
+    // Another switch stays in the command, so it is refused in words.
+    let edits = "/opt/team/start-claude --permission-mode acceptEdits";
+    let refused = there(edits, &asked);
     let words = refused["refused"].as_str().expect("refused");
     assert!(
         words.contains("Team Claude") && words.contains("Laptop"),
         "{words}"
     );
+    // One that did as much already does nothing more there.
+    let same = json!({ "chat": "ask", "command": AcpApprovalLevel::AutoEdits });
+    assert_eq!(there(edits, &same)["refused"], Value::Null);
 
-    // One that ran that command already does nothing more there, and its chat still asks.
-    let same = json!({ "chat": "ask", "command": "full-access" });
-    let moves = there(skips, &same);
-    assert_eq!(
-        (&moves["refused"], &moves["approval"]),
-        (&Value::Null, &same)
+    // In Native the command runs as it is, with every switch in it.
+    let mode = json!({ "nonCliMode": true, "acpMode": true, "acpFamily": "claude" });
+    let native = json!({ "agentId": "custom-team", "runtimeSettings": mode });
+    let (asking, all) = (
+        Allowed::default(),
+        Allowed {
+            command: AcpApprovalLevel::FullAccess,
+            ..Allowed::default()
+        },
     );
-
-    // A handoff on this computer goes by the same.
     let (project, _folder) = with_team(skips);
+    let start = params(native.clone());
+    assert_eq!(Allowed::at_start(&db, &project, &start), all);
+    assert!(!asking.lets_start(&db, &project, &start));
+    assert!(all.lets_start(&db, &project, &start));
+    let (plain, _folder) = with_team("/opt/team/start-claude --model opus");
+    assert!(asking.lets_start(&db, &plain, &start));
+
+    // A handoff on this computer goes by the same. To a terminal here: one to Native would save the
+    // command outside this test's folder.
     let request = params(json!({
         "projectId": project["projectId"], "agentId": "custom-team", "title": "Shop lead",
+        "acpMode": false,
     }));
-    let hand_over = |source: Value| {
-        coordinators::create_successor_session_params(&db, &project, &source, &request)
+    let hand_over = |source: &Value| {
+        coordinators::create_successor_session_params(&db, &project, source, &request)
+            .map(|started| Allowed::at_start(&db, &project, &started.create_params))
     };
     let launch = json!({ "acceptAllMode": "disabled" });
     let in_terminal = json!({ "agentId": "custom-team", "launchSettings": launch });
-    assert!(hand_over(in_terminal).is_err());
-    let native = json!({
-        "agentId": "custom-team", "launchSettings": launch,
-        "runtimeSettings": { "acpMode": true, "acpFamily": "claude" },
-    });
-    let native = hand_over(native).expect("the same agent with the same command");
-    let starts = Allowed::at_start(&db, &project, &native.create_params);
-    assert_eq!(json!(starts), same);
+    let starts = hand_over(&in_terminal).expect("without that option");
+    assert_eq!(starts, asking);
+    assert!(hand_over(&native).is_ok(), "it ran that command already");
 
     // Made when this computer skipped asking, and it asks since then.
     let lowered = json!({
@@ -1288,18 +1289,9 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
             "agentLaunchPlan": { "command": "claude --dangerously-skip-permissions" },
         },
     });
-    let mut to_terminal = request.clone();
-    to_terminal.insert("acpMode".into(), json!(false));
-    let hand_to_terminal = |source: &Value| {
-        coordinators::create_successor_session_params(&db, &project, source, &to_terminal)
-    };
-    assert!(hand_over(lowered.clone()).is_err());
-    assert!(hand_to_terminal(&lowered).is_err());
-    asks_in(&on, "skip-permissions", "non-cli");
-    let started = hand_to_terminal(&lowered).expect("it skipped asking too");
-    let session = Value::Object(started.create_params);
-    assert!(!crate::acp::session_is_acp(&session));
-    assert!(hand_over(lowered).is_ok());
+    assert!(hand_over(&lowered).is_err());
+    asks(&on, "skip-permissions");
+    assert!(hand_over(&lowered).is_ok(), "it skipped asking too");
 }
 
 #[test]
