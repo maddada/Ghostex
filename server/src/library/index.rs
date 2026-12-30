@@ -373,6 +373,15 @@ impl Index {
         Ok(())
     }
 
+    /// "Nobody else wrote in `chat`" has to be found out again.
+    pub(super) fn forget_no_outsiders(&self, chat: &str) -> Answer<()> {
+        self.db.execute(
+            "DELETE FROM outsiders WHERE chat = ?1 AND found = 0",
+            [chat],
+        )?;
+        Ok(())
+    }
+
     /// `Some(row)` when `key` came in before; the row is `None` or gone when it left again.
     pub(super) fn taken(&self, key: &str) -> Option<Option<i64>> {
         self.db

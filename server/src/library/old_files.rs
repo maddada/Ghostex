@@ -187,6 +187,7 @@ impl Reading {
         if from == len {
             return None;
         }
+        chats::look_again(keeper, &transcript);
         Some(Self {
             chat: chats::chat_of(keeper.paths, repository, session)?,
             transcript,

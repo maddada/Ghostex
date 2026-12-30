@@ -28,6 +28,7 @@ const WAITING_EVERY: Duration = Duration::from_secs(10 * 60);
 /// The least time between two looks at the folder, and between two news to the apps.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 const TELL_EVERY: Duration = Duration::from_secs(1);
+const REST_AFTER_TROUBLE: Duration = Duration::from_secs(60);
 /// How long the list of projects is good for.
 const PROJECTS_KNOWN_FOR: Duration = Duration::from_secs(5 * 60);
 
@@ -151,6 +152,16 @@ impl Worker {
         due.saturating_duration_since(Instant::now())
     }
 
+    /// Nothing can be done now (the database or the disk doesn't answer): later, not at once.
+    fn rest(&mut self, pages: Vec<(Instant, String)>) {
+        let later = Instant::now() + REST_AFTER_TROUBLE;
+        self.pages
+            .extend(pages.into_iter().map(|(_, id)| (later, id)));
+        self.old.pause(REST_AFTER_TROUBLE);
+        self.retry_at = self.retry_at.max(later);
+        self.looked = Some(Instant::now());
+    }
+
     fn work(&mut self, job: Option<Job>) {
         match job {
             Some(Job::Page(id)) => {
@@ -180,28 +191,28 @@ impl Worker {
 
         let paths = self.state.paths.clone();
         let Ok(db) = crate::storage::open_gxserver_database(&paths) else {
-            self.pages.extend(due);
-            self.old.pause(Duration::from_secs(60));
-            return;
+            return self.rest(due);
         };
         let repository = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
         let Some(index) = Index::open(&paths, true) else {
-            self.pages.extend(due);
-            self.old.pause(Duration::from_secs(60));
-            return;
+            return self.rest(due);
         };
         if !matches!(&self.projects, Some((at, _)) if at.elapsed() < PROJECTS_KNOWN_FOR) {
-            self.projects = Some((now, project_folders(&paths, &repository, &index)));
+            if let Some(folders) = project_folders(&paths, &repository, &index) {
+                self.projects = Some((now, folders));
+            }
         }
-        if let Some((_, projects)) = &self.projects {
-            place::check_projects(&paths, projects);
-        }
+        let Some((_, projects)) = &self.projects else {
+            // Without them nobody knows which files are a project's.
+            return self.rest(due);
+        };
+        place::check_projects(&paths, projects);
         let root = place::root(&paths);
         let keeper = Keeper {
             paths: &paths,
             index: &index,
             root: &root,
-            projects: self.projects.as_ref().map_or(&[], |(_, folders)| folders),
+            projects,
             old: false,
         };
         let since_ms = since(&index);
@@ -295,16 +306,15 @@ fn since(index: &Index) -> i64 {
     now
 }
 
-/// The real folder of every project, and each project's name for the list.
+/// The real folder of every project, and each project's name for the list. `None` when they can't
+/// be read now.
 fn project_folders(
     paths: &crate::paths::GxserverPaths,
     repository: &DomainRepository<'_>,
     index: &Index,
-) -> Vec<PathBuf> {
+) -> Option<Vec<PathBuf>> {
     let home = place::real_place(&paths.home_dir);
-    let projects = repository
-        .list_projects_without_session_history()
-        .unwrap_or_default();
+    let projects = repository.list_projects_without_session_history().ok()?;
     let text = |project: &serde_json::Value, key: &str| {
         project
             .get(key)
@@ -335,5 +345,5 @@ fn project_folders(
         }
         folders.extend(place::project_folder(project, &home));
     }
-    folders
+    Some(folders)
 }

@@ -139,7 +139,7 @@ pub(super) fn take_in(
 
 /// Whether someone else than the user ever wrote in this chat, by its whole transcript: a share may
 /// be over, and what the agent answered a guest is still an answer to a guest. Looked for once per
-/// chat; new rows say it themselves.
+/// chat; new rows say it themselves, and [`look_again`] covers those nobody handed over.
 pub(super) fn had_outsiders(keeper: Keeper<'_>, chat: &Chat, transcript: &Transcript) -> bool {
     let index = keeper.index;
     // A chat goes on in another file after a restart or a move, and an old mark goes with it.
@@ -159,6 +159,14 @@ pub(super) fn had_outsiders(keeper: Keeper<'_>, chat: &Chat, transcript: &Transc
         let _ = index.note_outsiders(&id, true);
     }
     found
+}
+
+/// Rows came that no pass read: they are read from the end, so a guest's message is seen after the
+/// answer to it unless the whole chat is looked through first.
+pub(super) fn look_again(keeper: Keeper<'_>, transcript: &Transcript) {
+    let _ = keeper
+        .index
+        .forget_no_outsiders(&format!("file:{}", transcript.path.display()));
 }
 
 /// Whether the raw text of `file` has the words that stand before an outsider's message.

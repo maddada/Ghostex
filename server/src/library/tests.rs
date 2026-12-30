@@ -394,6 +394,13 @@ fn a_chat_a_guest_once_wrote_in_stays_one() {
     other.session_id = "s2".into();
     assert!(chats::had_outsiders(rig.keeper(), &rig.chat(), &guest));
     assert!(!chats::had_outsiders(rig.keeper(), &other, &own));
+    // A guest wrote in rows no pass read.
+    let own = transcript(
+        "own.jsonl",
+        &["ok", "Ana (a guest in Ghostex Collab) says: hi"],
+    );
+    chats::look_again(rig.keeper(), &own);
+    assert!(chats::had_outsiders(rig.keeper(), &other, &own));
     // Also in the file the chat goes on in.
     assert!(chats::had_outsiders(rig.keeper(), &rig.chat(), &own));
 }
