@@ -40,6 +40,8 @@ const COMPACT_CHECK_MS: i64 = 60_000;
 const COMPACT_SETTLE_MS: i64 = 10 * 60_000;
 /// A wake this recent may still be starting its turn: no compaction yet.
 const COMPACT_AFTER_WAKE_MS: i64 = 2 * 60_000;
+/// The supervisor's conversation is kept at least this long, also when its prompt cache ends sooner.
+const CLEAR_AFTER_MS: i64 = 60 * 60_000;
 /// How long a wake waits for the supervisor's conversation to be cleared before it goes anyway.
 const CLEAR_WAIT_MS: i64 = 2 * 60_000;
 /// How long a look without a decision counts, for the check-up.
@@ -142,6 +144,8 @@ struct Judge {
     last_wake_ms: i64,
     wakes: u64,
     waking: bool,
+    /// The sessions in the wake that is being sent.
+    waking_sessions: HashSet<SessionKey>,
     /// The last failure to start or wake it, logged once until it changes or a wake gets through.
     failure: Option<String>,
     /// Failed starts or wakes in a row, and when the next try may go.
@@ -182,20 +186,37 @@ pub(super) fn queue_judgment(item: JudgmentItem) {
     judge.queue.push(item);
 }
 
-/// The sessions that wait for the next wake.
+/// The sessions that wait for the next wake, or are in the one being sent.
 pub(super) fn waiting_sessions() -> HashSet<SessionKey> {
     judge()
         .lock()
-        .map(|judge| judge.queue.iter().map(|item| item.key.clone()).collect())
+        .map(|judge| {
+            let queued = judge.queue.iter().map(|item| &item.key);
+            queued.chain(&judge.waking_sessions).cloned().collect()
+        })
         .unwrap_or_default()
 }
 
-/// When a wake was last given each session to look at, in the past hour.
+/// A card the supervisor was asked to check, not a session to look at.
+fn asks_for_a_check(why: &str) -> bool {
+    CheckKind::ALL.iter().any(|kind| kind.why() == why)
+}
+
+/// When a wake was last given each session to look at, in the past hour. After that hour a session
+/// nobody decided on may be handed over again for the same reason.
 pub(super) fn handed_sessions(now: i64) -> HashMap<SessionKey, i64> {
     let Ok(mut judge) = judge().lock() else {
         return HashMap::new();
     };
-    judge.handed_at.retain(|_, at| now - *at < HANDED_COUNTS_MS);
+    let judge = &mut *judge;
+    let handed = &mut judge.handed;
+    judge.handed_at.retain(|key, at| {
+        let counts = now - *at < HANDED_COUNTS_MS;
+        if !counts {
+            handed.retain(|(session, why)| session != key || asks_for_a_check(why));
+        }
+        counts
+    });
     judge.handed_at.clone()
 }
 
@@ -694,6 +715,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             return;
         }
         judge.waking = true;
+        judge.waking_sessions = judge.queue.iter().map(|item| item.key.clone()).collect();
         std::mem::take(&mut judge.queue)
     };
     let woke = wake(&state, &config, &items, now).await;
@@ -701,6 +723,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
         return;
     };
     judge.waking = false;
+    judge.waking_sessions.clear();
     match woke {
         Ok(n) => {
             judge.last_wake_ms = now;
@@ -712,7 +735,7 @@ pub(super) async fn maybe_wake(state: Arc<AppState>) {
             judge.clearing = None;
             for item in &items {
                 judge.handed.insert((item.key.clone(), item.why.clone()));
-                if !CheckKind::ALL.iter().any(|kind| kind.why() == item.why) {
+                if !asks_for_a_check(&item.why) {
                     judge.handed_at.insert(item.key.clone(), now);
                 }
             }
@@ -923,7 +946,8 @@ async fn wake(
     Ok(n)
 }
 
-/// Clears the supervisor's conversation before a wake that comes after its prompt cache ran out.
+/// Clears the supervisor's conversation before a wake that comes after an idle hour, when its
+/// prompt cache has run out.
 /// `true` while the wake has to wait for it; the next tick asks again.
 ///
 /// CDXC:Autopilot 2026-12-29 DECISION:
@@ -949,7 +973,8 @@ async fn clears_first(
             let cold = crate::chat_message_numbers::off_worker(|| {
                 let db = open_gxserver_database(&state.paths).ok()?;
                 let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-                let life = crate::carry_on_compaction::cache_life_ms(&repository, session)?;
+                let life = crate::carry_on_compaction::cache_life_ms(&repository, session)?
+                    .max(CLEAR_AFTER_MS);
                 let idle_since = crate::carry_on_compaction::idle_since_ms(session)?;
                 Some(now - idle_since >= crate::coordinators::test_scaled(life))
             })

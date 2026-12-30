@@ -95,21 +95,25 @@ struct Pilot {
     carried_on: Option<i64>,
     /// When a "carry on" last reached it, for the check-up.
     carried_on_at: Option<i64>,
-    /// When a "carry on" last failed to reach it: that stretch isn't tried again, so the check-up
-    /// takes over.
-    carry_on_failed_at: Option<i64>,
+    /// When a "carry on" last failed to reach it, and whether an open card refused it: that stretch
+    /// isn't tried again, so the check-up takes over.
+    carry_on_failed: Option<(i64, bool)>,
     /// When the background job it waits on was last seen running, in this idle stretch or before.
     job_ran_at: Option<i64>,
     /// The quiet stretch acted on, what was done and when.
     quiet: Option<(i64, Kind, i64)>,
     /// The quiet stretch already left for the user.
     quiet_parked: Option<i64>,
+    /// When it was left, for the check-up.
+    quiet_parked_at: Option<i64>,
     /// The self-heal give-up already acted on.
     gave_up_seen: Option<i64>,
     /// When the session was last seen at a usage limit Autopilot could not switch away from.
     limit_parked: bool,
     /// Caps already logged, so a capped session is parked once.
     capped: Option<Kind>,
+    /// When a cap last held an action back, for the check-up.
+    capped_at: Option<i64>,
     /// An action is running for this session.
     busy: bool,
     /// It waits on a background job and is carried on once its idle round is over: no automatic
@@ -481,7 +485,17 @@ fn tick(state: &AppState, memory: &Mutex<Memory>) -> Vec<Plan> {
         plan.project = text_field(project, "name");
         if let Some(kind) = plan_kind(&plan.act) {
             if pilot.count(kind, now) >= kind.cap() {
-                if pilot.capped == Some(kind) {
+                let again = pilot.capped == Some(kind);
+                let last_done = pilot
+                    .acted
+                    .iter()
+                    .filter(|(done, _)| *done == kind)
+                    .map(|(_, at)| *at)
+                    .max();
+                if !again || pilot.capped_at < last_done {
+                    pilot.capped_at = Some(now);
+                }
+                if again {
                     continue;
                 }
                 pilot.capped = Some(kind);
@@ -597,15 +611,19 @@ fn checkup(
         let mut seen = history.get(&key).copied().unwrap_or_default();
         // A wake that ended without a decision on it was a look too.
         seen.judged_at = seen.judged_at.max(handed.get(&key).copied());
+        let capped = pilot
+            .capped
+            .zip(pilot.capped_at)
+            .map(|(kind, at)| (kind.words(), at, pilot.count(kind, now) >= kind.cap()));
         let found = super::autopilot_checkup::look(
             super::autopilot_checkup::Look {
                 session,
                 gate: &mut pilot.gate,
                 idle_path: &mut pilot.idle_path,
-                parked_quiet: pilot.quiet_parked.is_some(),
-                capped: pilot.capped.map(Kind::words),
+                parked_at: pilot.quiet_parked_at,
+                capped,
                 carried_on_at: pilot.carried_on_at,
-                carry_on_failed_at: pilot.carry_on_failed_at,
+                carry_on_failed: pilot.carry_on_failed,
                 job_ran_at: pilot.job_ran_at,
             },
             seen,
@@ -1020,6 +1038,7 @@ fn decide(
                 }),
                 _ => {
                     pilot.quiet_parked = Some(since);
+                    pilot.quiet_parked_at = Some(now);
                     plan(
                         "frozen",
                         format!(
@@ -1505,7 +1524,7 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             finish(&memory, &key, kind, now, |pilot| {
                 if carries_on {
                     pilot.carried_on_at = Some(now);
-                    pilot.carry_on_failed_at = None;
+                    pilot.carry_on_failed = None;
                 }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
@@ -1537,8 +1556,8 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             // next step is judged by whether the agent wrote anything.
             let quiet = plan.quiet_since;
             finish(&memory, &key, kind, now, |pilot| {
-                if carries_on && !waiting {
-                    pilot.carry_on_failed_at = Some(now);
+                if carries_on {
+                    pilot.carry_on_failed = Some((now, waiting));
                 }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
