@@ -1,5 +1,8 @@
 //! Nothing starts following the main computer before the user has seen what that changes.
 //!
+//! CDXC:SettingsSync 2026-12-30 DECISION:
+//! User: yes to "Always show what changes before a computer becomes the main one?", for every place that does it, also a Sync switch turned on in the settings file, which goes back off with a notice.
+//!
 //! CDXC:SettingsSync 2026-12-30 WHY:
 //! Computers whose settings differ are never overwritten silently (decision 2026-12-28 in apps/desktop/src/app/window/settings_modal/tabs/sync/turn_on.rs). Each place that picks a main computer or turns a switch on shows what changes and asks; this is the check behind all of them, so a place that forgets to ask, an app from before the question or a settings file with a switch turned on starts nothing. A yes brings the marks of the list it was given to (`seen`), so it counts for that list only: when a computer came back or a setting changed meanwhile, nothing starts and the call gets the new list (`lookAgain`) to ask about. Without marks, only what changes nothing goes through. The marks are no permission: who may do this at all is for_the_user.rs. It holds here, where the change is made, and never as one computer that doesn't follow while the others do: there are no exceptions for one computer (decision 2026-12-05 in gx-core settings_sync/mod.rs). A pick an older phone app sends with its entries is followed as before, with a copy kept first and Go back (follow_main.rs): it is made on the phone already, and refused here this computer would follow another main computer than the others.
 //! SEE-ALSO: own_report.rs (`preview`, what changes), gx-core settings_sync/own_report.rs (`preview_marks`).
