@@ -8,7 +8,7 @@
 use ghostex_islands_core::Tile;
 use gpui::{AnyElement, App, Context, Window};
 
-use super::bar::{GAP, NAME_LEAST, text_width};
+use super::bar::{GAP, NAME_LEAST, TITLE_BESIDE_SIGNS, text_width};
 use super::stage::IslandsStage;
 use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, TITLEBAR_CONTROL_HEIGHT};
 use crate::app::titlebar::titlebar_buttons_misc::UpdateButtonLook;
@@ -71,7 +71,8 @@ impl IslandsStage {
             let word = text_width(&whats_new_word(), WHATS_NEW_WORD_SIZE, window);
             // With its word only where the title or the tabs keep their room beside it.
             let wide = whats_new_button_width(Some(word)) + GAP;
-            let with_word = left - wide >= NAME_LEAST;
+            // Of that room, `room` left them `TITLE_BESIDE_SIGNS` before.
+            let with_word = left - wide >= NAME_LEAST - TITLE_BESIDE_SIGNS;
             let width = match with_word {
                 true => wide,
                 false => whats_new_button_width(None) + GAP,

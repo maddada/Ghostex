@@ -42,7 +42,7 @@ const END: f32 = 6.0;
 /// page's Annotate.
 pub(super) const NAME_LEAST: f32 = 120.0;
 /// What a sign (bar_signs.rs) leaves of a title: enough to tell the chat by.
-const TITLE_BESIDE_SIGNS: f32 = 48.0;
+pub(super) const TITLE_BESIDE_SIGNS: f32 = 48.0;
 /// How much of the bar the tab of a page on its own has at least.
 const ONE_LEAST: f32 = 0.2;
 /// How wide each tab stays when a page's address beside them needs room.
