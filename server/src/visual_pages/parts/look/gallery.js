@@ -25,7 +25,7 @@ var held=null,settle=0;function loose(on){clearTimeout(settle);if(on)t.classList
 t.addEventListener("dragstart",function(e){e.preventDefault()});
 t.addEventListener("pointerdown",function(e){if(e.pointerType==="mouse"&&!e.button&&!e.target.closest("video,a,button"))held={id:e.pointerId,x:e.clientX,left:t.scrollLeft,at:at,time:performance.now(),far:false}});
 t.addEventListener("pointermove",function(e){if(!held||e.pointerId!==held.id)return;var by=e.clientX-held.x;if(!held.far){if(Math.abs(by)<4)return;held.far=true;t.setPointerCapture(held.id);loose(true)}t.scrollLeft=held.left-by});
-function let_go(e){var h=held;held=null;if(!h||!h.far)return;var by=e.clientX-h.x,quick=Math.abs(by)/Math.max(1,performance.now()-h.time)>.4;go(h.at+(Math.abs(by)>t.clientWidth*.2||quick&&Math.abs(by)>20?by<0?1:-1:0));loose(false);t._dragged=performance.now()}
+function let_go(e){var h=held;if(!h||e.pointerId!==h.id)return;held=null;if(!h.far)return;if(e.type==="pointercancel"){go(h.at);loose(false);return}var by=e.clientX-h.x,quick=Math.abs(by)/Math.max(1,performance.now()-h.time)>.4;go(h.at+(Math.abs(by)>t.clientWidth*.2||quick&&Math.abs(by)>20?by<0?1:-1:0));loose(false);t._dragged=performance.now()}
 t.addEventListener("pointerup",let_go);t.addEventListener("pointercancel",let_go);
 /* The end of a drag is no click on the picture, which would open it large. */
 t.addEventListener("click",function(e){if(performance.now()-(t._dragged||-1e4)<80){e.preventDefault();e.stopPropagation()}},true);

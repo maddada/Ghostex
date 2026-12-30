@@ -228,7 +228,7 @@ fn flow(_: &mut Draw, value: &Value) -> Drawn {
         return Err("\"flow\" has two to eight steps.".to_string());
     }
     Ok(format!(
-        "<div class=\"gx-flow\" data-gx-hair tabindex=\"0\" role=\"group\" aria-label=\"Steps\">{}</div>",
+        "<div class=\"gx-flow-wrap\"><div class=\"gx-flow\" data-gx-hair tabindex=\"0\" role=\"group\" aria-label=\"Steps\">{}</div></div>",
         steps
             .iter()
             .map(|[name, text]| format!("<div><b>{}</b>{}</div>", esc(name), line(text)))

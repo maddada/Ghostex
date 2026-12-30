@@ -24,7 +24,7 @@ strip.addEventListener("pointerdown",function(e){if(e.button)return;e.preventDef
   drag={x:e.clientX,at:box.scrollLeft,by:by}});
 strip.addEventListener("pointermove",function(e){if(drag)box.scrollLeft=drag.at+(e.clientX-drag.x)*drag.by});
 ["pointerup","pointercancel"].forEach(function(n){strip.addEventListener(n,function(){if(!drag)return;drag=null;hold();if(!strip.matches(":hover"))strip.classList.remove("gx-hair-near")})});
-if(window.ResizeObserver){var o=new ResizeObserver(place);o.observe(box);[].slice.call(box.children).forEach(function(c){o.observe(c)})}
+if(window.ResizeObserver){var o=new ResizeObserver(place);o.observe(box);/* What stands above it in the same frame can grow, such as a longer name. */o.observe(box.parentNode);[].slice.call(box.children).forEach(function(c){o.observe(c)})}
 place();
 /* `still`: the page itself is about to scroll it, which is no reason to show the bar. */
 return box._thumb={place:place,still:function(){quiet=performance.now()+600}}}})();

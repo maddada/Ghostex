@@ -233,7 +233,10 @@ fn read_file(file: &Path) -> Result<Value, String> {
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     if !matches!(ending.as_str(), "html" | "htm" | "json") {
-        return Err(format!("{} is not an HTML file.", file.display()));
+        return Err(format!(
+            "{} is neither a list of parts (.json) nor an HTML file.",
+            file.display()
+        ));
     }
     let metadata = fs::metadata(file)
         .map_err(|_| format!("Could not find {} on that computer.", file.display()))?;
