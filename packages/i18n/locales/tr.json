@@ -8324,6 +8324,7 @@
   "Return connection saved": "Dönüş bağlantısı kaydedildi",
   "Reuse an existing SSH connection": "Mevcut bir SSH bağlantısını yeniden kullan",
   "Reuse prompt": "Metni yeniden kullan",
+  "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).": "SSH bağlantısını yeniden kullanmak için SSH yapılandırmanızda {target} için ControlPath ve ControlMaster auto gerekir. Bunları ekleyin, bir terminalde bir kez oturum açın, sonra yeniden bağlanın. Ya da Ayarlar > Cihazlar bölümünde (bu bilgisayarı açıp Uzman Kullanıcı Bayrakları altında) \"Mevcut bir SSH bağlantısını yeniden kullan\" seçeneğini kapatın.",
   "Reveal Active Session in Sidebar": "Etkin oturumu kenar çubuğunda göster",
   "Reveal a collapsed Projects row before focusing it from Jump to Project hotkeys.": "Projeye git kısayollarından odaklanmadan önce daraltılmış Projeler satırını gösterin.",
   "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.": "Projeye git kısayollarından odaklanmadan önce daraltılmış proje satırını gösterin.",

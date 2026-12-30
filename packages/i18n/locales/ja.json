@@ -8326,6 +8326,7 @@
   "Return connection saved": "戻りの接続を保存しました",
   "Reuse an existing SSH connection": "既存の SSH 接続を再利用",
   "Reuse prompt": "テキストを再利用",
+  "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).": "SSH 接続を再利用するには、SSH 設定で {target} に ControlPath と ControlMaster auto が必要です。これらを追加し、ターミナルで一度サインインしてから再接続してください。または、「設定 > デバイス」（このコンピューターを開き、「パワーユーザーフラグ」）で「既存の SSH 接続を再利用」をオフにしてください。",
   "Reveal Active Session in Sidebar": "アクティブなセッションをサイドバーで表示",
   "Reveal a collapsed Projects row before focusing it from Jump to Project hotkeys.": "「プロジェクトへジャンプ」ホットキーでフォーカスする前に、折りたたまれたプロジェクト行を表示します。",
   "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.": "「プロジェクトへジャンプ」ホットキーでフォーカスする前に、折りたたまれたプロジェクト行を表示します。",
