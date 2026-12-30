@@ -69,6 +69,7 @@ pub(crate) mod page_controls;
 pub(crate) mod popup_dismissal;
 pub(crate) mod popup_frame;
 pub(crate) mod quick_access;
+pub(crate) mod release_notice;
 pub(crate) mod remote_gxserver_install_modal;
 pub(crate) mod remote_screen;
 pub(crate) mod remote_sites;
