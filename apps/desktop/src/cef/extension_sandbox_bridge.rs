@@ -1,7 +1,5 @@
-//! Renderer-side lockdown for sandboxed extension web pages (`sidebar.page` and `web` blocks):
-//! removes WebRTC constructors (`RTCPeerConnection`, `webkitRTCPeerConnection`, `RTCDataChannel`,
-//! etc.) before the document's first script runs so STUN/ICE/UDP cannot bypass CSP or CEF's
-//! HTTP/WebSocket request handler (CDXC:Extensions 2026-12-30).
+//! Sandboxed extension web pages (`sidebar.page` and `web` blocks) have no peer connections: their
+//! constructors are removed before the document's first script runs (CDXC:Extensions 2026-12-30).
 //!
 //! The helper binary (`bin/ghostex_gpui_cef_helper.rs`) includes this file with `#[path]`, as it
 //! does `page_sound_bridge.rs`.

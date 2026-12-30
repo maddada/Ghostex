@@ -223,6 +223,30 @@ impl ExtensionRegistry {
         result
     }
 
+    /// Puts a changed folder over the sidebar extension `id`, without an approval (sidebar_dev.rs).
+    /// Whether it is still installed is looked up under the lock, so a save never brings back one
+    /// that was just uninstalled.
+    pub(super) fn reinstall_sidebar(
+        &self,
+        id: &str,
+        source: &Path,
+    ) -> ExtensionResult<InstalledExtension> {
+        let _guard = self.lock()?;
+        self.sidebar_extension(id)?;
+        let (work_dir, staged_payload, manifest) =
+            stage_local_payload(&self.extensions_dir, source)?;
+        let result = if manifest.name == id {
+            self.activate_install(&staged_payload, manifest, None)
+        } else {
+            Err(ExtensionError::bad_request(format!(
+                "The folder's extension is now called {:?}, not {id:?}.",
+                manifest.name
+            )))
+        };
+        let _ = fs::remove_dir_all(work_dir);
+        result
+    }
+
     pub(crate) fn install_from_catalog(
         &self,
         id: &str,

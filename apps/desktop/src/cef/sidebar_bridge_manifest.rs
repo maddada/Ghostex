@@ -160,8 +160,7 @@ impl ExtensionBridgeSurfaceSpec {
         if !parsed.username().is_empty() || parsed.password().is_some() {
             return false;
         }
-        // Only the scoped `/api/ext/v1/` API on gxserver's own origin; never `/api/settings`,
-        // `/api/approveApprovalRequest`, `/api/securityStatus`, or another extension's `/ext/`.
+        // Only the scoped `/api/ext/v1/` API and the extension's own files.
         if let Ok(expected) = url::Url::parse(&self.origin)
             && same_parsed_origin(&expected, &parsed)
             && parsed.path().starts_with("/api/ext/v1/")

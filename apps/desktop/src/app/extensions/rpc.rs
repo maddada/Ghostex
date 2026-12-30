@@ -352,6 +352,21 @@ impl GhostexGpuiApp {
                     ));
                     return;
                 };
+                let known = self
+                    .gx_store
+                    .sidebar_list
+                    .view()
+                    .spaces
+                    .iter()
+                    .any(|space| space.id == space_id);
+                if !known {
+                    responder(error_response(
+                        &request.request_id,
+                        "notFound",
+                        "There is no Space with this id.",
+                    ));
+                    return;
+                }
                 let before = self.gx_store_space_switch_before(&serde_json::json!({
                     "type": "selectSpace",
                     "spaceId": space_id,

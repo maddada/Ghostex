@@ -56,15 +56,20 @@ fn load(state: &AppState, id: &str, folder: &Path) -> ExtensionResult<()> {
             manifest.title
         )));
     }
-    let installed = registry.install_local(folder, None)?;
+    let installed = registry.reinstall_sidebar(id, folder)?;
     registry.start_sidebar_server(&installed.id, &installed.manifest, &installed.state);
-    let missing: Vec<&str> = installed
-        .manifest
+    let (asks, may) = (&installed.manifest, &installed.state);
+    let permissions = asks
         .permissions
         .iter()
-        .filter(|permission| !installed.state.granted_permissions.contains(permission))
-        .map(|permission| permission.as_str())
-        .collect();
+        .filter(|permission| !may.granted_permissions.contains(permission))
+        .map(|permission| permission.as_str());
+    let websites = asks
+        .allowed_hosts
+        .iter()
+        .filter(|website| !may.granted_hosts.contains(website))
+        .map(String::as_str);
+    let missing: Vec<&str> = permissions.chain(websites).collect();
     if !missing.is_empty() {
         registry.scripts().logs.push(
             id,

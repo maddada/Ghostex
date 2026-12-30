@@ -888,8 +888,7 @@ wrap_life_span_handler! {
             if self.app_initiated_close.get() {
                 return 1;
             }
-            // Sandboxed extension pages (Q1862) may never open popups or invoke OS external-app
-            // scheme handlers (`mailto:`, `slack://`, etc.) which could exfiltrate sidebar data.
+            // Sandboxed extension pages (Q1862) open no windows and no other apps.
             if self.sandboxed {
                 if let Some(no_javascript_access) = no_javascript_access {
                     *no_javascript_access = 1;
