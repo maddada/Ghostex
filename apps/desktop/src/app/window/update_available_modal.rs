@@ -106,7 +106,8 @@ pub(crate) enum UpdateAvailableState {
 pub(crate) enum UpdateAvailableModalCommand {
     Cancel,
     Download,
-    Restart,
+    /// With what the window said ends.
+    Restart(EndingSessions),
     OpenDownloadPage,
     /// Run in terminal: the id gxserver resolves to the command (`linuxUpdate.runInTerminal`).
     RunInTerminal(String),
@@ -114,13 +115,33 @@ pub(crate) enum UpdateAvailableModalCommand {
 
 pub(crate) type UpdateAvailableModalHost = Rc<dyn Fn(UpdateAvailableModalCommand, &mut App)>;
 
+/// The terminals and agents that end with the update (app/updates/ends_sessions.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EndingSessions {
+    None,
+    Some(usize),
+    /// They would end, but the list of what runs isn't there.
+    Unknown,
+}
+
+impl EndingSessions {
+    /// Whether more end than a window that showed `shown` said.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn more_than(self, shown: Self) -> bool {
+        match (self, shown) {
+            (Self::None, _) | (_, Self::Unknown) => false,
+            (Self::Some(now), Self::Some(shown)) => now > shown,
+            _ => true,
+        }
+    }
+}
+
 pub(crate) struct UpdateAvailableModalConfig {
     pub(crate) version: String,
     pub(crate) state: UpdateAvailableState,
     pub(crate) notes_markdown: String,
     pub(crate) portable: bool,
-    /// How many terminals and agents run now and end with the update (app/updates/ends_sessions.rs).
-    pub(crate) ends_sessions: usize,
+    pub(crate) ends_sessions: EndingSessions,
     /// Linux packages: the command that updates this install, shown with Copy command (gxserver's `linuxUpdate.command`).
     pub(crate) linux_command: Option<String>,
     /// Run in terminal's id for that command, when this computer's gxserver offers it.
@@ -355,7 +376,7 @@ pub(crate) struct GpuiUpdateAvailableModalWindow {
     version: String,
     state: UpdateAvailableState,
     portable: bool,
-    ends_sessions: usize,
+    ends_sessions: EndingSessions,
     linux_command: Option<String>,
     linux_run_in_terminal: Option<String>,
     /// Copy command was pressed: its label says Copied.
@@ -422,7 +443,7 @@ impl GpuiUpdateAvailableModalWindow {
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let command = match self.state {
-            UpdateAvailableState::Ready => UpdateAvailableModalCommand::Restart,
+            UpdateAvailableState::Ready => UpdateAvailableModalCommand::Restart(self.ends_sessions),
             UpdateAvailableState::Available => UpdateAvailableModalCommand::Download,
             UpdateAvailableState::Notify => UpdateAvailableModalCommand::OpenDownloadPage,
         };
@@ -809,7 +830,7 @@ impl GpuiUpdateAvailableModalWindow {
         let p = self.palette;
         let portable_height = if self.portable { 12.0 + 19.5 } else { 0.0 };
         let ends_sessions_height = match self.ends_sessions {
-            0 => 0.0,
+            EndingSessions::None => 0.0,
             _ => ENDS_SESSIONS_HEIGHT,
         };
         let command_height = self.linux_command.as_deref().map_or(0.0, |command| {
@@ -854,11 +875,11 @@ impl GpuiUpdateAvailableModalWindow {
                     .map(|command| self.render_command(command)),
             )
             .child(self.render_go_back_line())
-            .when(self.ends_sessions > 0, |this| {
-                let count = self.ends_sessions.to_string();
+            .when(self.ends_sessions != EndingSessions::None, |this| {
                 let line = match self.ends_sessions {
-                    1 => ghostex_i18n::tr("1 terminal or agent is running on this computer. The update ends it. Your chats, projects and settings stay.").to_string(),
-                    _ => ghostex_i18n::tr_args("{count} terminals and agents are running on this computer. The update ends them. Your chats, projects and settings stay.", &[("count", &count)]),
+                    EndingSessions::Some(1) => ghostex_i18n::tr("1 terminal or agent is running on this computer. The update ends it. Your chats, projects and settings stay.").to_string(),
+                    EndingSessions::Some(count) => ghostex_i18n::tr_args("{count} terminals and agents are running on this computer. The update ends them. Your chats, projects and settings stay.", &[("count", &count.to_string())]),
+                    _ => ghostex_i18n::tr("Terminals and agents that are running on this computer end with the update. Your chats, projects and settings stay.").to_string(),
                 };
                 // Last, right over the button that does it.
                 this.child(

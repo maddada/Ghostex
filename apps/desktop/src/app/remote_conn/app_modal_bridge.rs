@@ -102,16 +102,6 @@ impl GhostexGpuiApp {
                     self.close_gpui_app_modal_window_and_restore_command_focus(cx);
                 }
             }
-            #[cfg(target_os = "windows")]
-            "downloadGhostexUpdate" => {
-                self.close_gpui_app_modal_window_and_restore_command_focus(cx);
-                self.download_windows_update(cx);
-            }
-            #[cfg(target_os = "windows")]
-            "restartAndUpdateGhostex" => {
-                self.close_gpui_app_modal_window_and_restore_command_focus(cx);
-                self.restart_and_apply_windows_update(cx);
-            }
             "open" => {
                 self.open_app_modal_from_bridge(message, cx);
             }

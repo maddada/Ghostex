@@ -216,18 +216,12 @@ pub(super) fn dialog_update_section(
                     .children(action),
             )
             .children(auto.map(|switch| {
-                // updates/ends_sessions.rs
-                let what_it_does = if view.get("endsSessions").and_then(Value::as_bool) == Some(true) {
-                    "Installs Ghostex updates on that computer by itself while none of its agents is working. On Windows the restart ends terminals and agents that are still open there."
-                } else {
-                    "Installs Ghostex updates on that computer by itself while none of its agents is working. Sessions keep running through the restart."
-                };
                 v_flex()
                     .gap(px(2.0))
                     .child(switch)
                     .child(detail(
                         t,
-                        what_it_does,
+                        "Installs Ghostex updates on that computer by itself while none of its agents is working. Sessions keep running through the restart.",
                         true,
                     ))
                     .into_any_element()

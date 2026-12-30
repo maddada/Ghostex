@@ -653,14 +653,14 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Opens the update window, which says how many terminals and agents end, in place of updating
-    /// this computer's Ghostex while some run (ends_sessions.rs). Gives back the other updates.
+    /// Where an update of this computer's Ghostex ends its terminals and agents, opens the update
+    /// window, which says so, in its place (ends_sessions.rs). Gives back the other updates.
     fn take_app_update_that_ends_sessions(
         &mut self,
         mut ids: Vec<String>,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<String> {
-        if ids.iter().any(|id| id == "app") && self.sessions_app_update_ends() > 0 {
+        if app_update_ends_sessions() && ids.iter().any(|id| id == "app") {
             ids.retain(|id| id != "app");
             cx.spawn(async move |this, cx| {
                 let _ = this.update_in(cx, |app, window, cx| {

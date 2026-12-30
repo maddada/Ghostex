@@ -200,7 +200,6 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
         "action": action,
         "busy": update.busy || in_progress,
         "progress": progress,
-        "endsSessions": text(status, "platform") == Some("windows"),
         "autoUpdate": supported.then(|| status.get("autoUpdate").and_then(Value::as_bool).unwrap_or(false)),
         "updateAvailable": available.is_some() && supported && !in_progress,
     })
