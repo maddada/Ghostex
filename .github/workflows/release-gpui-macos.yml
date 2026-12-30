@@ -404,7 +404,7 @@ jobs:
           node tooling/release-gpui/await-run-artifacts.mjs \
             --names "release-macos-native-runtime-arm64" \
             --producer-pattern '(^|/ )native runtime \(arm64\)$' \
-            --timeout-minutes 90
+            --timeout-minutes 150
       - uses: actions/download-artifact@v8
         with:
           name: release-macos-native-runtime-arm64
@@ -608,7 +608,8 @@ jobs:
   runtime:
     name: native runtime (arm64)
     runs-on: macos-15
-    timeout-minutes: 150
+    # Room for the silence limit of the build step below plus its one retry (about 170m).
+    timeout-minutes: 200
     permissions:
       contents: read
     env:
@@ -684,13 +685,17 @@ jobs:
             "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
       - name: Pre-fetch Zig package dependencies
         run: tooling/release-gpui/fetch-zig-deps.sh zmx
-      # Silence limit is 3600s (60m): a healthy single gxserver rustc pass was
-      # silent for 37m12s on macos-15 in 14.3.0 (run 52082677066).
+      # CDXC:Release 2026-12-30 WHY:
+      # Silence limit is 5400s (90m). A healthy single gxserver rustc pass on macos-15 was silent
+      # for 37m in 14.3.0 (run 52082677066), 43m in 15.0.2 and 48m a day later (run 52657941246).
+      # On a slow runner the 60m limit killed a healthy one, and the build took 124 minutes
+      # instead of 61 (run 52640137024). The job's own timeout and the wait in jobs.build
+      # ("Await the macOS native runtime binaries of this run") are set to fit it.
       - name: Build macOS native runtime (gxserver, zmx, tray)
         env:
           GH_TOKEN: ${{ github.token }}
           GHOSTEX_CARGO_TIMINGS: '1'
-          GHOSTEX_BUILD_SILENCE_SECONDS: '3600'
+          GHOSTEX_BUILD_SILENCE_SECONDS: '5400'
         run: |
           node tooling/release-gpui/build-watchdog.mjs \
             --label "macOS arm64 native-runtime" \
