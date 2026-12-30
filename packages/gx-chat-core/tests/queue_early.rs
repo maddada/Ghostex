@@ -3,9 +3,9 @@
 //! agent (`composer/queue_early.rs`). gxserver is a stand-in whose answers the test hands out.
 
 use ghostex_gx_chat_core::composer::document::queue;
-use ghostex_gx_chat_core::document::QueuedPrompt;
 use ghostex_gx_chat_core::{
-    ChatContext, ChatCore, ChatRpcMethod, Effect, Event, RpcOutcome, StorageKey, UserAction,
+    ChatContext, ChatCore, ChatRpcMethod, Effect, Event, QueuedPrompt, RpcOutcome, StorageKey,
+    UserAction,
 };
 use serde_json::{json, Value};
 
