@@ -1898,13 +1898,6 @@ fn is_at_work(session: &Value) -> bool {
         && !crate::presentation::working_only_in_background(session, &now)
 }
 
-/// When a pass last saw the agent of a page's change request at work (page id, epoch ms): the end
-/// of a subagent, or of a turn cut off by sleep, leaves no time on the session.
-fn seen_at_work() -> &'static Mutex<HashMap<String, i64>> {
-    static SEEN: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
-    SEEN.get_or_init(Default::default)
-}
-
 /// When the agent last began or ended a turn (epoch ms), 0 when nothing says.
 fn last_worked_ms(session: &Value) -> i64 {
     [
@@ -1921,6 +1914,10 @@ fn last_worked_ms(session: &Value) -> i64 {
 /// How long the agent may rest without a new version before the page waits on the user again.
 const CHANGE_FORGOTTEN_AFTER_MS: i64 = 60 * 60_000;
 
+/// How often a pass notes on the request that its agent is at work (`workedAtMs`): the end of a
+/// subagent, or of a turn cut off by sleep, leaves no time on the session.
+const CHANGE_WORK_NOTED_EVERY_MS: i64 = 5 * 60_000;
+
 /// Brings a page back to the user whose agent has rested for an hour since they asked for changes
 /// and published no new version. Runs with the session lifecycle sweep.
 ///
@@ -1932,10 +1929,6 @@ const CHANGE_FORGOTTEN_AFTER_MS: i64 = 60 * 60_000;
 pub(crate) fn return_forgotten_change_requests(state: &AppState) {
     let dir = &state.paths.root_dir;
     let candidates = active_change_request_candidates(dir);
-    let mut seen_at_work = seen_at_work()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    seen_at_work.retain(|page, _| candidates.iter().any(|(id, _)| id == page));
     if candidates.is_empty() {
         return;
     }
@@ -1945,6 +1938,7 @@ pub(crate) fn return_forgotten_change_requests(state: &AppState) {
     let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
     let here = format!("{}:", state.metadata.server_id);
     let forgotten_after = crate::coordinators::test_scaled(CHANGE_FORGOTTEN_AFTER_MS);
+    let noted_every = crate::coordinators::test_scaled(CHANGE_WORK_NOTED_EVERY_MS);
     let now = now_ms();
     let mut cleared_chats: Vec<(String, String)> = Vec::new();
     for (stem, tracked_ms) in candidates {
@@ -1978,13 +1972,23 @@ pub(crate) fn return_forgotten_change_requests(state: &AppState) {
         let Ok(session) = repo.get_session(&project_id, &session_id) else {
             continue;
         };
+        let worked_ms = cr.get("workedAtMs").and_then(Value::as_i64).unwrap_or(0);
         if session.as_ref().is_some_and(is_at_work) {
-            seen_at_work.insert(stem, now);
+            if now >= worked_ms + noted_every {
+                update_record(dir, &stem, |rec| {
+                    let request = rec.get_mut("changeRequest")?;
+                    if request["requestedAtMs"].as_i64() != Some(req_ms) {
+                        return None;
+                    }
+                    request["workedAtMs"] = json!(now);
+                    Some(())
+                });
+            }
             continue;
         }
         let rests_since = session
             .map_or(0, |session| last_worked_ms(&session))
-            .max(seen_at_work.get(&stem).copied().unwrap_or(0))
+            .max(worked_ms)
             .max(req_ms);
         if now < rests_since + forgotten_after {
             continue;

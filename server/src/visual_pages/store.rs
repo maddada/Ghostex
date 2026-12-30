@@ -906,6 +906,40 @@ pub(super) fn store_composed_answers(
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    store_composed_answers_locked(gxserver_state_dir, id, compose)
+}
+
+/// [`store_composed_answers`] for answers that `sent_from`, the version `id` replaced, handed on:
+/// that page is still open somewhere and shows them as sent. Both are written before anyone else
+/// can read or change either, so a second try from there finds them sent.
+pub(super) fn store_handed_on_answers(
+    gxserver_state_dir: &Path,
+    id: &str,
+    sent_from: &str,
+    compose: impl FnOnce(
+        &mut serde_json::Value,
+    ) -> Option<(serde_json::Value, Option<super::delivery::Delivery>)>,
+) -> Result<Option<serde_json::Value>, StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let stored = store_composed_answers_locked(gxserver_state_dir, id, compose)?;
+    if let Some(record) = &stored {
+        let answers = record["answers"].clone();
+        let _ =
+            store_composed_answers_locked(gxserver_state_dir, sent_from, |_| Some((answers, None)));
+    }
+    Ok(stored)
+}
+
+/// The write itself, with [`RECORD_WRITE_LOCK`] held by the caller.
+fn store_composed_answers_locked(
+    gxserver_state_dir: &Path,
+    id: &str,
+    compose: impl FnOnce(
+        &mut serde_json::Value,
+    ) -> Option<(serde_json::Value, Option<super::delivery::Delivery>)>,
+) -> Result<Option<serde_json::Value>, StoreAnswersError> {
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     if let Some(answered_at) = record.get("answeredAt").and_then(serde_json::Value::as_str) {
         return Err(StoreAnswersError::AlreadyAnswered(answered_at.to_string()));

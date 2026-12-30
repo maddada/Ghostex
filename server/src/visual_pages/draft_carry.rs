@@ -850,7 +850,9 @@ pub(super) fn page_to_answer(gxserver_state_dir: &Path, id: &str) -> String {
         .unwrap_or_else(|| id.to_string())
 }
 
-fn takes_answers_of(gxserver_state_dir: &Path, id: &str, newest: &str) -> bool {
+/// Whether `newest` takes the answers sent from `id` ([`page_to_answer`]). Asked once more while the
+/// answers are stored (answers.rs), as the reader may have done something there meanwhile.
+pub(super) fn takes_answers_of(gxserver_state_dir: &Path, id: &str, newest: &str) -> bool {
     let read = |id| read_record(gxserver_state_dir, id);
     let (Some(old), Some(new)) = (read(id), read(newest)) else {
         return false;
@@ -890,11 +892,16 @@ fn is_untouched(record: &Value) -> bool {
 }
 
 /// Whether the page's draft holds more than what came over from the page it replaced: something
-/// the reader changed or cleared here, also when a late draft of the old page joined it since.
+/// the reader changed or cleared here, also when a late draft of the old page joined it since. A
+/// draft that doesn't say when it was edited counts as theirs.
 fn holds_own_edits(record: &Value) -> bool {
-    let carried = &record["draftCarried"];
+    let (carried, edited_at) = (&record["draftCarried"], &record["draftEditedAt"]);
     carried["own"] == json!(true)
-        || (!record["draftEditedAt"].is_null() && record["draftEditedAt"] != carried["at"])
+        || if edited_at.is_null() {
+            !record["draft"].is_null()
+        } else {
+            *edited_at != carried["at"]
+        }
 }
 
 /// Everything the page's questions say, as written, without their tags: `tag="auto"` gets another
@@ -904,26 +911,30 @@ fn asked_words(gxserver_state_dir: &Path, id: &str) -> Option<String> {
     let html = String::from_utf8_lossy(&html);
     let markup = super::markup::rendered_markup(&html);
     let elsewhere = ["<gx-pick", "data-pick", "data-choice"];
-    if elsewhere.iter().any(|choice| markup.contains(choice)) {
+    if elsewhere
+        .iter()
+        .any(|choice| super::markup::find_ignoring_case(&markup, 0, choice).is_some())
+    {
         return None;
     }
+    let form = super::questions::question_form(&markup);
     let mut words = String::new();
-    let mut rest = super::questions::question_form(&markup);
-    while let Some(at) = rest.find("<gx-question") {
-        words.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let end = rest.find('>').map_or(rest.len(), |close| close + 1);
-        let head = &rest[..end];
-        match super::publish::find_tag_attr_value(head) {
-            Some((_, from, to)) => {
-                words.push_str(&head[..from]);
-                words.push_str(&head[to..]);
-            }
-            None => words.push_str(head),
+    let mut copied = 0;
+    for token in super::markup::tokens(form) {
+        let super::markup::Token::Start(tag) = token else {
+            continue;
+        };
+        if tag.name != "gx-question" {
+            continue;
         }
-        rest = &rest[end..];
+        let attributes = super::autofix::parse_attributes(tag.head);
+        if let Some(number) = attributes.iter().find(|attribute| attribute.name == "tag") {
+            let head_at = tag.start + 1 + tag.name.len();
+            words.push_str(&form[copied..head_at + number.value_start]);
+            copied = head_at + number.value_end;
+        }
     }
-    words.push_str(rest);
+    words.push_str(&form[copied..]);
     (!words.trim().is_empty()).then_some(words)
 }
 
