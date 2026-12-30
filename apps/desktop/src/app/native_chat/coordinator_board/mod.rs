@@ -33,7 +33,7 @@ use super::{
 };
 use super::{
     byte_offset_to_utf16_clamped, catch_up_page, chat_text_look, inbox_catch_up, inbox_hold,
-    option_menu, row_click, work_actions, work_cards, work_topic,
+    inbox_search, option_menu, row_click, work_actions, work_cards, work_topic,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::native_sidebar::{SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT};
