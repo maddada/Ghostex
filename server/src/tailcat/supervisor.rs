@@ -262,7 +262,6 @@ impl TailcatRuntime {
         if !state.enabled {
             if let Ok(mut inner) = self.inner.lock() {
                 inner.pairing_open_until = None;
-                inner.relay_reachable = None;
             }
             self.stop_because("turnedOff");
             self.set_last_error(TailcatLane::Public, None);
@@ -293,7 +292,6 @@ impl TailcatRuntime {
         if saved.is_empty() && !self.pairing_window_open() {
             if let Ok(mut inner) = self.inner.lock() {
                 inner.relay_host = state.relay.relay_host();
-                inner.relay_reachable = None;
             }
             self.stop_because("noPairedDevices");
             self.set_last_error(TailcatLane::Public, None);
@@ -616,7 +614,19 @@ impl TailcatRuntime {
         }
         if let Ok(mut inner) = self.inner.lock() {
             inner.admission = Default::default();
+            inner.relay_reachable = None;
         }
+    }
+
+    /// Whether Easy Connect is intentionally idle in unpaired standby (enabled with a helper
+    /// installed and no paired devices, so no `tailcat serve` helper is expected to be running).
+    pub(crate) fn is_in_standby(&self, paths: &GxserverPaths, state: &TailcatState) -> bool {
+        let snapshot = self.snapshot();
+        state.enabled
+            && !snapshot.running
+            && snapshot.last_error.is_none()
+            && super::door::saved_client_keys(&state.allowed_client_keys).is_empty()
+            && resolve_host_tailcat_binary(paths).is_some()
     }
 
     fn begin_stop_lane(
@@ -1216,8 +1226,10 @@ mod tests {
         );
         assert_eq!(status.last_error, None);
 
+        assert!(runtime.is_in_standby(&paths, &record.state));
+
         // Opening the pairing window wakes Public, Relay, and Door from standby.
-        runtime.hold_pairing_window_open(&paths, &record.state, Duration::from_millis(400));
+        runtime.hold_pairing_window_open(&paths, &record.state, Duration::from_millis(1500));
         assert!(
             wait_until(Duration::from_secs(5), || {
                 let snap = runtime.snapshot();
