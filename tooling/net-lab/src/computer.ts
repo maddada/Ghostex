@@ -216,7 +216,8 @@ export class Computer {
       "db.execute('BEGIN IMMEDIATE')",
       'time.sleep(3600)',
     ].join('\n');
-    this.lock = this.spawn(['python3', '-c', script, this.sessions[1]!.sessionId], 'lock');
+    // A sleeping session: nothing else gives it its folder back.
+    this.lock = this.spawn(['python3', '-c', script, this.sessions[2]!.sessionId], 'lock');
     await Bun.sleep(5500);
   }
 

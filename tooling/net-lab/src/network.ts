@@ -91,6 +91,11 @@ export class Network {
     return total;
   }
 
+  /** Packets that left the phone over one of its devices. */
+  sentOver(device: 'wlan0' | 'cell0'): number {
+    return JSON.parse(run(['ip', '-n', 'phone', '-s', '-j', 'link', 'show', 'dev', device]))[0].stats64.tx.packets;
+  }
+
   /** Names, both relays with certificates of the lab's own, and the map a public address is made from. */
   async services(): Promise<void> {
     const certificates = join(this.folder, 'certificates');

@@ -1,4 +1,5 @@
 /** One running lab: the network, the computer, a phone that has used both, and what a case can do with them. */
+import { spawnSync } from 'node:child_process';
 import { cpSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -7,12 +8,15 @@ import { Computer, type Session } from './computer';
 import { Network, run } from './network';
 import { Phone, type AppBuild } from './phone';
 
-export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number };
+export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number; keep: boolean };
 /** Which way the phone reached the computer last, so what its next start tries first. */
 export type Route = 'tailscale' | 'easyConnect' | 'fourComputers';
 
 const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
+
+/** An assumption: how long Tailscale on a phone takes to find its way over the new network. */
+const TAILSCALE_FOLLOWS_MS = 1000;
 
 export class Lab {
   readonly network: Network;
@@ -40,7 +44,8 @@ export class Lab {
     await this.computer.start();
     cpSync(join(this.setup.folder, 'network/certificates/ca.pem'), join(this.setup.folder, 'computer/ca.pem'));
     this.computer.allowKey(readFileSync(join(this.setup.folder, 'phone_key.pub'), 'utf8'));
-    this.computer.startChats(['Oven schedule', 'Order list'], this.setup.turns);
+    this.computer.startChats(['Oven schedule', 'Order list', 'Last winter'], this.setup.turns);
+    this.computer.ghostex('sleep', this.computer.sessions[2]!.sessionId);
     await this.firstUse();
   }
 
@@ -113,12 +118,29 @@ export class Lab {
     run(['ip', '-n', 'phone', 'link', 'set', 'tun0', on ? 'up' : 'down']);
   }
 
+  /** The stand-in for Tailscale takes the phone's present network, and the computer hears from there. */
+  private tailscaleMoves(): void {
+    this.network.in('phone', [join(this.setup.built.tools, 'labnet'), 'moved', 'tun0']);
+    spawnSync('ip', ['netns', 'exec', 'phone', 'ping', '-c', '1', '-W', '1', '100.64.0.1']);
+  }
+
+  /** Back on Wi-Fi for the next phone; a path that stayed on mobile data would make every slow Wi-Fi look fast. */
+  private async tailscaleOnWifi(): Promise<void> {
+    await this.network.until(() => {
+      this.tailscaleMoves();
+      const before = this.network.sentOver('cell0');
+      this.network.in('phone', ['ping', '-c', '1', '-W', '1', '100.64.0.1']);
+      return this.network.sentOver('cell0') === before;
+    }, 'Tailscale over Wi-Fi', 15);
+  }
+
   /** A phone just before the app's first line, as it was left after its last use over `route`. */
   async phone(route: Route, data?: string): Promise<Phone> {
     data ??= await this.keptFor(route);
     this.restore();
     const phone = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, `phone-${++this.count}`));
     this.tailscale(true);
+    await this.tailscaleOnWifi();
     await phone.prepare(this.warmUp(), data);
     this.tailscale(route !== 'easyConnect');
     phone.tell('network', { ...WIFI, up: true });
@@ -171,8 +193,9 @@ export class Lab {
     return Date.now();
   }
 
-  /** Wi-Fi goes out of reach and mobile data takes over. */
+  /** Wi-Fi goes out of reach and mobile data takes over; Tailscale, where it is on, follows a second later (README). */
   toCellular(phone: Phone): void {
+    setTimeout(() => this.tailscaleMoves(), TAILSCALE_FOLLOWS_MS);
     this.network.cable('wifi', { delay: 2, loss: 100 });
     run(['ip', '-n', 'phone', 'route', 'delete', 'default', 'dev', 'wlan0', 'metric', '100']);
     phone.tell('network', { ...CELLULAR, up: true });
@@ -198,8 +221,9 @@ export class Lab {
     this.network.stop();
   }
 
-  /** Keeps the folder of a run only when asked: a phone's data is some 10 MB in memory. */
+  /** A phone whose run went well; with --keep its logs stay all the same. */
   forget(phone: Phone): void {
+    if (this.setup.keep) return;
     rmSync(phone.folder, { recursive: true, force: true });
   }
 }

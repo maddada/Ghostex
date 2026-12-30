@@ -1,9 +1,11 @@
 /** The cases: what happens to the phone, and which moments count. Times are in milliseconds from the case's own start. */
+import { basename } from 'node:path';
+
 import type { Lab, Route } from './lab';
 import type { Phone } from './phone';
 
 export type Measures = Record<string, number | null>;
-export type Outcome = { times: Measures; roundTrips?: number; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number; returned?: number } };
+export type Outcome = { times: Measures; phone: string; roundTrips?: number; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number; returned?: number } };
 type Case = { title: string; route: Route; run(lab: Lab, phone: Phone, sent: string[]): Promise<Measures> };
 
 /** After this long a person has given up; a run says so with null. */
@@ -174,6 +176,7 @@ const cases: Record<string, Case> = {
     run: moveToCellular,
   },
   '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect', route: 'easyConnect', run: moveToCellular },
+  '5m': { title: 'Wi-Fi to mobile data with a chat open, four computers on the phone', route: 'fourComputers', run: moveToCellular },
   '6': breakWith('No network for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
     lab.wifi(phone, false);
     await Bun.sleep(5000);
@@ -269,6 +272,7 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     done = !Object.values(times).includes(null);
     return {
       times,
+      phone: basename(phone.folder),
       sentBytes: up - before.sent, receivedBytes: down - before.received, packets: packets - before.packets,
       messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: sent.filter((one) => String(chat?.box ?? '').includes(one)).length },
     };

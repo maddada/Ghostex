@@ -120,6 +120,9 @@ const commands: Record<string, (args: any) => unknown> = {
   },
   open({ chat, marker }: { chat: Chat; marker?: string }) {
     say('chat.open');
+    // What the chat before this one showed does not count for it.
+    seen.delete('chat.painted');
+    seen.delete('chat.live');
     const machine = app.useMachinesStore.getState().machines[0];
     const painted = app.readPaintedChat(machine.id, app.rustChatKey({ machine, ...chat }));
     if (painted !== null) once('chat.painted', { by: 'saved rows' });

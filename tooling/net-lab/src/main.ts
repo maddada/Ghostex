@@ -66,7 +66,7 @@ async function measure({ checkout, server, app: ownApp }: Side, runs: number, ou
   const env = { NETLAB_APP: app, NETLAB_CHAT_CORE: chatCore, NETLAB_RENDERER: LAB, NETLAB_DATA: folder, NETLAB_LOG: join(folder, 'bundle'), NETLAB_NATIVE: '{}' };
   const bundled = spawnSync(process.execPath, [join(LAB, 'phone/bundle.ts'), join(folder, 'bundle')], { env: { ...process.env, ...env }, encoding: 'utf8' });
   if (bundled.status !== 0) fail(`the phone app did not bundle:\n${bundled.stderr.slice(-3000)}`);
-  const setup: Setup = { built, app: { app, bundle: join(folder, 'bundle/app.js'), chatCore, renderer: LAB }, programs, folder: join(folder, 'lab'), turns: Number(values.turns) };
+  const setup: Setup = { built, app: { app, bundle: join(folder, 'bundle/app.js'), chatCore, renderer: LAB }, programs, folder: join(folder, 'lab'), turns: Number(values.turns), keep: values.keep };
   const results: Results = {
     checkout: { name: basename(checkout), commit: commit(checkout), app: commit(app), server: serverName(programs) }, startedAt: new Date().toISOString(), load: loadavg()[0]!, runs: [],
   };
