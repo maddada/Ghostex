@@ -518,7 +518,8 @@ fn only_a_worker_that_waits_for_an_approval_stays_for_it() {
         runtime["agentActivity"] = activity;
         DomainRepository::new(&shop.old.db(), shop.old.id())
             .update_session(&params(json!({
-                "projectId": shop.worker.0, "sessionId": shop.worker.1, "runtimeSettings": runtime,
+                "projectId": shop.worker.0, "sessionId": shop.worker.1,
+                "lifecycleState": "running", "runtimeSettings": runtime,
             })))
             .expect("noted");
     };

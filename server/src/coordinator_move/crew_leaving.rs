@@ -132,6 +132,14 @@ fn why_it_stays(state: &AppState, db: &Connection, session: &Value, key: &Key) -
     }
     let progress = match coordinators::read_thread(db, &key.0, &key.1) {
         Ok(Some(thread)) => coordinators::ThreadProgress::of(&thread),
+        // After its coordinator moves, its row here is gone and `remoteCoordinator` names where
+        // its coordinator went (workers::let_go).
+        Ok(None) if coordinators::remote_coordinator_of_session(session).is_some() => {
+            coordinators::ThreadProgress {
+                resolved: false,
+                has_run: true,
+            }
+        }
         _ => return Some("it isn't a worker any more".to_string()),
     };
     // It counts as waiting too, and waits for nothing.

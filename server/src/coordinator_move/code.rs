@@ -191,6 +191,22 @@ impl Index {
         run(command, args, input)
     }
 
+    fn git_writes(
+        &self,
+        folder: &Path,
+        args: &[&str],
+        names: &[&str],
+    ) -> std::result::Result<String, String> {
+        let mut all = Vec::new();
+        if cfg!(windows) {
+            all.extend(["-c", "core.longpaths=true"]);
+        }
+        all.extend_from_slice(args);
+        let mut command = git_command(folder, &all);
+        command.env("GIT_INDEX_FILE", &self.0);
+        run(command, args, names.join("\0").as_bytes())
+    }
+
     /// Takes the files `names` out: each as `commit` has it, or not at all.
     fn without(
         &self,
@@ -467,9 +483,10 @@ fn tree_now(folder: &Path) -> std::result::Result<String, String> {
     index.git(folder, &["write-tree"], b"")
 }
 
-/// The same for a folder whose index is at `commit` already, compared with that.
+/// The same for a folder whose files are at `commit` already, compared with that.
 fn tree_since(folder: &Path, commit: &str) -> std::result::Result<String, String> {
     let index = Index::copy_of(folder)?;
+    index.git(folder, &["read-tree", commit], b"")?;
     index.git(folder, &["add", "-A", "--", ":/"], b"")?;
     let args = [
         "diff-index",
@@ -771,12 +788,12 @@ impl Change {
 
     /// Makes the files of `folder`, which are those of `before`, the ones of `after`.
     fn write(&self, folder: &Path) -> std::result::Result<(), String> {
-        // The index says what the files are, so git changes only what differs and removes what is
-        // gone.
-        git(folder, &["read-tree", &self.before])?;
-        let _ = git(folder, &["update-index", "-q", "--refresh"]);
+        // An index of its own keeps the real one untouched if this has to be taken back.
+        let index = Index::copy_of(folder)?;
+        index.git(folder, &["read-tree", &self.before], b"")?;
+        let _ = index.git(folder, &["update-index", "-q", "--refresh"], b"");
         let args = ["read-tree", "-m", "-u", &self.before, &self.after];
-        git_writes(folder, &args).map(|_| ())
+        index.git_writes(folder, &args, &[]).map(|_| ())
     }
 
     /// Takes back what `write` did, however far it came. A file that holds anything else than what it
@@ -806,12 +823,12 @@ impl Change {
             .filter(|name| !differ.contains(name))
             .chain(gone.filter(|name| std::fs::symlink_metadata(folder.join(name)).is_err()))
             .collect();
-        git(folder, &["read-tree", &self.before])?;
+        index.git(folder, &["read-tree", &self.before], b"")?;
         let args = ["checkout-index", "-f", "-q", "-z", "--stdin"];
-        git_writes_named(folder, &args, &written)?;
+        index.git_writes(folder, &args, &written)?;
 
-        let _ = git(folder, &["update-index", "-q", "--refresh"]);
-        let differ = git(folder, &["diff-files", "--name-only", "-z"])?;
+        let _ = index.git(folder, &["update-index", "-q", "--refresh"], b"");
+        let differ = index.git(folder, &["diff-files", "--name-only", "-z"], b"")?;
         let was = |name: &&str| self.other.iter().chain(&self.gone).any(|it| it == name);
         let other: Vec<&str> = parts(&differ).filter(was).collect();
         let new = self.added.iter().map(String::as_str);
@@ -868,6 +885,8 @@ pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, 
     if let Some(file) = change.in_its_way(&folder)? {
         return Err(format!("{name} has a {file} of its own here"));
     }
+    let mut index_changed = false;
+    let saved_index = Index::copy_of(&folder)?;
     let brought = change.write(&folder).and_then(|()| {
         // Two names that differ only in capitals are one file on a Mac and on Windows.
         if tree_since(&folder, &place.kept)? != place.tree {
@@ -882,6 +901,7 @@ pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, 
             &head,
         ];
         git(&folder, &args)?;
+        index_changed = true;
         at_its_commit(&folder)?;
         tree_now(&folder)
     });
@@ -894,7 +914,16 @@ pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, 
             // The branch goes back also when a file didn't.
             let files = change.take_back(&folder);
             let branch = git(&folder, &["update-ref", "HEAD", &head]);
-            let back = files.and(branch.map(|_| ())).and(at_its_commit(&folder));
+            let index = if index_changed && saved_index.0.exists() {
+                git_path(&folder, "index").and_then(|real| {
+                    std::fs::copy(&saved_index.0, real)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+            } else {
+                Ok(())
+            };
+            let back = files.and(branch.map(|_| ())).and(index);
             Err(match back {
                 Ok(()) => error,
                 Err(why) => format!("{error}, and not all of {name} could be put back: {why}"),
