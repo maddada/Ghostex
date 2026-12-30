@@ -311,9 +311,12 @@ fn every_part_with_a_large_picture_can_be_published() {
     let stored = published(
         &spec(json!([
             { "picture": "one.png", "caption": "Below it" },
-            { "before_after": ["one.png", "two.png"] },
+            { "before_after": [
+                { "picture": "one.png", "caption": "Before" },
+                { "picture": "two.png", "caption": "After" }
+            ] },
             { "marks": { "picture": "three.png", "marks": [[10, 10, "Here"]] } },
-            { "device": { "picture": "four.png" } },
+            { "device": { "kind": "window", "picture": "four.png" } },
             { "options": { "ask": "Which?", "choices": [
                 { "title": "A", "picture": "one.png" }, { "title": "B", "picture": "two.png" }] } },
         ])),
