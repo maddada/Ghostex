@@ -50,6 +50,7 @@ enum Outcome {
     Done(Value),
     Refused(String),
     Unsupported(String),
+    Withdrawn,
 }
 
 struct Waiter {
@@ -205,14 +206,32 @@ pub(crate) type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
 const WITHDRAWABLE: &str = "withdrawable";
 
 /// Takes back the commands `request_while` queued that no agent picked up yet; their senders read
-/// `Unavailable`. The caller has already made `StillWanted` answer no, so with the check and the
-/// push under one lock nothing slips in behind this.
+/// `Unavailable` immediately instead of waiting for `PICKUP_TIMEOUT`. The caller has already made
+/// `StillWanted` answer no, so with the check and the push under one lock nothing slips in behind
+/// this, and any command already picked up (`drain`) stays untouched.
 pub(crate) fn withdraw_unwanted(project_id: &str, session_id: &str) {
     crate::acp::channel::invalidate_channel_state(project_id, session_id);
-    if let Some(channel) = lock(&CHANNELS).get_mut(&key(project_id, session_id)) {
-        channel
-            .queue
-            .retain(|command| command.get(WITHDRAWABLE).is_none());
+    let mut withdrawn_ids = Vec::new();
+    let mut channels = lock(&CHANNELS);
+    if let Some(channel) = channels.get_mut(&key(project_id, session_id)) {
+        channel.queue.retain(|command| {
+            if command.get(WITHDRAWABLE).is_some() {
+                if let Some(id) = command.get("id").and_then(Value::as_str) {
+                    withdrawn_ids.push(id.to_string());
+                }
+                false
+            } else {
+                true
+            }
+        });
+    }
+    if !withdrawn_ids.is_empty() {
+        let mut waiters = lock(&WAITERS);
+        for id in withdrawn_ids {
+            if let Some(waiter) = waiters.remove(&id) {
+                let _ = waiter.reply.send(Outcome::Withdrawn);
+            }
+        }
     }
 }
 
@@ -326,6 +345,7 @@ fn answered(outcome: Outcome) -> Result<Value, ChannelError> {
         Outcome::Done(result) => Ok(result),
         Outcome::Refused(message) => Err(ChannelError::Failed(message)),
         Outcome::Unsupported(message) => Err(ChannelError::Unsupported(message)),
+        Outcome::Withdrawn => Err(ChannelError::Unavailable("withdrawn")),
     }
 }
 

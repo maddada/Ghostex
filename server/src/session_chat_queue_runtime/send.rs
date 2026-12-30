@@ -1127,6 +1127,8 @@ async fn send_session_chat_message_locked(
     .await;
     if sent.is_err() {
         crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
+        let key = (project_id.to_string(), session_id.to_string());
+        crate::joined_chat::handed_over::forget(&key, started);
     }
     sent
 }
@@ -1246,6 +1248,7 @@ async fn send_session_chat_message_to_agent(
             ghostex_gx_chat_core::session::appended_notes::with_system_notes(&expanded, &riders)
         }
     };
+    let as_written = text;
     let text = expanded.as_str();
     let mut params = Map::new();
     params.insert("projectId".to_string(), json!(project_id));
@@ -1271,6 +1274,8 @@ async fn send_session_chat_message_to_agent(
             });
         }
     };
+    // Let go before the lock above, which a move waits for (joined_chat/computer.rs `settled`).
+    let _sending = crate::joined_chat::computer::Sending::begin(project_id, session_id);
     let target = resolve_session_chat_send_target(state, &params, "sendSessionChatMessage")?;
     let outside_app = matches!(source, SessionChatMessageSource::OutsideApp(_));
     // Before every way out below: most of them hand a text over without looking at the chat.
@@ -1302,6 +1307,9 @@ async fn send_session_chat_message_to_agent(
     } else {
         target
     };
+    if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+        return Err(crate::accounts::continuation::not_ready_error());
+    }
     // A draft whose Run on row picked a box has no agent to type into yet: its first message
     // creates the box (agents/draft_run_location.rs).
     if let Some(sent) = super::box_first_send::send_pending_box_first_message(
@@ -1333,6 +1341,9 @@ async fn send_session_chat_message_to_agent(
         .pointer("/runtimeSettings/claudeCloud")
         .is_some_and(Value::is_object)
     {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         super::cloud_send::send_claude_cloud_message(
             state,
             project_id,
@@ -1394,6 +1405,8 @@ async fn send_session_chat_message_to_agent(
                 hex::encode(Sha256::digest(identity.as_bytes()))
             )
         });
+        let delivery_wanted =
+            crate::session_chat_queue::current_delivery_wanted_check(&state.paths);
         let archive = tokio::task::spawn_blocking(move || {
             let mut archive =
                 crate::session_chat_local_command::prepare_session_chat_local_command(&message);
@@ -1404,6 +1417,9 @@ async fn send_session_chat_message_to_agent(
             }
             let client =
                 crate::session_chat_opencode::ensure_conversation(&send_id, directory.as_deref())?;
+            if delivery_wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                return Err(crate::accounts::continuation::not_ready_error());
+            }
             if interrupt {
                 crate::session_chat_opencode::interrupt(&send_id, None)?;
             }
@@ -1467,6 +1483,16 @@ async fn send_session_chat_message_to_agent(
             std::borrow::Cow::Borrowed(_) => agent_text,
         };
     let text = agent_text.as_ref();
+    // What a move that stops the agent brings along when nobody can tell whether it was taken.
+    if matches!(
+        source,
+        SessionChatMessageSource::Composer
+            | SessionChatMessageSource::AutomaticQueue
+            | SessionChatMessageSource::ManualQueue
+    ) {
+        let words = [as_written, &without_notes, text];
+        crate::joined_chat::handed_over::note(&target.session, words, image_paths, send_began_ms);
+    }
     // An ACP-mode session running inside `ghostex acp-host` takes messages directly over ACP
     // (`session/prompt`) without typing into a terminal (CDXC:AgentProviders 2026-11-22 in acp/mod.rs).
     // If a live authenticated `acp-host` channel is open while stored `nonCliMode` is out of sync,
@@ -1574,9 +1600,13 @@ async fn send_session_chat_message_to_agent(
             let _ = crate::accounts::recovery::user_action(state, project_id, session_id, false);
         }
         // The terminal path below checks this on its fresh screen reading; here the check runs as the
-        // message is handed over, so Stop always wins (CDXC:AgentProviders 2026-12-23 in
-        // accounts/continuation.rs).
-        let wanted = crate::accounts::continuation::still_wanted_check(state, &target, source);
+        // message is handed over, so Stop, Pause and a late rewind failure always win
+        // (CDXC:AgentProviders 2026-12-23 in accounts/continuation.rs; CDXC:SessionChat 2026-12-30
+        // in session_chat_queue.rs).
+        let wanted = combine_still_wanted(
+            crate::accounts::continuation::still_wanted_check(state, &target, source),
+            crate::session_chat_queue::current_delivery_wanted_check(&state.paths),
+        );
         if let SessionChatMessageSource::OutsideApp(id) = source {
             crate::outside_apps::native_takes(state, id, &target).await?;
         }
@@ -1750,6 +1780,9 @@ async fn send_session_chat_message_to_agent(
     // DeepSeek Harness takes it through Ghostex's dsh-tui plugin or dsh-tui's inject socket
     // (CDXC:DshChatChannel 2026-11-05 in dsh_chat_plugin.rs).
     if terminal_agent.as_deref() == Some("dsh") {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         if let Some(sent) = super::dsh_channel_send::send_dsh_channel_message(
             state,
             &target,
@@ -2121,6 +2154,9 @@ async fn send_session_chat_message_to_agent(
     );
     let mid_turn_probe = super::agent_mid_turn_probe(state, &target, terminal_agent.as_deref());
     if interrupt && !claude_send_now && mid_turn_probe.mid_turn().await {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         let mut interrupt_steps =
             crate::session_chat_send::session_chat_interrupt_escape_steps(agent.as_deref());
         interrupt_steps.push(crate::session_chat_send::SessionChatSendStep::SleepMs(
@@ -2187,6 +2223,9 @@ async fn send_session_chat_message_to_agent(
     }
     let retry_steps = (image_paths.is_empty() && !capture_local_output).then(|| steps.clone());
     let heal_steps = retry_steps.clone();
+    if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+        return Err(crate::accounts::continuation::not_ready_error());
+    }
     let send_started_ms = chrono::Utc::now().timestamp_millis();
     let mut sent = crate::session_chat_send::execute_session_chat_send(
         &target.project_id,
@@ -2632,5 +2671,17 @@ pub(super) fn prompt_source_for_message_source(
         | SessionChatMessageSource::AccountSwitch(_)
         | SessionChatMessageSource::ManualQueue => Some("queue"),
         SessionChatMessageSource::GhostexNote | SessionChatMessageSource::OutsideApp(_) => None,
+    }
+}
+
+fn combine_still_wanted(
+    first: Option<crate::pi_chat_channel::StillWanted>,
+    second: Option<crate::pi_chat_channel::StillWanted>,
+) -> Option<crate::pi_chat_channel::StillWanted> {
+    match (first, second) {
+        (Some(a), Some(b)) => Some(Arc::new(move || a() && b())),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
     }
 }

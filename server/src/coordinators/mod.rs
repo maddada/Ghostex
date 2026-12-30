@@ -144,12 +144,12 @@ pub use drift::*;
 pub(crate) use earlier_turns::*;
 pub use endpoint::*;
 pub use finished_workers::*;
-pub(crate) use handoff::handle_role_handoff_http;
 pub use handoff::{
     find_imported_item, handoff_item_fingerprint, list_handoffs, read_handoff,
     record_imported_item, session_in_active_handoff, ReceiptEntry, RoleHandoffRecord,
     TransferReceipt, ROLE_HANDOFF_ENDPOINT,
 };
+pub(crate) use handoff::{handle_role_handoff_http, on_a_handoff};
 pub(crate) use held_done_cards::*;
 pub use held_reports::*;
 pub use idle_compaction::*;

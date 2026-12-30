@@ -53,6 +53,7 @@ mod project_leads;
 mod protocol_and_routes;
 mod push;
 mod push_delivery;
+mod queue_pause_delivery;
 mod queued_messages;
 mod queued_suggestions;
 mod queued_wake;

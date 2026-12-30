@@ -110,6 +110,9 @@ pub(crate) enum GpuiAppModalKind {
     /// Link a PR, an issue or a Linear ticket to a session by hand, from its links list's +
     /// (add_session_link_modal_lifecycle.rs).
     AddSessionLink,
+    /// Pick the computer a coordinator moves to, from its Coordinator submenu
+    /// (gx_store/coordinator_move.rs).
+    MoveCoordinator,
     /// The sudo password of an agent CLI update (agent_update_password_modal_lifecycle.rs).
     AgentUpdatePassword,
     /// The sidebar ⋯ menu's Add link… and a link's Edit… (custom_link_modal_lifecycle.rs).
@@ -198,6 +201,7 @@ impl GpuiAppModalKind {
             "createLinearTicket" => Some(Self::CreateLinearTicket),
             "workLinkPicker" => Some(Self::WorkLinkPicker),
             "addSessionLink" => Some(Self::AddSessionLink),
+            "moveCoordinator" => Some(Self::MoveCoordinator),
             "agentUpdatePassword" => Some(Self::AgentUpdatePassword),
             "customLink" => Some(Self::CustomLink),
             "terminalPasteConfirm" => Some(Self::TerminalPasteConfirm),
@@ -271,6 +275,7 @@ impl GpuiAppModalKind {
             Self::CreateLinearTicket => "createLinearTicket",
             Self::WorkLinkPicker => "workLinkPicker",
             Self::AddSessionLink => "addSessionLink",
+            Self::MoveCoordinator => "moveCoordinator",
             Self::AgentUpdatePassword => "agentUpdatePassword",
             Self::CustomLink => "customLink",
             Self::TerminalPasteConfirm => "terminalPasteConfirm",
@@ -345,6 +350,7 @@ impl GpuiAppModalKind {
             Self::CreateLinearTicket => "Create Linear Ticket",
             Self::WorkLinkPicker => "Link Session",
             Self::AddSessionLink => "Add a Link",
+            Self::MoveCoordinator => "Move Coordinator",
             Self::AgentUpdatePassword => "Password",
             Self::CustomLink => "Add Link",
             Self::TerminalPasteConfirm => "Paste",
@@ -599,6 +605,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::ADD_SESSION_LINK_MODAL_WIDTH),
                 px(crate::app::window::ADD_SESSION_LINK_MODAL_INITIAL_HEIGHT),
             ),
+            Self::MoveCoordinator => size(
+                px(crate::app::window::MOVE_COORDINATOR_MODAL_WIDTH),
+                px(crate::app::window::MOVE_COORDINATOR_MODAL_INITIAL_HEIGHT),
+            ),
             Self::AgentUpdatePassword => size(
                 px(crate::app::window::AGENT_UPDATE_PASSWORD_MODAL_WIDTH),
                 px(crate::app::window::AGENT_UPDATE_PASSWORD_MODAL_INITIAL_HEIGHT),
@@ -800,6 +810,7 @@ impl GpuiAppModalKind {
             | Self::CreateLinearTicket
             | Self::WorkLinkPicker
             | Self::AddSessionLink
+            | Self::MoveCoordinator
             | Self::AgentUpdatePassword
             | Self::CustomLink => serde_json::Value::Null,
             Self::UpdateAvailable => serde_json::json!({
