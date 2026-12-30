@@ -164,11 +164,11 @@ pub use crate::project_docs::{
     keep_spaces_across_collection_edit, move_members_to_space, move_projects_to_collection,
     move_projects_with_worktrees, order_projects_with_worktrees, owns_collection_menu_command,
     plan_collection_menu_edit, plan_space_editor_result, plan_space_hidden, plan_space_muted,
-    plan_ungroup_undo, reorder_collection_projects, reorder_spaces, toggle_space_member,
-    CollectionsDocument, DropPosition, ProjectOrderItem, SpaceEditorMode, SpaceEditorResult,
-    SpaceMemberKind, SpacesDocument, COLLECTIONS_SYNC_DELAY_MS, COLLECTIONS_SYNC_RETRY_DELAY_MS,
-    COLLECTION_MENU_COMMAND_TYPE, COLLECTION_MENU_DOCUMENT_ACTIONS, SPACES_SYNC_DELAY_MS,
-    SPACES_SYNC_RETRY_DELAY_MS,
+    plan_space_with_members, plan_ungroup_undo, reorder_collection_projects, reorder_spaces,
+    toggle_space_member, CollectionsDocument, DropPosition, ProjectOrderItem, SpaceEditorMode,
+    SpaceEditorResult, SpaceMemberKind, SpacesDocument, COLLECTIONS_SYNC_DELAY_MS,
+    COLLECTIONS_SYNC_RETRY_DELAY_MS, COLLECTION_MENU_COMMAND_TYPE,
+    COLLECTION_MENU_DOCUMENT_ACTIONS, SPACES_SYNC_DELAY_MS, SPACES_SYNC_RETRY_DELAY_MS,
 };
 pub use crate::quick_access::{
     quick_access_store_groups, FixedClock, HotkeyPlatform, HotkeyPlatformWire, QuickAccessClock,
@@ -282,7 +282,7 @@ pub use crate::sidebar_menu::{
     CHECK_OUT_FLOW_ACTION, CHECK_OUT_FLOW_LABEL, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON,
     COMMANDS_ACTION, EXPAND_ALL_ICON, GX_AIR_MESSAGE_TYPE, MENU_PANEL_DEV_SERVERS,
     MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES,
-    NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL,
+    NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, NEW_SPACE_ACTION, SHOW_ONLY_TAGGED_LABEL,
     TOGGLE_PROJECTS_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
@@ -364,6 +364,10 @@ pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
 pub use crate::sidebar_view::{ghostex_ai_activity, ghostex_ai_status};
+pub use crate::sidebar_view::{
+    has_any_space, next_space_look, space_start_rows, space_suggestion_step, SpaceStartRow,
+    SPACE_SUGGESTION_STEPS,
+};
 pub use crate::sidebar_view::{
     is_ghostex_own_project, project_sidebar_icon_data_url, project_sidebar_icon_tile,
 };

@@ -62,6 +62,8 @@ impl GhostexGpuiApp {
             self.fail_web_runtime_start(format!("{error:#}"), cx);
             return;
         }
+        // Arm before the first page paints so early GPU helper crashes and sign-in popups count.
+        crate::app::windowless_switch_back::watch_gpu_losses(cx);
         crate::app::helpers::web_runtime::set_web_runtime_state(
             crate::app::helpers::web_runtime::WebRuntimeState::Running,
         );

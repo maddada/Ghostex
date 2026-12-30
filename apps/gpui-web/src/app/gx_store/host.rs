@@ -543,6 +543,8 @@ impl GhostexGpuiApp {
             gx_air_offered: false,
             // Nor Ghostex Flow.
             flow_offered: false,
+            // A page in a browser keeps no answers, so it does not start anyone with Spaces.
+            new_space_offered: false,
             agentbox_locations: store.agentbox_locations.clone(),
             browser_view_tab_hidden: hud["settings"]["browserViewTabHidden"]
                 .as_bool()

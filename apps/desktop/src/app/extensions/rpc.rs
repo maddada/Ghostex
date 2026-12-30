@@ -469,6 +469,7 @@ fn run_ghostex_cli(
     cwd: Option<&Path>,
 ) -> Result<serde_json::Value, String> {
     let mut command = gpui_background_command(ghostex_cli_executable()?);
+    crate::restore_wayland_display_for_process_command(&mut command);
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
@@ -598,6 +599,7 @@ fn run_streaming_command(
     #[cfg(not(target_os = "windows"))]
     let mut process = {
         let mut command_process = gpui_background_command("/bin/zsh");
+        crate::restore_wayland_display_for_process_command(&mut command_process);
         command_process.args(["-lc", command]);
         command_process
     };
