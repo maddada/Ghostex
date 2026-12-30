@@ -108,19 +108,24 @@ pub(super) fn short_hash(text: &str) -> String {
 /// [`relay_card`] as a chat draws it: an approval also says which level asked, for its reason line
 /// and "Stop asking in that chat" (stop_asking/). Reads this computer's settings. BLOCKING.
 pub fn relay_card_to_show(session: &Value) -> Option<Value> {
-    Some(with_reason(session, relay_card(session)?))
+    let card = relay_card(session)?;
+    // A test's sessions belong to no home folder: this would read the real one.
+    if cfg!(test) {
+        return Some(card);
+    }
+    Some(with_why(
+        &crate::paths::get_gxserver_paths(None),
+        session,
+        card,
+    ))
 }
 
 /// The `card` of `session` with that reason. BLOCKING.
-pub(super) fn with_reason(session: &Value, card: Value) -> Value {
-    // A test's sessions belong to no home folder: this would read the real one.
-    if cfg!(test) {
-        return card;
-    }
-    with_why(&crate::paths::get_gxserver_paths(None), session, card)
-}
-
-fn with_why(paths: &crate::paths::GxserverPaths, session: &Value, mut card: Value) -> Value {
+pub(super) fn with_why(
+    paths: &crate::paths::GxserverPaths,
+    session: &Value,
+    mut card: Value,
+) -> Value {
     let why = card["prompt"].is_object().then(|| {
         let stored = session_chat_prompt_setting(session)?;
         let prompt = parse_stored_session_chat_prompt(&stored)?;

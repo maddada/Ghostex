@@ -49,7 +49,7 @@ pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
         stored_session(state, thread).is_some_and(|session| {
             // With its reason, as the pass lists it.
             let card = super::peer_thread_card(&session)
-                .map(|card| super::relay::with_reason(&session, card));
+                .map(|card| super::relay::with_why(&state.paths, &session, card));
             show_card(&thread_key, card.as_ref())
         })
     };
