@@ -34,6 +34,14 @@ struct BackupManifest {
     to_version: String,
     created_at_ms: i64,
     files: Vec<BackupFileRecord>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_optional_files: Vec<String>,
+}
+
+struct SqliteBackupEntry {
+    source: PathBuf,
+    rel: String,
+    required: bool,
 }
 
 #[derive(Serialize)]
@@ -164,6 +172,13 @@ pub(crate) fn create_data_backup_for_paths(
             path: backup_root,
         });
     }
+    if fs::symlink_metadata(&backup_root).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(DowngradeError::BackupFailed {
+            detail:
+                "Could not create backup directory because downgrade-backups is a symbolic link."
+                    .to_string(),
+        });
+    }
     fs::create_dir_all(&backup_root).map_err(|error| DowngradeError::BackupFailed {
         detail: format!("Could not create backup directory: {error}"),
     })?;
@@ -222,35 +237,41 @@ fn populate_backup(
     cancel: &AtomicBool,
 ) -> Result<(), DowngradeError> {
     let mut records = Vec::new();
+    let mut missing_optional_files = Vec::new();
 
-    for (source, rel) in sqlite_database_entries(paths) {
+    for entry in sqlite_database_entries(paths) {
         if cancel.load(Ordering::Acquire) {
             return Err(DowngradeError::Cancelled);
         }
-        if !source.is_file() {
+        if !is_regular_non_symlink_file(&entry.source) {
+            if entry.required {
+                return Err(DowngradeError::BackupFailed {
+                    detail: format!(
+                        "Could not back up Ghostex's main database because {} was not found. Downgrade stopped before changing anything.",
+                        entry.rel
+                    ),
+                });
+            }
+            missing_optional_files.push(entry.rel);
             continue;
         }
-        let dest = stage.join(&rel);
+        let dest = stage.join(&entry.rel);
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|error| DowngradeError::BackupFailed {
-                detail: format!("Could not create backup subfolder: {error}"),
-            })?;
+            create_owner_only_dirs(stage, parent)?;
         }
-        snapshot_sqlite_or_copy(&source, &dest, &rel, &mut records)?;
+        snapshot_sqlite_or_copy(&entry.source, &dest, &entry.rel, &mut records)?;
     }
 
     for (source, rel) in config_and_state_files(paths) {
         if cancel.load(Ordering::Acquire) {
             return Err(DowngradeError::Cancelled);
         }
-        if !source.is_file() {
+        if !is_regular_non_symlink_file(&source) {
             continue;
         }
         let dest = stage.join(&rel);
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|error| DowngradeError::BackupFailed {
-                detail: format!("Could not create backup subfolder: {error}"),
-            })?;
+            create_owner_only_dirs(stage, parent)?;
         }
         copy_with_record(&source, &dest, &rel, &mut records)?;
     }
@@ -260,49 +281,77 @@ fn populate_backup(
         to_version: to_version.to_string(),
         created_at_ms: now_ms,
         files: records,
+        missing_optional_files,
     };
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(|error| DowngradeError::BackupFailed {
             detail: format!("Could not encode backup manifest: {error}"),
         })?;
-    fs::write(stage.join("backup-manifest.json"), manifest_bytes).map_err(|error| {
-        DowngradeError::BackupFailed {
-            detail: format!("Could not write backup manifest: {error}"),
-        }
+    let manifest_path = stage.join("backup-manifest.json");
+    fs::write(&manifest_path, manifest_bytes).map_err(|error| DowngradeError::BackupFailed {
+        detail: format!("Could not write backup manifest: {error}"),
     })?;
+    restrict_file_owner_only(&manifest_path);
     Ok(())
 }
 
 /// Uses SQLite `VACUUM INTO` for a transactionally consistent snapshot even while `gxserver` has
 /// the database open in WAL mode (and works just as well when `gxserver` is stopped). Falls back
-/// to raw copy of `.db` + `-wal` + `-shm` only if the source cannot be opened by SQLite.
+/// to raw copy of `.db` + `-wal` + `-shm` only if `VACUUM INTO` cannot run, and ALWAYS verifies
+/// that the resulting backup copy opens cleanly in SQLite and passes `PRAGMA quick_check`.
 fn snapshot_sqlite_or_copy(
     source: &Path,
     dest: &Path,
     rel: &str,
     records: &mut Vec<BackupFileRecord>,
 ) -> Result<(), DowngradeError> {
-    if vacuum_into(source, dest).is_ok() {
-        restrict_file_owner_only(dest);
-        let (bytes, sha256) = hash_file(dest).map_err(|error| DowngradeError::BackupFailed {
-            detail: format!("Could not verify backed up database {rel}: {error}"),
-        })?;
-        records.push(BackupFileRecord {
-            relative_path: rel.to_string(),
-            bytes,
-            sha256,
-        });
-        return Ok(());
+    match vacuum_into(source, dest) {
+        Ok(()) => {
+            restrict_file_owner_only(dest);
+            let (bytes, sha256) =
+                hash_file(dest).map_err(|error| DowngradeError::BackupFailed {
+                    detail: format!("Could not verify backed up database {rel}: {error}"),
+                })?;
+            records.push(BackupFileRecord {
+                relative_path: rel.to_string(),
+                bytes,
+                sha256,
+            });
+            return Ok(());
+        }
+        Err(vacuum_err) if is_sqlite_disk_full(&vacuum_err) => {
+            let _ = fs::remove_file(dest);
+            return Err(DowngradeError::DiskFull {
+                required_bytes: sqlite_size_with_wal(source),
+                available_bytes: free_bytes_at(dest).unwrap_or(0),
+                path: dest.to_path_buf(),
+            });
+        }
+        Err(_) => {}
     }
+
     let _ = fs::remove_file(dest);
     copy_with_record(source, dest, rel, records)?;
+    restrict_file_owner_only(dest);
     for suffix in ["-wal", "-shm"] {
         let sidecar = append_suffix(source, suffix);
         if sidecar.is_file() {
             let sidecar_dest = append_suffix(dest, suffix);
             let sidecar_rel = format!("{rel}{suffix}");
             copy_with_record(&sidecar, &sidecar_dest, &sidecar_rel, records)?;
+            restrict_file_owner_only(&sidecar_dest);
         }
+    }
+    if let Err(verify_err) = verify_sqlite_backup(dest) {
+        let _ = fs::remove_file(dest);
+        for suffix in ["-wal", "-shm"] {
+            let _ = fs::remove_file(append_suffix(dest, suffix));
+        }
+        return Err(DowngradeError::BackupFailed {
+            detail: format!(
+                "Could not open or verify the backed-up database ({rel}); downgrade stopped before changing anything: {verify_err}"
+            ),
+        });
     }
     Ok(())
 }
@@ -333,17 +382,56 @@ fn vacuum_into(source: &Path, dest: &Path) -> Result<(), String> {
         )
         .map_err(|rw_err| format!("ro: {ro_err}; rw: {rw_err}"))?;
     }
-    // Verify the snapshot we just wrote is healthy.
-    let check = Connection::open_with_flags(
-        dest,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| e.to_string())?;
-    let integrity: String = check
-        .query_row("PRAGMA quick_check", [], |row| row.get(0))
-        .map_err(|e| e.to_string())?;
-    if !integrity.eq_ignore_ascii_case("ok") {
-        return Err(format!("backup quick_check failed: {integrity}"));
+    verify_sqlite_backup(dest)
+}
+
+fn verify_sqlite_backup(dest: &Path) -> Result<(), String> {
+    let meta = fs::metadata(dest).map_err(|e| e.to_string())?;
+    if meta.len() == 0 {
+        return Err("backup database file is empty".to_string());
+    }
+    let check_with = |flags: OpenFlags| -> Result<(), String> {
+        let check = Connection::open_with_flags(dest, flags).map_err(|e| e.to_string())?;
+        let integrity: String = check
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        if !integrity.eq_ignore_ascii_case("ok") {
+            return Err(format!("backup quick_check failed: {integrity}"));
+        }
+        let _table_count: i64 = check
+            .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    };
+    if let Err(ro_err) =
+        check_with(OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+    {
+        check_with(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .map_err(|rw_err| format!("ro: {ro_err}; rw: {rw_err}"))?;
+    }
+    Ok(())
+}
+
+fn is_regular_non_symlink_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+}
+
+fn is_sqlite_disk_full(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("disk is full") || lower.contains("no space left")
+}
+
+fn create_owner_only_dirs(stage_root: &Path, target_dir: &Path) -> Result<(), DowngradeError> {
+    fs::create_dir_all(target_dir).map_err(|error| DowngradeError::BackupFailed {
+        detail: format!("Could not create backup subfolder: {error}"),
+    })?;
+    let mut current = Some(target_dir);
+    while let Some(dir) = current {
+        restrict_dir_owner_only(dir);
+        if dir == stage_root {
+            break;
+        }
+        current = dir.parent();
     }
     Ok(())
 }
@@ -367,7 +455,7 @@ fn copy_with_record(
             }
         }
     })?;
-    preserve_owner_only_if_private(source, dest);
+    restrict_file_owner_only(dest);
     let (bytes, sha256) = hash_file(dest).map_err(|error| DowngradeError::BackupFailed {
         detail: format!("Could not hash backed up {rel}: {error}"),
     })?;
@@ -382,20 +470,22 @@ fn copy_with_record(
 fn sqlite_databases(paths: &GhostexPaths) -> Vec<PathBuf> {
     sqlite_database_entries(paths)
         .into_iter()
-        .map(|(path, _)| path)
+        .map(|entry| entry.source)
         .collect()
 }
 
-fn sqlite_database_entries(paths: &GhostexPaths) -> Vec<(PathBuf, String)> {
+fn sqlite_database_entries(paths: &GhostexPaths) -> Vec<SqliteBackupEntry> {
     vec![
-        (
-            paths.data_dir.join("gxserver").join("state.db"),
-            "data/gxserver/state.db".to_string(),
-        ),
-        (
-            paths.data_dir.join("client-storage.sqlite3"),
-            "data/client-storage.sqlite3".to_string(),
-        ),
+        SqliteBackupEntry {
+            source: paths.gxserver_state_dir().join("state.db"),
+            rel: "state/gxserver/state.db".to_string(),
+            required: true,
+        },
+        SqliteBackupEntry {
+            source: paths.state_dir.join("client-storage.sqlite3"),
+            rel: "state/client-storage.sqlite3".to_string(),
+            required: false,
+        },
     ]
 }
 
@@ -404,22 +494,31 @@ fn config_and_state_files(paths: &GhostexPaths) -> Vec<(PathBuf, String)> {
     collect_shallow_regular_files(&paths.config_dir, "config", None, &mut files);
     collect_shallow_regular_files(&paths.state_dir, "state", Some("json"), &mut files);
 
-    let gxserver_dir = paths.data_dir.join("gxserver");
-    for name in ["config.json", "identity.json"] {
-        let candidate = gxserver_dir.join(name);
-        if candidate.is_file() {
-            files.push((candidate, format!("data/gxserver/{name}")));
-        }
+    let gxserver_config = paths.gxserver_config_dir().join("config.json");
+    if gxserver_config.is_file() {
+        files.push((gxserver_config, "config/gxserver/config.json".to_string()));
+    }
+
+    let gxserver_state = paths.gxserver_state_dir();
+    let identity = gxserver_state.join("identity.json");
+    if identity.is_file() {
+        files.push((identity, "state/gxserver/identity.json".to_string()));
     }
     collect_shallow_regular_files(
-        &gxserver_dir.join("auth"),
-        "data/gxserver/auth",
+        &gxserver_state.join("auth"),
+        "state/gxserver/auth",
         None,
         &mut files,
     );
     collect_shallow_regular_files(
-        &gxserver_dir.join("pairing"),
-        "data/gxserver/pairing",
+        &gxserver_state.join("pairing"),
+        "state/gxserver/pairing",
+        None,
+        &mut files,
+    );
+    collect_shallow_regular_files(
+        &gxserver_state.join("tailcat"),
+        "state/gxserver/tailcat",
         None,
         &mut files,
     );
@@ -443,6 +542,9 @@ fn collect_shallow_regular_files(
             continue;
         }
         let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) == Some("lock") {
+            continue;
+        }
         if let Some(ext) = required_ext
             && path.extension().and_then(|value| value.to_str()) != Some(ext)
         {
@@ -555,48 +657,35 @@ fn restrict_file_owner_only(path: &Path) {
 #[cfg(not(unix))]
 fn restrict_file_owner_only(_path: &Path) {}
 
-#[cfg(unix)]
-fn preserve_owner_only_if_private(source: &Path, dest: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-    if let Ok(meta) = fs::metadata(source) {
-        let mode = meta.permissions().mode() & 0o777;
-        if mode & 0o077 == 0 {
-            let _ = fs::set_permissions(dest, fs::Permissions::from_mode(0o600));
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn preserve_owner_only_if_private(_source: &Path, _dest: &Path) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn test_paths(root: &Path) -> GhostexPaths {
-        GhostexPaths {
-            home_dir: root.to_path_buf(),
-            legacy_dir: root.join(".ghostex"),
-            config_dir: root.join("config"),
-            data_dir: root.join("data"),
-            state_dir: root.join("state"),
-            cache_dir: root.join("cache"),
-            logs_dir: root.join("logs"),
-            runtime_dir: root.join("runtime"),
-        }
+    fn explicit_test_paths(tag: &str) -> (PathBuf, GhostexPaths) {
+        let root = std::env::temp_dir().join(format!(
+            "ghostex-backup-test-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let paths = GhostexPaths::for_explicit_home(root.clone());
+        (root, paths)
     }
 
     #[test]
     fn backup_snapshots_live_wal_sqlite_and_preserves_private_permissions() {
-        let root = std::env::temp_dir().join(format!("ghostex-backup-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let paths = test_paths(&root);
-        fs::create_dir_all(paths.data_dir.join("gxserver/auth")).unwrap();
+        let (root, paths) = explicit_test_paths("live-wal");
+        fs::create_dir_all(paths.gxserver_state_dir().join("auth")).unwrap();
+        fs::create_dir_all(paths.gxserver_state_dir().join("pairing")).unwrap();
+        fs::create_dir_all(paths.gxserver_state_dir().join("tailcat")).unwrap();
+        fs::create_dir_all(paths.gxserver_config_dir()).unwrap();
         fs::create_dir_all(&paths.config_dir).unwrap();
         fs::create_dir_all(&paths.state_dir).unwrap();
 
-        // Create an open WAL-mode database with uncheckpointed writes (simulating live gxserver).
-        let db_path = paths.data_dir.join("gxserver/state.db");
+        // Create open WAL-mode databases at the exact GhostexPaths locations (`state_dir`).
+        let db_path = paths.gxserver_state_dir().join("state.db");
         let live_conn = Connection::open(&db_path).unwrap();
         live_conn
             .execute_batch(
@@ -605,14 +694,44 @@ mod tests {
                  INSERT INTO chats VALUES ('c1', 'hello from wal');",
             )
             .unwrap();
+        let client_db_path = paths.state_dir.join("client-storage.sqlite3");
+        let client_conn = Connection::open(&client_db_path).unwrap();
+        client_conn
+            .execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 CREATE TABLE records (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+                 INSERT INTO records VALUES ('k1', 'v1');",
+            )
+            .unwrap();
 
-        // Private auth file + config file.
-        let sec_file = paths.data_dir.join("gxserver/auth/security.json");
+        // Private auth/pairing/tailcat files + gxserver identity/config + app config/state.
+        let sec_file = paths.gxserver_state_dir().join("auth/security.json");
         fs::write(&sec_file, r#"{"ownerKeys":[]}"#).unwrap();
         restrict_file_owner_only(&sec_file);
+        let pair_file = paths.gxserver_state_dir().join("pairing/computer-ssh-key");
+        fs::write(&pair_file, "PRIVATE-KEY").unwrap();
+        restrict_file_owner_only(&pair_file);
+        let tc_file = paths.gxserver_state_dir().join("tailcat/node.key");
+        fs::write(&tc_file, "TAILCAT-KEY").unwrap();
+        restrict_file_owner_only(&tc_file);
+        fs::write(
+            paths.gxserver_state_dir().join("identity.json"),
+            r#"{"serverId":"S01"}"#,
+        )
+        .unwrap();
+        fs::write(
+            paths.gxserver_config_dir().join("config.json"),
+            r#"{"port":58744}"#,
+        )
+        .unwrap();
         fs::write(
             paths.config_dir.join("native-sidebar-settings.json"),
             r#"{"theme":"dark"}"#,
+        )
+        .unwrap();
+        fs::write(
+            paths.config_dir.join("native-sidebar-settings.json.lock"),
+            "",
         )
         .unwrap();
         fs::write(
@@ -621,15 +740,22 @@ mod tests {
         )
         .unwrap();
 
+        // Size estimate counts both real SQLite DBs + WALs.
+        let expected_db_bytes =
+            sqlite_size_with_wal(&db_path) + sqlite_size_with_wal(&client_db_path);
+        assert!(expected_db_bytes > 0);
+        assert!(estimate_backup_bytes_for_paths(&paths) >= expected_db_bytes);
+
         let cancel = AtomicBool::new(false);
         let backup_dir = create_data_backup_for_paths(&paths, "15.1.0", "15.0.2", &cancel).unwrap();
 
-        // Original files still exist untouched.
+        // Original files stay untouched.
         assert!(db_path.is_file());
+        assert!(client_db_path.is_file());
         assert!(sec_file.is_file());
 
-        // Snapshot DB is valid and contains the WAL row even while `live_conn` stayed open.
-        let snap_db = backup_dir.join("data/gxserver/state.db");
+        // Both SQLite snapshots open and contain the WAL rows while live connections stay open.
+        let snap_db = backup_dir.join("state/gxserver/state.db");
         let snap_conn = Connection::open(&snap_db).unwrap();
         let body: String = snap_conn
             .query_row("SELECT body FROM chats WHERE id = 'c1'", [], |row| {
@@ -638,23 +764,56 @@ mod tests {
             .unwrap();
         assert_eq!(body, "hello from wal");
 
-        // Manifest lists every backed-up file.
+        let snap_client = backup_dir.join("state/client-storage.sqlite3");
+        let snap_client_conn = Connection::open(&snap_client).unwrap();
+        let val: String = snap_client_conn
+            .query_row("SELECT v FROM records WHERE k = 'k1'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(val, "v1");
+
+        assert!(backup_dir.join("state/gxserver/identity.json").is_file());
+        assert!(backup_dir.join("config/gxserver/config.json").is_file());
+        assert!(
+            backup_dir
+                .join("state/gxserver/pairing/computer-ssh-key")
+                .is_file()
+        );
+        assert!(backup_dir.join("state/gxserver/tailcat/node.key").is_file());
+        assert!(
+            !backup_dir
+                .join("config/native-sidebar-settings.json.lock")
+                .exists()
+        );
+
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(backup_dir.join("backup-manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(manifest["fromVersion"], "15.1.0");
         assert_eq!(manifest["toVersion"], "15.0.2");
-        assert!(manifest["files"].as_array().unwrap().len() >= 4);
+        assert!(manifest.get("missingOptionalFiles").is_none());
+        assert!(manifest["files"].as_array().unwrap().len() >= 9);
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = fs::metadata(backup_dir.join("data/gxserver/auth/security.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            assert_eq!(mode, 0o600);
+            for dir in [
+                backup_dir.as_path(),
+                &backup_dir.join("state/gxserver"),
+                &backup_dir.join("state/gxserver/auth"),
+            ] {
+                let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700, "dir {dir:?} must be owner-only");
+            }
+            for file in [
+                backup_dir.join("state/gxserver/state.db"),
+                backup_dir.join("state/client-storage.sqlite3"),
+                backup_dir.join("state/gxserver/auth/security.json"),
+                backup_dir.join("state/gxserver/pairing/computer-ssh-key"),
+                backup_dir.join("state/gxserver/tailcat/node.key"),
+            ] {
+                let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "file {file:?} must be owner-only");
+            }
         }
 
         // Cancelled backup returns Cancelled and leaves no partial directory behind.
@@ -670,7 +829,77 @@ mod tests {
             .collect();
         assert!(partials.is_empty());
 
+        drop(client_conn);
         drop(live_conn);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn backup_fails_when_main_state_db_is_missing() {
+        let (root, paths) = explicit_test_paths("missing-db");
+        fs::create_dir_all(paths.gxserver_state_dir()).unwrap();
+        fs::create_dir_all(&paths.config_dir).unwrap();
+        let cancel = AtomicBool::new(false);
+        let err = create_data_backup_for_paths(&paths, "15.1.0", "15.0.2", &cancel).unwrap_err();
+        match err {
+            DowngradeError::BackupFailed { detail } => {
+                assert!(detail.contains("state.db"), "unexpected detail: {detail}");
+            }
+            other => panic!("expected BackupFailed for missing state.db, got {other:?}"),
+        }
+        let entries: Vec<_> = fs::read_dir(paths.data_dir.join(BACKUPS_DIR))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(entries.is_empty(), "failed backup must leave no folder");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn backup_fails_when_main_state_db_is_corrupt_or_unreadable() {
+        let (root, paths) = explicit_test_paths("corrupt-db");
+        fs::create_dir_all(paths.gxserver_state_dir()).unwrap();
+        fs::write(
+            paths.gxserver_state_dir().join("state.db"),
+            b"definitely not a valid sqlite database file",
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let err = create_data_backup_for_paths(&paths, "15.1.0", "15.0.2", &cancel).unwrap_err();
+        match err {
+            DowngradeError::BackupFailed { detail } => {
+                assert!(detail.contains("state.db"), "unexpected detail: {detail}");
+            }
+            other => panic!("expected BackupFailed for corrupt state.db, got {other:?}"),
+        }
+        let entries: Vec<_> = fs::read_dir(paths.data_dir.join(BACKUPS_DIR))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert!(entries.is_empty(), "failed backup must leave no folder");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn backup_records_missing_optional_client_storage_on_fresh_install() {
+        let (root, paths) = explicit_test_paths("fresh-no-client-db");
+        fs::create_dir_all(paths.gxserver_state_dir()).unwrap();
+        let conn = Connection::open(paths.gxserver_state_dir().join("state.db")).unwrap();
+        conn.execute_batch("CREATE TABLE sessions (id TEXT PRIMARY KEY);")
+            .unwrap();
+        drop(conn);
+
+        let cancel = AtomicBool::new(false);
+        let backup_dir = create_data_backup_for_paths(&paths, "15.1.0", "15.0.2", &cancel).unwrap();
+        assert!(backup_dir.join("state/gxserver/state.db").is_file());
+        assert!(!backup_dir.join("state/client-storage.sqlite3").exists());
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(backup_dir.join("backup-manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            manifest["missingOptionalFiles"],
+            serde_json::json!(["state/client-storage.sqlite3"])
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }
