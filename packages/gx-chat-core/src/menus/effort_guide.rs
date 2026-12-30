@@ -2,7 +2,7 @@
 //! core's, each renderer only draws them.
 //!
 //! CDXC:ModelPicker 2026-12-22 DECISION:
-//! User: "please we need to show max and ultracode here in ghostex like claude code does", with pictures of Claude Code's own list. Claude's levels carry its guidance: a line on top about what higher effort costs, "Recommended" beside High, a note behind an ⓘ on Max, and Ultracode under a hairline with its description. Only Claude Code's levels; other agents' lists stay as they were. Since the levels stand on a slider (2026-12-30) the line on top is in the ⓘ, the rest in each level's tooltip, and Ultracode stands a little apart at the end.
+//! User: "please we need to show max and ultracode here in ghostex like claude code does", with pictures of Claude Code's own list. Claude's levels carry its guidance: a line on top about what higher effort costs, "Recommended" beside High, a note behind an ⓘ on Max, and Ultracode under a hairline with its description. Only Claude Code's levels; other agents' lists stay as they were. Since the levels stand on a slider (2026-12-30) what a level says is in its tooltip and Ultracode stands a little apart at the end; the line on top shows only over a list of levels, no longer in the ⓘ (Q3810, native_modal_kit/icons_and_keys.rs).
 //! SEE-ALSO: apps/desktop/src/app/window/native_modal_kit/effort_slider.rs, apps/mobile/app/src/chat/native/composer/effortSteps.ts.
 
 use serde::{Deserialize, Serialize};

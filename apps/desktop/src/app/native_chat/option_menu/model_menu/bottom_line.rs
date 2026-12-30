@@ -1,5 +1,5 @@
 //! The one line under the models: the effort slider, then Context, Mode and Fast as small buttons
-//! and the ⓘ that says what the icons and the keys do.
+//! and the ⓘ that names the icons and the keys (`native_modal_kit/icons_and_keys.rs`).
 //!
 //! CDXC:ModelPicker 2026-12-30 DECISION:
 //! User, on the slider with its own rows under it: "this stuff is too bulky ... we can do something about the bottom there". Of five slimmer bottoms they picked "All on one line", with "do an i icon for the hotkeys tooltip ... say there what other icons do" and "remove the infinity icon next to the word high". So Mode and Fast are icons here, the key reminder lives in the ⓘ, and Ultracode is the slider's last stop. Supersedes the Mode row (2026-12-23), the labeled Reasoning and Fast halves (2026-12-15) and the key line along the card's edge. Account and an agent's own settings keep their labeled buttons on a second line.
@@ -9,12 +9,17 @@ use super::super::window::ChatOptionMenuPanel;
 use super::mode_row::MODE_FLYOUT;
 use super::style::{ITEM_RADIUS, MODE_NOTE_HEIGHT, Palette, TRAIT_ROW_HEIGHT};
 use crate::app::native_chat::appearance::ChatAppearance;
-use crate::app::window::native_modal_kit::{EffortLook, EffortStep, effort_slider};
+use crate::app::native_chat::keyboard::chat_mac_keys;
+use crate::app::window::native_modal_kit::{
+    EffortLook, EffortStep, HelpIcon, HelpKey, HelpLook, effort_slider, icons_and_keys,
+    icons_and_keys_spoken,
+};
+use ghostex_i18n::tr;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, Hsla, InteractiveElement as _, IntoElement as _, MouseButton,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg,
-    Window, div, px, svg,
+    ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, Window, div,
+    px, svg,
 };
 use gpui_component::ElementExt as _;
 use serde_json::Value;
@@ -23,7 +28,6 @@ use std::rc::Rc;
 /// The line's height with its hairline and padding.
 pub(super) const LINE_HEIGHT: f32 = 40.0;
 const BUTTON: f32 = 26.0;
-const HELP_WIDTH: f32 = 250.0;
 
 /// Whether a footer setting stands on the slider's line; the others get a line of their own.
 pub(super) fn on_the_line(setting: &Value) -> bool {
@@ -186,7 +190,7 @@ impl ChatOptionMenuPanel {
                 .as_str()
                 .filter(|label| !label.is_empty())
                 .unwrap_or("Choose…");
-            let words = format!("Mode: {label}");
+            let words = format!("{}: {}", tr("Mode"), tr(label));
             let top = state.mode_top.clone();
             let is_open = open == Some(MODE_FLYOUT);
             line = line.child(
@@ -211,9 +215,10 @@ impl ChatOptionMenuPanel {
                 .child(mode_icon(value, appearance.light, scale)),
             );
         }
+        let has_fast = fast.is_some();
         line = line.children(context).children(fast).child(render_help(
             view,
-            &effort,
+            has_fast,
             scale,
             appearance.light,
             palette,
@@ -268,10 +273,12 @@ impl ChatOptionMenuPanel {
         let on = fast && value == "On";
         let spoken = format!("{label}: {value}");
         let mut words = match (fast, on) {
-            (true, true) => "Fast is on".to_owned(),
-            (true, false) if setting["disabled"] == true => "Fast can't be used here".to_owned(),
-            (true, false) => "Fast is off".to_owned(),
-            (false, _) => label.to_owned(),
+            (true, true) => tr("Fast is on").to_owned(),
+            (true, false) if setting["disabled"] == true => {
+                tr("Fast can't be used here").to_owned()
+            }
+            (true, false) => tr("Fast is off").to_owned(),
+            (false, _) => tr(label).to_owned(),
         };
         // The core's note: Codex keeps Fast for new sessions too.
         if let Some(hint) = setting["hint"].as_str() {
@@ -326,119 +333,57 @@ impl ChatOptionMenuPanel {
     }
 }
 
-/// The ⓘ: what each icon on this card does, then the keys. Icons the card doesn't show are left out.
-fn render_help(
-    view: &Value,
-    effort: &Value,
-    scale: f32,
-    light: bool,
-    palette: &Palette,
-) -> AnyElement {
-    // What a higher level costs, in the core's words (Claude).
-    let intro = effort["intro"]
-        .as_str()
-        .or_else(|| view["effort"]["intro"].as_str())
-        .map(str::to_owned);
-    let muted = palette.muted;
-    let mut icons: Vec<(&'static str, Hsla, &'static str)> = Vec::new();
-    let mode = view["mode"].is_object().then(|| {
-        view["mode"]["value"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
-    });
-    if let Some(mode) = &mode {
-        icons.push((
-            mode_section::mode_icon(mode),
-            mode_section::mode_color(mode, light).into(),
-            "Mode: what it may do without asking",
-        ));
+/// The ⓘ: the names of the card's icons, then the keys. Icons the card doesn't show are left out.
+fn render_help(view: &Value, fast: bool, scale: f32, light: bool, palette: &Palette) -> AnyElement {
+    let mut icons = Vec::new();
+    if view["mode"].is_object() {
+        let mode = view["mode"]["value"].as_str().unwrap_or_default();
+        icons.push(
+            HelpIcon::new(mode_section::mode_icon(mode), tr("Mode"))
+                .colored(mode_section::mode_color(mode, light).into()),
+        );
     }
-    icons.push((
-        "titlebar/bolt.svg",
-        muted,
-        "Fast: quicker answers, on or off",
-    ));
-    icons.push((
-        "titlebar/star.svg",
-        muted,
-        "Favorite: keeps it under the star tab",
-    ));
+    if fast {
+        icons.push(HelpIcon::new("titlebar/bolt.svg", tr("Fast")));
+    }
+    icons.push(HelpIcon::new("titlebar/star.svg", tr("Favorite")));
     if view["refresh"].is_object() {
-        icons.push(("titlebar/refresh.svg", muted, "Fetch latest models"));
+        icons.push(HelpIcon::new("titlebar/refresh.svg", tr("Fetch models")));
     }
     if view["addAgent"] == true {
-        icons.push(("titlebar/plus.svg", muted, "Add agents"));
+        icons.push(HelpIcon::new("titlebar/plus.svg", tr("Add agents")));
     }
-    // Enter picks the way Settings > Chat > Picking a model says, Alt+Enter the other way.
-    let (here, everywhere) = ("Use only in this chat", "Use here and in new chats");
-    let mut keys = vec![("↑↓", "Model"), ("←→", "Effort"), ("Tab", "Agent")];
-    match (
-        view["sessionScope"] == true,
-        view["pickSessionOnly"] == true,
-    ) {
-        (true, false) => keys.extend([("Enter", everywhere), ("Alt+Enter", here)]),
-        (true, true) => keys.extend([("Enter", here), ("Alt+Enter", everywhere)]),
-        (false, _) => keys.push(("Enter", "Use it")),
+    // The keys `model_menu_key` answers to. Enter picks the way Settings > Chat > Picking a model
+    // says, Alt+Enter the other way.
+    let (here, everywhere) = (tr("Only this chat"), tr("This and new chats"));
+    let mut keys = vec![
+        HelpKey::new(&["up", "down"], tr("Model")),
+        HelpKey::new(&["left", "right"], tr("Effort")),
+        HelpKey::new(&["tab"], tr("Agent")),
+    ];
+    if view["sessionScope"] == true {
+        let (enter, other) = if view["pickSessionOnly"] == true {
+            (here, everywhere)
+        } else {
+            (everywhere, here)
+        };
+        keys.push(HelpKey::new(&["enter"], enter));
+        keys.push(HelpKey::new(&["alt", "enter"], other));
+    } else {
+        keys.push(HelpKey::new(&["enter"], tr("Use it")));
     }
-    let spoken: SharedString = icons
-        .iter()
-        .map(|(_, _, words)| (*words).to_owned())
-        .chain(keys.iter().map(|(key, does)| format!("{key}: {does}")))
-        .collect::<Vec<_>>()
-        .join(". ")
-        .into();
-    let line = palette.ink(0.1);
+    let look = HelpLook {
+        text: palette.text,
+        muted: palette.muted,
+        ink: palette.ink(1.0),
+        scale,
+        mac: chat_mac_keys(),
+    };
     line_button("model-menu-help", false, false, scale, palette)
         .cursor_default()
-        .aria_label(spoken)
-        .tooltip(move |window, cx| {
-            let (icons, keys, intro) = (icons.clone(), keys.clone(), intro.clone());
-            gpui_component::tooltip::Tooltip::element(move |_, _| {
-                let row = || {
-                    div()
-                        .h(px(18.0 * scale))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0 * scale))
-                };
-                div()
-                    .w(px(HELP_WIDTH * scale))
-                    .py(px(2.0 * scale))
-                    .flex()
-                    .flex_col()
-                    .text_size(px(12.0 * scale))
-                    .when_some(intro.clone(), |help, intro| {
-                        help.child(
-                            div()
-                                .pb(px(4.0 * scale))
-                                .whitespace_normal()
-                                .line_height(px(16.0 * scale))
-                                .text_color(muted)
-                                .child(intro),
-                        )
-                    })
-                    .children(icons.iter().map(|&(path, color, words)| {
-                        row()
-                            .child(icon(path, color, scale))
-                            .child(div().min_w_0().truncate().child(words))
-                    }))
-                    .child(div().my(px(5.0 * scale)).h(px(1.0)).bg(line))
-                    .children(keys.iter().map(|(key, does)| {
-                        row()
-                            .child(
-                                div()
-                                    .w(px(74.0 * scale))
-                                    .flex_shrink_0()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child(crate::hotkey_label::key_cap_label(key)),
-                            )
-                            .child(div().min_w_0().truncate().text_color(muted).child(*does))
-                    }))
-            })
-            .build(window, cx)
-        })
-        .child(icon("titlebar/info-circle.svg", muted, scale))
+        .aria_label(icons_and_keys_spoken(&icons, &keys, look.mac))
+        .tooltip(icons_and_keys(icons, keys, look))
+        .child(icon("titlebar/info-circle.svg", palette.muted, scale))
         .into_any_element()
 }
 

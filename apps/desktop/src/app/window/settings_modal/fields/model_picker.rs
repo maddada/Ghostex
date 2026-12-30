@@ -19,8 +19,9 @@ use super::row::{CONTROL_HEIGHT, settings_icon};
 use super::steady::waiting_bar;
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::window::native_modal_kit::{
-    EffortDrag, EffortLook, EffortStep, MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds,
-    effort_slider, hsla, side_list_choice_spoken, side_list_choice_words, side_list_divider,
+    EffortDrag, EffortLook, EffortStep, HelpIcon, HelpKey, HelpLook, MODAL_RADIUS_CONTROL,
+    SideListPlace, capture_child_bounds, effort_slider, hsla, icons_and_keys,
+    icons_and_keys_spoken, side_list_choice_spoken, side_list_choice_words, side_list_divider,
     side_list_intro, side_list_place,
 };
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_FAVORITES_TAB;
@@ -1480,39 +1481,49 @@ impl ModelPickerField {
                             }))
                     })
                     .tooltip(move |window, cx| {
-                        crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
+                        crate::app::screenshot_mode::tooltip(ghostex_i18n::tr(&label).to_owned())
+                            .build(window, cx)
                     })
                     .child(value),
             );
         }
-        line.child(self.render_help(menu, setting, tones))
-            .into_any_element()
+        line.child(self.render_help(menu, tones)).into_any_element()
     }
 
-    /// The ⓘ at the end of the line: the card's icons, then its keys.
-    fn render_help(&self, menu: &Value, effort: Option<&Value>, tones: &Tones) -> AnyElement {
-        let intro = effort
-            .and_then(|setting| setting["intro"].as_str())
-            .map(str::to_owned);
-        let mut icons = vec![("titlebar/star.svg", "Favorite: keeps it under the star tab")];
+    /// The ⓘ at the end of the line: the card's icons, then its keys (`icons_and_keys`).
+    fn render_help(&self, menu: &Value, tones: &Tones) -> AnyElement {
+        let mut icons = vec![HelpIcon::new(
+            "titlebar/star.svg",
+            ghostex_i18n::tr("Favorite"),
+        )];
         if menu["refresh"].is_object() {
-            icons.push(("titlebar/refresh.svg", "Fetch latest models"));
+            icons.push(HelpIcon::new(
+                "titlebar/refresh.svg",
+                ghostex_i18n::tr("Fetch models"),
+            ));
         }
         if menu["addAgent"] == true {
-            icons.push(("titlebar/plus.svg", "Add agents"));
+            icons.push(HelpIcon::new(
+                "titlebar/plus.svg",
+                ghostex_i18n::tr("Add agents"),
+            ));
         }
-        let keys = [("↑↓", "Model"), ("←→", "Effort"), ("Enter", "Use it")];
-        let (muted, rule, hover) = (tones.muted, tones.ink(0.1), tones.ink(0.08));
-        let glyph = move |path: &'static str| {
-            svg()
-                .path(path)
-                .size(px(14.0))
-                .flex_shrink_0()
-                .text_color(muted)
+        let keys = vec![
+            HelpKey::new(&["up", "down"], ghostex_i18n::tr("Model")),
+            HelpKey::new(&["left", "right"], ghostex_i18n::tr("Effort")),
+            HelpKey::new(&["enter"], ghostex_i18n::tr("Use it")),
+        ];
+        let look = HelpLook {
+            text: tones.text,
+            muted: tones.muted,
+            ink: tones.ink(1.0),
+            scale: 1.0,
+            mac: cfg!(target_os = "macos"),
         };
+        let hover = tones.ink(0.08);
         div()
             .id(SharedString::from(format!("{}-help", self.config.id)))
-            .aria_label("Icons and hotkeys")
+            .aria_label(icons_and_keys_spoken(&icons, &keys, look.mac))
             .flex_shrink_0()
             .size(px(26.0))
             .flex()
@@ -1520,47 +1531,14 @@ impl ModelPickerField {
             .justify_center()
             .rounded(px(ITEM_RADIUS))
             .hover(move |style| style.bg(hover))
-            .tooltip(move |window, cx| {
-                let (intro, icons) = (intro.clone(), icons.clone());
-                gpui_component::tooltip::Tooltip::element(move |_, _| {
-                    let row = || div().h(px(18.0)).flex().items_center().gap(px(8.0));
-                    div()
-                        .w(px(250.0))
-                        .py(px(2.0))
-                        .flex()
-                        .flex_col()
-                        .text_size(px(12.0))
-                        .when_some(intro.clone(), |help, intro| {
-                            help.child(
-                                div()
-                                    .pb(px(4.0))
-                                    .whitespace_normal()
-                                    .line_height(px(16.0))
-                                    .text_color(muted)
-                                    .child(intro),
-                            )
-                        })
-                        .children(
-                            icons
-                                .iter()
-                                .map(|&(path, words)| row().child(glyph(path)).child(words)),
-                        )
-                        .child(div().my(px(5.0)).h(px(1.0)).bg(rule))
-                        .children(keys.iter().map(|(key, does)| {
-                            row()
-                                .child(
-                                    div()
-                                        .w(px(48.0))
-                                        .flex_shrink_0()
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .child(crate::hotkey_label::key_cap_label(key)),
-                                )
-                                .child(div().text_color(muted).child(*does))
-                        }))
-                })
-                .build(window, cx)
-            })
-            .child(glyph("titlebar/info-circle.svg"))
+            .tooltip(icons_and_keys(icons, keys, look))
+            .child(
+                svg()
+                    .path("titlebar/info-circle.svg")
+                    .size(px(14.0))
+                    .flex_shrink_0()
+                    .text_color(tones.muted),
+            )
             .into_any_element()
     }
 
