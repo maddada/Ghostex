@@ -11270,5 +11270,8 @@
   "This took too long, or another window opened. Start again.": "Cela a pris trop de temps, ou une autre fenêtre s'est ouverte. Recommencez.",
   "Use the address without a path, such as https://ghostex.example.com.": "Utilisez l'adresse sans chemin, par exemple https://ghostex.example.com.",
   "{count} connected apps use the address you have now. With another one, connect them again.": "{count} apps connectées utilisent votre adresse actuelle. Avec une autre, il faudra les reconnecter.",
-  "{name} is connected": "{name} est connectée"
+  "{name} is connected": "{name} est connectée",
+  "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "{count} apps sont connectées, et c'est le maximum. Retirez-en une que vous n'utilisez pas, puis continuez ici.",
+  "Apps come in by your own address. Change that one instead.": "Les apps entrent par votre propre adresse. Modifiez plutôt celle-ci.",
+  "Something went wrong. Try again.": "Un problème est survenu. Réessayez."
 }

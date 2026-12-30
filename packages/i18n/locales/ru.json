@@ -11273,5 +11273,8 @@
   "This took too long, or another window opened. Start again.": "Прошло слишком много времени, или открылось другое окно. Начните заново.",
   "Use the address without a path, such as https://ghostex.example.com.": "Укажите адрес без пути, например https://ghostex.example.com.",
   "{count} connected apps use the address you have now. With another one, connect them again.": "Приложений, использующих нынешний адрес: {count}. С другим адресом их придётся подключить заново.",
-  "{name} is connected": "Подключено: {name}"
+  "{name} is connected": "Подключено: {name}",
+  "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "Подключено приложений: {count}, это максимум. Удалите ненужное и продолжите здесь.",
+  "Apps come in by your own address. Change that one instead.": "Приложения подключаются через ваш собственный адрес. Измените его.",
+  "Something went wrong. Try again.": "Что-то пошло не так. Попробуйте ещё раз."
 }

@@ -11269,5 +11269,8 @@
   "This took too long, or another window opened. Start again.": "Ini terlalu lama, atau jendela lain dibuka. Mulai lagi.",
   "Use the address without a path, such as https://ghostex.example.com.": "Pakai alamat tanpa path, misalnya https://ghostex.example.com.",
   "{count} connected apps use the address you have now. With another one, connect them again.": "{count} aplikasi terhubung memakai alamat Anda sekarang. Dengan alamat lain, hubungkan lagi semuanya.",
-  "{name} is connected": "{name} terhubung"
+  "{name} is connected": "{name} terhubung",
+  "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "{count} aplikasi terhubung, dan itu jumlah maksimum. Hapus satu yang tidak Anda pakai, lalu lanjutkan di sini.",
+  "Apps come in by your own address. Change that one instead.": "Aplikasi masuk lewat alamat Anda sendiri. Ubah alamat itu saja.",
+  "Something went wrong. Try again.": "Ada yang salah. Coba lagi."
 }

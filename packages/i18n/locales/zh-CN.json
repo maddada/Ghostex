@@ -11276,5 +11276,8 @@
   "This took too long, or another window opened. Start again.": "用时过长，或打开了另一个窗口。请重新开始。",
   "Use the address without a path, such as https://ghostex.example.com.": "请使用不带路径的地址，例如 https://ghostex.example.com。",
   "{count} connected apps use the address you have now. With another one, connect them again.": "有 {count} 个已连接的应用在使用你现在的地址。换成别的地址后，需要重新连接它们。",
-  "{name} is connected": "{name} 已连接"
+  "{name} is connected": "{name} 已连接",
+  "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "已连接 {count} 个应用，这是上限。请移除一个不用的，然后在这里继续。",
+  "Apps come in by your own address. Change that one instead.": "应用通过你自己的地址进入。请改为更改那个地址。",
+  "Something went wrong. Try again.": "出了点问题。请重试。"
 }

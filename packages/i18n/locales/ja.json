@@ -11274,5 +11274,8 @@
   "This took too long, or another window opened. Start again.": "時間がかかりすぎたか、別のウィンドウが開かれました。最初からやり直してください。",
   "Use the address without a path, such as https://ghostex.example.com.": "https://ghostex.example.com のように、パスなしのアドレスを使ってください。",
   "{count} connected apps use the address you have now. With another one, connect them again.": "接続済みのアプリ {count} 個が今のアドレスを使っています。別のアドレスにすると、もう一度接続する必要があります。",
-  "{name} is connected": "{name} を接続しました"
+  "{name} is connected": "{name} を接続しました",
+  "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "アプリが {count} 個接続されていて、これが上限です。使わないものを削除してから、ここで続けてください。",
+  "Apps come in by your own address. Change that one instead.": "アプリはあなた自身のアドレスから入ってきます。代わりにそのアドレスを変更してください。",
+  "Something went wrong. Try again.": "問題が発生しました。もう一度お試しください。"
 }

@@ -11235,7 +11235,7 @@
   "Copy message and open {name}": "Nachricht kopieren und {name} öffnen",
   "Couldn't save it: {reason}": "Speichern nicht möglich: {reason}",
   "Create it as a plugin, then install it.": "Legen Sie es als Plugin an und installieren Sie es dann.",
-  "Ghostex can't reach the sharing service right now. It comes back by itself.": "Ghostex erreicht den Freigabedienst gerade nicht. Es kommt von selbst wieder.",
+  "Ghostex can't reach the sharing service right now. It comes back by itself.": "Ghostex erreicht den Freigabedienst gerade nicht. Die Verbindung kommt von selbst wieder.",
   "Ghostex couldn't get an address for this computer. Check that it is online, then try again.": "Ghostex konnte keine Adresse für diesen Computer bekommen. Prüfen Sie, ob er online ist, und versuchen Sie es dann erneut.",
   "In Claude, open Customize, then Connectors.": "Öffnen Sie in Claude Customize, dann Connectors.",
   "In Instinct, open Settings, then MCP connections, if your account has it.": "Öffnen Sie in Instinct Settings, dann MCP connections, falls Ihr Konto das hat.",
@@ -11263,10 +11263,13 @@
   "The address must start with https.": "Die Adresse muss mit https beginnen.",
   "The tunnel's service no longer knows this computer's address. A new address works, but every app has to be connected again.": "Der Tunneldienst kennt die Adresse dieses Computers nicht mehr. Eine neue Adresse funktioniert, aber jede App muss neu verbunden werden.",
   "This app isn't connected any more.": "Diese App ist nicht mehr verbunden.",
-  "This computer has no internet connection. It comes back by itself.": "Dieser Computer hat keine Internetverbindung. Es kommt von selbst wieder.",
+  "This computer has no internet connection. It comes back by itself.": "Dieser Computer hat keine Internetverbindung. Die Verbindung kommt von selbst wieder.",
   "This isn't a web address.": "Das ist keine Webadresse.",
   "This took too long, or another window opened. Start again.": "Das hat zu lange gedauert, oder ein anderes Fenster wurde geöffnet. Fangen Sie noch einmal an.",
   "Use the address without a path, such as https://ghostex.example.com.": "Geben Sie die Adresse ohne Pfad ein, zum Beispiel https://ghostex.example.com.",
   "{count} connected apps use the address you have now. With another one, connect them again.": "{count} verbundene Apps nutzen Ihre jetzige Adresse. Mit einer anderen müssen Sie sie neu verbinden.",
-  "{name} is connected": "{name} ist verbunden"
+  "{name} is connected": "{name} ist verbunden",
+  "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "{count} Apps sind verbunden, mehr geht nicht. Entfernen Sie eine, die Sie nicht nutzen, und machen Sie dann hier weiter.",
+  "Apps come in by your own address. Change that one instead.": "Apps kommen über Ihre eigene Adresse herein. Ändern Sie stattdessen diese.",
+  "Something went wrong. Try again.": "Etwas ist schiefgegangen. Versuchen Sie es erneut."
 }

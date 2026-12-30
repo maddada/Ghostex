@@ -11271,5 +11271,8 @@
   "This took too long, or another window opened. Start again.": "Bu çok uzun sürdü ya da başka bir pencere açıldı. Baştan başlayın.",
   "Use the address without a path, such as https://ghostex.example.com.": "Adresi yol olmadan kullanın, örneğin https://ghostex.example.com.",
   "{count} connected apps use the address you have now. With another one, connect them again.": "Bağlı {count} uygulama şu anki adresinizi kullanıyor. Başka bir adresle onları yeniden bağlamanız gerekir.",
-  "{name} is connected": "{name} bağlandı"
+  "{name} is connected": "{name} bağlandı",
+  "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.": "{count} uygulama bağlı ve bu en üst sınır. Kullanmadığınız birini kaldırın, sonra buradan devam edin.",
+  "Apps come in by your own address. Change that one instead.": "Uygulamalar kendi adresinizden giriyor. Onun yerine o adresi değiştirin.",
+  "Something went wrong. Try again.": "Bir şeyler ters gitti. Yeniden deneyin."
 }
