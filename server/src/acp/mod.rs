@@ -80,6 +80,40 @@ pub(crate) mod spec;
 pub(crate) const CODEX_NETWORK_ASK_REASON: &str =
     "Codex's network policy asks before this connection.";
 
+/// How the note of a request one of the user's own Claude rules asks for ends, which is how its
+/// card knows to offer their rules file (stop_asking/why.rs).
+pub(crate) const CLAUDE_OWN_RULE_NOTE_END: &str = " Skip permissions doesn't change that.";
+
+/// A host whose raise to Skip permissions can leave the other waiting requests alone (`keepWaiting`
+/// in "mode"). One from before that lets them all through.
+pub(crate) const KEEPS_WAITING: &str = "keep_waiting";
+/// A host whose chat is in Plan now, which a raise would end. Said anew with every poll.
+pub(crate) const IN_PLAN: &str = "in_plan";
+/// Grok's refusal of a new level in the middle of a reply.
+pub(crate) const GROK_WAIT_FOR_TURN: &str =
+    "Wait for the current turn to finish before changing Grok's permission mode.";
+
+/// `capabilities` as this poll sends them: with [`IN_PLAN`] while the agent's own mode is Plan.
+pub(crate) fn capabilities_now(
+    capabilities: &serde_json::Value,
+    native_mode: Option<&str>,
+) -> serde_json::Value {
+    let mut now = capabilities.clone();
+    if is_plan(native_mode) {
+        if let Some(list) = now.as_array_mut() {
+            list.push(IN_PLAN.into());
+        }
+    }
+    now
+}
+
+pub(crate) fn is_plan(native_mode: Option<&str>) -> bool {
+    native_mode.is_some_and(|mode| mode.trim().eq_ignore_ascii_case("plan"))
+}
+
+/// The reason on a card a Pi extension's own confirmation shows: it asks at every level.
+pub(crate) const PI_EXTENSION_ASK_REASON: &str = "A Pi extension asks this itself.";
+
 /// How the note starts on every Native Claude card for a removal that Claude's safety check, or
 /// Ghostex's own reading of the command, called dangerous (acp/claude_flagged.rs `note`). The
 /// card's own words for the user, and how Autopilot knows the card (`is_claude_flagged_removal`).
@@ -122,6 +156,21 @@ pub(crate) fn is_claude_flagged_removal(reason: Option<&str>) -> bool {
 /// allows and forwards only what that check held back. The card's own words for the user, and how
 /// Autopilot knows the card (`is_fx_held_back_ask`).
 pub(crate) const FX_HELD_BACK_ASK_REASON: &str = "fx's own check held this back in Auto.";
+
+/// True when an Antigravity card's reason is only agy's own warning about always allowing, with
+/// none of the notes Ghostex or agy's reviewer puts first when something other than the level asked.
+pub(crate) fn is_agent_warning_alone(reason: &str) -> bool {
+    let reason = reason.trim_start();
+    ![
+        antigravity_review::PERSON_ONLY_START,
+        approval::NO_ALLOW_ONCE_START,
+        "Full permissions didn't",
+        delete_check::DELETE_CHECK_NOTE,
+        FX_HELD_BACK_ASK_REASON,
+    ]
+    .iter()
+    .any(|start| reason.starts_with(start))
+}
 
 /// True for an approval card fx forwarded in Auto after its own check held it back.
 pub(crate) fn is_fx_held_back_ask(reason: Option<&str>) -> bool {

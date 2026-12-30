@@ -83,6 +83,7 @@ fn transcript_prompt_state_detects_and_retires_question_cards() {
         reason: None,
         summary_cut_at: None,
         summary_omitted_chars: None,
+        why: None,
     };
     assert_eq!(
         resolve_session_chat_prompt(Some(approval.clone()), &answered),
@@ -378,6 +379,7 @@ fn an_approval_answer_retires_only_its_own_calls_card() {
         reason: None,
         summary_cut_at: None,
         summary_omitted_chars: None,
+        why: None,
     };
     let answer = |id: Option<&'static str>| SessionChatPromptClearEvent {
         event_name: Some("post_approval_response"),
