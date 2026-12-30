@@ -258,6 +258,7 @@ impl V2HandoffFixture {
             kind: String::new(),
             holds: false,
             screen_target: None,
+            merge: None,
         });
         crate::session_needs_you::write_record(&db, &key.0, &key.1, &ny).expect("write needs-you");
 
