@@ -301,8 +301,9 @@ impl crate::GhostexGpuiApp {
             && let Some(deleted_at) = super::delete_chat::undo_shown_at()
             && STATE.with(|state| {
                 let state = state.borrow();
-                let shown_at = state.pending.as_ref().and_then(|pending| pending.shown_at);
-                shown_at.is_none_or(|at| at < deleted_at)
+                let listed = (state.pending.as_ref())
+                    .filter(|pending| !pending.typed && !pending.clock.left().is_zero());
+                listed.is_none_or(|pending| pending.last_at < deleted_at)
             })
         {
             self.undo_deleted_chats(cx);
