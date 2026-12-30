@@ -925,6 +925,8 @@ async fn unbound_default_claude_chat_gets_own_login_card_and_never_marks_saved_a
         SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
     };
 
+    let _lock = own_login_test_lock().lock().await;
+    crate::session_chat_own_login::set_claude_signed_in_for_test(None);
     let chat = Chat::new("claude", json!({}));
     let home = chat.state.paths.home_dir.clone();
     std::fs::write(
@@ -952,7 +954,7 @@ async fn unbound_default_claude_chat_gets_own_login_card_and_never_marks_saved_a
     );
     write_registry(
         &chat.state,
-        vec![saved_claude_account("claude:1", "1", None, None)],
+        vec![saved_claude_account("claude:unbound-1", "1", None, None)],
         true,
     );
 
@@ -969,7 +971,7 @@ async fn unbound_default_claude_chat_gets_own_login_card_and_never_marks_saved_a
             &stored,
             &home,
         ),
-        Some("claude:1")
+        Some("claude:unbound-1")
     );
     assert_eq!(
         crate::accounts::session_identity::running_account_id(
@@ -1035,8 +1037,8 @@ async fn unbound_default_claude_chat_gets_own_login_card_and_never_marks_saved_a
         "own-login chat must not get a saved-account hold"
     );
 
-    // By contrast, a chat bound to accountId "claude:1" gets account 1's Reconnect card.
-    chat.set("accountId", json!("claude:1"));
+    // By contrast, a chat bound to accountId "claude:unbound-1" gets account 1's Reconnect card.
+    chat.set("accountId", json!("claude:unbound-1"));
     let repo = DomainRepository::new(&db, chat.state.metadata.server_id.as_str());
     let mut bound_notice = SessionChatTerminalNotice::new(
         SESSION_CHAT_NOTICE_LOGIN_EXPIRED,
@@ -1400,6 +1402,29 @@ async fn codex_own_login_old_hold_shows_sign_in_card_after_restart_and_frees_on_
             "accountRecovery": login_expired_hold(hold_at),
         }),
     );
+    // Write a real Codex rollout so `codex_lookup::from_saved_path` resolves it cleanly and
+    // `session_has_running_background_work` sees an idle Codex history with no open background job.
+    let codex_session_id = chat
+        .runtime("/agentSessionId")
+        .as_str()
+        .unwrap()
+        .to_string();
+    let rollout_path = chat
+        .state
+        .paths
+        .home_dir
+        .join(".codex/sessions/2026/12/29")
+        .join(format!(
+            "rollout-2026-12-29T10-00-00-{codex_session_id}.jsonl"
+        ));
+    std::fs::create_dir_all(rollout_path.parent().unwrap()).unwrap();
+    let meta = json!({
+        "type": "session_meta",
+        "timestamp": hold_at.to_rfc3339(),
+        "payload": { "id": codex_session_id },
+    });
+    std::fs::write(&rollout_path, format!("{meta}\n")).unwrap();
+    chat.set("agentSessionPath", json!(rollout_path.to_string_lossy()));
     write_registry(&chat.state, vec![], false);
 
     // After a restart, a Codex own-login chat with an old hold shows the own-login Sign in card.
