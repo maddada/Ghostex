@@ -317,6 +317,19 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
       reject(Object.assign(new Error('Ghostex rejected the extension call'), { code: 'operationFailed' }));
     }
   });
+  // A page asks for what the user hasn't allowed: one word for it, whether the extension API or
+  // the app refuses.
+  const act = (method, params) => call(method, params).catch((error) => {
+    if (error?.code === 'permissionDenied') error.code = 'forbidden';
+    throw error;
+  });
+  // A full-height sidebar page wears the sidebar's colours and text size (extensions/page_look.rs).
+  const applyLook = (look) => {
+    const root = document.documentElement;
+    if (!look || !root) return;
+    root.dataset.theme = look.theme;
+    for (const [name, value] of Object.entries(look.values)) root.style.setProperty(`--ghostex-${name}`, value);
+  };
   Object.defineProperty(window, '__ghostexExtensionBridgeReceive', {
     configurable: false,
     enumerable: false,
@@ -324,6 +337,10 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
       const message = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (message?.event === 'contextChanged') {
         for (const listener of contextListeners) listener(message.value);
+        return;
+      }
+      if (message?.event === 'lookChanged') {
+        applyLook(message.value);
         return;
       }
       if (message?.event === 'sidebarPing') {
@@ -384,11 +401,11 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
     },
     inbox: () => ext('GET', 'inbox').then(({ count, projects }) => ({ count, projects })),
     usage: () => ext('GET', 'usage').then((answer) => answer.meters),
-    openSession: (session) => call('sessions.open', { session }),
-    openProject: (project) => call('projects.open', { project }),
-    openSpace: (spaceId) => call('spaces.open', { spaceId }),
-    openInbox: () => call('ui.openInbox'),
-    startSession: (options = {}) => call('agents.start', options),
+    openSession: (session) => act('sessions.open', { session }),
+    openProject: (project) => act('projects.open', { project }),
+    openSpace: (spaceId) => act('spaces.open', { spaceId }),
+    openInbox: () => act('ui.openInbox'),
+    startSession: (options = {}) => act('agents.start', options),
     pinSession: (session, pinned) => ext('POST', 'sessions/pin', { body: { session, pinned: Boolean(pinned) } }),
     renameSession: (session, title) => ext('POST', 'sessions/rename', { body: { session, title } }),
     parkSession: (session, parked) => ext('POST', 'sessions/park', { body: { session, parked: Boolean(parked) } }),
@@ -497,6 +514,8 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
     call('ui.escape').catch(() => {});
   });
+  const search = new URLSearchParams(location.search);
+  if (search.get('surface') === 'sidebar' && !search.has('block')) call('page.look').then(applyLook).catch(() => {});
   // The bridge arrives when the page has loaded, after its own scripts ran: a page that needs it
   // at start waits for this event when `window.ghostex` is not there yet.
   window.dispatchEvent(new Event('ghostexready'));

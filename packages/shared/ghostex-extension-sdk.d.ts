@@ -52,7 +52,8 @@ export interface GhostexExecOptions {
 export interface GhostexExecResult extends GhostexCliResult {}
 
 export interface GhostexBridgeError extends Error {
-  code: 'invalidRequest' | 'notFound' | 'permissionDenied' | 'operationFailed';
+  /** `forbidden`: a sidebar page's call the user hasn't allowed; `permissionDenied` is the same for `cli` and `exec`. */
+  code: 'invalidRequest' | 'notFound' | 'forbidden' | 'permissionDenied' | 'operationFailed';
   permission?:
     | 'exec'
     | 'cli'

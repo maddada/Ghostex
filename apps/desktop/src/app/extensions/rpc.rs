@@ -402,6 +402,10 @@ impl GhostexGpuiApp {
                     }
                 }
             }
+            "page.look" => responder(success_response(
+                &request.request_id,
+                self.sidebar_page_look(),
+            )),
             "sidebar.ready" => {
                 self.note_custom_sidebar_ready(&event.extension_id);
                 responder(success_response(

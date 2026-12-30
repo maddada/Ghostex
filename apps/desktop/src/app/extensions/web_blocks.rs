@@ -25,6 +25,7 @@ use std::rc::Rc;
 
 use crate::app::core::*;
 use crate::app::element::cef_surface::*;
+use crate::app::extensions::page_look::SidebarPageLook;
 use crate::app::extensions::types::*;
 use crate::app::helpers::chrome_palette::*;
 use crate::app::helpers::web_runtime;
@@ -81,6 +82,9 @@ struct WebBlockFrame {
     resumed_sidebars: Vec<String>,
     /// The pages shown now.
     shown: HashSet<WebBlockKey>,
+    /// The sidebar's look when it last drew a full-height page, and whether that one is news.
+    look: Option<SidebarPageLook>,
+    look_changed: bool,
 }
 
 #[derive(Default)]
@@ -139,13 +143,17 @@ impl GhostexGpuiApp {
                 }
                 let wanted = std::mem::take(&mut frame.wanted);
                 let resumed = std::mem::take(&mut frame.resumed_sidebars);
+                let look_changed = std::mem::take(&mut frame.look_changed);
                 drop(frame);
                 if changed {
                     window.refresh();
                 }
-                if !wanted.is_empty() || !resumed.is_empty() {
+                if !wanted.is_empty() || !resumed.is_empty() || look_changed {
                     cx.defer(move |cx| {
                         let _ = app.update(cx, |app, cx| {
+                            if look_changed {
+                                app.send_sidebar_page_look(cx);
+                            }
                             if !wanted.is_empty() {
                                 app.create_extension_web_blocks(wanted, cx);
                             }
@@ -196,11 +204,16 @@ impl GhostexGpuiApp {
         let marker_key = key.clone();
         let marker_page = page.clone();
         let marker_url = url.clone();
+        let look = SidebarPageLook::of(appearance);
         let marker = gpui::canvas(
             move |bounds, window, cx| {
                 let mut frame = frame.borrow_mut();
                 if frame.window != Some(gpui::Window::window_handle(window)) {
                     return;
+                }
+                if frame.look.as_ref() != Some(&look) {
+                    frame.look = Some(look.clone());
+                    frame.look_changed = true;
                 }
                 if bounds.size.width <= px(1.0) || bounds.size.height <= px(1.0) {
                     return;
@@ -603,6 +616,36 @@ impl GhostexGpuiApp {
             .extension_web_blocks
             .pages
             .values()
+            .map(|page| page.surface.clone())
+            .collect();
+        for surface in surfaces {
+            surface.update(cx, |surface, _| {
+                surface.dispatch_extension_bridge_message(&message);
+            });
+        }
+    }
+
+    /// What a full-height sidebar page asks for once it has loaded (`page.look`).
+    pub(crate) fn sidebar_page_look(&self) -> serde_json::Value {
+        self.extension_web_blocks
+            .frame
+            .borrow()
+            .look
+            .as_ref()
+            .map_or(serde_json::Value::Null, SidebarPageLook::value)
+    }
+
+    /// The theme, the glass or the sidebar's zoom changed: the open sidebar pages follow.
+    fn send_sidebar_page_look(&mut self, cx: &mut gpui::Context<Self>) {
+        let message = serde_json::json!({
+            "event": "lookChanged",
+            "value": self.sidebar_page_look(),
+        });
+        let surfaces: Vec<Entity<CefSurface>> = self
+            .extension_web_blocks
+            .pages
+            .values()
+            .filter(|page| page.full_sidebar)
             .map(|page| page.surface.clone())
             .collect();
         for surface in surfaces {
