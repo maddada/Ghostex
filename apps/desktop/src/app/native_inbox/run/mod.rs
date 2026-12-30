@@ -756,9 +756,11 @@ impl InboxPage {
             return took;
         }
         if keys.key == "escape" && plain {
-            if !self.leave_full_page(cx) {
-                self.stop_run(cx);
-            }
+            self.leave_past_preview(cx, |this, cx| {
+                if !this.leave_full_page(cx) {
+                    this.stop_run(cx);
+                }
+            });
             return true;
         }
         // A key held down goes through nothing on its own.

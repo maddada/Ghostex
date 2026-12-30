@@ -416,6 +416,11 @@ impl NativeChatView {
     }
 
     /// Taking the keyboard back looks for the page's frame itself (focus.rs).
+    pub(super) fn close_catch_up_past_preview(&mut self, cx: &mut Context<Self>) {
+        let close = self.inbox_catch_up()["close"].clone();
+        self.invoke(close, cx);
+    }
+
     pub(super) fn catch_up_page_has_keyboard(&self, _: &gpui::App) -> bool {
         false
     }

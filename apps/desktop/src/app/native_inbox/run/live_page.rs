@@ -730,6 +730,20 @@ impl InboxPage {
                 .is_some_and(|surface| surface.read(cx).focus_handle.contains_focused(window, cx))
     }
 
+    /// Runs `leave` for the X or Escape, unless the page shows something large: then only that
+    /// closes.
+    pub(super) fn leave_past_preview(
+        &mut self,
+        cx: &mut Context<Self>,
+        leave: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let live = &self.run_view.live;
+        match live.view.surface.clone().filter(|_| !live.hidden) {
+            Some(page) => crate::app::page_preview::close_preview_or(Some(page), cx, leave),
+            None => leave(self, cx),
+        }
+    }
+
     /// Whether the reader is in the page itself, which can hold the keyboard natively.
     pub(crate) fn live_page_has_keyboard(&self, cx: &gpui::App) -> bool {
         let live = &self.run_view.live;
@@ -832,8 +846,12 @@ fn find_callbacks(
                 if in_field {
                     live.keys_back = true;
                     cx.notify();
-                } else if !page.leave_full_page(cx) {
-                    page.stop_run(cx);
+                } else {
+                    page.leave_past_preview(cx, |page, cx| {
+                        if !page.leave_full_page(cx) {
+                            page.stop_run(cx);
+                        }
+                    });
                 }
             }))
         }),
