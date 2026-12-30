@@ -3,13 +3,16 @@
 //! CDXC:RemotePairing 2026-09-03:
 //! The friendly face of the pairing registry: one row per device with its platform glyph, when it paired, and whether it checked in within the last three minutes. Remove asks for confirmation inline, naming the device, and then posts `/api/removePairedDevice`, which also drops the device's SSH key.
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::settings_icon;
+use super::super::super::fields::{
+    settings_icon, skeleton, waiting_bar, waiting_name, waiting_words,
+};
 use super::RemoteTab;
 use super::model::{
     PairedDevice, PendingDevice, format_paired_device_detail, is_paired_device_connected_now,
     is_phone_platform,
 };
 use super::style::*;
+use super::your_devices::Answer;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
@@ -74,6 +77,51 @@ pub(super) fn device_row(
     line: impl Into<SharedString>,
     buttons: AnyElement,
 ) -> gpui::Div {
+    let under = h_flex()
+        .min_w_0()
+        .gap(px(6.0))
+        .items_center()
+        .children(dot.map(|color| {
+            div()
+                .flex_shrink_0()
+                .size(px(7.0))
+                .rounded_full()
+                .bg(hsla(color))
+        }))
+        .child(detail(t, line, false));
+    device_row_with(t, glyph, name, under, buttons)
+}
+
+/// The row at `index` of a list of phones or computers that is still to come.
+fn device_to_come(t: &RemoteTokens, index: usize, cx: &mut Context<RemoteTab>) -> AnyElement {
+    let glyph = settings_icon(ICON_DEVICE_MOBILE, 18.0, t.foreground);
+    let remove = row_button(
+        t,
+        SharedString::from(format!("remote-device-to-come-{index}-remove")),
+        "Remove…",
+        false,
+        false,
+        None,
+        |_: &mut RemoteTab, _window, _cx| {},
+        cx,
+    );
+    device_row_with(
+        t,
+        skeleton(&t.p, glyph).into_any_element(),
+        waiting_name(&t.p, index, 20.0).into_any_element(),
+        waiting_bar(&t.p, 180.0, 18.57),
+        skeleton(&t.p, remove).into_any_element(),
+    )
+    .into_any_element()
+}
+
+fn device_row_with(
+    t: &RemoteTokens,
+    glyph: AnyElement,
+    name: AnyElement,
+    under: gpui::Div,
+    buttons: AnyElement,
+) -> gpui::Div {
     h_flex()
         .w_full()
         .min_w_0()
@@ -84,20 +132,12 @@ pub(super) fn device_row(
         .items_center()
         .child(super::machines::tile_frame(t).child(glyph))
         .child(
-            v_flex().flex_1().min_w_0().gap(px(1.0)).child(name).child(
-                h_flex()
-                    .min_w_0()
-                    .gap(px(6.0))
-                    .items_center()
-                    .children(dot.map(|color| {
-                        div()
-                            .flex_shrink_0()
-                            .size(px(7.0))
-                            .rounded_full()
-                            .bg(hsla(color))
-                    }))
-                    .child(detail(t, line, false)),
-            ),
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(1.0))
+                .child(name)
+                .child(under),
         )
         .child(
             h_flex()
@@ -146,6 +186,29 @@ pub(super) fn waiting_rows(
         .collect()
 }
 
+/// The lists of this page's devices, for their skeletons (`SettingsStore::skeleton_rows`).
+pub(super) const PHONES: &str = "devices/phones";
+pub(super) const COMPUTERS: &str = "devices/computers let in";
+const NO_PHONES: &str = "None yet. Press Connect a phone and scan the code with the Ghostex app.";
+
+/// Keeps how many phones and computers this computer has let in, once it said so.
+pub(super) fn remember_how_many(tab: &RemoteTab, cx: &mut Context<RemoteTab>) {
+    let Some(devices) = tab
+        .paired_devices
+        .as_ref()
+        .filter(|_| tab.is_fresh(Answer::Paired))
+    else {
+        return;
+    };
+    let phones = devices
+        .iter()
+        .filter(|device| is_phone_platform(&device.platform))
+        .count();
+    let computers = devices.len() - phones;
+    tab.remember_rows(PHONES, phones, cx);
+    tab.remember_rows(COMPUTERS, computers, cx);
+}
+
 /// The paired phones. The computers that can open this one are in the list of computers.
 pub(super) fn phone_rows(
     tab: &mut RemoteTab,
@@ -156,7 +219,16 @@ pub(super) fn phone_rows(
     let line =
         |text: &'static str| vec![remote_row(detail(t, text, true).into_any_element(), None)];
     let mut rows = match tab.paired_devices.clone() {
-        None => line("Looking for your phones…"),
+        // One phone's row is as high as the line that says there are none.
+        None => match tab.store.read(cx).skeleton_rows(PHONES, 1) {
+            0 => {
+                let line = waiting_words(&t.p, detail(t, NO_PHONES, true), 300.0, 18.57);
+                vec![remote_row(line.into_any_element(), None)]
+            }
+            phones => (0..phones)
+                .map(|index| device_to_come(t, index, cx))
+                .collect(),
+        },
         Some(devices) => {
             // A confirmation for a device that went away is dropped.
             if !devices
@@ -172,7 +244,7 @@ pub(super) fn phone_rows(
                 .filter(|(_, device)| is_phone_platform(&device.platform))
                 .collect();
             if phones.is_empty() {
-                line("None yet. Press Connect a phone and scan the code with the Ghostex app.")
+                line(NO_PHONES)
             } else {
                 phones
                     .into_iter()
@@ -187,11 +259,6 @@ pub(super) fn phone_rows(
             .iter()
             .map(|line| remote_row(detail(t, line.clone(), true).into_any_element(), None)),
     );
-    rows.extend(
-        tab.request_error
-            .clone()
-            .map(|error| inset(error_line(t, error))),
-    );
     rows
 }
 
@@ -203,7 +270,11 @@ pub(super) fn computer_rows(
     rpc: bool,
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
-    let devices = tab.paired_devices.clone().unwrap_or_default();
+    let Some(devices) = tab.paired_devices.clone() else {
+        return (0..tab.store.read(cx).skeleton_rows(COMPUTERS, 0))
+            .map(|index| device_to_come(t, index, cx))
+            .collect();
+    };
     devices
         .iter()
         .enumerate()
@@ -223,6 +294,7 @@ fn paired_row(
     let name = shown_device_name(&device.name, &device.platform, Some(index));
     let connected = is_paired_device_connected_now(device, tab.now);
     let removing = tab.removing_device.as_deref() == Some(device.id.as_str());
+    let off = tab.waits_for(Answer::Paired, cx).or(!rpc);
     let id: SharedString = device.id.clone().into();
     let mut line = format_paired_device_detail(device, tab.now);
     if device.all_computers {
@@ -234,7 +306,7 @@ fn paired_row(
         SharedString::from(format!("remote-device-{id}-remove")),
         "Remove…",
         removing,
-        !rpc,
+        off,
         None,
         move |tab: &mut RemoteTab, _window, cx| {
             tab.confirming_device = Some(asked.clone());
@@ -276,7 +348,9 @@ fn paired_row(
                 .gap(px(8.0))
                 .px(px(20.0))
                 .pb(px(12.0))
-                .child(div().flex_1().flex_basis(px(260.0)).child(detail(
+                // Without `min_w_0` it takes the width of the sentence on one line and runs out of the
+                // row at its left end.
+                .child(div().flex_1().flex_basis(px(260.0)).min_w_0().child(detail(
                     t,
                     what_stops(device, &name),
                     true,
@@ -422,7 +496,11 @@ pub(super) fn pending_device_row(
                 .child(detail(
                     t,
                     if device.over_ssh {
-                        format!("· {kind_label} · signs in over SSH")
+                        format!(
+                            "· {} · {}",
+                            ghostex_i18n::tr(&kind_label),
+                            ghostex_i18n::tr("signs in over SSH")
+                        )
                     } else {
                         format!("· {kind_label}")
                     },
@@ -499,7 +577,12 @@ pub(super) fn shown_device_name(name: &str, platform: &str, index: Option<usize>
         "Computer"
     };
     match index {
-        Some(index) => format!("{kind} {}", index + 1),
-        None => format!("New {}", kind.to_lowercase()),
+        Some(index) => format!("{} {}", ghostex_i18n::tr(kind), index + 1),
+        None => ghostex_i18n::tr(if kind == "Phone" {
+            "New phone"
+        } else {
+            "New computer"
+        })
+        .to_string(),
     }
 }

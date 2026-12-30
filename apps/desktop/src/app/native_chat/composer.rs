@@ -1158,10 +1158,6 @@ impl NativeChatView {
             .child(measurement);
         // The lines and the tray attached to the box, which stay on it.
         let mut attached: Vec<AnyElement> = Vec::new();
-        // The saved copy's "Updating" line (saved_copy_line.rs).
-        if !maximized && let Some(line) = self.render_saved_copy_line(p, cx) {
-            attached.push(line);
-        }
         if !maximized && let Some(run_location) = self.render_run_location(p, cx) {
             attached.push(run_location.into_any_element());
         }

@@ -120,6 +120,7 @@ fn send(state: &AppState, params: &Map<String, Value>) -> Result<Value, DomainSt
             title: &format!("Send to Claude: {title}"),
             model: None,
             prompt: &prompt(&title, &files, page.films_left_out),
+            in_terminal: false,
         },
     )?;
     if chat["promptQueued"] == false {

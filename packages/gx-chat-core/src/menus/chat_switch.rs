@@ -229,7 +229,15 @@ pub fn cards(state: &ChatState) -> Vec<Value> {
         if failed.signed_out {
             // Settings > Accounts signs in to the agents it manages; the others sign in from their
             // own row in Settings > Agents.
-            let open = if matches!(family.as_str(), "claude" | "codex") {
+            let several_grok = || {
+                crate::menus::options::accounts_state(state).is_some_and(|accounts| {
+                    let mut accounts = accounts.accounts.iter();
+                    accounts.any(|account| account.provider.as_deref() == Some("grok"))
+                })
+            };
+            let open = if matches!(family.as_str(), "claude" | "codex")
+                || (matches!(family.as_str(), "grok" | "grok-build") && several_grok())
+            {
                 "openAccountsSettings"
             } else {
                 "openAgentSettings"

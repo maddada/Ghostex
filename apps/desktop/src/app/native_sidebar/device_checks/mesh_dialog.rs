@@ -187,12 +187,17 @@ impl GhostexGpuiApp {
         if panel.busy {
             return;
         }
+        if panel.old {
+            self.native_sidebar.checks.notice = Some("Can’t check right now".into());
+            return cx.notify();
+        }
         let leaves = match &ask {
             Ask::Add(new, _, None, _) if new.target.is_some() => Some(new.clone()),
             _ => None,
         };
         panel.ask = Some(ask);
         panel.notice.clear();
+        panel.told.clear();
         let focus = panel.focus.get_or_insert_with(|| cx.focus_handle());
         window.focus(focus, cx);
         self.native_sidebar.checks.notice = None;
@@ -292,7 +297,7 @@ impl GhostexGpuiApp {
             options,
             picked,
             ComputerDropdownLook {
-                disabled: busy,
+                disabled: busy.into(),
                 ..ComputerDropdownLook::fill()
             },
             |app: &mut Self, id, _, cx| {
@@ -339,7 +344,7 @@ impl GhostexGpuiApp {
             } else {
                 Self::agent_switch_row(
                     row,
-                    "Agent access".into(),
+                    ghostex_i18n::tr("Agent access").into(),
                     on,
                     |app, cx| {
                         if let Some(Ask::Add(_, on, _, _)) = &mut app.native_sidebar.checks.mesh.ask
@@ -352,7 +357,7 @@ impl GhostexGpuiApp {
                 )
             };
             body.push(
-                row.child("Agent access")
+                row.child(ghostex_i18n::tr("Agent access"))
                     .child(Self::agent_switch(on, busy))
                     .into_any_element(),
             );
@@ -400,7 +405,10 @@ impl GhostexGpuiApp {
             "mesh-dialog",
             focus,
             crate::app::screenshot_mode::masked_string(words.title),
-            Some(crate::app::screenshot_mode::masked_string(words.line).into_any_element()),
+            Some(
+                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(&words.line))
+                    .into_any_element(),
+            ),
             440.,
             None,
             20.,

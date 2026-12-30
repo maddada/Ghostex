@@ -7,9 +7,9 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::RowControl;
 use super::super::super::fields::{
-    FieldStates, SizedButtonSize, SizedButtonVariant, settings_icon, settings_select,
-    settings_sized_button, settings_square_button, settings_text_input, small_switch_control,
-    stock_segmented, switch_control,
+    FieldStates, Off, SizedButtonSize, SizedButtonVariant, settings_icon, settings_select,
+    settings_sized_button, settings_square_button, settings_text_input_with_disabled,
+    small_switch_control, stock_segmented, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ExtensionsTab;
@@ -21,6 +21,7 @@ use super::data::{
     preference_values,
 };
 use super::place::{INSTALLED_PLACE_LINE, open_button};
+use super::preferences_draft::PreferencesDraft;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -40,9 +41,7 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut children: Vec<AnyElement> = Vec::new();
-        if let Some(error) = self.browser.error.clone() {
-            children.push(super::sections::error_banner(p, error));
-        }
+        children.extend(self.render_error(p));
         children.extend(self.render_download_failure(p, cx));
         if let Some(extension) = self.browser.selected_installed().cloned() {
             children.push(self.render_installed_detail(p, &extension, window, cx));
@@ -80,6 +79,10 @@ impl ExtensionsTab {
             on_back,
             cx,
         );
+        let description = div()
+            .child(crate::app::window::native_modal_kit::tr_text(description))
+            .into_any_element();
+        let description = self.said_or_unread(p, description, cx);
         h_flex()
             .w_full()
             .items_start()
@@ -174,7 +177,9 @@ impl ExtensionsTab {
                     .text_size(px(14.0))
                     .line_height(px(20.0))
                     .text_color(hsla(p.foreground_alpha(0.9)))
-                    .child(label.to_string()),
+                    .child(crate::app::window::native_modal_kit::tr_text(
+                        label.to_string(),
+                    )),
             )
             .child(
                 div()
@@ -230,7 +235,9 @@ impl ExtensionsTab {
                                     .text_size(px(14.0))
                                     .line_height(px(20.0))
                                     .text_color(hsla(p.foreground_alpha(0.9)))
-                                    .child(title.to_string()),
+                                    .child(crate::app::window::native_modal_kit::tr_text(
+                                        title.to_string(),
+                                    )),
                             )
                             .child(
                                 div()
@@ -238,7 +245,9 @@ impl ExtensionsTab {
                                     .text_size(px(13.0))
                                     .line_height(px(18.57))
                                     .text_color(hsla(p.muted))
-                                    .child(caption.to_string()),
+                                    .child(crate::app::window::native_modal_kit::tr_text(
+                                        caption.to_string(),
+                                    )),
                             ),
                     ),
             )
@@ -284,7 +293,9 @@ impl ExtensionsTab {
                                 .text_size(px(14.0))
                                 .line_height(px(20.0))
                                 .text_color(hsla(p.muted))
-                                .child(permission_label(permission)),
+                                .child(crate::app::window::native_modal_kit::tr_text(
+                                    permission_label(permission),
+                                )),
                         )
                         .into_any_element()
                 })
@@ -307,7 +318,8 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = extension.id();
-        let pending = self.browser.pending.contains(&id);
+        let pending = self.browser.locked(&id);
+        let outdated = self.browser.outdated();
         let icon_bytes = self.extension_icon(&id, &extension.icon(), cx);
         let has_source = self.has_transport(cx) && !extension.icon().is_empty();
         let header = self.detail_header(
@@ -326,15 +338,18 @@ impl ExtensionsTab {
             cx,
         );
         let definitions = extension.preferences();
-        // `useState(() => preferenceValues(definitions, stored))`, reset when the stored values change.
-        let stored = preference_values(&definitions, &extension.stored_preferences());
-        let draft = match &self.preferences_draft {
-            Some((draft_id, draft)) if *draft_id == id => draft.clone(),
-            _ => {
-                self.preferences_draft = Some((id.clone(), stored.clone()));
-                stored.clone()
+        // What the app remembers of an earlier visit has no values: they come with this one's list.
+        let waits = self.browser.waits(cx);
+        self.preferences_draft.take_if(|draft| draft.id != id);
+        if !waits.locked() {
+            let read = preference_values(&definitions, &extension.stored_preferences());
+            match &mut self.preferences_draft {
+                Some(draft) => draft.follow(read),
+                None => self.preferences_draft = Some(PreferencesDraft::new(id.clone(), read)),
             }
-        };
+        }
+        let draft = self.preferences_draft.as_ref();
+        let draft = draft.map_or_else(Map::new, |draft| draft.values().clone());
         let mut main: Vec<AnyElement> = Vec::new();
         if extension.is_terminal_pane() {
             let control = {
@@ -347,7 +362,7 @@ impl ExtensionsTab {
                         ("tab".to_string(), "New tab".to_string()),
                     ],
                     Some(extension.terminal_placement().as_str()),
-                    false,
+                    outdated,
                     false,
                     move |page: &mut Self, value, _window, cx| {
                         page.set_extension_state(
@@ -394,7 +409,7 @@ impl ExtensionsTab {
                     "extension-placement",
                     &options,
                     Some(extension.placement().as_str()),
-                    false,
+                    outdated,
                     false,
                     move |page: &mut Self, value, _window, cx| {
                         page.set_extension_state(id.clone(), json!({ "placement": value }), cx)
@@ -421,8 +436,21 @@ impl ExtensionsTab {
             );
         }
         if !definitions.is_empty() {
-            let missing = missing_required_preferences(&definitions, &draft);
-            let form = self.render_preferences_form(p, &id, &definitions, &draft, window, cx);
+            let missing = if waits.locked() {
+                extension.missing_preferences()
+            } else {
+                missing_required_preferences(&definitions, &draft)
+            };
+            let form = self.render_preferences_form(
+                p,
+                &id,
+                &definitions,
+                &draft,
+                &missing,
+                waits,
+                window,
+                cx,
+            );
             let save = {
                 let id = id.clone();
                 settings_sized_button(
@@ -433,15 +461,15 @@ impl ExtensionsTab {
                     None,
                     SizedButtonVariant::Outline,
                     SizedButtonSize::Sm,
-                    pending || !missing.is_empty(),
+                    waits.or(pending || !missing.is_empty()),
                     None,
                     move |page: &mut Self, _window, cx| {
-                        let values = page
-                            .preferences_draft
-                            .as_ref()
-                            .filter(|(draft_id, _)| *draft_id == id)
-                            .map(|(_, values)| values.clone())
-                            .unwrap_or_default();
+                        let draft = page.preferences_draft.as_ref();
+                        let draft = draft.filter(|draft| draft.id == id);
+                        let values = draft.map_or_else(Map::new, |draft| draft.changed());
+                        if values.is_empty() {
+                            return;
+                        }
                         page.set_extension_state(
                             id.clone(),
                             json!({ "preferences": Value::Object(values) }),
@@ -470,9 +498,9 @@ impl ExtensionsTab {
                                     .text_size(px(13.0))
                                     .line_height(px(18.57))
                                     .text_color(hsla(p.muted))
-                                    .child(
+                                    .child(ghostex_i18n::tr(
                                         "Required preferences must be completed before first use.",
-                                    ),
+                                    )),
                             )
                             .child(form)
                             .child(div().mt(px(16.0)).flex().child(save)),
@@ -549,9 +577,9 @@ impl ExtensionsTab {
                 }
             }
         } else if extension.is_terminal_pane() {
-            format!(
-                "Open it from its header icon while pinned, Quick Access (Open {}), or Extensions in the rail's ⋯ menu.",
-                extension.title()
+            ghostex_i18n::tr_args(
+                "Open it from its header icon while pinned, Quick Access (Open {title}), or Extensions in the rail's ⋯ menu.",
+                &[("title", &extension.title())],
             )
         } else {
             "Available from its configured placement.".to_string()
@@ -642,9 +670,9 @@ impl ExtensionsTab {
                             .child(settings_sized_button(
                                 p,
                                 "extension-detail-update",
-                                format!(
-                                    "Update to v{}",
-                                    catalog_version.clone().unwrap_or_default()
+                                ghostex_i18n::tr_args(
+                                    "Update to v{version}",
+                                    &[("version", &catalog_version.clone().unwrap_or_default())],
                                 ),
                                 None,
                                 None,
@@ -693,17 +721,19 @@ impl ExtensionsTab {
             .into_any_element()
     }
 
-    /// `PreferencesForm`.
+    /// `PreferencesForm`. While it `waits` for its values it is dimmed and takes no input.
+    #[allow(clippy::too_many_arguments)]
     fn render_preferences_form(
         &mut self,
         p: &SettingsPalette,
         extension_id: &str,
         definitions: &[Preference],
         values: &Map<String, Value>,
+        missing: &[String],
+        waits: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let missing = missing_required_preferences(definitions, values);
         let mut fields: Vec<AnyElement> = Vec::new();
         for definition in definitions {
             let invalid = missing.contains(&definition.name);
@@ -727,7 +757,7 @@ impl ExtensionsTab {
                         SharedString::from(format!("preference-{extension_id}-{name}")),
                         definition.title.clone(),
                         value.as_bool() == Some(true),
-                        false,
+                        waits,
                         None,
                         move |page: &mut Self, next, _window, cx| {
                             page.set_preference(&name, json!(next), cx)
@@ -756,7 +786,7 @@ impl ExtensionsTab {
                         &options,
                         &preference_string(Some(&value)),
                         None,
-                        false,
+                        waits,
                         None,
                         move |page: &mut Self, next, _window, cx| {
                             page.set_preference(&name, json!(next), cx)
@@ -798,7 +828,15 @@ impl ExtensionsTab {
                         window,
                         cx,
                     );
-                    settings_text_input(p, &input, None, false, window, cx)
+                    let input = settings_text_input_with_disabled(
+                        p, &input, None, false, waits, window, cx,
+                    );
+                    div()
+                        .w_full()
+                        .flex()
+                        .when(waits.dimmed(), |this| this.opacity(0.5))
+                        .child(input)
+                        .into_any_element()
                 }
             };
             let label = h_flex()
@@ -829,7 +867,10 @@ impl ExtensionsTab {
                                 .text_size(px(13.0))
                                 .line_height(px(18.57))
                                 .text_color(hsla(p.destructive))
-                                .child(format!("{} is required.", definition.title)),
+                                .child(ghostex_i18n::tr_args(
+                                    "{title} is required.",
+                                    &[("title", &definition.title)],
+                                )),
                         )
                     })
                     .into_any_element(),
@@ -843,8 +884,12 @@ impl ExtensionsTab {
     }
 
     fn set_preference(&mut self, name: &str, value: Value, cx: &mut Context<Self>) {
-        if let Some((_, draft)) = self.preferences_draft.as_mut() {
-            draft.insert(name.to_string(), value);
+        // A field that is only filled anew says so too.
+        if !self.browser.fresh {
+            return;
+        }
+        if let Some(draft) = self.preferences_draft.as_mut() {
+            draft.set(name, value);
             cx.notify();
         }
     }
@@ -886,7 +931,7 @@ impl ExtensionsTab {
             .as_deref()
             .is_some_and(|installed| is_version_newer(&entry.version(), installed));
         let action_label = if update_available {
-            format!("Update to v{}", entry.version())
+            ghostex_i18n::tr_args("Update to v{version}", &[("version", &entry.version())])
         } else if installed_version.is_some() {
             "Installed".to_string()
         } else {
@@ -971,7 +1016,10 @@ impl ExtensionsTab {
             v_flex()
                 .w_full()
                 .gap(px(10.0))
-                .child(section_label(p, format!("About {}", entry.title())))
+                .child(section_label(
+                    p,
+                    ghostex_i18n::tr_args("About {title}", &[("title", &entry.title())]),
+                ))
                 .child(readme)
                 .into_any_element(),
         );
@@ -1146,7 +1194,7 @@ impl ExtensionsTab {
                 items.push(item(
                     super::super::super::fields::icon::ALERT_TRIANGLE,
                     "Loads a remote website".into(),
-                    format!("This extension opens {url} directly. The page runs outside Ghostex and cannot use the extension bridge, but it sees whatever you type into it."),
+                    ghostex_i18n::tr_args("This extension opens {url} directly. The page runs outside Ghostex and cannot use the extension bridge, but it sees whatever you type into it.", &[("url", &url)]),
                 ));
             }
             v_flex()
@@ -1245,7 +1293,7 @@ impl ExtensionsTab {
             )
             .child(modal_header(
                 &m,
-                format!("Install {}?", entry.title()),
+                ghostex_i18n::tr_args("Install {title}?", &[("title", &entry.title())]),
                 Some("Review the access this audited extension declares before installing it."),
             ))
             .child(body)

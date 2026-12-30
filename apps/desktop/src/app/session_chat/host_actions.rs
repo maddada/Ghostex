@@ -319,6 +319,21 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        // "Always use this view" in the chat's View menu (native_chat/actions.rs).
+        if action == crate::app::native_chat::actions::ALWAYS_USE_VIEW {
+            use ghostex_settings_catalog::new_chats_open_in::{SETTING_KEY, saved};
+            if let Some(view) = message.get("opensIn").and_then(serde_json::Value::as_str) {
+                self.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { SETTING_KEY: saved(view) },
+                        "source": "chat:view",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
+            }
+            return;
+        }
         if action == "setNewChatTipsOpen" {
             if let Some(open) = message.get("open").and_then(serde_json::Value::as_bool) {
                 self.handle_gpui_app_modal_update_settings_patch_message(

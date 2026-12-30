@@ -171,7 +171,7 @@ pub(super) fn chat_preview(
         .gap(px(4.0 * scale))
         .child(line(reply).child(ghostex_i18n::tr("Done. It's now")))
         .child(code)
-        .child(line(reply).child("and both callers use it."));
+        .child(line(reply).child(ghostex_i18n::tr("and both callers use it.")));
     v_flex()
         .mt(px(8.0))
         .p(px(14.0))
@@ -266,8 +266,12 @@ pub(super) fn chat_colours_preview(p: &SettingsPalette, values: &SettingsValues)
         .flex_wrap()
         .gap(px(4.0))
         .child(line(colors.reply_prose(0)).child(ghostex_i18n::tr("Under")))
-        .child(line(link).child("Settings \u{203a} Themes"))
-        .child(line(colors.reply_prose(0)).child("in More theme colours:"));
+        .child(
+            line(link).child(crate::app::window::native_modal_kit::tr_text(
+                "Settings \u{203a} Themes",
+            )),
+        )
+        .child(line(colors.reply_prose(0)).child(ghostex_i18n::tr("in More theme colours:")));
     let code = div()
         .w_full()
         .rounded(px(12.0))
@@ -299,7 +303,9 @@ pub(super) fn chat_colours_preview(p: &SettingsPalette, values: &SettingsValues)
         .py(px(10.0))
         .text_size(px(14.0))
         .text_color(colors.muted)
-        .child("Message the agent\u{2026}");
+        .child(crate::app::window::native_modal_kit::tr_text(
+            "Message the agent\u{2026}",
+        ));
     v_flex()
         .w_full()
         .p(px(14.0))

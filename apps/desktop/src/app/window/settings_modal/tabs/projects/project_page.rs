@@ -3,15 +3,15 @@
 //! or its own one under each name.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    MenuRow, MoreMenu, SubPageHeader, push_power_user_flags, settings_more_menu, settings_section,
-    sub_page_header,
+    MenuRow, MoreMenu, SubPageHeader, say_unread, settings_more_menu, settings_section,
+    sub_page_header, unread_line,
 };
 use super::super::super::page::PageBlock;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_section};
 use super::items::{ProjectItem, parent_of, project_icon, worktree_label};
 use super::own_values::OwnValue;
-use super::{ProjectsTab, TAB, leads, linear_key, views};
+use super::{ProjectsTab, leads, linear_key, views};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
@@ -123,6 +123,7 @@ impl ProjectsTab {
         self.put_views_back(&views, &project.project_id, cx);
     }
 
+    /// The page's blocks, and the Power User Flags for the page's very end.
     /// `alone`: it is the only project, so there is no list to go back to and nothing to share with.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn project_blocks(
@@ -136,9 +137,10 @@ impl ProjectsTab {
         beads_on: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<PageBlock> {
+    ) -> (Vec<PageBlock>, Vec<PageBlock>) {
         self.read_setup_file(&project.project_id, cx);
         let changes = self.changes(projects, project, custom_views, beads_on);
+        self.say_what_is_unread(p, project, parent_of(projects, project).is_some(), cx);
         let mut blocks = vec![self.project_header(p, projects, project, alone, changes, cx)];
         let shows = |id: &str| should_show_section(&search.section(id), None);
         let cloud_box = if shows(CLOUD_BOX_SECTION) {
@@ -146,12 +148,6 @@ impl ProjectsTab {
         } else {
             Default::default()
         };
-        // Something wrong is said first, above the group it is about.
-        blocks.extend(
-            cloud_box
-                .notice
-                .map(|notice| PageBlock::section("projectNotice", notice)),
-        );
         if shows(SETTINGS_SECTION) {
             let mut rows = Vec::new();
             let mut row = |tab: &mut Self, value: OwnValue, cx: &mut Context<Self>| {
@@ -178,6 +174,13 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section(SETTINGS_SECTION, section)),
             );
         }
+        // Something wrong is said right above the group it is about. It comes with an answer: when
+        // the group was drawn without it, the group's first row says it (cloud_box.rs).
+        blocks.extend(
+            cloud_box
+                .notice
+                .map(|notice| PageBlock::section("projectNotice", notice)),
+        );
         blocks.extend(
             cloud_box
                 .section
@@ -191,18 +194,59 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section("projectViews", section)),
             );
         }
-        // A search lists the flags it finds in place; the fold is for browsing.
-        if !search.tab.is_searching || search.row_visible(leads::SECTION, leads::ROW) {
+        let flags = if !search.tab.is_searching || search.row_visible(leads::SECTION, leads::ROW) {
             let worktree = parent_of(projects, project).is_some();
-            let flags = self.flag_blocks(p, project, worktree, cx);
-            if search.tab.is_searching {
-                blocks.extend(flags);
-            } else {
-                let store = self.store.clone();
-                push_power_user_flags::<Self>(&store, p, TAB, &mut blocks, flags, cx);
-            }
-        }
-        blocks
+            self.flag_blocks(p, project, worktree, cx)
+        } else {
+            Vec::new()
+        };
+        (blocks, flags)
+    }
+
+    /// Says under the project's name what couldn't be read, while its skeletons stay
+    /// (fields/steady.rs). Try again reads all of it again.
+    fn say_what_is_unread(
+        &self,
+        p: &SettingsPalette,
+        project: &ProjectItem,
+        worktree: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let leads = !worktree && self.store.read(cx).power_user_flags_shown(super::TAB);
+        let failed = (self.cloud_box.what_is_unread(&project.project_id))
+            .or_else(|| (self.linear.failed()).then(|| ("Ghostex couldn't read your keys", None)))
+            .or_else(|| {
+                let error = self.leads.failed().filter(|_| leads)?;
+                Some(("Some settings couldn't be read", Some(error)))
+            });
+        let Some((words, error)) = failed else {
+            return;
+        };
+        let words = ghostex_i18n::tr(words);
+        let line = match error {
+            Some(error) => format!("{words}: {error}"),
+            None => words.to_string(),
+        };
+        let reading = self.cloud_box.reads_again(&project.project_id)
+            || self.linear.reading()
+            || self.leads.reads_again();
+        let project_id = project.project_id.clone();
+        let line = unread_line(
+            p,
+            "projects-unread",
+            &line,
+            reading,
+            move |tab: &mut Self, _window, cx| {
+                tab.read_cloud_box_again(&project_id, cx);
+                if tab.linear.failed() {
+                    tab.read_linear_keys(cx);
+                }
+                tab.read_leads_again(cx);
+                cx.notify();
+            },
+            cx,
+        );
+        say_unread(line, cx);
     }
 
     fn project_header(

@@ -14,6 +14,7 @@ use gpui_component::ElementExt as _;
 
 use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
+use super::middle::Middle;
 use super::middle_click::BarButton;
 use super::page_bar::{ADDRESS_MORE, OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
@@ -22,6 +23,7 @@ use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
 use crate::app::model::TabSound;
+use crate::app::titlebar::titlebar_buttons_misc::UpdateButtonLook;
 use crate::navigation_history::{BACK_FORWARD_WIDTH, GpuiNavigationHistoryState};
 
 pub(super) const TEXT: f32 = 13.5;
@@ -40,6 +42,8 @@ const END: f32 = 6.0;
 /// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
 /// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
+/// What a sign (bar_signs.rs) leaves of a title: enough to tell the chat by.
+const TITLE_BESIDE_SIGNS: f32 = 48.0;
 /// How much of the bar the tab of a page on its own has at least.
 const ONE_LEAST: f32 = 0.2;
 /// How wide each tab stays when a page's address beside them needs room.
@@ -47,6 +51,13 @@ const TAB_READABLE: f32 = 110.0;
 /// Kept free beside an island's tabs, to pick the island up by.
 const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
+const PILL_GROUP: &str = "island-drag-pill";
+/// The centered top pill drag handle's grab box and visible pill, at 100% zoom.
+const PILL_HIT_W: f32 = 48.0;
+const PILL_HIT_H: f32 = 12.0;
+const PILL_W: f32 = 28.0;
+const PILL_H: f32 = 3.0;
+const PILL_TOP: f32 = 3.0;
 /// A button there is nothing to press for.
 pub(super) const FAINT: f32 = 0.35;
 /// keys.rs's.
@@ -76,6 +87,7 @@ pub(super) struct BarLook {
     /// The user is in it, and then what it has of the header's controls.
     current: bool,
     slots: Vec<SlotLook>,
+    update: Option<UpdateButtonLook>,
     filled: Option<bool>,
     /// It has Back and Forward, and which of them has somewhere to go.
     back_forward: Option<GpuiNavigationHistoryState>,
@@ -207,7 +219,8 @@ pub(super) fn button_that_says(
         .flex()
         .items_center()
         .justify_center()
-        // Pressing a button is not picking up the island.
+        // Pressing a button is not picking up the island or dragging the window.
+        .when(cfg!(target_os = "windows"), |button| button.occlude())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
         .child(titlebar_svg_icon(icon, size * scale, titlebar_icon_color()))
@@ -244,21 +257,37 @@ impl IslandsStage {
         })))
     }
 
+    /// Whether `id` is the topmost pane in its column (so its bar touches the top of the window).
+    /// `Width::Fill` widens the column horizontally while keeping stacked tiles vertical, so
+    /// `at.tile == 0` is exact for full-height, filled, and top-of-stack panes alike.
+    pub(super) fn touches_top(&self, id: TileId) -> bool {
+        self.scene
+            .lanes
+            .lane_of(id)
+            .and_then(|lane| lane.find(id))
+            .is_some_and(|at| at.tile == 0)
+    }
+
     /// Fills `bar`, which is where the bar goes, `width` wide.
     ///
     /// CDXC:Islands 2026-12-28 DECISION:
     /// User: "flow title and buttons on the top right of flow pane and notifications dropdown aren't affected in the main window of ghostex by me doing cmd + = and cmd + - please fix". So all of a pane's bar is drawn at the chat's size (`chat_scale`), its height and what can be pressed too. What fits is worked out in the lengths it has at 100%, `width` too, and only what is drawn is multiplied by `scale`, so at any zoom it looks as it does at 100% in a window that much narrower or wider.
     /// SEE-ALSO: `Scene::header` in packages/islands-core (the bar's height, for hits and drops).
+    ///
+    /// CDXC:Islands 2026-12-30 DECISION:
+    /// User (Q3868 top-pill, Q3869 handle-only, Q3870 zoom-window, Q3871 title-drags): hovering any Flow pane titlebar reveals a centered top pill drag handle with zero layout shift; only the handle moves the pane (top or lower stacked panes, and double-clicking the handle toggles Fill). Grabbing anywhere else on a top-row pane's titlebar (including its title text on narrow panes, outside buttons, tabs, address and handle) moves the Ghostex window, and double-clicking it zooms or maximizes the window; lower stacked panes never move the window and empty titlebar space only focuses them.
     pub(super) fn bar(
         &self,
         bar: Div,
         width: f32,
+        touches_top: bool,
         tile: &Tile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let scale = self.scale;
         let at_scale = |length: f32| px(length * scale);
+        let middle = Middle::new(scale, window);
         let width = width / scale;
         let id = tile.id;
         let content = tile.content().id;
@@ -341,6 +370,15 @@ impl IslandsStage {
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= tabs_least;
+        // Left beside a sign: the title's first letters, and of tabs one at its narrowest.
+        let kept = match alone {
+            true => marks + TITLE_BESIDE_SIGNS,
+            false => {
+                let page = page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
+                page + add_tab_room + GRIP + super::tabs::LEAST
+            }
+        };
+        let (signs, signs_width) = self.bar_signs(tile, room - buttons - GAP - kept, window, cx);
         let add_tab_btn = adds_tabs.then(|| {
             // The key adds it in the pane the user is in.
             let tip = match current {
@@ -376,18 +414,21 @@ impl IslandsStage {
             .items_center()
             .map(|what| {
                 if alone {
+                    // CDXC:Islands 2026-12-30 DECISION:
+                    // User: "I don't want to see the dot next to the name of the chat in Flow mode". How the chat is doing (`Face::dot`; done is as blue as the Update button's dot) shows in the sidebar, on a tab, and in the overview, but not behind the title.
                     let Some(face) = self.face(content) else {
                         return what;
                     };
-                    let icon = tab_icon(face, ICON * scale);
+                    let icon = tab_icon(face, middle.icon(ICON * scale));
+                    let words = middle.line(TEXT * scale, window);
                     what.gap(at_scale(ICON_GAP))
                         .child(icon)
-                        .child(title(face, TEXT * scale))
-                        .children(face.dot.map(|color| dot(color, scale)))
+                        .child(words.of(title(face, TEXT * scale)))
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
-                    let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    let room = room - buttons - signs_width - GAP - page - add_tab_room - GRIP;
+                    let room = room.max(0.0);
                     // The address stays readable before the tabs get wider than they need.
                     let readable_tabs = tile.tabs.len() as f32 * (TAB_READABLE + BETWEEN);
                     let room = match page > 0.0 {
@@ -406,20 +447,69 @@ impl IslandsStage {
                         .children(add_tab_btn)
                 }
             });
-        bar.id("bar")
+        let pill_min_left = if back_forward.is_some() {
+            start + before
+        } else {
+            0.0
+        };
+        let pill_span = (width - END - buttons - pill_min_left).max(0.0);
+        let pill = (pill_span >= 24.0).then(|| {
+            let pill_hit_w = pill_span.min(PILL_HIT_W);
+            let pill_w = (pill_hit_w - 8.0).clamp(16.0, PILL_W);
+            let pill_max_left = width - END - buttons - pill_hit_w;
+            let pill_left = ((width - pill_hit_w) * 0.5).clamp(pill_min_left, pill_max_left);
+            div()
+                .id("pane-drag-handle")
+                .group(PILL_GROUP)
+                .aria_label(ghostex_i18n::tr("Move pane").to_string())
+                .absolute()
+                .top_0()
+                .left(at_scale(pill_left))
+                .w(at_scale(pill_hit_w))
+                .h(at_scale(PILL_HIT_H))
+                .flex()
+                .justify_center()
+                .cursor_grab()
+                .opacity(0.0)
+                .group_hover(BAR_GROUP, |handle| handle.opacity(1.0))
+                .hover(|handle| handle.opacity(1.0))
+                .when(cfg!(target_os = "windows"), |handle| handle.occlude())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |stage, event, window, cx| {
+                        cx.stop_propagation();
+                        stage.grab(DragSource::Tile(id), event, window, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .w(at_scale(pill_w))
+                        .h(at_scale(PILL_H))
+                        .mt(at_scale(PILL_TOP))
+                        .rounded_full()
+                        .bg(titlebar_text_color().opacity(0.38))
+                        .group_hover(PILL_GROUP, |pill| {
+                            pill.bg(titlebar_active_text_color().opacity(0.80))
+                        }),
+                )
+        });
+        middle
+            .of(bar)
+            .id("bar")
             .group(BAR_GROUP)
             .flex()
             .items_center()
             .pl(at_scale(start))
             .pr(at_scale(END))
             .gap(at_scale(GAP))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |stage, event, window, cx| {
-                    cx.stop_propagation();
-                    stage.grab(DragSource::Tile(id), event, window, cx);
-                }),
-            )
+            .map(|bar| {
+                if touches_top {
+                    crate::app::render::window_drag_region::window_drag_region(bar)
+                } else {
+                    // Lower stacked panes never move the window and only move by their handle.
+                    bar.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                }
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |stage, event: &MouseDownEvent, window, cx| {
@@ -433,6 +523,8 @@ impl IslandsStage {
                 div()
                     .flex_none()
                     .mr(at_scale(space))
+                    .when(cfg!(target_os = "windows"), |group| group.occlude())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(buttons)
                     .on_prepaint(move |at, _, _| spare(at))
             }))
@@ -448,6 +540,7 @@ impl IslandsStage {
                     .justify_center()
                     .child(controls)
             }))
+            .children(pill)
             .on_prepaint(move |at, _, _| place.set(Some(at)))
             .child(
                 div()
@@ -464,11 +557,15 @@ impl IslandsStage {
                     .flex()
                     .items_center()
                     .gap(at_scale(GAP))
+                    .when(cfg!(target_os = "windows"), |buttons| buttons.occlude())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(!menu_open && !picking && !current, |buttons| {
                         buttons
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
+                            .hover(|buttons| buttons.opacity(1.0))
                     })
+                    .children(signs)
                     .child({
                         let anchor = more_owner.clone();
                         button(
@@ -603,6 +700,7 @@ impl IslandsStage {
             active: tile.active,
             current: self.is_current(tile),
             slots: self.bar_slots(tile, cx),
+            update: self.bar_update_look(tile, cx),
             filled: self.fills_window(tile.id),
             back_forward: self.bar_back_forward(tile, cx),
             ink: titlebar_text_color(),

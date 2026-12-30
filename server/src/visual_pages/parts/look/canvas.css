@@ -1,0 +1,13 @@
+/* Canvas: any HTML an agent draws, in a frame of its own. Nothing in it can leave the frame. It opens in real size; a drawing wider than its frame gets a button that shrinks it to fit and back. */
+.gx-canvas{position:relative;display:flex;flex-direction:column;box-sizing:border-box;width:100%;min-width:0;max-width:100%;margin-inline:auto;overflow:hidden;contain:paint;border:1px solid var(--gx-card-border);border-radius:14px;background:var(--gx-surface)}
+.gx-canvas-view{width:100%;overflow:hidden;overscroll-behavior-x:contain}
+.gx-canvas iframe{display:block;border:0;transform-origin:0 0;width:100%;height:120px;min-width:0;max-width:none!important;max-height:none!important;margin:0!important;background:transparent;color-scheme:dark}html[data-gx-theme=light] .gx-canvas iframe{color-scheme:light}
+.gx-canvas[data-theme=dark]{background:#161616}.gx-canvas[data-theme=light]{background:#fafafa}html .gx-canvas[data-theme=dark] iframe{color-scheme:dark}html .gx-canvas[data-theme=light] iframe{color-scheme:light}
+.gx-canvas-bar{display:flex;align-items:center;gap:8px 12px;min-width:0;padding:6px 7px 6px 14px;font-size:13px;color:var(--gx-muted)}
+.gx-canvas-bar>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.gx-canvas-bar{min-height:36px;border-bottom:1px solid var(--gx-line)}
+.gx-canvas-bar[hidden],.gx-canvas-switch[hidden]{display:none}
+.gx-canvas-switch{flex:none;display:grid;place-items:center;width:36px;height:36px;padding:0;border-radius:50%;border:1px solid var(--gx-line-strong);background:var(--gx-bg);color:var(--gx-fg);cursor:pointer}
+.gx-canvas-switch:hover{background:var(--gx-raised)}
+.gx-canvas-switch svg{width:17px;height:17px}
+.gx-canvas[data-dead]::after{content:"This browser can’t show this drawing.";display:block;padding:14px;color:var(--gx-muted)}

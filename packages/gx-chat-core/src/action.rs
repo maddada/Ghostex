@@ -183,6 +183,7 @@ action_kinds! {
     RefreshComposerChrome => "refreshComposerChrome",
     Stash => "stash",
     RestoreReturned => "restoreReturned",
+    BoxAnswersPlaced => "boxAnswersPlaced",
     ApplyReturned => "applyReturned",
     RestoreSubmission => "restoreSubmission",
     EditUnsent => "editUnsent",
@@ -393,8 +394,6 @@ action_kinds! {
     ToggleSummary => "toggleSummary",
     SetVerbose => "setVerbose",
     SetDetailLevel => "setDetailLevel",
-    // Quiet View (`transcript/quiet_view.rs`): `on` true or false, or null for the default.
-    SetQuietView => "setQuietView",
     Retry => "retry",
     // Retry on the card of a session whose computer is offline (`session/computer.rs`).
     ComputerRetry => "computerRetry",

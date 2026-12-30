@@ -51,6 +51,8 @@ impl Site {
 pub(super) struct NewPage {
     pub(super) id: String,
     pub(super) file: Vec<u8>,
+    /// The locked pictures beside it, `p0.bin` and on.
+    pub(super) pictures: Vec<Vec<u8>>,
 }
 
 /// The GitHub account `gh` is signed in to. BLOCKING.
@@ -293,9 +295,14 @@ impl Git {
         };
         for page in add {
             let file = self.store(page.file.clone())?;
-            let folder = self.tree(&format!(
+            let mut files = format!(
                 "100644 blob {frame}\tframe.html\n100644 blob {loader}\tindex.html\n100644 blob {file}\tpage.bin\n"
-            ))?;
+            );
+            for (number, picture) in page.pictures.iter().enumerate() {
+                let picture = self.store(picture.clone())?;
+                files.push_str(&format!("100644 blob {picture}\tp{number}.bin\n"));
+            }
+            let folder = self.tree(&files)?;
             entries.insert(
                 page.id.clone(),
                 format!("040000 tree {folder}\t{}", page.id),

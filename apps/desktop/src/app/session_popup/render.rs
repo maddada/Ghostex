@@ -143,7 +143,13 @@ impl SessionPopupRoot {
         });
         let bounds_app = app.downgrade();
         let bounds = cx.observe_window_bounds(window, move |_, window, cx| {
-            let frame = window.bounds();
+            // Without the shadow Linux draws around it: a window opens at a frame that has none, so
+            // it grew by the shadow each time.
+            let frame = if cfg!(target_os = "linux") {
+                window.inner_window_bounds().get_bounds()
+            } else {
+                window.bounds()
+            };
             let display = window.display(cx).map(|display| display.id());
             let _ = bounds_app.update(cx, |app, _| {
                 app.session_popup_note_bounds(id, frame, display)

@@ -115,6 +115,8 @@ struct Found {
     unconfirmed: Option<String>,
     /// Computers whose Approve the card waits for, by server id.
     waiting: Vec<String>,
+    /// Computers whose ask ended without an answer since the last click: only the next one asks again.
+    unanswered: Vec<String>,
     /// The number of its last click, so only that one's wait goes on. 0 before the first.
     clicks: u32,
     /// Whether that click still has something to do or to wait for.
@@ -429,6 +431,7 @@ async fn find(
             .then(|| shown.mesh.as_ref().map(|mesh| mesh.id().to_owned()))
             .flatten(),
         waiting: vec![],
+        unanswered: vec![],
         clicks: 0,
         at_work: false,
         off: vec![],
@@ -685,6 +688,7 @@ impl GhostexGpuiApp {
         };
         (found.clicks, found.at_work) = (click, true);
         found.waiting.clear();
+        found.unanswered.clear();
         found.ticked = ticked;
         found.state.easy = easy;
         let asked = Instant::now();
@@ -743,7 +747,7 @@ impl GhostexGpuiApp {
                         (open.version, open.unconfirmed) = (None, None);
                         open.state.note = None;
                     }
-                    Self::finish_joins(app.collect_pair_remote_targets(), false, cx)
+                    Self::finish_joins(app.collect_pair_remote_targets(), false, vec![], cx)
                 }
                 Ok(false) => app.redraw_main_card(cx),
                 Err(error) => app.main_card_joined(&[], Some(error), false, cx),
@@ -814,16 +818,20 @@ impl GhostexGpuiApp {
                 _ if found.waiting.contains(&new.server) => {
                     found.waiting.retain(|server| *server != new.server);
                     answered = true;
+                    if matches!(ask, Some(OwnAsk::Unanswered)) {
+                        found.unanswered.push(new.server);
+                    }
                 }
                 _ => {}
             }
         }
+        let unanswered = found.unanswered.clone();
         if changed {
             let state = found.state.clone();
             self.draw_main_card(state, true, cx);
         }
         if answered {
-            Self::finish_joins(self.collect_pair_remote_targets(), false, cx);
+            Self::finish_joins(self.collect_pair_remote_targets(), false, unanswered, cx);
         }
         true
     }
@@ -934,7 +942,7 @@ impl GhostexGpuiApp {
             let said = |one: &Joined| one.done.is_err() && self.main_card.is_new(&one.machine);
             let row = state.rows.iter().find(|row| row.failed);
             if let Some(row) = row.filter(|_| !joined.iter().any(said)) {
-                self.dispatch_gpui_workspace_action_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Not connected to the others yet",
                     &row.line,
@@ -967,11 +975,6 @@ impl GhostexGpuiApp {
         if let Some(off) = off {
             line = format!("{line} {off}").trim().to_owned();
         }
-        self.dispatch_gpui_workspace_action_toast(
-            "success",
-            "Your computers are connected",
-            &line,
-            cx,
-        );
+        self.dispatch_gpui_sidebar_toast("success", "Your computers are connected", &line, cx);
     }
 }

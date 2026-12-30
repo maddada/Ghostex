@@ -9,7 +9,7 @@ use super::{
     store::{clip_chars, VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS},
 };
 
-const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
+pub(super) const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// A local path longer than this is not a path a page would carry.
 const IMAGE_PATH_MAX_BYTES: usize = 4096;
 /// Attributes a browser loads an image from, whatever the file is called.
@@ -80,6 +80,13 @@ pub fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String
 }
 
 fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<PreparedPage, String> {
+    // A page made of parts is drawn first (parts/page.rs); what follows treats it like any other.
+    let made = if live {
+        super::parts::page::take_in(source, base_dir)?
+    } else {
+        None
+    };
+    let source = made.as_deref().unwrap_or(source);
     let scan = scan_document(source);
     // Rows' Markdown first, so the images it names are embedded with the rest.
     let rows = super::pick_markdown::render_pick_markdown(source);
@@ -97,6 +104,7 @@ fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<Prepare
         VISUAL_PAGE_MAX_BYTES.saturating_sub(head_room),
         live,
     )?;
+    let with_media = super::parts::page::settle(with_media);
     let html = inject_head(&with_media, &scan);
     if html.len() > VISUAL_PAGE_MAX_BYTES {
         return Err(page_too_large(html.len()));
@@ -425,7 +433,11 @@ fn push_page_reference(
 ) {
     let raw = &html[span.clone()];
     let written = raw.trim();
-    if written.is_empty() || written.len() > IMAGE_PATH_MAX_BYTES {
+    // A picture already kept beside the page (parts/media.rs) has its address here, not a path.
+    if written.is_empty()
+        || written.len() > IMAGE_PATH_MAX_BYTES
+        || super::videos::inside::is_film_address(written)
+    {
         return;
     }
     let start = span.start + (raw.len() - raw.trim_start().len());
@@ -562,7 +574,10 @@ fn css_urls(html: &str, span: Range<usize>) -> Vec<Range<usize>> {
     urls
 }
 
-fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>), String> {
+pub(super) fn load_image(
+    path: &str,
+    kept_out: &KeptOut,
+) -> Result<(&'static str, Vec<u8>), String> {
     let metadata = fs::metadata(path).map_err(|_| "not found")?;
     if !metadata.is_file() {
         return Err("not a file".to_string());
@@ -580,7 +595,7 @@ fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>),
 }
 
 /// The image type the bytes themselves declare; the file name is never trusted.
-fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG") {
         return Some("image/png");
     }

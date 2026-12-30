@@ -241,6 +241,11 @@ fn patch_board_group_toggles(board: &Value, state: &ChatState, work_mode: bool) 
     }
     let mut next = board.clone();
     let panels = &state.extras.panels;
+    if next["agentFold"].is_object() {
+        next["agentFold"]["open"] = json!(panels
+            .board_toggled
+            .contains(crate::extras::work_panel::AGENT_FOLD));
+    }
     if let Some(groups) = next["groups"].as_array_mut() {
         for group in groups {
             let id = text(group, "id").to_string();

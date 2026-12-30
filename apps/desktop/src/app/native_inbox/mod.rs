@@ -36,6 +36,8 @@ pub(crate) use page_actions::PageAnswerChange;
 #[cfg(not(ghostex_web))]
 pub(crate) use page_actions::import_page_answers;
 pub(crate) use rows::{is_notice, row_icon};
+#[cfg(not(ghostex_web))]
+pub(crate) use run::PendingInboxRunUiRestore;
 
 #[cfg(not(ghostex_web))]
 use ghostex_gx_core::SessionKey;
@@ -79,6 +81,10 @@ impl GhostexGpuiApp {
         let weak = cx.entity().downgrade();
         let folds = self.gx_store.inbox.folds.clone();
         let view = cx.new(|cx| InboxPage::new(weak, folds, cx));
+        #[cfg(not(ghostex_web))]
+        if let Some(restore) = self.pending_inbox_run_ui_restore.take() {
+            view.update(cx, |page, _| page.stage_run_ui_restore(restore));
+        }
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.inbox_takeover = Some(view.clone());

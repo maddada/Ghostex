@@ -19,8 +19,8 @@ use super::super::catalog::{SettingOption, settings_catalog};
 use super::super::fields::model_picker::{ModelPickerConfig, ModelPickerEvent, ModelPickerField};
 use super::super::fields::{
     ButtonVariant, CONTROL_HEIGHT, FieldStates, PageAction, RowSpec, SettingsPage, custom_note,
-    push_power_user_flags, reset_key, segmented_field, setting_row, settings_button,
-    settings_section, text_field, toggle_field, toggle_field_with,
+    keep_answer, last_answer, push_power_user_flags, reset_key, segmented_field, setting_row,
+    settings_button, settings_section, skeleton, text_field, toggle_field, toggle_field_with,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -32,6 +32,7 @@ use super::agents::model::{
     agents_from_hud, resolve_title_generation_command, title_generation_options,
     title_generation_preview,
 };
+use ghostex_gx_core::background_model::heavy_pick_warning;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div, px, rgb, svg,
@@ -55,6 +56,8 @@ const QUICK_TASKS_OFF: &str = "off";
 const BACKGROUND_MODEL_AUTO: &str = "auto";
 const MODE_MANUAL: &str = "manual";
 
+/// Its name for `keep_answer`.
+const PAGE: &str = "backgroundModel";
 const ENDPOINT: &str = "/api/titleAgentMenu";
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -95,6 +98,8 @@ pub(crate) struct BackgroundModelTab {
     picker_error: Option<String>,
     /// Daily activity counter from gxserver (`runsToday`, `errorsToday`, `lastError`, ...).
     activity: Option<Value>,
+    /// This visit's read of it came back without one.
+    activity_failed: bool,
     status_asked: bool,
     /// In-flight and most recent Test button result.
     testing: bool,
@@ -127,6 +132,15 @@ fn default_text(key: &str) -> String {
         .to_string()
 }
 
+/// The Mode row's line about today's runs.
+fn activity_hint(activity: Option<&Value>, failed: bool) -> String {
+    match activity {
+        Some(activity) => format_activity_line(activity),
+        None if failed => "Can't be read right now".to_string(),
+        None => "Reading…".to_string(),
+    }
+}
+
 fn format_activity_line(activity: &Value) -> String {
     let runs = activity["runsToday"].as_u64().unwrap_or(0);
     // Broadcast mode masks what the error says.
@@ -142,13 +156,26 @@ fn format_activity_line(activity: &Value) -> String {
     if runs == 0 && last_error.is_none() {
         return "No runs yet today".to_string();
     }
-    let run_word = if runs == 1 { "run" } else { "runs" };
+    let today = if runs == 1 {
+        ghostex_i18n::tr("1 run today").to_string()
+    } else {
+        ghostex_i18n::tr_args("{count} runs today", &[("count", &runs.to_string())])
+    };
     match (last_error, last_error_job) {
         (Some(error), Some(job)) => {
-            format!("{runs} {run_word} today · Last error ({job}): {error}")
+            format!(
+                "{today} · {}",
+                ghostex_i18n::tr_args(
+                    "Last error ({job}): {error}",
+                    &[("job", job), ("error", &error)]
+                )
+            )
         }
-        (Some(error), None) => format!("{runs} {run_word} today · Last error: {error}"),
-        (None, _) => format!("{runs} {run_word} today · No errors"),
+        (Some(error), None) => format!(
+            "{today} · {}",
+            ghostex_i18n::tr_args("Last error: {error}", &[("error", &error)])
+        ),
+        (None, _) => format!("{today} · {}", ghostex_i18n::tr("No errors")),
     }
 }
 
@@ -161,14 +188,23 @@ fn format_test_outcome(outcome: &TestOutcome) -> String {
         } => {
             let secs = (*duration_ms as f64) / 1000.0;
             if *fallback_used {
-                format!("Working · {secs:.1}s (via {agent_label})")
+                ghostex_i18n::tr_args(
+                    "Working · {seconds}s (via {agent})",
+                    &[("seconds", &format!("{secs:.1}")), ("agent", &agent_label)],
+                )
             } else {
-                format!("Working · {secs:.1}s")
+                ghostex_i18n::tr_args(
+                    "Working · {seconds}s",
+                    &[("seconds", &format!("{secs:.1}"))],
+                )
             }
         }
-        TestOutcome::Err(error) => format!(
-            "Test failed: {}",
-            crate::app::screenshot_mode::mask_for_screen(error)
+        TestOutcome::Err(error) => ghostex_i18n::tr_args(
+            "Test failed: {error}",
+            &[(
+                "error",
+                &crate::app::screenshot_mode::mask_for_screen(error),
+            )],
         ),
     }
 }
@@ -271,8 +307,8 @@ impl BackgroundModelTab {
                             if answer["label"]["activity"].is_object() {
                                 page.activity = Some(answer["label"]["activity"].clone());
                             }
-                            page.label =
-                                Some((pick_key(&agent, &model, &effort), answer["label"].clone()));
+                            let key = pick_key(&agent, &model, &effort);
+                            page.know_label(key, answer["label"].clone());
                         }
                         page.save(TITLE_AGENT, json!(agent), cx);
                         page.save(TITLE_MODEL, json!(model), cx);
@@ -292,11 +328,12 @@ impl BackgroundModelTab {
             fields: FieldStates::default(),
             active: false,
             picker,
-            label: None,
+            label: last_answer(PAGE, None, "label"),
             asking_label: None,
             label_tried: None,
             picker_error: None,
-            activity: None,
+            activity: last_answer(PAGE, None, "activity"),
+            activity_failed: false,
             status_asked: false,
             testing: false,
             test_result: None,
@@ -392,6 +429,7 @@ impl BackgroundModelTab {
             return;
         }
         self.status_asked = true;
+        self.activity_failed = false;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -400,25 +438,42 @@ impl BackgroundModelTab {
             CALL_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    // What the last visit knew makes way too: it may be another day's.
+                    page.activity = result
+                        .as_ref()
+                        .ok()
+                        .map(|answer| answer["activity"].clone())
+                        .filter(Value::is_object);
+                    page.activity_failed = page.activity.is_none();
+                    cx.notify();
                     if let Ok(answer) = result
                         && answer.is_object()
                     {
-                        if answer["activity"].is_object() {
-                            page.activity = Some(answer["activity"].clone());
-                        }
                         let agent = answer["agent"].as_str().unwrap_or_default();
                         let model = answer["model"].as_str().unwrap_or_default();
                         let effort = answer["effort"].as_str().unwrap_or_default();
                         if !agent.is_empty() && answer["label"].is_object() {
-                            page.label =
-                                Some((pick_key(agent, model, effort), answer["label"].clone()));
+                            let key = pick_key(agent, model, effort);
+                            page.know_label(key, answer["label"].clone());
                         }
-                        cx.notify();
                     }
                 });
             },
             cx,
         );
+    }
+
+    /// The next visit begins with it (`keep_answer`), until its own answer is there.
+    fn know_label(&mut self, key: String, label: Value) {
+        let label = (key, label);
+        keep_answer(PAGE, None, "label", label.clone());
+        self.label = Some(label);
+    }
+
+    /// The pick's label is on its way, so its button doesn't say half of it meanwhile.
+    fn label_coming(&self, key: &str) -> bool {
+        self.asking_label.as_deref() == Some(key)
+            && self.label.as_ref().is_none_or(|(known, _)| known != key)
     }
 
     fn ask_label(&mut self, agent: &str, model: &str, effort: &str, cx: &mut Context<Self>) {
@@ -448,7 +503,7 @@ impl BackgroundModelTab {
                         if label["activity"].is_object() {
                             page.activity = Some(label["activity"].clone());
                         }
-                        page.label = Some((key, label));
+                        page.know_label(key, label);
                         cx.notify();
                     }
                 });
@@ -567,19 +622,32 @@ impl BackgroundModelTab {
                 .as_ref()
                 .filter(|(known, _)| *known == key)
                 .map(|(_, label)| label.clone());
+            let label_coming = self.label_coming(&key);
 
             let summary = "Runs small automatic and on-demand jobs: naming sessions & coordinators, Generate name, Git commit messages, Catch Me Up, untitled board items, GBot memory reflection and script extensions.";
             let mode_description = if is_off {
                 format!(
-                    "{summary}\n\nOff: sessions keep the names their agents give them, and on-demand jobs ask you to turn Background model back on."
+                    "{}\n\n{}",
+                    ghostex_i18n::tr(summary),
+                    ghostex_i18n::tr(
+                        "Off: sessions keep the names their agents give them, and on-demand jobs ask you to turn Background model back on."
+                    )
                 )
             } else if is_auto {
                 format!(
-                    "{summary}\n\nAuto picks the first enabled and installed supported agent on each computer."
+                    "{}\n\n{}",
+                    ghostex_i18n::tr(summary),
+                    ghostex_i18n::tr(
+                        "Auto picks the first enabled and installed supported agent on each computer."
+                    )
                 )
             } else if is_custom {
                 format!(
-                    "{summary}\n\nCustom command runs Custom background command with the prompt on stdin."
+                    "{}\n\n{}",
+                    ghostex_i18n::tr(summary),
+                    ghostex_i18n::tr(
+                        "Custom command runs Custom background command with the prompt on stdin."
+                    )
                 )
             } else {
                 summary.to_string()
@@ -589,8 +657,9 @@ impl BackgroundModelTab {
                 agent != default_text(TITLE_AGENT) || !model.is_empty() || !effort.is_empty(),
             );
             if let Some(activity) = self.activity.as_ref() {
-                mode_spec = mode_spec.hint(format_activity_line(activity));
+                keep_answer(PAGE, None, "activity", activity.clone());
             }
+            mode_spec = mode_spec.hint(activity_hint(self.activity.as_ref(), self.activity_failed));
 
             let reset: PageAction<Self> = Rc::new(|page: &mut Self, _window, cx| {
                 page.test_result = None;
@@ -656,14 +725,20 @@ impl BackgroundModelTab {
 
                 let command = resolve_title_generation_command(&agent, &agents, &custom);
                 let preview = title_generation_preview(&agent, command.as_deref(), &model, &effort);
-                let model_description = format!("Command Ghostex sends:\n{preview}");
+                let model_description = ghostex_i18n::tr_args(
+                    "Command Ghostex sends:\n{preview}",
+                    &[("preview", &preview)],
+                );
 
                 let fallback_message = known
                     .as_ref()
                     .and_then(|label| label["fallback"]["message"].as_str().map(str::to_owned));
-                let warning = known
-                    .as_ref()
-                    .and_then(|label| label["warning"].as_str().map(str::to_owned));
+                // Before the answer by the same rule, so the row doesn't grow when it comes.
+                let warning = match &known {
+                    Some(label) => label["warning"].as_str().map(str::to_owned),
+                    None => heavy_pick_warning(&model, &effort)
+                        .map(|warning| ghostex_i18n::tr(warning).to_owned()),
+                };
 
                 let mut model_hints: Vec<String> = Vec::new();
                 if let Some(error) = self.picker_error.clone() {
@@ -686,6 +761,7 @@ impl BackgroundModelTab {
                 let params = json!({ "agent": agent, "model": model, "effort": effort });
                 let picker = self.picker.clone();
                 picker.update(cx, |field, _| {
+                    field.wait_for_label(label_coming);
                     field.sync(p, button_label, icon, params, false)
                 });
 
@@ -716,7 +792,12 @@ impl BackgroundModelTab {
                     .as_ref()
                     .and_then(|label| label["resolvedAgentName"].as_str())
                     .unwrap_or("First available agent");
-                let badge = resolved_agent_badge(p, resolved_id, resolved_name);
+                let badge = if label_coming {
+                    let likely = resolved_agent_badge(p, Some("claude"), "Claude Code");
+                    skeleton(p, likely).into_any_element()
+                } else {
+                    resolved_agent_badge(p, resolved_id, resolved_name)
+                };
 
                 let mut auto_spec = RowSpec::new("Model").dependent().description(
                     "Uses the first enabled and installed supported agent on each computer.",
@@ -779,8 +860,11 @@ impl BackgroundModelTab {
         let value = values.string(CUSTOM_COMMAND);
         let description = if ghostex_gx_core::title_command_runs_agy(&value) {
             format!(
-                "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer.\n\n{}",
-                ghostex_gx_core::TITLE_COMMAND_AGY_REFUSAL
+                "{}\n\n{}",
+                ghostex_i18n::tr(
+                    "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer."
+                ),
+                ghostex_i18n::tr(ghostex_gx_core::TITLE_COMMAND_AGY_REFUSAL)
             )
         } else {
             "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer."
@@ -989,5 +1073,53 @@ impl Render for BackgroundModelTab {
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &p, blocks, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::activity_hint;
+    use serde_json::json;
+
+    #[test]
+    fn the_mode_row_reads_only_until_the_answer() {
+        assert_eq!(activity_hint(None, false), "Reading…");
+        assert_eq!(activity_hint(None, true), "Can't be read right now");
+        let activity = json!({ "runsToday": 2 });
+        assert_eq!(
+            activity_hint(Some(&activity), false),
+            "2 runs today · No errors"
+        );
+    }
+
+    #[cfg(feature = "modal-demo-snapshot")]
+    #[gpui::test]
+    fn the_button_waits_for_its_label_on_the_first_visit_only(cx: &mut gpui::TestAppContext) {
+        use super::{BackgroundModelTab, pick_key};
+        use gpui::AppContext as _;
+        let (store, host) = super::super::sync::tests::settings(cx);
+        let cx = cx.add_empty_window();
+        let key = pick_key("claude", "haiku", "low");
+        let open = |cx: &mut gpui::VisualTestContext| {
+            let page = cx.update(|window, cx| {
+                cx.new(|cx| BackgroundModelTab::new(store.clone(), window, cx))
+            });
+            page.update(cx, |page, cx| page.ask_label("claude", "haiku", "low", cx));
+            page
+        };
+        let first = open(cx);
+        let waits = |page: &gpui::Entity<BackgroundModelTab>, cx: &mut gpui::VisualTestContext| {
+            page.read_with(cx, |page, _| page.label_coming(&key))
+        };
+        assert!(waits(&first, cx));
+        let (_, reply) = host
+            .borrow_mut()
+            .asked
+            .pop()
+            .expect("the label was asked for");
+        cx.update(|_, cx| reply(Ok(json!({ "label": "Claude Haiku Low" })), cx));
+        assert!(!waits(&first, cx));
+        let next = open(cx);
+        assert!(!waits(&next, cx));
     }
 }

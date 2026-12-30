@@ -1526,8 +1526,16 @@ impl NativeChatView {
         let (anchor, side) = on_screen(trigger, side, content_bounds.origin);
         // Menus are kept inside the chat itself. On the desktop it fills its own window, so this is
         // that window's content; in a page it is one pane beside the sidebar, and clamping to the
-        // page let a menu opened from the model pill cover the sidebar.
-        let view = self.bounds.get();
+        // page let a menu opened from the model pill cover the sidebar. A button in a panel beside
+        // the chat (Work, Session details) has the whole pane.
+        let chat_only = self.bounds.get();
+        let pane = self.session_details_pane_bounds().get();
+        let at = trigger.center();
+        let view = if !chat_only.contains(&at) && pane.contains(&at) {
+            pane
+        } else {
+            chat_only
+        };
         let source_bounds =
             if !within_window && view.size.width > px(0.0) && view.size.height > px(0.0) {
                 Bounds::new(content_bounds.origin + view.origin, view.size)

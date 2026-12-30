@@ -793,7 +793,7 @@ impl GhostexGpuiApp {
         match self.native_sidebar_chief_target(machine_id) {
             Ok(target) => Some(target),
             Err(()) => {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "That computer is not connected",
                     "",
@@ -841,7 +841,7 @@ impl GhostexGpuiApp {
                 let status = match status {
                     Ok(status) => status,
                     Err(error) => {
-                        app.dispatch_gpui_app_modal_toast(
+                        app.dispatch_gpui_sidebar_toast(
                             "warning",
                             "Ghostex AI isn't available",
                             &error.message,
@@ -886,7 +886,7 @@ impl GhostexGpuiApp {
                         }),
                 );
                 if items.len() == 1 {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "No agent can run Ghostex AI",
                         "Set up Claude, Codex or another coordinator agent in Settings > Agents first.",
@@ -978,9 +978,13 @@ impl GhostexGpuiApp {
         let mut computers: Vec<(String, String)> =
             crate::app::gx_chat::session_directory::ghostex_ai_computers()
                 .into_iter()
+                .filter(|computer| !computer.offline)
                 .map(|computer| (computer.machine_id, computer.name))
                 .collect();
         // `machine` leads, and is alone while no other computer has a Ghostex AI.
+        if computers.len() < 2 {
+            computers.clear();
+        }
         match computers.iter().position(|(id, _)| id == machine) {
             Some(at) => computers[..=at].rotate_right(1),
             None => computers.insert(0, (machine.to_string(), String::new())),
@@ -1031,7 +1035,7 @@ impl GhostexGpuiApp {
                         Ok(status) => app.remember_native_sidebar_chief_status(&asked, &status),
                         Err(error) => {
                             if own && !opened {
-                                app.dispatch_gpui_app_modal_toast(
+                                app.dispatch_gpui_sidebar_toast(
                                     "warning",
                                     "Earlier chats didn't load",
                                     &error.message,
@@ -1284,7 +1288,7 @@ impl GhostexGpuiApp {
                     ) {
                         return;
                     }
-                    app.dispatch_gpui_app_modal_toast("warning", failed, &error.message, cx);
+                    app.dispatch_gpui_sidebar_toast("warning", failed, &error.message, cx);
                 }
             });
         })

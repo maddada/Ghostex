@@ -284,7 +284,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// `createAppToastRequest(level, title, description)` on the app modal host.
+    /// Sidebar/create toast shown above the bottom of the sidebar
+    /// (CDXC:AppModal 2026-12-30 DECISION, Q3861-Q3865).
     pub(crate) fn gx_store_create_toast(
         &mut self,
         level: &str,
@@ -296,6 +297,6 @@ impl GhostexGpuiApp {
         if let Some(description) = description {
             request["description"] = json!(description);
         }
-        self.receive_gpui_app_toast_bridge_message(&request, cx);
+        self.receive_gpui_sidebar_toast_bridge_message(&request, cx);
     }
 }

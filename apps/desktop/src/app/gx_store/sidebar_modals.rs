@@ -87,7 +87,7 @@ impl GhostexGpuiApp {
                         "Its computer isn't connected. Reconnect it, then try again.",
                     )
                 };
-                self.dispatch_gpui_app_modal_toast("info", title, text, cx);
+                self.dispatch_gpui_sidebar_toast("info", title, text, cx);
             }
             return true;
         }

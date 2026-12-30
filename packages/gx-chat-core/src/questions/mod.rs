@@ -11,6 +11,7 @@ pub mod approval_text;
 pub mod approval_why;
 pub mod async_answers;
 pub mod async_controller;
+pub mod box_answers;
 pub mod content;
 pub mod dialog_rows;
 pub mod dictation;

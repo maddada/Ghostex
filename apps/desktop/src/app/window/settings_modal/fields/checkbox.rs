@@ -6,6 +6,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::controls::SwitchControl;
 use super::row::settings_icon;
+use super::steady::Off;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -90,22 +91,23 @@ pub(crate) fn small_switch_control<V: 'static>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_change: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> SwitchControl {
-    let press = (!disabled).then(|| {
-        bind_press(cx, move |this: &mut V, window, cx| {
+    let off = disabled.into();
+    let press = (!off.dimmed()).then(|| {
+        off.press(bind_press(cx, move |this: &mut V, window, cx| {
             on_change(this, !checked, window, cx);
-        })
+        }))
     });
     SwitchControl::new(
         id.into(),
         label.into(),
         checked,
         disabled_reason,
-        settings_small_switch(p, checked, disabled),
+        settings_small_switch(p, checked, off.dimmed()),
         press,
     )
 }
