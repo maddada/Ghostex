@@ -400,9 +400,9 @@ pub(crate) fn effort_slider(
                             return;
                         };
                         window.refresh();
-                        if current != Some(next) {
-                            set(next, false, window, cx);
-                        }
+                        // Also on the level the knob stood on: that can be one the owner only holds
+                        // (moved by a key, or for another model) and the chat doesn't run on yet.
+                        set(next, false, window, cx);
                     });
                 },
             )
