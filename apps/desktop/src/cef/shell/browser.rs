@@ -1187,6 +1187,12 @@ impl CefBrowser {
         }
     }
 
+    /// The address its main frame shows, as Chromium has it: a page cannot make this up.
+    pub fn main_frame_address(&self) -> Option<String> {
+        let frame = self.browser.borrow().main_frame()?;
+        Some(cef::CefString::from(&frame.url()).to_string())
+    }
+
     /// Whether it shows Chromium's error page instead of the page.
     pub fn page_load_failed(&self) -> bool {
         page_load_failed(self.identifier())

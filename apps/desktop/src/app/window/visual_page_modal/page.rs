@@ -27,6 +27,22 @@ pub(crate) fn page_id(url: &str) -> Option<String> {
         .then(|| id.to_ascii_lowercase())
 }
 
+/// The page a surface opened on `opened` shows now, by the address its browser gives: that page's
+/// id and its own address. `None` when it shows something else than a page of the same gxserver.
+///
+/// CDXC:PendingActions 2026-12-30 WHY:
+/// User: "I tried to send it by clicking Submit ... The button went away ... but I still can't submit. The page stays in my view." The page had been replaced by a newer version, and its "Open newest" had taken the window there; the window still held the id it was opened with, so Send on the newer version was dropped without a word and the answers were never stored. Every place that takes a page's Send now asks the browser which page it shows. The page's own word (`path`) is not enough: a page could name another one and have it answered in the user's name.
+pub(crate) fn page_shown(opened: &str, address: &str) -> Option<(String, String)> {
+    let at = |url: &str| {
+        let url = url.split(['?', '#']).next()?;
+        let (server, id) = url.trim_end_matches('/').rsplit_once("/visual/")?;
+        Some((server.to_ascii_lowercase(), id.to_string()))
+    };
+    let ((opened_on, was), (shown_on, _)) = (at(opened)?, at(address)?);
+    let id = page_id(address).filter(|_| opened_on == shown_on)?;
+    Some((id.clone(), opened.replacen(&was, &id, 1)))
+}
+
 /// In the address of a page opened from the notice about new answers to its share link: the page
 /// goes to them (`__showNew`, server/src/visual_pages/theme.rs).
 pub(crate) const NEW_ANSWERS_FRAGMENT: &str = "gx-answers=1";

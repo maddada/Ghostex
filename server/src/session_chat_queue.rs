@@ -890,6 +890,7 @@ pub fn handle_session_chat_queue_endpoint(
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             transaction.commit().map_err(sql_error)?;
             crate::session_chat_queue_attachments::remove(paths, &prompt_id);
+            crate::visual_pages::note_card_request_removed(paths, &prompt.text);
             let mut value = snapshot_value(&snapshot);
             insert_prompt(&mut value, &prompt);
             (value, true)
@@ -3064,10 +3065,30 @@ pub(crate) fn drop_queued_prompt(
     session_id: &str,
     prompt_id: &str,
 ) -> bool {
+    drop_prompt_in(paths, project_id, session_id, prompt_id, "queued")
+}
+
+/// Deletes a row the chat did not take ("Not sent"), because what it said is sent anew.
+pub(crate) fn drop_failed_prompt(
+    paths: &GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> bool {
+    drop_prompt_in(paths, project_id, session_id, prompt_id, "failed")
+}
+
+fn drop_prompt_in(
+    paths: &GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+    state: &str,
+) -> bool {
     let dropped = open_gxserver_database(paths).is_ok_and(|db| {
         with_write_tx(&db, |db| {
             let ok = read_prompt(db, project_id, session_id, prompt_id)
-                .is_ok_and(|prompt| prompt.state == "queued")
+                .is_ok_and(|prompt| prompt.state == state)
                 && remove_prompt(db, project_id, session_id, prompt_id).is_ok();
             Ok(ok)
         })

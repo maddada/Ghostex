@@ -601,7 +601,9 @@ fn push_state_script(
                 // A card sent on its own shows its own state (`sentCards`).
                 // A change request that failed is back in the page's change box (`changeUnsent`).
                 .filter(|(key, _)| {
-                    !super::cards::is_card_job(key) && !super::change_send::is_change_job(key)
+                    !super::cards::is_card_job(key)
+                        && !super::card_pages::is_job(key)
+                        && !super::change_send::is_change_job(key)
                 })
                 .filter_map(|(key, job)| {
                     job["failure"]
@@ -619,6 +621,10 @@ fn push_state_script(
                 state["deliveryPending"] = serde_json::Value::Bool(true);
             }
         }
+        // A page of any length takes single cards here (kit/send_one.js `anyCard`).
+        state["anyCard"] = serde_json::Value::Bool(true);
+        // The Live pages asked for from its cards (kit/card_page.js); there even when empty.
+        state[super::card_pages::RECORD_KEY] = super::card_pages::served(record);
         if let Some(cards) = super::cards::served_cards(record) {
             state["sentCards"] = cards;
         }
