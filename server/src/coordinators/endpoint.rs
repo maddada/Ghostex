@@ -733,6 +733,13 @@ pub fn handle_coordinator_endpoint(
             if let Some(item_ref) = auto_item_ref {
                 result["itemRef"] = json!(item_ref);
             }
+            if started && is_v2 {
+                if let Some(hint) =
+                    super::huge_prompt::start_split_hint(db, &coordinator_key, &result, params)
+                {
+                    result["splitHint"] = json!(hint);
+                }
+            }
             Ok(CoordinatorEndpointOutput {
                 result,
                 changed_sessions: vec![thread_key],

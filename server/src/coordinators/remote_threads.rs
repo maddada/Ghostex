@@ -883,6 +883,13 @@ pub fn handle_remote_thread_endpoint(
             if let Some(item_ref) = auto_item_ref {
                 result["itemRef"] = json!(item_ref);
             }
+            if started && super::v2_rollout::is_coordinator_v2(db, &coordinator) {
+                if let Some(hint) =
+                    super::huge_prompt::start_split_hint(db, &coordinator, &result, params)
+                {
+                    result["splitHint"] = json!(hint);
+                }
+            }
             Ok(RemoteThreadEndpointOutput {
                 result,
                 changed_coordinator: Some(coordinator),

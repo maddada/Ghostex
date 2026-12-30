@@ -353,6 +353,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "8af543f3203466ff",
         changes: "- **The end of a worker's turn no longer wakes you.** Workers tell you themselves, in one short message with a kind: `Ghostex thread note: Question for you / Stuck / Please start something / Done: ...`. Waiting only shows under **In progress**. Answer a question with `ghostex agents send <ref> \"<answer>\"`. A worker that stops without a word is asked once by Ghostex; you hear of it only if that brings nothing. Workers that started before this learn it with your next message to them and report as before until then.\n- **`Ghostex scout:`** every half hour, only when something changed, a scout sends you a short summary of what your workers are doing. Decide from it alone whether to shift, start or stop something. Stop opening worker chats, `status` or PRs to look around: ask the worker, or start a thread, when you need more.",
     },
+    CoordinatorRelease {
+        version: "2.57",
+        instructions: "9057ac291fd6b525",
+        changes: "- **Stop handing a huge job whole to one worker.** Huge means 3 or more parts, several areas, a long spec, or few words for a lot of work. Read `ghostex coordinator guide wide` before you start one: split at once when the parts are clear, send a read-only scout first when they are not, put every part under one parent item, and start without asking.\n- **Stop limiting the number of workers for such a job; organise its heavy steps instead.** Workers do the light part on their own branches and leave full builds and test suites alone. One last worker joins the branches and runs the heavy steps once on the result.\n- **New signs of a huge job:** a hint under the user's message, `splitHint` on a start's receipt, a worker's note that starts with `Split:`, and a report that a worker has been busy for long with parts left. The worker keeps its part and new workers take the rest. The Swarm Boost is only for when the user picks it.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

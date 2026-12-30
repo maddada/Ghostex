@@ -658,6 +658,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             if no_item {
                 body["noItem"] = json!(true);
             }
+            if read_only {
+                body["readOnly"] = json!(true);
+            }
             call_gxserver_rpc("/api/linkRemoteCoordinatorThread", &body, &local_flags)?
         }
         None => {
@@ -696,6 +699,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             }
             if no_item {
                 body["noItem"] = json!(true);
+            }
+            if read_only {
+                body["readOnly"] = json!(true);
             }
             call_gxserver_rpc("/api/linkCoordinatorThread", &body, &flags)?
         }
@@ -837,6 +843,10 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     if let Some(ref item_ref) = auto_item_ref {
         result["itemRef"] = json!(item_ref);
     }
+    // The user's huge request may have gone to this one worker (coordinators/huge_prompt.rs).
+    if let Some(hint) = linked.get("splitHint").and_then(Value::as_str) {
+        result["splitHint"] = json!(hint);
+    }
     if let Some(work) = &work_note {
         result["work"] = json!(work);
     }
@@ -872,7 +882,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         if status == "pending" {
             compact["note"] = json!(note);
         }
-        for key in ["account", "work", "itemRef", "card"] {
+        for key in ["account", "work", "itemRef", "card", "splitHint"] {
             if let Some(value) = result.get(key) {
                 compact[key] = value.clone();
             }

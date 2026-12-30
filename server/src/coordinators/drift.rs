@@ -279,7 +279,7 @@ pub(crate) fn newest_compaction_for_session(session: &Value) -> Option<String> {
 }
 
 /// `markdown` without its fenced code blocks.
-fn without_code(markdown: &str) -> String {
+pub(super) fn without_code(markdown: &str) -> String {
     let mut out = Vec::new();
     let mut fenced = false;
     for line in markdown.lines() {

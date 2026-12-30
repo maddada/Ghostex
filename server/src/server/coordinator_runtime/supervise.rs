@@ -110,6 +110,7 @@ pub(super) fn supervise(
         .retain(|key, _| open_keys.contains(key));
     memory.stalls.retain(|key, _| open_keys.contains(key));
     memory.idle_waits.retain(|key, _| open_keys.contains(key));
+    memory.long_tasks.retain(|key, _| open_keys.contains(key));
     memory
         .activity_read_at
         .retain(|key, _| open_keys.contains(key));
@@ -431,12 +432,31 @@ pub(super) fn supervise(
                 if !thread.observed_working {
                     let _ = set_thread_observed_working(db, &thread.project_id, &thread.session_id);
                 }
-                memory
+                let stalled = memory
                     .stalls
                     .entry(key.clone())
                     .or_insert_with(|| coordinators::StallWatch::resumed(&session, now))
                     .observe(&session, now)
-                    .map(|due| ReportKind::Stalled { due })
+                    .map(|due| ReportKind::Stalled { due });
+                let too_much = memory
+                    .long_tasks
+                    .entry(key.clone())
+                    .or_insert_with(|| coordinators::LongTaskWatch::new(now))
+                    .observe(now, || {
+                        if !coordinators::is_coordinator_v2(db, &coordinator_key) {
+                            return None;
+                        }
+                        let files = coordinators::files_changed(&key, &session);
+                        coordinators::parts_left(
+                            db,
+                            &coordinator_key,
+                            "",
+                            &key,
+                            &thread.task,
+                            files,
+                        )
+                    });
+                stalled.or(too_much.map(|due| ReportKind::LongTask { due }))
             }
             ThreadState::Waiting => {
                 memory.not_working_since.remove(&key);
