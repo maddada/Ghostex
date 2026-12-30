@@ -23,7 +23,8 @@ const MARK_GAP: f32 = 14.0;
 const TEXT_ROOM: f32 = 220.0;
 /// The same for a row without a price: a switch still fits beside it, a button goes under it.
 const TEXT_ROOM_ALONE: f32 = 150.0;
-/// The last control's place beside a price ("Paste Key…", or a ⋯ at its right end).
+/// The least width of the last control's place beside a price ("Paste Key…", or a ⋯ at its right
+/// end).
 const ACTION_WIDTH: f32 = 104.0;
 const PRICE_WIDTH: f32 = 150.0;
 
@@ -33,10 +34,10 @@ pub(crate) struct ServiceRow {
     name: AnyElement,
     info: Option<AnyElement>,
     status: Option<ListItemStatus>,
-    line: SharedString,
-    price: Option<(SharedString, SharedString)>,
+    line: AnyElement,
+    price: Option<(AnyElement, AnyElement)>,
     action: Option<AnyElement>,
-    action_stays: bool,
+    action_width: f32,
 }
 
 impl ServiceRow {
@@ -46,22 +47,29 @@ impl ServiceRow {
         name: impl IntoElement,
         line: impl Into<SharedString>,
     ) -> Self {
+        let line: SharedString = line.into();
         Self {
             id: id.into(),
             mark,
             name: name.into_any_element(),
             info: None,
             status: None,
-            line: line.into(),
+            line: ghostex_i18n::tr(&line).to_string().into_any_element(),
             price: None,
             action: None,
-            action_stays: false,
+            action_width: ACTION_WIDTH,
         }
     }
 
     /// The (i) beside the name.
     pub(crate) fn info(mut self, info: AnyElement) -> Self {
         self.info = Some(info);
+        self
+    }
+
+    /// Stands in place of the quiet line while that is still to come (fields/steady.rs).
+    pub(crate) fn line_to_come(mut self, line: AnyElement) -> Self {
+        self.line = line;
         self
     }
 
@@ -72,12 +80,8 @@ impl ServiceRow {
     }
 
     /// What one costs, and a second price under it.
-    pub(crate) fn price(
-        mut self,
-        price: impl Into<SharedString>,
-        under: impl Into<SharedString>,
-    ) -> Self {
-        self.price = Some((price.into(), under.into()));
+    pub(crate) fn price(mut self, price: impl IntoElement, under: impl IntoElement) -> Self {
+        self.price = Some((price.into_any_element(), under.into_any_element()));
         self
     }
 
@@ -88,9 +92,11 @@ impl ServiceRow {
         self
     }
 
-    /// The last control is as small as a ⋯: it always stays beside the price.
-    pub(crate) fn action_stays(mut self, stays: bool) -> Self {
-        self.action_stays = stays;
+    /// The widest last control any of the rows can have, in the app's language. A smaller one (a ⋯)
+    /// takes as much room, so the prices of all rows stand under each other, also in a narrow window
+    /// where the control goes under the price.
+    pub(crate) fn action_width(mut self, width: f32) -> Self {
+        self.action_width = width.max(ACTION_WIDTH);
         self
     }
 
@@ -128,15 +134,10 @@ impl ServiceRow {
                             .rounded_full()
                             .bg(hsla(status.dot_color(p)))
                     }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(ghostex_i18n::tr(&self.line).to_string()),
-                    ),
+                    .child(div().min_w_0().flex_1().child(self.line)),
             );
         let priced = self.price.is_some();
-        let action_stays = self.action_stays;
+        let action_width = self.action_width;
         let text_room = if priced { TEXT_ROOM } else { TEXT_ROOM_ALONE };
         let room = text_room + SERVICE_MARK + MARK_GAP;
         let price = self.price.map(|(price, under)| {
@@ -161,7 +162,7 @@ impl ServiceRow {
                 .flex_shrink_0()
                 .max_w_full()
                 .ml_auto()
-                .when(!action_stays, |this| this.flex_wrap())
+                .flex_wrap()
                 .items_center()
                 .justify_end()
                 .gap_x(px(14.0))
@@ -169,8 +170,7 @@ impl ServiceRow {
                 .children(price)
                 .children(self.action.map(|action| {
                     h_flex()
-                        .when(priced && action_stays, |this| this.w(px(ACTION_WIDTH)))
-                        .when(priced && !action_stays, |this| this.min_w(px(ACTION_WIDTH)))
+                        .when(priced, |this| this.min_w(px(action_width)))
                         .justify_end()
                         .gap(px(8.0))
                         .child(action)

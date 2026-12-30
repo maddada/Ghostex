@@ -403,6 +403,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/answerSettingsSyncOffer"
         | "/api/previewSettingsSync"
         | "/api/turnOnSettingsSync"
+        | "/api/stopSettingsSync"
         | "/api/restoreSettingsSyncBackup" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
@@ -516,6 +517,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/unpackChatMove"
         | "/api/finishChatMove"
         | "/api/cancelChatMove"
+        | "/api/coordinatorMove"
         | "/api/moveDraftSession"
         // CDXC:AgentBox 2026-10-01 WHY: same reasoning as switchDraftAgent above; where a draft
         // runs is decided by the daemon that owns the row and runs its CLI.
@@ -1231,7 +1233,14 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::media::READ_MEDIA_FILE_ENDPOINT
         | crate::media::READ_MEDIA_VOICE_SAMPLE_ENDPOINT
         | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
-        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
+        // The shape is only for the app on this computer.
+        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT | crate::media::READ_MEDIA_GEN_SHAPE_ENDPOINT => {
+            full_local(path)
+        }
+        // The Library (library/http.rs): the user's own apps on any of their devices; who else may
+        // read the list is decided there. Only the app on this computer hands a file in by path.
+        "/api/saveToLibrary" => full_local(path),
+        path if crate::library::is_library_endpoint(path) => remote_allowed(path),
         // Freefall (freefall/): local install/start/keys/state reporting stay FullLocal; remote
         // command/status (`/api/freefallCommand`) is RemoteAllowed so paired phones can drive and
         // watch Freefall while `owner_only` in server/security_gates.rs refuses agents and peers.
@@ -1313,6 +1322,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/listSavedSecrets"
         | "/api/describeSavedSecret"
         | "/api/readSecretProviders"
+        | "/api/readSecretShape"
         | "/api/saveSecretProvider"
         | "/api/removeSecretProvider"
         | "/api/checkSecretReference" => full_local(path),
@@ -1335,6 +1345,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readDictateEngine"
         | "/api/deleteOldSpeechModels"
         | "/api/skipDictationPolish" => remote_allowed(path),
+        // The desktop asks it by itself, only for its own page's skeletons.
+        "/api/readCoordinatorShape"
+        | "/api/readDevicesShape"
+        | "/api/readDictateShape"
+        | "/api/readVoiceAgentShape"
+        | crate::accounts::shape::ENDPOINT => full_local(path),
         /*
         CDXC:Connectors 2026-12-11 WHY:
         The Connectors Hub map is read-only and holds no secret (service names, which way each agent gets them, MCP server names and addresses without their query, headers or keys), and the user chose the map on the phone (Q1103 A), so every client may read it.
@@ -1538,6 +1554,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/appUpdateCheck"
         | "/api/appUpdateInstall"
         | "/api/appUpdateSetAuto"
+        | "/api/appUpdateReady"
         // Run in terminal types a command into a new terminal here, so it stays with the app update endpoints.
         | "/api/openShownCommandTerminal"
         // CDXC:Updates 2026-11-05 WHY: Settings > Updates can install the app's update (Update all ends with it), so it stays with the app update endpoints above.

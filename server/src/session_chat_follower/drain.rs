@@ -1,4 +1,5 @@
 use super::*;
+use crate::session_chat_one_read::OneRead;
 
 pub(crate) struct FollowerFileState {
     pub(super) incremental: SessionChatIncrementalState,
@@ -42,6 +43,43 @@ pub(crate) enum FollowerDrainOutcome {
         /// appended window (CDXC:AgentScreenDetection), for the notice card.
         api_refusal: Option<String>,
     },
+}
+
+type DrainedWindow = (FollowerFileState, FollowerDrainOutcome);
+/// Project, chat, transcript and how many rows.
+type WindowKey = (String, String, PathBuf, usize);
+type WindowReads = OneRead<WindowKey, std::sync::Mutex<Option<DrainedWindow>>>;
+
+/// The window reads that run now.
+fn window_reads() -> &'static WindowReads {
+    static READS: std::sync::OnceLock<WindowReads> = std::sync::OnceLock::new();
+    READS.get_or_init(OneRead::new)
+}
+
+/// `drain` for a chat's whole window, or the answer of the one that an earlier follower of this
+/// chat left running (CDXC:SessionChat 2026-12-29 in session_chat_one_read.rs). The state it leaves
+/// goes on from the end of the rows it read, so an older start only means more rows to append.
+/// `None` when the read panicked, `Some(None)` when the earlier follower, on its way out, took the
+/// answer first: there is nothing left to join then, and the caller reads again.
+pub(crate) async fn drain_window_once(
+    config: &SessionChatFollowerConfig,
+    path: PathBuf,
+    heartbeat: &SessionChatFollowerHeartbeat,
+    drain: impl FnOnce() -> DrainedWindow + Send + 'static,
+) -> Option<Option<DrainedWindow>> {
+    let key = (
+        config.project_id.clone(),
+        config.session_id.clone(),
+        path,
+        config.limit,
+    );
+    let read = window_reads().join_or_start(key, move || std::sync::Mutex::new(Some(drain())));
+    heartbeat.reading(read.progress());
+    let drained = read.answer().await?;
+    let mut drained = drained
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Some(drained.take())
 }
 
 /// Authoritative window read: the tail, plus whatever landed while it was being

@@ -33,7 +33,8 @@ use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette:
 #[cfg(not(ghostex_web))]
 use ghostex_pair_route::mesh::Listed;
 #[cfg(not(ghostex_web))]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(super) struct Remove {
     /// The saved entry, until it is forgotten.
@@ -136,7 +137,7 @@ impl What {
 #[cfg(not(ghostex_web))]
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(300);
 
-fn saved() -> Vec<Value> {
+pub(super) fn saved() -> Vec<Value> {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("remoteMachines")
@@ -459,7 +460,7 @@ impl GhostexGpuiApp {
             copy || (keys.nobodys(key, pinned) && !remove.ends(&keys, one))
         };
         let view = self.native_sidebar.checks.controls.view.as_ref();
-        view.and_then(|view| view.read(cx).computers_let_in())
+        view.and_then(|view| view.read(cx).computers_let_in_now())
             .into_iter()
             .flatten()
             .filter(|one| !one.legacy && may(one))
@@ -493,7 +494,7 @@ impl GhostexGpuiApp {
         }
         lines.extend(remove.kept.clone());
         let view = c.controls.view.as_ref();
-        let let_in = view.and_then(|view| view.read(cx).computers_let_in());
+        let let_in = view.and_then(|view| view.read(cx).computers_let_in_now());
         let keys = ComputerKeys::now();
         let its = |one: &LetIn| remove.ends(&keys, one);
         match &let_in {
@@ -677,9 +678,7 @@ impl GhostexGpuiApp {
             let _ = app.update(cx, |app, cx| {
                 let checks = &app.native_sidebar.checks;
                 if !checks.open || checks.drawn == drawn {
-                    app.dispatch_gpui_workspace_action_toast_with_details(
-                        level, &title, line, &details, cx,
-                    );
+                    app.dispatch_gpui_sidebar_toast_with_details(level, &title, line, &details, cx);
                 }
             });
         })
@@ -830,13 +829,13 @@ impl GhostexGpuiApp {
                 if stays.is_none() && remove.member.as_deref().is_some_and(|id| !there(id)) {
                     checks.removal = None;
                     checks.notice = Some(CHANGED_PLACE.into());
-                    checks.mesh.shown = Some(shown);
+                    checks.mesh.keep(shown);
                     app.say_if_unseen("warning", CHANGED_PLACE.into(), "", String::new(), cx);
                     return cx.notify();
                 }
                 let busy = checks.mesh.busy;
                 if !busy {
-                    checks.mesh.shown = Some(shown);
+                    checks.mesh.keep(shown);
                 }
                 let Some(remove) = checks.removal.as_mut() else {
                     return;
@@ -998,7 +997,7 @@ impl GhostexGpuiApp {
         }
         (remove.member, remove.stays) = (member, stays);
         if !checks.mesh.busy {
-            checks.mesh.shown = Some(now);
+            checks.mesh.keep(now);
         }
         Some(why)
     }
@@ -1062,6 +1061,7 @@ impl GhostexGpuiApp {
         if !checks.open {
             return;
         }
+        checks.removed = true;
         checks.notice = Some(if more.is_empty() {
             title
         } else {

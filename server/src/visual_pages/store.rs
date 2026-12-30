@@ -86,24 +86,25 @@ fn thumbnail_page_id(file_name: &str) -> Option<&str> {
     })
 }
 
-/// Hands every stored page's record to `each`, for a one-time count (achievements/past.rs).
+/// Hands every stored page's id and record to `each`: a one-time count (achievements/past.rs), and
+/// the Library's look for pages it doesn't have (library/pages.rs).
 pub(crate) fn each_page_record(
     gxserver_state_dir: &Path,
-    mut each: impl FnMut(&serde_json::Value),
+    mut each: impl FnMut(&str, &serde_json::Value),
 ) {
     let Ok(entries) = fs::read_dir(visual_pages_dir(gxserver_state_dir)) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.strip_suffix(".json").is_some_and(is_page_id) {
+        let Some(id) = name.strip_suffix(".json").filter(|id| is_page_id(id)) else {
             continue;
-        }
+        };
         if let Some(record) = fs::read(entry.path())
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         {
-            each(&record);
+            each(id, &record);
         }
     }
 }
@@ -347,6 +348,14 @@ pub(super) fn write_moved_page(
         }
         write_record(gxserver_state_dir, id, &record)?;
         super::gone::forget(gxserver_state_dir, id);
+        // Windows syncs only a file that is open for writing.
+        let mut open = fs::File::options();
+        for path in [html_path, record_path(gxserver_state_dir, id)] {
+            open.write(true).open(path)?.sync_all()?;
+        }
+        // And their names, which Windows keeps safe by itself.
+        #[cfg(not(windows))]
+        fs::File::open(&dir)?.sync_all()?;
     }
     if let Some(req_ms) = change_request_ms {
         super::user_actions::note_active_change_request(gxserver_state_dir, id, req_ms);
@@ -898,6 +907,40 @@ pub(super) fn store_composed_answers(
     let _guard = RECORD_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    store_composed_answers_locked(gxserver_state_dir, id, compose)
+}
+
+/// [`store_composed_answers`] for answers that `sent_from`, the version `id` replaced, handed on:
+/// that page is still open somewhere and shows them as sent. Both are written before anyone else
+/// can read or change either, so a second try from there finds them sent.
+pub(super) fn store_handed_on_answers(
+    gxserver_state_dir: &Path,
+    id: &str,
+    sent_from: &str,
+    compose: impl FnOnce(
+        &mut serde_json::Value,
+    ) -> Option<(serde_json::Value, Option<super::delivery::Delivery>)>,
+) -> Result<Option<serde_json::Value>, StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let stored = store_composed_answers_locked(gxserver_state_dir, id, compose)?;
+    if let Some(record) = &stored {
+        let answers = record["answers"].clone();
+        let _ =
+            store_composed_answers_locked(gxserver_state_dir, sent_from, |_| Some((answers, None)));
+    }
+    Ok(stored)
+}
+
+/// The write itself, with [`RECORD_WRITE_LOCK`] held by the caller.
+fn store_composed_answers_locked(
+    gxserver_state_dir: &Path,
+    id: &str,
+    compose: impl FnOnce(
+        &mut serde_json::Value,
+    ) -> Option<(serde_json::Value, Option<super::delivery::Delivery>)>,
+) -> Result<Option<serde_json::Value>, StoreAnswersError> {
     let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
     if let Some(answered_at) = record.get("answeredAt").and_then(serde_json::Value::as_str) {
         return Err(StoreAnswersError::AlreadyAnswered(answered_at.to_string()));
@@ -1023,6 +1066,10 @@ pub(super) fn update_answer_delivery(
     Ok(Some(delivery))
 }
 
+/// On a page whose draft was once saved or cleared without `editedAt`: the reader did something there,
+/// also when nothing else on the record shows it (draft_carry.rs `holds_own_edits`).
+pub(super) const DRAFT_UNDATED: &str = "draftUndated";
+
 /// Keeps what the reader has picked and written so far on the page's record, so closing and
 /// reopening the page (or a restart) brings it back; `null` forgets it. A page that was answered
 /// keeps its answers instead.
@@ -1067,6 +1114,7 @@ pub(super) fn store_draft(
         }
         None => {
             fields.remove("draftEditedAt");
+            fields.insert(DRAFT_UNDATED.to_string(), json!(true));
         }
     }
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;

@@ -124,6 +124,7 @@ export type GxserverEndpointPath =
   | '/api/unpackChatMove'
   | '/api/finishChatMove'
   | '/api/cancelChatMove'
+  | '/api/coordinatorMove'
   /**
    * CDXC:AgentBox 2026-10-01:
    * Reads, and with `runLocation` changes, where a DRAFT will run: this computer or an agentbox

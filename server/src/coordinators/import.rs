@@ -717,6 +717,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
             "Source and destination coordinators are the same session.",
         ));
     }
+    if !options.dry_run {
+        for key in [source_key, dest_key] {
+            crate::coordinator_move::refuse_away(db, key)?;
+        }
+    }
     let source_coord = read_coordinator(db, &source_key.0, &source_key.1)?.ok_or_else(|| {
         DomainStateError::not_found(format!(
             "Source session {} is not a coordinator.",

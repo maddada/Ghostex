@@ -87,6 +87,9 @@ pub struct SidebarView {
     /// Every group of the one list in its order, drawn or not (`merged_order.rs`); empty unless
     /// the list merges every computer's projects. A project drag there is computed against it.
     pub merged_project_rows: Vec<super::merged_order::MergedProjectRow>,
+    /// What Active projects reads of every computer's store, for the Unified sidebar, which has only
+    /// the views (`active_projects.rs`). Empty while Active projects is off.
+    pub active_facts: Arc<super::active_projects::ActiveFacts>,
 }
 
 /// One copy of a merged project: another computer's, or a second clone here
@@ -304,6 +307,18 @@ impl GroupView {
     /// the project is as they had it once it holds a second chat.
     pub fn is_folded(&self) -> bool {
         self.core.collapsed || self.nothing_to_unfold
+    }
+
+    /// Whether the group folds and unfolds, so Collapse All and Expand Previous can act on it.
+    ///
+    /// CDXC:Sidebar 2026-12-30 WHY:
+    /// Ghostex AI's group is in every list and never folds. Counted, it read as open for ever: with
+    /// every project folded by hand the button still said Collapse All and never opened them, and a
+    /// Space holding only Ghostex AI had a lit button that did nothing. The menu's cache asks this
+    /// too (gx_store/sidebar_snapshot.rs), or it would keep a row with the old icon.
+    pub fn can_fold(&self) -> bool {
+        let is_home = (self.core.project_context.as_ref()).is_some_and(|project| project.is_home);
+        !self.nothing_to_unfold && !is_home
     }
 }
 
@@ -1477,6 +1492,8 @@ pub struct SessionMenuFacts {
     /// A remote row publishes whether its machine can do these; a local daemon row always can.
     pub can_schedule_delayed_send: bool,
     pub can_toggle_close_after_done: bool,
+    /// Its main session's Side chats pill lists it; the session lists do not.
+    pub is_side_chat: bool,
 }
 
 /// The daemon's or the host's Delayed Send, as the row shows it.

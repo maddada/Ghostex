@@ -931,7 +931,7 @@ impl GhostexGpuiApp {
                 match self.gpui_remote_gxserver_request_target(machine_id) {
                     Some(target) => Some(target),
                     None => {
-                        self.dispatch_gpui_app_modal_toast(
+                        self.dispatch_gpui_sidebar_toast(
                             "warning",
                             "That computer is not connected",
                             "",
@@ -951,14 +951,14 @@ impl GhostexGpuiApp {
                 cx.spawn(async move |this, cx| {
                     let answer = gx_rpc(remote, "/api/resolveCoordinatorThread", params).await;
                     let _ = this.update(cx, |this, cx| match answer {
-                        Ok(_) if !resolved => this.dispatch_gpui_app_modal_toast(
+                        Ok(_) if !resolved => this.dispatch_gpui_sidebar_toast(
                             "info",
                             "Thread reopened",
                             "It is back under its coordinator, which hears from it again.",
                             cx,
                         ),
                         Ok(_) => {}
-                        Err(error) => this.dispatch_gpui_app_modal_toast(
+                        Err(error) => this.dispatch_gpui_sidebar_toast(
                             "warning",
                             match (resolved, error.code.as_deref()) {
                                 // gxserver marked it done; only closing its session failed.
@@ -1048,7 +1048,7 @@ impl GhostexGpuiApp {
                             }
                             Ok(_) => return,
                         };
-                        this.dispatch_gpui_app_modal_toast(
+                        this.dispatch_gpui_sidebar_toast(
                             "warning",
                             title,
                             problem,
@@ -1058,6 +1058,8 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
+            #[cfg(not(ghostex_web))]
+            Some("moveCoordinator") => self.open_move_coordinator(session, cx),
             // Lead links (server/src/agents/lead_links): Unlink from Lead on a linked session. Its row
             // and its lead's redraw from gxserver's presentation deltas.
             Some("unlinkLead") => {
@@ -1066,7 +1068,7 @@ impl GhostexGpuiApp {
                     let answer = gx_rpc(remote, "/api/leadLinks", params).await;
                     let _ = this.update(cx, |this, cx| {
                         if let Err(error) = answer {
-                            this.dispatch_gpui_app_modal_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Not unlinked",
                                 &error.message,

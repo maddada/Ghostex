@@ -1214,6 +1214,70 @@ pub(crate) fn plan_session(
             crate::session_chat_notice::parse_notice_reset_at(&notice, transcript_limit_at, now)
         })
         .flatten();
+    let limited_at =
+        transcript_limit_at.or_else(|| time(Some(&Value::from(notice.detected_at.as_str()))));
+    let old_resumed_limit = notice.kind == "usageLimit"
+        && recovery["status"].as_str() == Some("resumed")
+        && recovery["trigger"].as_str() == Some("usageLimit")
+        && time(recovery.get("lastAttemptAt")).is_some_and(|tried| {
+            transcript_limit_at.is_some_and(|at| at < tried)
+                && now - tried < chrono::Duration::minutes(10)
+        });
+    // Record live usage-limit refusals against the account actually running this session BEFORE
+    // `stays_stopped` returns early, so an account's real limit always beats an older,
+    // better-looking reading even when auto-switching is off or only one account is saved.
+    let running_id = super::session_identity::running_account_id(
+        &registry,
+        provider,
+        &session,
+        &state.paths.home_dir,
+    )
+    .map(str::to_string);
+    let mut refusal_recorded = false;
+    if notice.kind == "usageLimit"
+        && hub_id.is_none()
+        && !old_resumed_limit
+        && session
+            .pointer("/runtimeSettings/accountSwitchAttempt")
+            .is_none()
+    {
+        if let (Some(id), Some(at), Some(reset)) = (
+            running_id.as_deref(),
+            limited_at,
+            notice_reset.map(|reset| reset.at).filter(|at| *at > now),
+        ) {
+            // After a switch the notice of the account it left stays in sight for a while.
+            let since_switch = time(session.pointer("/runtimeSettings/accountSwitch/updatedAt"))
+                .is_none_or(|switched| at > switched);
+            if since_switch {
+                let notice_text = [
+                    Some(notice.title.as_str()),
+                    notice.detail.as_deref(),
+                    notice.details.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
+                refusal_recorded = super::live_usage::refused_with_notice(
+                    Some(state),
+                    provider,
+                    id,
+                    &model,
+                    &notice_text,
+                    at,
+                    reset,
+                );
+            }
+        }
+    }
+    let updated_snapshot;
+    let snapshot = if refusal_recorded {
+        updated_snapshot = state.accounts.snapshot();
+        &updated_snapshot
+    } else {
+        snapshot
+    };
     let stays_stopped = stays_stopped_at_limit(&registry, provider, &policy);
     let autopilot_reset_wait = notice.kind == "usageLimit"
         && hub_id.is_none()
@@ -1244,30 +1308,9 @@ pub(crate) fn plan_session(
     {
         return Ok(None);
     }
-    let limited_at =
-        transcript_limit_at.or_else(|| time(Some(&Value::from(notice.detected_at.as_str()))));
     // The limit stays in sight until the agent answers the Continue it was sent: not a new one.
-    if notice.kind == "usageLimit"
-        && recovery["status"].as_str() == Some("resumed")
-        && recovery["trigger"].as_str() == Some("usageLimit")
-        && time(recovery.get("lastAttemptAt")).is_some_and(|tried| {
-            transcript_limit_at.is_some_and(|at| at < tried)
-                && now - tried < chrono::Duration::minutes(10)
-        })
-    {
+    if old_resumed_limit {
         return Ok(None);
-    }
-    if let (Some(id), Some(at), Some(reset)) = (
-        current_id.as_deref(),
-        limited_at,
-        notice_reset.map(|reset| reset.at).filter(|at| *at > now),
-    ) {
-        // After a switch the notice of the account it left stays in sight for a while.
-        let since_switch = time(session.pointer("/runtimeSettings/accountSwitch/updatedAt"))
-            .is_none_or(|switched| at > switched);
-        if since_switch {
-            super::live_usage::refused(id, &model, at, reset);
-        }
     }
     let connection_error =
         notice.kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_STREAM_ERROR;
@@ -1648,7 +1691,7 @@ pub(crate) fn plan_session(
                     .iter()
                     .filter(|a| {
                         a.provider == provider
-                            && a.auto_switchable()
+                            && a.takes_chats()
                             && super::workspace_pool::in_pool(&a.id, workspace_pool.as_deref())
                     })
                     .map(|a| {
@@ -2081,7 +2124,7 @@ pub(super) fn ranked_in_pool<'a>(
         .iter()
         .filter(|a| {
             a.provider == provider
-                && a.auto_switchable()
+                && a.takes_chats()
                 && Some(a.id.as_str()) != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
         })
@@ -2256,7 +2299,10 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             &plan.session,
             prompt,
             &sender,
-            false,
+            crate::session_chat_queue::SessionChatQueueDeliveryOptions {
+                hold_when_composer_missing: false,
+                allow_paused: false,
+            },
         )
         .await
         .and_then(|d| {

@@ -411,7 +411,7 @@ export const storageCatalog = Object.freeze({
     objectCodec,
     {
       ...cache,
-      maxEntries: 24,
+      maxEntries: 200,
       maxBytes: 32 * MiB,
       maxAgeMs: 7 * day,
       retainedAt: (raw) => Number(JSON.parse(raw).savedAt),
@@ -597,6 +597,14 @@ export const storageCatalog = Object.freeze({
     'ghostex.visualPage.keptDraft.',
     objectCodec,
     { ...protectedDisk, maxEntryBytes: 4 * MiB, maxBytes: 32 * MiB, maxEntries: 500, maxAgeMs: 30 * day }
+  ),
+  reopenOpenReading: define(
+    'reopenOpenReading',
+    'Live page or Inbox card open in front when Ghostex closed, to reopen at the same spot on next start',
+    desktop + 'src/app/reopen_open_reading.rs',
+    'ghostex.reopenOpenReading',
+    objectCodec,
+    { maxEntryBytes: 256 * KiB, maxBytes: 256 * KiB, maxEntries: 4, maxAgeMs: 7 * day }
   ),
   pendingActions: define(
     'pendingActions',

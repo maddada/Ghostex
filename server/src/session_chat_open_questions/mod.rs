@@ -52,6 +52,24 @@ pub(crate) use answers_sent::{
 use stored::read_setting;
 pub(crate) use tag_question::chat_question;
 
+/// What a chat's row keeps about its questions and pages, by ids and tags that are the same
+/// wherever the chat is: a coordinator that moves to another computer keeps what the user put off,
+/// took off the list, opened, starred and answered. Its published pages are written anew there
+/// ([`note_moved_in_page`]).
+pub(crate) const KEPT_WITH_THE_CHAT: [&str; 11] = [
+    answers_sent::SENT_KEY,
+    withdrawn_tags::WITHDRAWN_TAGS_KEY,
+    starred_pages::STARRED_KEY,
+    taken_off::REMOVED_KEY,
+    taken_off::REMOVED_AT_KEY,
+    for_later::LATER_KEY,
+    for_later::LATER_UNTIL_KEY,
+    for_later::REMINDED_KEY,
+    opened_pages::OPENED_KEY,
+    opened_pages::OPENED_AT_KEY,
+    opened_pages::READ_PINGS_KEY,
+];
+
 mod answers_sent;
 
 mod stored;

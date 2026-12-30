@@ -9,8 +9,9 @@
 //! The row action and the page's controls keep separate job states, as their two React hooks do. Every request goes to the machine the page's machine picker shows (tabs/machine_picker.rs): this computer's gxserver, or a connected remote machine's through its tunnel.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, run_in_terminal_button,
-    settings_button_sized, settings_icon, settings_list_item, settings_text_width, tooltip_text,
+    ButtonSize, ButtonVariant, MenuRow, Off, ROW_PADDING_X, Wait, keep_answer,
+    run_in_terminal_button, settings_button_sized, settings_icon, settings_list_item,
+    settings_text_width, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -19,6 +20,7 @@ use super::icons;
 use super::logos::muted_fill;
 use super::roster::RowNote;
 use super::select::DropdownOption;
+use super::still;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, InteractiveElement as _, IntoElement,
@@ -131,9 +133,9 @@ impl CliMethod {
     /// `agentCliPrerequisiteSuffix`.
     pub(super) fn prerequisite_suffix(&self) -> Option<String> {
         match self.prerequisite.as_deref()? {
-            "node" => Some("installs Node.js first".into()),
-            "homebrew" => Some("installs Homebrew first".into()),
-            "mise" => Some("installs mise first".into()),
+            "node" => Some(ghostex_i18n::tr("installs Node.js first").into()),
+            "homebrew" => Some(ghostex_i18n::tr("installs Homebrew first").into()),
+            "mise" => Some(ghostex_i18n::tr("installs mise first").into()),
             "systemTools" => {
                 let tools: Vec<&str> = if self.system_tools.is_empty() {
                     vec!["curl"]
@@ -149,7 +151,10 @@ impl CliMethod {
                         })
                         .collect()
                 };
-                Some(format!("installs {} first", tools.join(", ")))
+                Some(ghostex_i18n::tr_args(
+                    "installs {tools} first",
+                    &[("tools", &tools.join(", "))],
+                ))
             }
             _ => None,
         }
@@ -227,9 +232,11 @@ pub(super) struct SwitchFields {
 impl SwitchFields {
     fn parse(value: &Value) -> Self {
         Self {
-            name: nonempty(value, "name").unwrap_or_else(|| "the agent".to_string()),
+            name: nonempty(value, "name")
+                .unwrap_or_else(|| ghostex_i18n::tr("the agent").to_string()),
             manager: nonempty(value, "manager").unwrap_or_else(|| "system".to_string()),
-            folder: nonempty(value, "folder").unwrap_or_else(|| "your home folder".to_string()),
+            folder: nonempty(value, "folder")
+                .unwrap_or_else(|| ghostex_i18n::tr("your home folder").to_string()),
         }
     }
 }
@@ -386,8 +393,13 @@ impl CliJob {
 pub(super) struct CliModel {
     /// `useAgentCliList`: every catalog agent's state from one `list` read.
     pub(super) list: HashMap<String, CliState>,
+    /// `list` was read on this visit; until then it is what was known last.
+    fresh: bool,
+    /// Since when that is waited for.
+    wait: Wait,
     /// Why the last `list` read failed (a remote machine not connected, or too old to answer).
     pub(super) list_error: Option<String>,
+    pub(super) list_reading: bool,
     list_seq: u64,
     jobs: HashMap<(CliSlot, String), CliJob>,
     seq: u64,
@@ -502,7 +514,9 @@ impl AgentsTab {
         {
             return;
         }
-        self.cli_job(CliSlot::Panel, agent_id);
+        // The details open with what the list knows and don't grow line by line.
+        let known = self.cli_row_state(agent_id);
+        self.cli_job(CliSlot::Panel, agent_id).state = known;
         self.cli_read(CliSlot::Panel, agent_id, cx);
     }
 
@@ -697,13 +711,16 @@ impl AgentsTab {
             self.cli_install_finished(
                 slot,
                 agent_id,
-                Some(format!(
-                    "No install method is available on {}. Follow the install docs.",
-                    if self.shown_machine.is_some() {
-                        self.cli_machine_label()
-                    } else {
-                        crate::host_name::local_computer_name()
-                    }
+                Some(ghostex_i18n::tr_args(
+                    "No install method is available on {computer}. Follow the install docs.",
+                    &[(
+                        "computer",
+                        &if self.shown_machine.is_some() {
+                            self.cli_machine_label()
+                        } else {
+                            crate::host_name::local_computer_name()
+                        },
+                    )],
                 )),
                 cx,
             );
@@ -787,7 +804,11 @@ impl AgentsTab {
         if !self.active || !self.cli_connected(cx) {
             return;
         }
+        if self.cli.list_seq == 0 {
+            self.cli.wait = Wait::begin(cx);
+        }
         self.cli.list_seq += 1;
+        self.cli.list_reading = true;
         let seq = self.cli.list_seq;
         self.cli_request(
             json!({ "action": "list" }),
@@ -795,16 +816,22 @@ impl AgentsTab {
                 if page.cli.list_seq != seq {
                     return;
                 }
+                page.cli.list_reading = false;
                 // Rows fall back to hook status on a failed list; the program row shows the error.
                 let value = match result {
                     Ok(value) => value,
                     Err(error) => {
                         page.cli.list_error = Some(error);
+                        // What was known from the last visit may no longer be so.
+                        if !page.cli.fresh {
+                            page.cli.list.clear();
+                        }
                         cx.notify();
                         return;
                     }
                 };
                 page.cli.list_error = None;
+                page.cli.fresh = true;
                 page.cli.list = value
                     .get("agents")
                     .and_then(Value::as_array)
@@ -818,6 +845,12 @@ impl AgentsTab {
                             .collect()
                     })
                     .unwrap_or_default();
+                keep_answer(
+                    still::PAGE,
+                    page.shown_machine.as_deref(),
+                    still::PROGRAMS,
+                    page.cli.list.clone(),
+                );
                 cx.notify();
             }),
             cx,
@@ -889,7 +922,10 @@ impl AgentsTab {
                     .and_then(CliState::default_install_method)
                     .map(CliMethod::tooltip)
                     .unwrap_or_else(|| {
-                        format!("Install {} with its official installer", definition.binary)
+                        ghostex_i18n::tr_args(
+                            "Install {binary} with its official installer",
+                            &[("binary", &definition.binary)],
+                        )
                     })
             });
             return Some(cli_titled_button(
@@ -903,6 +939,7 @@ impl AgentsTab {
                 },
                 icons::DOWNLOAD,
                 title,
+                false,
                 move |page: &mut Self, _window, cx| page.cli_install(CliSlot::Row, &agent, cx),
                 cx,
             ));
@@ -912,9 +949,9 @@ impl AgentsTab {
             .and_then(|state| state.path_directory.clone())
         {
             let title = error.clone().unwrap_or_else(|| {
-                format!(
-                    "Add {directory} to your PATH so new terminals find {}",
-                    definition.binary
+                ghostex_i18n::tr_args(
+                    "Add {directory} to your PATH so new terminals find {binary}",
+                    &[("directory", &directory), ("binary", &definition.binary)],
                 )
             });
             return Some(cli_titled_button(
@@ -923,6 +960,7 @@ impl AgentsTab {
                 "Add to PATH",
                 icons::DOWNLOAD,
                 title,
+                false,
                 move |page: &mut Self, _window, cx| {
                     page.cli_add_to_path(CliSlot::Row, &agent, true, cx)
                 },
@@ -934,15 +972,22 @@ impl AgentsTab {
         // A failed update is offered again even while nothing says which version is out.
         let update_failed = self.cli_update_failed(agent_id);
         let password_update = state.password_update();
+        // How it is updated may have changed since the last visit.
+        let job = self.cli.jobs.get(&(CliSlot::Row, agent_id.to_string()));
+        let known = self.cli.fresh || job.is_some_and(|job| job.state.is_some());
+        let waits = (self.cli.wait).off(known, self.cli.list_error.is_some(), cx);
         if !state.update_offered() && password_update.is_none() && !update_failed {
             return None;
         }
         let title = error.clone().unwrap_or_else(|| {
             let update = match &state.latest_version {
-                Some(latest) => format!("Update {} to {latest}.", definition.binary),
+                Some(latest) => ghostex_i18n::tr_args(
+                    "Update {binary} to {latest}.",
+                    &[("binary", &definition.binary), ("latest", &latest)],
+                ),
                 None => format!(
-                    "Update {}. {}",
-                    definition.binary,
+                    "{} {}",
+                    ghostex_i18n::tr_args("Update {name}.", &[("name", &definition.binary)]),
                     state.update_summary.clone().unwrap_or_default()
                 ),
             };
@@ -967,6 +1012,7 @@ impl AgentsTab {
                 "Try again",
                 icons::REFRESH,
                 title,
+                waits,
                 move |page: &mut Self, _window, cx| match &password_update {
                     Some(command_id) => page.cli_update_with_password(command_id, cx),
                     None => page.cli_retry_update(&agent, cx),
@@ -987,6 +1033,7 @@ impl AgentsTab {
                 "Update"
             },
             title,
+            waits,
             move |page: &mut Self, _window, cx| match &password_update {
                 Some(command_id) => page.cli_update_with_password(command_id, cx),
                 None => page.cli_start(CliSlot::Row, &agent, "update", &detected, cx),
@@ -1026,6 +1073,7 @@ impl AgentsTab {
             Some(number) => RowNote {
                 line: format!("{number} → {latest}"),
                 words,
+                ..RowNote::default()
             },
             None => words.into(),
         })
@@ -1082,6 +1130,8 @@ impl AgentsTab {
     ) -> Option<AnyElement> {
         let definition = cli_definition(agent_id)?;
         let state = self.cli_row_state(agent_id);
+        // Opened by what is wrong, they stay open while the page is.
+        self.program_details |= self.held.own_page.is_some() && missing;
         let details = self.program_details
             || missing
             || self.cli_update_failed(agent_id)
@@ -1142,6 +1192,7 @@ impl AgentsTab {
         let open = self.program_details;
         let mut menu = vec![
             MenuRow::action("Check again", move |page: &mut Self, cx| {
+                page.free_program_line();
                 page.cli_list_refresh(cx);
                 if page.program_details {
                     page.cli_refresh(CliSlot::Panel, &refresh_agent, cx);
@@ -1167,12 +1218,13 @@ impl AgentsTab {
             ));
         }
         let more = self.render_more_menu(p, &format!("program-{agent_id}"), "More", menu, cx);
+        let note = self.hold_program_line(p, note, state.is_some(), cx);
         let row = settings_list_item(
             p,
             None,
             None,
             title,
-            note.map(|note| div().child(tr_text(note)).into_any_element()),
+            note,
             Some(
                 h_flex()
                     .gap(px(10.0))
@@ -1320,25 +1372,32 @@ impl AgentsTab {
                 let mut text = state
                     .version
                     .clone()
-                    .unwrap_or_else(|| "Installed".to_string());
+                    .unwrap_or_else(|| ghostex_i18n::tr("Installed").to_string());
                 if state.update_available
                     && let Some(newer) = state.newer_release()
                 {
                     if state.update_held_back.is_some() {
-                        text.push_str(&format!(" · {newer} held back by mise"));
+                        text.push_str(&ghostex_i18n::tr_args(
+                            " · {newer} held back by mise",
+                            &[("newer", &newer)],
+                        ));
                     } else if state.latest_version.is_some() {
-                        text.push_str(&format!(" · {newer} available"));
+                        text.push_str(&ghostex_i18n::tr_args(
+                            " · {newer} available",
+                            &[("newer", &newer)],
+                        ));
                     } else {
                         text.push_str(&format!(" · {newer}"));
                     }
                 } else if state.update_checking {
-                    text.push_str(" · checking for updates…");
+                    text.push_str(" · ");
+                    text.push_str(ghostex_i18n::tr("checking for updates…"));
                 }
                 text
             }
-            Some(_) => "Not installed".to_string(),
-            None if loading => "Checking CLI…".to_string(),
-            None => "Not checked".to_string(),
+            Some(_) => ghostex_i18n::tr("Not installed").to_string(),
+            None if loading => ghostex_i18n::tr("Checking CLI…").to_string(),
+            None => ghostex_i18n::tr("Not checked").to_string(),
         };
         let mut status_line = status;
         if connected {
@@ -1354,7 +1413,7 @@ impl AgentsTab {
                 .text_size(px(12.0))
                 .line_height(px(16.0))
                 .text_color(hsla(color))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
                 .into_any_element()
         };
         let docs_url = definition.docs_url.clone();
@@ -1371,7 +1430,9 @@ impl AgentsTab {
                 .text_color(hsla(link_color))
                 .hover(|this| this.underline())
                 .role(gpui::Role::Link)
-                .aria_label("Install docs")
+                .aria_label(crate::app::window::native_modal_kit::tr_text(
+                    "Install docs",
+                ))
                 .on_press(cx, move |page, _window, cx| {
                     let url = url.clone();
                     page.store.update(cx, |store, cx| {
@@ -1477,10 +1538,7 @@ impl AgentsTab {
                             .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(hsla(muted))
-                            .child(format!(
-                                "New terminals will not find {}: {directory} is not on your PATH.",
-                                definition.binary
-                            )),
+                            .child(ghostex_i18n::tr_args("New terminals will not find {binary}: {directory} is not on your PATH.", &[("binary", &definition.binary), ("directory", &directory)])),
                     )
                     .child(settings_button_sized(
                         p,
@@ -1678,7 +1736,10 @@ impl AgentsTab {
         }
         if let Some(version_error) = state.as_ref().and_then(|state| state.version_error.clone()) {
             body = body.child(small(
-                format!("Version check failed: {version_error}"),
+                ghostex_i18n::tr_args(
+                    "Version check failed: {version_error}",
+                    &[("version_error", &version_error)],
+                ),
                 muted,
             ));
         }
@@ -1733,7 +1794,9 @@ impl AgentsTab {
                         .line_height(px(16.0))
                         .text_color(hsla(muted))
                         .role(gpui::Role::Button)
-                        .aria_label("Command output")
+                        .aria_label(crate::app::window::native_modal_kit::tr_text(
+                            "Command output",
+                        ))
                         .aria_expanded(output_open)
                         .on_press(cx, move |page, _window, cx| {
                             let job = page.cli_job(CliSlot::Panel, &toggle_agent);
@@ -1826,15 +1889,17 @@ fn cli_icon_button(
     id: SharedString,
     label: &'static str,
     icon: AnyElement,
-    disabled: bool,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let fills = neutral_button_fills(p.light);
     h_flex()
         .id(id)
         .role(gpui::Role::Button)
-        .aria_label(label)
+        .aria_label(crate::app::window::native_modal_kit::tr_text(label))
         .flex_shrink_0()
         .h(px(28.0))
         .pl(px(8.0))
@@ -1855,12 +1920,10 @@ fn cli_icon_button(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_press(cx, move |page, window, cx| {
-                    on_click(page, window, cx);
-                })
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .child(icon)
-        .child(label)
+        .child(crate::app::window::native_modal_kit::tr_text(label))
         .into_any_element()
 }
 
@@ -1884,9 +1947,12 @@ fn cli_quiet_link(
     id: SharedString,
     label: &'static str,
     title: String,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let fills = neutral_button_fills(p.light);
     let label = ghostex_i18n::tr(label);
     h_flex()
@@ -1902,18 +1968,19 @@ fn cli_quiet_link(
         .border_1()
         .border_color(transparent())
         .bg(hsla(fills.rest))
-        .cursor_pointer()
         .text_size(px(12.5))
         .line_height(px(16.0))
         .text_color(hsla(p.foreground))
         .whitespace_nowrap()
-        .hover(move |this| this.bg(hsla(fills.hover)))
-        .active(move |this| this.bg(hsla(fills.pressed)))
+        .when(disabled, |this| this.opacity(0.5))
         .when_some(button_tooltip(label, &tr_text(title), ""), |this, tip| {
             this.tooltip(tip)
         })
-        .on_press(cx, move |page, window, cx| {
-            on_click(page, window, cx);
+        .when(!disabled, |this| {
+            this.cursor_pointer()
+                .hover(move |this| this.bg(hsla(fills.hover)))
+                .active(move |this| this.bg(hsla(fills.pressed)))
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .child(settings_icon(icons::REFRESH, 14.0, p.foreground))
         .child(label)
@@ -1932,12 +1999,14 @@ pub(super) fn update_button_width(window: &Window) -> f32 {
 }
 
 /// A filled `size='sm'` action with a `title` (the Kit tooltip stands in for the native one).
+#[allow(clippy::too_many_arguments)]
 fn cli_titled_button(
     p: &SettingsPalette,
     id: SharedString,
     label: &'static str,
     icon: &'static str,
     title: String,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
@@ -1948,6 +2017,6 @@ fn cli_titled_button(
         .when_some(button_tooltip(label, &tr_text(title), ""), |this, tip| {
             this.tooltip(tip)
         })
-        .child(cli_icon_button(p, id, label, icon, false, on_click, cx))
+        .child(cli_icon_button(p, id, label, icon, disabled, on_click, cx))
         .into_any_element()
 }

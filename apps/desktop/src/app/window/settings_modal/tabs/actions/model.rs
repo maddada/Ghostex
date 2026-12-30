@@ -178,12 +178,12 @@ impl CommandButton {
     /// `getActionMeta`.
     pub(crate) fn meta(&self) -> String {
         let label = match self.action_type {
-            ActionType::Browser => "Browser",
-            ActionType::Terminal => "Terminal",
+            ActionType::Browser => ghostex_i18n::tr("Browser"),
+            ActionType::Terminal => ghostex_i18n::tr("Terminal"),
         };
         match self.target() {
             Some(target) => format!("{label} - {target}"),
-            None => format!("{label} - Not configured"),
+            None => ghostex_i18n::tr_args("{label} - Not configured", &[("label", &label)]),
         }
     }
 

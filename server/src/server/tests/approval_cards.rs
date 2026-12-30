@@ -6,7 +6,9 @@
 use super::limit_carry_on::Chat;
 use super::remote_thread_stall::{pass, remote_thread, Remote};
 use super::*;
-use crate::server::coordinator_remote_runtime::{recheck_cards, RemoteSupervisorMemory};
+use crate::server::coordinator_remote_runtime::{
+    recheck_cards, threads_with_changed_cards, RemoteSupervisorMemory,
+};
 use std::time::Duration;
 
 const CHANGED: &str = "The prompt changed before your answer arrived. Answer the one showing now.";
@@ -388,6 +390,47 @@ async fn a_card_answered_on_the_agents_computer_leaves_the_coordinators_one_at_o
         refusal.as_deref(),
         Some("That card changed before your answer arrived. Look at it again.")
     );
+    crate::connected_computers::tests::reset();
+}
+
+/// How many threads the quick look would give a whole pass now.
+async fn changed_cards(remote: &Remote) -> usize {
+    let state = remote.local.clone();
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&state.paths).unwrap();
+        let threads = crate::coordinators::list_remote_threads(&db).unwrap();
+        let computer = crate::connected_computers::find("S5r").unwrap();
+        threads_with_changed_cards(&computer, threads).len()
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unchanged_card_of_another_computer_starts_no_pass() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let remote = remote_thread("").await;
+    let memory = Arc::new(Mutex::new(RemoteSupervisorMemory::default()));
+    let (project, session) = remote.thread.clone();
+    store_card(
+        &remote.remote,
+        &project,
+        &session,
+        &approval("r1", "git push"),
+    );
+    assert_eq!(changed_cards(&remote).await, 1, "not shown here yet");
+    pass(&remote, &memory, 60_000_000).await;
+    for _ in 0..2 {
+        assert_eq!(changed_cards(&remote).await, 0);
+    }
+    store_card(
+        &remote.remote,
+        &project,
+        &session,
+        &approval("r2", "git push"),
+    );
+    assert_eq!(changed_cards(&remote).await, 1);
     crate::connected_computers::tests::reset();
 }
 

@@ -516,6 +516,17 @@ pub(super) async fn route_sessions_http(
             )
             .await
         }
+        // Move Coordinator…: a coordinator goes to another computer (coordinator_move/http.rs).
+        crate::coordinator_move::ENDPOINT => {
+            crate::coordinator_move::handle(
+                state.clone(),
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
+        }
         // Another agent takes over a chat that already has a conversation, in the same chat.
         "/api/switchChatAgent" => {
             crate::joined_chat::switch::handle_switch_chat_agent(
@@ -1693,7 +1704,9 @@ pub(super) async fn route_sessions_http(
                 )
             },
         ).await,
-        "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" => {
+        "/api/readCoordinatorSettings"
+        | "/api/readCoordinatorShape"
+        | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
             handle_domain_http(
                 state.clone(),

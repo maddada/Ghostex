@@ -148,7 +148,7 @@ fn account_email(account: &SavedAccount) -> Option<String> {
     match account.provider {
         Provider::Claude => crate::session_chat_notice::claude_slot_email(&account.selector)
             .or_else(|| Some(account.name.clone())),
-        Provider::Codex => Some(account.name.clone()),
+        Provider::Codex | Provider::Grok => Some(account.name.clone()),
     }
     .filter(|email| email.contains('@'))
 }
@@ -196,7 +196,7 @@ pub(crate) fn enrich_notice_in(
     ) else {
         return;
     };
-    let Some(provider) = crate::accounts::launch::provider(&project, &session) else {
+    let Some(provider) = crate::accounts::launch::account_provider(&project, &session) else {
         return;
     };
     let Some(account) = session_account_in(repository.db, provider, &session, home) else {
@@ -222,6 +222,7 @@ pub(crate) fn enrich_notice_in(
     let agent = match provider {
         Provider::Claude => "Claude Code",
         Provider::Codex => "Codex",
+        Provider::Grok => "Grok Build",
     };
     let name = card_name(&account);
     let running = SIGN_INS.lock().ok().and_then(|sign_ins| {
@@ -300,7 +301,7 @@ fn plan(state: &AppState, project_id: &str, session_id: &str) -> Result<Plan, Do
     let project = repository
         .get_project(project_id)?
         .ok_or_else(|| invalid("This session's project no longer exists."))?;
-    let provider = crate::accounts::launch::provider(&project, &session)
+    let provider = crate::accounts::launch::account_provider(&project, &session)
         .ok_or_else(|| invalid("This agent has no Ghostex account to sign in to."))?;
     let account =
         session_account_in(&db, provider, &session, &state.paths.home_dir).ok_or_else(|| {

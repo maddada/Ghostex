@@ -4,18 +4,20 @@
 //! at once and its login is copied at boot (D6).
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, MenuRow, MoreMenu, settings_button, settings_more_menu,
-    settings_section,
+    settings_section, skeleton_row,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::super::accounts::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
-use super::rows::{Line, Row, RowIcon, failed_row, plain_title, row_info};
+use super::last_answers::ACCOUNTS;
+use super::rows::{Line, Row, RowIcon, plain_title, row_info, stale_note, try_again_words};
 use super::{CloudBoxesTab, info_row};
 use ghostex_gx_protocol::cloud_box::{AgentLoginsResult, CloudAgentLogin, CloudAgentLoginState};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+    px,
 };
-use gpui_component::v_flex;
+use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 use std::time::Duration;
 
@@ -38,10 +40,17 @@ impl CloudBoxesTab {
             move |page, result, cx| {
                 page.cloud.busy.remove(&account_id);
                 match result.and_then(|value| {
-                    serde_json::from_value::<AgentLoginsResult>(value)
-                        .map_err(|error| format!("Unexpected answer: {error}"))
+                    serde_json::from_value::<AgentLoginsResult>(value).map_err(|error| {
+                        ghostex_i18n::tr_args(
+                            "Unexpected answer: {error}",
+                            &[("error", &error.to_string())],
+                        )
+                    })
                 }) {
-                    Ok(answer) => page.cloud.logins = Some(answer.logins),
+                    Ok(answer) => {
+                        page.cloud.logins = Some(answer.logins);
+                        page.cloud.overtake("agentLogins");
+                    }
                     Err(error) => {
                         let title = if allowed {
                             ghostex_i18n::tr("Couldn't allow the account on boxes")
@@ -93,7 +102,7 @@ impl CloudBoxesTab {
                         (Ok(_), Some(_)) => page.cloud.token_paste = None,
                         _ => {}
                     }
-                    page.load_cloud_logins(cx);
+                    page.read_after_change("agentLogins", cx);
                     cx.notify();
                 });
             },
@@ -115,28 +124,47 @@ impl CloudBoxesTab {
             return None;
         }
         let mut rows: Vec<AnyElement> = Vec::new();
-        match (self.cloud.logins.clone(), self.cloud.logins_error.clone()) {
-            (_, Some(error)) => rows.push(failed_row(
-                p,
-                "cloud-logins-error",
-                ICON_KEY,
-                "Accounts",
+        let mut stale = None;
+        // Without an account to show, the line under the page's title says it.
+        let known = self.cloud.logins.is_some();
+        let failed = (self.cloud.logins_error.as_ref())
+            .filter(|_| known)
+            .map(|error| {
                 ghostex_i18n::tr_args(
                     "Ghostex could not read your accounts: {error}",
-                    &[("error", &error)],
-                ),
-            )),
-            (None, None) => rows.push(info_row(
+                    &[("error", error)],
+                )
+            });
+        match (self.cloud.logins.clone(), failed) {
+            (None, _) if self.to_come("agentLogins", cx) => {
+                let count = self.rows_to_come(ACCOUNTS, 1, cx);
+                for index in 0..count {
+                    let row = self.likely_login_row(p, cx);
+                    rows.push(skeleton_row(p, index, row).into_any_element());
+                }
+                if count == 0 {
+                    rows.push(skeleton_row(p, 0, no_accounts_row(p)).into_any_element());
+                }
+            }
+            (None, _) => rows.push(info_row(
                 p,
                 "cloud-logins-loading",
                 None,
                 ICON_KEY,
                 "Accounts",
                 "",
-                Some("Reading your accounts…".to_string()),
+                Some(ghostex_i18n::tr("Server not reachable").to_string()),
                 Vec::new(),
             )),
-            (Some(logins), None) => {
+            (Some(logins), failed) => {
+                stale = failed.map(|why| {
+                    h_flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(stale_note(p, "cloud-logins-stale", why))
+                        .child(try_again_words(p, "cloud-logins-again", cx))
+                        .into_any_element()
+                });
                 let logins: Vec<CloudAgentLogin> = logins
                     .into_iter()
                     .filter(|login| match login.agent.as_str() {
@@ -146,24 +174,40 @@ impl CloudBoxesTab {
                     })
                     .collect();
                 if logins.is_empty() {
-                    rows.push(info_row(
-                        p,
-                        "cloud-logins-empty",
-                        None,
-                        ICON_KEY,
-                        "No Claude or Codex accounts",
-                        "Add an account in Settings › Accounts first; boxes use the accounts you allow here.",
-                        Some("Add one in Settings › Accounts".to_string()),
-                        Vec::new(),
-                    ));
+                    rows.push(no_accounts_row(p));
                 }
                 for login in logins {
                     rows.push(self.cloud_login_row(p, &login, window, cx));
                 }
             }
         }
-        settings_section(p, "Accounts your boxes may use", None, None, rows)
+        settings_section(p, "Accounts your boxes may use", None, stale, rows)
             .map(IntoElement::into_any_element)
+    }
+
+    /// A row with its likely content, which gives its skeleton the right size.
+    fn likely_login_row(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        let id = "cloud-login-to-come";
+        let allow = settings_button(
+            p,
+            id,
+            "Allow…",
+            None,
+            ButtonVariant::Outline,
+            false,
+            None,
+            |_: &mut Self, _, _| {},
+            cx,
+        );
+        Row {
+            id,
+            icon: RowIcon::Agent(Some("claude")),
+            title: plain_title("name"),
+            info: Some(row_info(p, id, "name")),
+            line: Line::new(ListItemStatus::Neutral, ghostex_i18n::tr("Not allowed")),
+            controls: vec![allow, div().size(px(32.0)).into_any_element()],
+        }
+        .render(p)
     }
 
     pub(super) fn cloud_login_row(
@@ -173,7 +217,9 @@ impl CloudBoxesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let held = self.cloud.held("agentLogins");
         let busy = self.cloud.busy.contains(&login.account_id);
+        let off = self.cloud.off("agentLogins", cx).or(busy);
         let agent = if login.agent == "codex" {
             "Codex"
         } else {
@@ -190,9 +236,10 @@ impl CloudBoxesTab {
             .as_deref()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%-d %b %Y")
-                    .to_string()
+                crate::app::window::settings_modal::fields::dates::date(
+                    at.with_timezone(&chrono::Local),
+                    "%-d %b %Y",
+                )
             });
         let (dot, state) = match &login.state {
             CloudAgentLoginState::Ready if removing => (
@@ -298,8 +345,8 @@ impl CloudBoxesTab {
                     } else {
                         ButtonVariant::Ghost
                     },
-                    busy,
-                    None,
+                    off,
+                    held.map(Into::into),
                     move |page: &mut Self, _window, cx| {
                         if ask {
                             page.cloud.removing_login = Some(id.clone());
@@ -343,8 +390,8 @@ impl CloudBoxesTab {
                     },
                     None,
                     ButtonVariant::Outline,
-                    busy || !self.rpc_available(cx),
-                    Some("Working…".into()),
+                    off.or(!self.rpc_available(cx)),
+                    Some(held.unwrap_or("Working…").into()),
                     move |page: &mut Self, _window, cx| page.set_agent_login(id.clone(), true, cx),
                     cx,
                 ));
@@ -352,7 +399,7 @@ impl CloudBoxesTab {
         }
         if may_paste {
             let id = account_id.clone();
-            let enabled = !busy && self.rpc_available(cx);
+            let off = off.or(!self.rpc_available(cx));
             controls.push(settings_more_menu(
                 self,
                 p,
@@ -366,7 +413,7 @@ impl CloudBoxesTab {
                     MenuRow::action_in("Paste a Token", move |page: &mut Self, window, cx| {
                         page.open_token_paste(id.clone(), window, cx)
                     })
-                    .enabled(enabled),
+                    .off(off),
                 ],
                 cx,
             ));
@@ -407,4 +454,17 @@ impl CloudBoxesTab {
             .children(form)
             .into_any_element()
     }
+}
+
+fn no_accounts_row(p: &SettingsPalette) -> AnyElement {
+    info_row(
+        p,
+        "cloud-logins-empty",
+        None,
+        ICON_KEY,
+        "No Claude or Codex accounts",
+        "Add an account in Settings › Accounts first; boxes use the accounts you allow here.",
+        Some("Add one in Settings › Accounts".to_string()),
+        Vec::new(),
+    )
 }

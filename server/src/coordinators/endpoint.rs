@@ -1452,7 +1452,8 @@ pub(super) fn apply_update(
                 for_release,
             });
         }
-        if memory.len() > COORDINATOR_MEMORY_MAX_NOTES {
+        // One that came from another computer can have more, and has to stay savable.
+        if memory.len() > COORDINATOR_MEMORY_MAX_NOTES.max(coordinator.memory.len()) {
             return Err(DomainStateError::bad_request(format!(
                 "Memory holds {COORDINATOR_MEMORY_MAX_NOTES} notes. Forget or merge old ones first."
             )));

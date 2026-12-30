@@ -135,14 +135,6 @@ pub(super) fn refresh_with_session(
     if is_coordinator {
         crate::session_chat_resources::backfill_threads(state, db, project_id, session_id);
     }
-    if turn_end.is_some() {
-        crate::visual_pages::clear_stale_change_requests_for_session(
-            state,
-            project_id,
-            session_id,
-            Some(chrono::Utc::now().timestamp_millis()),
-        );
-    }
     // Every form and page that still waits, before the ones that are only not counted (opened, asked
     // before the thread resolved) are left out of `open`: their For later marks are kept.
     let mut waiting_ids: HashSet<String> = HashSet::new();

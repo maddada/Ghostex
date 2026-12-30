@@ -631,9 +631,10 @@ impl SessionChatQueueRuntime {
         }
         // Hold queued messages (including coordinator thread reports) while a Terminal <-> Native
         // switch is cycling the provider so the scheduler never races a duplicate wake against it.
-        // The same while Retry starts a slow agent again.
+        // The same while Retry starts a slow agent again, or while a Native rewind is in flight.
         if crate::acp::channel::is_switching(project_id, session_id)
             || crate::session_chat_slow_start::retrying(project_id, session_id)
+            || crate::session_chat_rewind::rewind_in_flight(project_id, session_id)
         {
             self.reset_gate(key);
             self.restart_wait_clock(key);
@@ -674,6 +675,11 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
             let head = snapshot.deliverable_head();
+            if crate::session_chat_queue_hold::held(project_id, session_id) {
+                return head.map_or(Assessment::Skip, |head| {
+                    hold(head, asleep_wait_reason(Some(&session)))
+                });
+            }
             return match not_running_head(lifecycle.as_deref(), head) {
                 NotRunningHead::CheckWake(id) => {
                     if self.composer_holds.wake_check_due(key, id, now) {
@@ -1488,7 +1494,7 @@ fn not_running_head<'a>(
         Some(head) if head.startup_send => NotRunningHead::CheckWake(&head.id),
         Some(head)
             if lifecycle == Some("sleeping")
-                && crate::session_chat_send_wake::wakes_sleeping_session_for(&head.created_at) =>
+                && crate::session_chat_send_wake::prompt_wakes_sleeping_session(head) =>
         {
             NotRunningHead::HoldAndWake(&head.id)
         }

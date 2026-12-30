@@ -157,7 +157,7 @@ impl GhostexGpuiApp {
             crate::app::window_activation::bring_ghostex_forward_for_user(cx, "terminal link");
             window.activate_window();
             let notice = ghostex_gx_core::terminal_link_gone_notice();
-            self.dispatch_gpui_app_modal_toast("warning", &notice.title, &notice.description, cx);
+            self.dispatch_gpui_sidebar_toast("warning", &notice.title, &notice.description, cx);
             return true;
         }
         false
@@ -377,7 +377,7 @@ impl GhostexGpuiApp {
             && gpui_active_project_id_from_snapshot(snapshot)
                 .is_some_and(|id| id.starts_with("remote:"))
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Open Terminal unavailable",
                 "Open a local project or include a local folder in the terminal link.",
@@ -390,7 +390,7 @@ impl GhostexGpuiApp {
                 .map(|path| path.to_string_lossy().into_owned())
         });
         if cwd.is_none() && gpui_active_project_id_from_snapshot(snapshot).is_some() {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Open Terminal unavailable",
                 "The active project's folder is unavailable. Open a local project first.",
@@ -472,7 +472,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if missing_count > 0 {
-                    this.upsert_gpui_app_toast(
+                    this.upsert_gpui_sidebar_toast(
                         GpuiAppToast {
                             copy_text: None,
                             id: "gpui-os-integration-open-missing".to_string(),

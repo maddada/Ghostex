@@ -1,4 +1,7 @@
 use super::*;
+use crate::app::window::settings_modal::fields::steady::{unseen, waiting_bar};
+use std::collections::BTreeSet;
+
 /// CDXC:RemoteMachines 2026-12-13 DECISION:
 /// Use one mesh in Remote. Select a computer to inspect or edit it and drag one computer onto another to review a connection. This replaces the separate From and To columns in Device checks.
 pub(super) fn network(
@@ -57,6 +60,8 @@ pub(super) fn network(
                     .into(),
                     color: quiet,
                     highlighted: false,
+                    elsewhere: false,
+                    gone: false,
                 });
                 if let Some(id) = id {
                     servers.insert(id.to_owned(), index);
@@ -92,7 +97,7 @@ pub(super) fn network(
         });
         let known = sid.and_then(|id| servers.get(id).copied());
         let stale = checks.stale || checks.reports[*i].1.as_ref().is_ok_and(expired_report);
-        let (status, color) = state_label(r, stale);
+        let (status, color) = app.state_of(*i, r, stale);
         let b = known.or(matches).unwrap_or_else(|| {
             nodes.push(MeshNode {
                 name: device_name(r).to_owned(),
@@ -105,6 +110,8 @@ pub(super) fn network(
                 },
                 color: if *i == 0 { color } else { quiet },
                 highlighted: false,
+                elsewhere: *i != 0,
+                gone: false,
             });
             nodes.len() - 1
         });
@@ -149,12 +156,87 @@ pub(super) fn network(
         });
         *count += 1;
     }
-    let n = nodes.len();
-    if n == 0 {
+    if nodes.is_empty() {
         return div().into_any_element();
     }
+    // Every tile keeps the place it was first drawn in, whatever order the answers come in.
+    let stands = checks.map_stands.replace(true);
+    let mut from_others = checks.from_others.borrow_mut();
+    if !stands || checks.removed {
+        from_others.clear();
+    }
+    let mut keys: Vec<String> = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let named = |(key, _): &(String, String)| *key == node.name;
+            let key = node.machine.as_ref().or_else(|| identities.get(&index));
+            // It got its tile when only its name was known.
+            let key = key.filter(|_| !(node.elsewhere && from_others.iter().any(named)));
+            key.unwrap_or(&node.name).clone()
+        })
+        .collect();
+    let gone = {
+        let here = keys.iter().chain(identities.values());
+        no_longer_named(&from_others, &here.map(String::as_str).collect())
+    };
+    for (key, name) in gone {
+        nodes.push(MeshNode {
+            name,
+            machine: None,
+            selection: String::new(),
+            status: "No report".into(),
+            color: quiet,
+            highlighted: false,
+            elsewhere: true,
+            gone: true,
+        });
+        keys.push(key);
+    }
+    let mut order: Vec<(usize, usize)> = nodes
+        .iter()
+        .zip(&keys)
+        .enumerate()
+        .filter_map(|(index, (node, key))| {
+            if node.elsewhere {
+                if stands && held_back(checks, key) {
+                    return None;
+                }
+                if !from_others.iter().any(|(one, _)| one == key) {
+                    from_others.push((key.clone(), node.name.clone()));
+                }
+            }
+            Some((place_in(&checks.tile_order, key), index))
+        })
+        .collect();
+    drop(from_others);
+    order.sort_unstable();
+    let more = nodes.len() - order.len();
+    let mut moved = vec![None; nodes.len()];
+    let mut was: Vec<Option<MeshNode>> = nodes.into_iter().map(Some).collect();
+    let mut nodes = Vec::with_capacity(was.len());
+    for (index, (_, old)) in order.into_iter().enumerate() {
+        moved[old] = Some(index);
+        nodes.extend(was[old].take());
+    }
+    let lines: Vec<MeshLine> = lines
+        .into_iter()
+        .filter_map(|line| {
+            let (a, b) = moved[line.a].zip(moved[line.b])?;
+            Some(MeshLine { a, b, ..line })
+        })
+        .collect();
+    let lanes: BTreeMap<(usize, usize), usize> = lanes
+        .into_iter()
+        .filter_map(|((a, b), count)| {
+            let (a, b) = moved[a].zip(moved[b])?;
+            Some(((a.min(b), a.max(b)), count))
+        })
+        .collect();
+    let n = nodes.len();
     let available = computers(checks);
-    let can_drag = available.len() > 1 && !checks.busy;
+    let several = available.len() > 1;
+    let can_drag = several && !checks.busy;
     let eligible = |machine: &String| available.iter().any(|pc| &pc.id == machine);
     let link = if n == 3 && !lanes.contains_key(&(1, 2)) {
         nodes[1]
@@ -165,11 +247,7 @@ pub(super) fn network(
     } else {
         None
     };
-    let height = match n {
-        1 | 2 => MESH_H,
-        3 => 2. * MESH_H + 58.,
-        _ => (n.div_ceil(2) - 1) as f32 * MESH_STEP + MESH_H,
-    };
+    let height = mesh_height(n);
     let mut graph = div().relative().w_full().flex_none().h(px(height));
     if !lines.is_empty() {
         graph = mesh_arrows(graph, n, lines, lanes, cx);
@@ -180,7 +258,6 @@ pub(super) fn network(
         *names.entry(node.name.clone()).or_default() += 1;
     }
     for (index, node) in nodes.into_iter().enumerate() {
-        let (left, top) = mesh_position(index, n);
         let active = node.highlighted
             || selected == Some(node.selection.as_str())
             || (index == 0 && checks.pair.is_none() && selected.is_none());
@@ -191,75 +268,33 @@ pub(super) fn network(
         } else {
             node.name
         };
-        let icon = machine
-            .as_deref()
-            .and_then(|id| app.sidebar_machine_icon_asset(id))
-            .or_else(|| {
-                if index == 0 {
-                    crate::app::gx_chat::session_directory::this_computer_icon()
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
+        let status = tile_status(&node.status, node.color).into_any_element();
+        let mut tile = tile(
+            app,
+            index,
+            n,
+            active,
+            machine.as_deref(),
+            label.clone(),
+            status,
+        )
+        .aria_label(format!("{label} · {}", node.status));
         let drag = machine.filter(|id| can_drag && eligible(id));
-        let mut tile = v_flex()
-            .id(("mesh-node", index))
-            .role(gpui::Role::Button)
-            .aria_label(format!("{label} · {}", node.status))
-            .focusable()
-            .tab_stop(true)
-            .absolute()
-            .left(gpui::relative(left))
-            .top(px(top))
-            .w(gpui::relative(MESH_W))
-            .h(px(MESH_H))
-            .rounded(px(9.))
-            .border_1()
-            .border_color(if active {
-                ink
-            } else {
-                titlebar_popup_menu_border_color()
-            })
-            .focus_visible(move |s| s.border_color(ink))
-            .bg(card_fill())
-            .hover(move |s| s.border_color(quiet))
-            .justify_center()
-            .items_center()
-            .gap(px(4.))
-            .px(px(5.))
-            .cursor_pointer()
-            .child(super::super::computer_mark::computer_icon(
-                icon,
-                19.,
-                1.,
-                ink,
-                index == 0 && crate::app::gx_chat::session_directory::mark_this_computer(),
-                quiet,
-            ))
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(label.clone()),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(node.color)
-                    .child(crate::app::screenshot_mode::masked_string(
-                        ghostex_i18n::tr(&node.status).to_owned(),
-                    )),
-            )
-            .on_click(cx.listener(move |app, _, _, cx| {
-                cx.stop_propagation();
-                select_mesh_result(app, key.clone(), false, cx);
-            }));
+        // Nothing is known of it any more that a click could show.
+        tile = if node.gone {
+            tile.opacity(0.5)
+        } else {
+            tile.role(gpui::Role::Button)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |s| s.border_color(ink))
+                .hover(move |s| s.border_color(quiet))
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    select_mesh_result(app, key.clone(), false, cx);
+                }))
+        };
         if let Some(id) = drag {
             let target = id.clone();
             let generation = checks.generation;
@@ -324,10 +359,70 @@ pub(super) fn network(
         .flex_none()
         .gap(px(12.))
         .child(graph)
-        .when(can_drag, |map| {
-            map.child(muted("Drag one onto another to connect.").px(px(21.)))
+        // While a check runs the line stays, so the list under it does too.
+        .when(several, |map| {
+            let more = (more > 0).then(|| show_more(more, cx));
+            map.child(
+                h_flex()
+                    .relative()
+                    .w_full()
+                    .child(drag_line())
+                    .children(more),
+            )
         })
         .into_any_element()
+}
+
+/// Whether a computer that only another one knows waits, because the map stands without it. It
+/// comes with that one's answer, and one more tile would give every other a new place and push the
+/// list. It is there after [`show_more`], and when the page opens the next time.
+fn held_back(checks: &Checks, key: &str) -> bool {
+    !checks.tile_order.borrow().iter().any(|one| one == key)
+}
+
+/// The computers of `from_others` that aren't `here` any more: the one that knew them doesn't name
+/// them now, or doesn't answer. One tile fewer would give the others new places and pull the list up.
+fn no_longer_named(
+    from_others: &[(String, String)],
+    here: &BTreeSet<&str>,
+) -> Vec<(String, String)> {
+    from_others
+        .iter()
+        .filter(|(key, _)| !here.contains(key.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// Draws the map with the `count` computers that wait, at the right end of the line under it.
+fn show_more(count: usize, cx: &mut Context<GhostexGpuiApp>) -> gpui::Stateful<gpui::Div> {
+    let ink = titlebar_active_text_color();
+    let count = count.to_string();
+    let words = ghostex_i18n::tr_args("Show {count} more", &[("count", &count)]);
+    h_flex()
+        .id("mesh-show-more")
+        .role(gpui::Role::Button)
+        .aria_label(words.clone())
+        .focusable()
+        .tab_stop(true)
+        .absolute()
+        .right_0()
+        .top_0()
+        .px(px(4.))
+        .gap(px(4.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(ink.opacity(0.08)))
+        .focus_visible(move |s| s.bg(ink.opacity(0.12)))
+        .child(muted(words))
+        .child(titlebar_svg_icon(
+            "titlebar/chevron-down.svg",
+            13.,
+            ink.opacity(0.72),
+        ))
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.native_sidebar.checks.map_stands.set(false);
+            cx.notify();
+        }))
 }
 
 fn select_mesh_result(
@@ -376,6 +471,10 @@ struct MeshNode {
     status: String,
     color: gpui::Hsla,
     highlighted: bool,
+    /// Known only from what another computer said.
+    elsewhere: bool,
+    /// That one no longer says it.
+    gone: bool,
 }
 
 #[derive(Clone)]
@@ -409,6 +508,138 @@ struct MeshLine {
 const MESH_H: f32 = 82.;
 const MESH_STEP: f32 = 178.;
 const MESH_W: f32 = 0.33;
+
+fn mesh_height(n: usize) -> f32 {
+    match n {
+        1 | 2 => MESH_H,
+        3 => 2. * MESH_H + 58.,
+        _ => (n.div_ceil(2) - 1) as f32 * MESH_STEP + MESH_H,
+    }
+}
+
+fn drag_line() -> gpui::Div {
+    muted("Drag one onto another to connect.").px(px(21.))
+}
+
+/// The map while this computer's answer is still to come: the computers the app knows by itself, in the
+/// places they keep. What is known of each, and the lines between them, come with the answer.
+pub(super) fn waiting_map(checks: &Checks, app: &GhostexGpuiApp) -> AnyElement {
+    checks.map_stands.set(true);
+    let palette = SettingsPalette::resolve(&app.gpui_native_panel_palette());
+    let known = app.known_computers();
+    let n = known.len();
+    let mut map = div().relative().w_full().flex_none().h(px(mesh_height(n)));
+    for (index, one) in known.iter().enumerate() {
+        place_in(&checks.tile_order, &one.id);
+        let twice = known.iter().filter(|other| other.name == one.name).count() > 1;
+        let label = if twice {
+            format!("{} · {}", one.name, index + 1)
+        } else {
+            one.name.clone()
+        };
+        let quiet = titlebar_active_text_color().opacity(0.72);
+        let status = if index == 0 {
+            tile_status("This computer", quiet).into_any_element()
+        } else {
+            let bar = h_flex().absolute().inset_0().justify_center();
+            div()
+                .relative()
+                .w_full()
+                .child(unseen(tile_status("Connected", quiet)))
+                .child(bar.child(waiting_bar(&palette, 58., 12.)))
+                .into_any_element()
+        };
+        map = map.child(tile(
+            app,
+            index,
+            n,
+            index == 0,
+            Some(&one.id),
+            label,
+            status,
+        ));
+    }
+    v_flex()
+        .w_full()
+        .flex_none()
+        .gap(px(12.))
+        .child(map)
+        .when(n > 1, |map| map.child(drag_line()))
+        .into_any_element()
+}
+
+/// The tile of a computer at its place on the map of `n`.
+fn tile(
+    app: &GhostexGpuiApp,
+    index: usize,
+    n: usize,
+    active: bool,
+    machine: Option<&str>,
+    label: String,
+    status: AnyElement,
+) -> gpui::Stateful<gpui::Div> {
+    let ink = titlebar_active_text_color();
+    let (left, top) = mesh_position(index, n);
+    let icon = machine
+        .and_then(|id| app.sidebar_machine_icon_asset(id))
+        .or_else(|| {
+            if index == 0 {
+                crate::app::gx_chat::session_directory::this_computer_icon()
+            } else {
+                None
+            }
+        })
+        .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
+    v_flex()
+        .id(("mesh-node", index))
+        .absolute()
+        .left(gpui::relative(left))
+        .top(px(top))
+        .w(gpui::relative(MESH_W))
+        .h(px(MESH_H))
+        .rounded(px(9.))
+        .border_1()
+        .border_color(if active {
+            ink
+        } else {
+            titlebar_popup_menu_border_color()
+        })
+        .bg(card_fill())
+        .justify_center()
+        .items_center()
+        .gap(px(4.))
+        .px(px(5.))
+        .child(super::super::computer_mark::computer_icon(
+            icon,
+            19.,
+            1.,
+            ink,
+            index == 0 && crate::app::gx_chat::session_directory::mark_this_computer(),
+            ink.opacity(0.72),
+        ))
+        .child(
+            div()
+                .w_full()
+                .text_center()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(crate::app::screenshot_mode::masked_string(label)),
+        )
+        .child(status)
+}
+
+/// The line under the name on a tile.
+fn tile_status(status: &str, color: gpui::Hsla) -> gpui::Div {
+    div()
+        .w_full()
+        .text_center()
+        .truncate()
+        .text_size(px(12.))
+        .text_color(color)
+        .child(crate::app::screenshot_mode::masked_string(
+            ghostex_i18n::tr(status).to_owned(),
+        ))
+}
 
 fn mesh_position(index: usize, n: usize) -> (f32, f32) {
     if (n == 3 || n == 1) && index == 0 {
@@ -595,4 +826,42 @@ fn mesh_path(a: usize, b: usize, n: usize, w: f32, offset: f32) -> [(f32, f32); 
         (if x == u { u + bend } else { u - bend }, v),
         (u, v),
     ]
+}
+
+#[cfg(all(test, not(ghostex_web)))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_computer_that_nobody_names_any_more_keeps_a_tile_of_its_own() {
+        let from_others = [
+            ("S-desk".to_owned(), "Windows Desk".to_owned()),
+            ("S-mini".to_owned(), "Mac mini".to_owned()),
+        ];
+        let here = BTreeSet::from(["local", "S-mini"]);
+        assert_eq!(no_longer_named(&from_others, &here), from_others[..1]);
+    }
+
+    #[test]
+    fn a_computer_forgotten_since_the_last_visit_is_not_drawn_from_memory() {
+        let row = |id: &str| json!({ "id": id, "kind": "computer", "machineId": id });
+        let mut checks = Checks {
+            sources: vec![None, Some("pc".into()), Some("mini".into())],
+            reports: vec![
+                (
+                    "This computer".into(),
+                    Ok(json!({ "devices": [row("pc"), row("mini"), row("away")] })),
+                ),
+                ("PC".into(), Ok(json!({}))),
+                ("Mac mini".into(), Ok(json!({}))),
+            ],
+            ..Default::default()
+        };
+        drop_forgotten(&mut checks, &[json!({ "id": "mini" })]);
+        assert_eq!(checks.sources, [None, Some("mini".to_owned())]);
+        assert_eq!(checks.reports.len(), 2);
+        let own = checks.reports[0].1.as_ref().unwrap();
+        assert_eq!(own["devices"], json!([row("mini")]));
+    }
 }

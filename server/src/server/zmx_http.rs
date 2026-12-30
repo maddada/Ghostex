@@ -62,6 +62,7 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
     request_id: String,
     params: Map<String, Value>,
 ) -> RoutedResponse {
+    crate::session_chat_native_watch::before_start(state, &endpoint_path, &params);
     let db_result = if endpoint_path == "/api/createWorkspaceTerminal" {
         /*
         Concurrent Windows terminal clicks use independent gxserver SQLite
@@ -255,6 +256,17 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                             &lifecycle.project_id,
                             &lifecycle.session_id,
                             None,
+                        );
+                    } else if crate::session_chat_wake_recovery::wake_result_succeeded_cleanly(
+                        &output.result,
+                        &lifecycle.project_id,
+                        &lifecycle.session_id,
+                    ) {
+                        crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready_with_db(
+                            state,
+                            &db,
+                            &lifecycle.project_id,
+                            &lifecycle.session_id,
                         );
                     }
                 }
@@ -803,11 +815,15 @@ pub(crate) async fn handle_renderer_command_http(
             .get("patch")
             .and_then(Value::as_object)
             .map(|patch| {
-                crate::settings_agent_writable::refused_keys_for_caller(
+                let mut refused = crate::settings_agent_writable::refused_keys_for_caller(
                     patch,
                     is_user,
                     matches!(caller, crate::security::Principal::Device { .. }),
-                )
+                );
+                refused.extend(crate::settings_agent_writable::sync_switches_refused(
+                    state, patch, is_user,
+                ));
+                refused
             })
             .unwrap_or_default();
         if !refused.is_empty() {
@@ -831,6 +847,16 @@ pub(crate) async fn handle_renderer_command_http(
                 StatusCode::FORBIDDEN,
                 rpc_error("forbidden", message, Some(request_id)),
             );
+        }
+        // A Sync switch goes on only once what it changes was seen (settings_sync/not_seen.rs).
+        if let Some(Value::Object(patch)) = payload.get("patch").cloned() {
+            let state = state.clone();
+            let looked = crate::server::blocking_section(move || {
+                crate::settings_sync::look_before_saving(&state, &patch)
+            });
+            if let Err(error) = looked.await {
+                return domain_error_response(endpoint_path, request_id, error);
+            }
         }
     }
     let timeout_ms = match normalize_renderer_command_timeout_ms(params.get("timeoutMs")) {

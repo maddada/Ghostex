@@ -1104,6 +1104,11 @@ pub(crate) fn run_ready_queued_conversions(
             let _ = cancel_v2_upgrade(db, &key);
             continue;
         }
+        // Stopped for its move to another computer it is idle too, and its successor here would be
+        // a second one beside the one there.
+        if crate::coordinator_move::refuse_away(db, &key).is_err() {
+            continue;
+        }
         if !coordinator_idle_state(db, repository, &key).idle {
             continue;
         }
@@ -1513,7 +1518,6 @@ impl Allowed {
     }
 
     /// Whether a chat made from `create_params` does nothing unasked that one with this asked for.
-    #[allow(dead_code)]
     pub(crate) fn lets_start(
         self,
         db: &Connection,

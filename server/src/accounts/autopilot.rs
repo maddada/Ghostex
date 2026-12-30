@@ -195,7 +195,7 @@ pub(super) fn provider_has_eligible_room_for_model_in_pool(
     }
     saved
         .into_iter()
-        .filter(|account| account.auto_switchable())
+        .filter(|account| account.takes_chats())
         .any(|saved| {
             snapshot.accounts.iter().any(|discovered| {
                 super::endpoint::account_id(discovered) == saved.id && has_window_room(discovered)
@@ -275,7 +275,7 @@ fn untracked_at_limit(agent: &str, model: Option<&str>, now_ms: i64) -> bool {
 /// Whether an agent has room to start or wake on, for `model` when known.
 ///
 /// Claude and Codex: an eligible auto-switchable account with room: no saved account at all (it
-/// runs on the plain login), or an `auto_switchable()` ready one with every usage window that
+/// runs on the plain login), or a `takes_chats()` ready one with every usage window that
 /// applies to `model` under its limit. Never counts manual-only or disabled accounts. Every other
 /// agent: unless it was seen at its usage limit on that model and the limit has not reset
 /// ([`note_untracked_limit`]).
@@ -381,7 +381,7 @@ fn eligible_accounts<'a>(
         .filter(|account| {
             saved.is_empty()
                 || saved.iter().any(|saved| {
-                    saved.auto_switchable() && super::endpoint::account_id(account) == saved.id
+                    saved.takes_chats() && super::endpoint::account_id(account) == saved.id
                 })
         })
         .collect()

@@ -74,6 +74,8 @@ impl GhostexGpuiApp {
             while let Some(said) = said.next().await {
                 let ask = match said["phase"].as_str() {
                     Some("pending") => PageAsk::OnItsWay,
+                    // Some of its questions still wait for the reader, so it stays with those.
+                    Some("settled") if said["leftOpen"] == true => PageAsk::NotSent,
                     Some("settled") => PageAsk::Taken,
                     Some("failed") => PageAsk::NotSent,
                     _ => continue,
@@ -241,6 +243,15 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> Option<bool> {
         self.live_page_types(window, cx).then_some(false)
+    }
+
+    /// A page in a frame shows nothing large (page_script.js runs only in a page of its own).
+    pub(super) fn leave_past_preview(
+        &mut self,
+        cx: &mut Context<Self>,
+        leave: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        leave(self, cx);
     }
 
     pub(super) fn live_page_types(&self, window: &Window, cx: &gpui::App) -> bool {

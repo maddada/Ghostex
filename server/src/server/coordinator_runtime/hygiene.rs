@@ -39,9 +39,15 @@ pub(super) fn run_coordinator_hygiene_sweep(
     let now_iso = crate::presentation::now_iso();
     let open_cloud_runs = crate::cloud_boxes::open_cloud_runs_for_db(db);
     let mut changed_sessions = Vec::new();
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return changed_sessions;
+    };
     if let Ok(records) = coordinators::list_coordinators(db) {
         for coord in records {
             let key = coord.key();
+            if on_their_way.contains(&key) {
+                continue;
+            }
             let _ = coordinators::prune(db, &key);
             // `read_coordinator` / `list_coordinators` already drops expired `--until` /
             // `--for-release` entries in memory; persist the pruned list if stored JSON still

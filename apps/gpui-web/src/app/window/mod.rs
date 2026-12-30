@@ -140,3 +140,8 @@ pub(crate) const CONNECT_DEVICE_MODAL_INITIAL_HEIGHT: f32 = 560.0;
 /// which [`crate::app::GpuiAppModalKind`] names; only the desktop app opens that window.
 pub(crate) const MAIN_COMPUTER_MODAL_WIDTH: f32 = 440.0;
 pub(crate) const MAIN_COMPUTER_MODAL_INITIAL_HEIGHT: f32 = 320.0;
+
+/// The Move Coordinator window's size (`window/move_coordinator_modal.rs` on the desktop), named
+/// the same way; a page is connected to its own computer only, so it moves none.
+pub(crate) const MOVE_COORDINATOR_MODAL_WIDTH: f32 = 440.0;
+pub(crate) const MOVE_COORDINATOR_MODAL_INITIAL_HEIGHT: f32 = 340.0;

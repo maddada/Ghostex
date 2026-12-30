@@ -200,6 +200,9 @@ pub struct SidebarWorkspace {
     /// (issue #2274). Absent from an older gxserver and ignored by older clients.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_account_ids: Vec<String>,
+    /// The saved Grok Build accounts this workspace's agents may launch with, as those of Codex.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grok_account_ids: Vec<String>,
     /// The remote computer id where this workspace's instructions, accounts and claude.ai
     /// connectors live; absent means this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]

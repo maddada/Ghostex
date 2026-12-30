@@ -1372,8 +1372,14 @@ fn this_computer_code(
     state: &AppState,
     peer_key: &str,
 ) -> std::result::Result<ConnectBackCode, String> {
+    let deadline = Instant::now() + DOOR_READY_TIMEOUT;
     crate::tailcat::hold_tailcat_pairing_window_open(&state.paths, &state.tailcat_runtime);
-    let _ = state.tailcat_runtime.wait_for_open_door(DOOR_READY_TIMEOUT);
+    let _ = state
+        .tailcat_runtime
+        .wait_for_open_door(deadline.saturating_duration_since(Instant::now()));
+    state
+        .tailcat_runtime
+        .wait_for_public_address(deadline.saturating_duration_since(Instant::now()));
     let status =
         crate::tailcat::read_tailcat_status_payload_for_paths(&state.paths, &state.tailcat_runtime);
     let address = super::easy_connect_addresses::public_pairing_address(&status).ok_or_else(|| {
@@ -1584,7 +1590,7 @@ fn this_name() -> String {
 }
 
 /// Every server link here, both ways, by the other computer's server id.
-fn list(state: &AppState) -> Value {
+pub(super) fn list(state: &AppState) -> Value {
     let file = links::read(&state.paths);
     let mut rows: Vec<Value> = Vec::new();
     let mut seen: Vec<String> = Vec::new();

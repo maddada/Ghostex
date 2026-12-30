@@ -173,7 +173,12 @@ fn publish_line(payload_path: &Path, line: Option<String>, started: u64) {
         .and_then(|meta| meta.modified())
         .ok()
         .map(|modified| modified + Duration::from_millis(1));
-    let _ = super::statusline::store_statusline_payload(payload_path, &payload, dated);
+    let _ = super::statusline::store_statusline_payload(
+        payload_path,
+        &payload,
+        stored.account_id.as_deref(),
+        dated,
+    );
 }
 
 /// The first line `command` prints with `input` on stdin, its styles as canonical SGR

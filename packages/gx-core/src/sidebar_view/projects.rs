@@ -257,7 +257,7 @@ fn is_project_icon_data_url(value: &str) -> bool {
 }
 
 /// `normalizeGpuiSidebarWorktreeMetadata`: every field is required.
-fn normalize_worktree(worktree: Option<&Value>) -> Option<WorktreeView> {
+pub(super) fn normalize_worktree(worktree: Option<&Value>) -> Option<WorktreeView> {
     Some(WorktreeView {
         branch: string_field(worktree, "branch")?,
         name: string_field(worktree, "name")?,

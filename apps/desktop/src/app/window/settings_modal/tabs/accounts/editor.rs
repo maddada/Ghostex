@@ -15,9 +15,10 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    FieldStates, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
+    FieldStates, Off, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
     setting_row, settings_icon, settings_list_item, settings_section, settings_select,
-    settings_sized_button, settings_text_input, switch_control, tooltip_text,
+    settings_sized_button, settings_text_input, settings_text_input_with_disabled, switch_control,
+    tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, helper_label, normalize_account_indicator_input};
@@ -32,7 +33,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The width of every text field and menu in the detail pane.
 pub(crate) const DETAIL_CONTROL_WIDTH: f32 = 194.0;
@@ -47,6 +48,8 @@ pub(crate) struct EditorDraft {
     /// that updates the account's name doesn't make an unedited draft look edited on commit.
     pub(crate) saved_name: String,
     pub(crate) indicator: String,
+    /// The same for the badge.
+    pub(crate) saved_indicator: String,
     pub(crate) remove: bool,
     pub(crate) advanced: bool,
     pub(super) editing: bool,
@@ -54,32 +57,78 @@ pub(crate) struct EditorDraft {
     pub(super) reset_busy: bool,
     pub(super) reset_notice: Option<String>,
     pub(crate) swap_target: String,
+    /// Keep its chats apart waits for an answer: on or off, and how many chats run (workspace.rs).
+    pub(super) apart_waits: Option<(bool, u64)>,
+}
+
+impl EditorDraft {
+    pub(super) fn new(account: &Account) -> Self {
+        Self {
+            name: account.name(),
+            saved_name: account.name(),
+            indicator: account.indicator(),
+            saved_indicator: account.indicator(),
+            remove: false,
+            advanced: false,
+            editing: false,
+            confirm_reset: None,
+            reset_busy: false,
+            reset_notice: None,
+            swap_target: String::new(),
+            apart_waits: None,
+        }
+    }
+
+    /// Takes what is saved now where the user changed nothing.
+    fn follow(&mut self, account: &Account) {
+        let name = account.name();
+        if !self.name_edited() {
+            self.name = name.clone();
+        }
+        self.saved_name = name;
+        let indicator = account.indicator();
+        if self.indicator == self.saved_indicator {
+            self.indicator = indicator.clone();
+        }
+        self.saved_indicator = indicator;
+    }
+
+    fn name_edited(&self) -> bool {
+        self.name.trim() != self.saved_name.trim()
+    }
+
+    /// What saves the name and badge the user changed on `account`, `None` when nothing did.
+    fn update(&self, account: &Account) -> Option<Value> {
+        let name =
+            Some(self.name.trim()).filter(|name| self.name_edited() && *name != account.name());
+        let indicator = Some(&self.indicator).filter(|indicator| {
+            **indicator != self.saved_indicator && **indicator != account.indicator()
+        });
+        if name.is_none() && indicator.is_none() {
+            return None;
+        }
+        // gxserver wants the name, the colour and the switching with every update.
+        let mut params = json!({
+            "operation": "update",
+            "id": account.id(),
+            "name": name.map_or_else(|| account.name(), str::to_string),
+            "color": account.color(),
+            "eligible": account.eligible(),
+        });
+        if let Some(indicator) = indicator {
+            params["indicator"] = json!(indicator);
+        }
+        Some(params)
+    }
 }
 
 impl AccountsTab {
     pub(crate) fn editor_draft(&mut self, account: &Account) -> EditorDraft {
-        let current = account.name();
         let draft = self
             .editors
             .entry(account.id())
-            .or_insert_with(|| EditorDraft {
-                name: current.clone(),
-                saved_name: current.clone(),
-                indicator: account.indicator(),
-                remove: false,
-                advanced: false,
-                editing: false,
-                confirm_reset: None,
-                reset_busy: false,
-                reset_notice: None,
-                swap_target: String::new(),
-            });
-        if draft.saved_name != current {
-            if draft.name.trim() == draft.saved_name.trim() {
-                draft.name = current.clone();
-            }
-            draft.saved_name = current;
-        }
+            .or_insert_with(|| EditorDraft::new(account));
+        draft.follow(account);
         draft.clone()
     }
 
@@ -95,49 +144,35 @@ impl AccountsTab {
         }
     }
 
-    /// Saves the pane's name and badge when they differ from the saved
-    /// account. A blank name goes back to the saved one instead.
+    /// Saves the pane's name and badge when the user changed them. A blank name goes back to the
+    /// saved one instead. Nothing is saved from accounts this visit hasn't read.
     pub(crate) fn commit_editor(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(draft) = self.editors.get(id).cloned() else {
             return;
         };
-        let Some(account) = self.client.read(cx).data.as_ref().and_then(|data| {
-            data.accounts()
-                .into_iter()
-                .find(|account| account.id() == id)
-        }) else {
+        let client = self.client.read(cx);
+        let Some(account) = client
+            .data
+            .as_ref()
+            .filter(|_| client.answered)
+            .and_then(|data| {
+                data.accounts()
+                    .into_iter()
+                    .find(|account| account.id() == id)
+            })
+        else {
             return;
         };
-        let current_name = account.name();
-        let name_edited = draft.name.trim() != draft.saved_name.trim();
-        if name_edited && draft.name.trim().is_empty() {
+        if draft.name_edited() && draft.name.trim().is_empty() {
             self.update_editor(id, cx, |draft| {
-                draft.name = current_name.clone();
-                draft.saved_name = current_name;
+                draft.name = account.name();
+                draft.saved_name = account.name();
             });
             return;
         }
-        let name_changed = name_edited && draft.name.trim() != current_name;
-        if !name_changed && draft.indicator == account.indicator() {
-            return;
+        if let Some(params) = draft.update(&account) {
+            self.account_request(params, None, cx);
         }
-        let committed_name = if name_changed {
-            draft.name.trim().to_string()
-        } else {
-            current_name
-        };
-        self.account_request(
-            json!({
-                "operation": "update",
-                "id": id,
-                "name": committed_name,
-                "color": account.color(),
-                "eligible": account.eligible(),
-                "indicator": draft.indicator,
-            }),
-            None,
-            cx,
-        );
     }
 
     /// Saves the pane when `input` loses focus or takes Enter (subscribed once per input).
@@ -188,13 +223,9 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hide = self.hide_emails(cx);
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let id = account.id();
-        let provider: &'static str = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         let draft = self.editor_draft(account);
         let flow_key = format!("reconnect:{id}");
         let flow_started = self.flow_started(&flow_key);
@@ -303,7 +334,7 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child("Hidden from the sidebar. New chats, switches and usage checks skip this account. Your login stays saved and open chats keep running.")
+                    .child(ghostex_i18n::tr("Hidden from the sidebar. New chats, switches and usage checks skip this account. Your login stays saved and open chats keep running."))
                     .into_any_element(),
             );
         } else if flow_started {
@@ -323,7 +354,10 @@ impl AccountsTab {
                     p,
                     "accounts-reconnect",
                     super::widgets::account_logo(p, provider, 26.),
-                    format!("Reconnect {}", account_text(&account.shown_name(), hide)),
+                    ghostex_i18n::tr_args(
+                        "Reconnect {account}",
+                        &[("account", &account_text(&account.shown_name(), hide))],
+                    ),
                     Some("Your chat history and preferences stay in place.".into()),
                     vec![flow],
                     vec![],
@@ -338,13 +372,12 @@ impl AccountsTab {
             let helper_missing = self.helper_missing_sentence(provider, cx);
             let reason = match account.synced_from().filter(|_| on_token.is_none()) {
                 // CDXC:SettingsSync 2026-11-07 WHY in gx-core settings_sync/lists.rs: logins stay on each computer.
-                Some(from) => self.here_or_there(&format!("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."), |name| format!("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there."), cx),
-                None if on_token.is_some() => format!(
-                    "Its sign-in ended. Chats run on the one-year one since {} until you sign in again.",
-                    on_token.as_deref().unwrap_or_default()
+                Some(from) => self.here_or_there(&ghostex_i18n::tr_args("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here.", &[("from", &from)]), |name| ghostex_i18n::tr_args("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there.", &[("from", &from), ("name", &name)]), cx),
+                None if on_token.is_some() => ghostex_i18n::tr_args(
+                    "Its sign-in ended. Chats run on the one-year one since {time} until you sign in again.",
+                    &[("time", on_token.as_deref().unwrap_or_default())],
                 ),
-                None => "Its login stopped working. Reconnect to see its usage and use it again."
-                    .to_string(),
+                None => ghostex_i18n::tr("Its login stopped working. Reconnect to see its usage and use it again.").to_string(),
             };
             let reason = match &helper_missing {
                 Some(missing) => format!("{reason} {missing}"),
@@ -472,9 +505,7 @@ impl AccountsTab {
                 .id(SharedString::from(format!("account-{id}-disabled-reason")))
                 .text_size(px(11.5))
                 .text_color(hsla(p.destructive))
-                .tooltip(tooltip_text(format!(
-                    "{reason} Ghostex only uses this account when you pick it now. Set Use this account back to Automatically, reconnect it, or pick it for a session when its access works again."
-                )))
+                .tooltip(tooltip_text(ghostex_i18n::tr_args("{reason} Ghostex only uses this account when you pick it now. Set Use this account back to Automatically, reconnect it, or pick it for a session when its access works again.", &[("reason", &reason)])))
                 .child(ghostex_i18n::tr("Subscription access disabled"))
         });
         h_flex()
@@ -555,7 +586,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -569,17 +600,29 @@ impl AccountsTab {
         } else {
             "manual"
         };
-        let options = [
+        // A Grok chat never moves by itself, so there is one Manual and nothing to say of moving.
+        let stays = account.provider() == "grok";
+        let value = if stays && value == "rigid" {
+            "manual"
+        } else {
+            value
+        };
+        let options: Vec<_> = [
             ("auto", "Automatically"),
-            ("manual", "Manual (flexible)"),
+            ("manual", if stays { "Manual" } else { "Manual (flexible)" }),
             ("rigid", "Manual (rigid)"),
             ("paused", "Paused"),
         ]
+        .into_iter()
+        .filter(|(value, _)| !stays || *value != "rigid")
         .map(|(value, label)| SettingOption {
             label: label.into(),
             value: value.into(),
-        });
+        })
+        .collect();
         let description = match value {
+            "auto" if stays => "New chats can use it.",
+            "manual" if stays => "Only used when you choose it.",
             "auto" => "New chats and automatic switches can use it.",
             "manual" => {
                 "Only used when you choose it. At a limit, its chats move to an Automatically account."
@@ -677,17 +720,18 @@ impl AccountsTab {
         ))
     }
 
-    /// When Ghostex uses it: how, whether every new chat starts on it, its usage in the sidebar,
+    /// When Ghostex uses it: how, for which workspace, whether every new chat starts on it, its usage in the sidebar,
     /// and the chat Settings was opened from.
     fn render_uses(
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = vec![self.render_use_row(p, account, busy, window, cx)];
+        rows.extend(self.workspace_rows(p, account, busy, window, cx));
         if !account.user_disabled() {
             rows.extend(self.always_start_row(p, account, busy, cx));
             let id = account.id();
@@ -723,17 +767,15 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let provider: &'static str = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         let id = account.id();
         let hide = self.hide_emails(cx);
-        let data = self.client.read(cx).data.as_ref()?;
+        let unread = self.never_read(cx);
+        let sidebar = unread.then(|| self.sidebar_accounts(cx));
+        let data = self.client.read(cx).data.as_ref().or(sidebar.as_ref())?;
         let choice = data.new_session_choice(provider);
         let on = choice["rule"] == "pinned" && choice["id"] == id.as_str();
         if !on && account.status() != "ready" {
@@ -741,6 +783,7 @@ impl AccountsTab {
         }
         let label = match provider {
             "claude" => "Always start new Claude chats here",
+            "grok" => "Always start new Grok Build chats here",
             _ => "Always start new Codex chats here",
         };
         let hint = if on {
@@ -749,10 +792,15 @@ impl AccountsTab {
             let now = self.new_chats_label(data, provider, hide);
             ghostex_i18n::tr_args("Now: {account}", &[("account", &now)])
         };
+        let row = RowSpec::new(label);
+        let row = match unread {
+            true => row.hint_coming(hint).coming(true),
+            false => row.hint(hint),
+        };
         Some(setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-always")),
-            RowSpec::new(label).hint(hint),
+            row,
             None,
             switch_control(
                 p,
@@ -787,7 +835,7 @@ impl AccountsTab {
         account: &Account,
         accounts: &[Account],
         draft: &EditorDraft,
-        busy: bool,
+        busy: Off,
         hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -795,7 +843,9 @@ impl AccountsTab {
         let id = account.id();
         let mut rows: Vec<AnyElement> = Vec::new();
         // A synced account without a local slot has no number to swap.
-        let can_swap = !account.selector().is_empty()
+        // Grok Build accounts have no helper tool that orders them.
+        let can_swap = account.provider() != "grok"
+            && !account.selector().is_empty()
             && accounts
                 .iter()
                 .any(|other| other.id() != id && !other.selector().is_empty());
@@ -842,7 +892,10 @@ impl AccountsTab {
                             .child(if open {
                                 String::new()
                             } else {
-                                format!("Account number {}", account.selector())
+                                ghostex_i18n::tr_args(
+                                    "Account number {selector}",
+                                    &[("selector", &account.selector())],
+                                )
                             }),
                     )
                     .into_any_element(),
@@ -880,13 +933,17 @@ impl AccountsTab {
                 p,
                 None,
                 None,
-                "Remove from Ghostex",
+                ghostex_i18n::tr("Remove from Ghostex"),
                 Some(
                     div()
-                        .child(format!(
-                            "The saved login stays in {}.",
-                            helper_label(&account.provider())
-                        ))
+                        .child(if account.provider() == "grok" && account.selector() != "1" {
+                            ghostex_i18n::tr("Its sign-in is deleted, so a chat still running on it stops answering. The history stays.").to_string()
+                        } else {
+                            ghostex_i18n::tr_args(
+                                "The saved login stays in {helper}.",
+                                &[("helper", helper_label(&account.provider()))],
+                            )
+                        })
                         .into_any_element(),
                 ),
                 Some(remove),
@@ -940,10 +997,7 @@ impl AccountsTab {
             p,
             SharedString::from(format!("account-editor-{id}-indicator-row")),
             RowSpec::new("Session badge")
-                .description(format!(
-                    "Up to two letters or numbers on this account's session icons, such as cw for Claude work. Enter - to show none, or leave it empty to show its number, {}.",
-                    account.selector()
-                ))
+                .description(ghostex_i18n::tr_args("Up to two letters or numbers on this account's session icons, such as cw for Claude work. Enter - to show none, or leave it empty to show its number, {selector}.", &[("selector", &account.selector())]))
 ,
             None,
             h_flex()
@@ -964,11 +1018,12 @@ impl AccountsTab {
                         .border_color(hsla(p.hairline))
                         .child(account_mark(p, &account.provider(), &badge, 1.0)),
                 )
-                .child(div().flex_1().min_w_0().child(settings_text_input(
+                .child(div().flex_1().min_w_0().child(settings_text_input_with_disabled(
                     p,
                     &indicator_input,
                     None,
                     false,
+                    self.client.read(cx).unread(cx),
                     window,
                     cx,
                 )))
@@ -985,7 +1040,7 @@ impl AccountsTab {
         account: &Account,
         accounts: &[Account],
         draft: &EditorDraft,
-        busy: bool,
+        busy: Off,
         hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1042,7 +1097,7 @@ impl AccountsTab {
                 None,
                 SizedButtonVariant::Outline,
                 SizedButtonSize::Default,
-                busy || target.is_empty(),
+                busy.or(target.is_empty()),
                 None,
                 move |page: &mut Self, _window, cx| {
                     if page.client.read(cx).busy {
@@ -1071,16 +1126,16 @@ impl AccountsTab {
         setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-swap-row")),
-            RowSpec::new(format!("Account number {}", account.selector()))
+            RowSpec::new(ghostex_i18n::tr_args("Account number {selector}", &[("selector", &account.selector())]))
             .hint(if account.provider() == "claude" {
                 "Swap numbers in Claude Swap. Stop chats on both accounts first."
             } else {
                 "Swap numbers in Codex Swap. Chats keep their accounts."
             }).description(
                 if account.provider() == "claude" {
-                    format!("{helper}'s number for this login (cswap run {}). Swap it with another account to change the order. Stop sessions using either account first.", account.selector())
+                    ghostex_i18n::tr_args("{helper}'s number for this login (cswap run {selector}). Swap it with another account to change the order. Stop sessions using either account first.", &[("helper", &helper), ("selector", &account.selector())])
                 } else {
-                    format!("{helper}'s number for this login (xswap run {}). Swap it with another account to change the order.", account.selector())
+                    ghostex_i18n::tr_args("{helper}'s number for this login (xswap run {selector}). Swap it with another account to change the order.", &[("helper", &helper), ("selector", &account.selector())])
                 },
             ),
             None,
@@ -1100,7 +1155,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         hide: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1156,12 +1211,18 @@ impl AccountsTab {
                 cx,
             );
             let computer = super::super::machine_picker::changed_computer(self.store.read(cx));
+            // A Grok account that was added has its sign-in nowhere else; number 1 is the computer's own.
+            let deletes_sign_in = account.provider() == "grok" && account.selector() != "1";
             let sessions = account.session_count();
             let effect = match sessions {
-                0 => "No saved chats are linked.".to_string(),
-                1 => "One saved chat is linked. Choose another account to resume it.".to_string(),
-                count => format!(
-                    "{count} saved chats are linked. Choose another account to resume them."
+                0 => ghostex_i18n::tr("No saved chats are linked.").to_string(),
+                1 => ghostex_i18n::tr(
+                    "One saved chat is linked. Choose another account to resume it.",
+                )
+                .to_string(),
+                count => ghostex_i18n::tr_args(
+                    "{count} saved chats are linked. Choose another account to resume them.",
+                    &[("count", &count.to_string())],
                 ),
             };
             column = column.child(
@@ -1179,11 +1240,7 @@ impl AccountsTab {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(format!(
-                                "Remove {} from {}?",
-                                account_text(&account.shown_name(), hide),
-                                computer.as_deref().unwrap_or("Ghostex")
-                            )),
+                            .child(ghostex_i18n::tr_args("Remove {account} from {place}?", &[("account", &account_text(&account.shown_name(), hide)), ("place", &computer.as_deref().unwrap_or("Ghostex"))])),
                     )
                     .child(
                         div()
@@ -1191,17 +1248,20 @@ impl AccountsTab {
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(if account.usage_only() {
-                                format!(
-                                    "Its sign-in is deleted from {}. You can add it again at any time.",
-                                    computer.as_deref().unwrap_or("this computer")
-                                )
+                                match computer.as_deref() { Some(computer) => ghostex_i18n::tr_args("Its sign-in is deleted from {computer}. You can add it again at any time.", &[("computer", computer)]), None => ghostex_i18n::tr("Its sign-in is deleted from this computer. You can add it again at any time.").to_string() }
+                            } else if deletes_sign_in {
+                                effect
                             } else {
-                                format!(
-                                    "{effect} Your login and history stay in {}.",
-                                    helper_label(&account.provider())
-                                )
+                                ghostex_i18n::tr_args("{effect} Your login and history stay in {helper}.", &[("effect", &effect), ("helper", &helper_label(&account.provider()))])
                             }),
                     )
+                    .children(deletes_sign_in.then(|| {
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(17.0))
+                            .text_color(hsla(p.muted))
+                            .child(tr_text("Its sign-in is deleted, so a chat still running on it stops answering. The history stays."))
+                    }))
                     .child(h_flex().gap(px(8.0)).child(confirm).child(cancel)),
             );
         }
@@ -1228,4 +1288,51 @@ fn placeholder_select(p: &SettingsPalette, select: AnyElement) -> AnyElement {
                 .child(ghostex_i18n::tr("Swap with…")),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(name: &str, badge: &str) -> Account {
+        Account {
+            raw: json!({
+                "id": "a", "provider": "claude", "name": name, "indicator": badge,
+                "color": "blue", "eligible": true,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_draft_nobody_touched_follows_what_is_saved() {
+        let mut draft = EditorDraft::new(&account("Work", "w"));
+        let now = account("Office", "of");
+        draft.follow(&now);
+        assert_eq!(
+            (draft.name.as_str(), draft.indicator.as_str()),
+            ("Office", "of")
+        );
+        assert_eq!(draft.update(&now), None);
+    }
+
+    #[test]
+    fn only_what_the_user_changed_is_saved() {
+        let mut draft = EditorDraft::new(&account("Work", "w"));
+        draft.name = "Agency".into();
+        let now = account("Work", "of");
+        draft.follow(&now);
+        let saved = draft.update(&now).expect("the new name");
+        assert_eq!(saved["name"], "Agency");
+        assert_eq!(saved.get("indicator"), None);
+
+        let mut draft = EditorDraft::new(&account("Work", "w"));
+        draft.indicator = "x".into();
+        let now = account("Office", "of");
+        draft.follow(&now);
+        let saved = draft.update(&now).expect("the new badge");
+        assert_eq!(
+            (&saved["name"], &saved["indicator"]),
+            (&json!("Office"), &json!("x"))
+        );
+    }
 }

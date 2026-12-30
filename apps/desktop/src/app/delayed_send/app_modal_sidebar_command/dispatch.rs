@@ -331,6 +331,22 @@ impl GhostexGpuiApp {
                     }
                 }
             }
+            "openGrokWebLogin" => {
+                let place = crate::app::claude_web::WebPlace::Grok;
+                if place.enabled()
+                    && let Some(id) = command.get("loginId").and_then(serde_json::Value::as_str)
+                {
+                    self.select_grok_web_login(id, cx);
+                    if !self.show_web_place(place, cx) {
+                        self.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Could not open Grok Bot",
+                            "Open a project first.",
+                            cx,
+                        );
+                    }
+                }
+            }
             "signInClaudeAccountToClaudeAi" => {
                 let text = |key: &str| command.get(key).and_then(serde_json::Value::as_str);
                 if let Some(account_id) = text("accountId") {

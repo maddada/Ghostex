@@ -221,6 +221,48 @@ pub(crate) fn observe(
         crate::session_chat_notice_progress::usage_limit_error_at(project_id, session_id);
     let parsed_reset = parse_notice_reset_at(n, transcript_limit_at, anchor);
     let resets_at = parsed_reset.map(|reset| reset.at);
+    if launch::account_provider(&project, &session) == Some(super::model::Provider::Grok)
+        && !launch::session_uses_own_login(super::model::Provider::Grok, &session)
+        && session
+            .pointer("/runtimeSettings/accountSwitchAttempt")
+            .is_none()
+    {
+        if let Some(reset) = resets_at.filter(|at| *at > now) {
+            let limited_at = transcript_limit_at.unwrap_or(anchor);
+            let since_switch =
+                parse_rfc3339(session.pointer("/runtimeSettings/accountSwitch/updatedAt"))
+                    .is_none_or(|switched| limited_at > switched);
+            if since_switch {
+                if let Ok(registry) = store::read(&db) {
+                    if let Some(id) = super::session_identity::running_account_id(
+                        &registry,
+                        super::model::Provider::Grok,
+                        &session,
+                        &state.paths.home_dir,
+                    ) {
+                        let notice_text = [
+                            Some(n.title.as_str()),
+                            n.detail.as_deref(),
+                            n.details.as_deref(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                        super::live_usage::refused_with_notice(
+                            Some(state),
+                            super::model::Provider::Grok,
+                            id,
+                            model_label.unwrap_or("grok"),
+                            &notice_text,
+                            limited_at,
+                            reset,
+                        );
+                    }
+                }
+            }
+        }
+    }
     let resume_at = parsed_reset.map(|reset| {
         let buffer = match reset.kind {
             NoticeResetKind::Clock => 60,
@@ -306,6 +348,7 @@ pub(crate) fn observe(
             record["grokbotNotifiedAt"] = json!(now.to_rfc3339());
         }
     }
+    super::grok_limit::reached(state, &db, &project, &session, model_label, &mut record);
     let _ = save_state(state, &repo, &session, Some(record));
     if auto_arm {
         if let Some(at) = resume_at {
@@ -558,6 +601,40 @@ pub(crate) fn attach_to_notice(
                 send: None,
             },
         );
+    }
+    if let Some(name) = record["moveTo"]["name"].as_str() {
+        notice.actions.insert(
+            0,
+            SessionChatTerminalNoticeAction {
+                id: super::grok_limit::ACTION_MOVE.to_string(),
+                label: format!("Use {name}"),
+                kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+                send: None,
+            },
+        );
+    }
+}
+
+/// The account the limit card offers to move the chat to (grok_limit.rs).
+pub(super) fn move_target(project_id: &str, session_id: &str) -> Option<String> {
+    let record = current_cached(project_id, session_id)?;
+    matches!(record["status"].as_str(), Some("blocked" | "waiting"))
+        .then(|| record["moveTo"]["id"].as_str().map(str::to_string))?
+}
+
+/// A chat waiting here is moving to another account: ends its wait in `runtime`, so its old
+/// screen's limit neither shows again nor sends anything.
+pub(super) fn end_for_switch(session: &Value, runtime: &mut Map<String, Value>) {
+    let Some(record) = runtime.get_mut(RUNTIME_KEY).filter(|r| r.is_object()) else {
+        return;
+    };
+    record["status"] = json!("suppressed");
+    record["claim"] = Value::Null;
+    record["resumeAt"] = Value::Null;
+    record["moveTo"] = Value::Null;
+    record["updatedAt"] = json!(Utc::now().to_rfc3339());
+    if let (Some(pid), Some(sid)) = (session["projectId"].as_str(), session["sessionId"].as_str()) {
+        set_cached(pid, sid, Some(record.clone()));
     }
 }
 

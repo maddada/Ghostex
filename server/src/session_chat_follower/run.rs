@@ -528,9 +528,10 @@ pub async fn run_session_chat_follower(
         let drain_limit = config.limit;
         let drain_want_snapshot = want_snapshot;
         let mut drain_state = std::mem::replace(&mut file_state, FollowerFileState::new());
-        let Ok((returned_state, outcome)) = tokio::task::spawn_blocking(move || {
+        let drain_path = path.clone();
+        let drain = move || {
             let outcome = follower_drain_once(
-                &path,
+                &drain_path,
                 drain_limit,
                 transcript_agent,
                 decode,
@@ -539,10 +540,21 @@ pub async fn run_session_chat_follower(
                 drain_want_snapshot,
             );
             (drain_state, outcome)
-        })
-        .await
-        else {
-            return;
+        };
+        let drained = if drain_want_snapshot {
+            drain_window_once(&config, path, &heartbeat, drain).await
+        } else {
+            let progress = Arc::new(crate::session_chat_one_read::ReadProgress::default());
+            heartbeat.reading(Arc::clone(&progress));
+            crate::session_chat_one_read::read_for_one(progress, drain)
+                .await
+                .map(Some)
+        };
+        heartbeat.read_done();
+        let (returned_state, outcome) = match drained {
+            Some(Some(drained)) => drained,
+            Some(None) => continue,
+            None => return,
         };
         file_state = returned_state;
         // One live-state read per reconcile: skips SQLite and `blocking_section` while

@@ -19,6 +19,7 @@
 
 use std::{env, io::Read, path::Path, sync::mpsc, time::Duration};
 
+use ghostex_agent_tools::session_token::{self, Held};
 use serde_json::{json, Value};
 
 use crate::constants::{GXSERVER_PROTOCOL_HEADER, GXSERVER_PROTOCOL_VERSION};
@@ -275,12 +276,10 @@ fn gxserver_base_url() -> String {
 }
 
 fn gxserver_bearer_token() -> Option<String> {
-    if let Some(token) = env::var(crate::security::SESSION_TOKEN_ENV)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| v.starts_with(crate::security::SESSION_TOKEN_PREFIX))
-    {
-        return Some(token);
+    match session_token::held() {
+        Held::Token { token, .. } => return Some(token),
+        Held::Ended => return None,
+        Held::None => {}
     }
     let token_path = env::var("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE")
         .ok()

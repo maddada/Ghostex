@@ -42,6 +42,16 @@ fn order() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Whether [`pass_on`] takes a message for this chat: its worktree is being made, or it is the chat
+/// in that worktree by now.
+pub(crate) fn takes_message(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    match worktree_move(project_id, session_id) {
+        Some(DraftMoveStatus::Creating { .. }) => true,
+        Some(DraftMoveStatus::Done { .. }) => !is_its_own_chat(state, project_id, session_id),
+        _ => false,
+    }
+}
+
 /// Takes a message for a draft whose worktree is being made, or was made. `None` for every other
 /// session: the message goes its usual way. `on_purpose`: queued to wait for the turn to end.
 pub(crate) async fn pass_on(
