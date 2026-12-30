@@ -16,6 +16,7 @@
 - **Films, PDFs, documents and archives a message links have a card.** It shows the name and the kind; click it to open the file. The phone has the same cards and the same button.
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
 - **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
+- **Coordinators are woken only when it matters.** A worker now writes to its coordinator itself: when it has a question, is stuck, or something else should start. Until now every pause of a worker woke it. If a worker stops without a word, Ghostex asks it first. Every half hour, if something changed, a small helper gives the coordinator a short summary of how the work stands.
 - **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
 - **A click anywhere closes a picture you opened large.** The mouse wheel or a pinch zooms to where you point, up to 20 times the picture's real size, and dragging moves it. In a Live page, X and Escape close the picture or film first, and the page stays open with everything you picked and typed.
 - **Live pages are made of ready-made parts.** Agents put a page together from galleries, videos, graphs, mockups, choices and more, so pages look the same everywhere, fit the phone, and come sooner. When a part gets better, the pages already made with it get better too.
