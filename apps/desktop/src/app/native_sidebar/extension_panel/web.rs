@@ -12,6 +12,39 @@ use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 
 impl GhostexGpuiApp {
+    /// A full-height custom sidebar HTML page (`sidebar.page`): fills everything below the
+    /// sidebar's top row with a transparent windowless web page on desktop, or an Open on computer
+    /// notice on GPUI web.
+    pub(crate) fn render_native_sidebar_custom_page(
+        &self,
+        view: &ghostex_gx_core::extension_panel::ExtensionSurfaceView,
+        appearance: &SidebarAppearance,
+    ) -> AnyElement {
+        #[cfg(not(ghostex_web))]
+        if let Some(path) = view.page.as_deref()
+            && let Some(url) = self.native_sidebar_custom_page_url(&view.extension_id, path)
+        {
+            return self.render_extension_sidebar_page(view.extension_id.clone(), url, appearance);
+        }
+        let _ = view;
+        open_on_computer_row(appearance)
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn native_sidebar_custom_page_url(&self, extension_id: &str, path: &str) -> Option<String> {
+        let base = self
+            .native_extension_panels()?
+            .0
+            .get(extension_id)?
+            .page_base
+            .clone()?;
+        let mut url = url::Url::parse(&base).ok()?.join(path).ok()?;
+        url.query_pairs_mut().append_pair("surface", "sidebar");
+        url.path()
+            .starts_with(&format!("/ext/{extension_id}/"))
+            .then(|| url.to_string())
+    }
+
     pub(super) fn render_native_panel_web(
         &self,
         block: &PanelBlock,

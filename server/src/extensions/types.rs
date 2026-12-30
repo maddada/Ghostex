@@ -19,6 +19,10 @@ pub struct ExtensionManifest {
     pub preferences: Vec<ExtensionPreference>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<ExtensionPermission>,
+    /// HTTPS origins this extension's custom sidebar page is allowed to reach (Q1862: only
+    /// websites it lists; empty means Ghostex's own scoped extension API only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
@@ -171,6 +175,10 @@ pub struct ExtensionSidebarManifest {
     /// The first panel document, a JSON file in the payload. An empty panel without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel: Option<String>,
+    /// Full-height custom sidebar HTML page (an `.html` file in the payload). Replaces the
+    /// sidebar below its top row with a transparent windowless web page (CDXC:Extensions 2026-12-30).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -232,6 +240,13 @@ pub enum ExtensionPermission {
     SessionsRead,
     #[serde(rename = "sessions.open")]
     SessionsOpen,
+    /// Pin, rename, and park chats via `/api/ext/v1/sessions/{pin,rename,park}`. Never allows
+    /// closing, deleting, changing permission levels, or approving (CDXC:Extensions 2026-12-30).
+    #[serde(rename = "sessions.manage")]
+    SessionsManage,
+    /// Read provider usage meter summaries via `/api/ext/v1/usage` (CDXC:Extensions 2026-12-30).
+    #[serde(rename = "usage.read")]
+    UsageRead,
     #[serde(rename = "agents.start")]
     AgentsStart,
     /// An agent may send the extension messages about its own thread (`/api/ext/v1/agentMessage`).
@@ -283,6 +298,8 @@ impl ExtensionPermission {
             Self::ProjectsRead => "projects.read",
             Self::SessionsRead => "sessions.read",
             Self::SessionsOpen => "sessions.open",
+            Self::SessionsManage => "sessions.manage",
+            Self::UsageRead => "usage.read",
             Self::AgentsStart => "agents.start",
             Self::AgentsMessage => "agents.message",
             Self::SessionsMessage => "sessions.message",
@@ -308,6 +325,8 @@ pub(crate) struct ExtensionInstallApproval {
     pub version: String,
     #[serde(default)]
     pub permissions: Vec<ExtensionPermission>,
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
     #[serde(default)]
     pub background_process: bool,
     #[serde(default)]
@@ -425,6 +444,9 @@ pub struct ExtensionStoreEntry {
     pub version: String,
     #[serde(default)]
     pub granted_permissions: Vec<ExtensionPermission>,
+    /// HTTPS origins the user approved from `manifest.allowed_hosts` (Q1862).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_hosts: Vec<String>,
     /// A sidebar extension's own sidebar mode is turned off in Settings > Extensions.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sidebar_mode_hidden: bool,
@@ -666,6 +688,7 @@ impl ExtensionManifest {
         }
         self.validate_shape()?;
         self.validate_preferences()?;
+        self.validate_allowed_hosts()?;
         if let Some(payload_dir) = payload_dir {
             let icon_path = payload_dir.join(&self.icon);
             if !icon_path.is_file() {
@@ -873,6 +896,20 @@ impl ExtensionManifest {
             if let Some(panel) = &sidebar.panel {
                 validate_json_path(panel, "sidebar.panel")?;
             }
+            if let Some(page) = &sidebar.page {
+                if sidebar.mode.is_none() {
+                    return Err(ExtensionError::bad_request(
+                        "sidebar.page requires sidebar.mode.",
+                    ));
+                }
+                let lower = page.to_ascii_lowercase();
+                if !(lower.ends_with(".html") || lower.ends_with(".htm")) {
+                    return Err(ExtensionError::bad_request(
+                        "sidebar.page must reference an .html file in the extension.",
+                    ));
+                }
+                validate_relative_path(page, "sidebar.page")?;
+            }
         }
         if let Some(side_panel) = &self.side_panel {
             if side_panel.title.trim().is_empty() {
@@ -904,6 +941,9 @@ impl ExtensionManifest {
         if let Some(sidebar) = &self.sidebar {
             if let Some(icon) = sidebar.mode.as_ref().and_then(|mode| mode.icon.as_ref()) {
                 require_payload_file(payload_dir, icon, "sidebar.mode.icon")?;
+            }
+            if let Some(page) = &sidebar.page {
+                require_payload_file(payload_dir, page, "sidebar.page")?;
             }
             if let Some(panel) = &sidebar.panel {
                 let document = super::read_panel_file(payload_dir, panel, "sidebar.panel", self)?;
@@ -966,6 +1006,64 @@ impl ExtensionManifest {
         }
         Ok(())
     }
+
+    /// Validates `allowedHosts` (Q1862: at most 16 distinct canonical `https://<host>[:<port>]`
+    /// origins, no wildcards, no paths/queries/fragments/credentials).
+    fn validate_allowed_hosts(&self) -> ExtensionResult<()> {
+        const MAX_ALLOWED_HOSTS: usize = 16;
+        if self.allowed_hosts.len() > MAX_ALLOWED_HOSTS {
+            return Err(ExtensionError::bad_request(format!(
+                "allowedHosts may list at most {MAX_ALLOWED_HOSTS} websites."
+            )));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for host in &self.allowed_hosts {
+            if !is_valid_allowed_host(host) || !seen.insert(host.as_str()) {
+                return Err(ExtensionError::bad_request(format!(
+                    "Invalid or duplicate allowedHosts entry {host:?}: use an exact https:// origin with no path or wildcard."
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `origin` is a canonical `https://<host>[:<port>]` origin safe for CSP and CEF
+/// allow-lists (no path, query, fragment, userinfo, whitespace, semicolons, or wildcards).
+pub(crate) fn is_valid_allowed_host(origin: &str) -> bool {
+    if origin.is_empty()
+        || origin.len() > 256
+        || origin.bytes().any(|b| {
+            b.is_ascii_control()
+                || b.is_ascii_whitespace()
+                || matches!(b, b';' | b'*' | b'\'' | b'"' | b'\\')
+        })
+    {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(origin) else {
+        return false;
+    };
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.path() != "/"
+    {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if host.is_empty() || host.contains('*') {
+        return false;
+    }
+    let canonical = match parsed.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    };
+    origin == canonical
 }
 
 /// One of a static folder, a command server or a remote URL, with the fields that kind allows.

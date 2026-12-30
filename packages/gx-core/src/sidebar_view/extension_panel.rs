@@ -75,6 +75,9 @@ pub struct ExtensionSurfaceView {
     /// `<projectId>:<sessionId>` for a per-session side panel.
     pub session: Option<String>,
     pub revision: u64,
+    /// Full-height custom sidebar HTML page (`sidebar.page` in the manifest), when this sidebar
+    /// mode replaces the entire sidebar below the top row with a transparent web page.
+    pub page: Option<String>,
     pub tabs: Vec<ExtensionTabView>,
     pub blocks: Vec<ExtensionBlockView>,
     pub granted_permissions: Vec<String>,
@@ -206,6 +209,7 @@ pub fn extension_sidebar_view(
                     mode_entry.icon.clone().or_else(|| entry.icon.clone()),
                     None,
                     sidebar.revision,
+                    sidebar.page.clone(),
                     &sidebar.document,
                     ui,
                     "sidebar",
@@ -280,6 +284,7 @@ fn dock_view(
         shown.icon.clone(),
         None,
         sidebar.revision,
+        sidebar.page.clone(),
         &sidebar.document,
         ui,
         "sidebar",
@@ -365,6 +370,7 @@ pub fn extension_side_panel_view(
         icon,
         session,
         revision,
+        None,
         document,
         ui,
         "sidePanel",
@@ -380,6 +386,7 @@ fn surface_view(
     icon: Option<String>,
     session: Option<String>,
     revision: u64,
+    page: Option<String>,
     document: &PanelDocument,
     ui: &ExtensionPanelUiState,
     surface: &str,
@@ -411,6 +418,7 @@ fn surface_view(
         icon,
         session,
         revision,
+        page,
         tabs: tabs
             .into_iter()
             .map(|tab| ExtensionTabView {

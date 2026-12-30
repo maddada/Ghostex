@@ -10,6 +10,10 @@ pub(crate) enum GpuiExtensionPermission {
     Ssh,
     Network,
     Clipboard,
+    SessionsOpen,
+    SessionsManage,
+    UsageRead,
+    AgentsStart,
 }
 
 impl GpuiExtensionPermission {
@@ -20,6 +24,10 @@ impl GpuiExtensionPermission {
             "ssh" => Self::Ssh,
             "network" => Self::Network,
             "clipboard" => Self::Clipboard,
+            "sessions.open" => Self::SessionsOpen,
+            "sessions.manage" => Self::SessionsManage,
+            "usage.read" => Self::UsageRead,
+            "agents.start" => Self::AgentsStart,
             _ => return None,
         })
     }
@@ -31,6 +39,10 @@ impl GpuiExtensionPermission {
             Self::Ssh => "ssh",
             Self::Network => "network",
             Self::Clipboard => "clipboard",
+            Self::SessionsOpen => "sessions.open",
+            Self::SessionsManage => "sessions.manage",
+            Self::UsageRead => "usage.read",
+            Self::AgentsStart => "agents.start",
         }
     }
 }

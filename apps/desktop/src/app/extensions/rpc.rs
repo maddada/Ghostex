@@ -30,6 +30,44 @@ impl GhostexGpuiApp {
         close_handler: Option<GpuiExtensionCloseHandler>,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.handle_extension_bridge_event_inner(
+            event,
+            surface_context,
+            responder,
+            close_handler,
+            None,
+            cx,
+        );
+    }
+
+    pub(crate) fn handle_extension_bridge_event_in_window(
+        &mut self,
+        event: cef::ExtensionBridgeEvent,
+        surface_context: GpuiExtensionSurfaceContext,
+        responder: GpuiExtensionBridgeResponder,
+        close_handler: Option<GpuiExtensionCloseHandler>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.handle_extension_bridge_event_inner(
+            event,
+            surface_context,
+            responder,
+            close_handler,
+            Some(window),
+            cx,
+        );
+    }
+
+    fn handle_extension_bridge_event_inner(
+        &mut self,
+        event: cef::ExtensionBridgeEvent,
+        surface_context: GpuiExtensionSurfaceContext,
+        responder: GpuiExtensionBridgeResponder,
+        close_handler: Option<GpuiExtensionCloseHandler>,
+        window: Option<&mut gpui::Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Ok(request) = parse_bridge_request(&event.payload) else {
             responder(error_response(
                 "",
@@ -63,6 +101,10 @@ impl GhostexGpuiApp {
         let required_permission = match request.method.as_str() {
             "cli" => Some(GpuiExtensionPermission::Cli),
             "exec" => Some(GpuiExtensionPermission::Exec),
+            "sessions.open" | "projects.open" | "ui.openInbox" => {
+                Some(GpuiExtensionPermission::SessionsOpen)
+            }
+            "agents.start" => Some(GpuiExtensionPermission::AgentsStart),
             _ => None,
         };
         if let Some(permission) = required_permission
@@ -251,6 +293,99 @@ impl GhostexGpuiApp {
                 responder,
                 cx,
             ),
+            "sessions.open" => {
+                let Some(session) = request_text(&request.params, "session", 256) else {
+                    responder(error_response(
+                        &request.request_id,
+                        "invalidRequest",
+                        "Session reference (<projectId>:<sessionId>) is required.",
+                    ));
+                    return;
+                };
+                if let Some(window) = window {
+                    self.focus_local_chat(session, window, cx);
+                    responder(success_response(
+                        &request.request_id,
+                        serde_json::Value::Null,
+                    ));
+                } else {
+                    responder(error_response(
+                        &request.request_id,
+                        "operationFailed",
+                        "No active window to open the session.",
+                    ));
+                }
+            }
+            "projects.open" => {
+                let Some(project) = request_text(&request.params, "project", 512) else {
+                    responder(error_response(
+                        &request.request_id,
+                        "invalidRequest",
+                        "Project id or path is required.",
+                    ));
+                    return;
+                };
+                if let Some(window) = window {
+                    match self.open_custom_sidebar_project(project, window, cx) {
+                        Ok(()) => responder(success_response(
+                            &request.request_id,
+                            serde_json::Value::Null,
+                        )),
+                        Err(message) => {
+                            responder(error_response(&request.request_id, "notFound", &message))
+                        }
+                    }
+                } else {
+                    responder(error_response(
+                        &request.request_id,
+                        "operationFailed",
+                        "No active window to open the project.",
+                    ));
+                }
+            }
+            "ui.openInbox" => {
+                self.open_inbox_catch_up(cx);
+                responder(success_response(
+                    &request.request_id,
+                    serde_json::Value::Null,
+                ));
+            }
+            "agents.start" => {
+                let Some(project) = request_text(&request.params, "project", 512) else {
+                    responder(error_response(
+                        &request.request_id,
+                        "invalidRequest",
+                        "Project id or path is required.",
+                    ));
+                    return;
+                };
+                let agent = request_text(&request.params, "agent", 64).map(str::to_string);
+                let draft = request_text(&request.params, "draft", 4_000).map(str::to_string);
+                match self.start_custom_sidebar_session(project, agent, draft, cx) {
+                    Ok(()) => responder(success_response(
+                        &request.request_id,
+                        serde_json::Value::Null,
+                    )),
+                    Err(message) => {
+                        responder(error_response(&request.request_id, "notFound", &message))
+                    }
+                }
+            }
+            "sidebar.ready" => {
+                self.note_custom_sidebar_ready(&event.extension_id);
+                responder(success_response(
+                    &request.request_id,
+                    serde_json::Value::Null,
+                ));
+            }
+            "sidebar.pong" => {
+                let ping_id = request.params.get("id").and_then(serde_json::Value::as_u64);
+                self.note_custom_sidebar_pong(&event.extension_id, ping_id);
+                responder(success_response(
+                    &request.request_id,
+                    serde_json::Value::Null,
+                ));
+            }
             "cli" => {
                 let cwd = self.extension_page_directory(&surface_context);
                 self.run_extension_cli(request, cwd, responder, cx);

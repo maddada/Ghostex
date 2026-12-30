@@ -177,7 +177,18 @@ impl GhostexGpuiApp {
             classic,
             appearance.scale,
         );
-        let extension_mode = extension_view.active.clone().filter(|_| classic);
+        let extension_mode = extension_view
+            .active
+            .clone()
+            .filter(|view| classic || view.page.is_some());
+        // Full-height custom sidebar HTML page (`sidebar.page`): replaces selectors, list, and
+        // footer below the top row while keeping the top row Ghostex's own
+        // (CDXC:Extensions 2026-12-30).
+        let custom_sidebar_page = extension_mode
+            .as_ref()
+            .filter(|view| view.page.is_some())
+            .cloned();
+        let in_custom_sidebar = custom_sidebar_page.is_some();
         // The classic list's own rows, which an extension's mode replaces.
         let list_classic = classic && extension_mode.is_none();
         // What stands around the projects: an extension's sections, the card that brings chats in
@@ -318,6 +329,7 @@ impl GhostexGpuiApp {
                 };
                 if event.click_count() == 2
                     && !space_drag
+                    && !in_custom_sidebar
                     && app
                         .native_sidebar
                         .snapshot
@@ -351,10 +363,20 @@ impl GhostexGpuiApp {
                     .flex_shrink_0()
                     .child(self.render_native_sidebar_navigation(&appearance, cx)),
             )
-            .child(v_flex().flex_none().w_full().child(match unified_header {
-                Some(header) => header,
-                None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),
-            }))
+            .child(if custom_sidebar_page.is_some() {
+                div().size_0().into_any_element()
+            } else {
+                v_flex()
+                    .flex_none()
+                    .w_full()
+                    .child(match unified_header {
+                        Some(header) => header,
+                        None => {
+                            self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx)
+                        }
+                    })
+                    .into_any_element()
+            })
             /*
             The list and its bottom fade ramp are one child on purpose: the
             `on_children_prepainted` above measures the sidebar from its fourth
@@ -366,7 +388,15 @@ impl GhostexGpuiApp {
             took its full content height, never clipped and never scrolled, and the session rows
             painted straight over the usage strip and the Commands row below it.
             */
-            .child(
+            .child(if let Some(view) = custom_sidebar_page.as_ref() {
+                v_flex()
+                    .relative()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_native_sidebar_custom_page(view, &appearance))
+                    .into_any_element()
+            } else {
                 self.wrap_native_sidebar_extension_dock(
                     dock_panel,
                     v_flex()
@@ -668,14 +698,18 @@ impl GhostexGpuiApp {
                         // Actions on their way to gxserver, over the bottom of the list
                         // (pending_actions.rs).
                         .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
-                ),
-            )
+                )
+            })
             /*
             The bottom (the usage strip) is one footer
             child on purpose, and always there: `on_children_prepainted` above measures the
             sidebar from its fourth child, so parts that come and go must not shift that index.
             */
-            .child(self.render_native_sidebar_bottom(&appearance, pinned_usage_meters, window, cx))
+            .child(if custom_sidebar_page.is_some() {
+                div().h_0().w_full().into_any_element()
+            } else {
+                self.render_native_sidebar_bottom(&appearance, pinned_usage_meters, window, cx)
+            })
             .child(
                 gpui::canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
@@ -734,12 +768,14 @@ impl GhostexGpuiApp {
                     .then(|| self.render_native_sticky_project(&content, &appearance, window, cx))
                     .flatten(),
             )
-            .children(self.render_native_sidebar_usage_peek(
-                &appearance,
-                peek_usage_meters,
-                window,
-                cx,
-            ))
+            .when(custom_sidebar_page.is_none(), |sidebar| {
+                sidebar.children(self.render_native_sidebar_usage_peek(
+                    &appearance,
+                    peek_usage_meters,
+                    window,
+                    cx,
+                ))
+            })
             .children(self.render_native_sidebar_menu(window, cx))
             // The floating links card, where a build draws it in the page (the desktop's is a window).
             .children(self.render_session_links_page_card(cx))

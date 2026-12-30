@@ -265,6 +265,9 @@ impl CefBrowser {
                 )
             });
         let view = OffscreenView::new(view_width, view_height, view_scale, windowless);
+        if windowless && background_color == 0 && !uses_system_page_appearance {
+            view.set_transparent(true);
+        }
         let window_info = if windowless {
             windowless_window_info(platform::parent_window_handle(parent_native_view), &view)
         } else {
@@ -397,6 +400,12 @@ impl CefBrowser {
                     &requested_url,
                     project_workarea_bridge_event_handler.clone(),
                 )
+            })
+            .or_else(|| {
+                extension_bridge_surface
+                    .as_ref()
+                    .filter(|surface| surface.sandbox_allowed_hosts.is_some())
+                    .map(|surface| GhostexExtensionSandboxRequestHandler::new(surface.clone()))
             })
             .or_else(|| {
                 // Browser panes, project website views and Code pages use the same route for

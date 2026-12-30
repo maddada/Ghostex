@@ -59,6 +59,8 @@ export interface GhostexBridgeError extends Error {
     | 'projects.read'
     | 'sessions.read'
     | 'sessions.open'
+    | 'sessions.manage'
+    | 'usage.read'
     | 'agents.start'
     | 'agents.message'
     | 'sessions.message'
@@ -124,6 +126,8 @@ export interface GhostexExtensionApi {
       /** The session asks for the user's permission: a permission prompt, an approval, an app's request, or a step Autopilot held. */
       awaitingApproval?: boolean;
       lastActiveAt: string;
+      isPinned?: boolean;
+      isParked?: boolean;
       /** The session it was forked from, when it is a fork. */
       forkedFrom?: string | null;
       /** `coordinator`, `thread` (a coordinator's thread) or `session` (every other one). Ghostex 11.8 and newer. */
@@ -132,9 +136,57 @@ export interface GhostexExtensionApi {
       coordinator?: string | null;
     }>
   >;
-  /** `sessions` and `projects` changed (with the read permission), the `panel` changed, or an `action` was tapped. */
+  /** This computer's Spaces (needs `projects.read`). */
+  spaces(): Promise<{
+    enabled: boolean;
+    activeSpaceId: string | null;
+    spaces: Array<{
+      id: string;
+      name: string;
+      icon?: string | null;
+      color?: string | null;
+      projectIds: string[];
+      muted: boolean;
+    }>;
+  }>;
+  /** Inbox counts per project and total (needs `sessions.read`). */
+  inbox(): Promise<{
+    count: number;
+    projects: Array<{ projectId: string; pings: number; finished: number; snoozed: number }>;
+  }>;
+  /** Provider usage meters (needs `usage.read`). */
+  usage(): Promise<
+    Array<{
+      id: string;
+      provider: string;
+      label: string;
+      status: string;
+      primaryPercent?: number | null;
+      primaryResetsAt?: string | null;
+      secondaryPercent?: number | null;
+      secondaryResetsAt?: string | null;
+      stale: boolean;
+    }>
+  >;
+  /** Opens/focuses a session in Ghostex (needs `sessions.open`). */
+  openSession(session: string): Promise<void>;
+  /** Opens a project in Ghostex (needs `sessions.open`). */
+  openProject(project: string): Promise<void>;
+  /** Opens the Inbox view in Ghostex (needs `sessions.open`). */
+  openInbox(): Promise<void>;
+  /** Starts a new chat in a project (needs `agents.start`). */
+  startSession(options: { project: string; agent?: string; draft?: string }): Promise<void>;
+  /** Pins or unpins a session (needs `sessions.manage`). */
+  pinSession(session: string, pinned: boolean): Promise<void>;
+  /** Renames a session (needs `sessions.manage`). */
+  renameSession(session: string, title: string): Promise<void>;
+  /** Parks or unparks a session (needs `sessions.manage`). */
+  parkSession(session: string, parked: boolean): Promise<void>;
+  /** Signals immediately that a custom sidebar page has rendered and is ready. */
+  ready(): Promise<void>;
+  /** `sessions`, `projects`, `spaces`, `inbox`, `usage` changed (with matching read permissions), the `panel` changed, or an `action` was tapped. */
   on(
-    name: 'sessions' | 'projects' | 'panel' | 'action',
+    name: 'sessions' | 'projects' | 'spaces' | 'inbox' | 'usage' | 'panel' | 'action',
     callback: (event: Record<string, unknown>) => void
   ): () => void;
 }

@@ -487,6 +487,7 @@ mod tests {
             storage: BTreeMap::new(),
             version: "1.0.0".to_string(),
             granted_permissions: granted,
+            granted_hosts: Vec::new(),
             sidebar_mode_hidden: false,
             sidebar_sections_hidden: false,
             skill_installed: None,

@@ -37,10 +37,12 @@ fn serve_extension_static_sync(registry: &ExtensionRegistry, request_path: &str)
         Some(path) => Ok(Some(path)),
         None => registry.static_icon_path(id, &relative_path),
     };
-    // A sidebar extension's web blocks: its pages and what they load (sidebar.rs).
+    // A sidebar extension's web blocks and full-height custom sidebar pages: served with a strict
+    // CSP locking network access to Ghostex's origin plus approved `allowedHosts` (Q1862).
     let sidebar_page = matches!(icon, Ok(None))
         .then(|| registry.sidebar_page_file(id, &relative_path))
         .flatten();
+    let is_sidebar_page = matches!(sidebar_page, Some(Ok(_)));
     let canonical_path = match (icon, sidebar_page) {
         (_, Some(Ok(path))) => path,
         (_, Some(Err(error))) if error.code == "badRequest" => {
@@ -99,10 +101,41 @@ fn serve_extension_static_sync(registry: &ExtensionRegistry, request_path: &str)
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if is_sidebar_page {
+        let allowed_hosts = registry.sidebar_page_allowed_hosts(id);
+        let csp = sidebar_page_csp(&allowed_hosts);
+        if let Ok(value) = HeaderValue::from_str(&csp) {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_SECURITY_POLICY, value);
+        }
+        response.headers_mut().insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+    }
     RoutedResponse {
         endpoint_path: None,
         response,
     }
+}
+
+/// Content-Security-Policy for a sidebar extension's pages (Q1862: locked box, only the websites
+/// listed in `allowedHosts` and approved at install).
+pub(crate) fn sidebar_page_csp(allowed_hosts: &[String]) -> String {
+    let hosts: Vec<&str> = allowed_hosts
+        .iter()
+        .map(String::as_str)
+        .filter(|host| super::is_valid_allowed_host(host))
+        .collect();
+    let extra = if hosts.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", hosts.join(" "))
+    };
+    format!(
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:{extra}; font-src 'self' data:; connect-src 'self'{extra}; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+    )
 }
 
 pub(crate) fn decode_relative_path(value: &str) -> Result<PathBuf, ()> {

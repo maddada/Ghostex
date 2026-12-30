@@ -838,6 +838,8 @@ pub(crate) fn permission_label(permission: &str) -> String {
         "projects.read" => "See your projects",
         "sessions.read" => "See your sessions",
         "sessions.open" => "Open projects and sessions",
+        "sessions.manage" => "Pin, rename, and park chats",
+        "usage.read" => "See your AI usage limits",
         "agents.start" => "Start agents",
         "agents.message" => "Hear from your agents",
         "sessions.message" => "Message a thread when you tap its panel",
@@ -865,6 +867,8 @@ pub(crate) fn permission_description(permission: &str) -> &'static str {
         "projects.read" => "Read your project names and folders on this computer.",
         "sessions.read" => "Read your sessions' titles and what they are doing.",
         "sessions.open" => "Open a project or session when you click it in its panel.",
+        "sessions.manage" => "Pin, rename, and park chats. It can never close or delete a chat.",
+        "usage.read" => "See your AI provider usage percentages and reset times.",
         "agents.start" => "Start a new agent when you click it in its panel.",
         "agents.message" => "An agent can send it updates about its own thread.",
         "coordinators.message" => {

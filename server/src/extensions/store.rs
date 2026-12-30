@@ -80,6 +80,7 @@ pub(crate) fn default_store_entry(manifest: &ExtensionManifest) -> ExtensionStor
         version: manifest.version.clone(),
         // Grants come only from an install the user approved; a payload with no store entry gets none.
         granted_permissions: Vec::new(),
+        granted_hosts: Vec::new(),
         sidebar_mode_hidden: false,
         sidebar_sections_hidden: false,
         skill_installed: None,
@@ -112,6 +113,21 @@ pub(crate) fn store_entry_for_install(
             .collect(),
         // An install with no consent gets no permissions (#495 follow-up): only the owner
         // installs, from Settings > Extensions, whose consent dialog sends the approval.
+        (None, None) => Vec::new(),
+    };
+    entry.granted_hosts = match (approval, previous) {
+        (Some(approval), _) => manifest
+            .allowed_hosts
+            .iter()
+            .filter(|host| approval.allowed_hosts.contains(host))
+            .cloned()
+            .collect(),
+        (None, Some(previous)) => previous
+            .granted_hosts
+            .iter()
+            .filter(|host| manifest.allowed_hosts.contains(host))
+            .cloned()
+            .collect(),
         (None, None) => Vec::new(),
     };
     let Some(previous) = previous else {
@@ -180,8 +196,13 @@ pub(crate) fn check_install_approval(
                 return Ok(());
             };
             let new_url = remote_url(manifest);
+            let added_host = manifest
+                .allowed_hosts
+                .iter()
+                .any(|host| !previous.allowed_hosts.contains(host));
             if (runs_command(manifest) && !runs_command(previous))
                 || (new_url.is_some() && new_url != remote_url(previous))
+                || added_host
             {
                 return Err(ExtensionError::bad_request(format!(
                     "This version of {} adds a background process or a remote website. Update it from Settings > Extensions so you can approve that first.",

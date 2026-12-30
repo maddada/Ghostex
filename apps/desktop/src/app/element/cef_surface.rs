@@ -196,6 +196,73 @@ impl CefSurface {
         page_load_end_handler: Option<cef::PageLoadEndHandler>,
         cx: &mut gpui::App,
     ) -> Result<gpui::Entity<Self>, String> {
+        Self::try_new_extension_with_mode(
+            id,
+            parent_ns_view,
+            url,
+            profile,
+            prepaint_background_color,
+            uses_system_page_appearance,
+            background,
+            visible,
+            bridge_surface,
+            bridge_event_handler,
+            page_load_end_handler,
+            crate::cef::new_page_is_drawn(),
+            cx,
+        )
+    }
+
+    /// Always-windowless extension surface (used by custom sidebar pages so the app's background
+    /// stays visible behind them and Ghostex's menus paint above them regardless of the global
+    /// `windowlessWebViews` setting).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn try_new_windowless_extension(
+        id: String,
+        parent_ns_view: *mut std::ffi::c_void,
+        url: String,
+        profile: String,
+        prepaint_background_color: u32,
+        background: Hsla,
+        visible: bool,
+        bridge_surface: cef::ExtensionBridgeSurfaceSpec,
+        bridge_event_handler: cef::ExtensionBridgeEventHandler,
+        page_load_end_handler: Option<cef::PageLoadEndHandler>,
+        cx: &mut gpui::App,
+    ) -> Result<gpui::Entity<Self>, String> {
+        Self::try_new_extension_with_mode(
+            id,
+            parent_ns_view,
+            url,
+            profile,
+            prepaint_background_color,
+            false,
+            background,
+            visible,
+            bridge_surface,
+            bridge_event_handler,
+            page_load_end_handler,
+            true,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_new_extension_with_mode(
+        id: String,
+        parent_ns_view: *mut std::ffi::c_void,
+        url: String,
+        profile: String,
+        prepaint_background_color: u32,
+        uses_system_page_appearance: bool,
+        background: Hsla,
+        visible: bool,
+        bridge_surface: cef::ExtensionBridgeSurfaceSpec,
+        bridge_event_handler: cef::ExtensionBridgeEventHandler,
+        page_load_end_handler: Option<cef::PageLoadEndHandler>,
+        windowless: bool,
+        cx: &mut gpui::App,
+    ) -> Result<gpui::Entity<Self>, String> {
         let browser = Rc::new(CefBrowser::new(
             parent_ns_view,
             &url,
@@ -214,9 +281,13 @@ impl CefSurface {
             page_load_end_handler,
             None,
             None,
-            crate::cef::new_page_is_drawn(),
+            windowless,
         )?);
         Ok(cx.new(|cx| Self::from_browser(id, background, visible, browser, cx)))
+    }
+
+    pub(crate) fn has_drawn_windowless_frame(&self) -> bool {
+        self.browser.is_windowless() && self.browser.offscreen_view().frames().drew_page()
     }
 
     pub(crate) fn from_browser(

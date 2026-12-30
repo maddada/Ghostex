@@ -152,6 +152,7 @@ impl ExtensionRegistry {
                             place: section.place.clone(),
                         })
                         .collect(),
+                    page: sidebar.page.clone(),
                     revision: record.revision,
                     document: record.document,
                 })
@@ -221,6 +222,7 @@ impl ExtensionRegistry {
             sidebar,
             side_panel,
             page_base: Some(format!("{}/ext/{id}/", self.runtime.api_url())),
+            allowed_hosts: state.granted_hosts.clone(),
         })
     }
 
@@ -266,6 +268,27 @@ impl ExtensionRegistry {
             )),
             Err(_) => Err(ExtensionError::not_found("No such file.")),
         })
+    }
+
+    /// The approved HTTPS origins this sidebar extension's web pages may reach (Q1862),
+    /// re-validated against the manifest so a tampered store file cannot widen them.
+    pub(crate) fn sidebar_page_allowed_hosts(&self, id: &str) -> Vec<String> {
+        let Ok(extension) = self.sidebar_extension(id) else {
+            return Vec::new();
+        };
+        if !extension.state.enabled {
+            return Vec::new();
+        }
+        extension
+            .state
+            .granted_hosts
+            .iter()
+            .filter(|host| {
+                extension.manifest.allowed_hosts.contains(host)
+                    && super::is_valid_allowed_host(host)
+            })
+            .cloned()
+            .collect()
     }
 
     /// The token a sidebar extension's web pages call `/api/ext/v1` with (ext_api.rs).

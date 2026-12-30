@@ -846,3 +846,51 @@ wrap_request_handler! {
         }
     }
 }
+
+wrap_request_handler! {
+    /// Locked box for sidebar extension web pages (Q1862): pins navigation strictly inside the
+    /// extension's own `/ext/<id>/` prefix and cancels every subrequest outside its own files,
+    /// `/api/ext/v1/`, `data:`, `blob:`, and the approved `allowedHosts` origins.
+    pub(crate) struct GhostexExtensionSandboxRequestHandler {
+        surface: ExtensionBridgeSurfaceSpec,
+    }
+
+    impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: c_int,
+            _is_redirect: c_int,
+        ) -> c_int {
+            let Some(request) = request else {
+                return 1;
+            };
+            let request_url = CefString::from(&request.url()).to_string();
+            if self.surface.matches_url(&request_url) {
+                0
+            } else {
+                1
+            }
+        }
+
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _is_navigation: c_int,
+            _is_download: c_int,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            let request = request?;
+            let request_url = CefString::from(&request.url()).to_string();
+            if !self.surface.allows_subrequest_url(&request_url) {
+                return Some(GhostexRefusedResourceRequestHandler::new());
+            }
+            None
+        }
+    }
+}

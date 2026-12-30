@@ -20,6 +20,8 @@ export const GHOSTEX_EXTENSION_PERMISSIONS = [
   'projects.read',
   'sessions.read',
   'sessions.open',
+  'sessions.manage',
+  'usage.read',
   'agents.start',
   'agents.message',
   'sessions.message',
@@ -119,6 +121,8 @@ interface GhostexExtensionManifestBase {
   categories: string[];
   preferences?: GhostexExtensionPreference[];
   permissions?: GhostexExtensionPermission[];
+  /** HTTPS origins a custom sidebar page may reach (Q1862: only websites it lists). */
+  allowedHosts?: string[];
   /**
    * `project`: launched from the work area header only. `app`: may also be pinned on the
    * sidebar's rail. Absent: `app` for sidebar extensions, `project` for every other kind.
@@ -157,6 +161,8 @@ export interface GhostexExtensionSidebar {
   sections?: { block: string; where: GhostexSidebarSectionPlace }[];
   /** The first panel document, a JSON file in the extension. */
   panel?: string;
+  /** Full-height custom sidebar HTML page in the extension folder. */
+  page?: string;
 }
 
 export interface GhostexExtensionSidePanel {
@@ -392,9 +398,11 @@ export interface GhostexExtensionPanelEntry {
   title: string;
   icon?: string;
   grantedPermissions: GhostexExtensionPermission[];
+  allowedHosts?: string[];
   sidebar?: {
     mode?: { title: string; icon?: string };
     sections: { block: string; where: GhostexSidebarSectionPlace }[];
+    page?: string;
     revision: number;
     document: GhostexPanelDocument;
   };

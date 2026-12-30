@@ -73,6 +73,10 @@ pub struct ExtensionBridgeSurfaceSpec {
     pub origin: String,
     pub path_prefix: String,
     pub bridge_enabled: bool,
+    /// When `Some`, pins navigation to `matches_url` and limits all network subrequests to
+    /// `matches_url`, `<origin>/api/ext/v1/`, `data:`, `blob:`, and these approved `https://`
+    /// origins (Q1862 locked box for sidebar extensions).
+    pub sandbox_allowed_hosts: Option<Vec<String>>,
 }
 
 impl ExtensionBridgeSurfaceSpec {
@@ -94,7 +98,17 @@ impl ExtensionBridgeSurfaceSpec {
             origin,
             path_prefix,
             bridge_enabled: true,
+            sandbox_allowed_hosts: None,
         })
+    }
+
+    pub fn with_sandbox_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+        let clean = hosts
+            .into_iter()
+            .filter(|host| is_remote_https_origin(host))
+            .collect();
+        self.sandbox_allowed_hosts = Some(clean);
+        self
     }
 
     pub fn new_remote(id: String, origin: String) -> Result<Self, String> {
@@ -110,7 +124,38 @@ impl ExtensionBridgeSurfaceSpec {
             // the pinned origin belongs to this surface.
             path_prefix: "/".to_string(),
             bridge_enabled: false,
+            sandbox_allowed_hosts: None,
         })
+    }
+
+    /// Whether a subresource/fetch/WebSocket request to `url` is permitted under this surface's
+    /// locked box (`sandbox_allowed_hosts`). Non-sandboxed surfaces return `true`.
+    pub fn allows_subrequest_url(&self, url: &str) -> bool {
+        let Some(allowed_hosts) = self.sandbox_allowed_hosts.as_ref() else {
+            return true;
+        };
+        if self.matches_url(url) {
+            return true;
+        }
+        let lower = url.to_ascii_lowercase();
+        if lower.starts_with("data:") || lower.starts_with("blob:") {
+            return true;
+        }
+        // Only the scoped `/api/ext/v1/` API on gxserver's own origin; never `/api/settings`,
+        // `/api/approveApprovalRequest`, `/api/securityStatus`, or another extension's `/ext/`.
+        if let Some(base) = url.split(['?', '#']).next()
+            && let Some((candidate_origin, path)) = base.split_at_checked(self.origin.len())
+            && candidate_origin.eq_ignore_ascii_case(&self.origin)
+            && path.starts_with("/api/ext/v1/")
+        {
+            return true;
+        }
+        let Some(origin) = normalized_https_or_wss_origin(url) else {
+            return false;
+        };
+        allowed_hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(&origin))
     }
 
     pub fn matches_url(&self, url: &str) -> bool {
@@ -159,6 +204,18 @@ fn is_remote_https_origin(origin: &str) -> bool {
         && !authority.contains(['/', '?', '#', '@', '\\', ' ', '\t', '\n', '\r', '"', '\''])
 }
 
+fn normalized_https_or_wss_origin(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "https" | "wss") {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    Some(match parsed.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    })
+}
+
 pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
 (() => {
   if (window.ghostex && window.ghostex.__bridgeVersion === 1) return;
@@ -182,6 +239,10 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
       const message = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (message?.event === 'contextChanged') {
         for (const listener of contextListeners) listener(message.value);
+        return;
+      }
+      if (message?.event === 'sidebarPing') {
+        call('sidebar.pong', { id: message.id }).catch(() => {});
         return;
       }
       const request = pending.get(message?.requestId);
@@ -228,6 +289,17 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
     },
     projects: () => ext('GET', 'projects').then((answer) => answer.projects),
     sessions: (project) => ext('GET', 'sessions', { query: project ? { project } : {} }).then((answer) => answer.sessions),
+    spaces: () => ext('GET', 'spaces').then(({ enabled, activeSpaceId, spaces }) => ({ enabled, activeSpaceId, spaces })),
+    inbox: () => ext('GET', 'inbox').then(({ count, projects }) => ({ count, projects })),
+    usage: () => ext('GET', 'usage').then((answer) => answer.meters),
+    openSession: (session) => call('sessions.open', { session }),
+    openProject: (project) => call('projects.open', { project }),
+    openInbox: () => call('ui.openInbox'),
+    startSession: (options = {}) => call('agents.start', options),
+    pinSession: (session, pinned) => ext('POST', 'sessions/pin', { body: { session, pinned: Boolean(pinned) } }),
+    renameSession: (session, title) => ext('POST', 'sessions/rename', { body: { session, title } }),
+    parkSession: (session, parked) => ext('POST', 'sessions/park', { body: { session, parked: Boolean(parked) } }),
+    ready: () => call('sidebar.ready'),
     on: (name, callback) => listen(name, callback),
   };
   /*
@@ -273,7 +345,16 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
   };
   // `on(name)`: sessions, projects, panel (it changed, or a checklist was edited) and action (a
   // tap on one of its `extension` actions).
-  const EVENT_NAMES = { sessionsChanged: 'sessions', projectsChanged: 'projects', panelChanged: 'panel', checklistEdited: 'panel', panelAction: 'action' };
+  const EVENT_NAMES = {
+    sessionsChanged: 'sessions',
+    projectsChanged: 'projects',
+    spacesChanged: 'spaces',
+    inboxChanged: 'inbox',
+    usageChanged: 'usage',
+    panelChanged: 'panel',
+    checklistEdited: 'panel',
+    panelAction: 'action',
+  };
   const listeners = new Map();
   let streaming = false;
   const stream = async () => {
@@ -379,4 +460,40 @@ pub(crate) fn project_workarea_bridge_function_spec_for_process_message(
     PROJECT_WORKAREA_BRIDGE_FUNCTION_SPECS
         .iter()
         .find(|spec| spec.process_message_name == process_message_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_subrequest_allowlist_pins_own_files_scoped_api_and_approved_hosts() {
+        let surface = ExtensionBridgeSurfaceSpec::new(
+            "harbor".to_string(),
+            "http://127.0.0.1:58744".to_string(),
+            "/ext/harbor/".to_string(),
+        )
+        .unwrap()
+        .with_sandbox_allowed_hosts(vec!["https://api.example.com".to_string()]);
+
+        assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/ext/harbor/sidebar.html"));
+        assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/ext/harbor/app.js"));
+        assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/api/ext/v1/sessions"));
+        assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/api/ext/v1/events"));
+        assert!(surface.allows_subrequest_url("data:image/png;base64,AAAA"));
+        assert!(surface.allows_subrequest_url("blob:http://127.0.0.1:58744/abc"));
+        assert!(surface.allows_subrequest_url("https://api.example.com/v1/data"));
+        assert!(surface.allows_subrequest_url("wss://api.example.com/stream"));
+
+        // Refused: internal gxserver APIs, other extensions, unapproved sites, plain HTTP, file://.
+        assert!(!surface.allows_subrequest_url("http://127.0.0.1:58744/api/securityStatus"));
+        assert!(
+            !surface.allows_subrequest_url("http://127.0.0.1:58744/api/approveApprovalRequest")
+        );
+        assert!(!surface.allows_subrequest_url("http://127.0.0.1:58744/ext/other/index.html"));
+        assert!(!surface.allows_subrequest_url("https://evil.example.com/steal"));
+        assert!(!surface.allows_subrequest_url("https://api.example.com.evil.com/steal"));
+        assert!(!surface.allows_subrequest_url("http://api.example.com/v1/data"));
+        assert!(!surface.allows_subrequest_url("file:///etc/passwd"));
+    }
 }
