@@ -547,7 +547,10 @@ async fn the_cloud_switch_stays_out_of_config_and_survives_a_save_without_it() {
     let me = panel.agent(&panel.coordinator);
     let user = panel.state.auth_token.clone();
     panel.set(&me, "cloud-subworkers", "on").await.expect("set");
-    panel.set(&user, "updates-in-chat", "off").await.expect("set");
+    panel
+        .set(&user, "updates-in-chat", "off")
+        .await
+        .expect("set");
     let stored = || {
         let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
         let row: String = db
