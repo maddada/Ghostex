@@ -101,7 +101,7 @@ impl NativeChatView {
             .px(px(ROW_PADDING * s))
             .rounded(px(SINGLE_LINE_CARD.radius * s))
             .chat_cursor_pointer()
-            .hover(|style| style.bg(p.card_row))
+            .hover(|style| style.bg(super::cards::card_hover_fill(p)))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .when(!menu.is_empty(), |card| {
                 card.on_hover(self.page_card_hover(&key, cx)).on_mouse_down(
