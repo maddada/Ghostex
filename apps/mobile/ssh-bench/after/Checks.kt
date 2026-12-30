@@ -187,6 +187,24 @@ fun main(args: Array<String>) {
     silent.close()
   }
 
+  // What waits for the computer inside sshj must wake too, or its thread stays for 30 s (closeQuietly).
+  check("a dial ended at any moment comes back at once") {
+    val slow = CopyOnWriteArrayList<Int>()
+    val dials = (0..400 step 5).map { after ->
+      thread {
+        val connection = newConnection("ended-$after", config { privateKey = key("ed25519") })
+        val dial = thread { runCatching { connection.connect() } }
+        Thread.sleep(after.toLong())
+        connection.cancel()
+        connection.closeQuietly()
+        dial.join(2_000)
+        if (dial.isAlive) slow.add(after)
+      }.also { Thread.sleep(10) }
+    }
+    dials.forEach { it.join() }
+    check(slow.isEmpty()) { "still waiting 2 s after being ended at ${slow.sorted()} ms" }
+  }
+
   check("a dead first address does not hold up the second") {
     val dead = InetAddress.getByName("10.255.255.1")
     val dial = GhostexTcpDial({ Socket() }, { listOf(dead, InetAddress.getByName(host)) })
