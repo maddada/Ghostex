@@ -21,7 +21,7 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::super::cloud_boxes::CLAUDE_TOKENS_URL;
 use super::client::PAGE;
-use super::data::Account;
+use super::data::{Account, date};
 use super::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
 use super::widgets::account_text;
 use super::{AccountsTab, Pane};
@@ -86,11 +86,7 @@ type Press = Box<dyn Fn(&mut AccountsTab, &mut Window, &mut Context<AccountsTab>
 
 pub(super) fn day(at: Option<&str>) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(at?).ok()?;
-    Some(
-        at.with_timezone(&chrono::Local)
-            .format("%-d %b %Y")
-            .to_string(),
-    )
+    Some(date(at.with_timezone(&chrono::Local), "%-d %b %Y"))
 }
 
 impl AccountsTab {

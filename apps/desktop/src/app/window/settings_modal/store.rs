@@ -884,12 +884,15 @@ impl SettingsStore {
         );
     }
 
+    /// A notice over the window. A page gives whole sentences in English; what it puts together from
+    /// pieces it translates itself. Never a name of the user's alone, which could be one of Ghostex's
+    /// own words.
     pub(crate) fn toast(&self, level: &str, title: &str, description: &str, cx: &mut App) {
         (self.host)(
             SettingsModalCommand::Toast {
                 level: level.to_string(),
-                title: title.to_string(),
-                description: description.to_string(),
+                title: ghostex_i18n::tr(title).to_string(),
+                description: ghostex_i18n::tr(description).to_string(),
                 undo: None,
             },
             cx,
@@ -2374,4 +2377,66 @@ pub(crate) fn new_settings_store(
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);
     store
+}
+
+// `test` on its own line: tooling/i18n/extract-strings.mjs takes no words from there on.
+#[cfg(test)]
+#[cfg(feature = "modal-demo-snapshot")]
+mod tests {
+    use super::super::super::native_modal_kit::ModalPalette;
+    use super::*;
+    use ghostex_i18n::Language;
+
+    #[gpui::test]
+    fn a_notice_uses_the_translation_there_is(cx: &mut gpui::TestAppContext) {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let seen = told.clone();
+        let host: SettingsModalHost = Rc::new(move |command, _| {
+            if let SettingsModalCommand::Toast {
+                title, description, ..
+            } = command
+            {
+                seen.borrow_mut().push((title, description));
+            }
+        });
+        let store = cx.new(|_| {
+            SettingsStore::new(
+                host,
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                SettingsOpenRequest::default(),
+                Value::Null,
+                OpenFormMemory::from_stored(&Value::Null),
+            )
+        });
+        let mut lines = Map::new();
+        for (english, german) in [
+            ("Not saved", "Nicht gespeichert"),
+            ("Try again.", "Versuchen Sie es erneut."),
+        ] {
+            lines.insert(ghostex_i18n::string_key(english), json!(german));
+        }
+        let lines = Value::Object(lines).to_string();
+        ghostex_i18n::install_table(Language::German, "test", &lines).expect("a readable file");
+
+        // The language is one for the whole program, and another test can set it back meanwhile.
+        let told = loop {
+            ghostex_i18n::set_language(Language::German);
+            store.update(cx, |store, cx| {
+                store.toast("error", "Not saved", "Try again.", cx);
+                store.toast("error", "shop stopped", "The disk is full.", cx);
+            });
+            let told = std::mem::take(&mut *told.borrow_mut());
+            if ghostex_i18n::set_language(Language::English) {
+                break told;
+            }
+        };
+        let words = |title: &str, text: &str| (title.to_string(), text.to_string());
+        assert_eq!(
+            told,
+            [
+                words("Nicht gespeichert", "Versuchen Sie es erneut."),
+                words("shop stopped", "The disk is full."),
+            ]
+        );
+    }
 }

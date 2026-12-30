@@ -12,9 +12,10 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::AccountsTab;
-use super::data::{HelperTool, action_words, helper_label, provider_label};
+use super::data::{HelperTool, action_words, helper_label, provider_label, running_words};
 use super::settled::Notice;
 use super::widgets::account_logo;
+use ghostex_i18n::{tr, tr_args};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, div, px,
@@ -96,7 +97,7 @@ impl AccountsTab {
                 installs.push((known, job["status"] == "complete"));
             }
             let name = helper_label(&provider);
-            let (_, done, failed) = action_words(job["action"].as_str().unwrap_or_default());
+            let (done, failed) = action_words(job["action"].as_str().unwrap_or_default());
             if job["status"] == "complete" {
                 if let Some(message) = tool.pending_switch_message() {
                     self.helper_toast("success", &format!("{name} is ready"), &message, cx);
@@ -321,7 +322,7 @@ impl AccountsTab {
                             }
                         }
                         Err(error) => {
-                            let (_, _, failed) = action_words(action);
+                            let (_, failed) = action_words(action);
                             page.helper_toast(
                                 "error",
                                 &format!("{} {failed}", helper_label(&provider)),
@@ -388,15 +389,15 @@ impl AccountsTab {
         let tooltip: SharedString = unavailable
             .clone()
             .or_else(|| tool.install_plan())
-            .unwrap_or_else(|| format!("Install {name}"))
+            .unwrap_or_else(|| tr_args("Install {name}", &[("name", name)]))
             .into();
         let button = settings_sized_button(
             p,
             SharedString::from(format!("{id_prefix}-{provider}-install")),
             if installing {
-                format!("Installing {name}…")
+                tr_args("Installing {name}…", &[("name", name)])
             } else {
-                format!("Install {name}")
+                tr_args("Install {name}", &[("name", name)])
             },
             Some(if installing {
                 "modals/settings/loader-2.svg"
@@ -408,11 +409,11 @@ impl AccountsTab {
             SizedButtonSize::Sm,
             installing || unavailable.is_some() || running.is_some(),
             Some(if installing {
-                format!("Installing {name}…").into()
+                tr_args("Installing {name}…", &[("name", name)]).into()
             } else {
                 unavailable
                     .map(SharedString::from)
-                    .unwrap_or_else(|| format!("Installing {name}…").into())
+                    .unwrap_or_else(|| tr_args("Installing {name}…", &[("name", name)]).into())
             }),
             move |page: &mut Self, _window, cx| {
                 page.run_helper_action(provider.to_string(), "install", cx)
@@ -477,15 +478,25 @@ impl AccountsTab {
     /// missing: it names the setup row, never a Settings page, and follows that row's state.
     pub(crate) fn helper_missing_sentence(&self, provider: &str, cx: &gpui::App) -> Option<String> {
         let (tool, _) = self.helper_setup_needed(provider, cx)?;
-        let name = helper_label(provider);
         let place = self.helper_place(cx);
+        let named = [
+            ("helper", helper_label(provider)),
+            ("computer", place.as_str()),
+        ];
         Some(if tool.running_action().is_some() {
-            format!("{name} is installing on {place}. You can sign in here when it finishes.")
+            tr_args(
+                "{helper} is installing on {computer}. You can sign in here when it finishes.",
+                &named,
+            )
         } else if tool.failed_install().is_some() {
-            format!("{name} didn't install on {place}. Try again in the {name} row at the top.")
+            tr_args(
+                "{helper} didn't install on {computer}. Try again in the {helper} row at the top.",
+                &named,
+            )
         } else {
-            format!(
-                "Signing in here needs {name}, which isn't on {place} yet. Install it with the button in the {name} row at the top."
+            tr_args(
+                "Signing in here needs {helper}, which isn't on {computer} yet. Install it with the button in the {helper} row at the top.",
+                &named,
             )
         })
     }
@@ -526,12 +537,23 @@ impl AccountsTab {
         let label = provider_label(provider);
         let remote = self.shown_machine_name(cx).is_some();
         let place = self.helper_place(cx);
-        let accounts = if waiting == 1 {
-            format!("1 {label} account needs it")
-        } else {
-            format!("{waiting} {label} accounts need it")
+        let count = waiting.to_string();
+        let named = [
+            ("helper", name),
+            ("agent", label),
+            ("computer", place.as_str()),
+            ("count", count.as_str()),
+        ];
+        // Who waits for it, then what it takes: two whole sentences.
+        let needs_it = |then: String| {
+            let who = if waiting == 1 {
+                tr_args("1 {agent} account needs it on {computer}.", &named)
+            } else {
+                tr_args("{count} {agent} accounts need it on {computer}.", &named)
+            };
+            format!("{who} {then}")
         };
-        let missing = format!("{name} isn't on {place}");
+        let missing = tr_args("{helper} isn't on {computer}", &named);
         let button = |id: &str,
                       text: &'static str,
                       primary: bool,
@@ -569,18 +591,20 @@ impl AccountsTab {
         let (icon, title, detail, controls) = if tool.running_action().is_some() {
             (
                 settings_icon("modals/settings/loader-2.svg", 18.0, p.muted).into_any_element(),
-                format!("Installing {name}…"),
-                format!(
-                    "About a minute. Your {label} accounts can sign in on {place} when it finishes."
+                running_words("install", name),
+                tr_args(
+                    "About a minute. Your {agent} accounts can sign in on {computer} when it finishes.",
+                    &named,
                 ),
                 Vec::new(),
             )
         } else if tool.needs_system_tools() {
             let mut controls = Vec::new();
             let detail = if remote {
-                format!(
-                    "{accounts} there. Its installer needs curl and security certificates first: install them from a terminal on {place}, then check again."
-                )
+                needs_it(tr_args(
+                    "Its installer needs curl and security certificates first: install them from a terminal on {computer}, then check again.",
+                    &named,
+                ))
             } else {
                 controls.push(button(
                     "system-tools",
@@ -596,16 +620,18 @@ impl AccountsTab {
                     }),
                     cx,
                 ));
-                format!(
-                    "{accounts} here. Its installer needs curl and security certificates first; Ghostex installs them in a terminal, where your password is asked."
-                )
+                needs_it(tr_args(
+                    "Its installer needs curl and security certificates first; Ghostex installs them in a terminal, where your password is asked.",
+                    &named,
+                ))
             };
             controls.push(check_again(cx));
             (account_logo(p, provider, 20.0), missing, detail, controls)
         } else if let Some((error, output)) = tool.failed_install() {
             let details = format!("{error}\n\n{output}").trim().to_string();
             let blocked = tool.unavailable_reason().or_else(|| {
-                (!tool.can("install")).then(|| format!("{name} can't be installed here."))
+                (!tool.can("install"))
+                    .then(|| tr_args("{name} can't be installed here.", &[("name", name)]))
             });
             let controls = vec![
                 button(
@@ -631,24 +657,25 @@ impl AccountsTab {
             ];
             (
                 account_logo(p, provider, 20.0),
-                format!("Couldn't install {name}"),
-                plain_install_failure(&format!("{error} {output}")).to_string(),
+                tr_args("Couldn't install {name}", &[("name", name)]),
+                tr(plain_install_failure(&format!("{error} {output}"))).to_string(),
                 controls,
             )
         } else if let Some(reason) = tool.unavailable_reason() {
             (
                 account_logo(p, provider, 20.0),
                 missing,
-                format!("{accounts} on {place}, but {reason}"),
+                needs_it(tr(&reason).to_string()),
                 Vec::new(),
             )
         } else {
             (
                 account_logo(p, provider, 20.0),
                 missing,
-                format!(
-                    "{accounts} on {place}. It's a free helper that keeps several {label} logins apart, and installing takes about a minute."
-                ),
+                needs_it(tr_args(
+                    "It's a free helper that keeps several {agent} logins apart, and installing takes about a minute.",
+                    &named,
+                )),
                 self.render_helper_install_button(p, provider, "setup-row", cx)
                     .into_iter()
                     .collect(),
@@ -723,7 +750,7 @@ impl AccountsTab {
                 p,
                 provider,
                 ListItemStatus::Warning,
-                format!("{} {name}…", action_words(action).0),
+                running_words(action, name),
                 Vec::new(),
             ));
         }

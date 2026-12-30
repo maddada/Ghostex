@@ -460,12 +460,12 @@ impl AccountsTab {
                 p,
                 None,
                 Some(settings_icon("modals/settings/shield.svg", 16.0, p.muted).into_any_element()),
-                "Saved accounts are off",
+                tr("Saved accounts are off"),
                 Some(
                     div()
-                        .child(
+                        .child(tr(
                             "Claude and Codex sign-ins are hidden. Other usage meters still work.",
-                        )
+                        ))
                         .into_any_element(),
                 ),
                 Some(review),

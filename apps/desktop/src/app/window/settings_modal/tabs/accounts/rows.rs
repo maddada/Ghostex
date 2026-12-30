@@ -10,13 +10,14 @@ use super::super::super::fields::{
     settings_sized_button, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow};
+use super::data::{Account, AccountsState, PROVIDERS, Reset, USAGE_PROVIDERS, UsageWindow};
 use super::data::{helper_label, provider_label};
 use super::settled::Notice;
 use super::widgets::{
     account_badge, account_logo, account_mark, account_text, text_width, usage_bar,
 };
 use super::{AccountsTab, Pane};
+use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -512,7 +513,10 @@ impl AccountsTab {
         let claude = account.provider() == "claude" && !account.user_disabled();
         let listed = !self.settled.in_needs_you(account);
         let ends = match account.on_token_since().filter(|_| listed) {
-            Some(since) => Some((format!("On its one-year sign-in since {since}"), true)),
+            Some(since) => Some((
+                tr_args("On its one-year sign-in since {time}", &[("time", &since)]),
+                true,
+            )),
             None => account
                 .sign_in_ends()
                 .filter(|_| listed)
@@ -851,10 +855,7 @@ fn usage_cell(p: &SettingsPalette, id: &str, window: &UsageWindow, named: bool) 
     let full = used >= 100.0;
     let percent = format!("{}%", used.round() as i64);
     let label = window.short_label();
-    let tip = match window.reset_text() {
-        Some(reset) => format!("{label}: {percent} used, {reset}"),
-        None => format!("{label}: {percent} used"),
-    };
+    let tip = usage_tip(tr(&label), used, window.reset());
     v_flex()
         .id(SharedString::from(format!(
             "account-{id}-window-{}",
@@ -891,6 +892,24 @@ fn usage_cell(p: &SettingsPalette, id: &str, window: &UsageWindow, named: bool) 
         )
         .child(h_flex().w_full().child(usage_bar(p, used, 5.0)))
         .into_any_element()
+}
+
+/// "5h: 41% used, resets in 2h 14m", what one reads over a bar.
+fn usage_tip(window: &str, used: f64, reset: Option<Reset>) -> String {
+    let percent = (used.round() as i64).to_string();
+    let (window, percent) = (("window", window), ("percent", percent.as_str()));
+    match reset {
+        None => tr_args("{window}: {percent}% used", &[window, percent]),
+        Some(Reset::Now) => tr_args("{window}: {percent}% used, resets now", &[window, percent]),
+        Some(Reset::In(time)) => tr_args(
+            "{window}: {percent}% used, resets in {time}",
+            &[window, percent, ("time", &time)],
+        ),
+        Some(Reset::At(day)) => tr_args(
+            "{window}: {percent}% used, resets {day}",
+            &[window, percent, ("day", &day)],
+        ),
+    }
 }
 
 /// The round arrow and when the window starts over, brighter while it is what one waits for.

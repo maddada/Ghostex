@@ -335,7 +335,7 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child("Hidden from the sidebar. New chats, switches and usage checks skip this account. Your login stays saved and open chats keep running.")
+                    .child(ghostex_i18n::tr("Hidden from the sidebar. New chats, switches and usage checks skip this account. Your login stays saved and open chats keep running."))
                     .into_any_element(),
             );
         } else if flow_started {
@@ -371,9 +371,9 @@ impl AccountsTab {
             let reason = match account.synced_from().filter(|_| on_token.is_none()) {
                 // CDXC:SettingsSync 2026-11-07 WHY in gx-core settings_sync/lists.rs: logins stay on each computer.
                 Some(from) => self.here_or_there(&format!("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."), |name| format!("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there."), cx),
-                None if on_token.is_some() => format!(
-                    "Its sign-in ended. Chats run on the one-year one since {} until you sign in again.",
-                    on_token.as_deref().unwrap_or_default()
+                None if on_token.is_some() => ghostex_i18n::tr_args(
+                    "Its sign-in ended. Chats run on the one-year one since {time} until you sign in again.",
+                    &[("time", on_token.as_deref().unwrap_or_default())],
                 ),
                 None => "Its login stopped working. Reconnect to see its usage and use it again."
                     .to_string(),
@@ -912,12 +912,12 @@ impl AccountsTab {
                 p,
                 None,
                 None,
-                "Remove from Ghostex",
+                ghostex_i18n::tr("Remove from Ghostex"),
                 Some(
                     div()
-                        .child(format!(
-                            "The saved login stays in {}.",
-                            helper_label(&account.provider())
+                        .child(ghostex_i18n::tr_args(
+                            "The saved login stays in {helper}.",
+                            &[("helper", helper_label(&account.provider()))],
                         ))
                         .into_any_element(),
                 ),

@@ -700,7 +700,9 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
                 ),
                 (
                     "error",
-                    ghostex_i18n::tr(only["error"].as_str().unwrap_or("it stopped")),
+                    only["error"]
+                        .as_str()
+                        .map_or(ghostex_i18n::tr("it stopped"), ghostex_i18n::tr),
                 ),
             ],
         ),
