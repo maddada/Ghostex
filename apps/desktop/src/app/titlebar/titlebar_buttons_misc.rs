@@ -87,11 +87,11 @@ impl GhostexGpuiApp {
                 1 => " 1 other update too.".to_string(),
                 n => format!(" {n} other updates too."),
             };
-            let sessions = match crate::app::updates::app_update_ends_sessions() {
-                true => "Running terminals and agents end, your chats stay.",
-                false => "Your sessions keep running.",
-            };
-            format!("{what} {sessions}{more}").into()
+            match crate::app::updates::app_update_ends_sessions() {
+                true => format!("{what} Running terminals and agents end, your chats stay.{more}"),
+                false => format!("{what} Your sessions keep running.{more}"),
+            }
+            .into()
         } else if downloading {
             let name = match version.as_deref() {
                 Some(version) => format!("Ghostex {version}"),
