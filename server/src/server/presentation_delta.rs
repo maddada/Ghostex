@@ -338,6 +338,7 @@ pub(crate) fn session_change_committed(
     // A session's change may change what a phone's Lock Screen banner shows; the worker reads it soon.
     state.live_activity.poke();
     crate::chat_search::notify_dirty();
+    super::left_workers_refresh::refresh_left_workers(state, repository, project_id, session_id);
     match repository.get_session(project_id, session_id) {
         Ok(Some(session)) => {
             sync_zmx_title_observer_for_session(state, &session, "presentation-session-delta");

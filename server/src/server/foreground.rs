@@ -345,6 +345,7 @@ pub async fn run_gxserver_foreground(
     }
     let client_presence = Arc::new(crate::client_presence::ClientPresence::new());
     let state = Arc::new(AppState {
+        coordinator_places: Default::default(),
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: auth.token,
         device_api_tokens,
