@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<!-- TEST ONLY (W1550, throwaway Mac). Offers the published, signed 15.0.2 under a higher number, so a test build has something to update to. Not a release. -->
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Ghostex test feed</title>
+        <item>
+            <title>15.0.3</title>
+            <sparkle:version>150003</sparkle:version>
+            <sparkle:shortVersionString>15.0.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v15.0.2/ghostex-15.0.2-arm64.dmg" length="81023622" type="application/octet-stream" sparkle:edSignature="RA8+Jhjpdmag1rqf2J4ugXpis5uveQOq3cNHxpeU4cSlb62Wi6BIBpDIErXa4+zSUuglU4Nezc2e1fOfHjAvCA=="/>
+        </item>
+    </channel>
+</rss>

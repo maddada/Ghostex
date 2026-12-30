@@ -1,0 +1,35 @@
+name: W1550 update window on a real Mac (throwaway)
+# TEST ONLY, never merge. The signed, unpublished build of one builds-only run on a throwaway Mac. No secrets, nothing published.
+on:
+  push:
+    branches: ['test/w1550-mac-update-window']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - uses: actions/download-artifact@v7
+        with: { name: release-macos-arm64, path: '${{ runner.temp }}/signed', run-id: 52798010615, github-token: '${{ github.token }}' }
+      - run: /bin/bash tooling/w14-real/update_window_try.sh
+        env: { NEW: '15.0.2' }
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: w1550-mac-update-window, path: '${{ runner.temp }}/w14/out', retention-days: 1 }
+  waiting:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with: { submodules: false, persist-credentials: false }
+      - uses: actions/download-artifact@v7
+        with: { name: release-macos-arm64, path: '${{ runner.temp }}/signed', run-id: 52798010615, github-token: '${{ github.token }}' }
+      - run: /bin/bash tooling/w14-real/waiting_update_try.sh
+        env: { NEW: '15.0.2' }
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with: { name: w1550-mac-waiting-update, path: '${{ runner.temp }}/w14/out', retention-days: 1 }
