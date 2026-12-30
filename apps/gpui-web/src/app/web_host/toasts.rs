@@ -540,11 +540,15 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn native_sidebar_toast_view(&self) -> Option<Entity<GpuiAppToastWindow>> {
-        self.web_host.toasts.sidebar_view.clone()
+        (!self.sidebar_toasts_on_rail())
+            .then(|| self.web_host.toasts.sidebar_view.clone())
+            .flatten()
     }
 
     pub(crate) fn sidebar_toasts_on_rail(&self) -> bool {
-        self.sidebar_layout_collapsed() && !self.web_floating_reveal_open()
+        self.sidebar_layout_collapsed()
+            && !self.docked_sidebar_sliding()
+            && !self.web_floating_reveal_open()
     }
 
     /// The page's toasts above the controls of the chat they came from or the open chat, or at

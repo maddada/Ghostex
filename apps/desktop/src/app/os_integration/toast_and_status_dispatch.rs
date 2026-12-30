@@ -110,15 +110,22 @@ impl GhostexGpuiApp {
     }
 
     /// Whether the sidebar's own bottom is out of sight, so sidebar toasts float beside the bottom
-    /// of the rail instead (CDXC:AppModal 2026-12-30 DECISION, Q3865 A).
+    /// of the rail instead (CDXC:AppModal 2026-12-30 DECISION, Q3865 A). Stays false while the
+    /// docked sidebar is still sliding shut so both hosts never mount the same toast view in one
+    /// frame.
     pub(crate) fn sidebar_toasts_on_rail(&self) -> bool {
         let floating = self.floating_reveal.panel.as_ref();
-        self.sidebar_layout_collapsed() && !floating.is_some_and(|panel| panel.content.sidebar)
+        self.sidebar_layout_collapsed()
+            && !self.docked_sidebar_sliding()
+            && !floating.is_some_and(|panel| panel.content.sidebar)
     }
 
-    /// The sidebar's toast stack while it draws inside the sidebar.
+    /// The sidebar's toast stack while it draws inside the sidebar (mutually exclusive with
+    /// `sidebar_toasts_on_rail`).
     pub(crate) fn native_sidebar_toast_view(&self) -> Option<gpui::Entity<GpuiAppToastWindow>> {
-        self.sidebar_toast_view.clone()
+        (!self.sidebar_toasts_on_rail())
+            .then(|| self.sidebar_toast_view.clone())
+            .flatten()
     }
 
     /// The sidebar's outer edge this frame, from the window content's left: where the work area
