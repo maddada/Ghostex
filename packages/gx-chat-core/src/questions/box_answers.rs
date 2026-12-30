@@ -190,10 +190,20 @@ const NOT_SENT: &str = "Not sent yet";
 pub(crate) const FORM_ROW: &str = "dock-questions:";
 
 /// Marks the rows of the Inbox whose answer waits in the chat box, or left it and waits out its
-/// Unsend: they stay until it is sent.
+/// Unsend or waits in the queue: they stay until it is sent.
 pub(crate) fn mark_rows(state: &ChatState, rows: &mut [Value]) {
     let mut waits = (*state.composer.in_box).clone();
-    waits.extend(crate::composer::unsend::waiting_texts(state).flat_map(in_box));
+    if state.core.answer_tap_in_chat {
+        waits.extend(crate::composer::unsend::waiting_texts(state).flat_map(in_box));
+        // Answers can wait for the agent to finish its turn, and then no bubble answers for them.
+        let queued = state.session.queue_prompts.iter().flatten();
+        waits.extend(
+            queued
+                .filter(|row| row["comesBack"] != true)
+                .filter_map(|row| row["text"].as_str())
+                .flat_map(in_box),
+        );
+    }
     if waits.is_empty() {
         return;
     }
@@ -615,8 +625,9 @@ fn moved_on(
     let Some(kept) = kept else {
         return with_box(state, context, current);
     };
-    if state.composer.submissions_received != kept.submissions {
-        // They sent it themselves: the queue's copy would be a second one.
+    if state.composer.submissions_received != kept.submissions || keeps_out_of_drafts(current) {
+        // They sent it themselves: the queue's copy would be a second one. Or a key was typed
+        // meanwhile, which the queue must not store: the whole text stays above the answer.
         let mut effects = crate::composer::actions::delete_waiting(state, &kept.prompt_id);
         effects.extend(with_box(state, context, current));
         return effects;
@@ -743,6 +754,12 @@ pub fn sent(
     text: &str,
     version: Option<&DraftVersion>,
 ) -> Vec<Effect> {
+    // A Live page's box and a guest's own box send here too, and the kept words are neither's:
+    // the page would get them as its change, the guest would read them. The setting is not asked:
+    // turned off meanwhile, the words still come back.
+    if crate::composer::page_box::is_page_box(state) || crate::extras::collab::is_guest(state) {
+        return Vec::new();
+    }
     // What came back and went out with this message needs no row any more.
     let went = |draft: &DraftVersion| version.is_some_and(|version| reaches(version, draft));
     let mut effects = drop_returned(state, |row| went(&row.draft));
@@ -1116,6 +1133,34 @@ mod tests {
         }
     }
 
+    /// A change asked of a Live page leaves through the page's own box, a guest's message through
+    /// theirs: the kept words belong in neither.
+    #[test]
+    fn another_box_of_the_chat_never_gets_what_was_kept() {
+        let page_box = crate::event::StartConfig {
+            page_box: Some("page-1".to_string()),
+            ..Default::default()
+        };
+        for page in [true, false] {
+            let (mut state, _) = kept("Half a thought");
+            box_says(&mut state, true, &format!("{PILL}Yes"));
+            if page {
+                state.session.boot_config = Some(page_box.clone());
+            } else {
+                state.session.collab_guest = Some(json!({ "viewerId": "v1" })).into();
+            }
+            let said = sent(&mut state, &ChatContext::default(), "Make it blue", None);
+            assert!(said.is_empty(), "{said:?}");
+            assert_eq!(kept_rows(&state).len(), 1);
+            // The chat's own next message brings them back.
+            state.session.boot_config = None;
+            state.session.collab_guest = None.into();
+            let read = sent(&mut state, &ChatContext::default(), "Something else", None);
+            let back = settled(&mut state, &read, ok(json!("")));
+            assert_eq!(swap(&back), ("", "Half a thought"));
+        }
+    }
+
     #[test]
     fn a_text_that_went_out_after_all_leaves_the_queue() {
         let (mut state, _) = kept("Half a thought");
@@ -1157,6 +1202,16 @@ mod tests {
         assert!(keeps_out_of_drafts(&key));
         let place = settled(&mut state, &read, ok(json!(key)));
         assert!(swap(&place).1.starts_with(&key));
+
+        // Typed while the words before it were being queued: they leave the queue again, and the
+        // whole text stays in the box.
+        let (mut state, _) = kept("Half");
+        let place = box_says(&mut state, false, &key);
+        let (_, method, params) = call(&place[..1]);
+        assert_eq!(*method, ChatRpcMethod::RemoveSessionChatQueuedPrompt);
+        assert_eq!(params["promptId"], "p1");
+        assert!(!format!("{place:?}").contains("UpdateSessionChatQueuedPrompt"));
+        assert!(swap(&place[1..]).1.starts_with(&key));
     }
 
     #[test]
@@ -1228,6 +1283,17 @@ mod tests {
         let mut rows = [row("Q9")];
         mark_rows(&state, &mut rows);
         assert_eq!(rows[0]["age"], NOT_SENT);
+
+        // In the queue until the agent has finished its turn.
+        state.composer.unsend = Default::default();
+        let queued = json!({ "id": "p1", "text": format!("{PILL}Yes"), "state": "queued" });
+        state.session.queue_prompts = Some(vec![queued]).into();
+        let mut rows = [row("Q9"), row("Q8")];
+        mark_rows(&state, &mut rows);
+        assert_eq!(
+            (&rows[0]["age"], &rows[1]["age"]),
+            (&json!(NOT_SENT), &json!("now"))
+        );
     }
 
     /// A chat with an open ask that takes several answers.
