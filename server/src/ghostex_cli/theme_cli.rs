@@ -750,6 +750,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         print!("{THEME_HELP}");
         return Ok(());
     }
+    super::computers::refuse_other_computer(&args, "ghostex theme")?;
     let rest = &parsed.rest;
     let verb = rest.first().map(String::as_str).unwrap_or("read");
     let tail = rest.get(1..).unwrap_or_default();

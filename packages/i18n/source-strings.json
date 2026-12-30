@@ -1295,6 +1295,7 @@
  "Can't reach Ghostex's service",
  "Can't reach it right now",
  "Can't reach the API server",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.",
  "Can't reach the hub",
  "Can't reach {computer}",
  "Can't reach {computer} right now",

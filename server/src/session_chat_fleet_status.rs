@@ -436,8 +436,68 @@ fn refresh_fleet_status(
             return;
         }
         let observation = match option_agent {
-            Some(SessionChatOptionAgent::Codex) => Some(None),
-            Some(SessionChatOptionAgent::Claude) if is_acp => Some(None),
+            Some(SessionChatOptionAgent::Codex) => {
+                let acp_state = is_acp
+                    .then(|| crate::acp::channel::channel_state(project_id, session_id))
+                    .flatten();
+                let acp_working = acp_state
+                    .as_ref()
+                    .and_then(|s| s.get("working"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true);
+                let child_exited = acp_state
+                    .as_ref()
+                    .and_then(|s| s.get("childExited"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true);
+                let is_working = acp_working
+                    || crate::presentation::presentation_activity(session, &now_iso) == "working";
+                if is_working || child_exited {
+                    Some(None)
+                } else {
+                    crate::session_details::try_read_codex_running_background_tasks(session).map(
+                        |tasks| {
+                            if tasks.is_empty() || !crate::session_details::agent_job_runs(session)
+                            {
+                                None
+                            } else {
+                                background_tasks_activity("codex", tasks, &now_iso)
+                            }
+                        },
+                    )
+                }
+            }
+            Some(SessionChatOptionAgent::Claude) if is_acp => {
+                let acp_state = crate::acp::channel::channel_state(project_id, session_id);
+                let acp_working = acp_state
+                    .as_ref()
+                    .and_then(|s| s.get("working"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true);
+                let child_exited = acp_state
+                    .as_ref()
+                    .and_then(|s| s.get("childExited"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true);
+                let is_working = acp_working
+                    || crate::presentation::presentation_activity(session, &now_iso) == "working";
+                if is_working || child_exited {
+                    Some(None)
+                } else {
+                    crate::session_chat_claude_fleet::read_claude_background_tasks(
+                        session,
+                        u64::MAX,
+                    )
+                    .ok()
+                    .map(|tasks| {
+                        if tasks.is_empty() || !crate::session_details::agent_job_runs(session) {
+                            None
+                        } else {
+                            background_tasks_activity("claude", tasks, &now_iso)
+                        }
+                    })
+                }
+            }
             Some(SessionChatOptionAgent::Claude) => capture.map(|capture| {
                 // Claude Code counts background shells only in its mode line now (CDXC:SessionStatus
                 // 2026-11-06 on `claude_footer_background_activity`).
@@ -499,9 +559,181 @@ fn refresh_fleet_status(
         .retain(|key, _| live_claude_keys.contains(key));
 }
 
+fn background_tasks_activity(
+    family: &str,
+    tasks: Vec<crate::session_chat_terminal_activity::SessionChatBackgroundTask>,
+    now_iso: &str,
+) -> Option<crate::session_chat_terminal_activity::SessionChatTerminalActivity> {
+    if tasks.is_empty() {
+        return None;
+    }
+    let count = tasks.len() as u64;
+    let (stoppable, stop_unsupported_reason) =
+        crate::session_details::stop_support_for_tasks(Some(family), &tasks, count);
+    let unit = if count == 1 { "shell" } else { "shells" };
+    Some(
+        crate::session_chat_terminal_activity::SessionChatTerminalActivity {
+            kind: crate::session_chat_terminal_activity::SESSION_CHAT_ACTIVITY_SHELLS_RUNNING,
+            label: format!("Background · {count} {unit} still running"),
+            percent: None,
+            elapsed_seconds: None,
+            detected_at: now_iso.to_string(),
+            tokens: None,
+            detail: None,
+            text: None,
+            stream: None,
+            background: Some(
+                crate::session_chat_terminal_activity::SessionChatBackgroundWork {
+                    count,
+                    tasks,
+                    stoppable: Some(stoppable),
+                    stop_unsupported_reason,
+                },
+            ),
+        },
+    )
+}
+
 #[cfg(test)]
 pub(crate) fn refresh_fleet_status_once_for_test(state: &AppState) {
     let (_tx, rx) = tokio::sync::broadcast::channel(1);
     let mut loop_state = FleetStatusLoopState::new();
     refresh_fleet_status(state, &rx, &mut loop_state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn codex_fleet_pass_sets_and_keeps_background_monitor_without_flickering() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let rollout = temp.path().join("rollout-codex.jsonl");
+        let start_lines = format!(
+            "{}\n{}\n",
+            json!({
+                "type": "response_item",
+                "timestamp": "2026-12-29T10:00:01.000Z",
+                "payload": {
+                    "type": "custom_tool_call",
+                    "name": "exec",
+                    "call_id": "call_bg",
+                    "input": "const r = await tools.exec_command({cmd:\"sleep 150\",yield_time_ms:1000}); text(r.session_id);"
+                }
+            }),
+            json!({
+                "type": "response_item",
+                "timestamp": "2026-12-29T10:00:02.000Z",
+                "payload": {
+                    "type": "custom_tool_call_output",
+                    "call_id": "call_bg",
+                    "output": [
+                        {"type": "input_text", "text": "Script completed\nWall time 1.0 seconds\nOutput:\n"},
+                        {"type": "input_text", "text": "4242"}
+                    ]
+                }
+            })
+        );
+        std::fs::write(&rollout, &start_lines).expect("write rollout");
+
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let state = crate::server::tests::helpers::test_app_state(paths);
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let project_id = repo
+            .create_project(
+                json!({"name": "CodexBg", "path": temp.path()})
+                    .as_object()
+                    .expect("project"),
+            )
+            .expect("project")["projectId"]
+            .as_str()
+            .expect("projectId")
+            .to_string();
+        let session_id = repo
+            .create_session(
+                json!({
+                    "projectId": project_id,
+                    "kind": "agent",
+                    "agentId": "codex",
+                    "title": "Codex BG",
+                    "lifecycleState": "running",
+                    "nonCliMode": true,
+                    "runtimeSettings": {
+                        "agentName": "codex",
+                        "agentSessionId": "codex-sess-1",
+                        "agentSessionPath": rollout.to_string_lossy(),
+                        "agentActivity": {
+                            "state": "idle",
+                            "lastChangedAt": "2026-12-29T10:00:03.000Z"
+                        }
+                    }
+                })
+                .as_object()
+                .expect("session"),
+                false,
+            )
+            .expect("session")["sessionId"]
+            .as_str()
+            .expect("sessionId")
+            .to_string();
+
+        // First fleet pass sets the monitor marker.
+        refresh_fleet_status_once_for_test(&state);
+        let after_first = repo
+            .get_session(&project_id, &session_id)
+            .expect("get")
+            .expect("session");
+        let first_at = crate::presentation::session_background_work_detected_at(&after_first)
+            .expect("background work detected after first fleet tick");
+
+        // Second fleet pass keeps the exact same marker (no flicker / wipe).
+        refresh_fleet_status_once_for_test(&state);
+        let after_second = repo
+            .get_session(&project_id, &session_id)
+            .expect("get")
+            .expect("session");
+        assert_eq!(
+            crate::presentation::session_background_work_detected_at(&after_second).as_deref(),
+            Some(first_at.as_str()),
+            "second fleet tick must keep backgroundWorkDetectedAt steady"
+        );
+
+        // Once the command exits, the next fleet pass clears the marker.
+        let done_line = format!(
+            "{}\n",
+            json!({
+                "type": "event_msg",
+                "timestamp": "2026-12-29T10:02:32.000Z",
+                "payload": {
+                    "type": "item_completed",
+                    "completed_at_ms": 1_798_538_552_000i64,
+                    "item": {
+                        "type": "CommandExecution",
+                        "process_id": "4242",
+                        "status": "completed",
+                        "exit_code": 0
+                    }
+                }
+            })
+        );
+        std::fs::write(&rollout, format!("{start_lines}{done_line}")).expect("append done");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&rollout)
+            .expect("open rollout");
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_538_560))
+            .expect("bump mtime");
+
+        refresh_fleet_status_once_for_test(&state);
+        let after_done = repo
+            .get_session(&project_id, &session_id)
+            .expect("get")
+            .expect("session");
+        assert!(
+            crate::presentation::session_background_work_detected_at(&after_done).is_none(),
+            "backgroundWorkDetectedAt must clear once the command exits"
+        );
+    }
 }

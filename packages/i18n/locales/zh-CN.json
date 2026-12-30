@@ -11259,5 +11259,6 @@
  "Saved in your pictures, videos and sounds.": "已保存到你的图片、视频和声音中。",
  "{price} / 1,000 letters": "{price} / 1,000 字符",
  "This goes past today's limit of {limit}.": "这会超过今日上限 {limit}。",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "无法连接到这台电脑。请检查它是否已开机。如果已开机，请在系统设置 > 隐私与安全性 > 本地网络中打开 Ghostex。",
  "{version} is available": "{version} 可用"
 }

@@ -422,6 +422,12 @@ pub fn settings_command(args: &[String]) -> CliResult<()> {
         println!("{}", usage::settings_usage());
         return Ok(());
     }
+    let label = match subcommand {
+        "list" | "ls" | "get" | "set" | "reset" | "open" | "hotkeys" | "hotkey" | "export"
+        | "import" => format!("ghostex settings {subcommand}"),
+        _ => "ghostex settings".to_string(),
+    };
+    super::computers::refuse_other_computer_or_server(args, &label)?;
     match subcommand {
         "list" | "ls" => list_command(&rest),
         "get" => get_command(&rest),

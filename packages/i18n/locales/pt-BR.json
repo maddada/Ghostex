@@ -11253,5 +11253,6 @@
  "Saved in your pictures, videos and sounds.": "Salvo nas suas imagens, vídeos e sons.",
  "{price} / 1,000 letters": "{price} / 1.000 letras",
  "This goes past today's limit of {limit}.": "Isso ultrapassa o limite de hoje de {limit}.",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Não é possível alcançar o computador. Verifique se ele está ligado. Se estiver, ative o Ghostex em Ajustes do Sistema > Privacidade e Segurança > Rede Local.",
  "{version} is available": "{version} está disponível"
 }
