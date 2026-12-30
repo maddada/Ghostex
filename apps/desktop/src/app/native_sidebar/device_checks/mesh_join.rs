@@ -600,7 +600,12 @@ impl GhostexGpuiApp {
 
     /// Tells the pairing window how it went, or shows it when that window is closed by now.
     fn connect_window_joined(&mut self, joined: &[Joined], cx: &mut Context<Self>) {
+        let quiet_retry = crate::app::owner_security::NOT_OWNER_IN_BACKGROUND;
         for one in joined {
+            // A retry by itself asked nobody. What the click said, and the row, still hold.
+            if matches!(&one.done, Err(error) if error == quiet_retry) {
+                continue;
+            }
             let done = match &one.done {
                 Ok(Came::In(_)) => Ok(true),
                 Ok(Came::TheyDo) => Ok(false),
