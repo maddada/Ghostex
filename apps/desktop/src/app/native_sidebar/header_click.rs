@@ -7,9 +7,11 @@
 //! (`sidebarProjectClickOpens`); a bot always does. Supersedes, for projects while that is on, the
 //! 2026-12-27 decision in app/islands/flow.rs.
 
+use ghostex_gx_core::{ProjectKey, SessionKey};
 use serde_json::Value;
 
 use super::model::NativeSidebarGroup;
+use super::threads::thread_depth;
 use crate::GhostexGpuiApp;
 
 impl NativeSidebarGroup {
@@ -31,13 +33,6 @@ impl NativeSidebarGroup {
         self.is_gbot()
             || is_project && hud["settings"]["sidebarProjectClickOpens"].as_bool() == Some(true)
     }
-
-    /// The chat a project shows when nothing of it is open: the one used last.
-    fn last_used_session(&self) -> Option<&str> {
-        let chats = self.sessions.iter();
-        let last = chats.max_by_key(|session| session.last_interaction_at.as_deref());
-        last.map(|session| session.session_id.as_str())
-    }
 }
 
 impl GhostexGpuiApp {
@@ -56,11 +51,13 @@ impl GhostexGpuiApp {
         let Some(group) = group else {
             return false;
         };
-        let covered = self.close_sidebar_extension_view(window, cx) || self.islands_covered();
+        // What was there is back once Claude's page over it is gone.
+        let closed = self.close_sidebar_extension_view(window, cx);
+        let covered = self.islands_covered();
         if let Some(look) = group.gbot() {
             let main = super::gbots_space::main_session(group);
             match main {
-                Some(main) if main.is_focused && !covered => return false,
+                Some(main) if main.is_focused && !covered => return closed,
                 Some(main) => self.open_own_line(&main.session_id, window, cx),
                 None => self.open_native_sidebar_gbot_main(&group.machine_id(), look.bot_id, cx),
             }
@@ -71,16 +68,36 @@ impl GhostexGpuiApp {
             false => group.is_active || group.holds_active_session_group,
         };
         if in_view && !covered {
-            return false;
+            return closed;
         }
         if self.islands_go_to_project(group_id, cx) {
             return true;
         }
-        let last = (group.only_coordinator.as_deref()).or_else(|| group.last_used_session());
-        let Some(session_id) = last else {
-            return false;
+        let Some(session_id) = self.chat_to_go_to(group, covered) else {
+            return closed;
         };
-        self.open_own_line(session_id, window, cx);
+        self.open_own_line(&session_id, window, cx);
         true
+    }
+
+    /// The chat a click on a project opens while its strip is closed, or while nothing of it is in
+    /// view in Classic: the one used last. Never a coordinator's thread, which works by itself, one
+    /// that is snoozed, or a draft nobody wrote in. `None` when the user is in it already, as with a
+    /// chat they brought to another strip, so the click folds the project.
+    fn chat_to_go_to(&self, group: &NativeSidebarGroup, covered: bool) -> Option<String> {
+        if self.islands_on() {
+            let project = ProjectKey::parse_sidebar_group_id(&group.group_id)?;
+            let strip = self.gx_store_flow_lane_of_project(&project)?;
+            let (chat, _) = self.gx_store_flow_last_used(&strip, 1).pop()?;
+            let here = self.islands_focused_session() == Some(&chat) && !covered;
+            return (!here).then(|| chat.to_sidebar_session_id());
+        }
+        let own = group.sessions.iter().filter(|session| {
+            let key = SessionKey::parse_sidebar_session_id(&session.session_id);
+            thread_depth(session) == 0.0
+                && !key.is_some_and(|key| self.gx_store_chat_is_set_aside(&key))
+        });
+        let last = own.max_by_key(|session| session.last_interaction_at.as_deref())?;
+        (!last.is_focused).then(|| last.session_id.clone())
     }
 }

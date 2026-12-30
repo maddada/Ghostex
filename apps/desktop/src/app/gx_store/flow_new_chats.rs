@@ -94,6 +94,16 @@ impl GhostexGpuiApp {
         chats
     }
 
+    /// It is snoozed, or nothing was written in it yet.
+    pub(crate) fn gx_store_chat_is_set_aside(&self, session: &SessionKey) -> bool {
+        let row = self.gx_store.core.presentation().session(session);
+        let wakes = row.and_then(|row| {
+            chrono::DateTime::parse_from_rfc3339(row.snoozed_until.as_deref()?).ok()
+        });
+        wakes.is_some_and(|at| at > chrono::Utc::now())
+            || self.gx_store_chat_is_unused(session) == Some(true)
+    }
+
     /// Nothing was written in it yet. `None` when it is not there (any more).
     pub(crate) fn gx_store_chat_is_unused(&self, session: &SessionKey) -> Option<bool> {
         let row = self.gx_store.core.presentation().session(session)?;
