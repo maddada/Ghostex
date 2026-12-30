@@ -90,6 +90,8 @@ pub struct SidebarView {
     /// What Active projects reads of every computer's store, for the Unified sidebar, which has only
     /// the views (`active_projects.rs`). Empty while Active projects is off.
     pub active_facts: Arc<super::active_projects::ActiveFacts>,
+    /// When a row that waits outside the list is back at the latest (presentation_store/waiting_rows.rs).
+    pub rows_wait_until_ms: Option<u64>,
 }
 
 /// One copy of a merged project: another computer's, or a second clone here

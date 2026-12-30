@@ -912,7 +912,10 @@ pub fn build_unified_sidebar_folded(
         options,
         repo_icons: repo_icons.picked(),
         total,
-        deadline_ms: super::tree::tree_deadline_ms(&rows, now_ms),
+        deadline_ms: (views.iter().filter_map(|view| view.rows_wait_until_ms))
+            .map(|at| at as i64)
+            .chain(super::tree::tree_deadline_ms(&rows, now_ms))
+            .min(),
         ..Default::default()
     };
     for row in rows.into_iter().filter(|row| row.subtree_matched) {
