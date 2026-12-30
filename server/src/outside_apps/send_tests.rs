@@ -90,6 +90,16 @@ impl Rig {
         cards
     }
 
+    /// As `/api/denyApprovalRequest` does it: the request is over before `denied` hears of it.
+    fn say_no(&self, card: &ApprovalRequest) {
+        let user = Principal::Owner {
+            device_id: "desktop".into(),
+        };
+        let approvals = &self.state.security.approvals;
+        let card = approvals.deny(&card.id, &user, crate::security::now_ms());
+        denied(&self.state, &card.unwrap());
+    }
+
     fn held(&self, name: &str) -> Message {
         self.messages().get(&id_of(name).to_string()).unwrap()
     }
@@ -233,7 +243,7 @@ async fn the_users_yes_and_no_are_for_one_message() {
 
     // Its yes comes from the app's owner session or a paired phone (`owners_to_answer`).
     assert!(first.action.is_made_on_approval());
-    denied(&rig.state, &second);
+    rig.say_no(&second);
     assert_eq!(rig.stands("m2"), Stands::Ended("The user said no.".into()));
     assert!(is_moot(&rig.state, &second));
     approved(&rig.state, &first).unwrap();
@@ -254,7 +264,7 @@ async fn the_users_no_stands_whatever_still_runs() {
     let before = rig.held("m1");
     assert!(!rig.ask("m1"));
     let asked = rig.held("m1");
-    denied(&rig.state, &rig.cards()[0]);
+    rig.say_no(&rig.cards()[0]);
     let no = Stands::Ended("The user said no.".into());
     let id = id_of("m1").to_string();
     for late in [
@@ -286,7 +296,7 @@ async fn a_no_that_comes_too_late_doesnt_hide_that_it_was_sent() {
     let rig = rig();
     assert!(rig.hold("m1", "Hello") && !rig.ask("m1"));
     rig.change("m1", |message| message.stands = Stands::Sent);
-    denied(&rig.state, &rig.cards()[0]);
+    rig.say_no(&rig.cards()[0]);
     assert_eq!(rig.stands("m1"), Stands::Sent);
     assert!(rig.messages().was_refused(APP, &rig.chat));
 }

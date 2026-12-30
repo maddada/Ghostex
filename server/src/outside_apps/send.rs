@@ -118,6 +118,13 @@ impl Messages {
         self.lock().get(id).cloned()
     }
 
+    fn of_card(&self, card: &str) -> Option<(String, Message)> {
+        let all = self.lock();
+        let mut held = all.iter();
+        let (id, message) = held.find(|(_, one)| one.card.as_deref() == Some(card))?;
+        Some((id.clone(), message.clone()))
+    }
+
     fn set(&self, id: &str, change: impl FnOnce(&mut Message)) {
         if let Some(message) = self.lock().get_mut(id) {
             change(message);
@@ -542,11 +549,10 @@ pub(crate) fn approved(state: &AppState, request: &ApprovalRequest) -> Result<()
 }
 
 pub(crate) fn denied(state: &AppState, request: &ApprovalRequest) {
-    if let Some(id) = message_of(state, request) {
-        let messages = &state.outside_apps.runtime.messages;
-        if let Some(message) = messages.get(&id) {
-            messages.note_no(&message.app_id, chat_of(&message));
-        }
+    let messages = &state.outside_apps.runtime.messages;
+    // Not by `message_of`: a denied request no longer says what it was to go on with.
+    if let Some((id, message)) = messages.of_card(&request.id) {
+        messages.note_no(&message.app_id, chat_of(&message));
         messages.while_it_waits(&id, Stands::Ended("The user said no.".into()));
     }
 }
