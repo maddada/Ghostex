@@ -96,6 +96,14 @@ struct SplitMenuRow {
     subtitle: String,
 }
 
+fn split_menu_size(row_count: usize) -> gpui::Size<Pixels> {
+    let height = 2.0 * SPLIT_MENU_PADDING
+        + 2.0
+        + row_count as f32 * SPLIT_MENU_ROW_HEIGHT
+        + row_count.saturating_sub(1) as f32 * SPLIT_MENU_ROW_GAP;
+    size(px(SPLIT_MENU_WIDTH), px(height))
+}
+
 /// The bar as the page last handed it over.
 #[derive(Default)]
 pub(crate) struct SendBar {
@@ -551,11 +559,7 @@ impl GpuiVisualPageModalWindow {
         if let Ok(root) = crate::app::helpers::cef_parent_native_view(window) {
             crate::cef::focus_gpui_root_view(root);
         }
-        let height = 2.0 * SPLIT_MENU_PADDING
-            + 2.0
-            + rows.len() as f32 * SPLIT_MENU_ROW_HEIGHT
-            + rows.len().saturating_sub(1) as f32 * SPLIT_MENU_ROW_GAP;
-        let menu_size = size(px(SPLIT_MENU_WIDTH), px(height));
+        let menu_size = split_menu_size(rows.len());
         let left = (button.right() - menu_size.width).max(px(8.0));
         let frame = Bounds::new(point(left, button.bottom() + px(SPLIT_MENU_GAP)), menu_size);
         self.split_menu = Some(OpenSplitMenu {
@@ -678,10 +682,22 @@ impl GpuiVisualPageModalWindow {
     /// Keeps the split menu in sync when the page updates its bar.
     pub(super) fn refresh_split_menu(&mut self, cx: &mut Context<Self>) {
         if self.split_menu.is_some() {
-            if !self.shows_send_split() || self.split_menu_rows().is_empty() {
+            let rows = self.split_menu_rows();
+            if !self.shows_send_split() || rows.is_empty() {
                 self.close_split_menu(cx);
             } else {
+                let menu_size = split_menu_size(rows.len());
+                if let Some(menu) = self.split_menu.as_mut() {
+                    menu.frame = Bounds::new(
+                        point(
+                            (menu.frame.right() - menu_size.width).max(px(8.0)),
+                            menu.frame.top(),
+                        ),
+                        menu_size,
+                    );
+                }
                 self.show_split_menu(cx);
+                cx.notify();
             }
         }
     }

@@ -154,6 +154,7 @@ function setup(root){
   }
   function hideNotesDrawer(){
     if(!notesDrawer||notesDrawer.hidden)return;
+    if(dictStopFor)dictStopFor(notesInput);
     notesDrawer.hidden=true;
     document.documentElement.removeAttribute("data-gx-notes-open");
     notifyNotesHost(false);
@@ -180,8 +181,10 @@ function setup(root){
   notesDone.addEventListener("click",hideNotesDrawer);
   notesDrawer.addEventListener("keydown",function(e){
     if(notesDrawer.hidden)return;
-    if(e.key==="Escape"){e.preventDefault();e.stopPropagation();hideNotesDrawer();}
-    else if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();e.stopPropagation();pressSend();}
+    if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();e.stopPropagation();pressSend();}
+  });
+  document.addEventListener("keydown",function(e){
+    if(!notesDrawer.hidden&&e.key==="Escape"&&!e.defaultPrevented){e.preventDefault();e.stopPropagation();hideNotesDrawer();}
   });
   var changeDrawer=el("div","gx-change-drawer"),changeInput=el("textarea","gx-change-input"),changeFoot=el("div","gx-change-foot"),changeHint=el("span","gx-change-hint"),changeCancel=el("button","gx-change-cancel"),changeSend=el("button","gx-change-send");
   changeDrawer.id="gx-change-drawer";changeDrawer.hidden=true;changeDrawer.setAttribute("role","dialog");changeDrawer.setAttribute("aria-label","Ask for changes");changeInput.setAttribute("aria-label","What should change?");changeHint.setAttribute("role","alert");
@@ -309,7 +312,7 @@ function setup(root){
   var row=root.__gxRow=sendBar(root,bar,button,label,sendCount,status,panels);
   /* `long` is what the bar says instead of the count, `short` its few words for a tight row, `full` the whole sentence, shown under the row. */
   function say(long,short,full,error){row.say(long,short,full,error);}
-  var dictStop=null;
+  var dictStop=null,dictStopFor=null;
   function lock(){place.keep(lockAll,{anywhere:true});}
   /* A page's copy online keeps the answers itself while the computer they go to is off (theme.rs `arrived`). */
   function sayWhere(){say(ghostex.kept||(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers"),"");}
@@ -666,7 +669,10 @@ function setup(root){
     if(reading.length){Promise.all(reading).then(function(){withPictures(use);});return;}
     var areas=boxes(),was=areas.map(function(a){return a.value;}),pictures=[];
     try{
-      savingImages.forEach(function(b){placeImages(b,b.pictures.filter(function(p){return p.path||p.data;}).map(function(p){if(p.path)return p.path;pictures.push({token:p.token,data:p.data});return"gx-image:"+p.token;}));});
+      savingImages.forEach(function(b){
+        var target=b.area===notesInput&&notesTarget?{area:notesTarget,original:b.original,start:b.start,end:b.end}:b;
+        placeImages(target,b.pictures.filter(function(p){return p.path||p.data;}).map(function(p){if(p.path)return p.path;pictures.push({token:p.token,data:p.data});return"gx-image:"+p.token;}));
+      });
       use(pictures);
     }finally{areas.forEach(function(a,i){a.value=was[i];});}
   }
@@ -734,6 +740,7 @@ function setup(root){
       SPIN_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>';
     var dictPhase="idle",dictTarget=null,keyboard=!window.matchMedia||matchMedia("(pointer:fine)").matches;
     dictStop=function(){if(dictPhase!=="idle")dictateHost("cancel");};
+    dictStopFor=function(a){if(dictPhase!=="idle"&&dictTarget&&dictTarget.area===a)dictateHost("cancel");};
     /* Only a changed icon is redrawn, and the icon takes no pointer: a new icon under a press loses its click (CDXC:Dictate 2026-11-21 WHY in apps/desktop/src/app/page_dictation.rs). */
     var micLook=function(){boxes().concat(notesTarget?[notesInput]:[]).forEach(function(a){var m=a.__gxMic;if(!m)return;
       var mine=!!dictTarget&&dictTarget.area===a,rec=mine&&(dictPhase==="recording"||dictPhase==="starting"),busy=mine&&dictPhase==="transcribing",tip=rec?"Stop and transcribe":busy?"Transcribing…":"Dictate";
@@ -761,8 +768,7 @@ function setup(root){
     micLook();
     /* Escape cancels a recording or a transcription (the recording is kept on the computer). */
     function cancelDictOnEsc(e){if(e.key==="Escape"&&dictPhase!=="idle"){e.preventDefault();e.stopPropagation();dictateHost("cancel");}}
-    root.addEventListener("keydown",cancelDictOnEsc,true);
-    notesDrawer.addEventListener("keydown",cancelDictOnEsc,true);
+    document.addEventListener("keydown",cancelDictOnEsc,true);
     window.addEventListener("gx-dictation",function(e){
       var d=e.detail||{},t=dictTarget,a=t&&t.area;
       if(typeof d.phase==="string"){dictPhase=d.phase;
