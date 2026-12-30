@@ -566,7 +566,7 @@ impl NativeChatView {
         agents keep the daemon's switchable-agent rows. Either submenu opens on
         click only, per the 2026-09-12 decision below.
         */
-        // CDXC:AgentProviders 2026-09-06 DECISION: User requested the Claude and Codex account controls under More actions > Switch Account as a submenu, replacing the standalone composer Accounts button and the old account row.
+        // CDXC:AgentProviders 2026-09-06 DECISION: User requested the Claude and Codex account controls under More actions > Switch Account as a submenu, replacing the old account row. Since 2026-12-30 the circle round the logo before the model pill opens the same panel (gx-chat-core menus/account_ring.rs); this row stays.
         // CDXC:AgentProviders 2026-09-12 DECISION: User: opening Switch Account under the chat's More actions requires a click; hovering must not open either version of the account submenu.
         if self.snapshot["accountPanel"].is_object() {
             return Some(named_row(
@@ -687,13 +687,25 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let at = gpui::Bounds::new(position, gpui::size(gpui::px(0.0), gpui::px(0.0)));
+        self.show_account_panel_at(SWITCH_ACCOUNT_TRIGGER, at, window, cx);
+    }
+
+    /// The panel beside `at`, the button it belongs to: a second click on `trigger` closes it.
+    pub(super) fn show_account_panel_at(
+        &mut self,
+        trigger: &'static str,
+        at: gpui::Bounds<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.snapshot["accountPanel"].is_object() {
-            if self.chat_menu_toggled_shut(SWITCH_ACCOUNT_TRIGGER, cx) {
+            if self.chat_menu_toggled_shut(trigger, cx) {
                 return;
             }
             self.show_chat_menu(
                 vec![json!({"accounts":self.snapshot["accountPanel"]})],
-                gpui::Bounds::new(position, gpui::size(gpui::px(0.0), gpui::px(0.0))),
+                at,
                 super::option_menu::ACCOUNT_PANEL_WIDTH,
                 window,
                 cx,

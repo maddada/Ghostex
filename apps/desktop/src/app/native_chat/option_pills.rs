@@ -1,4 +1,8 @@
-use super::{appearance::ChatAppearance, state::NativeChatView};
+use super::{
+    account_ring::{ACCOUNT_RING_SIZE, account_mark, has_account_ring},
+    appearance::ChatAppearance,
+    state::NativeChatView,
+};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -95,9 +99,8 @@ fn pill(
         .map(str::to_owned);
     let sign_in_note = values["accountSignInNote"]
         .as_str()
-        .filter(|_| kind == "model" && !loading)
+        .filter(|_| kind == "model" && !loading && !has_account_ring(values))
         .map(str::to_owned);
-    let signed_out = sign_in_note.is_some();
     let name_fits = Rc::new(Cell::new(false));
     let suffix_fits = Rc::new(Cell::new(false));
     let name_box = name_fits.clone();
@@ -147,72 +150,12 @@ fn pill(
                 None => cx.new(|_| gpui::Empty).into(),
             }
         });
+    // The account button before the pill carries the logo, when there is one.
     if kind == "model"
-        && let Some(icon) = values["agentIcon"].as_str()
+        && !has_account_ring(values)
+        && let Some(mark) = account_mark(values, "chat-model-picker", appearance)
     {
-        let color = agent_accent(icon, appearance);
-        let indicator = values["accountIndicator"]
-            .as_str()
-            .filter(|value| !value.is_empty());
-        let logo = svg()
-            .path(format!("agent-icons/{icon}.svg"))
-            .text_color(gpui::rgb(color));
-        // CDXC:AgentProviders 2026-12-24 DECISION:
-        // User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar".
-        // Once the session is bound to an account, its letters sit on the pill's logo: the logo
-        // grows to 19.2px and dims to 0.3, the letters are centred on it in the account monospace,
-        // semibold, muted except on Codex. A session without a bound account keeps the plain 14px
-        // logo. Supersedes the letters beside the logo of 2026-12-23 (Q2389 A). The phone's
-        // OptionPills.tsx draws the same.
-        // CDXC:AgentProviders 2026-11-21 DECISION:
-        // User: an account with an issue gets "a small dot top right of the account's icon" instead of
-        // its name turning yellow. It stays here after the calmer accounts list took it off the
-        // sidebar's tiles (2026-12-23): here it means sending won't work. A session bound to an account that needs signing in on its
-        // computer (Q4198 A; the tooltip says where) keeps the letters' usual colour and the mark
-        // wears the Space tile's 4pt dot (native_sidebar/status.rs `corner_dot`) in Settings >
-        // Accounts' Needs sign-in amber.
-        let issue_dot = || {
-            signed_out.then(|| {
-                crate::app::native_sidebar::status::corner_dot(
-                    gpui::Hsla::from(gpui::rgb(if appearance.light {
-                        0xb45309
-                    } else {
-                        0xfcd34d
-                    })),
-                    scale,
-                    appearance.composer_background,
-                    Some((
-                        appearance.composer_background.blend(appearance.border),
-                        format!("chat-{kind}-picker").into(),
-                    )),
-                )
-            })
-        };
-        item = item.child(match indicator {
-            Some(indicator) => crate::app::window::native_modal_kit::lettered_mark(
-                logo.size_full(),
-                indicator.to_owned(),
-                if icon == "codex" {
-                    gpui::Hsla::from(gpui::rgb(if appearance.light {
-                        0x285b8c
-                    } else {
-                        0x7db8fb
-                    }))
-                } else {
-                    appearance.muted
-                },
-                crate::app::native_chat::fonts::CHAT_MONO,
-                scale,
-            )
-            .mr(px(2.0 * scale))
-            .children(issue_dot()),
-            None => div()
-                .relative()
-                .flex_shrink_0()
-                .mr(px(2.0 * scale))
-                .child(logo.size(px(14.0 * scale)))
-                .children(issue_dot()),
-        });
+        item = item.child(mark.mr(px(2.0 * scale)));
     }
     item = item
         .when(!loading, |item| {
@@ -346,7 +289,10 @@ impl NativeChatView {
             } else {
                 text_width(label) + suffix
             };
-            let agent = if kind == "model" && values["agentIcon"].is_string() {
+            let agent = if kind == "model"
+                && values["agentIcon"].is_string()
+                && !has_account_ring(values)
+            {
                 if values["accountIndicator"]
                     .as_str()
                     .is_some_and(|v| !v.is_empty())
@@ -373,6 +319,9 @@ impl NativeChatView {
             return 0.0;
         }
         let mut width = measure("model");
+        if has_account_ring(values) {
+            width += (ACCOUNT_RING_SIZE + 2.0) * scale;
+        }
         if let Some(name) = values["agentChip"]["name"].as_str() {
             width += text_width(name)
                 + (AGENT_CHIP_PADDING * 2.0 + AGENT_TILE + AGENT_CHIP_GAP + 2.0) * scale;
@@ -385,6 +334,10 @@ impl NativeChatView {
 
     /// CDXC:SessionChat 2026-12-23 WHY: The first pill's icon sits right under the first letter of the text (`PAD` + `TEXT_INSET`, 14px from the border). The pill carries its own padding (its hover background) before the icon, so the row is pulled left by what that padding has over `TEXT_INSET`. Replaces the 2026-11-14 rule, which lined the icon up with a square Send button the box no longer has.
     fn option_pills_lead_in(&self, values: &Value) -> f32 {
+        // The account's circle is itself the edge that lines up with the text.
+        if has_account_ring(values) && !values["agentChip"]["name"].is_string() {
+            return -super::composer_rows::TEXT_INSET;
+        }
         (self.first_pill_padding(values) - super::composer_rows::TEXT_INSET).max(0.0)
     }
 
@@ -430,6 +383,7 @@ impl NativeChatView {
                     appearance,
                 ))
             })
+            .children(self.render_account_ring(values, appearance, cx))
             .when(values["showModel"] == true, |item| {
                 item.child(pill(
                     "model",
