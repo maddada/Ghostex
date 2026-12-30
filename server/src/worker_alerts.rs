@@ -232,9 +232,9 @@ fn is_help_ask_session(session: &Value) -> bool {
 /// User (W282, showing a phone Notifications list full of Autopilot supervisor "Finished" rows):
 /// "How can I get rid of the unnecessary notifications here please...". Ghostex's own background
 /// sessions (the Autopilot supervisor and agent-started `ghostex help ask` helpers) are not the
-/// user's chats: their finished turns never notify anywhere. What the supervisor decides already
-/// reaches the user through the asks it answers or leaves, and if it ever needs the user, that
-/// stays an ask/Needs input which still notifies.
+/// user's chats: their finished turns never notify anywhere. If a `help ask` helper needs the user,
+/// that stays an ask which still notifies; the supervisor's chat never asks at all
+/// (CDXC:Autopilot 2026-12-30 in server/src/autopilot/supervisor.rs, `never_asks`).
 /// SEE-ALSO: packages/gx-core/src/alert_rule.rs (`AlertRole::Background`, `should_alert`),
 /// server/src/coordinators/quiet_turn_end.rs (`quiet_background_turn_end`),
 /// server/src/notification_feed/producer.rs (`record_attention_row`),
