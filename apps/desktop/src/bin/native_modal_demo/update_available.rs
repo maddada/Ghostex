@@ -34,7 +34,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let host: UpdateAvailableModalHost = Rc::new(|command, cx: &mut App| {
         match command {
             UpdateAvailableModalCommand::Cancel => eprintln!("cancel"),
-            UpdateAvailableModalCommand::Download => eprintln!("download update"),
+            UpdateAvailableModalCommand::Download(to) => eprintln!("download update {to}"),
             UpdateAvailableModalCommand::Restart(_) => eprintln!("restart and update"),
             UpdateAvailableModalCommand::OpenDownloadPage => eprintln!("open download page"),
             UpdateAvailableModalCommand::RunInTerminal(id) => eprintln!("run in terminal: {id}"),

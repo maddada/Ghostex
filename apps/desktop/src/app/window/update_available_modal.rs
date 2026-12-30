@@ -113,7 +113,8 @@ pub(crate) enum UpdateAvailableState {
 /// What the dialog asks its host to do. The dialog removes its own window before sending any of these.
 pub(crate) enum UpdateAvailableModalCommand {
     Cancel,
-    Download,
+    /// With the version the window showed.
+    Download(String),
     /// With what the window said ends.
     Restart(EndingSessions),
     OpenDownloadPage,
@@ -529,7 +530,9 @@ impl GpuiUpdateAvailableModalWindow {
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let command = match self.state {
             UpdateAvailableState::Ready => UpdateAvailableModalCommand::Restart(self.ends_sessions),
-            UpdateAvailableState::Available => UpdateAvailableModalCommand::Download,
+            UpdateAvailableState::Available => {
+                UpdateAvailableModalCommand::Download(self.version.clone())
+            }
             UpdateAvailableState::Notify => UpdateAvailableModalCommand::OpenDownloadPage,
         };
         self.close_window_and_send(command, window, cx);

@@ -36,7 +36,8 @@ pub(crate) fn pages() -> Vec<Page> {
 
 /// The same with every version there ever was. Blocking: call it off the main thread.
 pub(crate) fn all_pages() -> Result<Vec<Page>, String> {
-    Ok(pages_of(&fetch::changelog(THIS_VERSION)?))
+    let this = version(THIS_VERSION).ok_or("this build has no version")?;
+    Ok(pages_of(&fetch::changelog(this, fetch::TIMEOUT)?))
 }
 
 fn pages_of(changelog: &str) -> Vec<Page> {

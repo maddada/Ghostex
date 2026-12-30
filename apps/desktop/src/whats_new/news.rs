@@ -92,7 +92,7 @@ pub(crate) fn pages_between(
     releases: &[ReleaseNews],
 ) -> Vec<Page> {
     let page = |from, version: Version| Page {
-        version: format!("{}.{}.{}", version.0, version.1, version.2),
+        version: named(version),
         news: news_between(from, version, changelog, releases),
     };
     let mut pages = vec![page(from, to)];
@@ -118,6 +118,11 @@ pub(crate) fn version(text: &str) -> Option<Version> {
         parts.next()?.parse().ok()?,
     );
     parts.next().is_none().then_some(version)
+}
+
+/// `15.1.0`, as in a tag, a folder or a title.
+pub(crate) fn named(version: Version) -> String {
+    format!("{}.{}.{}", version.0, version.1, version.2)
 }
 
 /// `## 15.1.0 - 2026-12-31` and what is under it.

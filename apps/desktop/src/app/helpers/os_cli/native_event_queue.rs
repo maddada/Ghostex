@@ -241,7 +241,7 @@ unsafe extern "C" {
     pub(crate) fn GhostexGpuiSparkleUpdaterStart() -> i32;
     pub(crate) fn GhostexGpuiSparkleCheckForUpdates();
     pub(crate) fn GhostexGpuiSparkleOwnWindowPossible() -> i32;
-    pub(crate) fn GhostexGpuiSparkleInstallChosen();
+    pub(crate) fn GhostexGpuiSparkleInstallChosen(version: *const std::ffi::c_char);
     pub(crate) fn GhostexGpuiSparkleProbeForUpdateInformation();
     pub(crate) fn GhostexGpuiSparkleSetAutomaticChecks(enabled: i32, interval_seconds: f64);
     pub(crate) fn GhostexGpuiSparkleInstallUnattended(hold_at_ready: i32) -> i32;

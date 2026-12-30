@@ -15,6 +15,7 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::window::whats_new_modal::*;
+use crate::app::workspace_windows::any_workspace_window_has_modal;
 use crate::prelude::*;
 use crate::whats_new;
 use gpui::prelude::FluentBuilder as _;
@@ -24,6 +25,7 @@ use gpui::{
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// The button's icon at 100% zoom, and the space between it and the word.
@@ -37,6 +39,8 @@ const DISMISS: (f32, f32) = (18.0, 10.0);
 const OPENS_AFTER: Duration = Duration::from_millis(1500);
 /// Another window (first-run setup, a crash report) goes first.
 const LOOKS_AGAIN: Duration = Duration::from_secs(3);
+/// It already waits for its moment; every switch into Flow asks again.
+static OPENS_SOON: AtomicBool = AtomicBool::new(false);
 
 impl GhostexGpuiApp {
     /// The button, with its word or as an icon, and the × that puts it away.
@@ -133,7 +137,7 @@ impl GhostexGpuiApp {
                 && !app.gx_air_on()
                 && !app.claude_on()
         };
-        if !due(self) {
+        if !due(self) || OPENS_SOON.swap(true, Ordering::Relaxed) {
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -141,20 +145,21 @@ impl GhostexGpuiApp {
             loop {
                 cx.background_executor().timer(wait).await;
                 wait = LOOKS_AGAIN;
+                let elsewhere = cx.update(|cx| any_workspace_window_has_modal(cx));
                 let done = this.update(cx, |app, cx| {
                     // Another layout has its button.
                     if !due(app) {
                         return true;
                     }
                     // Not over another app, nor over a window that is already up.
-                    let free = crate::app::window_activation::may_take_keyboard(cx)
-                        && !app.has_open_app_modal();
+                    let free = crate::app::window_activation::may_take_keyboard(cx) && !elsewhere;
                     if free {
                         app.open_whats_new(cx);
                     }
                     free
                 });
                 if !matches!(done, Ok(false)) {
+                    OPENS_SOON.store(false, Ordering::Relaxed);
                     return;
                 }
             }

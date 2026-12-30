@@ -2,8 +2,14 @@
 //! (app/window/update_available_modal.rs): everything the update from this version to that one
 //! brings, as What's New shows it afterwards.
 
-use super::{News, ReleaseNews, fetch, news_between, sections, version};
+use std::time::{Duration, Instant};
+
+use super::{News, ReleaseNews, Version, fetch, named, news_between, sections, version};
 use crate::go_back::THIS_VERSION;
+
+/// The window waits this long (`NEWS_TIMEOUT` in update_available_modal.rs), so nothing here goes
+/// on for longer.
+const NEWS_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Somebody who skipped more versions than this sees no pictures of the ones before.
 const LOOKS_FOR_PICTURES: usize = 6;
@@ -14,30 +20,36 @@ const MOST: usize = 5;
 /// What the update to `to` brings. Blocking: call it off the main thread.
 pub(crate) fn news(to: &str) -> Result<News, String> {
     let from = version(THIS_VERSION).ok_or("this build has no version")?;
-    let changelog = fetch::changelog(to)?;
-    news_from(from, to, &changelog, |release| {
+    let to = version(to).ok_or("not a version")?;
+    let until = Instant::now() + NEWS_TIMEOUT;
+    let left = || match until.saturating_duration_since(Instant::now()) {
+        Duration::ZERO => Err("it took too long".to_string()),
+        left => Ok(left),
+    };
+    let changelog = fetch::changelog(to, left()?)?;
+    Ok(news_from(from, to, &changelog, |release| {
         fetch::file(
             to,
             &format!("whats-new/{release}/whats-new.json"),
             WORDS_MAX_BYTES,
+            left()?,
         )
-    })
+    }))
 }
 
 fn news_from(
-    from: super::Version,
-    to: &str,
+    from: Version,
+    to: Version,
     changelog: &str,
     words: impl Fn(&str) -> Result<Option<Vec<u8>>, String>,
-) -> Result<News, String> {
-    let to = version(to).ok_or("not a version")?;
+) -> News {
     let mut releases = Vec::new();
     for (number, _, _) in sections(changelog)
         .into_iter()
         .filter(|(number, _, _)| from < *number && *number <= to)
         .take(LOOKS_FOR_PICTURES)
     {
-        let name = format!("{}.{}.{}", number.0, number.1, number.2);
+        let name = named(number);
         // Without them the changelog is still there to read.
         if let Ok(Some(bytes)) = words(&name)
             && let Some(release) = read(&name, &bytes)
@@ -46,7 +58,7 @@ fn news_from(
             break;
         }
     }
-    Ok(news_between(Some(from), to, changelog, &releases))
+    news_between(Some(from), to, changelog, &releases)
 }
 
 /// A release's own file as it is in the repository, which names neither the version nor checksums.
@@ -72,7 +84,7 @@ mod tests {
     #[test]
     fn a_fix_release_shows_the_pictures_of_the_big_one_it_brings_along() {
         let words = |release: &str| Ok((release == "15.2.0").then(|| WORDS.as_bytes().to_vec()));
-        let news = news_from((15, 1, 0), "15.2.1", LOG, words).unwrap();
+        let news = news_from((15, 1, 0), (15, 2, 1), LOG, words);
         let release = news.release.unwrap();
         assert_eq!(release.version, "15.2.0");
         assert_eq!(release.pictures[0].file, "1-new.webp");
@@ -80,7 +92,7 @@ mod tests {
         assert!(!news.changelog.contains("Old."));
 
         // Whoever has 15.2.0 already saw them.
-        let news = news_from((15, 2, 0), "15.2.1", LOG, words).unwrap();
+        let news = news_from((15, 2, 0), (15, 2, 1), LOG, words);
         assert_eq!(
             (news.release, news.changelog.as_str()),
             (None, "- Repaired.")
@@ -90,7 +102,7 @@ mod tests {
     #[test]
     fn words_that_cannot_be_read_leave_the_changelog() {
         for words in [Err("no internet".to_string()), Ok(Some(b"<html>".to_vec()))] {
-            let news = news_from((15, 1, 0), "15.2.1", LOG, |_| words.clone()).unwrap();
+            let news = news_from((15, 1, 0), (15, 2, 1), LOG, |_| words.clone());
             assert_eq!(news.release, None);
             assert!(news.changelog.contains("Repaired."));
         }

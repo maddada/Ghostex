@@ -7,18 +7,20 @@ use sha2::{Digest as _, Sha256};
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{Picture, fetch};
+use super::{Picture, fetch, named, version};
 
 const PICTURE_MAX_BYTES: u64 = 3 * 1024 * 1024;
 
 /// Loads one picture. Blocking: call it off the main thread.
-pub(crate) fn load(version: &str, picture: &Picture) -> Result<Arc<Image>, String> {
+pub(crate) fn load(of: &str, picture: &Picture) -> Result<Arc<Image>, String> {
+    let of = version(of).ok_or("not a version")?;
+    let release = named(of);
     let name = file_name(&picture.file).ok_or("not a picture's file name")?;
     let format = image_format(name).ok_or("not a picture")?;
     let kept = crate::shared_settings::ghostex_storage_paths()
         .cache_dir
         .join("whats-new")
-        .join(version)
+        .join(&release)
         .join(name);
     let known = |bytes: &Vec<u8>| {
         picture.sha256.is_empty() || checksum(bytes) == picture.sha256.to_ascii_lowercase()
@@ -27,9 +29,10 @@ pub(crate) fn load(version: &str, picture: &Picture) -> Result<Arc<Image>, Strin
         return Ok(Arc::new(Image::from_bytes(format, bytes)));
     }
     let bytes = fetch::file(
-        version,
-        &format!("whats-new/{version}/{name}"),
+        of,
+        &format!("whats-new/{release}/{name}"),
         PICTURE_MAX_BYTES,
+        fetch::TIMEOUT,
     )?
     .ok_or("it is not there")?;
     if !known(&bytes) {

@@ -98,11 +98,13 @@ impl GhostexGpuiApp {
         self.release_native_app_modal_window(kind, cx);
         match command {
             UpdateAvailableModalCommand::Cancel => {}
-            UpdateAvailableModalCommand::Download => {
+            UpdateAvailableModalCommand::Download(_version) => {
                 #[cfg(target_os = "macos")]
-                unsafe {
-                    crate::app::helpers::GhostexGpuiSparkleInstallChosen()
-                };
+                if let Ok(version) = std::ffi::CString::new(_version) {
+                    unsafe {
+                        crate::app::helpers::GhostexGpuiSparkleInstallChosen(version.as_ptr())
+                    };
+                }
                 #[cfg(target_os = "windows")]
                 self.download_windows_update(cx);
                 #[cfg(target_os = "linux")]
