@@ -62,6 +62,26 @@ impl MediaGenPage {
         std::mem::take(&mut self.made)
     }
 
+    /// Whether Media Gen is waiting for the user to pick a picture to edit.
+    pub(crate) fn wants_edit_picture(&self, cx: &App) -> bool {
+        self.kind == super::model::GenKind::Edit
+            && self.ref_image_input.read(cx).value().trim().is_empty()
+    }
+
+    /// Uses a picture from the Library or gallery as the image to edit.
+    pub(crate) fn use_picture_to_edit(
+        &mut self,
+        path: &str,
+        thumb: Option<Arc<RenderImage>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.kind != super::model::GenKind::Edit {
+            self.set_kind(super::model::GenKind::Edit, cx);
+        }
+        self.set_source_with_thumb(path, thumb, window, cx);
+    }
+
     /// Escape and the keys of the model menu; `false` for one that is not Media Gen's.
     pub(crate) fn key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         if self.model_menu_key(key, cx) {

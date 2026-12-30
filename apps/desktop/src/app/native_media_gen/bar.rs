@@ -4,13 +4,15 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement as _, ObjectFit, ParentElement as _, Pixels, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, rgb,
+    IntoElement as _, ObjectFit, ParentElement as _, Pixels, RenderImage, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img,
+    px, rgb,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::{h_flex, v_flex};
@@ -20,6 +22,7 @@ use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BarMenu {
+    Kind,
     Model,
     Source,
     Sound,
@@ -68,6 +71,8 @@ pub(super) struct BarState {
     set_for: Option<GenKind>,
     /// The pictures to start from.
     pub(super) sources: Vec<GalleryItem>,
+    /// Thumbnail for a source picture chosen from the Library (outside Media Gen's own thumbs).
+    pub(super) source_thumb: Option<Arc<RenderImage>>,
 }
 
 impl BarState {
@@ -105,6 +110,7 @@ impl BarState {
             key_at: None,
             set_for: None,
             sources: Vec::new(),
+            source_thumb: None,
         }
     }
 }
@@ -545,22 +551,31 @@ impl MediaGenPage {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(match thumb {
-                                Some(image) => img(image)
-                                    .size_full()
-                                    .object_fit(ObjectFit::Cover)
+                            .child(
+                                match (
+                                    thumb,
+                                    filled.then(|| self.bar.source_thumb.clone()).flatten(),
+                                ) {
+                                    (Some(image), _) => img(image)
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .into_any_element(),
+                                    (None, Some(image)) => img(image)
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .into_any_element(),
+                                    (None, None) => modal_icon(
+                                        if filled {
+                                            "titlebar/photo.svg"
+                                        } else {
+                                            "titlebar/plus.svg"
+                                        },
+                                        16.0,
+                                        p.muted,
+                                    )
                                     .into_any_element(),
-                                None => modal_icon(
-                                    if filled {
-                                        "titlebar/photo.svg"
-                                    } else {
-                                        "titlebar/plus.svg"
-                                    },
-                                    16.0,
-                                    p.muted,
-                                )
-                                .into_any_element(),
-                            }),
+                                },
+                            ),
                     )
                     .child(
                         v_flex()
@@ -596,7 +611,18 @@ impl MediaGenPage {
     }
 
     pub(super) fn set_source(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_source_with_thumb(path, None, window, cx);
+    }
+
+    pub(super) fn set_source_with_thumb(
+        &mut self,
+        path: &str,
+        thumb: Option<Arc<RenderImage>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = path.to_string();
+        self.bar.source_thumb = if path.is_empty() { None } else { thumb };
         self.ref_image_input
             .update(cx, |input, cx| input.set_value(path, window, cx));
         self.bar.menu = None;

@@ -216,7 +216,7 @@ impl LibraryPage {
 
 /// Formats GPUI's picture gallery can decode (`gpui::ImageFormat`). Others (such as `.excalidraw`,
 /// `.avif`, `.heic`) open through the file viewer instead.
-fn is_picture(item: &Item) -> bool {
+pub(super) fn is_picture(item: &Item) -> bool {
     matches!(
         item.ending().to_ascii_lowercase().as_str(),
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "tif" | "tiff" | "ico"

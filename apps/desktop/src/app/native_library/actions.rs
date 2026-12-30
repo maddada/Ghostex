@@ -58,6 +58,23 @@ impl LibraryPage {
             return;
         };
         let media = self.media.clone().filter(|_| self.asked.media);
+        // CDXC:MediaGen 2026-12-30 DECISION:
+        // User (Q3954): "When it told me you can add an image to edit, it wasn't working. When I
+        // click on an image, it didn't add it as the image to edit." When Media Gen is in Edit
+        // mode waiting for a picture, clicking any local picture in the list picks it directly.
+        if let Some(media) = &media
+            && media.read(cx).wants_edit_picture(cx)
+            && super::here::is_picture(&item)
+            && !item.gone
+            && self.machine_of(&item).is_empty()
+        {
+            let path = item.path.clone();
+            let thumb = self.pictures.of(&item);
+            media.update(cx, |media, cx| {
+                media.use_picture_to_edit(&path, thumb, window, cx)
+            });
+            return;
+        }
         match (media, item.media_id.clone()) {
             (Some(media), Some(id)) => media.update(cx, |media, cx| media.select(id, cx)),
             _ => self.open(&item, window, cx),

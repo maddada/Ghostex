@@ -120,7 +120,7 @@ impl LibraryPage {
                 }
             }
         }
-        self.list_height = top + SIDE;
+        self.list_height = top + if self.asked.media { SIDE } else { SIDE + 84.0 };
     }
 
     /// The lines in sight and a little more.
@@ -183,29 +183,20 @@ impl LibraryPage {
             .children(coming_in)
             .child(div().flex_1())
             .children(tools)
-            .child(self.media_button(p, cx))
+            .children(self.asked.media.then(|| self.media_close_button(p, cx)))
             .child(self.view_switch(p, cx))
             .children(self.folder_button(p, cx))
             .into_any_element()
     }
 
-    fn media_button(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.asked.media;
+    fn media_close_button(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let hover = p.raised_hover;
-        let words = if on {
-            tr("Show all files again")
-        } else {
-            tr("Show what Media Gen made, and make more")
-        };
+        let words = tr("Show all files again");
         h_flex()
             .id("library-media-gen")
             .role(gpui::Role::Button)
             .aria_label("Media Gen")
-            .aria_toggled(if on {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            })
+            .aria_toggled(gpui::Toggled::True)
             .flex_none()
             .h(px(32.0))
             .px(px(12.0))
@@ -213,8 +204,8 @@ impl LibraryPage {
             .items_center()
             .rounded(px(8.0))
             .border_1()
-            .border_color(hsla(if on { p.foreground } else { p.hairline }))
-            .bg(hsla(if on { p.raised_hover } else { p.raised }))
+            .border_color(hsla(p.foreground))
+            .bg(hsla(p.raised_hover))
             .text_size(px(14.0))
             .text_color(hsla(p.foreground))
             .cursor_pointer()
@@ -223,10 +214,53 @@ impl LibraryPage {
                 crate::app::screenshot_mode::tooltip(words).build(window, cx)
             })
             .on_click(cx.listener(|page, _, window, cx| {
-                page.set_media(!page.asked.media, window, cx);
+                page.set_media(false, window, cx);
             }))
-            .child(modal_icon("titlebar/photo.svg", 14.0, p.foreground))
+            .child(modal_icon("titlebar/x.svg", 14.0, p.foreground))
             .when(!self.narrow(), |button| button.child("Media Gen"))
+            .into_any_element()
+    }
+
+    // CDXC:Library 2026-12-30 DECISION:
+    // User (Q3954): "Also, please, MediaGen, not a button on the top right. I want a circle
+    // bottom right that I click to generate. It should say MediaGen or something, so it's bigger
+    // and more prominent bottom right of the file thingy."
+    fn media_fab(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+        let fill = hsla(p.accent);
+        let ink = p.primary_button_text();
+        let words = tr("Show what Media Gen made, and make more");
+        h_flex()
+            .id("library-media-gen")
+            .occlude()
+            .role(gpui::Role::Button)
+            .aria_label("Media Gen")
+            .aria_toggled(gpui::Toggled::False)
+            .absolute()
+            .right(px(24.0))
+            .bottom(px(24.0))
+            .h(px(52.0))
+            .px(px(20.0))
+            .gap(px(8.0))
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(fill)
+            .bg(fill)
+            .shadow_lg()
+            .text_size(px(14.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(ink))
+            .cursor_pointer()
+            .hover(move |button| button.bg(fill.opacity(0.9)))
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(words).build(window, cx)
+            })
+            .on_click(cx.listener(|page, _, window, cx| {
+                page.set_media(true, window, cx);
+            }))
+            .child(modal_icon("titlebar/wand.svg", 18.0, ink))
+            .child("Media Gen")
             .into_any_element()
     }
 
@@ -875,6 +909,7 @@ impl Render for LibraryPage {
             }
             None => (None, None),
         };
+        let media_fab = (!self.asked.media).then(|| self.media_fab(&p, cx));
         let select = self.render_select(&p, window, cx);
         let dialog = self.render_dialog(&p, window, cx);
         v_flex()
@@ -908,6 +943,7 @@ impl Render for LibraryPage {
             )
             .children(self.render_notes(&p))
             .children(media_box)
+            .children(media_fab)
             .children(select)
             .children(media_menu)
             .children(dialog)

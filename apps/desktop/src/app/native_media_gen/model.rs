@@ -432,6 +432,9 @@ impl MediaGenPage {
         self.selected_model = None;
         self.typed_model = None;
         self.banner = None;
+        if matches!(kind, GenKind::Edit | GenKind::Video) && self.bar.sources.is_empty() {
+            self.load_sources(cx);
+        }
         cx.notify();
     }
 

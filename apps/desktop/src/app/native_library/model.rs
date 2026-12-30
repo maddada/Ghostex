@@ -326,6 +326,7 @@ impl LibraryPage {
             self.asked.kind = page.read(cx).shown_kind();
         }
         self.opened_for = media;
+        self.lay_out();
         let app = self.app.clone();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| app.library_media_switched(media, cx));

@@ -71,6 +71,8 @@ impl MediaGenPage {
     ) -> AnyElement {
         let thumb = self.thumbs.get(&item.id).cloned();
         let file_path = item.file_path.clone().unwrap_or_default();
+        let edit_path = (item.is_picture() && !file_path.is_empty()).then(|| file_path.clone());
+        let edit_thumb = shown.as_ref().and_then(|s| s.small.clone());
         let reused = item.clone();
         let is_sound = item.kind == "audio" && item.status == "completed";
         let id_del = item.id.clone();
@@ -186,6 +188,25 @@ impl MediaGenPage {
                 h_flex()
                     .gap(px(8.0))
                     .flex_wrap()
+                    .when_some(edit_path, |el, edit_path| {
+                        let edit_thumb = edit_thumb.clone();
+                        el.child(self.action_button(
+                            p,
+                            "mg-edit-picture",
+                            tr("Edit"),
+                            ModalButtonTone::Neutral,
+                            false,
+                            move |this: &mut Self, window, cx| {
+                                this.use_picture_to_edit(
+                                    &edit_path,
+                                    edit_thumb.clone(),
+                                    window,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ))
+                    })
                     .child(self.action_button(
                         p,
                         "mg-reuse-prompt",

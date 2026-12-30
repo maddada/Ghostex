@@ -83,21 +83,18 @@ impl MediaGenPage {
             || tr("Choose a model").to_string(),
             |spec| self.spec_name(&spec),
         );
+        // CDXC:MediaGen 2026-12-30 DECISION:
+        // User (Q3954): "the media gen has an issue where it is not letting me change the type
+        // that I want to generate from the bottom left when I'm in All." The bottom-left type
+        // indicator is a menu button so the user can pick Picture / Edit / Video / Sound directly
+        // from the box without leaving the All view.
+        let kind_icon_el = Some(modal_icon(kind_icon(self.kind), 15.0, p.muted).into_any_element());
         let settings = h_flex()
             .flex_1()
             .min_w_0()
             .flex_wrap()
             .gap(px(2.0))
-            .child(
-                h_flex()
-                    .h(px(28.0))
-                    .px(px(9.0))
-                    .gap(px(6.0))
-                    .text_size(px(13.0))
-                    .text_color(hsla(p.muted))
-                    .child(modal_icon(kind_icon(self.kind), 15.0, p.muted))
-                    .child(self.kind.label()),
-            )
+            .child(self.box_button(p, BarMenu::Kind, kind_icon_el, self.kind.label(), cx))
             .child(self.box_button(p, BarMenu::Model, None, model, cx))
             .children(self.setting_buttons(p, cx));
         v_flex()
