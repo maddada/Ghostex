@@ -8275,6 +8275,7 @@
   "Return connection saved": "已保存反向连接",
   "Reuse an existing SSH connection": "复用已有的 SSH 连接",
   "Reuse prompt": "再次使用文本",
+  "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).": "复用 SSH 连接需要在你的 SSH 配置中为 {target} 设置 ControlPath 和 ControlMaster auto。添加后，在终端中登录一次，然后重新连接。或者在 设置 > 设备 中打开这台电脑，在“高级用户标志”下关闭“复用已有的 SSH 连接”。",
   "Reveal Active Session in Sidebar": "在侧边栏中显示活动会话",
   "Reveal a collapsed Projects row before focusing it from Jump to Project hotkeys.": "通过跳转到项目快捷键聚焦已折叠的项目行之前，先将其展开。",
   "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.": "通过跳转到项目快捷键聚焦已折叠的项目行之前，先将其展开。",
