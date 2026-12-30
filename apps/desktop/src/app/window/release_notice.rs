@@ -24,6 +24,9 @@ use std::sync::Arc;
 const BLOCK_GAP: f32 = 14.0;
 /// The pictures are taken at this shape (whats-new/README.md).
 const PICTURE_SHAPE: f32 = 16.0 / 10.0;
+/// The picture with its words gives way down to this, so the lines and the button under it stay in
+/// view when the window says more around them (a command, a warning).
+const GALLERY_LEAST: f32 = 260.0;
 const ARROW: f32 = 36.0;
 
 /// A picture that is here, with its words.
@@ -238,6 +241,8 @@ impl ReleaseNotice {
             .relative()
             .w_full()
             .h(px((width / PICTURE_SHAPE).round()))
+            .min_h_0()
+            .flex_shrink(1.0)
             .rounded(px(MODAL_RADIUS_CONTROL))
             .border_1()
             .border_color(hsla(p.hairline))
@@ -249,6 +254,7 @@ impl ReleaseNotice {
             });
         let words = h_flex()
             .w_full()
+            .flex_shrink_0()
             .items_start()
             .gap(px(12.0))
             .text_size(px(UI_TEXT_BODY))
@@ -270,7 +276,12 @@ impl ReleaseNotice {
         Some(
             v_flex()
                 .w_full()
-                .flex_shrink_0()
+                .min_h(px(GALLERY_LEAST))
+                // The open changelog is longer than any window: it scrolls.
+                .map(|this| match self.full {
+                    true => this.flex_shrink_0(),
+                    false => this.flex_shrink(1.0),
+                })
                 .gap(px(8.0))
                 .child(frame)
                 .child(words)
@@ -353,7 +364,8 @@ impl Render for ReleaseNotice {
                     .gap(px(BLOCK_GAP))
                     .children(gallery)
                     .when(!summary.is_empty(), |this| {
-                        this.child(MarkdownBox::new("whats-new-summary", summary, &p))
+                        let summary = MarkdownBox::new("whats-new-summary", summary, &p);
+                        this.child(div().w_full().flex_shrink_0().child(summary))
                     })
                     .child(h_flex().w_full().flex_shrink_0().child(full))
                     .children(changelog),
