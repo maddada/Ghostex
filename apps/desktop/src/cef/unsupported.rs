@@ -405,7 +405,7 @@ impl CefBrowser {
         None
     }
 
-    pub fn end_swipe(&self) {}
+    pub fn end_swipe(&self, _coasting: bool) {}
 
     pub fn load_url(&self, _url: &str) {}
 
