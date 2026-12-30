@@ -1887,3 +1887,131 @@ async fn stream_handles_hud_error_cursor_config_and_bounded_external_reanchor() 
         "degraded HUD build must not be cached into the shared slot"
     );
 }
+
+/// The first frame that brings a list on a new socket.
+async fn first_list_frame(client: &mut WsClient) -> Value {
+    while let Some(frame) = next_json_frame(client, Duration::from_secs(10)).await {
+        if frame["type"] == "sessionsListSummary" || frame["type"] == "sessionsListResumed" {
+            return frame;
+        }
+    }
+    panic!("the socket sent no list");
+}
+
+fn position_query(frame: &Value) -> String {
+    format!(
+        "&iconRefs=1&listPosition={}.{}",
+        frame["position"]["epoch"].as_str().expect("epoch"),
+        frame["position"]["version"].as_u64().expect("version"),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_that_comes_back_gets_only_what_changed() {
+    let _guard = super::presentation_overlay_test_lock().lock().await;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let (_project_ids, active_sessions) = seed_realistic_64_chat_fixture(&state, temp.path());
+    let (addr, _counters) = start_counted_server(state.clone()).await;
+
+    let mut client = connect_sessions_list(addr, &state.auth_token, "&iconRefs=1").await;
+    let whole = first_list_frame(&mut client).await;
+    assert_eq!(whole["type"], "sessionsListSummary");
+    drop(client);
+
+    // One session changes while the phone is away.
+    let (project_id, session_id) = active_sessions[0].clone();
+    {
+        let db = open_gxserver_database(&state.paths).expect("db");
+        let repository =
+            crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let change = json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "title": "Renamed while away",
+        });
+        repository
+            .update_session(change.as_object().expect("params"))
+            .expect("rename");
+    }
+
+    let mut client = connect_sessions_list(addr, &state.auth_token, &position_query(&whole)).await;
+    let resumed = first_list_frame(&mut client).await;
+    assert_eq!(resumed["type"], "sessionsListResumed", "{resumed}");
+    assert_eq!(resumed["seq"], 1);
+    let changed: Vec<&str> = resumed["upsert"]
+        .as_array()
+        .expect("the changed row")
+        .iter()
+        .filter_map(|row| row["sessionId"].as_str())
+        .collect();
+    assert_eq!(changed, [session_id.as_str()]);
+    assert!(resumed["summary"].is_null());
+    assert!(
+        resumed.to_string().len() * 10 < whole.to_string().len(),
+        "what changed must be far smaller than the list"
+    );
+    drop(client);
+
+    // A position of another gxserver run, and one of another list shape: the whole list, as before.
+    for query in [
+        "&iconRefs=1&listPosition=before-the-restart.3".to_string(),
+        position_query(&whole).replace("&iconRefs=1", ""),
+        "&iconRefs=1&listPosition=nonsense".to_string(),
+    ] {
+        let mut client = connect_sessions_list(addr, &state.auth_token, &query).await;
+        let frame = first_list_frame(&mut client).await;
+        assert_eq!(frame["type"], "sessionsListSummary", "{query}");
+        assert_eq!(
+            frame["summary"]["sessions"].as_array().map(Vec::len),
+            Some(64)
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_finished_list_is_the_one_the_stream_sends() {
+    use crate::server::sessions_list_stream::READ_MOBILE_SUMMARY_ENDPOINT;
+
+    let _guard = super::presentation_overlay_test_lock().lock().await;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let _ = seed_realistic_64_chat_fixture(&state, temp.path());
+    let (addr, _counters) = start_counted_server(state.clone()).await;
+    let mut client = connect_sessions_list(addr, &state.auth_token, "&iconRefs=1").await;
+    let mut pushed = first_list_frame(&mut client).await["summary"].take();
+
+    let ask = |token: Option<&str>| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(READ_MOBILE_SUMMARY_ENDPOINT)
+            .header("content-type", "application/json")
+            .header(
+                crate::constants::GXSERVER_PROTOCOL_HEADER,
+                GXSERVER_PROTOCOL_VERSION.to_string(),
+            );
+        if let Some(token) = token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let request = request
+            .body(Body::from(
+                json!({ "params": { "iconRefs": true }, "protocolVersion": GXSERVER_PROTOCOL_VERSION })
+                    .to_string(),
+            ))
+            .expect("request");
+        super::super::http_dispatch::handle_http_request(state.clone(), request)
+    };
+    let refused = ask(None).await;
+    assert_eq!(refused.status().as_u16(), 401);
+    let answer = ask(Some(&state.auth_token)).await;
+    assert_eq!(answer.status().as_u16(), 200);
+    let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let mut answer: Value = serde_json::from_slice(&bytes).expect("json");
+    let mut summary = answer["result"]["summary"].take();
+    for list in [&mut pushed, &mut summary] {
+        list.as_object_mut().expect("a list").remove("revision");
+    }
+    assert_eq!(summary, pushed);
+}

@@ -218,7 +218,7 @@ async fn read_from_transcript(
     let read_project_id = project_id.to_string();
     let read_session_id = session_id.to_string();
     let read_call_id = call_id.to_string();
-    let from_file = crate::server::blocking_section(move || {
+    let from_file = crate::server::reading(crate::server::ReadingLane::Transcripts, move || {
         let (agent, path) = crate::session_chat_read::session_transcript(
             &read_state,
             &read_project_id,
@@ -258,7 +258,8 @@ async fn read_from_transcript(
             before = Some(before_offset);
         }
     })
-    .await;
+    .await
+    .flatten();
     if let Some(output) = from_file {
         return output;
     }

@@ -59,9 +59,11 @@ pub(super) async fn route_chat_http(
                 Principal::Guest { share_id } => Some(share_id),
                 _ => None,
             };
-            if let Some(opener) = opener.cloned() {
+            // Beside the read, on the reads' own threads: the note is there when the answer is, and
+            // costs the chat nothing.
+            let note_opener = opener.cloned().map(|opener| {
                 let (state, chat) = (state.clone(), (project_id.clone(), session_id.clone()));
-                crate::server::blocking_section(move || {
+                crate::server::reading(crate::server::ReadingLane::Rows, move || {
                     crate::new_chat_openers::note_in(
                         &state.paths,
                         &state.metadata.server_id,
@@ -70,10 +72,14 @@ pub(super) async fn route_chat_http(
                         &opener,
                     );
                 })
-                .await;
-            }
+            });
+            let note_opener = async {
+                if let Some(note) = note_opener {
+                    note.await;
+                }
+            };
             let owner_view = caller.has(crate::security::Capability::OwnerSecrets);
-            let routed = handle_read_session_chat_http(
+            let read = handle_read_session_chat_http(
                 &state,
                 endpoint.path,
                 request_id,
@@ -84,8 +90,8 @@ pub(super) async fn route_chat_http(
                 // and the owner's other desktop over an SSH tunnel, whose chat card hides them.
                 caller.is_users_own_caller(),
                 crate::session_chat_read::caller_may_save_pictures(&caller),
-            )
-            .await;
+            );
+            let (routed, ()) = tokio::join!(read, note_opener);
             if cut {
                 crate::session_chat_tool_outputs::cut_read_answer(routed, &project_id, &session_id)
                     .await

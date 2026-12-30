@@ -46,7 +46,8 @@ const CHANGE_MARK_FILE: &str = "cli-mobile-summary-memo.changed";
 
 /// The summary's own reads, and the session lookup that changes nothing; every other gxserver
 /// path stamps the change mark.
-const SUMMARY_READ_PATHS: [&str; 7] = [
+const SUMMARY_READ_PATHS: [&str; 8] = [
+    crate::server::sessions_list_stream::READ_MOBILE_SUMMARY_ENDPOINT,
     "/api/listProjects",
     "/api/listRecentProjects",
     "/api/listSessions",

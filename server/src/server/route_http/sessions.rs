@@ -651,6 +651,25 @@ pub(super) async fn route_sessions_http(
                 Ok(result)
             },
         ).await,
+        crate::server::sessions_list_stream::READ_MOBILE_SUMMARY_ENDPOINT => {
+            let params = body_json.get("params").cloned().unwrap_or(Value::Null);
+            match crate::server::sessions_list_stream::read_mobile_summary(&state, &params).await {
+                Some(summary) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, json!({ "summary": *summary })),
+                ),
+                None => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    rpc_error(
+                        "summaryNotReady",
+                        "The sessions list could not be read.",
+                        Some(request_id),
+                    ),
+                ),
+            }
+        }
         // The sessions a CLI selector can name by an id (domain/repository/session_find.rs).
         "/api/findSessions" => handle_domain_http(
             state.clone(),

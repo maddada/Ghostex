@@ -731,7 +731,7 @@ pub(crate) async fn annotate_result_async(
     let worked = rows.clone();
     let task_key = key.clone();
     let session = session_id.to_string();
-    let candidates = tokio::task::spawn_blocking(move || {
+    let candidates = crate::server::reading(crate::server::ReadingLane::Rows, move || {
         let mut rows = worked
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
