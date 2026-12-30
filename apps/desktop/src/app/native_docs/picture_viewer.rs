@@ -1,33 +1,72 @@
-//! The full-window picture viewer Files opens a picture in: the chat's image preview, over the
-//! whole main window.
+//! The full-window picture viewer outside a chat: the chat's image preview, over the whole main
+//! window. Files opens its picture in it, and `open_picture_gallery` takes any list of pictures,
+//! from this computer or another one, with the small ones at the bottom.
 //!
 //! CDXC:Docs 2026-10-24 SEE-ALSO:
 //! The chat's viewer (apps/desktop/src/app/native_chat/image_viewer/) belongs to a chat pane and reads its pictures through the session, so Files draws the same viewer here on the same stage (`PictureStage` in its pan.rs): the picture opens centred, the wheel or a pinch zooms, dragging moves it, and Escape, the close button or a click anywhere closes it. Its copy buttons are the chat's Copy path and Copy image. A change to how the chat's viewer looks belongs in both.
 
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
+use futures::FutureExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
+    App, AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Pixels, Render, Size, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, WeakEntity, Window, WindowBounds, WindowOptions, div, img, point, px, svg,
+    StyledImage as _, Task, WeakEntity, Window, WindowBounds, WindowOptions, div, img, point, px,
+    svg,
 };
 use gpui_component::Root;
 
 use crate::GhostexGpuiApp;
 use crate::app::native_chat::appearance::ChatAppearance;
+use crate::app::native_chat::image_viewer::gallery::Gallery;
 use crate::app::native_chat::image_viewer::pan::PictureStage;
+
+/// A picture of the list the viewer goes through.
+pub(crate) struct GalleryPicture {
+    /// The file's full path, for Copy path.
+    pub(crate) path: String,
+    /// The other computer the picture is on, by its name.
+    pub(crate) computer: Option<String>,
+    /// Its download, `None` where none is offered.
+    pub(crate) download: Option<super::download::DocsDownload>,
+    /// What stands for it in the row at the bottom.
+    pub(crate) small: Option<gpui::ImageSource>,
+}
+
+/// Reads the picture at that place in the list, wherever it is. Asked for the shown one and the one
+/// on each side; an error is a sentence for the user.
+pub(crate) type PictureReader =
+    Rc<dyn Fn(usize, &mut App) -> Task<Result<Arc<gpui::Image>, String>>>;
+
+enum Loaded {
+    Reading(#[expect(dead_code, reason = "dropping it ends the reading")] Task<()>),
+    Ready(Arc<gpui::Image>, Option<Size<Pixels>>),
+    Failed(String),
+}
+
+impl From<Result<Arc<gpui::Image>, String>> for Loaded {
+    fn from(read: Result<Arc<gpui::Image>, String>) -> Self {
+        match read {
+            Ok(picture) => {
+                let natural = super::picture_zoom::natural_size(&picture);
+                Self::Ready(picture, natural)
+            }
+            Err(error) => Self::Failed(error),
+        }
+    }
+}
 
 pub(crate) struct DocsPictureViewer {
     app: WeakEntity<GhostexGpuiApp>,
-    picture: Arc<gpui::Image>,
-    /// The file's full path, for Copy path.
-    path: String,
-    /// The picture's download as Files had it when this opened, `None` where it offers none.
-    download: Option<super::download::DocsDownload>,
-    /// The other computer the picture is on.
-    computer: Option<String>,
-    natural: Option<Size<Pixels>>,
+    pictures: Vec<GalleryPicture>,
+    index: usize,
+    read: PictureReader,
+    /// The shown picture and the one on each side.
+    loaded: BTreeMap<usize, Loaded>,
+    gallery: Gallery,
     stage: PictureStage,
     completed: Option<&'static str>,
     focus: FocusHandle,
@@ -66,10 +105,6 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let Some(main) = self.main_window_handle else {
-            return;
-        };
-        self.native_docs_close_picture_viewer(cx);
         let full_path = {
             let file = std::path::Path::new(path);
             match &self.native_docs.project {
@@ -85,6 +120,32 @@ impl GhostexGpuiApp {
             ))
         });
         let download = self.native_docs_download_of(path);
+        let picture_of_file = GalleryPicture {
+            path: full_path,
+            computer,
+            download,
+            small: None,
+        };
+        let read: PictureReader = Rc::new(move |_, _| Task::ready(Ok(picture.clone())));
+        self.open_picture_gallery(vec![picture_of_file], 0, read, cx);
+    }
+
+    /// Opens a list of pictures large, over the whole window, at `index`.
+    pub(crate) fn open_picture_gallery(
+        &mut self,
+        pictures: Vec<GalleryPicture>,
+        index: usize,
+        read: PictureReader,
+        cx: &mut Context<Self>,
+    ) {
+        if pictures.is_empty() {
+            return;
+        }
+        let index = index.min(pictures.len() - 1);
+        let Some(main) = self.main_window_handle else {
+            return;
+        };
+        self.native_docs_close_picture_viewer(cx);
         let parent = self.parent_ns_view;
         let glass = crate::app::helpers::window_glass_active();
         let app = cx.weak_entity();
@@ -140,7 +201,6 @@ impl GhostexGpuiApp {
                             );
                             #[cfg(target_os = "windows")]
                             crate::app::window::own_gpui_popup_window(window, parent);
-                            let natural = super::picture_zoom::natural_size(&picture);
                             let view = cx.new(|cx| {
                                 let focus = cx.focus_handle();
                                 focus.focus(window, cx);
@@ -149,17 +209,24 @@ impl GhostexGpuiApp {
                                     cx,
                                     "picture viewer",
                                 );
-                                DocsPictureViewer {
+                                cx.on_release(|this: &mut DocsPictureViewer, cx| {
+                                    let loaded = std::mem::take(&mut this.loaded);
+                                    this.release(loaded.into_values(), cx);
+                                })
+                                .detach();
+                                let mut viewer = DocsPictureViewer {
                                     app,
-                                    picture,
-                                    path: full_path,
-                                    download,
-                                    computer,
-                                    natural,
+                                    pictures,
+                                    index,
+                                    read,
+                                    loaded: BTreeMap::new(),
+                                    gallery: Gallery::default(),
                                     stage: PictureStage::default(),
                                     completed: None,
                                     focus,
-                                }
+                                };
+                                viewer.load(cx);
+                                viewer
                             });
                             cx.new(|cx| {
                                 Root::new(view, window, cx)
@@ -197,6 +264,68 @@ impl GhostexGpuiApp {
 }
 
 impl DocsPictureViewer {
+    fn current(&self) -> &GalleryPicture {
+        &self.pictures[self.index]
+    }
+
+    /// Reads the shown picture and the one on each side, and lets the others go.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let first = self.index.saturating_sub(1);
+        let last = (self.index + 1).min(self.pictures.len() - 1);
+        let (near, gone): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.loaded)
+            .into_iter()
+            .partition(|(at, _)| (first..=last).contains(at));
+        self.loaded = near;
+        self.release(gone.into_values(), cx);
+        for at in [self.index, last, first] {
+            if self.loaded.contains_key(&at) {
+                continue;
+            }
+            let mut reading = (self.read)(at, cx);
+            let loaded = match (&mut reading).now_or_never() {
+                Some(read) => read.into(),
+                None => Loaded::Reading(cx.spawn(async move |this, cx| {
+                    let read = reading.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.loaded.insert(at, read.into());
+                        cx.notify();
+                    });
+                })),
+            };
+            self.loaded.insert(at, loaded);
+        }
+    }
+
+    /// Frees what was decoded to draw these. A picture opened alone is drawn by its opener too.
+    fn release(&self, gone: impl Iterator<Item = Loaded>, cx: &mut App) {
+        if self.pictures.len() < 2 {
+            return;
+        }
+        for loaded in gone {
+            if let Loaded::Ready(picture, _) = loaded {
+                cx.defer(move |cx| picture.remove_asset(cx));
+            }
+        }
+    }
+
+    /// Shows another picture of the list.
+    fn go(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.pictures.len() || index == self.index {
+            return;
+        }
+        self.index = index;
+        self.completed = None;
+        self.stage.reset();
+        self.load(cx);
+        cx.notify();
+    }
+
+    fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(to) = self.index.checked_add_signed(delta) {
+            self.go(to, cx);
+        }
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         let _ = self
             .app
@@ -241,16 +370,46 @@ impl Render for DocsPictureViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ChatAppearance::current(&serde_json::Value::Null);
         use crate::app::window::window_name::{file_name, name_window};
-        name_window(window, file_name(&self.path), cx);
+        name_window(window, file_name(&self.current().path), cx);
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
         let viewport = window.viewport_size();
-        let picture = self.picture.clone();
+        // The sidebar tooltip bubble's fill: these float over the picture (CDXC:Tooltips 2026-10-25
+        // on `in_window_bubble`).
+        let surface = crate::app::native_sidebar::link_chips::in_window_bubble(
+            crate::app::helpers::window_glass_active(),
+        )
+        .fill;
+        let (picture, natural, note) = match self.loaded.get(&self.index) {
+            Some(Loaded::Ready(picture, natural)) => (Some(picture.clone()), *natural, None),
+            Some(Loaded::Failed(error)) => (None, None, Some(error.clone())),
+            _ => (None, None, Some(ghostex_i18n::tr("Loading…").to_string())),
+        };
+        let (index, count) = (self.index, self.pictures.len());
+        self.stage.among(index, count);
         let body = self.stage.draw(
             viewport,
-            self.natural,
+            natural,
             |size| {
+                let Some(picture) = picture else {
+                    let note = div()
+                        .max_w_full()
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL))
+                        .bg(surface)
+                        .text_size(px(13.0))
+                        .text_color(crate::app::helpers::titlebar_popup_menu_foreground())
+                        .children(note);
+                    return div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(note)
+                        .into_any_element();
+                };
                 div()
                     .id("docs-picture-viewer-picture")
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -263,20 +422,29 @@ impl Render for DocsPictureViewer {
                     .into_any_element()
             },
             |this: &mut Self| &mut this.stage,
-            |_, _, _| (),
+            Self::go,
             |this, cx| this.close(cx),
             cx,
         );
-        // The sidebar tooltip bubble's fill: these float over the picture (CDXC:Tooltips 2026-10-25
-        // on `in_window_bubble`).
-        let surface = crate::app::native_sidebar::link_chips::in_window_bubble(
-            crate::app::helpers::window_glass_active(),
-        )
-        .fill;
+        let smalls: Vec<_> = self
+            .pictures
+            .iter()
+            .map(|each| each.small.clone())
+            .collect();
+        let gallery = self.gallery.draw(
+            index,
+            count,
+            viewport,
+            &p,
+            move |at, _| smalls.get(at)?.clone().map(img),
+            |this: &mut Self| &mut this.gallery,
+            Self::go,
+            cx,
+        );
         let surface_hover =
             surface.blend(crate::app::helpers::titlebar_popup_menu_foreground().opacity(0.1));
         let completed = self.completed;
-        let this_computer = self.computer.clone();
+        let this_computer = self.current().computer.clone();
         // The X takes the top-left corner on macOS and the toolbar the whole right one
         // (CDXC:AppModal 2026-11-10 in window/round_close_button.rs).
         let close_on_left = crate::app::window::round_close_button::close_buttons_on_left();
@@ -301,15 +469,15 @@ impl Render for DocsPictureViewer {
                 cx,
                 |this, cx| {
                     crate::app::helpers::gpui_copy_path_to_clipboard(
-                        this.path.clone(),
-                        this.computer.as_deref(),
+                        this.current().path.clone(),
+                        this.current().computer.as_deref(),
                         cx,
                     );
                     this.completed = Some("Path copied");
                     cx.notify();
                 },
             ))
-            .children(self.download.clone().map(|file| {
+            .children(self.current().download.clone().map(|file| {
                 self.action_button(
                     "docs-picture-download",
                     ghostex_i18n::tr("Download"),
@@ -335,9 +503,12 @@ impl Render for DocsPictureViewer {
                 &p,
                 cx,
                 |this, cx| {
+                    let Some(Loaded::Ready(picture, _)) = this.loaded.get(&this.index) else {
+                        return;
+                    };
                     // The tick only for a copy that landed; a failed one says so itself.
                     this.completed =
-                        crate::app::helpers::gpui_copy_picture_to_clipboard(&this.picture, cx)
+                        crate::app::helpers::gpui_copy_picture_to_clipboard(picture, cx)
                             .then_some("Image copied");
                     cx.notify();
                 },
@@ -403,6 +574,11 @@ impl Render for DocsPictureViewer {
                         this.close(cx);
                         true
                     }
+                    "left" | "up" | "right" | "down" => {
+                        let back = matches!(event.keystroke.key.as_str(), "left" | "up");
+                        this.step(if back { -1 } else { 1 }, cx);
+                        true
+                    }
                     "enter" | "space" => {
                         this.stage.step();
                         cx.notify();
@@ -416,6 +592,7 @@ impl Render for DocsPictureViewer {
                 }
             }))
             .child(body)
+            .children(gallery)
             .child(toolbar)
             .child(close)
     }
