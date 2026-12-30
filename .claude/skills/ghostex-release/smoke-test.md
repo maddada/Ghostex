@@ -1181,7 +1181,7 @@ Claude account: real accounts | #N <email> (cswap bridge on the test server)
 5.5 PASS  hidden on a fresh home; Default Apps appears when on; Collab half NOT RUN (needs the owner's approval)
 6.2 PASS
 7 (phone), Windows, Linux: <their lines, or NOT RUN: why>
-8.1 PASS  8 layouts, 240 checks; by hand: <what was looked at, or not needed>
+8.1 PASS  8 layouts, 252 checks; by hand: <what was looked at, or not needed>
 9.1 PASS  <published> -> signed <commit> -> <published>, 3 terminals, same processes, no line lost
 Crashes: none | <step, file or panic line>
 Stops: none | <step list>     Warnings: none | <step list>

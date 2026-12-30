@@ -654,6 +654,9 @@ class Plasma(Desktop):
     def activate(self, window):
         self.x11.tell(window["address"], "_NET_ACTIVE_WINDOW", 2)
 
+    def press(self, *keys):
+        self.x11.press(*keys)
+
     def close(self, window):
         self.x11.tell(window["address"], "_NET_CLOSE_WINDOW", 0, 2)
 
@@ -775,16 +778,20 @@ class Room:
         whole = any(left <= x and top <= y and x + width <= left + wide and y + height <= top + high
                     for left, top, wide, high in self.desktop.screens().values())
         self.check("Capture's prompt box is whole on one screen", whole, f"at {prompt['at']}, size {prompt['size']}")
-        # On KDE its place isn't kept yet.
-        if self.layout.get("kde"):
-            return self.close("prompt")
         left = self.leave_on("prompt", "Capture's prompt box", screen)
         self.escape("prompt")
         self.judge("Capture's prompt box opens where it was left", self.open("prompt"), screen, left)
-        self.escape("prompt")
+        self.close("prompt")
+        try:
+            prompt = self.open("prompt")
+        except RuntimeError:
+            prompt = None
+        self.judge("Capture's prompt box opens again after the window manager closed it", prompt, screen, left)
+        if prompt:
+            self.escape("prompt")
 
     def escape(self, which):
-        """Ends a window of Capture's as a user does. It keeps its place only then."""
+        """Ends a window of Capture's as a user does."""
         self.desktop.activate(self.desktop.window(which))
         time.sleep(0.4)
         self.desktop.press("Escape")
@@ -1119,8 +1126,8 @@ def checks_in(name):
     if name == "seed":
         return 1
     if LAYOUTS[name].get("kde"):
-        return 18 if LAYOUTS[name].get("unplug") else 25
-    return 21 if LAYOUTS[name].get("unplug") else 35
+        return 21 if LAYOUTS[name].get("unplug") else 28
+    return 22 if LAYOUTS[name].get("unplug") else 36
 
 
 def verdict(result):
