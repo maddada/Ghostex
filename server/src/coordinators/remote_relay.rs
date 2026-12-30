@@ -341,6 +341,22 @@ pub(crate) fn card_state(card: &Value) -> [Value; 2] {
     [card["key"].clone(), card["snoozedUntil"].clone()]
 }
 
+/// `read` as its computer sent it, with a key of this computer's own on its card, so no two threads'
+/// cards share one here. Its computer still gets the key it knows (`peerKey`,
+/// `RelayedAnswer::peer_relay`). Once per read, where it comes in: what is kept here is compared with
+/// the next one ([`card_state`]).
+pub(crate) fn with_own_key(thread: &RemoteThreadKey, mut read: Value) -> Value {
+    if let Some(card) = read.get_mut("card").and_then(Value::as_object_mut) {
+        if let Some(theirs) = card.get("key").and_then(Value::as_str).map(str::to_string) {
+            let (server, project, session) = thread;
+            let own = super::relay::short_hash(&format!("{server}:{project}:{session}:{theirs}"));
+            card.insert("key".into(), json!(own));
+            card.insert("peerKey".into(), json!(theirs));
+        }
+    }
+    read
+}
+
 /// Records the supervisor's read of the thread `key` (`None`: nothing to show from it).
 pub fn note_remote_thread_read(key: &RemoteThreadKey, read: Option<Value>) {
     let mut reads = remote_reads()
@@ -576,4 +592,25 @@ pub(crate) fn send_relayed_answer(
             unreachable()
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cards_of_older_computers_get_keys_of_their_own() {
+        let read = || json!({"card": {"key": "same", "kind": "permission"}});
+        let on = |server: &str, session: &str| {
+            with_own_key(&(server.into(), "P1".into(), session.into()), read())["card"].clone()
+        };
+        let cards = [on("S-a", "G1"), on("S-a", "G2"), on("S-b", "G1")];
+        assert!(cards[0]["key"] != cards[1]["key"] && cards[0]["key"] != cards[2]["key"]);
+        assert!(cards.iter().all(|card| card["peerKey"] == "same"));
+        let none = with_own_key(
+            &("S-a".into(), "P1".into(), "G1".into()),
+            json!({"card": null}),
+        );
+        assert!(none["card"].is_null());
+    }
 }

@@ -757,7 +757,7 @@ fn notice_words(key: &str, reason: &str, unkept: Option<&str>) -> (&'static str,
     }
     (
         "Page answers not sent",
-        format!("{reason} Your answers are saved and you can choose Send again on the page."),
+        format!("{reason} Your answers are saved and you can send them again from the page."),
     )
 }
 

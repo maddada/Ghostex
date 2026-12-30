@@ -448,9 +448,11 @@ pub(super) async fn route_control_http(
             super::handle_boosts_http(&state, endpoint.path, request_id, &body_json).await
         }
         path if crate::settings_sync::SETTINGS_SYNC_ENDPOINTS.contains(&path) => {
+            let caller_is_user = caller.is_users_own_caller();
             crate::server::blocking_section(move || {
                 crate::settings_sync::handle_settings_sync_http(
                     &state,
+                    caller_is_user,
                     endpoint.path,
                     request_id,
                     &body_json,

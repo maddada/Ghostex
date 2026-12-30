@@ -70,6 +70,7 @@ fn menu_has_note(settings: &SidebarSettings) -> bool {
         catalog: &catalog,
         below: &[],
         has_inactive_threads: false,
+        has_other_computers: false,
         now_ms: 0,
         group_moves: None,
     };
@@ -89,6 +90,7 @@ fn hover_has_note(settings: &SidebarSettings) -> bool {
         catalog: &catalog,
         below: &[],
         has_inactive_threads: false,
+        has_other_computers: false,
         now_ms: 0,
         group_moves: None,
     };
