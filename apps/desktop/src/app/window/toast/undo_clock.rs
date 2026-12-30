@@ -122,7 +122,7 @@ impl UndoClock {
         } else {
             ring.absolute().top_0().left_0()
         };
-        ring.with_throttled_animation("undo-countdown", Duration::from_secs(1), move |ring, _| {
+        let draw = move |ring: gpui::Div| {
             let (share, left) = clock.reading();
             let ring = ring.child(countdown_arc(share, 1.5, track, color));
             if seconds {
@@ -130,7 +130,15 @@ impl UndoClock {
             } else {
                 ring
             }
+        };
+        if self.time.get().since.is_none() {
+            // Nothing to redraw until the pointer leaves, which draws the toast anew.
+            return draw(ring).into_any_element();
+        }
+        ring.with_throttled_animation("undo-countdown", Duration::from_secs(1), move |ring, _| {
+            draw(ring)
         })
+        .counting_down(self.left())
         .into_any_element()
     }
 }

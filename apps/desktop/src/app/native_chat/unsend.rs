@@ -90,6 +90,9 @@ fn countdown(due_ms: f64, wait_ms: f64, focused: bool, p: &ChatAppearance) -> An
                     })
             },
         )
+        .counting_down(std::time::Duration::from_millis(
+            (due_ms - crate::app::gx_chat::now_millis() as f64).max(0.0) as u64,
+        ))
         .into_any_element()
 }
 
