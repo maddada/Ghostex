@@ -11310,18 +11310,6 @@
       "agentWritable": false
     },
     {
-      "key": "coordinatorBoardCollapsedColumns",
-      "title": "coordinatorBoardCollapsedColumns",
-      "subtitle": "App-managed state saved with the settings; not a user preference.",
-      "tab": "about",
-      "tabTitle": "About",
-      "section": "internalState",
-      "sectionTitle": "Internal state (not user settings)",
-      "type": "string",
-      "default": "done",
-      "agentWritable": false
-    },
-    {
       "key": "customSidebarTitlebarLightBackgroundColor",
       "title": "customSidebarTitlebarLightBackgroundColor",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -12162,28 +12150,6 @@
       "sectionTitle": "Playbook",
       "type": "ui",
       "agentWritable": false
-    },
-    {
-      "key": "coordinatorBoardView",
-      "title": "Coordinator board opens as",
-      "subtitle": "What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "enum",
-      "default": "list",
-      "options": [
-        {
-          "label": "Side list",
-          "value": "list"
-        },
-        {
-          "label": "Columns",
-          "value": "columns"
-        }
-      ],
-      "agentWritable": true
     },
     {
       "key": "agentPermissionLevel",

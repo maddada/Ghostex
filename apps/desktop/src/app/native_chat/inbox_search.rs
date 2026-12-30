@@ -2,7 +2,7 @@
 //! find by title, in the list's place. The GPUI web build compiles this file too.
 //!
 //! CDXC:Inbox 2026-12-30 DECISION:
-//! User: "i want a button here to be able to search all my inbox please", "preferably i can search here in my already answered live pages too", "just need to search title nothing inside for now by quickly typing". A search button stands left of the Inbox label; a click turns it into a field with the keyboard in it, and every letter filters. What is open comes first, then what was answered, seen or dismissed, newest first, each with a quiet word and its time. Folded sections hide nothing from it. Escape or its X closes the search and leaves the Inbox open.
+//! User: "i want a button here to be able to search all my inbox please", "preferably i can search here in my already answered live pages too", "just need to search title nothing inside for now by quickly typing". A search button stands in the Inbox's bar, where the buttons begin; a click turns it into a field with the keyboard in it, and every letter filters. What is open comes first, then what was answered, seen or dismissed, newest first, each with a quiet word and its time. Folded sections hide nothing from it. Escape or its X closes the search and leaves the Inbox open.
 //!
 //! The titles are read once per document (`Index`) and matched here, so no letter waits for the
 //! core or gxserver; the core adds what is older than a day only while the search is open
@@ -34,16 +34,14 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-/// What the bar's status keeps while the field stands beside it (unscaled): its mark.
-pub(super) const STATUS_WIDTH: f32 = 40.0;
 const ROW_PAD_Y: f32 = 6.0;
 /// The least rows the list has room for, in an Inbox that was open and in one the button opened.
 const LEAST_ROWS: usize = 4;
 const LEAST_ROWS_OPENED: usize = 6;
 
-/// How wide the field is in a bar of `bar` (both unscaled).
-pub(super) fn field_width(bar: f32) -> f32 {
-    (bar * 0.42).clamp(120.0, 260.0)
+/// How wide the field is in a bar of `bar` whose other things leave it `left` (all unscaled).
+pub(super) fn field_width(bar: f32, left: f32) -> f32 {
+    (bar * 0.42).clamp(120.0, 260.0).min(left).max(72.0)
 }
 
 fn row_height() -> f32 {

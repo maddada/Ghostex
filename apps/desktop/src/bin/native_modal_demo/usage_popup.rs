@@ -121,7 +121,7 @@ pub(crate) mod prelude {
             &mut self,
             _key: &str,
             _cx: &mut gpui::Context<Self>,
-            _done: impl FnOnce(&mut gpui::AsyncApp) + 'static,
+            _done: impl FnOnce(Result<(), String>, &mut gpui::AsyncApp) + 'static,
         ) {
         }
 

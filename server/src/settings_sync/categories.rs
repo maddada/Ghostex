@@ -10,9 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_core::settings_sync::{
-    category_setting_values, hlc_wall_ms, key_category, seed_hlc, setting_of_sync_key,
-    shared_switch_is_current, SyncConflict, SyncEntry, ALWAYS_CATEGORY, PRIMARY_CATEGORY,
-    PRIMARY_KEY,
+    category_setting_keys, category_setting_values, hlc_wall_ms, key_category, seed_hlc,
+    setting_of_sync_key, shared_switch_is_current, SyncConflict, SyncEntry, ALWAYS_CATEGORY,
+    PRIMARY_CATEGORY, PRIMARY_KEY,
 };
 use serde_json::{Map, Value};
 
@@ -624,6 +624,7 @@ impl Engine<'_> {
                 continue;
             }
             let (current, _) = self.category_values(prefix)?;
+            let known_settings = category_setting_keys(prefix);
             let extension_skills = super::lists_bridge::extension_skill_names(self.state);
             let unsent_skills = match prefix {
                 "skills" => super::lists_bridge::unsent_skill_keys(self.state, &current),
@@ -637,6 +638,14 @@ impl Engine<'_> {
                 .filter(|entry| entry.key != super::unsend_start::STARTED_KEY)
                 .filter(|entry| current.get(&entry.key) != entry.value.as_ref())
                 .filter(|entry| !is_dropped_setting(entry))
+                // CDXC:SettingsSync 2026-12-30 WHY: a setting this version doesn't have (Work's
+                // Columns view, removed that day) is never among `current`, so its entry looked
+                // new and went to the app on every round. The entry itself stays, for the
+                // computers that still have the setting.
+                .filter(|entry| {
+                    setting_of_sync_key(&entry.key)
+                        .is_none_or(|setting| known_settings.contains(&setting))
+                })
                 .filter(|entry| !self.playbook_entry_ignored(entry, &current))
                 .filter(|entry| !self.stale_shared_switch(entry))
                 .filter(|entry| !self.waits_for_main(entry))

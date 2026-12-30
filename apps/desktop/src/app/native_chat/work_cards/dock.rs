@@ -157,6 +157,7 @@ impl NativeChatView {
             && !in_panel
             && !hidden_in_core
             && (!folded_for_room || self.board.dock_peeked);
+        self.board.dock_open_drawn = open;
         // Collapsing or opening, the rows ease their height and fade as the chat's other folds do
         // (disclosure_motion.rs, its timing and the reduced motion setting), the chevron turning
         // with them; the bar and the chat box under the dock follow its height.

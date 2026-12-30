@@ -2,7 +2,7 @@
 //! drawn in the panel's list (coordinator_board/dock.rs), and which of the two places has it.
 //!
 //! CDXC:Coordinators 2026-12-30 DECISION:
-//! User, of the Work panel beside the chat: "please let's show eveyrting in the inbox inside this work panel", and that both must never be open at once: while the panel is open the chat's Inbox stays shut and its header shows no count numbers, and a click on that header closes the panel and opens the Inbox there. So the docked panel starts with the whole Inbox (Pings, Review, Suggestions, Finished, In progress, Snoozed, Recent, with Catch up, the ⋯ and fold all in the panel's top row), every ping listed, and the chat box keeps the bare bar with the agent's status. An approval the agent waits on is its own card at the chat box meanwhile (`approval_in_dock`), so it is never scrolled out of view. Supersedes 2026-12-09, which split the Inbox between the two, and the panel's own Pings and Blocked cards while it is docked; the floating card and the columns lie over the chat and keep theirs.
+//! User, of the Work panel beside the chat: "please let's show eveyrting in the inbox inside this work panel", and that both must never be open at once: while the panel is open the chat's Inbox stays shut and its header shows no count numbers, and a click on that header closes the panel and opens the Inbox there. So the docked panel starts with the whole Inbox (Pings, Review, Suggestions, Finished, In progress, Snoozed, Recent, with Catch up, the ⋯ and fold all in the panel's top row), every ping listed, and the chat box keeps the bare bar. An approval the agent waits on is its own card at the chat box meanwhile (`approval_in_dock`), so it is never scrolled out of view. Supersedes 2026-12-09, which split the Inbox between the two, and the panel's own Pings and Blocked cards while it is docked; the floating card lies over the chat and keeps its own.
 
 use super::*;
 
@@ -105,7 +105,8 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// Catch up, the ⋯ and fold all, which the bar has while the Inbox is on the chat box.
+    /// Catch up, fold all, the switch back to the chat and the ⋯, in the order the Inbox's header has
+    /// them on the chat box (header.rs, with the user's decision).
     pub(in crate::app::native_chat) fn panel_inbox_buttons(
         &self,
         p: &ChatAppearance,
@@ -125,9 +126,49 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
-        out.extend(self.work_dock_header_menu(p, cx));
         out.extend(self.work_dock_fold_all_button(&lists, p, cx));
+        out.push(
+            super::inbox_pings::dock_header_icon_button(
+                "work-panel-inbox-to-chat",
+                "titlebar/panel-bottom.svg",
+                "Show the Inbox in the chat",
+                p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.bring_inbox_to_chat(cx);
+            }))
+            .into_any_element(),
+        );
+        out.extend(self.work_dock_header_menu(p, cx));
         out
+    }
+
+    /// The open Inbox's button that moves it to the Work panel beside the chat. `None` where no
+    /// panel can stand beside the chat: the floating Work card does not hold the Inbox.
+    pub(super) fn inbox_to_panel_button(
+        &self,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.snapshot["coordinatorBoard"]["title"] != "Work" || !self.board_fits(p) {
+            return None;
+        }
+        Some(
+            super::inbox_pings::dock_header_icon_button(
+                "work-dock-to-panel",
+                "titlebar/panel-right.svg",
+                "Show the Inbox in the side panel",
+                p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.board.open = true;
+                this.work_panel_takes_the_spot(cx);
+                cx.notify();
+            }))
+            .into_any_element(),
+        )
     }
 
     /// The Inbox's sections in the panel's list.
