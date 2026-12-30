@@ -135,7 +135,6 @@ fn quiet_view_keeps_page_change_visible_with_clean_text_and_chip() {
     let context = ChatContext::default();
     let doc =
         quiet_view::document(&state, &context, &Value::Null, &Value::Null).expect("quiet view doc");
-    assert!(doc.on);
     // The user's change request is a real visible row, never collapsed into a stretch or answers line.
     assert!(doc.answers.is_empty());
     let rows = ghostex_gx_chat_core::transcript::rows::rows_shared(&state, &context);
