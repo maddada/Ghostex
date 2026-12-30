@@ -265,7 +265,7 @@ impl GhostexGpuiApp {
                         div()
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Connect two computers"),
+                            .child(ghostex_i18n::tr("Connect two computers")),
                     )
                     .child(
                         h_flex()

@@ -526,7 +526,7 @@ impl GhostexGpuiApp {
             div()
                 .text_size(px(16.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Approved pairs"),
+                .child(ghostex_i18n::tr("Approved pairs")),
         );
         if panel.busy {
             return Some(

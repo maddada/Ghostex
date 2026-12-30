@@ -320,7 +320,7 @@ impl GpuiConnectDeviceWindow {
                 .text_size(px(13.0))
                 .line_height(px(19.0))
                 .text_color(hsla(p.muted))
-                .child("Need the app?\u{a0}")
+                .child(ghostex_i18n::tr("Need the app?\u{a0}"))
                 .child(self.link(
                     "connect-device-android",
                     "Android",

@@ -899,10 +899,10 @@ impl GhostexGpuiApp {
                     && !checks.outcomes.contains_key(&i)
                 {
                     if checks.running == Some(i) {
-                        card = card.child("Testing Codex…");
+                        card = card.child(ghostex_i18n::tr("Testing Codex…"));
                     } else if checks.confirm == Some(i) {
                         card = card
-                            .child("Run one temporary, read-only Codex turn on this computer? It may use account quota and leave logs. No existing chat is used.")
+                            .child(ghostex_i18n::tr("Run one temporary, read-only Codex turn on this computer? It may use account quota and leave logs. No existing chat is used."))
                             .child(
                                 h_flex()
                                     .flex_wrap()

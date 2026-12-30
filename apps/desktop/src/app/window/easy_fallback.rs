@@ -137,13 +137,13 @@ pub(crate) fn easy_fallback_row<V: 'static>(
                     cx.notify();
                 }),
                 switch: Some(RowSwitchA11y {
-                    label: SharedString::from(EASY_FALLBACK),
+                    label: SharedString::from(ghostex_i18n::tr(EASY_FALLBACK)),
                     checked: on,
                     accessibility_id: None,
                 }),
             },
         )
-        .child(div().min_w_0().child(EASY_FALLBACK))
+        .child(div().min_w_0().child(ghostex_i18n::tr(EASY_FALLBACK)))
         .child(easy_fallback_info(p, "easy-fallback-info"))
         .child(div().flex_1())
         .child(modal_switch(p, on, disabled))

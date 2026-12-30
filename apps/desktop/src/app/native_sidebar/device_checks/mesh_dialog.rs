@@ -344,7 +344,7 @@ impl GhostexGpuiApp {
             } else {
                 Self::agent_switch_row(
                     row,
-                    "Agent access".into(),
+                    ghostex_i18n::tr("Agent access").into(),
                     on,
                     |app, cx| {
                         if let Some(Ask::Add(_, on, _, _)) = &mut app.native_sidebar.checks.mesh.ask
@@ -357,7 +357,7 @@ impl GhostexGpuiApp {
                 )
             };
             body.push(
-                row.child("Agent access")
+                row.child(ghostex_i18n::tr("Agent access"))
                     .child(Self::agent_switch(on, busy))
                     .into_any_element(),
             );
@@ -405,7 +405,10 @@ impl GhostexGpuiApp {
             "mesh-dialog",
             focus,
             crate::app::screenshot_mode::masked_string(words.title),
-            Some(crate::app::screenshot_mode::masked_string(words.line).into_any_element()),
+            Some(
+                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(&words.line))
+                    .into_any_element(),
+            ),
             440.,
             None,
             20.,
