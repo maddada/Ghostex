@@ -84,54 +84,14 @@ pub fn check_page_command(
         .as_deref()
         .and_then(crate::visual_pages::generic_title_refusal);
     let placement_refusal = crate::visual_pages::question_placement_refusal(&source);
-    let results =
-        request::check_from_cli(&prepared.html, &checks, &Flags::default(), approved_folder)?;
-    let mut broken = 0;
-    for result in &results {
-        let shot = if result.screenshots.is_empty() {
-            String::new()
-        } else {
-            format!(
-                ": {}",
-                result
-                    .screenshots
-                    .iter()
-                    .map(|shot| shot.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        let screen = result
-            .screen
-            .as_ref()
-            .map(|name| format!(", screen \"{name}\""))
-            .unwrap_or_default();
-        println!(
-            "{} ({} theme{screen}){shot}",
-            screen_label(result.width, result.text_scale),
-            if light { "light" } else { "dark" }
-        );
-        if result.screen.is_some()
-            && result.report.get("screenShown").and_then(Value::as_bool) == Some(false)
-        {
-            println!(
-                "  - Nothing answered this screen: the page's script needs `ghostex.example.onScreen(name => …)` to open it."
-            );
-            broken += 1;
-        }
-        let problems = problem_findings(&result.report);
-        let findings = page_findings(result.width, &result.report);
-        let notes = kit_notes(&result.report);
-        if problems.is_empty() && findings.is_empty() {
-            println!("  Fits: nothing overflows or overlaps, and the kit had nothing to fix.");
-        }
-        if !problems.is_empty() || !overflow_findings(result.width, &result.report).is_empty() {
-            broken += 1;
-        }
-        for finding in problems.iter().chain(findings.iter()).chain(notes.iter()) {
-            println!("  - {finding}");
+    let run = request::check_from_cli(&prepared.html, &checks, &Flags::default(), approved_folder);
+    if run.results.is_empty() {
+        if let Some(error) = run.error {
+            return Err(error);
         }
     }
+    let results = run.results;
+    let broken = write_width_results(&mut std::io::stdout(), &results, light);
     // The Pick buttons do not depend on the width, so they are said once.
     let mut repeated = 0;
     let mut cards = 0;
@@ -218,6 +178,9 @@ pub fn check_page_command(
         println!("{line}");
     }
     println!("`ghostex show` runs this check itself before it publishes. Look at the screenshots when you want to judge the look.");
+    if let Some(error) = run.error {
+        return Err(error);
+    }
     if let Some(refusal) = title_refusal {
         return Err(CliError::Other(refusal));
     }
@@ -253,4 +216,68 @@ pub fn check_page_command(
         )));
     }
     Ok(())
+}
+
+pub(super) fn write_width_results(
+    out: &mut impl std::io::Write,
+    results: &[PageCheckResult],
+    light: bool,
+) -> usize {
+    let mut broken = 0;
+    for result in results {
+        let shot = if result.screenshots.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ": {}",
+                result
+                    .screenshots
+                    .iter()
+                    .map(|shot| shot.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let screen = result
+            .screen
+            .as_ref()
+            .map(|name| format!(", screen \"{name}\""))
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "{} ({} theme{screen}){shot}",
+            screen_label(result.width, result.text_scale),
+            if light { "light" } else { "dark" }
+        );
+        if result.screen.is_some()
+            && result.report.get("screenShown").and_then(Value::as_bool) == Some(false)
+        {
+            let _ = writeln!(
+                out,
+                "  - Nothing answered this screen: the page's script needs `ghostex.example.onScreen(name => …)` to open it."
+            );
+            broken += 1;
+        }
+        let problems = problem_findings(&result.report);
+        let findings = page_findings(result.width, &result.report);
+        let notes = kit_notes(&result.report);
+        if problems.is_empty() && findings.is_empty() {
+            let _ = writeln!(
+                out,
+                "  Fits: nothing overflows or overlaps, and the kit had nothing to fix."
+            );
+        }
+        if !problems.is_empty() || !overflow_findings(result.width, &result.report).is_empty() {
+            broken += 1;
+        }
+        for finding in problems
+            .iter()
+            .chain(findings.iter())
+            .chain(notes.iter())
+            .chain(result.screenshot_cut.iter())
+        {
+            let _ = writeln!(out, "  - {finding}");
+        }
+    }
+    broken
 }

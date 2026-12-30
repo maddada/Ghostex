@@ -32,6 +32,14 @@ pub(crate) struct PageCheckResult {
     pub(crate) report: Value,
     /// The page's screenshot, top to bottom: one file, or several parts for a long page.
     pub(crate) screenshots: Vec<PathBuf>,
+    /// Why the screenshot stopped before the bottom of the page, if it did.
+    pub(crate) screenshot_cut: Option<String>,
+}
+
+/// What a page check finished before it stopped (or all of it, when `error` is `None`).
+pub(crate) struct PageCheckRun {
+    pub(crate) results: Vec<PageCheckResult>,
+    pub(crate) error: Option<CliError>,
 }
 
 /// Prepares the page as `ghostex show` would and opens it once per width.
@@ -50,12 +58,28 @@ pub(crate) fn check_prepared_html(
     prepared_html: &str,
     checks: &[PageCheck],
 ) -> CliResult<Vec<PageCheckResult>> {
+    let run = check_prepared_html_partial(prepared_html, checks, None);
+    if let Some(error) = run.error {
+        return Err(error);
+    }
+    Ok(run.results)
+}
+
+/// Like `check_prepared_html`, keeping every width that finished before a later one failed.
+pub(crate) fn check_prepared_html_partial(
+    prepared_html: &str,
+    checks: &[PageCheck],
+    approved_folder: Option<&str>,
+) -> PageCheckRun {
     let mut results = Vec::new();
-    inspect_page(prepared_html, checks, |check, inspected| {
-        results.push(inspected.saved(check, None)?);
+    let outcome = inspect_page(prepared_html, checks, |check, inspected| {
+        results.push(inspected.saved(check, approved_folder)?);
         Ok(true)
-    })?;
-    Ok(results)
+    });
+    PageCheckRun {
+        results,
+        error: outcome.err(),
+    }
 }
 
 /// What the browser answered for one size, before anything is written.
@@ -63,6 +87,8 @@ pub(super) struct Inspected {
     pub(super) report: Value,
     /// The screenshot's PNG files, top to bottom.
     pub(super) screenshots: Vec<Vec<u8>>,
+    /// Why the screenshot stopped before the bottom of the page, if it did.
+    pub(super) screenshot_cut: Option<String>,
 }
 
 impl Inspected {
@@ -88,7 +114,16 @@ impl Inspected {
             text_scale: check.text_scale,
             report: self.report,
             screenshots,
+            screenshot_cut: self.screenshot_cut,
         })
+    }
+}
+
+fn check_error_label(check: &PageCheck) -> String {
+    let label = screen_label(check.width, check.text_scale);
+    match &check.screen {
+        Some(name) => format!("{label}, screen \"{name}\""),
+        None => label,
     }
 }
 
@@ -114,7 +149,8 @@ pub(super) fn inspect_page(
         Instant::now() + limits::RUN_TIME_LIMIT,
     )?;
     for check in checks {
-        let inspected = check_width(&mut browser, gate.page_url(), check)?;
+        let inspected = check_width(&mut browser, gate.page_url(), check)
+            .map_err(|error| CliError::Other(format!("{}: {error}", check_error_label(check))))?;
         if !take(check, inspected)? {
             break;
         }
@@ -214,38 +250,63 @@ fn check_width(browser: &mut Browser, page_url: &str, check: &PageCheck) -> CliR
         report.insert("screenShown".to_string(), Value::Bool(shown));
     }
     let mut screenshots = Vec::new();
+    let mut screenshot_cut = None;
     if check.screenshot.is_some() {
-        let height = report
+        let full_height = report
             .get("height")
             .and_then(Value::as_f64)
             .unwrap_or(900.0)
-            .clamp(1.0, SCREENSHOT_MAX_HEIGHT);
+            .max(1.0);
+        let height = full_height.min(SCREENSHOT_MAX_HEIGHT);
         let (mut top, mut bytes) = (0.0, 0);
+        let mut part_limit = SCREENSHOT_PART_HEIGHT;
         while top < height {
-            let part = (height - top).min(SCREENSHOT_PART_HEIGHT);
-            let shot = browser.call(
-                "Page.captureScreenshot",
-                json!({
-                    "format": "png",
-                    "captureBeyondViewport": true,
-                    "clip": { "x": 0, "y": top, "width": check.width, "height": part, "scale": 1 },
-                }),
-            )?;
-            let data = shot.get("data").and_then(Value::as_str).unwrap_or_default();
-            let png = BASE64_STANDARD.decode(data).map_err(|error| {
-                CliError::Other(format!("Chrome's screenshot could not be read: {error}"))
-            })?;
-            bytes += png.len();
-            if bytes > SCREENSHOT_MAX_BYTES && !screenshots.is_empty() {
+            let mut part = (height - top).min(part_limit);
+            let png = loop {
+                let shot = browser.call(
+                    "Page.captureScreenshot",
+                    json!({
+                        "format": "png",
+                        "captureBeyondViewport": true,
+                        "clip": { "x": 0, "y": top, "width": check.width, "height": part, "scale": 1 },
+                    }),
+                )?;
+                let data = shot.get("data").and_then(Value::as_str).unwrap_or_default();
+                let png = BASE64_STANDARD.decode(data).map_err(|error| {
+                    CliError::Other(format!("Chrome's screenshot could not be read: {error}"))
+                })?;
+                if png.len() <= SCREENSHOT_MAX_BYTES || part <= 1.0 {
+                    break png;
+                }
+                part = (part / 2.0).floor().max(1.0);
+                part_limit = part;
+            };
+            if bytes + png.len() > SCREENSHOT_MAX_BYTES && !screenshots.is_empty() {
+                screenshot_cut = Some(format!(
+                    "Screenshot cut at {}px of {}px ({} MiB size limit per width).",
+                    top.round() as u32,
+                    full_height.round() as u32,
+                    SCREENSHOT_MAX_BYTES / (1024 * 1024),
+                ));
                 break;
             }
+            bytes += png.len();
             screenshots.push(png);
             top += part;
+        }
+        if screenshot_cut.is_none() && full_height > SCREENSHOT_MAX_HEIGHT {
+            screenshot_cut = Some(format!(
+                "Screenshot cut at {}px of {}px ({}px height limit).",
+                SCREENSHOT_MAX_HEIGHT as u32,
+                full_height.round() as u32,
+                SCREENSHOT_MAX_HEIGHT as u32,
+            ));
         }
     }
     Ok(Inspected {
         report,
         screenshots,
+        screenshot_cut,
     })
 }
 
@@ -1367,6 +1428,7 @@ mod tests {
                 }
             }),
             screenshots: Vec::new(),
+            screenshot_cut: None,
         };
         let dup = PageCheckResult {
             width: DESKTOP_WIDTH,
@@ -1374,6 +1436,7 @@ mod tests {
             text_scale: 1.0,
             report: result.report.clone(),
             screenshots: Vec::new(),
+            screenshot_cut: None,
         };
         let gate = publish_gate_report(&[result, dup]);
         assert!(gate.blocking.is_empty(), "{:?}", gate.blocking);
@@ -1566,6 +1629,138 @@ mod tests {
                 .unwrap()
                 .is_empty(),
             "{ambiguous}"
+        );
+    }
+
+    /// Issue #3367: a dense noise page at 1000px (double density) exceeds `SCREENSHOT_MAX_BYTES`
+    /// for a full 6000px slice; the check retakes at half height so every part stays within the
+    /// limit, finishes cleanly, and says when the page's picture was cut.
+    #[test]
+    fn dense_noise_page_at_1000px_splits_slices_and_notes_when_cut() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let page = dir.path().join("noise.html");
+        let shot = dir.path().join("noise-1000.png");
+        std::fs::write(
+            &page,
+            r#"<!doctype html><html><head><title>Noise</title><style>
+body{margin:0;padding:0;background:#000}canvas{display:block;width:1000px;height:3000px}
+</style></head><body>
+<canvas id="a" width="2000" height="6000"></canvas>
+<canvas id="b" width="2000" height="6000"></canvas>
+<script>
+let s = 0x12345678;
+for (const id of ['a', 'b']) {
+  const c = document.getElementById(id);
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(c.width, c.height);
+  const u = new Uint32Array(img.data.buffer);
+  for (let i = 0; i < u.length; i++) {
+    s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+    u[i] = (s | 0xff000000) >>> 0;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+</script></body></html>"#,
+        )
+        .expect("the noise page");
+        let checks = [PageCheck {
+            width: 1000,
+            text_scale: 1.0,
+            light: false,
+            screenshot: Some(shot),
+            screen: None,
+        }];
+        let results = check_page(&page, &checks).expect("noise check finishes");
+        assert_eq!(results.len(), 1);
+        let result = &results[0];
+        assert!(
+            result.screenshots.len() >= 2,
+            "expected halved slices to produce multiple part files, got {:?}",
+            result.screenshots
+        );
+        let mut total_bytes = 0usize;
+        for file in &result.screenshots {
+            let len = std::fs::metadata(file).expect("part file exists").len() as usize;
+            assert!(
+                len > 0 && len <= SCREENSHOT_MAX_BYTES,
+                "part {} size {} must fit within {}",
+                file.display(),
+                len,
+                SCREENSHOT_MAX_BYTES
+            );
+            total_bytes += len;
+        }
+        assert!(
+            total_bytes <= SCREENSHOT_MAX_BYTES,
+            "total bytes {total_bytes} exceeded {SCREENSHOT_MAX_BYTES}"
+        );
+        let cut = result
+            .screenshot_cut
+            .as_deref()
+            .expect("6000px noise page should note that its screenshot was cut");
+        assert!(cut.contains("Screenshot cut"), "{cut}");
+        let mut printed = Vec::new();
+        write_width_results(&mut printed, &results, false);
+        let text = String::from_utf8(printed).expect("utf8");
+        assert!(text.contains("Screenshot cut"), "{text}");
+    }
+
+    /// Issue #3367: when a second width fails, the finished first width is still returned and
+    /// printed, the error names the failing width, and the pre-publish check still fails as a whole.
+    #[test]
+    fn an_error_at_the_second_width_still_prints_the_first() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let page = dir.path().join("second-fails.html");
+        std::fs::write(
+            &page,
+            r#"<!doctype html><html><head><title>Partial</title></head><body>
+<p>Hello</p>
+<script>
+if (window.innerWidth > 500) {
+  Object.defineProperty(document.documentElement, 'scrollWidth', {
+    get() { throw new Error('second-width-boom'); }
+  });
+}
+</script></body></html>"#,
+        )
+        .expect("the page");
+        let source = std::fs::read_to_string(&page).expect("read page");
+        let prepared = prepare_page(&source, dir.path()).expect("prepare");
+        let checks = [PHONE_WIDTH, DESKTOP_WIDTH].map(|width| PageCheck {
+            width,
+            text_scale: 1.0,
+            light: false,
+            screenshot: None,
+            screen: None,
+        });
+        let run = check_prepared_html_partial(&prepared.html, &checks, None);
+        assert_eq!(run.results.len(), 1, "first width should finish");
+        assert_eq!(run.results[0].width, PHONE_WIDTH);
+        let error = run.error.expect("second width should fail").to_string();
+        assert!(
+            error.contains(&screen_label(DESKTOP_WIDTH, 1.0)),
+            "error should name the failed width: {error}"
+        );
+        let mut printed = Vec::new();
+        write_width_results(&mut printed, &run.results, false);
+        let text = String::from_utf8(printed).expect("utf8");
+        assert!(
+            text.contains(&screen_label(PHONE_WIDTH, 1.0)),
+            "first width should be printed: {text}"
+        );
+        // The pre-publish check must still fail as a whole.
+        let gate = check_for_show(&prepared.html);
+        assert!(
+            gate.is_err(),
+            "pre-publish check must still fail as a whole"
         );
     }
 }
