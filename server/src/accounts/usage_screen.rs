@@ -106,20 +106,88 @@ pub(crate) fn read_now(
             .ok_or_else(|| DomainStateError::bad_request("Choose a saved account."))?
     };
     let started = Instant::now();
+    let started_utc = chrono::Utc::now();
     let home = &state.paths.home_dir;
     if account.provider != Provider::Claude {
-        state.accounts.refresh_since(home, started);
-        return Ok(json!({"ok": true, "source": "usage"}));
+        let snap = state.accounts.refresh_since(home, started);
+        let found = snap
+            .accounts
+            .iter()
+            .find(|a| super::endpoint::account_id(a) == account.id);
+        return Ok(match found {
+            Some(found)
+                if found.status == "ready" && found.usage_error.is_none() && !found.usage_stale =>
+            {
+                json!({"ok": true, "source": "usage"})
+            }
+            Some(found) => json!({
+                "ok": false,
+                "source": "usage",
+                "message": found.usage_error.clone().unwrap_or_else(|| {
+                    if found.status != "ready" {
+                        "This account needs to be signed in again before its usage can be refreshed."
+                            .to_string()
+                    } else {
+                        "Could not refresh this account's usage right now.".to_string()
+                    }
+                })
+            }),
+            None => json!({
+                "ok": false,
+                "source": "usage",
+                "message": "This account is not signed in on this computer."
+            }),
+        });
+    }
+    let current = {
+        let snap = state.accounts.snapshot();
+        if snap.fetched_at.is_none() {
+            state.accounts.refresh(home, false)
+        } else {
+            snap
+        }
+    };
+    let is_long_token = current.accounts.iter().any(|found| {
+        found.provider == Provider::Claude
+            && super::endpoint::account_id(found) == account.id
+            && found.long_token
+    });
+    if is_long_token {
+        return Ok(
+            match super::long_token::usage::pull_now(state, &account.id) {
+                Ok(computer) => json!({"ok": true, "source": "computer", "computer": computer}),
+                Err(reason) => json!({"ok": false, "source": "longToken", "message": reason}),
+            },
+        );
     }
     let result = refresh(state, &account);
     log(state, &account, "refreshNow", started, &result);
-    if result.is_err() {
-        state.accounts.refresh_since(home, started);
+    if result.is_ok() {
+        return Ok(json!({"ok": true, "source": "screen"}));
     }
-    Ok(match result {
-        Ok(_) => json!({"ok": true, "source": "screen"}),
-        Err(reason) => json!({"ok": false, "source": "usage", "message": reason}),
-    })
+    let reason = result.unwrap_err();
+    let snap = state.accounts.refresh_since(home, started);
+    let found = snap
+        .accounts
+        .iter()
+        .find(|a| super::endpoint::account_id(a) == account.id);
+    let fallback_fresh = found.is_some_and(|found| {
+        found.status == "ready"
+            && found.usage_error.is_none()
+            && !found.usage_stale
+            && found
+                .usage_updated_at
+                .as_deref()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| {
+                    at.with_timezone(&chrono::Utc) >= started_utc - chrono::Duration::seconds(5)
+                })
+    });
+    if fallback_fresh {
+        return Ok(json!({"ok": true, "source": "usage"}));
+    }
+    let message = found.and_then(|a| a.usage_error.clone()).unwrap_or(reason);
+    Ok(json!({"ok": false, "source": "usage", "message": message}))
 }
 
 fn log(
@@ -181,13 +249,22 @@ fn refresh(state: &AppState, account: &SavedAccount) -> Result<String, String> {
     if !windows.iter().any(|w| w.limit == Limit::SevenDay) {
         return Err("Claude Code's usage screen showed no 7d limit.".into());
     }
-    let previous = if row["usage"].is_object() {
-        &row["usage"]
+    // Re-verify the slot's login after reading the screen so a slot swap during the read never
+    // imports one account's numbers under another account.
+    let verified_row = listed_row(home, account)?;
+    let previous = if verified_row["usage"].is_object() {
+        &verified_row["usage"]
     } else {
-        &row["lastGoodUsage"]
+        &verified_row["lastGoodUsage"]
     };
     let usage = usage_json(&windows, previous, Timestamp::now());
-    let outcome = import(home, &row, usage, read_at.elapsed().as_secs_f64(), None)?;
+    let outcome = import(
+        home,
+        &verified_row,
+        usage,
+        read_at.elapsed().as_secs_f64(),
+        None,
+    )?;
     // From the moment Claude Swap holds the reading: a discovery that began while the screen was
     // being read (a client's poll) predates it, and standing in for a new one it kept the old
     // limits on account 5's popover after its reset on 2026-11-13.

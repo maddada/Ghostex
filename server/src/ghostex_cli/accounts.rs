@@ -122,7 +122,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         &flags,
     )?;
     if status {
-        return print_status(&roster, json_output);
+        return print_status(&roster, json_output, refresh);
     }
     if json_output {
         print_json(&json!({
@@ -232,6 +232,12 @@ fn print_usage_account(row: &Value) {
     if let Some(error) = row["usageError"].as_str().filter(|error| !error.is_empty()) {
         println!("        {error}");
     }
+    if let Some(error) = row["refreshError"]
+        .as_str()
+        .filter(|error| !error.is_empty())
+    {
+        println!("        Refresh: {error}");
+    }
 }
 
 /// "5h 12% (resets Nov 22 09:00) · 7d 4% (resets Nov 27 10:00)" for a row's `usage`.
@@ -312,6 +318,12 @@ fn print_account(row: &Value, all_sessions: bool) {
     }
     if let Some(error) = row["usageError"].as_str().filter(|error| !error.is_empty()) {
         println!("        {error}");
+    }
+    if let Some(error) = row["refreshError"]
+        .as_str()
+        .filter(|error| !error.is_empty())
+    {
+        println!("        Refresh: {error}");
     }
     if let Some(reason) = row["disabledReason"].as_str() {
         println!("        {reason}");
@@ -416,7 +428,7 @@ fn reset_scope(credit: &Value) -> Option<String> {
 /// their own.
 /// SEE-ALSO: server/src/accounts/cli.rs (`roster`, `resolve_ready_account`),
 /// server/src/ghostex_cli/coordinator/usage_room.rs, server/src/coordinators/playbook_chapters.md.
-fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
+fn print_status(roster: &Value, json_output: bool, refresh: bool) -> CliResult<()> {
     let rows = roster["accounts"].as_array().cloned().unwrap_or_default();
     let usage_rows = roster["usageAccounts"]
         .as_array()
@@ -506,6 +518,8 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
         }
         let room = if row["noUsageReading"] == true {
             "no usage reading".to_string()
+        } else if row["usageStale"] == true && !room.is_empty() {
+            format!("{room} [old]")
         } else {
             room
         };
@@ -532,7 +546,7 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                 let (state, room, answer) = verdict(row);
                 let windows = account_windows_json(row);
                 let resets = limit_resets(row, now).to_json();
-                json!({
+                let mut entry = json!({
                     "id": row["id"],
                     "provider": row["provider"],
                     "number": row["number"],
@@ -544,21 +558,39 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                     "limitResets": resets,
                     "maySwitch": answer.starts_with("yes"),
                     "manualOnly": row["registered"] == true && row["eligible"] != true,
+                    "usageStale": row["usageStale"] == true,
+                    "usageUpdatedAt": row["usageUpdatedAt"],
                     "answer": answer,
-                })
+                });
+                if let Some(error) = row["usageError"].as_str().filter(|e| !e.is_empty()) {
+                    entry["usageError"] = json!(error);
+                }
+                if let Some(error) = row["refreshError"].as_str().filter(|e| !e.is_empty()) {
+                    entry["refreshError"] = json!(error);
+                }
+                entry
             })
             .collect();
         let usage: Vec<Value> = usage_rows
             .iter()
             .map(|row| {
                 let windows = account_windows_json(row);
-                json!({
+                let mut entry = json!({
                     "provider": row["provider"],
                     "email": row["email"],
                     "status": row["status"],
                     "room": format_windows_json(&windows),
                     "windows": windows,
-                })
+                    "usageStale": row["usageStale"] == true,
+                    "usageUpdatedAt": row["usageUpdatedAt"],
+                });
+                if let Some(error) = row["usageError"].as_str().filter(|e| !e.is_empty()) {
+                    entry["usageError"] = json!(error);
+                }
+                if let Some(error) = row["refreshError"].as_str().filter(|e| !e.is_empty()) {
+                    entry["refreshError"] = json!(error);
+                }
+                entry
             })
             .collect();
         print_json(&json!({ "ok": true, "accounts": accounts, "usageAccounts": usage }));
@@ -630,6 +662,17 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                     state,
                 );
             }
+            let refresh_note = row["refreshError"]
+                .as_str()
+                .filter(|e| !e.is_empty())
+                .or_else(|| {
+                    refresh
+                        .then(|| row["usageError"].as_str().filter(|e| !e.is_empty()))
+                        .flatten()
+                });
+            if let Some(note) = refresh_note {
+                println!("        Refresh: {note}");
+            }
         }
     }
     for (provider, heading) in [
@@ -645,10 +688,26 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
                 other => other,
             };
             let room = account_windows_text(row);
+            let room = if row["usageStale"] == true && !room.is_empty() {
+                format!("{room} [old]")
+            } else {
+                room
+            };
             if room.is_empty() {
                 println!("{heading:<21} {}  {status}", label(row));
             } else {
                 println!("{heading:<21} {}  {status}  {room}", label(row));
+            }
+            let refresh_note = row["refreshError"]
+                .as_str()
+                .filter(|e| !e.is_empty())
+                .or_else(|| {
+                    refresh
+                        .then(|| row["usageError"].as_str().filter(|e| !e.is_empty()))
+                        .flatten()
+                });
+            if let Some(note) = refresh_note {
+                println!("        Refresh: {note}");
             }
         }
     }

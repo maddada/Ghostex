@@ -39,7 +39,7 @@ pub(crate) fn account_id(account: &DiscoveredAccount) -> String {
 /// How a Grok account's id starts.
 pub(super) const GROK_ID_PREFIX: &str = "grok_";
 /// The account id of a login's identity: the same on every computer it is signed in on.
-pub(super) fn id_of(provider: Provider, identity: &str) -> String {
+pub(crate) fn id_of(provider: Provider, identity: &str) -> String {
     let hash = hex::encode(Sha256::digest(identity.as_bytes()));
     match provider {
         // `grok-` is the usage-only entry's (usage_only::owns_id).
@@ -259,6 +259,8 @@ pub(super) fn dispatch_checked(
         }
         state.accounts.invalidate();
     }
+    let mut refresh_errors: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     let mut snapshot = if matches!(
         operation,
         "select"
@@ -277,10 +279,26 @@ pub(super) fn dispatch_checked(
     {
         state.accounts.snapshot()
     } else {
-        state.accounts.refresh(
-            &state.paths.home_dir,
-            params.get("refresh").and_then(Value::as_bool) == Some(true) || operation == "register",
-        )
+        let forced =
+            params.get("refresh").and_then(Value::as_bool) == Some(true) || operation == "register";
+        let mut snap = state.accounts.refresh(&state.paths.home_dir, forced);
+        if forced
+            && matches!(operation, "roster" | "list")
+            && snap.accounts.iter().any(|account| {
+                account.provider == Provider::Claude
+                    && account.long_token
+                    && account.status == "ready"
+            })
+        {
+            let (pulled, errors) = super::long_token::usage::pull_all_now(state, &snap);
+            refresh_errors = errors;
+            if pulled {
+                snap = state
+                    .accounts
+                    .refresh_since(&state.paths.home_dir, std::time::Instant::now());
+            }
+        }
+        snap
     };
     // CDXC:AgentProviders 2026-10-23 WHY:
     // The four read operations change nothing, so they no longer queue behind `mutations`: a switch restarting a session holds it for seconds, and every open chat's 30-second `session` poll and the titlebar's read used to wait that out.
@@ -1150,6 +1168,17 @@ pub(super) fn dispatch_checked(
         &state.paths.home_dir,
         params,
     )?;
+    if !refresh_errors.is_empty() {
+        if let Some(rows) = value["accounts"].as_array_mut() {
+            for row in rows.iter_mut() {
+                if let Some(id) = row["id"].as_str() {
+                    if let Some(error) = refresh_errors.get(id) {
+                        row["refreshError"] = json!(error);
+                    }
+                }
+            }
+        }
+    }
     // The saved Limits order (limits_order.rs). New and optional: older clients ignore it, and a
     // client only offers moving cards when its computer answers it.
     if matches!(operation, "list" | "titlebar" | "setLimitsOrder") {
@@ -1775,6 +1804,11 @@ pub(crate) fn select(
         &runtime,
         launch_settings.as_object().cloned().unwrap_or_default(),
     )?;
+    super::live_usage::session_account_changed(
+        session["projectId"].as_str().unwrap_or_default(),
+        session["sessionId"].as_str().unwrap_or_default(),
+        id,
+    );
     super::switch_progress::publish(state, &updated);
     if !restarting_in_place {
         crate::session_chat_notice::suppress_account_usage_notice(

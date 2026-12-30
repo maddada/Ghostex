@@ -104,6 +104,11 @@ pub(super) fn move_conversation(
         &runtime,
         launch_settings.as_object().cloned().unwrap_or_default(),
     )?;
+    super::live_usage::session_account_changed(
+        session["projectId"].as_str().unwrap_or_default(),
+        session["sessionId"].as_str().unwrap_or_default(),
+        Some(account.id.as_str()),
+    );
     crate::session_chat_notice::suppress_account_usage_notice(
         session["projectId"].as_str().unwrap_or_default(),
         session["sessionId"].as_str().unwrap_or_default(),
