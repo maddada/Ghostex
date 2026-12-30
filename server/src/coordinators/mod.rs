@@ -76,6 +76,7 @@ mod restore;
 mod role;
 mod role_addresses;
 pub(crate) mod rollover;
+mod screen_questions;
 mod seen_threads;
 mod session_cache;
 mod session_work;
@@ -213,6 +214,7 @@ pub use role_addresses::{
     PreviousRoleTarget, RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
 pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
+pub(crate) use screen_questions::*;
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
 pub use session_work::{
