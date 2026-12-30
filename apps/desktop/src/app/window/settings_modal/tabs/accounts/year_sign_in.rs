@@ -717,7 +717,7 @@ impl AccountsTab {
         }
         let mut options: Vec<ComputerOption> =
             picked.iter().map(|computer| option(computer)).collect();
-        options.push(ComputerOption::choice(KEEP_NONE, "No computer"));
+        options.push(ComputerOption::choice(KEEP_NONE, tr("No computer")));
         let picker = computer_dropdown(
             p,
             "accounts-year-keep",
@@ -1102,7 +1102,7 @@ impl AccountsTab {
                         }),
                     )
                 } else {
-                    (ListItemStatus::Neutral, "Next".to_string())
+                    (ListItemStatus::Neutral, "Up next".to_string())
                 };
                 settings_list_item(
                     p,
@@ -1729,7 +1729,7 @@ impl AccountsTab {
             .cloned();
         let mut options: Vec<ComputerOption> = others.iter().map(option).collect();
         if lost.is_none() {
-            options.insert(0, ComputerOption::choice("", "Pick a computer"));
+            options.insert(0, ComputerOption::choice("", tr("Pick a computer")));
         }
         let picker = computer_dropdown(
             p,
