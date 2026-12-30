@@ -246,7 +246,8 @@ impl GhostexGpuiApp {
                 let on = at.is_some_and(|at| {
                     // The rail's column runs on over its frame, to the window's top.
                     rail.get().is_some_and(|rail| {
-                        (rail.left()..rail.right()).contains(&at.x) && at.y < rail.bottom()
+                        (rail.left()..rail.right()).contains(&at.x)
+                            && (px(0.0)..rail.bottom()).contains(&at.y)
                     }) || spill.get().is_some_and(|spill| spill.contains(&at))
                 });
                 let _ = app.update(cx, |app, cx| {

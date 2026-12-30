@@ -703,6 +703,10 @@ impl GhostexGpuiApp {
         if kind == GpuiAppModalKind::RemoteSetup {
             self.connect_window_gone(cx);
         }
+        #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::ThemeEditor {
+            cx.notify();
+        }
         self.sync_app_modal_over_chat(cx);
         self.restore_keyboard_focus_after_app_modal(cx);
     }
