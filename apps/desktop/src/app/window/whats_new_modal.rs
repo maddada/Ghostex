@@ -221,6 +221,9 @@ impl WhatsNewModalWindow {
 
     fn arrow(&self, by: isize, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
+        // Solid: the circle lies on a picture, not on the blurred window.
+        let fill = hsla(p.solid_surface);
+        let hovered = fill.blend(hsla(p.raised));
         let (id, label, icon) = if by < 0 {
             (
                 "whats-new-previous",
@@ -255,11 +258,11 @@ impl WhatsNewModalWindow {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(hsla(p.surface))
+                    .bg(fill)
                     .border_1()
                     .border_color(hsla(p.hairline))
                     .cursor_pointer()
-                    .hover(move |this| this.bg(hsla(p.raised)))
+                    .hover(move |this| this.bg(hovered))
                     .on_press(cx, move |this, _, cx| this.step(by, cx))
                     .child(modal_icon(icon, 18.0, p.foreground)),
             )

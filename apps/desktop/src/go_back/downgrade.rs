@@ -439,6 +439,30 @@ fn list_running_sessions() -> Option<serde_json::Value> {
     .ok()
 }
 
+/// 15.1.0 is the first version that can keep an account's chats apart from the other accounts'.
+pub(crate) fn mixes_accounts(version: &str) -> bool {
+    super::older(version, "15.1.0")
+}
+
+/// Whether an account on this computer keeps its chats apart (`keepApart`). Blocking; false when
+/// gxserver doesn't answer, and with one that doesn't know the setting.
+pub(crate) fn keeps_an_account_apart() -> bool {
+    crate::app::helpers::board_gxserver::gxserver_health_and_daemon::gpui_gxserver_rpc_result(
+        "/api/agentAccounts",
+        &serde_json::json!({ "operation": "list", "cachedOnly": true }),
+        Duration::from_secs(30),
+    )
+    .is_ok_and(|list| any_account_apart(&list))
+}
+
+fn any_account_apart(list: &serde_json::Value) -> bool {
+    let accounts = list["accounts"].as_array();
+    accounts
+        .into_iter()
+        .flatten()
+        .any(|account| account["keepApart"] == true)
+}
+
 /// How many Native chats are in the middle of an answer, which going to sleep would stop.
 /// Blocking, at most 1.5 seconds; 0 when gxserver doesn't answer.
 pub(crate) fn working_native_chats() -> usize {
@@ -995,5 +1019,19 @@ mod tests {
                 ("p1".to_string(), "native_running_noncli".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn finds_an_account_that_keeps_its_chats_apart() {
+        let list = |apart: serde_json::Value| serde_json::json!({ "accounts": [{ "id": "a" }, { "id": "b", "keepApart": apart }] });
+        assert!(any_account_apart(&list(true.into())));
+        assert!(!any_account_apart(&list(false.into())));
+        // A server from before the setting.
+        assert!(!any_account_apart(
+            &serde_json::json!({ "accounts": [{ "id": "a" }] })
+        ));
+        assert!(!any_account_apart(&serde_json::json!({})));
+        assert!(mixes_accounts("15.0.2"));
+        assert!(!mixes_accounts("15.1.0"));
     }
 }

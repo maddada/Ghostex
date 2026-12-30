@@ -264,6 +264,7 @@ impl GhostexGpuiApp {
                         let rows = catalog.versions.iter().map(version_row).collect();
                         app.downgrade.versions = catalog.versions;
                         app.count_working_chats(cx);
+                        app.look_for_accounts_apart(cx);
                         (Versions::Here(rows), first)
                     }
                     Err(error) => (Versions::Failed(in_words(&error)), None),
@@ -274,6 +275,30 @@ impl GhostexGpuiApp {
                     |view: &mut DowngradeModalWindow, _, cx| view.set_versions(versions, first, cx),
                 );
             });
+        })
+        .detach();
+    }
+
+    /// Tells the window once whether an account keeps its chats apart, which older versions don't.
+    fn look_for_accounts_apart(&mut self, cx: &mut Context<Self>) {
+        let look = cx
+            .background_executor()
+            .spawn(async move { keeps_an_account_apart() });
+        cx.spawn(async move |this, cx| {
+            if !look.await {
+                return;
+            }
+            // Again while the window is busy.
+            while let Ok(true) = this.update(cx, |app, cx| {
+                let told = app.update_native_app_modal(
+                    GpuiAppModalKind::Downgrade,
+                    cx,
+                    |view: &mut DowngradeModalWindow, _, cx| view.set_account_apart(cx),
+                );
+                told.is_none() && app.shows_downgrade()
+            }) {
+                cx.background_executor().timer(WORKING_CHATS_EVERY).await;
+            }
         })
         .detach();
     }

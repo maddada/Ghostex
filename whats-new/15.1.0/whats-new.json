@@ -14,6 +14,11 @@
       "file": "3-suggestions.webp",
       "title": "P0 to P3 have their own colors",
       "text": "How high a suggestion is stands in the same place in every row."
+    },
+    {
+      "file": "4-downgrade.webp",
+      "title": "Go back when an update doesn't work for you",
+      "text": "Say what is broken, then pick one of the versions before; your chats and projects stay."
     }
   ],
   "summary": [
