@@ -11405,5 +11405,8 @@
  "Write below what you want, or ask any agent for it. Everything made on any of your computers shows up here.": "Schreiben Sie unten, was Sie möchten, oder bitten Sie einen beliebigen Agenten darum. Alles, was auf einem Ihrer Computer erstellt wird, erscheint hier.",
  "Your files could not be read. Trying again.": "Ihre Dateien konnten nicht gelesen werden. Neuer Versuch läuft.",
  "{computer} did not answer. Its files are not listed.": "{computer} hat nicht geantwortet. Seine Dateien sind nicht aufgeführt.",
- "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} braucht ein neueres Ghostex, bevor seine Dateien hier aufgeführt werden können."
+ "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} braucht ein neueres Ghostex, bevor seine Dateien hier aufgeführt werden können.",
+ "There is a project in this folder. Choose one without projects.": "In diesem Ordner liegt ein Projekt. Wählen Sie einen ohne Projekte.",
+ "This file belongs to a project, so the Library leaves it alone.": "Diese Datei gehört zu einem Projekt, daher lässt die Bibliothek sie in Ruhe.",
+ "There is no Recycle Bin for this file, so it was not deleted.": "Für diese Datei gibt es keinen Papierkorb, daher wurde sie nicht gelöscht."
 }

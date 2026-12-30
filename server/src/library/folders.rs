@@ -15,6 +15,7 @@ use rusqlite::params;
 use super::copying::PART_ENDING;
 use super::index::{Item, Place};
 use super::keep::{millis, Keeper};
+use super::place;
 
 /// Folders below one of the seven that are looked into, and how many in all.
 const DEEPEST: usize = 3;
@@ -41,12 +42,26 @@ pub(super) fn look(keeper: Keeper<'_>) {
     }
     let mut missing: Vec<Item> = Vec::new();
     let mut new: Vec<Item> = Vec::new();
+    // Named as the list names them, below the folder as it is named.
+    let root = place::real_place(keeper.root);
+    let projects: Vec<PathBuf> = place::projects_in(&root, keeper.projects)
+        .filter_map(|project| Some(keeper.root.join(project.strip_prefix(&root).ok()?)))
+        .collect();
+    for project in &projects {
+        let _ = keeper.index.is_a_projects(project);
+    }
     let mut folders = project_folders(keeper);
     let mut seen = 0;
     while let Some(folder) = folders.pop() {
         seen += 1;
         if seen > MOST_FOLDERS {
             break;
+        }
+        if projects
+            .iter()
+            .any(|project| folder.path.starts_with(project))
+        {
+            continue;
         }
         for kind in AgentsFolderKind::ALL
             .iter()
@@ -87,7 +102,13 @@ pub(super) fn look(keeper: Keeper<'_>) {
 }
 
 /// The folders of projects: those Ghostex made, and those laid out the same way.
+/// Of an agents' folder that is a project itself only Ghostex's own: the rest is the project's.
 fn project_folders(keeper: Keeper<'_>) -> Vec<Look> {
+    let root = place::real_place(keeper.root);
+    let in_a_project = keeper
+        .projects
+        .iter()
+        .any(|project| root.starts_with(project));
     let known: HashMap<PathBuf, (String, Option<String>)> = keeper
         .index
         .db
@@ -116,6 +137,7 @@ fn project_folders(keeper: Keeper<'_>) -> Vec<Look> {
             }
             let (project, project_id) = match known.get(&path) {
                 Some(known) => known.clone(),
+                None if in_a_project => return None,
                 None if name == NO_PROJECT_FOLDER_NAME
                     || AgentsFolderKind::ALL
                         .iter()
@@ -226,6 +248,12 @@ fn read(
         let key = place.to_string_lossy().into_owned();
         let modified_ms = metadata.modified().map(millis).unwrap_or_default();
         match rows.get(&key) {
+            // It was a project's for a while.
+            Some(item) if item.place != Place::Folder => {
+                let _ = keeper
+                    .index
+                    .moved(item.id, &item.path, Place::Folder, &item.kind);
+            }
             Some(item) if (item.bytes, item.modified_ms) != (metadata.len(), modified_ms) => {
                 let _ = keeper.index.db.execute(
                     "UPDATE items SET bytes = ?2, modifiedMs = ?3 WHERE id = ?1",
@@ -308,7 +336,7 @@ fn known_folders_in(keeper: Keeper<'_>, folder: &str) -> Vec<PathBuf> {
 }
 
 /// Every path inside `folder` sorts between these two.
-fn inside(folder: &str) -> (String, String) {
+pub(super) fn inside(folder: &str) -> (String, String) {
     let after = char::from(MAIN_SEPARATOR as u8 + 1);
     (
         format!("{folder}{MAIN_SEPARATOR}"),

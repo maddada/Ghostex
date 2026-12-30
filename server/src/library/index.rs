@@ -216,6 +216,8 @@ impl Index {
              ) WITHOUT ROWID;
              -- How far each chat's file was read.
              CREATE TABLE IF NOT EXISTS chats (path TEXT PRIMARY KEY, readTo INTEGER NOT NULL) WITHOUT ROWID;
+             -- The chats someone else wrote in, a guest or an app, also long after a share ended.
+             CREATE TABLE IF NOT EXISTS outsiders (chat TEXT PRIMARY KEY, found INTEGER NOT NULL) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
         )
     }
@@ -326,6 +328,48 @@ impl Index {
         self.db
             .execute("DELETE FROM waiting WHERE itemId = ?1", [id])?;
         self.db.execute("DELETE FROM items WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// The files listed in `project`, a folder inside the agents' folder, are the project's: only
+    /// listed from now on. Its folders are read again when it is no project any more.
+    pub(super) fn is_a_projects(&self, project: &Path) -> Answer<()> {
+        let folder = project.to_string_lossy();
+        let (from, to) = super::folders::inside(&folder);
+        let changed = self.db.execute(
+            "UPDATE items SET place = 'project' WHERE place = 'folder' AND path > ?1 AND path < ?2",
+            [&from, &to],
+        )?;
+        self.db.execute(
+            "UPDATE folders SET modifiedNs = 0
+             WHERE modifiedNs <> 0 AND (path = ?3 OR (path > ?1 AND path < ?2))",
+            [from.as_str(), to.as_str(), &folder],
+        )?;
+        if changed > 0 {
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// Whether someone else than the user wrote in the chat `chat`; `None` when nobody looked yet.
+    pub(super) fn had_outsiders(&self, chat: &str) -> Option<bool> {
+        self.db
+            .prepare_cached("SELECT found FROM outsiders WHERE chat = ?1")
+            .ok()?
+            .query_row([chat], |row| row.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Remembers it. Once found, it stays.
+    pub(super) fn note_outsiders(&self, chat: &str, found: bool) -> Answer<()> {
+        self.db
+            .prepare_cached(
+                "INSERT INTO outsiders (chat, found) VALUES (?1, ?2)
+                 ON CONFLICT(chat) DO UPDATE SET found = MAX(found, excluded.found)",
+            )?
+            .execute(params![chat, found])?;
         Ok(())
     }
 

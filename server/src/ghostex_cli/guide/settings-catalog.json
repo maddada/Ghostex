@@ -16489,6 +16489,18 @@
       "agentWritable": true
     },
     {
+      "key": "agentsFolder",
+      "title": "Files from agents go in",
+      "subtitle": "Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
+      "type": "string",
+      "default": "",
+      "agentWritable": false
+    },
+    {
       "key": "docsFolders",
       "title": "Folders Files looks for docs in",
       "subtitle": "The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.",

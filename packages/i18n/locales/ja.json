@@ -11411,5 +11411,8 @@
  "Write below what you want, or ask any agent for it. Everything made on any of your computers shows up here.": "下に作りたいものを書くか、いずれかのエージェントに頼んでください。どのコンピューターで作ったものもここに表示されます。",
  "Your files could not be read. Trying again.": "ファイルを読み込めませんでした。再試行しています。",
  "{computer} did not answer. Its files are not listed.": "{computer} から応答がありません。そのファイルは表示されていません。",
- "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} のファイルをここに表示するには、新しい Ghostex が必要です。"
+ "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} のファイルをここに表示するには、新しい Ghostex が必要です。",
+ "There is a project in this folder. Choose one without projects.": "このフォルダにはプロジェクトがあります。プロジェクトのないフォルダを選んでください。",
+ "This file belongs to a project, so the Library leaves it alone.": "このファイルはプロジェクトのものなので、ライブラリからは変更しません。",
+ "There is no Recycle Bin for this file, so it was not deleted.": "このファイルに使えるごみ箱がないため、削除しませんでした。"
 }

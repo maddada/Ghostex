@@ -11413,5 +11413,8 @@
  "Write below what you want, or ask any agent for it. Everything made on any of your computers shows up here.": "在下方写下您想要的内容，或让任意智能体来做。在您任意一台电脑上制作的内容都会显示在这里。",
  "Your files could not be read. Trying again.": "无法读取您的文件。正在重试。",
  "{computer} did not answer. Its files are not listed.": "{computer} 没有回应。它的文件未列出。",
- "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} 需要更新的 Ghostex，才能在此列出它的文件。"
+ "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} 需要更新的 Ghostex，才能在此列出它的文件。",
+ "There is a project in this folder. Choose one without projects.": "此文件夹中有项目。请选择没有项目的文件夹。",
+ "This file belongs to a project, so the Library leaves it alone.": "此文件属于某个项目，因此资料库不会改动它。",
+ "There is no Recycle Bin for this file, so it was not deleted.": "此文件没有可用的回收站，因此未删除。"
 }

@@ -115,8 +115,20 @@ pub(super) fn chat_of(
 
 /// Takes in what `rows` brought up. Of messages from before `since_ms` (when this computer got the
 /// folder) only what the agent showed.
-pub(super) fn take_in(keeper: Keeper<'_>, mut chat: Chat, rows: Vec<Value>, since_ms: i64) {
+pub(super) fn take_in(
+    keeper: Keeper<'_>,
+    mut chat: Chat,
+    transcript: &Transcript,
+    rows: Vec<Value>,
+    since_ms: i64,
+) {
+    chat.has_outsiders |= had_outsiders(keeper, &chat, transcript);
+    let known = chat.has_outsiders;
     let rows = readable_rows(rows, &mut chat);
+    if chat.has_outsiders && !known {
+        let id = format!("chat:{}/{}", chat.project_id, chat.session_id);
+        let _ = keeper.index.note_outsiders(&id, true);
+    }
     for found in found_in(&rows, &chat, &keeper.paths.home_dir) {
         let old = found.at_ms.is_some_and(|at| at < since_ms);
         if !old || found.shown == Shown::Answer {
@@ -125,16 +137,112 @@ pub(super) fn take_in(keeper: Keeper<'_>, mut chat: Chat, rows: Vec<Value>, sinc
     }
 }
 
+/// Whether someone else than the user ever wrote in this chat, by its whole transcript: a share may
+/// be over, and what the agent answered a guest is still an answer to a guest. Looked for once per
+/// chat; new rows say it themselves.
+pub(super) fn had_outsiders(keeper: Keeper<'_>, chat: &Chat, transcript: &Transcript) -> bool {
+    let index = keeper.index;
+    // A chat goes on in another file after a restart or a move, and an old mark goes with it.
+    let id = format!("chat:{}/{}", chat.project_id, chat.session_id);
+    let file = format!("file:{}", transcript.path.display());
+    if index.had_outsiders(&id) == Some(true) {
+        return true;
+    }
+    if let Some(found) = index.had_outsiders(&file) {
+        return found;
+    }
+    // Most chats never name a guest or the API, and their text says so quickly.
+    let found = !names_an_outsider(&transcript.path).is_ok_and(|named| !named)
+        && wrote_in(chat, transcript);
+    let _ = index.note_outsiders(&file, found);
+    if found {
+        let _ = index.note_outsiders(&id, true);
+    }
+    found
+}
+
+/// Whether the raw text of `file` has the words that stand before an outsider's message.
+fn names_an_outsider(file: &Path) -> std::io::Result<bool> {
+    use std::io::Read as _;
+    static WORDS: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+        regex::bytes::Regex::new("a guest in Ghostex Collab|through the GBot API").expect("fixed")
+    });
+    const OVERLAP: usize = 64;
+    let mut file = std::fs::File::open(file)?;
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut kept = 0;
+    loop {
+        let read = match file.read(&mut buffer[kept..]) {
+            Ok(0) => return Ok(false),
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        let end = kept + read;
+        if WORDS.is_match(&buffer[..end]) {
+            return Ok(true);
+        }
+        // The words may lie across two reads.
+        let from = end.saturating_sub(OVERLAP);
+        buffer.copy_within(from..end, 0);
+        kept = end - from;
+    }
+}
+
+/// Whether one of the chat's messages is an outsider's. A chat that can't be read counts as one.
+fn wrote_in(chat: &Chat, transcript: &Transcript) -> bool {
+    let mut before = match std::fs::metadata(&transcript.path) {
+        Ok(metadata) => metadata.len(),
+        Err(_) => return true,
+    };
+    loop {
+        let Ok(mut page) = crate::session_chat_history::read_history(
+            transcript.agent,
+            &transcript.path,
+            before,
+            200,
+            true,
+            false,
+            &chat.project_id,
+            &chat.session_id,
+        ) else {
+            return true;
+        };
+        if let Some(Value::Array(rows)) = page.get_mut("messages").map(Value::take) {
+            if rows.iter().any(is_an_outsiders) {
+                return true;
+            }
+        }
+        let next = page.get("beforeOffset").and_then(Value::as_u64);
+        match next {
+            Some(next)
+                if next < before && page.get("hasMore").and_then(Value::as_bool) == Some(true) =>
+            {
+                before = next;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Whether the user's side of the chat has this row, but someone else wrote it.
+fn is_an_outsiders(row: &Value) -> bool {
+    use crate::ghostex_cli::session_chat_transcript::{effective_role, message_text};
+    effective_role(row) == "user" && {
+        let text = message_text(row, 400);
+        text.contains(" (a guest in Ghostex Collab) says:")
+            || text.contains(" through the GBot API \u{b7} ")
+    }
+}
+
 /// The user's and the agent's own rows. A row someone else wrote brings nothing in, and says that
 /// the chat has outsiders.
 fn readable_rows(mut rows: Vec<Value>, chat: &mut Chat) -> Vec<Value> {
-    use crate::ghostex_cli::session_chat_transcript::{effective_role, message_text};
+    use crate::ghostex_cli::session_chat_transcript::effective_role;
     rows.retain(|row| match effective_role(row) {
         "assistant" => true,
         "user" => {
-            let text = message_text(row, 400);
-            let outsider = text.contains(" (a guest in Ghostex Collab) says:")
-                || text.contains(" through the GBot API \u{b7} ");
+            let outsider = is_an_outsiders(row);
             chat.has_outsiders |= outsider;
             !outsider
         }

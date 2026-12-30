@@ -106,7 +106,10 @@ impl Keeper<'_> {
             return None;
         }
         let root = place::real_place(self.root);
-        if let Ok(below) = file.path.strip_prefix(&root) {
+        let below = Some(&file.path)
+            .filter(|path| place::is_the_librarys(path, &root, self.projects))
+            .and_then(|path| path.strip_prefix(&root).ok());
+        if let Some(below) = below {
             // The agent wrote straight into the folder: it is there already.
             if found.shown == Shown::LookedAt {
                 return None;
@@ -219,7 +222,7 @@ impl Keeper<'_> {
         if let AgentsFolderKind::Pictures | AgentsFolderKind::WorkingFiles =
             AgentsFolderKind::from_id(&item.kind)?
         {
-            (item.width, item.height) = picture_size(&file.path).unzip();
+            (item.width, item.height) = file.picture_size().unzip();
         }
         let waits = match self.place(file, &item) {
             Ok(path) => {
@@ -283,7 +286,7 @@ impl Keeper<'_> {
     /// The copy of `file` that `item` names, made now unless an earlier start made it and stopped
     /// before it was written down.
     fn place(&self, file: &mut Opened, item: &Item) -> Result<PathBuf, Trouble> {
-        let folder = self.folder_of(item);
+        let folder = self.folder_for(item);
         let name = safe_name(&item.name, "file");
         if let Some(path) = self.made_before(&folder, &name, file.bytes, file.modified) {
             return Ok(path);
@@ -297,7 +300,7 @@ impl Keeper<'_> {
 
     /// Writes `bytes` (a Live page's file) in as `item`.
     pub(super) fn write_in(&self, bytes: &[u8], mut item: Item, key: &str) -> Option<i64> {
-        let folder = self.folder_of(&item);
+        let folder = self.folder_for(&item);
         let path = copying::write(bytes, &folder, &item.name, |bytes| self.has_room(bytes)).ok()?;
         item.name = path.file_name()?.to_string_lossy().into_owned();
         item.bytes = bytes.len() as u64;
@@ -311,15 +314,33 @@ impl Keeper<'_> {
         Some(id)
     }
 
-    fn folder_of(&self, item: &Item) -> PathBuf {
+    fn folder_for(&self, item: &Item) -> PathBuf {
         let kind = AgentsFolderKind::from_id(&item.kind).unwrap_or(AgentsFolderKind::OtherFiles);
-        let project = self
-            .root
-            .join(place::project_folder_name(Some(&item.project)));
+        let project = self.folder_of_project(&item.project);
         let _ = self
             .index
             .note_folder(&project, &item.project, item.project_id.as_deref());
         project.join(kind.folder_name())
+    }
+
+    /// The folder of `project` in the agents' folder. Where the user has a real project of that
+    /// name, the name is taken: nothing is put into a project.
+    fn folder_of_project(&self, project: &str) -> PathBuf {
+        let name = place::project_folder_name(Some(project));
+        let root = place::real_place(self.root);
+        if place::projects_in(&root, self.projects).next().is_none() {
+            return self.root.join(&name);
+        }
+        let is_free = |folder: &Path| {
+            AgentsFolderKind::ALL.iter().all(|kind| {
+                let folder = place::real_place(&folder.join(kind.folder_name()));
+                !place::projects_in(&root, self.projects).any(|own| folder.starts_with(own))
+            })
+        };
+        (0..1_000)
+            .map(|number| self.root.join(numbered_name(&name, number)))
+            .find(|folder| is_free(folder))
+            .unwrap_or_else(|| self.root.join(&name))
     }
 
     fn has_room(&self, bytes: u64) -> bool {
@@ -380,9 +401,7 @@ impl Keeper<'_> {
             }
             return Some(row);
         }
-        let own = self
-            .root
-            .join(place::project_folder_name(Some(&item.project)));
+        let own = self.folder_of_project(&item.project);
         // Only a copy that still lies where it was put: the user may have moved it since.
         if item.path.parent() != Some(own.join(working.folder_name()).as_path())
             || !item.path.is_file()
@@ -527,15 +546,6 @@ fn file_key(file: &Opened) -> String {
         .map(|since| since.as_nanos())
         .unwrap_or_default();
     format!("file:{}|{}|{modified}", file.path.display(), file.bytes)
-}
-
-fn picture_size(path: &Path) -> Option<(u32, u32)> {
-    image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .into_dimensions()
-        .ok()
 }
 
 /// Whether git keeps the file, so it is safe where it is.

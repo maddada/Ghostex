@@ -10,7 +10,7 @@ use ghostex_paths::agents_folder::AgentsFolderKind;
 use super::copying::{self, Opened, Trouble};
 use super::index::{Index, Place};
 use super::keep::{Chat, Found, Keeper, Shown};
-use super::{actions, folders, place};
+use super::{actions, chats, folders, place};
 use crate::paths::GxserverPaths;
 
 struct Rig {
@@ -225,8 +225,8 @@ fn a_projects_document_is_listed_where_it_is_and_left_alone() {
     let id = rig.show(&rig.chat(), &plan, Shown::Written).unwrap();
     let item = rig.index.item(id).unwrap();
     assert_eq!((item.place, item.path.as_path()), (Place::Project, &*plan));
-    assert!(actions::rename(&rig.paths, &rig.index, id, "other.md").is_err());
-    assert!(actions::delete(&rig.paths, &rig.index, id).is_err());
+    assert!(actions::rename(&rig.paths, &rig.index, &rig.projects, id, "other.md").is_err());
+    assert!(actions::delete(&rig.paths, &rig.index, &rig.projects, id).is_err());
     actions::take_out(&rig.index, id).unwrap();
     assert!(plan.is_file());
 }
@@ -241,7 +241,7 @@ fn a_rename_keeps_the_ending_and_replaces_nothing() {
     let other = rig
         .show(&chat, &rig.made("b.pdf", "b"), Shown::Answer)
         .unwrap();
-    let rename = |name: &str| actions::rename(&rig.paths, &rig.index, id, name);
+    let rename = |name: &str| actions::rename(&rig.paths, &rig.index, &rig.projects, id, name);
     for name in ["b", "b.pdf", "../up", "x/y", "", ".hidden", "CON"] {
         assert!(rename(name).is_err(), "{name}");
     }
@@ -262,14 +262,14 @@ fn a_delete_reaches_only_the_file_the_list_shows() {
 
     // Another file took its place.
     fs::write(&path, "written by someone else").unwrap();
-    assert!(actions::delete(&rig.paths, &rig.index, id).is_err());
+    assert!(actions::delete(&rig.paths, &rig.index, &rig.projects, id).is_err());
     assert!(path.is_file());
 
     // A link to a file elsewhere took its place.
     let precious = rig.made("precious.pdf", "a");
     fs::remove_file(&path).unwrap();
     std::os::unix::fs::symlink(&precious, &path).unwrap();
-    assert!(actions::delete(&rig.paths, &rig.index, id).is_err());
+    assert!(actions::delete(&rig.paths, &rig.index, &rig.projects, id).is_err());
     assert!(precious.is_file());
 }
 
@@ -320,9 +320,82 @@ fn only_a_folder_of_its_own_may_be_the_agents_folder() {
         place::refusal(&rig.paths, &home.join("Documents/From agents")),
         None
     );
-    let project = serde_json::json!({ "path": rig.project });
-    let inside = rig.project.join("files");
-    assert!(place::project_refusal(&inside, home, &[project]).is_some());
+    let project = [serde_json::json!({ "path": rig.project })];
+    for folder in [rig.project.join("files"), home.join("work")] {
+        assert!(place::project_refusal(&folder, home, &project).is_some());
+    }
+    assert_eq!(
+        place::project_refusal(&home.join("Agents"), home, &project),
+        None
+    );
+}
+
+/// The user made a project in the agents' folder: its files are the project's, whatever its name.
+#[test]
+fn a_project_in_the_folder_keeps_its_files() {
+    let mut rig = Rig::new();
+    let chat = rig.chat();
+    let before = rig
+        .show(&chat, &rig.made("a.pdf", "a"), Shown::Answer)
+        .unwrap();
+    let shop = rig.root.join("Shop");
+    rig.projects.push(shop.clone());
+    folders::look(rig.keeper());
+    assert_eq!(rig.index.item(before).unwrap().place, Place::Project);
+    assert!(actions::rename(&rig.paths, &rig.index, &rig.projects, before, "b.pdf").is_err());
+    assert!(actions::delete(&rig.paths, &rig.index, &rig.projects, before).is_err());
+
+    // Its new files are not listed as the folder's, and nothing more is put into it.
+    fs::create_dir_all(shop.join("Pictures")).unwrap();
+    fs::write(shop.join("Pictures/logo.png"), "x").unwrap();
+    folders::look(rig.keeper());
+    assert!(rig.index.item_at(&shop.join("Pictures/logo.png")).is_none());
+    let id = rig
+        .show(&chat, &rig.made("c.pdf", "c"), Shown::Answer)
+        .unwrap();
+    assert_eq!(rig.file_of(id), rig.root.join("Shop (1)/Documents/c.pdf"));
+
+    // It is no project any more.
+    rig.projects.pop();
+    folders::look(rig.keeper());
+    assert_eq!(rig.index.item(before).unwrap().place, Place::Folder);
+}
+
+#[test]
+fn a_chat_a_guest_once_wrote_in_stays_one() {
+    let rig = Rig::new();
+    let transcript = |name: &str, texts: &[&str]| {
+        let path = rig.paths.home_dir.join(name);
+        let rows: Vec<String> = texts
+            .iter()
+            .enumerate()
+            .map(|(at, text)| {
+                serde_json::json!({
+                    "type": "user", "uuid": format!("u{at}"), "sessionId": "x",
+                    "timestamp": "2026-12-30T10:00:00.000Z",
+                    "message": { "role": "user", "content": text },
+                })
+                .to_string()
+            })
+            .collect();
+        fs::write(&path, rows.join("\n") + "\n").unwrap();
+        chats::Transcript {
+            agent: crate::session_chat::resolve_session_chat_transcript_agent(Some("claude"))
+                .unwrap(),
+            path,
+        }
+    };
+    let guest = transcript(
+        "guest.jsonl",
+        &["Ana (a guest in Ghostex Collab) says: hi", "ok"],
+    );
+    let own = transcript("own.jsonl", &["What does a guest in Ghostex Collab see?"]);
+    let mut other = rig.chat();
+    other.session_id = "s2".into();
+    assert!(chats::had_outsiders(rig.keeper(), &rig.chat(), &guest));
+    assert!(!chats::had_outsiders(rig.keeper(), &other, &own));
+    // Also in the file the chat goes on in.
+    assert!(chats::had_outsiders(rig.keeper(), &rig.chat(), &own));
 }
 
 /// The one-file link for a listed file hands out that file and nothing a link leads to.

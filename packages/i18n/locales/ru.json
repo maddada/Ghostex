@@ -11410,5 +11410,8 @@
  "Write below what you want, or ask any agent for it. Everything made on any of your computers shows up here.": "Напишите ниже, что вам нужно, или попросите любого агента. Всё, что создано на любом из ваших компьютеров, появляется здесь.",
  "Your files could not be read. Trying again.": "Не удалось прочитать ваши файлы. Пробуем ещё раз.",
  "{computer} did not answer. Its files are not listed.": "{computer} не отвечает. Его файлов нет в списке.",
- "{computer} needs a newer Ghostex before its files can be listed here.": "Чтобы показать здесь файлы компьютера {computer}, на нём нужен более новый Ghostex."
+ "{computer} needs a newer Ghostex before its files can be listed here.": "Чтобы показать здесь файлы компьютера {computer}, на нём нужен более новый Ghostex.",
+ "There is a project in this folder. Choose one without projects.": "В этой папке есть проект. Выберите папку без проектов.",
+ "This file belongs to a project, so the Library leaves it alone.": "Этот файл относится к проекту, поэтому Библиотека его не трогает.",
+ "There is no Recycle Bin for this file, so it was not deleted.": "Для этого файла нет корзины, поэтому он не был удалён."
 }

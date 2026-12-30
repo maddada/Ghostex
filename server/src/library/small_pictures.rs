@@ -157,6 +157,20 @@ fn pictures_folder(paths: &GxserverPaths) -> PathBuf {
     paths.app_cache_dir.join("library")
 }
 
+/// The small picture of a file the user deleted goes with it.
+pub(super) fn forget(paths: &GxserverPaths, id: i64) {
+    let of_it = format!("{id}-");
+    for entry in std::fs::read_dir(pictures_folder(paths))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if entry.file_name().to_string_lossy().starts_with(&of_it) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Kept under its name only when whole.
 fn keep(path: &Path, bytes: &[u8]) {
     let Some(folder) = path.parent() else {

@@ -79,7 +79,8 @@ pub(super) fn refusal(paths: &GxserverPaths, folder: &Path) -> Option<&'static s
     None
 }
 
-/// Why `folder` can't be it because of the user's projects: it is one, or lies in one.
+/// Why `folder` can't be it because of the user's projects: it is one, lies in one, or has one in
+/// it.
 pub(super) fn project_refusal(
     folder: &Path,
     home_dir: &Path,
@@ -87,14 +88,53 @@ pub(super) fn project_refusal(
 ) -> Option<&'static str> {
     let folder = real_place(folder);
     let home = real_place(home_dir);
+    let projects: Vec<PathBuf> = projects
+        .iter()
+        .filter_map(|project| project_folder(project, &home))
+        .collect();
+    if projects.iter().any(|project| folder.starts_with(project)) {
+        return Some("This folder belongs to a project. Choose one outside your projects.");
+    }
     projects
         .iter()
-        .filter_map(|project| project.get("path").and_then(Value::as_str))
-        .filter(|path| !path.trim().is_empty())
-        .map(|path| real_place(Path::new(path)))
-        // The home folder as a project holds everything, the default folder too.
-        .any(|project| !home.starts_with(&project) && folder.starts_with(project))
-        .then_some("This folder belongs to a project. Choose one outside your projects.")
+        .any(|project| project.starts_with(&folder))
+        .then_some("There is a project in this folder. Choose one without projects.")
+}
+
+/// The real folder of `project`, unless it holds the home folder (`home`, its real place): then
+/// everything would be the project's, the default folder too.
+pub(super) fn project_folder(project: &Value, home: &Path) -> Option<PathBuf> {
+    let path = project.get("path").and_then(Value::as_str)?.trim();
+    let folder = (!path.is_empty()).then(|| real_place(Path::new(path)))?;
+    (!home.starts_with(&folder)).then_some(folder)
+}
+
+/// The projects that lie in the agents' folder `root` (a real place). Their files are the
+/// project's and never the Library's, however they got there.
+pub(super) fn projects_in<'a>(
+    root: &'a Path,
+    projects: &'a [PathBuf],
+) -> impl Iterator<Item = &'a PathBuf> {
+    projects
+        .iter()
+        .filter(move |project| project.as_path() != root && project.starts_with(root))
+}
+
+/// Whether `file` (a real place) is a file of the agents' folder `root` and of no project in it.
+/// Where that folder is a project itself, only what lies in a folder of a kind is the Library's.
+pub(super) fn is_the_librarys(file: &Path, root: &Path, projects: &[PathBuf]) -> bool {
+    let Ok(below) = file.strip_prefix(root) else {
+        return false;
+    };
+    let of_a_kind = || {
+        let mut folders = below.iter().skip(1);
+        let kind = folders.next().and_then(|folder| folder.to_str());
+        folders.next().is_some() && kind.and_then(AgentsFolderKind::from_folder_name).is_some()
+    };
+    if projects.iter().any(|project| root.starts_with(project)) && !of_a_kind() {
+        return false;
+    }
+    !projects_in(root, projects).any(|project| file.starts_with(project))
 }
 
 /// The real path of `folder`, or of the part of it that exists with the rest behind it.

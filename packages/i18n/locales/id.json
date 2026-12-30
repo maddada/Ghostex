@@ -11406,5 +11406,8 @@
  "Write below what you want, or ask any agent for it. Everything made on any of your computers shows up here.": "Tulis di bawah apa yang Anda inginkan, atau minta ke agen mana pun. Semua yang dibuat di komputer Anda muncul di sini.",
  "Your files could not be read. Trying again.": "File Anda tidak dapat dibaca. Mencoba lagi.",
  "{computer} did not answer. Its files are not listed.": "{computer} tidak menjawab. File-filenya tidak dicantumkan.",
- "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} perlu Ghostex yang lebih baru agar file-filenya bisa dicantumkan di sini."
+ "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} perlu Ghostex yang lebih baru agar file-filenya bisa dicantumkan di sini.",
+ "There is a project in this folder. Choose one without projects.": "Ada proyek di folder ini. Pilih folder tanpa proyek.",
+ "This file belongs to a project, so the Library leaves it alone.": "File ini milik sebuah proyek, jadi Pustaka membiarkannya.",
+ "There is no Recycle Bin for this file, so it was not deleted.": "Tidak ada Recycle Bin untuk file ini, jadi file tidak dihapus."
 }

@@ -226,7 +226,7 @@ impl Reading {
                 .and_then(Value::as_u64)
                 .is_none_or(|offset| offset >= self.from)
         });
-        chats::take_in(keeper, self.chat.clone(), rows, since_ms);
+        chats::take_in(keeper, self.chat.clone(), &self.transcript, rows, since_ms);
         if more && next < self.before && next > self.from {
             self.before = next;
             return true;

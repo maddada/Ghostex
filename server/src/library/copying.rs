@@ -67,14 +67,20 @@ impl Opened {
     }
 
     /// When it came to be as it is here: its last change, or its arrival at this place, whichever
-    /// is later (a copy can keep the old file's time).
+    /// is later (a copy can keep the old file's time). New rights alone make no file new.
     pub(super) fn made_at(&self) -> SystemTime {
-        let arrived = self
-            .file
-            .metadata()
-            .ok()
-            .and_then(|metadata| arrived(&metadata));
+        let arrived = self.file.metadata().and_then(|metadata| metadata.created());
         arrived.map_or(self.modified, |arrived| arrived.max(self.modified))
+    }
+
+    /// Width and height, when it is a picture.
+    pub(super) fn picture_size(&mut self) -> Option<(u32, u32)> {
+        self.file.seek(SeekFrom::Start(0)).ok()?;
+        image::ImageReader::new(io::BufReader::new(&self.file))
+            .with_guessed_format()
+            .ok()?
+            .into_dimensions()
+            .ok()
     }
 
     /// The first `most` bytes.
@@ -103,18 +109,6 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     a.len() == b.len()
         && a.modified().ok() == b.modified().ok()
         && a.created().ok() == b.created().ok()
-}
-
-#[cfg(unix)]
-fn arrived(metadata: &std::fs::Metadata) -> Option<SystemTime> {
-    use std::os::unix::fs::MetadataExt as _;
-    let seconds = u64::try_from(metadata.ctime()).ok()?;
-    SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(seconds))
-}
-
-#[cfg(not(unix))]
-fn arrived(metadata: &std::fs::Metadata) -> Option<SystemTime> {
-    metadata.created().ok()
 }
 
 /// Removes the part file when the copy ends early.

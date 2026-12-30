@@ -1,7 +1,7 @@
 //! Rename, delete and take out of the list. Only the user does these, one by one or a few they
 //! chose; Ghostex itself never takes a file away.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ghostex_paths::agents_folder::{safe_name, split_ending};
 
@@ -12,9 +12,9 @@ use crate::paths::GxserverPaths;
 
 type Done<T> = Result<T, String>;
 
-/// The row's file, once more: it lies in the agents' folder now, it is a plain file and no link,
-/// and it is the one the list shows.
-fn own_file(paths: &GxserverPaths, index: &Index, id: i64) -> Done<Item> {
+/// The row's file, once more: it lies in the agents' folder now and in no project there
+/// (`projects`, real folders), it is a plain file and no link, and it is the one the list shows.
+fn own_file(paths: &GxserverPaths, index: &Index, projects: &[PathBuf], id: i64) -> Done<Item> {
     let item = index
         .item(id)
         .ok_or("This file isn't in the Library any more.")?;
@@ -27,8 +27,12 @@ fn own_file(paths: &GxserverPaths, index: &Index, id: i64) -> Done<Item> {
     let metadata = std::fs::symlink_metadata(&item.path).map_err(|_| gone)?;
     let root = place::real_place(&place::root(paths));
     let real = std::fs::canonicalize(&item.path).map_err(|_| gone)?;
-    if !metadata.is_file() || !place::real_place(&real).starts_with(&root) {
+    let real = place::real_place(&real);
+    if !metadata.is_file() || !real.starts_with(&root) {
         return Err("This file isn't in the Agents folder Settings names now, so the Library leaves it alone.".into());
+    }
+    if !place::is_the_librarys(&real, &root, projects) {
+        return Err("This file belongs to a project, so the Library leaves it alone.".into());
     }
     let modified_ms = metadata.modified().map(millis).unwrap_or_default();
     // Some disks keep a date to two seconds only.
@@ -62,8 +66,14 @@ pub(crate) fn is_listed(paths: &GxserverPaths, path: &Path) -> bool {
 }
 
 /// Gives file `id` the name `wanted`, with the ending it has. Never replaces another file.
-pub(super) fn rename(paths: &GxserverPaths, index: &Index, id: i64, wanted: &str) -> Done<Item> {
-    let item = own_file(paths, index, id)?;
+pub(super) fn rename(
+    paths: &GxserverPaths,
+    index: &Index,
+    projects: &[PathBuf],
+    id: i64,
+    wanted: &str,
+) -> Done<Item> {
+    let item = own_file(paths, index, projects, id)?;
     let wanted = wanted.trim();
     let (_, ending) = split_ending(&item.name);
     let stem = match wanted.len().checked_sub(ending.len()) {
@@ -122,7 +132,12 @@ fn give(from: &Path, to: &Path) -> Done<()> {
 
 /// Moves file `id` to the system's Trash. What Media Gen made leaves its gallery too, or it would
 /// stay there where nobody sees it any more.
-pub(super) fn delete(paths: &GxserverPaths, index: &Index, id: i64) -> Done<()> {
+pub(super) fn delete(
+    paths: &GxserverPaths,
+    index: &Index,
+    projects: &[PathBuf],
+    id: i64,
+) -> Done<()> {
     let listed = index
         .item(id)
         .filter(|item| item.place == Place::Elsewhere && item.media_id.is_some());
@@ -137,12 +152,14 @@ pub(super) fn delete(paths: &GxserverPaths, index: &Index, id: i64) -> Done<()> 
             }
             item
         }
-        None => own_file(paths, index, id)?,
+        None => own_file(paths, index, projects, id)?,
     };
     crate::gbots::trash::move_to_trash(&paths.home_dir, &item.path, &item.name)?;
+    super::small_pictures::forget(paths, id);
     index.forget(id).map_err(|error| error.to_string())?;
     if let Some(media_id) = item.media_id {
-        crate::media::store::delete_generation(paths, &media_id)?;
+        // The file is in the Trash by now, so what fails here is no reason to say it isn't.
+        let _ = crate::media::store::delete_generation(paths, &media_id);
     }
     Ok(())
 }
@@ -165,16 +182,18 @@ pub(super) fn media_deleted(keeper: Keeper<'_>, media_id: &str) {
     let Some(item) = keeper.index.item_of_media(media_id) else {
         return;
     };
-    match own_file(keeper.paths, keeper.index, item.id) {
+    match own_file(keeper.paths, keeper.index, keeper.projects, item.id) {
         Ok(item) => {
             let trashed =
                 crate::gbots::trash::move_to_trash(&keeper.paths.home_dir, &item.path, &item.name);
             if trashed.is_ok() {
+                super::small_pictures::forget(keeper.paths, item.id);
                 let _ = keeper.index.forget(item.id);
             }
         }
         // It never got a copy, and the original is gone now.
         Err(_) if item.place == Place::Elsewhere => {
+            super::small_pictures::forget(keeper.paths, item.id);
             let _ = keeper.index.forget(item.id);
         }
         Err(_) => {}

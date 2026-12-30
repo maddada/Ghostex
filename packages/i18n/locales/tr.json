@@ -11408,5 +11408,8 @@
  "Write below what you want, or ask any agent for it. Everything made on any of your computers shows up here.": "Ne istediğinizi aşağıya yazın ya da herhangi bir ajandan isteyin. Bilgisayarlarınızın herhangi birinde yapılan her şey burada görünür.",
  "Your files could not be read. Trying again.": "Dosyalarınız okunamadı. Yeniden deneniyor.",
  "{computer} did not answer. Its files are not listed.": "{computer} yanıt vermedi. Dosyaları listelenmiyor.",
- "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} dosyalarının burada listelenmesi için daha yeni bir Ghostex gerekiyor."
+ "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} dosyalarının burada listelenmesi için daha yeni bir Ghostex gerekiyor.",
+ "There is a project in this folder. Choose one without projects.": "Bu klasörde bir proje var. Proje içermeyen bir klasör seçin.",
+ "This file belongs to a project, so the Library leaves it alone.": "Bu dosya bir projeye ait, bu yüzden Kitaplık ona dokunmuyor.",
+ "There is no Recycle Bin for this file, so it was not deleted.": "Bu dosya için Geri Dönüşüm Kutusu yok, bu yüzden silinmedi."
 }

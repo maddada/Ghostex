@@ -215,11 +215,17 @@ impl Worker {
                     .get_session(&rows.project_id, &rows.session_id)
                     .ok()
                     .flatten();
-                if let Some(chat) =
-                    session.and_then(|session| chats::chat_of(&paths, &repository, &session))
-                {
+                let chat = session.as_ref().and_then(|session| {
+                    let agent = chats::transcript_of(session)?.agent;
+                    Some((chats::chat_of(&paths, &repository, session)?, agent))
+                });
+                if let Some((chat, agent)) = chat {
                     let known = index.read_to(&rows.transcript).unwrap_or(0);
-                    chats::take_in(keeper, chat, rows.rows, since_ms);
+                    let transcript = chats::Transcript {
+                        agent,
+                        path: rows.transcript.clone(),
+                    };
+                    chats::take_in(keeper, chat, &transcript, rows.rows, since_ms);
                     if rows.all_read && rows.from <= known && rows.to >= known {
                         let _ = index.set_read_to(&rows.transcript, rows.to);
                     }
@@ -327,12 +333,7 @@ fn project_folders(
                 let _ = index.name_project(&id, &place::project_folder_name(Some(&name)));
             }
         }
-        if let Some(path) = text(project, "path") {
-            let folder = place::real_place(std::path::Path::new(&path));
-            if !home.starts_with(&folder) {
-                folders.push(folder);
-            }
-        }
+        folders.extend(place::project_folder(project, &home));
     }
     folders
 }

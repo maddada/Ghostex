@@ -52,10 +52,22 @@ fn refused(message: &str) -> DomainStateError {
     }
 }
 
-/// Whether `caller` may read the list. BLOCKING for an agent.
-fn may_list(state: &AppState, caller: &Principal) -> bool {
-    match caller {
-        Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent => true,
+/// Who asks. `is_user` and `names_chat` are known only while the request itself is served, not on
+/// the thread that answers it.
+struct Asker {
+    caller: Principal,
+    /// One of the user's own apps.
+    is_user: bool,
+    /// The call came with this computer's token file and says it runs in a chat: a chat's call
+    /// without its own token, so nobody knows whether an outsider writes there.
+    names_chat: bool,
+}
+
+/// Whether `asker` may read the list. BLOCKING for an agent.
+fn may_list(state: &AppState, asker: &Asker) -> bool {
+    match &asker.caller {
+        Principal::Owner { .. } | Principal::Device { .. } => true,
+        Principal::LocalAgent => !asker.names_chat,
         Principal::Session {
             project_id,
             session_id,
@@ -79,11 +91,15 @@ pub(crate) async fn handle_library_http(
     caller: &Principal,
 ) -> RoutedResponse {
     let endpoint = path.to_string();
-    let caller = caller.clone();
+    let asker = Asker {
+        caller: caller.clone(),
+        is_user: caller.is_users_own_caller(),
+        names_chat: crate::audit::token_file_names_session(),
+    };
     let params = body_json.get("params").cloned().unwrap_or(json!({}));
     let answer = {
         let endpoint = endpoint.clone();
-        tokio::task::spawn_blocking(move || answer(&state, &endpoint, &params, &caller)).await
+        tokio::task::spawn_blocking(move || answer(&state, &endpoint, &params, &asker)).await
     };
     let answer = answer.unwrap_or_else(|_| {
         Err(DomainStateError {
@@ -105,15 +121,15 @@ fn answer(
     state: &AppState,
     endpoint: &str,
     params: &Value,
-    caller: &Principal,
+    asker: &Asker,
 ) -> Result<Value, DomainStateError> {
     let changes = [RENAME, DELETE, SAVE].contains(&endpoint);
-    if changes && !caller.is_users_own_caller() {
+    if changes && !asker.is_user {
         return Err(refused(
             "Only you can change what is in your Agents folder.",
         ));
     }
-    if !changes && !may_list(state, caller) {
+    if !changes && !may_list(state, asker) {
         return Err(refused("This chat can't read the Library."));
     }
     let paths = &state.paths;
@@ -199,19 +215,20 @@ fn answer(
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let item =
-                actions::rename(paths, &index, id, name).map_err(DomainStateError::bad_request)?;
+            let item = actions::rename(paths, &index, &projects_of(state)?, id, name)
+                .map_err(DomainStateError::bad_request)?;
             Ok(json!({ "item": item.json() }))
         }
         DELETE => {
             let keep_files = params.get("keepFiles").and_then(Value::as_bool) == Some(true);
+            let projects = projects_of(state)?;
             let mut deleted = Vec::new();
             let mut problems = Map::new();
             for id in ids.into_iter().take(MOST_DELETED) {
                 let done = if keep_files {
                     actions::take_out(&index, id)
                 } else {
-                    actions::delete(paths, &index, id)
+                    actions::delete(paths, &index, &projects, id)
                 };
                 match done {
                     Ok(()) => deleted.push(id),
@@ -224,6 +241,25 @@ fn answer(
         }
         _ => Err(DomainStateError::bad_request("Unknown Library call.")),
     }
+}
+
+/// The real folders of this computer's projects. Without them nothing is renamed or deleted.
+fn projects_of(state: &AppState) -> Result<Vec<PathBuf>, DomainStateError> {
+    let failed = |error: String| DomainStateError {
+        code: "internalError",
+        message: format!("Couldn't read your projects: {error}"),
+    };
+    let db = crate::storage::open_gxserver_database(&state.paths)
+        .map_err(|error| failed(error.to_string()))?;
+    let home = place::real_place(&state.paths.home_dir);
+    let projects = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .list_projects_without_session_history()
+        .map_err(|error| failed(error.to_string()))?;
+    Ok(projects
+        .iter()
+        .filter(|project| !crate::no_project::is_no_project_project(project))
+        .filter_map(|project| place::project_folder(project, &home))
+        .collect())
 }
 
 /// Marks the Live pages that are still there as pages, with their answers; of the others only the
