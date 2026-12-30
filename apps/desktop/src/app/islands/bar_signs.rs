@@ -1,5 +1,6 @@
 //! What Ghostex tells the user of in the bar of the pane they are in, left of its three dots:
-//! Classic's Update button (titlebar/titlebar_buttons_misc.rs), the same with its list and moment.
+//! Classic's Update button (titlebar/titlebar_buttons_misc.rs), the same with its list and moment,
+//! and right of it What's New after an update (whats_new_lifecycle.rs).
 //!
 //! CDXC:Updates 2026-12-30 DECISION:
 //! User: "Please add back the update button. It should show up at the top of the focused chat, in almost the same spot that we had before. I think the right side of the currently active chat is good." So it is in the bar of the pane the user is in and in no other, and first of the buttons there: the three dots and what is right of them keep their places when it comes and goes, and only the title or the tabs get shorter. No control makes room for it either (`bar` works out what fits as if there were none), and it is not there in a pane too narrow for both.
@@ -7,10 +8,13 @@
 use ghostex_islands_core::Tile;
 use gpui::{AnyElement, App, Context, Window};
 
-use super::bar::{GAP, text_width};
+use super::bar::{GAP, NAME_LEAST, text_width};
 use super::stage::IslandsStage;
 use crate::app::consts::{TITLEBAR_BUTTON_HORIZONTAL_PADDING, TITLEBAR_CONTROL_HEIGHT};
 use crate::app::titlebar::titlebar_buttons_misc::UpdateButtonLook;
+use crate::app::whats_new_lifecycle::{
+    WHATS_NEW_WORD_SIZE, whats_new_button_width, whats_new_word,
+};
 
 /// The Update button's icon at its widest, a downloaded release's with its dot.
 const UPDATE_ICON: f32 = 18.0;
@@ -31,6 +35,10 @@ impl IslandsStage {
     pub(super) fn bar_update_look(&self, tile: &Tile, cx: &App) -> Option<UpdateButtonLook> {
         let app = self.app.upgrade().filter(|_| self.is_current(tile))?;
         app.read(cx).update_button_look()
+    }
+
+    pub(super) fn bar_whats_new(&self, tile: &Tile) -> bool {
+        self.is_current(tile) && crate::whats_new::seen::button_due()
     }
 
     /// Those that fit into `room`, left to right, and how wide they are together with the space
@@ -58,7 +66,26 @@ impl IslandsStage {
             signs.0.push(button);
             signs.1 += width;
         }
-        // The next sign, right of the Update button, goes here, with `room - signs.1` left for it.
+        if self.bar_whats_new(tile) {
+            let left = room - signs.1;
+            let word = text_width(&whats_new_word(), WHATS_NEW_WORD_SIZE, window);
+            // With its word only where the title or the tabs keep their room beside it.
+            let wide = whats_new_button_width(Some(word)) + GAP;
+            let with_word = left - wide >= NAME_LEAST;
+            let width = match with_word {
+                true => wide,
+                false => whats_new_button_width(None) + GAP,
+            };
+            if width <= left {
+                let button = self.app.update(cx, |app, cx| {
+                    app.render_whats_new_button(with_word, scale, cx)
+                });
+                if let Ok(button) = button {
+                    signs.0.push(button);
+                    signs.1 += width;
+                }
+            }
+        }
         signs
     }
 }

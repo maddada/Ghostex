@@ -66,6 +66,7 @@ mod terminal_scrollbar_reveal;
 mod terminal_wheel;
 mod ui_fonts;
 #[cfg(target_os = "windows")]
+mod whats_new;
 mod windows_cli_link;
 #[cfg(target_os = "windows")]
 mod windows_single_instance;

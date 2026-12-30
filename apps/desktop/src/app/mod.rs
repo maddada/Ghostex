@@ -240,6 +240,8 @@ pub(crate) mod voice_agent;
 pub(crate) mod web_page_sleep;
 pub(crate) mod web_runtime_install;
 pub(crate) mod web_runtime_prompt_modal_lifecycle;
+pub(crate) mod whats_new_lifecycle;
+mod whats_new_picture;
 pub(crate) mod windowless_switch_back;
 pub(crate) mod work_link_picker_modal_lifecycle;
 pub(crate) mod work_view;

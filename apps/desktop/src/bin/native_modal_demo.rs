@@ -301,6 +301,12 @@ mod updates_menu_demo;
 /// An account usage pop-up, drawn from the app's own account_usage files.
 #[path = "native_modal_demo/usage_popup.rs"]
 mod usage_popup_demo;
+#[path = "../whats_new/news.rs"]
+mod whats_new;
+#[path = "native_modal_demo/whats_new.rs"]
+mod whats_new_demo;
+#[path = "../app/window/whats_new_modal.rs"]
+mod whats_new_modal;
 /// The pop-up's "Updated 45s ago" reads ISO times through notification_feed/mod.rs.
 pub(crate) use usage_popup_demo::notification_feed;
 pub(crate) use usage_popup_demo::prelude::*;
@@ -971,6 +977,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "go-back" => go_back_demo::open(&demo, cx),
         "crash-report" => crash_report_demo::open(&demo, cx),
         "update-available" => update_available_demo::open(&demo, cx),
+        "whats-new" => whats_new_demo::open(&demo, cx),
         "notice-modal" => notice_modal_demo::open(&demo, cx),
         "remote-screen-bar" => remote_screen_bar_demo::open(&demo, cx),
         "updates-menu" => updates_menu_demo::open(&demo, cx),
