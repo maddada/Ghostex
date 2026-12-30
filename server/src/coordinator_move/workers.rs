@@ -22,7 +22,8 @@ use serde_json::{json, Value};
 use super::ledger::Place;
 use super::{internal, Key, Result};
 use crate::coordinators::{
-    now_iso, CoordinatorThreadsWriteGuard, RemoteThreadsWriteGuard, REMOTE_COORDINATOR_THREAD_KEY,
+    self, now_iso, CoordinatorThreadsWriteGuard, RemoteThreadsWriteGuard,
+    REMOTE_COORDINATOR_THREAD_KEY,
 };
 use crate::domain::DomainRepository;
 
@@ -43,6 +44,10 @@ pub(super) struct Worker {
     reported_message_id: Option<String>,
     checked_activity_ms: Option<i64>,
     created_at: String,
+    /// What it told the coordinator it waits for, and whether it knows how to tell
+    /// (coordinators/worker_words.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    words: Option<Value>,
 }
 
 /// What a worker on this computer shows to one that watches it from elsewhere.
@@ -58,6 +63,18 @@ pub(crate) struct Shown {
 impl Worker {
     pub(super) fn is_open(&self) -> bool {
         self.resolved_at.is_none()
+    }
+
+    /// Where a coordinator on the computer `server_id` keeps its words.
+    fn words_key(&self, server_id: &str) -> Key {
+        if self.server_id == server_id {
+            return (self.project_id.clone(), self.session_id.clone());
+        }
+        coordinators::remote_words_key(&(
+            self.server_id.clone(),
+            self.project_id.clone(),
+            self.session_id.clone(),
+        ))
     }
 
     pub(super) fn began_after(&self, time: &str) -> bool {
@@ -146,11 +163,16 @@ pub(super) fn read(
                 reported_message_id: row.get(11)?,
                 checked_activity_ms: row.get(12)?,
                 created_at: row.get(13)?,
+                words: None,
             })
         })
         .map_err(internal)?;
     for worker in elsewhere {
         workers.push(worker.map_err(internal)?);
+    }
+    let mut words = coordinators::words_to_take_along(db);
+    for worker in &mut workers {
+        worker.words = words.remove(&worker.words_key(server_id));
     }
     Ok(workers)
 }
@@ -194,29 +216,35 @@ pub(super) fn link_here(
     let repository = DomainRepository::new(db, server_id);
     let now = now_iso();
     for worker in workers {
+        let its_words = worker.words_key(server_id);
         if worker.server_id == server_id {
-            db.execute(
-                "INSERT INTO coordinator_threads (projectId, sessionId, coordinatorProjectId, \
+            let linked = db
+                .execute(
+                    "INSERT INTO coordinator_threads (projectId, sessionId, coordinatorProjectId, \
                  coordinatorSessionId, task, resolvedAt, observedWorking, reportedAt, \
                  reportedPromptKey, lastReport, createdAt, updatedAt) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
                  ON CONFLICT(projectId, sessionId) DO NOTHING",
-                params![
-                    worker.project_id,
-                    worker.session_id,
-                    key.0,
-                    key.1,
-                    worker.task,
-                    worker.resolved_at,
-                    worker.observed_working,
-                    worker.reported_at,
-                    worker.reported_prompt_key,
-                    worker.last_report,
-                    worker.created_at,
-                    now,
-                ],
-            )
-            .map_err(internal)?;
+                    params![
+                        worker.project_id,
+                        worker.session_id,
+                        key.0,
+                        key.1,
+                        worker.task,
+                        worker.resolved_at,
+                        worker.observed_working,
+                        worker.reported_at,
+                        worker.reported_prompt_key,
+                        worker.last_report,
+                        worker.created_at,
+                        now,
+                    ],
+                )
+                .map_err(internal)?;
+            if linked == 1 && coordinators::put_words(db, &its_words, worker.words.as_ref())? {
+                // This computer knows that by the rules it was given.
+                coordinators::record_thread_rules(db, &its_words, key, true)?;
+            }
             name_coordinator(
                 &repository,
                 &(worker.project_id.clone(), worker.session_id.clone()),
@@ -224,34 +252,38 @@ pub(super) fn link_here(
             )?;
             continue;
         }
-        db.execute(
-            "INSERT INTO coordinator_remote_threads (serverId, projectId, sessionId, \
+        let linked = db
+            .execute(
+                "INSERT INTO coordinator_remote_threads (serverId, projectId, sessionId, \
              coordinatorProjectId, coordinatorSessionId, title, task, resolvedAt, observedWorking, \
              reportedAt, reportedPromptKey, lastReport, lastState, reportedMessageId, \
              checkedActivityMs, createdAt, updatedAt) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
              ON CONFLICT(serverId, projectId, sessionId) DO NOTHING",
-            params![
-                worker.server_id,
-                worker.project_id,
-                worker.session_id,
-                key.0,
-                key.1,
-                worker.title,
-                worker.task,
-                worker.resolved_at,
-                worker.observed_working,
-                worker.reported_at,
-                worker.reported_prompt_key,
-                worker.last_report,
-                worker.last_state,
-                worker.reported_message_id,
-                worker.checked_activity_ms,
-                worker.created_at,
-                now,
-            ],
-        )
-        .map_err(internal)?;
+                params![
+                    worker.server_id,
+                    worker.project_id,
+                    worker.session_id,
+                    key.0,
+                    key.1,
+                    worker.title,
+                    worker.task,
+                    worker.resolved_at,
+                    worker.observed_working,
+                    worker.reported_at,
+                    worker.reported_prompt_key,
+                    worker.last_report,
+                    worker.last_state,
+                    worker.reported_message_id,
+                    worker.checked_activity_ms,
+                    worker.created_at,
+                    now,
+                ],
+            )
+            .map_err(internal)?;
+        if linked == 1 {
+            coordinators::put_words(db, &its_words, worker.words.as_ref())?;
+        }
     }
     Ok(workers
         .iter()
