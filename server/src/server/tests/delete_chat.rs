@@ -287,6 +287,19 @@ async fn an_agent_can_neither_delete_a_chat_nor_undo_it() {
             assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
         }
     }
+    // The `ghostex` command in a chat's own terminal, which says the chat it runs in.
+    let command = crate::audit::Caller::SharedToken {
+        claimed_session: Some(chat.clone()),
+    };
+    for path in [
+        session_delete::DELETE_ENDPOINT,
+        session_delete::UNDO_ENDPOINT,
+    ] {
+        let token = home.state.auth_token.clone();
+        let asked = home.call(&token, path, &chat);
+        let (status, _) = crate::audit::with_caller(command.clone(), asked).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
     assert!(home.listed(&chat));
 }
 

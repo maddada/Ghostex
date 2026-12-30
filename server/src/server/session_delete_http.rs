@@ -35,10 +35,7 @@ pub(crate) async fn handle_session_delete_http(
     request_id: String,
     body: &Value,
 ) -> RoutedResponse {
-    if !matches!(
-        caller,
-        Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent
-    ) {
+    if !caller.is_users_own_caller() {
         return domain_error_response(
             endpoint_path,
             request_id,
