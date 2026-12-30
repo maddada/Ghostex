@@ -637,6 +637,7 @@ impl NativeChatView {
                             .items_end()
                             .gap(px(4.0 * s))
                             .children(self.sound_players(message, true, p, cx))
+                            .children(self.media_file_cards(message, true, p, cx))
                             .children(indicator.map(|(icon, _)| icon))
                             .children(self.attaching_line(&id, true, p))
                             .children(self.held_notes_line(&id, message, true, p, cx))
@@ -697,6 +698,7 @@ impl NativeChatView {
                         .gap(px(4.0 * s))
                         .child(bubble)
                         .children(self.sound_players(message, true, p, cx))
+                        .children(self.media_file_cards(message, true, p, cx))
                         // "Image is being uploaded" while it waits for its picture.
                         .children(self.attaching_line(&id, true, p))
                         // "2 held notes went in with this message", which opens onto them.
@@ -938,6 +940,7 @@ impl NativeChatView {
             }
         }
         row = row.children(self.sound_players(message, false, p, cx));
+        row = row.children(self.media_file_cards(message, false, p, cx));
         // Whether the part last added is a one-line card: two cards in a row are a row gap apart
         // (`SINGLE_LINE_CARD.gap_above`), whichever kinds they are.
         let mut card_above = lead_is_card;

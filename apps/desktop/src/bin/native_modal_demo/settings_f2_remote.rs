@@ -7,7 +7,7 @@
 //! `remote-computer` (its Connect a computer tab), `remote-qr` (the Show QR dialog),
 //! `remote-paired-confirm` (a paired device's Remove confirmation), `remote-ssh-off`
 //! (RemoteSshAccessOff, Easy Connect expanded), `remote-ssh-link` (SSH off on the Tailscale page,
-//! its "turn it on in Current machine" link just followed), `remote-ssh-popover` (SSH off with the Windows
+//! its "turn it on" link just followed), `remote-ssh-popover` (SSH off with the Windows
 //! instructions open), `remote-ec-off` (RemoteEasyConnectOff, expanded), `remote-ec-off-waiting` (Easy Connect
 //! off, nothing paired yet, a phone that signs in over SSH waiting with its PIN),
 //! `remote-tailscale`,
@@ -35,10 +35,11 @@
 //! that still needs Accessibility). `GHOSTEX_NATIVE_MODAL_DEMO_PAGE=<page id>` draws any of them on one
 //! Devices page and `GHOSTEX_NATIVE_MODAL_DEMO_QUERY=<words>` as a search finds it. The page reads the other
 //! states from `preview_state` (settings_modal/tabs/remote/mod.rs `apply_preview_state`).
-//! Since the 2026-11-10 redesign (no tabs) the page draws the same states without picking a tab:
-//! `remote-this-computer`, `remote-ssh-off` and `remote-ssh-popover` open This computer, the
-//! Tailscale states open Tailscale, `remote-advanced` opens Advanced; `remote-easy-connect`,
-//! `remote-computer` and `remote-qr` draw the plain page.
+//! Each state opens the page that has it (`page_of`): the lists, the windows and the switch of
+//! this computer's screen on Your devices, Easy Connect, Tailscale, SSH and the Power User Flags on
+//! Ways to connect, and a shared screen's settings on Remote screen. `remote-this-computer` opens
+//! this computer's window. The app draws the map and the computers itself (device_checks.rs), so
+//! here Your devices shows the saved computers as the browser does.
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 
@@ -378,13 +379,37 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
     }
 }
 
+/// The Devices page a state is on.
+fn page_of(state: &str) -> &'static str {
+    match state {
+        "remote-easy-connect"
+        | "remote-ec-off"
+        | "remote-qr"
+        | "remote-advanced"
+        | "remote-no-server"
+        | "remote-deeplink-ec" => "easyConnect",
+        state if state.starts_with("remote-tailscale") || state.starts_with("remote-ssh-") => {
+            "easyConnect"
+        }
+        "remote-deeplink-tailscale" => "easyConnect",
+        state
+            if state.starts_with("remote-screen")
+                && !state.starts_with("remote-screen-machine")
+                && !is_screen_off(state) =>
+        {
+            "remoteScreen"
+        }
+        _ => "remote",
+    }
+}
+
 pub(super) fn open_message(state: &str) -> Option<Value> {
     if !is_remote_state(state) {
         return None;
     }
-    // One Devices page by its id (`remoteScreen`, `tailscale`, …), or what a search finds, instead
-    // of the whole list.
-    let page = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_PAGE").unwrap_or_else(|_| "remote".into());
+    // Another Devices page by its id, or what a search finds.
+    let page =
+        std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_PAGE").unwrap_or_else(|_| page_of(state).into());
     let mut message = json!({ "initialTab": page });
     if let Ok(query) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_QUERY") {
         message["initialSearchQuery"] = json!(query);

@@ -65,7 +65,7 @@ impl FontList {
 /// What the closed control reads for the saved `value`.
 fn font_picker_label(value: &str, installed: Option<&[(String, bool)]>) -> String {
     let Some(family) = picked_family(value) else {
-        return DEFAULT_LABEL.to_string();
+        return ghostex_i18n::tr(DEFAULT_LABEL).to_string();
     };
     match installed {
         Some(installed)
@@ -343,7 +343,7 @@ fn font_row<V: SettingsPage>(
 ) -> AnyElement {
     let row_highlight = rgba_of(p.foreground, 0.08);
     let (label, hint, face) = match row {
-        FontRow::AppDefault => (DEFAULT_LABEL.to_string(), None, None),
+        FontRow::AppDefault => (ghostex_i18n::tr(DEFAULT_LABEL).to_string(), None, None),
         FontRow::MonospaceDefault => (
             row.value().to_string(),
             Some("Default"),
@@ -397,7 +397,7 @@ fn font_row<V: SettingsPage>(
                 .flex_shrink_0()
                 .text_size(px(12.0))
                 .text_color(hsla(p.muted))
-                .child(hint)
+                .child(ghostex_i18n::tr(hint))
         }))
         .child(
             div()

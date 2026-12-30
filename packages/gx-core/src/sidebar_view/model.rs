@@ -79,6 +79,8 @@ pub(super) struct GroupKey {
     thread_projects: Vec<(usize, String)>,
     /// The rows of chats the user put here whose computer is reached differently, by position.
     rows_out_of_reach: Vec<(usize, bool)>,
+    /// `SessionRow::ghostex_ai_elsewhere`, which moves without the row's own session.
+    ghostex_ai_elsewhere: Vec<super::view::TileStatus>,
     section_collapse: SectionCollapse,
     enable_parking: bool,
     sort_mode: super::inputs::SessionSortMode,
@@ -643,6 +645,21 @@ impl SidebarViewModel {
             (Some(previous), false) => std::mem::take(&mut previous.rows),
             _ => BTreeMap::new(),
         };
+        // An agent's terminal names the chat that opened it, so it is rebuilt with that chat's row.
+        let opened: Vec<(&str, &str)> = store
+            .loaded(&machine)
+            .into_iter()
+            .flat_map(|loaded| loaded.server_sessions())
+            .filter(|session| {
+                session
+                    .opened_by_project_id
+                    .as_deref()
+                    .zip(session.opened_by_session_id.as_deref())
+                    .is_some_and(|opener| dirty_rows.contains(&opener))
+            })
+            .map(|session| (session.project_id.as_str(), session.session_id.as_str()))
+            .collect();
+        dirty_rows.extend(opened);
         for (project_id, session_id) in &dirty_rows {
             if let Some(sessions) = rows.get_mut(*project_id) {
                 sessions.remove(*session_id);
@@ -1044,6 +1061,9 @@ impl SidebarViewModel {
                 .flat_map(|plan| plan.rows.iter().map(|row| &row.row)),
             now_ms,
         );
+        // Before anything reads the rows' states. `group_key` holds the tallies, so a group whose
+        // last worker stopped is built again.
+        super::threads::hold_finished_turns(&mut plans, &thread_tallies);
         // The coordinators a thread drawn apart from its tree names (`thread_drawn_apart`).
         let coordinator_titles = coordinator_titles(
             plans
@@ -1852,6 +1872,11 @@ pub(super) fn group_key(
             .iter()
             .enumerate()
             .filter_map(|(index, row)| Some((index, row.row.is_out_of_reach?)))
+            .collect(),
+        ghostex_ai_elsewhere: plan
+            .rows
+            .iter()
+            .flat_map(|row| row.row.ghostex_ai_elsewhere.iter().copied())
             .collect(),
         section_collapse: inputs
             .ui

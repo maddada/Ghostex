@@ -235,7 +235,7 @@ impl UpdatesTab {
             // Another computer's item is finished on that computer, reached from Settings > Devices.
             _ if other_computer => SettingsTabId::Remote,
             // The Easy Connect helper (server/src/updates/items.rs) lives on Settings > Devices >
-            // Pairing & access.
+            // Ways to connect.
             _ if item["id"] == "easyConnect" => SettingsTabId::DevicesPairing,
             Some("extension") => SettingsTabId::Extensions,
             Some("agent") => SettingsTabId::Agents,
@@ -262,12 +262,12 @@ impl UpdatesTab {
         let running = payload.is_some_and(|payload| payload["running"] == true)
             || items.iter().any(|item| item["state"] == "updating");
         let checked = match payload {
-            None => "Checking for updates…".to_string(),
-            Some(payload) if payload["error"].is_string() => format!(
-                "Couldn't check: {}",
-                payload["error"].as_str().unwrap_or_default()
+            None => ghostex_i18n::tr("Checking for updates…").to_string(),
+            Some(payload) if payload["error"].is_string() => ghostex_i18n::tr_args(
+                "Couldn't check: {error}",
+                &[("error", payload["error"].as_str().unwrap_or_default())],
             ),
-            Some(_) if running => "Updating…".to_string(),
+            Some(_) if running => ghostex_i18n::tr("Updating…").to_string(),
             Some(payload) => checked_line(payload),
         };
         // The cards shown: the shown machine's updates in the picked group (Update all computers,
@@ -282,7 +282,11 @@ impl UpdatesTab {
             .collect();
         let update_all = update_ids.len();
         let mut options = vec![SettingOption {
-            label: format!("All {}", items.iter().filter(|item| on_card(item)).count()),
+            label: format!(
+                "{} {}",
+                ghostex_i18n::tr("All"),
+                items.iter().filter(|item| on_card(item)).count()
+            ),
             value: "all".to_string(),
         }];
         for (group, label) in GROUPS {
@@ -292,7 +296,7 @@ impl UpdatesTab {
                 .count();
             if count > 0 {
                 options.push(SettingOption {
-                    label: format!("{label} {count}"),
+                    label: format!("{} {count}", ghostex_i18n::tr(label)),
                     value: group.to_string(),
                 });
             }
@@ -379,6 +383,7 @@ impl UpdatesTab {
                                 "on",
                                 machine_picker::changed_computer(self.store.read(cx)).as_deref(),
                             );
+                            let words = ghostex_i18n::tr(&words).to_string();
                             if update_all > 0 {
                                 format!("{words} · {update_all}")
                             } else {
@@ -431,16 +436,12 @@ impl UpdatesTab {
         {
             let id = item["id"].as_str().unwrap_or_default().to_string();
             let detail = if item["state"] == "checking" {
-                item["note"]
-                    .as_str()
-                    .unwrap_or("Checking for an update…")
-                    .to_string()
+                let note = item["note"].as_str();
+                ghostex_i18n::tr(note.unwrap_or("Checking for an update…")).to_string()
             } else {
-                item["error"]
-                    .as_str()
-                    .or(item["note"].as_str())
-                    .unwrap_or("Ghostex can't tell its version from outside.")
-                    .to_string()
+                let why = item["error"].as_str().or(item["note"].as_str());
+                let why = why.unwrap_or("Ghostex can't tell its version from outside.");
+                ghostex_i18n::tr(why).to_string()
             };
             let control = (item["state"] == "unknown"
                 && item["kind"] == "agent"
@@ -494,9 +495,10 @@ impl UpdatesTab {
         }
         for item in missing.iter().filter(|item| item["error"].is_string()) {
             let id = item["id"].as_str().unwrap_or_default().to_string();
-            let detail = format!(
-                "Install failed: {}",
-                item["error"].as_str().unwrap_or_default()
+            let error = item["error"].as_str().unwrap_or_default();
+            let detail = ghostex_i18n::tr_args(
+                "Install failed: {error}",
+                &[("error", ghostex_i18n::tr(error))],
             );
             let retry = settings_button_sized(
                 p,
@@ -548,7 +550,7 @@ impl UpdatesTab {
             p,
             "updates-update-all-machines",
             if total > 0 {
-                format!("Update all computers · {total}")
+                format!("{} · {total}", ghostex_i18n::tr("Update all computers"))
             } else {
                 "Update all computers".to_string()
             },
@@ -604,7 +606,7 @@ fn plain_line(p: &SettingsPalette, message: &str) -> AnyElement {
         .text_size(px(13.0))
         .line_height(px(18.85))
         .text_color(hsla(p.muted))
-        .child(message.to_string())
+        .child(ghostex_i18n::tr(message).to_string())
         .into_any_element()
 }
 
@@ -624,11 +626,15 @@ fn pill_row(pills: Vec<AnyElement>) -> AnyElement {
 /// while it runs (with the line), `Some(false)` when something failed, `Some(true)` when done.
 fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (String, Option<bool>) {
     let skipped = match computer.and_then(|computer| computer["state"].as_str()) {
-        Some("offline") => Some("Skipped: not connected".to_string()),
-        Some("tooOld") => Some("Skipped: its Ghostex is too old to list updates".to_string()),
+        Some("offline") => Some(ghostex_i18n::tr("Skipped: not connected").to_string()),
+        Some("tooOld") => {
+            Some(ghostex_i18n::tr("Skipped: its Ghostex is too old to list updates").to_string())
+        }
         Some("failed") => computer
             .and_then(|computer| computer["line"].as_str())
-            .map(|line| format!("Skipped. {line}")),
+            .map(|line| {
+                ghostex_i18n::tr_args("Skipped. {line}", &[("line", ghostex_i18n::tr(line))])
+            }),
         _ => None,
     };
     if let Some(skipped) = skipped {
@@ -638,12 +644,15 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
         }
         // It dropped while its updates ran: this page can't see how they end.
         return (
-            "Lost the connection; its updates may still finish there".to_string(),
+            ghostex_i18n::tr("Lost the connection; its updates may still finish there").to_string(),
             Some(false),
         );
     }
     if sent.is_empty() {
-        return ("Nothing to update".to_string(), Some(true));
+        return (
+            ghostex_i18n::tr("Nothing to update").to_string(),
+            Some(true),
+        );
     }
     let sent_items: Vec<&Value> = items
         .iter()
@@ -664,45 +673,48 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
     let done = sent.len() - running - failed.len();
     if running > 0 {
         return (
-            format!("Updating {} of {}…", done + failed.len() + 1, sent.len()),
+            ghostex_i18n::tr_args(
+                "Updating {number} of {count}…",
+                &[
+                    ("number", &(done + failed.len() + 1).to_string()),
+                    ("count", &sent.len().to_string()),
+                ],
+            ),
             None,
         );
     }
-    match failed.as_slice() {
-        [] => (
-            if done == 1 {
-                "Updated 1".to_string()
-            } else {
-                format!("Updated {done}")
-            },
-            Some(true),
+    let updated = match done {
+        1 => ghostex_i18n::tr("Updated 1").to_string(),
+        done => ghostex_i18n::tr_args("Updated {count}", &[("count", &done.to_string())]),
+    };
+    let went_wrong = match failed.as_slice() {
+        [] => return (updated, Some(true)),
+        [only] => ghostex_i18n::tr_args(
+            "{name} failed: {error}",
+            &[
+                (
+                    "name",
+                    only["name"]
+                        .as_str()
+                        .unwrap_or(ghostex_i18n::tr("An update")),
+                ),
+                (
+                    "error",
+                    ghostex_i18n::tr(only["error"].as_str().unwrap_or("it stopped")),
+                ),
+            ],
         ),
-        [only] => (
-            format!(
-                "{}{} failed: {}",
-                if done > 0 {
-                    format!("Updated {done}, ")
-                } else {
-                    String::new()
-                },
-                only["name"].as_str().unwrap_or("An update"),
-                only["error"].as_str().unwrap_or("it stopped")
-            ),
-            Some(false),
+        many => ghostex_i18n::tr_args(
+            "{count} failed; their cards say why",
+            &[("count", &many.len().to_string())],
         ),
-        many => (
-            format!(
-                "{}{} failed; their cards say why",
-                if done > 0 {
-                    format!("Updated {done}, ")
-                } else {
-                    String::new()
-                },
-                many.len()
-            ),
-            Some(false),
-        ),
-    }
+    };
+    let line = if done > 0 {
+        format!("{updated}, {went_wrong}")
+    } else {
+        went_wrong
+    };
+    (line, Some(false))
 }
 
 /// One machine's line under the picker: its name, then how its updates went.
@@ -763,7 +775,7 @@ fn checked_line(payload: &Value) -> String {
             GROUPS
                 .iter()
                 .find(|(id, _)| *id == group)
-                .map(|(_, label)| *label)
+                .map(|(_, label)| ghostex_i18n::tr(label))
         })
         .collect();
     let checked_at = payload["checkedAt"].as_i64();
@@ -772,25 +784,38 @@ fn checked_line(payload: &Value) -> String {
     }
     let names = match unchecked.as_slice() {
         [one] => one.to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => ghostex_i18n::tr_args(
+            "{names} and {last}",
+            &[("names", &rest.join(", ")), ("last", last)],
+        ),
         [] => String::new(),
     };
     match checked_at {
-        None => "Not checked yet".to_string(),
-        Some(_) => format!("{} · {names} not checked yet", checked_ago(checked_at)),
+        None => ghostex_i18n::tr("Not checked yet").to_string(),
+        Some(_) => format!(
+            "{} · {}",
+            checked_ago(checked_at),
+            ghostex_i18n::tr_args("{names} not checked yet", &[("names", &names)])
+        ),
     }
 }
 
 /// "Checked 4 min ago" from milliseconds since 1970.
 fn checked_ago(at_ms: Option<i64>) -> String {
     let Some(at_ms) = at_ms else {
-        return "Checking for updates…".to_string();
+        return ghostex_i18n::tr("Checking for updates…").to_string();
     };
     let minutes = (chrono::Utc::now().timestamp_millis() - at_ms).max(0) / 60_000;
     match minutes {
-        0 => "Checked just now".to_string(),
-        1..=59 => format!("Checked {minutes} min ago"),
-        _ => format!("Checked {} h ago", minutes / 60),
+        0 => ghostex_i18n::tr("Checked just now").to_string(),
+        1..=59 => ghostex_i18n::tr_args(
+            "Checked {count} min ago",
+            &[("count", &minutes.to_string())],
+        ),
+        _ => ghostex_i18n::tr_args(
+            "Checked {count} h ago",
+            &[("count", &(minutes / 60).to_string())],
+        ),
     }
 }
 
@@ -926,9 +951,9 @@ impl Render for UpdatesTab {
                 .text_size(px(12.0))
                 .line_height(px(17.14))
                 .text_color(hsla(p.muted))
-                .child(
+                .child(ghostex_i18n::tr(
                     "Kept current with Ghostex, not listed here: agent hooks and plugins, bundled skills and connectors.",
-                ),
+                )),
         ));
         settings_page(&self.store, SettingsTabId::Updates, &p, blocks, cx)
     }

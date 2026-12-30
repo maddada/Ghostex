@@ -439,7 +439,7 @@ impl GhostexGpuiApp {
                     this.dispatch_gpui_workspace_action_toast_with_details(
                         "warning",
                         "Sharing did not stop",
-                        "Try again, or turn off Allow remote screen in Settings > Devices.",
+                        "Try again, or turn off “Show this screen on my other devices” in Settings > Devices.",
                         &error,
                         cx,
                     );

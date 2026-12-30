@@ -17,6 +17,7 @@ use ghostex_gx_chat_core::composer::queries::{
 use ghostex_gx_chat_core::composer::suggestions::{complete_reply_mention, reply_mention_popup};
 use ghostex_gx_chat_core::composer::view::suggestion_sources;
 use ghostex_gx_chat_core::query::{answer_attachments_edit, chat_reference_removal};
+use ghostex_gx_chat_core::transcript::touched_folders::near_folders_for;
 use ghostex_gx_chat_core::{ChatContext, ChatState};
 use serde_json::Value;
 
@@ -64,6 +65,8 @@ pub(super) fn answer(
             };
             to_value(&send_blocked_toast(&reason))
         }
+        // Where Download looks for a relative path too, as a click on the file does.
+        "nearFolders" => to_value(&near_folders_for(state, first.and_then(Value::as_str)?)),
         "insertAnswerAttachments" => to_value(&answer_attachments_edit(arguments)?),
         "removeChatReference" => to_value(&chat_reference_removal(arguments)?),
         "replyMentions" => {

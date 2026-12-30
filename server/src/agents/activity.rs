@@ -288,6 +288,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
         params,
         SessionIdentityUpdateSource::Passive,
     )?;
+    let conversation_id_held = metadata_result.get("reason").and_then(Value::as_str)
+        == Some(DRAFT_AGENT_SWITCH_REASON)
+        && read_text(params, "agentSessionId").is_some();
     let mut changed = metadata_result
         .get("changed")
         .and_then(Value::as_bool)
@@ -609,6 +612,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
     if quiet_turn_end {
         result.insert("quietTurnEnd".to_string(), Value::Bool(true));
     }
+    if conversation_id_held {
+        result.insert(CONVERSATION_ID_HELD_KEY.to_string(), Value::Bool(true));
+    }
     result.insert("changed".to_string(), Value::Bool(changed));
     result.insert(
         "projection".to_string(),
@@ -887,10 +893,19 @@ fn coordinator_session_start_context_for_key(
     } else {
         super::NoteRole::of_launch(coordinator)
     };
+    let skips_permissions = match repository.get_project(project_id)? {
+        Some(project) => super::own_terminal::saved_level_skips(
+            &project,
+            session,
+            &super::read_agent_settings(repository.connection())?,
+        ),
+        None => false,
+    };
     let note = super::note_text_with_workspace(
         &paths,
         marked,
         note_role,
+        skips_permissions,
         workspace_instructions.as_deref(),
     );
     let standing_role = crate::agents::standing_role::read_standing_role(

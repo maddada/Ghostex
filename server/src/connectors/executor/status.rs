@@ -111,6 +111,8 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
     generation: 0,
 });
 static RETRY_WAKE: Condvar = Condvar::new();
+/// The first read ended.
+static SNAPSHOT_READ: Condvar = Condvar::new();
 
 fn cache() -> std::sync::MutexGuard<'static, Cache> {
     CACHE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -245,6 +247,7 @@ fn refresh_in_background(notify: bool) -> std::sync::mpsc::Receiver<()> {
             let retry_at = snapshot.retry_at(now, next_attempt);
             let changed = cache.snapshot.as_ref().map(describe) != Some(describe(&snapshot));
             cache.snapshot = Some(snapshot);
+            SNAPSHOT_READ.notify_all();
             cache.read_at = Some(now);
             cache.reading = false;
             let schedule_retry = if let Some(at) = retry_at {
@@ -316,9 +319,13 @@ pub(super) fn snapshot() -> Snapshot {
             snapshot
         }
         None => {
-            let finished = refresh_in_background(true);
-            let _ = finished.recv_timeout(FIRST_READ_WAIT);
-            cache().snapshot.clone().unwrap_or_default()
+            // Another caller may have started the read: its receiver ends at once, so wait for the
+            // snapshot itself. Agents got an empty tool list after a server start otherwise.
+            let _ = refresh_in_background(true);
+            let (cache, _) = SNAPSHOT_READ
+                .wait_timeout_while(cache(), FIRST_READ_WAIT, |cache| cache.snapshot.is_none())
+                .unwrap_or_else(PoisonError::into_inner);
+            cache.snapshot.clone().unwrap_or_default()
         }
     }
 }
