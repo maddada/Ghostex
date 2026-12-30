@@ -125,7 +125,6 @@ fn a_job_past_the_start_size_gets_a_summary_while_it_works() {
     s.usage_used_tokens = Some(80_000);
     assert!(next_look(&mut s).is_none(), "one is waiting");
 
-    s.background.in_place.as_ref().unwrap().preparing(false);
     say(&s, "took");
     let (how, stale) = s.background.compacted(s.usage_used_tokens);
     assert!(stale.is_none());
