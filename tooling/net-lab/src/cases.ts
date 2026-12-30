@@ -1,7 +1,7 @@
 /** The cases: what happens to the phone, and which moments count. Times are in milliseconds from the case's own start. */
 import { basename } from 'node:path';
 
-import type { Lab, Route } from './lab';
+import { TAILSCALE_FOLLOWS_MS, type Lab, type Route } from './lab';
 import type { Phone } from './phone';
 
 export type Measures = Record<string, number | null>;
@@ -180,6 +180,7 @@ const cases: Record<string, Case> = {
   '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect', route: 'easyConnect', run: moveToCellular },
   '5m': { title: 'Wi-Fi to mobile data with a chat open, four computers on the phone', route: 'fourComputers', run: moveToCellular },
   '5o': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only', route: 'easyConnectOnly', run: moveToCellular },
+  '5s': { title: 'Wi-Fi to mobile data with a chat open, over Tailscale, which follows after 2 s', route: 'tailscale', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS) },
   '6': breakWith('No network for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
     lab.wifi(phone, false);
     await Bun.sleep(5000);
@@ -241,10 +242,10 @@ const cases: Record<string, Case> = {
   '20': startWith("Cold start, the server's database locked by another program", 'tailscale', (lab) => lab.computer.databaseLocked(true)),
 };
 
-async function moveToCellular(lab: Lab, phone: Phone, sent: string[]): Promise<Measures> {
+async function moveToCellular(lab: Lab, phone: Phone, sent: string[], tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS): Promise<Measures> {
   await chatOpen(lab, phone);
   const from = Date.now();
-  lab.toCellular(phone);
+  lab.toCellular(phone, tailscaleFollowsMs);
   const { title, answer } = lab.change();
   phone.tell('watch', { title, answer });
   // The person goes on writing: this message is already on its way when the phone has not noticed yet.

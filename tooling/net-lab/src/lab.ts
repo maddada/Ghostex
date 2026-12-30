@@ -15,8 +15,8 @@ export type Route = 'tailscale' | 'easyConnect' | 'easyConnectOnly' | 'fourCompu
 const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
 
-/** An assumption: how long Tailscale on a phone takes to find its way over the new network. */
-const TAILSCALE_FOLLOWS_MS = 1000;
+/** An assumption: how long Tailscale on a phone takes to find its way over the new network. Case 5s takes twice that. */
+export const TAILSCALE_FOLLOWS_MS = 1000;
 
 export class Lab {
   readonly network: Network;
@@ -222,8 +222,8 @@ export class Lab {
   }
 
   /** Wi-Fi goes out of reach and mobile data takes over; Tailscale, where it is on, follows a second later (README). */
-  toCellular(phone: Phone): void {
-    setTimeout(() => this.tailscaleMoves(), TAILSCALE_FOLLOWS_MS);
+  toCellular(phone: Phone, tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS): void {
+    setTimeout(() => this.tailscaleMoves(), tailscaleFollowsMs);
     this.network.cable('wifi', { delay: 2, loss: 100 });
     run(['ip', '-n', 'phone', 'route', 'delete', 'default', 'dev', 'wlan0', 'metric', '100']);
     phone.tell('network', { ...CELLULAR, up: true });
