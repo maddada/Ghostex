@@ -330,7 +330,7 @@ impl DictationHistory {
                             false,
                             ghostex_i18n::tr_args(
                                 "Couldn't save it: {error}",
-                                &[("error", &error)],
+                                &[("error", &error.to_string())],
                             ),
                         ),
                     },

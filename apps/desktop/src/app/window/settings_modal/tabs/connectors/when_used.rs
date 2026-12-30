@@ -71,10 +71,8 @@ impl ConnectorsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let name = text(program, "name");
-        let agents = list(program, "agents")
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>();
+        let agents = list(program, "agents");
+        let agents = agents.iter().filter_map(Value::as_str).collect::<Vec<_>>();
         let agents = crate::app::window::settings_modal::fields::and_list(&agents);
         let id = SharedString::from(format!("connectors-start-{name}"));
         let options = [

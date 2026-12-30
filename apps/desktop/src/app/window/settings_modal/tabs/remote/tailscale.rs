@@ -202,7 +202,7 @@ fn step(
                         .text_color(hsla(t.foreground))
                         .child(crate::app::window::native_modal_kit::tr_text(title)),
                 )
-                .child(crate::app::window::native_modal_kit::tr_text(line))
+                .child(line)
                 .children(children),
         );
     card_inset(row)

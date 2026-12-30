@@ -184,7 +184,7 @@ impl SyncTab {
                             true,
                             ghostex_i18n::tr_args(
                                 "Couldn't read {file}: {error}",
-                                &[("file", &file_name), ("error", &error)],
+                                &[("file", &file_name), ("error", &error.to_string())],
                             ),
                         ));
                     }

@@ -828,7 +828,7 @@ impl ThemeTab {
                     .child(format!(
                         "{}: {}",
                         ghostex_i18n::tr(if light { "Light setup" } else { "Dark setup" }),
-                        ghostex_i18n::tr(style_label(&selected))
+                        ghostex_i18n::tr(&style_label(&selected))
                     )),
             )
             .child(

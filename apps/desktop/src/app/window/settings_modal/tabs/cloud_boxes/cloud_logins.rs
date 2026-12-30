@@ -41,7 +41,10 @@ impl CloudBoxesTab {
                 page.cloud.busy.remove(&account_id);
                 match result.and_then(|value| {
                     serde_json::from_value::<AgentLoginsResult>(value).map_err(|error| {
-                        ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)])
+                        ghostex_i18n::tr_args(
+                            "Unexpected answer: {error}",
+                            &[("error", &error.to_string())],
+                        )
                     })
                 }) {
                     Ok(answer) => {

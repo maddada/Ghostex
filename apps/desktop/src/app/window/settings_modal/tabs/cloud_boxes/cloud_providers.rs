@@ -569,7 +569,10 @@ impl CloudBoxesTab {
     ) {
         let answer = result.and_then(|value| {
             serde_json::from_value::<ConnectResult>(value).map_err(|error| {
-                ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)])
+                ghostex_i18n::tr_args(
+                    "Unexpected answer: {error}",
+                    &[("error", &error.to_string())],
+                )
             })
         });
         match answer {
@@ -668,7 +671,10 @@ impl CloudBoxesTab {
                 page.cloud.busy.remove(id);
                 match result.and_then(|value| {
                     serde_json::from_value::<ProvidersResult>(value).map_err(|error| {
-                        ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)])
+                        ghostex_i18n::tr_args(
+                            "Unexpected answer: {error}",
+                            &[("error", &error.to_string())],
+                        )
                     })
                 }) {
                     Ok(answer) => {

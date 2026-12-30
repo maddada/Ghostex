@@ -289,7 +289,7 @@ impl AccountsTab {
                         )
                     }),
             )
-            .child(crate::app::window::native_modal_kit::tr_text(badge));
+            .child(badge);
         let chevron = h_flex()
             .id("accounts-cliproxy-card-chevron")
             .flex_none()

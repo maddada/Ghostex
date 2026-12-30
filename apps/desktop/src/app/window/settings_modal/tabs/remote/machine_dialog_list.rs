@@ -140,7 +140,7 @@ pub(super) fn text_with_action(
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(t.muted))
-                .child(crate::app::window::native_modal_kit::tr_text(text)),
+                .child(text),
         )
         .children(action.map(|action| div().flex_shrink_0().child(action)))
         .into_any_element()

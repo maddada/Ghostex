@@ -216,8 +216,12 @@ fn parse<T: DeserializeOwned>(result: Result<Value, String>) -> Result<T, String
             error
         }
     })?;
-    serde_json::from_value(value)
-        .map_err(|error| ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)]))
+    serde_json::from_value(value).map_err(|error| {
+        ghostex_i18n::tr_args(
+            "Unexpected answer: {error}",
+            &[("error", &error.to_string())],
+        )
+    })
 }
 
 impl CloudBoxesTab {
