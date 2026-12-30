@@ -9,15 +9,34 @@
 //! Zero HTTP, CLI, RPC, URL-scheme or modal-JSON entry points; callers pass only a version string
 //! that the engine validates against its own official release catalog and verifies with the same
 //! cryptographic checks an update uses.
-//!
-//! Contract shared with UI (W1550): `/data/agent-work/Ghostex/W1550/interface.md`.
 
 #![allow(dead_code)] // Wired by What's New and Settings > Updates (W1550).
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::time::Duration;
+
+use super::backup::{SPACE_MARGIN_BYTES, create_data_backup, estimate_backup_bytes, free_bytes_at};
+use super::keep::kept_app_path;
+use super::releases::{
+    compatibility_for, http_agent, is_no_internet_error, load_release_index,
+    select_candidate_versions,
+};
+use super::{THIS_VERSION, parse_plain_version, read_kept, read_state, release_install, swap};
+
+/// Guards against concurrent downgrade operations across windows.
+static DOWNGRADE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+struct InProgressGuard;
+impl Drop for InProgressGuard {
+    fn drop(&mut self) {
+        DOWNGRADE_IN_PROGRESS.store(false, Ordering::Release);
+    }
+}
 
 /// How this computer's Ghostex was installed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,32 +251,512 @@ pub(crate) enum LaunchStory {
 
 /// Instant capability check for the running install.
 pub(crate) fn downgrade_support() -> DowngradeSupport {
+    let install_kind = detect_install_kind();
+    let can_downgrade = !matches!(install_kind, InstallKind::DevBuild) && release_install();
+    let kept_local_version = can_downgrade.then(usable_kept_version).flatten();
     DowngradeSupport {
-        can_downgrade: false,
-        install_kind: InstallKind::DevBuild,
+        can_downgrade,
+        install_kind,
         keeps_sessions_running: true,
-        kept_local_version: None,
+        kept_local_version,
     }
 }
 
 /// Blocking: call on a background executor. Lists up to five older released versions (plus a sixth
 /// if the previously run version is older and usable), with size, disk-space fit and data safety.
 pub(crate) fn fetch_downgrade_catalog() -> Result<DowngradeCatalog, DowngradeError> {
-    Err(DowngradeError::NotReleaseInstall)
+    let support = downgrade_support();
+    if !support.can_downgrade {
+        return Err(DowngradeError::NotReleaseInstall);
+    }
+    let state = read_state();
+    let previous = state.previous_version.as_deref();
+    let kept_version = support.kept_local_version.as_deref();
+    let index = load_release_index();
+    let candidates =
+        select_candidate_versions(&index.releases, THIS_VERSION, previous, &index.policy);
+    let data_backup_bytes = estimate_backup_bytes();
+    let free_bytes = free_bytes_at(&storage_probe_path());
+
+    #[cfg(target_os = "windows")]
+    let windows_assets = {
+        let names: Vec<String> = candidates.iter().map(|r| r.version.clone()).collect();
+        super::downgrade_windows::fetch_catalog_assets(&names, index.offline)
+    };
+
+    let mut versions = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let compatibility = compatibility_for(&candidate.version, &index.policy);
+        let is_kept_local = kept_version == Some(candidate.version.as_str());
+        let is_previous = previous == Some(candidate.version.as_str());
+
+        let (download_bytes, required_free_bytes, fits_on_disk, install_method) = {
+            #[cfg(target_os = "macos")]
+            {
+                super::downgrade_macos::resolve_version_plan(
+                    &candidate,
+                    is_kept_local,
+                    index.offline,
+                    data_backup_bytes,
+                    free_bytes,
+                )
+            }
+            #[cfg(target_os = "windows")]
+            {
+                super::downgrade_windows::resolve_version_plan(
+                    &candidate.version,
+                    windows_assets.get(&candidate.version),
+                    is_kept_local,
+                    index.offline,
+                    data_backup_bytes,
+                    free_bytes,
+                )
+            }
+            #[cfg(target_os = "linux")]
+            {
+                super::downgrade_linux::resolve_version_plan(
+                    support.install_kind,
+                    &candidate.version,
+                    is_kept_local,
+                    index.offline,
+                    data_backup_bytes,
+                    free_bytes,
+                )
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+            {
+                let _ = (is_kept_local, data_backup_bytes, free_bytes);
+                (
+                    None,
+                    None,
+                    false,
+                    DowngradeInstallMethod::Unavailable(UnavailableReason::UnsupportedArchitecture),
+                )
+            }
+        };
+
+        versions.push(DowngradeVersion {
+            version: candidate.version,
+            released_at: candidate.released_at,
+            is_kept_local,
+            is_previous,
+            download_bytes,
+            required_free_bytes,
+            fits_on_disk,
+            compatibility,
+            install_method,
+        });
+    }
+
+    Ok(DowngradeCatalog {
+        current_version: THIS_VERSION.to_string(),
+        offline: index.offline,
+        free_bytes,
+        data_backup_bytes,
+        versions,
+        keeps_sessions_running: support.keeps_sessions_running,
+    })
 }
 
 /// Blocking: call on a background executor from a direct user click.
 /// Nothing on disk marks this version as skipped until `DowngradeStage::PreparingInstall`, so
 /// cancelling or failing earlier leaves updates unchanged.
+/// On cancellation, sends `DowngradeEvent::Cancelled` (never `Failed(Cancelled)`).
 pub(crate) fn start_downgrade(
-    _version: &str,
-    _cancel: Arc<AtomicBool>,
+    version: &str,
+    cancel: Arc<AtomicBool>,
     events: Sender<DowngradeEvent>,
 ) {
-    let _ = events.send(DowngradeEvent::Failed(DowngradeError::NotReleaseInstall));
+    if DOWNGRADE_IN_PROGRESS.swap(true, Ordering::AcqRel) {
+        let _ = events.send(DowngradeEvent::Failed(DowngradeError::AlreadyInProgress));
+        return;
+    }
+    let _guard = InProgressGuard;
+
+    let result = run_downgrade_inner(version, &cancel, &events);
+    match result {
+        Ok(()) => {}
+        Err(DowngradeError::Cancelled) => {
+            let _ = events.send(DowngradeEvent::Cancelled);
+        }
+        Err(error) => {
+            let _ = events.send(DowngradeEvent::Failed(error));
+        }
+    }
 }
 
 /// What happened at this launch; stable for the entire process lifetime.
 pub(crate) fn launch_story() -> LaunchStory {
     super::launch_story()
+}
+
+fn run_downgrade_inner(
+    version: &str,
+    cancel: &AtomicBool,
+    events: &Sender<DowngradeEvent>,
+) -> Result<(), DowngradeError> {
+    let support = downgrade_support();
+    if !support.can_downgrade {
+        return Err(DowngradeError::NotReleaseInstall);
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(DowngradeError::Cancelled);
+    }
+    if parse_plain_version(version).is_none() {
+        return Err(DowngradeError::VersionNotAllowed {
+            version: version.to_string(),
+        });
+    }
+
+    // Re-validate strictly against our own official release index and policy: no arbitrary or
+    // withdrawn or newer version can ever be requested.
+    let state = read_state();
+    let index = load_release_index();
+    let candidates = select_candidate_versions(
+        &index.releases,
+        THIS_VERSION,
+        state.previous_version.as_deref(),
+        &index.policy,
+    );
+    let Some(target) = candidates
+        .into_iter()
+        .find(|entry| entry.version == version)
+    else {
+        return Err(DowngradeError::VersionNotAllowed {
+            version: version.to_string(),
+        });
+    };
+    if let DataCompatibility::Incompatible(reason) =
+        compatibility_for(&target.version, &index.policy)
+    {
+        return Err(DowngradeError::DataIncompatible { reason });
+    }
+
+    // Instant offline path when this exact version is already kept locally in `previous-version/`.
+    if support.kept_local_version.as_deref() == Some(version)
+        && let Some(kept_path) = kept_app_path()
+    {
+        return run_kept_swap(version, &kept_path, cancel, events);
+    }
+
+    if index.offline && !matches!(support.install_kind, InstallKind::LinuxPackage(_)) {
+        return Err(DowngradeError::NoInternet);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        super::downgrade_macos::run_download_and_swap(&target, cancel, events)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = target;
+        super::downgrade_windows::run_download_and_swap(version, cancel, events)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = target;
+        super::downgrade_linux::run_download_or_package(
+            support.install_kind,
+            version,
+            cancel,
+            events,
+        )
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = target;
+        Err(DowngradeError::NotReleaseInstall)
+    }
+}
+
+fn run_kept_swap(
+    version: &str,
+    kept_path: &Path,
+    cancel: &AtomicBool,
+    events: &Sender<DowngradeEvent>,
+) -> Result<(), DowngradeError> {
+    let _ = events.send(DowngradeEvent::Stage(DowngradeStage::CheckingSpace));
+    #[cfg(target_os = "macos")]
+    super::downgrade_macos::verify_kept_swap_ready(kept_path, version)?;
+
+    let backup_bytes = estimate_backup_bytes();
+    let probe = storage_probe_path();
+    let required = backup_bytes.saturating_add(SPACE_MARGIN_BYTES);
+    if let Some(available) = free_bytes_at(&probe)
+        && available < required
+    {
+        return Err(DowngradeError::DiskFull {
+            required_bytes: required,
+            available_bytes: available,
+            path: probe,
+        });
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err(DowngradeError::Cancelled);
+    }
+
+    let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
+    create_data_backup(THIS_VERSION, version, cancel)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(DowngradeError::Cancelled);
+    }
+
+    let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));
+    #[cfg(target_os = "macos")]
+    super::downgrade_macos::prepare_kept_swap();
+
+    swap::start_staged(version, kept_path, true, None)
+        .map_err(|detail| DowngradeError::SwapLaunchFailed { detail })?;
+    let _ = events.send(DowngradeEvent::Stage(DowngradeStage::ReadyToQuit));
+    Ok(())
+}
+
+fn detect_install_kind() -> InstallKind {
+    #[cfg(target_os = "macos")]
+    {
+        super::downgrade_macos::detect_install_kind()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        super::downgrade_windows::detect_install_kind()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        super::downgrade_linux::detect_install_kind()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        InstallKind::DevBuild
+    }
+}
+
+fn storage_probe_path() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        super::downgrade_macos::storage_probe_path()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        super::downgrade_windows::storage_probe_path()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        super::downgrade_linux::storage_probe_path()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        crate::shared_settings::ghostex_storage_paths()
+            .data_dir
+            .clone()
+    }
+}
+
+fn usable_kept_version() -> Option<String> {
+    let kept = read_kept()?;
+    (kept_app_path().is_some()
+        && parse_plain_version(&kept.version).is_some()
+        && super::older(&kept.version, THIS_VERSION))
+    .then_some(kept.version)
+}
+
+/// Shared HTTPS streaming downloader with per-chunk cancellation, exact-length validation, size
+/// cap, disk-full detection, and throttled progress callbacks.
+pub(crate) fn download_to_file_cancellable(
+    url: &str,
+    dest_partial: &Path,
+    expected_size: Option<u64>,
+    max_bytes: u64,
+    version: &str,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<u64, DowngradeError> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(DowngradeError::Cancelled);
+    }
+    let mut response = http_agent(Duration::from_secs(30 * 60))
+        .get(url)
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::StatusCode(404) => DowngradeError::ReleaseAssetMissing {
+                version: version.to_string(),
+            },
+            other if is_no_internet_error(&other) => DowngradeError::NoInternet,
+            other => DowngradeError::DownloadInterrupted {
+                detail: other.to_string(),
+            },
+        })?;
+    let header_len = response
+        .headers()
+        .get("content-length")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|len| *len > 0);
+    if let (Some(expected), Some(actual)) = (expected_size, header_len)
+        && expected != actual
+    {
+        return Err(DowngradeError::VerificationFailed {
+            detail: format!(
+                "Download size header ({actual}) does not match expected ({expected})."
+            ),
+        });
+    }
+    let total = expected_size.or(header_len);
+    if total.is_some_and(|total| total > max_bytes) {
+        return Err(DowngradeError::VerificationFailed {
+            detail: "Download exceeds maximum allowed Ghostex package size.".to_string(),
+        });
+    }
+
+    let mut file =
+        File::create(dest_partial).map_err(|error| DowngradeError::SwapLaunchFailed {
+            detail: format!("Could not create partial download file: {error}"),
+        })?;
+    let mut reader = response.body_mut().as_reader();
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut received = 0u64;
+    let mut last_reported_percent: i64 = -1;
+    let mut last_reported_bytes = 0u64;
+
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(DowngradeError::Cancelled);
+        }
+        let read =
+            reader
+                .read(&mut buffer)
+                .map_err(|error| DowngradeError::DownloadInterrupted {
+                    detail: error.to_string(),
+                })?;
+        if read == 0 {
+            break;
+        }
+        received = received.saturating_add(read as u64);
+        if received > max_bytes {
+            return Err(DowngradeError::VerificationFailed {
+                detail: "Download exceeded maximum allowed Ghostex package size.".to_string(),
+            });
+        }
+        file.write_all(&buffer[..read]).map_err(|error| {
+            if is_enospc(&error) {
+                DowngradeError::DiskFull {
+                    required_bytes: total.unwrap_or(received),
+                    available_bytes: free_bytes_at(dest_partial).unwrap_or(0),
+                    path: dest_partial.to_path_buf(),
+                }
+            } else {
+                DowngradeError::DownloadInterrupted {
+                    detail: format!("Could not write download: {error}"),
+                }
+            }
+        })?;
+        let should_emit = match total {
+            Some(total) if total > 0 => {
+                let pct = ((received * 100) / total).min(100) as i64;
+                if pct != last_reported_percent {
+                    last_reported_percent = pct;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => received.saturating_sub(last_reported_bytes) >= 512 * 1024,
+        };
+        if should_emit {
+            last_reported_bytes = received;
+            on_progress(received, total);
+        }
+    }
+    if total.is_some_and(|expected| received != expected) {
+        return Err(DowngradeError::DownloadInterrupted {
+            detail: format!(
+                "Download ended early ({received} of {} bytes).",
+                total.unwrap_or(0)
+            ),
+        });
+    }
+    file.sync_all()
+        .map_err(|error| DowngradeError::DownloadInterrupted {
+            detail: format!("Could not flush downloaded file: {error}"),
+        })?;
+    on_progress(received, total);
+    Ok(received)
+}
+
+fn is_enospc(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ENOSPC)
+    }
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(112 | 39))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_selection_prefers_usable_previous_else_newest_usable() {
+        let make = |version: &str,
+                    is_previous: bool,
+                    fits: bool,
+                    compat: DataCompatibility,
+                    method: DowngradeInstallMethod| DowngradeVersion {
+            version: version.to_string(),
+            released_at: None,
+            is_kept_local: matches!(method, DowngradeInstallMethod::KeptSwap),
+            is_previous,
+            download_bytes: Some(0),
+            required_free_bytes: Some(0),
+            fits_on_disk: fits,
+            compatibility: compat,
+            install_method: method,
+        };
+
+        let catalog = DowngradeCatalog {
+            current_version: "15.1.0".to_string(),
+            offline: false,
+            free_bytes: Some(10_000_000_000),
+            data_backup_bytes: 1_000_000,
+            keeps_sessions_running: true,
+            versions: vec![
+                make(
+                    "15.0.2",
+                    false,
+                    true,
+                    DataCompatibility::Compatible,
+                    DowngradeInstallMethod::DownloadAndSwap,
+                ),
+                make(
+                    "15.0.1",
+                    true,
+                    true,
+                    DataCompatibility::Compatible,
+                    DowngradeInstallMethod::KeptSwap,
+                ),
+                make(
+                    "14.2.0",
+                    false,
+                    true,
+                    DataCompatibility::Incompatible(IncompatibleReason::StartsMovedChatsTwice),
+                    DowngradeInstallMethod::DownloadAndSwap,
+                ),
+            ],
+        };
+        assert_eq!(catalog.default_selection(), Some("15.0.1"));
+        assert!(!catalog.versions[2].is_usable());
+
+        // When previous is incompatible, falls back to newest usable (15.0.2).
+        let mut catalog2 = catalog;
+        catalog2.versions[1].is_previous = false;
+        catalog2.versions[2].is_previous = true;
+        assert_eq!(catalog2.default_selection(), Some("15.0.2"));
+    }
 }

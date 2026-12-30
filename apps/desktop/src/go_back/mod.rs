@@ -31,6 +31,12 @@
 
 pub(crate) mod backup;
 pub(crate) mod downgrade;
+#[cfg(target_os = "linux")]
+pub(crate) mod downgrade_linux;
+#[cfg(target_os = "macos")]
+pub(crate) mod downgrade_macos;
+#[cfg(target_os = "windows")]
+pub(crate) mod downgrade_windows;
 pub(crate) mod keep;
 pub(crate) mod releases;
 pub(crate) mod swap;
