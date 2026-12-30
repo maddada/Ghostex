@@ -662,14 +662,19 @@ impl GhostexGpuiApp {
     ) -> Vec<String> {
         if app_update_ends_sessions() && ids.iter().any(|id| id == "app") {
             ids.retain(|id| id != "app");
-            cx.spawn(async move |this, cx| {
-                let _ = this.update_in(cx, |app, window, cx| {
-                    app.check_for_gpui_updates_from_any_window(window, cx);
-                });
-            })
-            .detach();
+            self.open_app_update_window(cx);
         }
         ids
+    }
+
+    /// The update window, as the Update button opens it.
+    pub(crate) fn open_app_update_window(&mut self, cx: &mut gpui::Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.check_for_gpui_updates_from_any_window(window, cx);
+            });
+        })
+        .detach();
     }
 
     /// Runs the updates (or Installs) of `ids`: this app's own items here, another computer's on

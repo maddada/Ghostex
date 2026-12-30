@@ -110,7 +110,19 @@ pub fn run(hello: &Hello, action: &Action) {
             )
             .is_ok_and(|result| result.get("shown").and_then(Value::as_bool) != Some(false))
         }),
-        Action::Update => call(hello, "/api/appUpdateInstall", json!({})).is_ok(),
+        Action::Update => {
+            // There the app opens its update window, which has to be in front (`atThisComputer`,
+            // server/src/app_update/http.rs).
+            if cfg!(windows) {
+                open_app(hello);
+            }
+            call(
+                hello,
+                "/api/appUpdateInstall",
+                json!({ "atThisComputer": true }),
+            )
+            .is_ok()
+        }
         Action::StartAtLogin(on) => with_app_open(hello, Duration::from_secs(30), || {
             quiet_command(&hello.ghostex)
                 .args([

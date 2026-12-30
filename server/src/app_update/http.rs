@@ -22,6 +22,13 @@ pub(crate) async fn handle_app_update_http(
     let result = match endpoint_path.as_str() {
         "/api/appUpdateStatus" => Ok(compose_status(state, &ask_app(state, "status").await)),
         "/api/appUpdateCheck" => Ok(compose_status(state, &ask_app(state, "check").await)),
+        // The tray icon's: somebody is at this computer, and in native Windows the app's window
+        // says first what the update ends (apps/desktop/src/app/updates/ends_sessions.rs).
+        "/api/appUpdateInstall"
+            if cfg!(windows) && params.get("atThisComputer") == Some(&Value::Bool(true)) =>
+        {
+            Ok(compose_status(state, &ask_app(state, "show").await))
+        }
         "/api/appUpdateInstall" => start_install(state, "request").await,
         "/api/appUpdateSetAuto" => set_auto(state, &params).await,
         _ => Err(("badRequest", "Unknown app update endpoint.".to_string())),

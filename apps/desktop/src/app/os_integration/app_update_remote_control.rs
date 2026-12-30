@@ -1,6 +1,6 @@
 //! This computer's answer when another device asks to update its Ghostex (`/api/appUpdate*` in gxserver, the `appUpdate` renderer command).
 //!
-//! The answer always goes through the updater this app already runs (Sparkle on macOS, Velopack on Windows; Linux only announces), so a remote install is the same download, signature check and restart as clicking Update and Restart here, minus the dialogs nobody is in front of. That restart quits the app, never gxserver or the zmx sessions (`flush_gpui_quit_persistence`); the relaunched app replaces gxserver with its own build through `/api/control/stop`, which leaves the sessions and their agents running.
+//! The answer always goes through the updater this app already runs (Sparkle on macOS, Velopack on Windows; Linux only announces), so a remote install is the same download, signature check and restart as clicking Update and Restart here, minus the dialogs nobody is in front of. That restart quits the app, never gxserver or the zmx sessions (`flush_gpui_quit_persistence`), though in native Windows the updater itself ends them (updates/ends_sessions.rs); the relaunched app replaces gxserver with its own build through `/api/control/stop`, which leaves the sessions and their agents running.
 //! SEE-ALSO: server/src/app_update/, apps/desktop/native/macos/GpuiSparkleUpdater.m (`GhostexGpuiSparkleInstallUnattended`), apps/desktop/src/app/os_integration/updater.rs.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -107,6 +107,10 @@ impl GhostexGpuiApp {
             AppUpdateOp::Status => None,
             AppUpdateOp::Check => Some(self.start_remote_update_check(cx)),
             AppUpdateOp::Install => Some(self.start_remote_update_install(cx)),
+            AppUpdateOp::Show => {
+                self.open_app_update_window(cx);
+                None
+            }
         };
         let mut report = self.app_update_report();
         if let (Some(result), Some(object)) = (accepted, report.as_object_mut()) {

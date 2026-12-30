@@ -94,6 +94,8 @@ pub enum AppUpdateOp {
     Check,
     /// Download and install the update without asking, then restart.
     Install,
+    /// Open the update window, for somebody at this computer.
+    Show,
 }
 
 pub use ghostex_gx_protocol::freefall::FreefallCommandOp;
@@ -490,6 +492,7 @@ pub fn plan_renderer_command(
             Some("status") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Status)),
             Some("check") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Check)),
             Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install)),
+            Some("show") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Show)),
             _ => Err(RendererCommandError::Unsupported),
         },
         "freefallCommand" => freefall_command(payload),
