@@ -429,6 +429,7 @@ pub(super) fn supervise(
         let report = match state_now {
             ThreadState::Working => {
                 memory.not_working_since.remove(&key);
+                forget_opencode_wait(&key);
                 if offline {
                     memory.held_coordinators.insert(coordinator_key.clone());
                 }
@@ -766,6 +767,26 @@ fn collect_deliveries(
                 .into_iter()
                 .partition(|report| is_urgent_report(report, &memory.turns));
             for report in &queueable {
+                // An OpenCode file still behind the turn's end holds an interim line, not a reply,
+                // and what this tick read of it may be older than the read that was waited for.
+                if let (ReportKind::Finished { cut_off }, Some(session)) =
+                    (&report.kind, report.session.as_ref())
+                {
+                    if opencode_conversation(session).is_some() {
+                        let reported_ms = report
+                            .thread
+                            .reported_at
+                            .as_deref()
+                            .and_then(parse_iso_ms_opt)
+                            .or_else(|| parse_iso_ms_opt(&report.thread.created_at));
+                        if opencode_file(session, &report.thread.key(), reported_ms, *cut_off)
+                            != OpenCodeFile::Current
+                        {
+                            continue;
+                        }
+                        memory.turns.remove(&report.thread.key());
+                    }
+                }
                 if let Some(reply_text) = finished_report_reply_text(report, &memory.turns) {
                     let trimmed = reply_text.trim();
                     if !trimmed.is_empty() {

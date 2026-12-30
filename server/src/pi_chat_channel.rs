@@ -129,6 +129,18 @@ pub(crate) fn live(project_id: &str, session_id: &str) -> Option<ChannelInfo> {
     })
 }
 
+/// The Native chats whose host is connected now.
+pub(crate) fn live_native_chats() -> Vec<ChannelKey> {
+    lock(&CHANNELS)
+        .iter()
+        .filter(|(_, channel)| {
+            channel.agent.starts_with("acp:")
+                && (channel.polling > 0 || channel.last_seen.elapsed() < LIVE_GRACE)
+        })
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
 /// Mark an existing ACP channel so its very next poll pushes the persisted `acpApprovalLevel`
 /// once (covering busy/slow `acp-host` dropouts where `instance` did not change).
 pub(crate) fn mark_approval_sync_needed(project_id: &str, session_id: &str) {

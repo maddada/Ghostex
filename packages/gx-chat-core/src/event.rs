@@ -93,6 +93,11 @@ pub enum Event {
     /// the first document it sends is current. A host that never sends this keeps every timer
     /// running.
     Visibility { shown: bool },
+    /// Whether every window showing this chat is minimized or fully covered.
+    ///
+    /// Only the reads that start git wait then; uncovering the window runs what they owe in the same
+    /// turn (`session::timers::held_while_covered`). A host that never sends this keeps them running.
+    WindowCovered { covered: bool },
     /// Whether this chat is currently focused in an active window (`announcements`).
     ///
     /// Hosts with multiple panes or windows (desktop, web) send this alongside `Visibility` so
@@ -241,6 +246,10 @@ pub struct StartConfig {
     /// older phones, whose row says where to answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answers_owner_asks: bool,
+    /// The host is a phone, which may raise the level of any computer it is paired with after Face
+    /// ID or the fingerprint (`questions/approval_why.rs`). The desktop app raises only its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raises_paired_computers: bool,
     /// This chat box asks for changes to the Live page with this id (`composer/page_box.rs`).
     /// Absent for a chat's own box.
     #[serde(default, skip_serializing_if = "Option::is_none")]

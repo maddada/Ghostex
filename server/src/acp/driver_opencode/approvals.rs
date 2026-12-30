@@ -476,11 +476,28 @@ pub(super) fn cancel_all_pending(http: &OpenCodeHttp, state: &Arc<Mutex<OpenCode
     }
 }
 
+/// Takes the waiting requests a raise to Skip permissions lets through: every permission, never a
+/// question, and none while `keep_waiting`.
+fn let_through(
+    waiting: &mut VecDeque<PendingOpenCodeRequest>,
+    keep_waiting: bool,
+) -> Vec<PendingOpenCodeRequest> {
+    if keep_waiting {
+        return Vec::new();
+    }
+    let (questions, permissions): (Vec<_>, Vec<_>) = std::mem::take(waiting)
+        .into_iter()
+        .partition(PendingOpenCodeRequest::is_question);
+    waiting.extend(questions);
+    permissions
+}
+
 pub(super) fn apply_approval_level(
     http: &OpenCodeHttp,
     state: &Arc<Mutex<OpenCodeState>>,
     activity: &OpenCodeActivityReporter,
     desired: AcpApprovalLevel,
+    keep_waiting: bool,
 ) -> Result<(), String> {
     let (sid, rules, leave_plan) = {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -522,21 +539,12 @@ pub(super) fn apply_approval_level(
             .unwrap_or_else(|p| p.into_inner())
             .current_agent = "build".to_string();
     }
-    // If raising to FullAccess while permissions are already waiting, auto-approve them now.
+    // If raising to FullAccess while permissions are already waiting, auto-approve them now, unless
+    // the user raised it from one request's card, which allowed only that one.
     if desired == AcpApprovalLevel::FullAccess {
-        let to_auto: Vec<PendingOpenCodeRequest> = {
+        let to_auto = {
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-            let mut rest = VecDeque::new();
-            let mut auto = Vec::new();
-            while let Some(req) = s.pending_requests.pop_front() {
-                if !req.is_question() {
-                    auto.push(req);
-                } else {
-                    rest.push_back(req);
-                }
-            }
-            s.pending_requests = rest;
-            auto
+            let_through(&mut s.pending_requests, keep_waiting)
         };
         for req in to_auto {
             let _ = http.session(
@@ -550,4 +558,44 @@ pub(super) fn apply_approval_level(
     }
     activity.sync();
     Ok(())
+}
+
+#[cfg(test)]
+mod keep_waiting_tests {
+    use super::*;
+
+    fn permission(id: &str) -> PendingOpenCodeRequest {
+        PendingOpenCodeRequest {
+            request_id: id.to_string(),
+            session_id: "s".to_string(),
+            is_subagent: false,
+            directory: None,
+            tool_name: "bash".to_string(),
+            summary: "git push".to_string(),
+            reason: None,
+            kind: PendingOpenCodeKind::Permission {
+                action: "bash".to_string(),
+                resources: Vec::new(),
+            },
+        }
+    }
+
+    fn form(id: &str) -> PendingOpenCodeRequest {
+        PendingOpenCodeRequest {
+            kind: PendingOpenCodeKind::Form { form: json!({}) },
+            ..permission(id)
+        }
+    }
+
+    #[test]
+    fn a_raise_from_one_card_lets_no_other_request_through() {
+        let mut waiting = VecDeque::from([permission("a"), form("q"), permission("b")]);
+        assert!(let_through(&mut waiting, true).is_empty());
+        assert_eq!(waiting.len(), 3);
+        let through = let_through(&mut waiting, false);
+        let ids: Vec<_> = through.iter().map(|req| req.request_id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(waiting.len(), 1);
+        assert!(waiting[0].is_question());
+    }
 }

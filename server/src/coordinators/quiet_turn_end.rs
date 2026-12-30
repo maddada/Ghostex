@@ -226,7 +226,8 @@ fn turn_ended_with_an_ack_to(
     prompt_is: impl Fn(&str) -> bool,
 ) -> bool {
     use crate::session_chat::{SessionChatBlock, SessionChatRole};
-    let Some(messages) = crate::notification_feed::body::tail_messages_within(session, 24) else {
+    let Some(messages) = crate::notification_feed::body::tail_messages_within_local(session, 24)
+    else {
         return false;
     };
     let join_text = |msg: &crate::session_chat::SessionChatMessage| {
@@ -258,16 +259,24 @@ fn turn_ended_with_an_ack_to(
     if !is_quiet_ack_text(&join_text(reply)) {
         return false;
     }
+    // The file can still end at the turn before (an OpenCode chat is read in the background): an
+    // `ok` older than this turn says nothing about it, and the user's answer must keep its dot.
+    let since = crate::session_status::working_started_ms(Some(&update.activity));
+    if since
+        .zip(reply.timestamp)
+        .is_some_and(|(started, written)| written < started)
+    {
+        return false;
+    }
     // The user's message can stand further back than the newest prompt.
-    use crate::notification_feed::body::{tail_messages_and_more, EARLIER_TURNS_SCAN_LIMIT};
-    let Some((rows, more_before)) = tail_messages_and_more(session, EARLIER_TURNS_SCAN_LIMIT)
+    use crate::notification_feed::body::{tail_messages_and_more_local, EARLIER_TURNS_SCAN_LIMIT};
+    let Some((rows, more_before)) = tail_messages_and_more_local(session, EARLIER_TURNS_SCAN_LIMIT)
     else {
         return false;
     };
     let Some(at) = rows.iter().rposition(|row| row.id == reply.id) else {
         return false;
     };
-    let since = crate::session_status::working_started_ms(Some(&update.activity));
     !crate::session_chat_joined_report::turn_before_ack(&rows, at, since, more_before, prompt_is)
         .users
 }
@@ -315,4 +324,40 @@ fn raised_holding_ask_since(items: &[WorkItem], since: DateTime<Utc>) -> bool {
                 && DateTime::parse_from_rfc3339(&ask.asked_at)
                     .is_ok_and(|at| at.with_timezone(&Utc) >= since)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// An OpenCode chat's file is read in the background (GitHub #3387), so at a turn's end it can
+    /// still stop at the turn before.
+    #[test]
+    fn an_ok_older_than_the_turn_never_marks_the_users_answer_as_seen() {
+        let folder = tempfile::tempdir().expect("folder");
+        let transcript = folder.path().join("thread.jsonl");
+        let rows = [
+            json!({"type": "user", "uuid": "u1", "timestamp": "2026-12-24T11:40:00.000Z", "message": {"role": "user", "content": "<ghostex-system>\nA thread finished.\n</ghostex-system>"}}),
+            json!({"type": "assistant", "uuid": "a1", "timestamp": "2026-12-24T11:40:05.000Z", "message": {"id": "m1", "role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}]}}),
+        ];
+        let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+        std::fs::write(&transcript, text).expect("transcript");
+        let session = json!({
+            "projectId": "p-ack", "sessionId": "s-ack", "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {"agentName": "claude", "agentSessionPath": transcript},
+        });
+        let quiet = |started: &str| {
+            let update = ActivityUpdate {
+                activity: json!({"workingStartedAt": started}),
+                entered_attention: true,
+                last_active_at: None,
+                previous_activity: "working".to_string(),
+            };
+            is_quiet_internal_ack_turn(&session, &update)
+        };
+        assert!(quiet("2026-12-24T11:40:00.000Z"));
+        assert!(!quiet("2026-12-24T11:45:00.000Z"));
+    }
 }

@@ -13215,5 +13215,10 @@
   "~{words} words": "约 {words} 词",
   "~{words} words · Inheriting default": "约 {words} 词 · 继承默认",
   "~{words} words · {characters} chars": "约 {words} 词 · {characters} 个字符",
-  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。"
+  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "本地智能体把部分工作交给 Claude 的云端，并在这里检查。",
+  "Move pane": "移动窗格",
+  "Updates in the chat": "聊天中的进度更新",
+  "Could not reach this account's computer to refresh usage.": "无法连接此账户的电脑来刷新用量。",
+  "Could not refresh this account's usage right now.": "目前无法刷新此账户的用量。"
 }

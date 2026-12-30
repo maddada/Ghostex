@@ -362,6 +362,12 @@ pub(crate) struct NativeChatView {
     /// Its document stands still (`set_document_paused`).
     pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
+    /// `main_window` is minimized or fully covered (`child_window.rs`).
+    #[cfg(not(ghostex_web))]
+    pub(super) window_covered: bool,
+    /// Follows `main_window`'s visibility for `window_covered`.
+    #[cfg(not(ghostex_web))]
+    pub(super) window_visibility: Option<gpui::Subscription>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
     /// What Catch up's Live page is made in, in that window. Linux names one here only: its child windows are placed without a parent.
@@ -1123,6 +1129,10 @@ impl NativeChatView {
             pictured: false,
             document_paused: false,
             main_window: None,
+            #[cfg(not(ghostex_web))]
+            window_covered: false,
+            #[cfg(not(ghostex_web))]
+            window_visibility: None,
             drawn_native_view: None,
             drawn_page_parent: None,
             drawn_window_size: gpui::Size::default(),
@@ -1823,6 +1833,8 @@ impl NativeChatView {
         self.retarget_send_watch();
         let runtime = Self::start_runtime(&self.config, cx);
         runtime.set_focused(self.pane_focused);
+        #[cfg(not(ghostex_web))]
+        runtime.set_window_covered(self.window_covered);
         if let Some(action) = submission {
             runtime.call("action", vec![action]);
         }
@@ -2589,6 +2601,12 @@ impl NativeChatView {
                     let mut answer = request["params"].clone();
                     answer["machineId"] = json!(self.config.machine_id);
                     self.host("answerOwnerAsk", answer, cx)
+                }
+                // "In all chats" on an approval card (owner_security/skip_everywhere.rs).
+                Some("host") if request["method"] == "skipPermissionsOnThisComputer" => {
+                    let mut asked = request["params"].clone();
+                    asked["machineId"] = json!(self.config.machine_id);
+                    self.host("skipPermissionsOnThisComputer", asked, cx)
                 }
                 Some("host") if matches!(request["method"].as_str(), Some("checkComputer" | "reconnectComputer")) => {
                     self.host(request["method"].as_str().unwrap_or_default(), json!({"machineId": self.config.machine_id}), cx)

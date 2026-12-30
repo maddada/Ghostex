@@ -455,6 +455,40 @@ async fn a_changed_card_wakes_the_coordinator_lists() {
     woken().await.expect("a cleared card wakes them");
 }
 
+/// The next card is listed before the pass has run, and says why it came as the pass would have it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_card_that_is_listed_at_once_has_its_reason_and_button() {
+    let chat = Chat::new("claude", json!({ "acpApprovalLevel": "ask" }));
+    let list = |relay: Option<Value>, read_from: i64| {
+        let mut row = json!({ "projectId": chat.project, "sessionId": chat.session });
+        if let Some(card) = relay {
+            row["relay"] = card;
+        }
+        crate::coordinators::track_approvals(&mut [row], read_from)
+    };
+    store_card(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+        &approval("t1", "git push"),
+    );
+    let first = crate::coordinators::relay_card(&chat.stored());
+    let listed = list(first, chrono::Utc::now().timestamp_millis());
+    assert_eq!(listed[0]["prompt"]["summary"], "git push");
+
+    store_card(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+        &approval("t2", "npm test"),
+    );
+    // A pass that began before the second one was stored.
+    let next = list(None, 0)[0].clone();
+    assert_eq!(next["prompt"]["summary"], "npm test");
+    assert_eq!(next["prompt"]["why"]["level"], "ask");
+    assert_eq!(next["prompt"]["why"]["canStop"], true);
+}
+
 /// Whoever pressed it on the coordinator's computer: a computer can't tell the user's click there
 /// from an agent's, so the coordinator's chat opens the right place there instead
 /// (`open_on_its_computer` in gx-chat-core extras/relayed_approvals.rs).
@@ -505,4 +539,55 @@ async fn a_button_only_the_user_may_press_is_refused_from_another_computer() {
         );
     }
     crate::connected_computers::tests::reset();
+}
+
+/// Opening a chat sends its card more than once: a look at the screen restates it, and every
+/// message has to say why the card came, since each replaces the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_opened_on_a_waiting_card_keeps_the_cards_reason() {
+    let chat = Chat::new("claude", json!({ "acpApprovalLevel": "ask" }));
+    store_card(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+        &approval("t1", "git push"),
+    );
+    let mut events = chat.state.event_hub.subscribe();
+    crate::session_chat_follower::subscribe_session_chat_follower(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+        crate::session_chat::SESSION_CHAT_INITIAL_LIMIT,
+        true,
+    );
+    crate::session_chat_options::emit_session_chat_options_state_frame(
+        &chat.state.session_chat_followers,
+        &chat.state.event_hub,
+        &chat.state.paths,
+        chat.state.metadata.server_id.as_str(),
+        &chat.project,
+        &chat.session,
+        None,
+        Default::default(),
+    );
+    let mut kinds = Vec::new();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), events.recv()).await {
+        if std::time::Instant::now() > until {
+            break;
+        }
+        let kind = event["type"].as_str().unwrap_or_default().to_string();
+        if event["sessionId"] != chat.session.as_str() || !kind.starts_with("sessionChat") {
+            continue;
+        }
+        if event["prompt"].is_object() {
+            assert_eq!(event["prompt"]["why"]["level"], "ask", "{kind}");
+            assert_eq!(event["prompt"]["why"]["canStop"], true, "{kind}");
+            kinds.push(kind);
+        }
+    }
+    assert!(
+        kinds.iter().any(|kind| kind == "sessionChatState"),
+        "{kinds:?}"
+    );
 }

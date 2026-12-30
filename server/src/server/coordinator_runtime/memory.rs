@@ -114,7 +114,7 @@ pub(super) fn back_line(offline_since: i64, back_at: i64) -> String {
     )
 }
 
-pub(super) enum ReportKind {
+pub(in crate::server) enum ReportKind {
     /// Its turn ended; `cut_off` when it went to sleep (or its agent stopped) mid-turn instead.
     Finished {
         cut_off: bool,
@@ -156,14 +156,14 @@ pub(super) enum ReportKind {
     HeldIdleFlush,
 }
 
-pub(super) struct PendingReport {
-    pub(super) thread: ThreadRecord,
-    pub(super) kind: ReportKind,
+pub(in crate::server) struct PendingReport {
+    pub(in crate::server) thread: ThreadRecord,
+    pub(in crate::server) kind: ReportKind,
     pub(super) sender: MessageSender,
     pub(super) session: Option<Value>,
 }
 
-pub(super) enum DeliveryItem {
+pub(in crate::server) enum DeliveryItem {
     Note(QueuedCoordinatorNote),
     Report { seq: u64, report: PendingReport },
 }
@@ -177,10 +177,10 @@ impl DeliveryItem {
     }
 }
 
-pub(super) struct Delivery {
+pub(in crate::server) struct Delivery {
     pub(super) coordinator: SessionKey,
     /// Reports and queued thread notes interleaved in true arrival order.
-    pub(super) items: Vec<DeliveryItem>,
+    pub(in crate::server) items: Vec<DeliveryItem>,
     /// The network is back: said first (`follow_network`).
     pub(super) back_line: Option<String>,
     /// Threads that resumed automatically after a usage-limit reset: said once per burst.
@@ -191,8 +191,8 @@ pub(super) struct Delivery {
 }
 
 #[derive(Default)]
-pub(super) struct TickOutput {
-    pub(super) deliveries: Vec<Delivery>,
+pub(in crate::server) struct TickOutput {
+    pub(in crate::server) deliveries: Vec<Delivery>,
     pub(super) compactions: Vec<CompactionStart>,
     pub(super) version_notes: Vec<coordinators::VersionNote>,
     pub(super) conversion_followups: Vec<coordinators::ConversionFollowup>,

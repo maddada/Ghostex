@@ -32,7 +32,17 @@ pub(super) fn settle_report(
             let _ = set_thread_resolved(&db, &thread.project_id, &thread.session_id, true);
         }
     } else {
-        let _ = record_thread_report(
+        let reported_at =
+            finished_text.and_then(|_| match take_opencode_settlement(&thread.key())? {
+                OpenCodeSettlement::Unread => Some(
+                    thread
+                        .reported_at
+                        .clone()
+                        .unwrap_or(thread.created_at.clone()),
+                ),
+                OpenCodeSettlement::TurnEnd(at) => coordinators::iso_from_ms(at),
+            });
+        let _ = record_thread_report_at(
             &db,
             &thread.project_id,
             &thread.session_id,
@@ -44,6 +54,7 @@ pub(super) fn settle_report(
                 }
             }),
             prompt_key,
+            reported_at.as_deref(),
         );
     }
     let _ = schedule_presentation_session_delta(
@@ -92,10 +103,11 @@ pub(super) fn pending_delivery(
     let needles = coordinators::pending_message_needles(excerpt);
     let mut path = memory.transcript_paths.remove(&key).unwrap_or_default();
     // A message of only images is found by time, not text (delivery.rs `IMAGES_ONLY_PENDING_MESSAGE`).
+    // Local disk-only read: `opencode_mirrors.rs` refreshes OpenCode mirrors off-tick.
     let recorded = if excerpt == coordinators::IMAGES_ONLY_PENDING_MESSAGE {
-        coordinators::transcript_records_images_only_message(session, sent_ms, &mut path)
+        coordinators::transcript_records_images_only_message_local(session, sent_ms, &mut path)
     } else {
-        coordinators::transcript_records_message(session, &needles, sent_ms, &mut path)
+        coordinators::transcript_records_message_local(session, &needles, sent_ms, &mut path)
     };
     memory.transcript_paths.insert(key.clone(), path);
     match recorded {

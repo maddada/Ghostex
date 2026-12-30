@@ -522,6 +522,7 @@ impl NativeChatView {
         // The fills of the pill's halves end inside its border.
         let inner_radius = px((super::chat_pills::PILL_RADIUS - BORDER) * s);
         let details = |this: &mut Self, window: &mut gpui::Window, cx: &mut Context<Self>| {
+            this.look_at_where_card(cx);
             this.toggle_pill_menu(
                 WHERE_MENU,
                 this.pill_bounds.cell(WHERE_MENU).get(),
@@ -617,6 +618,7 @@ impl NativeChatView {
                 )
         });
         let card = pill.clone();
+        let chat = cx.weak_entity();
         // The other computers' dot stands outside the pill, which is about this one.
         let dot = elsewhere.clone().map(|(status, sentence)| {
             div()
@@ -660,6 +662,11 @@ impl NativeChatView {
                         .whitespace_nowrap()
                         .chat_cursor_pointer()
                         .when(open, |pill| pill.bg(p.foreground.opacity(0.08)))
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if *hovered {
+                                this.look_at_where_card(cx);
+                            }
+                        }))
                         .child(left)
                         .when_some(right, |pill, right| {
                             pill.child(
@@ -675,9 +682,15 @@ impl NativeChatView {
                         // list are open.
                         .when(!open && !branch_open, |element| {
                             element.tooltip(move |window, cx| {
-                                let card = card.clone();
+                                let (card, chat) = (card.clone(), chat.clone());
                                 crate::app::native_sidebar::tooltips::frosted_element_tooltip(
-                                    move |ink, _, _| {
+                                    move |ink, _, cx| {
+                                        // The counts asked for as the pointer came
+                                        // (`look_at_where_card`) land while the card is up.
+                                        let chat = chat.upgrade();
+                                        let now = chat
+                                            .and_then(|chat| chat.read(cx).where_pill().cloned());
+                                        let card = now.unwrap_or_else(|| card.clone());
                                         div()
                                             .flex()
                                             .flex_col()
@@ -702,6 +715,12 @@ impl NativeChatView {
                 .children(dot)
                 .into_any_element(),
         )
+    }
+
+    /// The hover card or the details are about to show: their changed files and lines, which only
+    /// they have, are read now (`{do: "look"}`, gx-chat-core extras/where_pill.rs).
+    fn look_at_where_card(&mut self, cx: &mut Context<Self>) {
+        self.invoke(json!({"type": "wherePill", "do": "look"}), cx);
     }
 
     /// The branch half was pressed: the list is read again from gxserver and opens when the answer
