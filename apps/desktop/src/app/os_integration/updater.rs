@@ -37,6 +37,12 @@ use crate::windows_updater;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::sync::atomic::Ordering;
 
+/// The user asked while a check ran that shows nothing, such as the one at the start: the tray's
+/// Update opens Ghostex and asks right then. That check then answers them.
+#[cfg(target_os = "windows")]
+static ASKED_DURING_CHECK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Settings > Updates > Checking for updates > Ghostex: `None` for Only on Check now.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn ghostex_update_check_interval() -> Option<std::time::Duration> {
@@ -452,6 +458,9 @@ impl GhostexGpuiApp {
         interactive: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        if interactive && self.update_checking {
+            ASKED_DURING_CHECK.store(true, Ordering::Release);
+        }
         if self.update_checking || self.update_downloading {
             return;
         }
@@ -466,20 +475,22 @@ impl GhostexGpuiApp {
                     updater
                         .check_for_updates()
                         .map_err(|error| error.to_string())
-                        .map(|check| match check {
+                        .map(|check| {
                             // A version this computer went back from waits for a newer one,
                             // unless the user asks (go_back/mod.rs).
-                            windows_updater::WindowsUpdateCheck::UpdateAvailable(update)
-                                if !interactive && crate::go_back::skipped(update.version()) =>
-                            {
-                                windows_updater::WindowsUpdateCheck::NoUpdateAvailable
-                            }
-                            check => check,
+                            let skipped = matches!(&check, windows_updater::WindowsUpdateCheck::UpdateAvailable(update)
+                                if crate::go_back::skipped(update.version()));
+                            (check, skipped)
                         })
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.update_checking = false;
+                let interactive = ASKED_DURING_CHECK.swap(false, Ordering::AcqRel) || interactive;
+                let result = result.map(|(check, skipped)| match skipped && !interactive {
+                    true => windows_updater::WindowsUpdateCheck::NoUpdateAvailable,
+                    false => check,
+                });
                 match result {
                     Ok(windows_updater::WindowsUpdateCheck::UpdateAvailable(update)) => {
                         let ready_update = this
@@ -538,13 +549,15 @@ impl GhostexGpuiApp {
                             );
                         }
                     }
-                    Err(_) if !interactive => {
+                    Err(_) => {
+                        // Whoever started the check, a phone or Auto-update too, hears that it ended.
                         super::app_update_remote_control::note_update_check_finished();
                         super::app_update_remote_control::note_remote_install_failed(
                             "Could not check for updates on this computer.",
                         );
-                    }
-                    Err(_) => {
+                        if !interactive {
+                            return;
+                        }
                         this.upsert_gpui_app_toast(
                             GpuiAppToast {
                                 copy_text: None,
