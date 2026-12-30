@@ -67,24 +67,107 @@ struct LateRewindFailure {
     title: String,
     detail: String,
     detected_at: String,
+    paused_any: bool,
 }
 
 type LateFailureMap = Mutex<HashMap<(String, String), LateRewindFailure>>;
+type LateFailureGenMap = Mutex<HashMap<(String, String), u64>>;
 
 static LATE_REWIND_FAILURES: std::sync::LazyLock<LateFailureMap> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static LATE_REWIND_FAILURE_GENERATIONS: std::sync::LazyLock<LateFailureGenMap> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn record_late_failure(project_id: &str, session_id: &str, title: String, detail: String) {
+/// Monotonic per-session counter incremented whenever a detached rewind fails late, BEFORE
+/// pausing queued messages or withdrawing in-flight sends. Used by queue delivery and composer
+/// sends to detect a late failure that landed while a delivery or enqueue was racing it.
+pub(crate) fn late_failure_generation(project_id: &str, session_id: &str) -> u64 {
+    LATE_REWIND_FAILURE_GENERATIONS
+        .lock()
+        .ok()
+        .and_then(|map| {
+            map.get(&(project_id.to_string(), session_id.to_string()))
+                .copied()
+        })
+        .unwrap_or(0)
+}
+
+fn bump_late_failure_generation(project_id: &str, session_id: &str) {
+    let mut map = LATE_REWIND_FAILURE_GENERATIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let entry = map
+        .entry((project_id.to_string(), session_id.to_string()))
+        .or_insert(0);
+    *entry = entry.saturating_add(1);
+}
+
+fn record_late_failure(
+    project_id: &str,
+    session_id: &str,
+    title: String,
+    detail: String,
+) -> String {
+    let detected_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     if let Ok(mut map) = LATE_REWIND_FAILURES.lock() {
         map.insert(
             (project_id.to_string(), session_id.to_string()),
             LateRewindFailure {
                 title,
                 detail,
-                detected_at: chrono::Utc::now()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                detected_at: detected_at.clone(),
+                paused_any: false,
             },
         );
+    }
+    detected_at
+}
+
+fn update_late_failure_after_pause(
+    project_id: &str,
+    session_id: &str,
+    detected_at: &str,
+    base_error: &str,
+    paused_count: usize,
+    pause_failed: bool,
+) {
+    if let Ok(mut map) = LATE_REWIND_FAILURES.lock() {
+        let key = (project_id.to_string(), session_id.to_string());
+        if let Some(entry) = map.get_mut(&key) {
+            if entry.detected_at != detected_at {
+                return;
+            }
+            let paused_any = entry.paused_any || paused_count > 0;
+            entry.paused_any = paused_any;
+            entry.detail = if pause_failed {
+                format!(
+                    "{base_error} Queued messages could not all be paused and may go out. Check the chat before sending more."
+                )
+            } else if paused_any {
+                format!(
+                    "{base_error} Queued messages were paused so nothing was sent before you check."
+                )
+            } else {
+                base_error.to_string()
+            };
+        }
+    }
+}
+
+/// Notes that a racing queued or in-flight message was paused for the active late rewind failure
+/// so the failure card tells the user queued messages were paused.
+pub(crate) fn note_late_failure_paused(project_id: &str, session_id: &str) {
+    if let Ok(mut map) = LATE_REWIND_FAILURES.lock() {
+        let key = (project_id.to_string(), session_id.to_string());
+        if let Some(entry) = map.get_mut(&key) {
+            entry.paused_any = true;
+            if !entry.detail.contains("Queued messages") {
+                entry.detail = format!(
+                    "{} Queued messages were paused so nothing was sent before you check.",
+                    entry.detail
+                );
+            }
+        }
     }
 }
 
@@ -151,16 +234,18 @@ async fn pause_queued_for_late_failure(
     }
 
     // While `RewindInFlightGuard` is still held, wait for any in-flight `sending` row to settle
-    // back to `queued` (every delivery attempt sees `rewind_in_flight() == true` -> `agentBusy`,
-    // keeping `paused = 1`), then pause once more for anything enqueued during the wait.
+    // without ever marking a `sending` row paused (a message already handed over must never show
+    // as paused while going out; one that hasn't been handed over yet aborts on the bumped
+    // `late_failure_generation` / `rewind_in_flight` / `withdraw_unwanted` and flips atomically
+    // from `sending` to `queued` + `paused = 1`). Pause any newly queued rows during the wait.
     let wait_started = std::time::Instant::now();
     let mut settled = false;
     while wait_started.elapsed() < Duration::from_secs(3) {
-        let paths = paths.clone();
+        let paths_check = paths.clone();
         let pid = project_id.to_string();
         let sid = session_id.to_string();
         let still_sending = tokio::task::spawn_blocking(move || {
-            open_gxserver_database(&paths).ok().and_then(|db| {
+            open_gxserver_database(&paths_check).ok().and_then(|db| {
                 crate::session_chat_queue::has_sending_prompts_for_session(&db, &pid, &sid).ok()
             })
         })
@@ -170,6 +255,9 @@ async fn pause_queued_for_late_failure(
         if still_sending == Some(false) {
             settled = true;
             break;
+        }
+        if let Ok(n) = try_pause(paths, project_id, session_id, 1).await {
+            total_paused += n;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -259,6 +347,7 @@ pub(super) async fn rewind(
         let session_id = target.session_id.clone();
         let outcome =
             run_detached_rewind(&task_state, target, &task_message_id, &task_agent, label).await;
+        let succeeded = outcome.is_ok();
         let sender = task_responder
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -268,29 +357,28 @@ pub(super) async fn rewind(
             None => Some(outcome),
         };
         if let Some(Err(error)) = undelivered {
-            // The HTTP caller already returned in-progress (or disconnected): pause any messages
-            // queued or currently being retried during the rewind BEFORE `_guard` drops so nothing
-            // sends into the un-rewound chat, and surface the reason in the chat.
-            let (paused_count, pause_failed) =
-                pause_queued_for_late_failure(&task_state.paths, &project_id, &session_id).await;
-            let detail = if pause_failed {
-                format!(
-                    "{} Queued messages could not all be paused and may go out. Check the chat before sending more.",
-                    error.message
-                )
-            } else if paused_count > 0 {
-                format!(
-                    "{} Queued messages were paused so nothing was sent before you check.",
-                    error.message
-                )
-            } else {
-                error.message.clone()
-            };
-            record_late_failure(
+            // The HTTP caller already returned in-progress (or disconnected): bump the failure
+            // generation and withdraw any unpicked channel sends BEFORE pausing queued rows and
+            // waiting for `sending` rows to settle (all while `_guard` is still held) so nothing
+            // sends into the un-rewound chat and nothing actively being handed over is shown as
+            // paused.
+            bump_late_failure_generation(&project_id, &session_id);
+            let detected_at = record_late_failure(
                 &project_id,
                 &session_id,
                 format!("{label} couldn't go back"),
-                detail,
+                error.message.clone(),
+            );
+            crate::pi_chat_channel::withdraw_unwanted(&project_id, &session_id);
+            let (paused_count, pause_failed) =
+                pause_queued_for_late_failure(&task_state.paths, &project_id, &session_id).await;
+            update_late_failure_after_pause(
+                &project_id,
+                &session_id,
+                &detected_at,
+                &error.message,
+                paused_count,
+                pause_failed,
             );
             crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
                 &task_state,
@@ -328,6 +416,10 @@ pub(super) async fn rewind(
                 }),
                 Some(error.message),
             );
+        }
+        drop(_guard);
+        if succeeded {
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
         }
     });
 

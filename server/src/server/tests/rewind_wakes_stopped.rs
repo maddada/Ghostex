@@ -800,6 +800,10 @@ async fn late_rewind_failure_pauses_queued_messages_and_shows_notice_without_sen
 
     let sent_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
     let sent_clone = sent_prompts.clone();
+    let rewind_seen = Arc::new(tokio::sync::Notify::new());
+    let rewind_seen_host = rewind_seen.clone();
+    let allow_fail = Arc::new(tokio::sync::Notify::new());
+    let allow_fail_host = allow_fail.clone();
     let host_state = chat.state.clone();
     let host_project = chat.project.clone();
     let host_session = chat.session.clone();
@@ -844,7 +848,8 @@ async fn late_rewind_failure_pauses_queued_messages_and_shows_notice_without_sen
             };
             for command in answer["commands"].as_array().cloned().unwrap_or_default() {
                 if command["kind"] == "rewind" {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    rewind_seen_host.notify_one();
+                    allow_fail_host.notified().await;
                     let ack = json!({
                         "action": "ack",
                         "sessionRef": reference,
@@ -920,6 +925,14 @@ async fn late_rewind_failure_pauses_queued_messages_and_shows_notice_without_sen
         .unwrap();
     }
     queue::kick_session_chat_queue();
+    // Wait until the host actually holds the rewind command (and give the scheduler a moment to
+    // tick while the rewind is in flight) before failing the rewind so load never makes the host
+    // fail before enqueue commits.
+    tokio::time::timeout(Duration::from_secs(5), rewind_seen.notified())
+        .await
+        .expect("host must receive rewind command");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    allow_fail.notify_one();
 
     for _ in 0..80 {
         if !crate::session_chat_rewind::rewind_in_flight(&chat.project, &chat.session) {
@@ -1009,6 +1022,10 @@ async fn late_rewind_failure_pauses_sending_row_and_never_reaches_host() {
 
     let sent_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
     let sent_clone = sent_prompts.clone();
+    let rewind_seen = Arc::new(tokio::sync::Notify::new());
+    let rewind_seen_host = rewind_seen.clone();
+    let allow_fail = Arc::new(tokio::sync::Notify::new());
+    let allow_fail_host = allow_fail.clone();
     let host_state = chat.state.clone();
     let host_project = chat.project.clone();
     let host_session = chat.session.clone();
@@ -1053,7 +1070,8 @@ async fn late_rewind_failure_pauses_sending_row_and_never_reaches_host() {
             };
             for command in answer["commands"].as_array().cloned().unwrap_or_default() {
                 if command["kind"] == "rewind" {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    rewind_seen_host.notify_one();
+                    allow_fail_host.notified().await;
                     let ack = json!({
                         "action": "ack",
                         "sessionRef": reference,
@@ -1091,6 +1109,8 @@ async fn late_rewind_failure_pauses_sending_row_and_never_reaches_host() {
         }
     });
 
+    let failure_gen_before =
+        crate::session_chat_rewind::native::late_failure_generation(&chat.project, &chat.session);
     let (status, payload) = chat.rewind("u2").await;
     test_response_wait::clear(&chat.project, &chat.session);
     assert!(status.is_success(), "{status} {payload}");
@@ -1116,43 +1136,62 @@ async fn late_rewind_failure_pauses_sending_row_and_never_reaches_host() {
         prompt.id
     };
 
-    // Simulate `deliver_session_chat_queued_prompt` returning the row to `queued` on `agentBusy`
-    // 200 ms AFTER the late-failure handler marks it `paused = 1` (while `RewindInFlightGuard` is
-    // still waiting for `sending` rows to settle!).
-    let settle_paths = chat.state.paths.clone();
-    let settle_project = chat.project.clone();
-    let settle_session = chat.session.clone();
-    let settle_prompt = prompt_id.clone();
-    let guard_was_still_held = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let guard_flag = guard_was_still_held.clone();
-    let settler = tokio::spawn(async move {
-        for _ in 0..100 {
-            let is_paused = {
-                let db = open_gxserver_database(&settle_paths).unwrap();
-                db.query_row(
-                    "SELECT paused FROM session_chat_queued_prompts WHERE promptId = ?1",
-                    rusqlite::params![settle_prompt],
-                    |row| row.get::<_, bool>(0),
-                )
-                .unwrap_or(false)
-            };
-            if is_paused {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+    tokio::time::timeout(Duration::from_secs(5), rewind_seen.notified())
+        .await
+        .expect("host must receive rewind command");
+    allow_fail.notify_one();
+
+    // Wait until the late-failure handler starts waiting for `sending` to settle, then verify:
+    // 1) `RewindInFlightGuard` stays held while the row is `sending`,
+    // 2) the `sending` row is NEVER marked or shown as paused while still `sending`, and
+    // 3) once the delivery aborts back to `queued`, the late-failure handler pauses it before
+    //    dropping the guard.
+    for _ in 0..100 {
+        if crate::session_chat_rewind::native::late_failure_generation(&chat.project, &chat.session)
+            != failure_gen_before
+        {
+            break;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        guard_flag.store(
-            crate::session_chat_rewind::rewind_in_flight(&settle_project, &settle_session),
-            Ordering::SeqCst,
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_ne!(
+        crate::session_chat_rewind::native::late_failure_generation(&chat.project, &chat.session),
+        failure_gen_before,
+        "late failure generation must advance before pausing"
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        crate::session_chat_rewind::rewind_in_flight(&chat.project, &chat.session),
+        "RewindInFlightGuard must stay held while a sending row is still settling"
+    );
+    {
+        let db = open_gxserver_database(&chat.state.paths).unwrap();
+        let db_paused: bool = db
+            .query_row(
+                "SELECT paused FROM session_chat_queued_prompts WHERE promptId = ?1",
+                rusqlite::params![prompt_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            !db_paused,
+            "a sending row must never be marked paused while still sending"
         );
-        let db = open_gxserver_database(&settle_paths).unwrap();
+        let snap = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+            &db,
+            &chat.project,
+            &chat.session,
+        );
+        assert_eq!(snap.queue.len(), 1);
+        assert!(!snap.queue[0].paused);
+        assert_ne!(snap.queue[0].wait_label.as_deref(), Some("Paused"));
+        // Simulate the delivery returning the row to `queued` after seeing `rewind_in_flight`.
         db.execute(
             "UPDATE session_chat_queued_prompts SET state = 'queued', errorMessage = NULL WHERE promptId = ?1 AND state = 'sending'",
-            rusqlite::params![settle_prompt],
+            rusqlite::params![prompt_id],
         )
         .unwrap();
-    });
+    }
 
     for _ in 0..120 {
         if !crate::session_chat_rewind::rewind_in_flight(&chat.project, &chat.session) {
@@ -1160,11 +1199,10 @@ async fn late_rewind_failure_pauses_sending_row_and_never_reaches_host() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    settler.await.unwrap();
-    assert!(
-        guard_was_still_held.load(Ordering::SeqCst),
-        "RewindInFlightGuard must stay held until the sending row settles back to queued"
-    );
+    assert!(!crate::session_chat_rewind::rewind_in_flight(
+        &chat.project,
+        &chat.session
+    ));
 
     // Start the real queue runtime after the guard drops and verify the paused row never sends.
     let (stop_tx, stop_rx) = tokio::sync::broadcast::channel(1);
