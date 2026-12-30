@@ -1119,11 +1119,12 @@ pub(crate) fn sync_empryo_transcript_mirror_for_path(mirror_path: &Path) {
     };
     if let Ok(mut state) = state_lock.lock() {
         sync_mirror(mirror_path, &mut state);
-    }
+    };
 }
 
 /// The turn the mirror's followed tab is running, as of its last sync.
 pub(crate) fn empryo_turn_in_flight(mirror_path: &Path) -> Option<EmpryoInFlight> {
     let state_lock = mirror_state(mirror_path, false)?;
-    state_lock.lock().ok()?.in_flight.clone()
+    let in_flight = state_lock.lock().ok()?.in_flight.clone();
+    in_flight
 }

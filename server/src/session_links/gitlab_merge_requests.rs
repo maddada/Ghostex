@@ -363,17 +363,17 @@ fn run_glab_keeping_errors(args: &[&str]) -> Result<String, String> {
         .env("NO_COLOR", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null());
-    let output = match crate::platform::process_run::run_bounded(
+    let output = match crate::platform::process::run_bounded(
         command,
-        crate::platform::process_run::RunLimits {
+        crate::platform::process::RunLimits {
             timeout: ACTION_TIMEOUT,
             stdin: None,
-            stdout: crate::platform::process_run::Keep::Head(4 * 1024 * 1024),
-            stderr: crate::platform::process_run::Keep::Head(256 * 1024),
+            stdout: crate::platform::process::Keep::Head(4 * 1024 * 1024),
+            stderr: crate::platform::process::Keep::Head(256 * 1024),
         },
     ) {
         Ok(output) => output,
-        Err(crate::platform::process_run::Unfinished::Start(error)) => {
+        Err(crate::platform::process::Unfinished::Start(error)) => {
             return Err(format!("Could not run glab: {error}"));
         }
         Err(_) => return Err("glab took too long to answer.".to_string()),

@@ -1043,7 +1043,7 @@ fn index_worker_queue() -> &'static IndexQueue {
     static QUEUE: std::sync::OnceLock<IndexQueue> = std::sync::OnceLock::new();
     QUEUE.get_or_init(|| {
         let pair = std::sync::Arc::new((
-            std::sync::Mutex::new(std::collections::VecDeque::new()),
+            std::sync::Mutex::new(std::collections::VecDeque::<IndexJob>::new()),
             std::sync::Condvar::new(),
         ));
         // Bounded background pool prevents a 2,000-thread spawn storm when opening a large coordinator.
@@ -1067,11 +1067,19 @@ fn index_worker_queue() -> &'static IndexQueue {
                     };
                     let (state, project_id, session_id) = job;
                     let _guard = InFlightGuard((project_id.clone(), session_id.clone()));
-                    crate::session_chat_open_questions::index_only(
-                        &state,
-                        &project_id,
-                        &session_id,
-                    );
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        crate::session_chat_open_questions::index_only(
+                            &state,
+                            &project_id,
+                            &session_id,
+                        );
+                    }))
+                    .is_err()
+                    {
+                        eprintln!(
+                            "[gxserver] Resource index worker panicked for {project_id}/{session_id}"
+                        );
+                    }
                 });
         }
         pair

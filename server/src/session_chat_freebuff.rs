@@ -98,6 +98,21 @@ fn messages_path_for_chat(id: &str, supplied: Option<&Path>) -> Option<PathBuf> 
         })
 }
 
+fn sync_freebuff_mirror_entry(
+    mirror: &mut Mirror,
+    path: &Path,
+    after_read: impl FnOnce(),
+) -> Option<()> {
+    let stamp = messages_stamp(&mirror.messages);
+    if stamp.is_some() && stamp == mirror.synced && path.is_file() {
+        return Some(());
+    }
+    sync_mirror(&mirror.messages, path)?;
+    after_read();
+    mirror.synced = stamp;
+    Some(())
+}
+
 pub(crate) fn resolve_freebuff_chat_transcript_path(
     id: &str,
     supplied: Option<&Path>,
@@ -119,12 +134,7 @@ pub(crate) fn resolve_freebuff_chat_transcript_path(
         mirror.messages = messages;
         mirror.synced = None;
     }
-    let stamp = messages_stamp(&mirror.messages);
-    if stamp.is_some() && stamp == mirror.synced && path.is_file() {
-        return Some(path);
-    }
-    sync_mirror(&mirror.messages, &path)?;
-    mirror.synced = messages_stamp(&mirror.messages).or(stamp);
+    sync_freebuff_mirror_entry(&mut mirror, &path, || {})?;
     Some(path)
 }
 
@@ -135,11 +145,7 @@ pub(crate) fn sync_freebuff_transcript_mirror_for_path(path: &Path) {
     let Ok(mut mirror) = entry.lock() else {
         return;
     };
-    let stamp = messages_stamp(&mirror.messages);
-    if stamp.is_some() && stamp == mirror.synced && path.is_file() {
-        return;
-    }
-    mirror.synced = sync_mirror(&mirror.messages, path).and(stamp);
+    let _ = sync_freebuff_mirror_entry(&mut mirror, path, || {});
 }
 
 /// How long a Freebuff CLI may take to start after its session row is created.
@@ -471,4 +477,40 @@ fn sync_mirror(messages_path: &Path, path: &Path) -> Option<()> {
         }
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_written_between_read_and_stamp_appears_on_next_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let messages = dir.path().join(MESSAGES_FILE);
+        let path = dir.path().join("mirror.jsonl");
+        let first = json!([
+            {"id": "ai-1760000000001", "variant": "ai", "content": "first reply", "isComplete": true}
+        ]);
+        let second = json!([
+            {"id": "ai-1760000000001", "variant": "ai", "content": "first reply", "isComplete": true},
+            {"id": "ai-1760000000002", "variant": "ai", "content": "late reply", "isComplete": true}
+        ]);
+        fs::write(&messages, first.to_string()).unwrap();
+        let mut mirror = Mirror {
+            messages: messages.clone(),
+            synced: None,
+        };
+        sync_freebuff_mirror_entry(&mut mirror, &path, || {
+            fs::write(&messages, second.to_string()).unwrap();
+        })
+        .unwrap();
+        let after_first = fs::read_to_string(&path).unwrap();
+        assert!(after_first.contains("first reply"));
+        assert!(!after_first.contains("late reply"));
+        // Next sync must pick up the message written between the first read and storing the stamp.
+        sync_freebuff_mirror_entry(&mut mirror, &path, || {}).unwrap();
+        let after_second = fs::read_to_string(&path).unwrap();
+        assert!(after_second.contains("late reply"));
+        assert_eq!(mirror.synced, messages_stamp(&messages));
+    }
 }

@@ -16,7 +16,7 @@ use std::{
     time::SystemTime,
 };
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct SqliteStamp {
     db_len: u64,
     db_modified: Option<SystemTime>,
@@ -25,8 +25,6 @@ struct SqliteStamp {
     wal_modified: Option<SystemTime>,
     wal_header: [u8; 32],
     wal_tail: [u8; 24],
-    shm_len: u64,
-    shm_modified: Option<SystemTime>,
     shm_header: [u8; 48],
 }
 
@@ -65,9 +63,10 @@ fn read_tail<const N: usize>(path: &Path, len: u64) -> [u8; N] {
     buf
 }
 
-/// Captures SQLite's db change counter plus `-wal`/`-shm` lengths, mtimes, headers, and WAL tail
-/// so unchanged ZCode sessions skip full SQLite `message`/`part` scans while still catching WAL
-/// commits and same-size in-place updates.
+/// Captures SQLite's db change counter plus `-wal` length/mtime/header/tail and `-shm`'s 48-byte
+/// WAL-index header (omitting `-shm` length/mtime, which read connections can touch) so unchanged
+/// ZCode sessions skip full SQLite `message`/`part` scans while still catching WAL commits and
+/// same-size in-place updates.
 fn sqlite_stamp(db: &Path) -> Option<SqliteStamp> {
     let db_meta = fs::metadata(db).ok()?;
     let db_len = db_meta.len();
@@ -87,10 +86,7 @@ fn sqlite_stamp(db: &Path) -> Option<SqliteStamp> {
         Err(_) => (0, None, [0u8; 32], [0u8; 24]),
     };
     let shm = sibling_path(db, "-shm");
-    let (shm_len, shm_modified, shm_header) = match fs::metadata(&shm) {
-        Ok(meta) => (meta.len(), meta.modified().ok(), read_prefix::<48>(&shm, 0)),
-        Err(_) => (0, None, [0u8; 48]),
-    };
+    let shm_header = read_prefix::<48>(&shm, 0);
     Some(SqliteStamp {
         db_len,
         db_modified,
@@ -99,8 +95,6 @@ fn sqlite_stamp(db: &Path) -> Option<SqliteStamp> {
         wal_modified,
         wal_header,
         wal_tail,
-        shm_len,
-        shm_modified,
         shm_header,
     })
 }
@@ -161,6 +155,22 @@ pub(crate) fn zcode_database_path(supplied: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| home.join(".zcode/cli/db/db.sqlite"))
 }
 
+fn sync_zcode_mirror_entry(
+    mirror: &mut ZcodeMirror,
+    id: &str,
+    path: &Path,
+    after_read: impl FnOnce(),
+) -> Option<()> {
+    let stamp = sqlite_stamp(&mirror.db);
+    if stamp.is_some() && stamp == mirror.stamp && path.is_file() {
+        return Some(());
+    }
+    sync_mirror(&mirror.db, id, path)?;
+    after_read();
+    mirror.stamp = stamp;
+    Some(())
+}
+
 pub(crate) fn resolve_zcode_chat_transcript_path(
     id: &str,
     supplied: Option<&Path>,
@@ -178,12 +188,7 @@ pub(crate) fn resolve_zcode_chat_transcript_path(
         .join(format!("{id}.jsonl"));
     let entry = mirror_entry(&path, Some(&db))?;
     let mut mirror = entry.lock().ok()?;
-    let stamp = sqlite_stamp(&mirror.db);
-    if stamp.is_some() && stamp == mirror.stamp && path.is_file() {
-        return Some(path);
-    }
-    sync_mirror(&mirror.db, id, &path)?;
-    mirror.stamp = sqlite_stamp(&mirror.db).or(stamp);
+    sync_zcode_mirror_entry(&mut mirror, id, &path, || {})?;
     Some(path)
 }
 
@@ -194,14 +199,8 @@ pub(crate) fn sync_zcode_transcript_mirror_for_path(path: &Path) {
     let Ok(mut mirror) = entry.lock() else {
         return;
     };
-    let stamp = sqlite_stamp(&mirror.db);
-    if stamp.is_some() && stamp == mirror.stamp && path.is_file() {
-        return;
-    }
     if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
-        if sync_mirror(&mirror.db, id, path).is_some() {
-            mirror.stamp = sqlite_stamp(&mirror.db).or(stamp);
-        }
+        let _ = sync_zcode_mirror_entry(&mut mirror, id, path, || {});
     }
 }
 
@@ -424,5 +423,46 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
         assert!(sync_mirror(&db, "sess_missing", &path).is_none());
         assert!(!is_safe_zcode_session_id("sess_../../escape"));
+    }
+
+    #[test]
+    fn row_written_between_read_and_stamp_appears_on_next_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("db.sqlite");
+        let path = dir.path().join("sess_stamp_race.jsonl");
+        let connection = Connection::open(&db).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE session(id TEXT);
+                 CREATE TABLE message(id TEXT, session_id TEXT, data TEXT, time_created INTEGER, sequence INTEGER);
+                 CREATE TABLE part(id TEXT, message_id TEXT, session_id TEXT, data TEXT, time_created INTEGER, sequence INTEGER);
+                 INSERT INTO session VALUES('sess_stamp_race');
+                 INSERT INTO message VALUES('m1','sess_stamp_race','{\"role\":\"assistant\"}',1,0);
+                 INSERT INTO part VALUES('p1','m1','sess_stamp_race','{\"type\":\"text\",\"text\":\"first\"}',1,0);",
+            )
+            .unwrap();
+        let mut mirror = ZcodeMirror {
+            db: db.clone(),
+            stamp: None,
+        };
+        sync_zcode_mirror_entry(&mut mirror, "sess_stamp_race", &path, || {
+            connection
+                .execute_batch(
+                    "INSERT INTO message VALUES('m2','sess_stamp_race','{\"role\":\"assistant\"}',2,1);
+                     INSERT INTO part VALUES('p2','m2','sess_stamp_race','{\"type\":\"text\",\"text\":\"late-reply\"}',2,1);",
+                )
+                .unwrap();
+        })
+        .unwrap();
+        let after_first = fs::read_to_string(&path).unwrap();
+        assert!(after_first.contains("first"));
+        assert!(!after_first.contains("late-reply"));
+        // Next sync must notice the write that landed between the first read and storing the stamp.
+        sync_zcode_mirror_entry(&mut mirror, "sess_stamp_race", &path, || {}).unwrap();
+        let after_second = fs::read_to_string(&path).unwrap();
+        assert!(after_second.contains("late-reply"));
+        assert!(mirror.stamp.is_some());
+        assert_eq!(mirror.stamp, sqlite_stamp(&db));
     }
 }

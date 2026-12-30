@@ -59,17 +59,17 @@ pub(crate) fn run_gh_keeping_errors(cwd: Option<&str>, args: &[&str]) -> Result<
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    let output = match crate::platform::process_run::run_bounded(
+    let output = match crate::platform::process::run_bounded(
         command,
-        crate::platform::process_run::RunLimits {
+        crate::platform::process::RunLimits {
             timeout: ACTION_TIMEOUT,
             stdin: None,
-            stdout: crate::platform::process_run::Keep::Head(4 * 1024 * 1024),
-            stderr: crate::platform::process_run::Keep::Head(256 * 1024),
+            stdout: crate::platform::process::Keep::Head(4 * 1024 * 1024),
+            stderr: crate::platform::process::Keep::Head(256 * 1024),
         },
     ) {
         Ok(output) => output,
-        Err(crate::platform::process_run::Unfinished::Start(error)) => {
+        Err(crate::platform::process::Unfinished::Start(error)) => {
             return Err(format!("Could not run gh: {error}"));
         }
         Err(_) => return Err("gh took too long to answer.".to_string()),
