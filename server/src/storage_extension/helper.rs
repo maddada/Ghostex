@@ -3,6 +3,8 @@
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use ghostex_gx_protocol::storage_component::{
     RemoveRequest, RemoveResult, ScanProgress, ScanRequest, ScanResult, SizesRequest, SizesResult,
@@ -12,6 +14,15 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::server::AppState;
+
+/// Maximum silence from `ghostex-storage` between progress/result lines before killing it so a
+/// hung scanner cannot hold `storage_extension::cleanup::RUNNING` indefinitely.
+fn idle_timeout_for(verb: &str) -> Duration {
+    match verb {
+        "sizes" => Duration::from_secs(60),
+        _ => Duration::from_secs(5 * 60),
+    }
+}
 
 /// Runs `verb` with `request` (blocking), calling `progress` for each progress line, and returns the
 /// result line's payload.
@@ -38,10 +49,28 @@ fn run<T: DeserializeOwned>(
         .stdout
         .take()
         .ok_or_else(|| "The disk scanner gave no output.".to_string())?;
+    let (tx, rx) = mpsc::channel::<String>();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let idle_timeout = idle_timeout_for(verb);
     let mut answer: Option<Result<T, String>> = None;
-    for line in BufReader::new(stdout).lines() {
-        let Ok(line) = line else {
-            break;
+    let mut timed_out = false;
+    loop {
+        let line = match rx.recv_timeout(idle_timeout) {
+            Ok(line) => line,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                timed_out = true;
+                break;
+            }
         };
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -70,7 +99,28 @@ fn run<T: DeserializeOwned>(
             _ => {}
         }
     }
-    let _ = child.wait();
+    drop(rx);
+    if timed_out {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = reader.join();
+        return Err("The disk scanner timed out without answering.".to_string());
+    }
+    let finish_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) if std::time::Instant::now() < finish_deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+    let _ = reader.join();
     answer.unwrap_or_else(|| Err("The disk scanner stopped without an answer.".to_string()))
 }
 

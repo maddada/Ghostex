@@ -9,36 +9,53 @@ fn attributes(account: &str) -> [(&'static str, &str); 2] {
     [("application", SERVICE), ("ghostex-key", account)]
 }
 
+const KEYRING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
 pub(crate) fn read_secret(account: &str) -> Result<Option<Vec<u8>>, KeyError> {
-    let store = |error: oo7::Error| KeyError::KeyStore(error.to_string());
-    futures::executor::block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(store)?;
-        keyring.unlock().await.map_err(store)?;
-        for item in keyring
-            .search_items(&attributes(account))
-            .await
-            .map_err(store)?
-        {
-            item.unlock().await.map_err(store)?;
-            let secret = item.secret().await.map_err(store)?;
-            if !secret.is_empty() {
-                return Ok(Some(secret.to_vec()));
+    let account = account.to_string();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let store = |error: oo7::Error| KeyError::KeyStore(error.to_string());
+        let result = futures::executor::block_on(async {
+            let keyring = oo7::Keyring::new().await.map_err(store)?;
+            keyring.unlock().await.map_err(store)?;
+            for item in keyring
+                .search_items(&attributes(&account))
+                .await
+                .map_err(store)?
+            {
+                item.unlock().await.map_err(store)?;
+                let secret = item.secret().await.map_err(store)?;
+                if !secret.is_empty() {
+                    return Ok(Some(secret.to_vec()));
+                }
             }
-        }
-        Ok(None)
-    })
+            Ok(None)
+        });
+        let _ = tx.send(result);
+    });
+    rx.recv_timeout(KEYRING_TIMEOUT)
+        .unwrap_or_else(|_| Err(KeyError::KeyStore("Keyring did not answer in time.".into())))
 }
 
 pub(crate) fn write_secret(account: &str, secret: &[u8]) -> Result<(), KeyError> {
-    let store = |error: oo7::Error| KeyError::KeyStore(error.to_string());
-    futures::executor::block_on(async {
-        let keyring = oo7::Keyring::new().await.map_err(store)?;
-        keyring.unlock().await.map_err(store)?;
-        keyring
-            .create_item("Ghostex key", &attributes(account), secret, true)
-            .await
-            .map_err(store)
-    })
+    let account = account.to_string();
+    let secret = secret.to_vec();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let store = |error: oo7::Error| KeyError::KeyStore(error.to_string());
+        let result = futures::executor::block_on(async {
+            let keyring = oo7::Keyring::new().await.map_err(store)?;
+            keyring.unlock().await.map_err(store)?;
+            keyring
+                .create_item("Ghostex key", &attributes(&account), &secret, true)
+                .await
+                .map_err(store)
+        });
+        let _ = tx.send(result);
+    });
+    rx.recv_timeout(KEYRING_TIMEOUT)
+        .unwrap_or_else(|_| Err(KeyError::KeyStore("Keyring did not answer in time.".into())))
 }
 
 /*

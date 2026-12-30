@@ -285,20 +285,26 @@ mod macos {
 
         /// CDXC:Zmx 2026-11-14 WHY: macOS can refuse to run zmx from the clone while it runs the same bytes from the app: on 2026-11-14 a source build signed with an Apple Development certificate (not notarized) ran from /Applications, but from the clone the kernel logged "ASP: Security policy would not allow process" and the process waited in dyld forever, so every new session's launchd job hung, never registered, and the app showed "Couldn't open this terminal". Only running it tells, so the clone's `zmx version` must finish once per installed zmx before daemons run from it; one that macOS holds is killed and daemons run from the app as before this clone existed.
         pub(super) fn runs(&self, host_zmx: &Path) -> bool {
-            let mut verdicts = RUN_CHECKS
+            if let Some(&cached) = RUN_CHECKS
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *verdicts.entry(self.key.clone()).or_insert_with(|| {
-                let runs = runs_within(host_zmx, RUN_CHECK_TIMEOUT);
-                if !runs {
-                    eprintln!(
-                        "[gxserver] session daemons run from {} because macOS did not let its copy's zmx run within {} s",
-                        self.app.display(),
-                        RUN_CHECK_TIMEOUT.as_secs()
-                    );
-                }
-                runs
-            })
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&self.key)
+            {
+                return cached;
+            }
+            let runs = runs_within(host_zmx, RUN_CHECK_TIMEOUT);
+            if !runs {
+                eprintln!(
+                    "[gxserver] session daemons run from {} because macOS did not let its copy's zmx run within {} s",
+                    self.app.display(),
+                    RUN_CHECK_TIMEOUT.as_secs()
+                );
+            }
+            RUN_CHECKS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(self.key.clone(), runs);
+            runs
         }
     }
 
@@ -340,16 +346,23 @@ mod macos {
 
     const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
+    const LSREGISTER_TIMEOUT: Duration = Duration::from_secs(15);
+
     /// Best-effort `lsregister -u` for a clone that is about to be deleted or already is, so no
     /// entry for a missing app stays in LaunchServices. Returns whether the entry is gone; `-10814`
     /// (`kLSApplicationNotFoundErr`) means there was none.
     fn unregister_bundle(app_path: &Path) -> bool {
-        match Command::new(LSREGISTER)
-            .arg("-u")
-            .arg(app_path)
-            .stdin(Stdio::null())
-            .output()
-        {
+        let mut command = Command::new(LSREGISTER);
+        command.arg("-u").arg(app_path);
+        match crate::platform::process::run_bounded(
+            command,
+            crate::platform::process::RunLimits {
+                timeout: LSREGISTER_TIMEOUT,
+                stdin: None,
+                stdout: crate::platform::process::Keep::Head(64 * 1024),
+                stderr: crate::platform::process::Keep::Head(64 * 1024),
+            },
+        ) {
             Ok(output) if output.status.success() => true,
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
@@ -372,7 +385,7 @@ mod macos {
             }
             Err(error) => {
                 eprintln!(
-                    "[gxserver] failed to run lsregister -u {}: {error}",
+                    "[gxserver] failed to run lsregister -u {}: {error:?}",
                     app_path.display()
                 );
                 false
@@ -417,12 +430,17 @@ mod macos {
         if marker.exists() || !root.is_dir() {
             return;
         }
-        let Ok(output) = Command::new(LSREGISTER)
-            .args(["-dump", "Bundle"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-        else {
+        let mut command = Command::new(LSREGISTER);
+        command.args(["-dump", "Bundle"]);
+        let Ok(output) = crate::platform::process::run_bounded(
+            command,
+            crate::platform::process::RunLimits {
+                timeout: LSREGISTER_TIMEOUT,
+                stdin: None,
+                stdout: crate::platform::process::Keep::Head(16 * 1024 * 1024),
+                stderr: crate::platform::process::Keep::Head(0),
+            },
+        ) else {
             return;
         };
         if !output.status.success() {
@@ -461,33 +479,52 @@ mod macos {
     /// Removes every copy but `current` that no running program was started from, and partial copies left by an ended gxserver.
     /// Unregisters each copy (both of its bundles) from LaunchServices before deleting it. A copy whose entries could not all be removed stays for the next cleanup, because nothing looks for an entry again once its folder is gone. Partial copies were never registered, so they always go.
     pub(super) fn remove_unused(root: &Path, current: Option<&str>) {
-        let _guard = CLONE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let Ok(entries) = fs::read_dir(root) else {
-            return;
+        // Snapshot candidate directories without holding `CLONE_LOCK` across `lsregister -u` or
+        // recursive directory removal so concurrent session starts do not stall behind cleanup.
+        let candidates: Vec<(String, PathBuf, bool)> = {
+            let _guard = CLONE_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let Ok(entries) = fs::read_dir(root) else {
+                return;
+            };
+            let running: Vec<PathBuf> = crate::setup::running_executable_paths()
+                .into_iter()
+                .map(|exe| fs::canonicalize(&exe).unwrap_or(exe))
+                .collect();
+            let own_partial_suffix = format!(".partial-{}", std::process::id());
+            let mut candidates = Vec::new();
+            for entry in entries.flatten() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if Some(name.as_str()) == current
+                    || name.ends_with(&own_partial_suffix)
+                    || is_recently_issued(&name)
+                {
+                    continue;
+                }
+                let path = fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path());
+                if running.iter().any(|exe| exe.starts_with(&path)) {
+                    continue;
+                }
+                let is_partial = name.contains(".partial-");
+                candidates.push((name, path, is_partial));
+            }
+            candidates
         };
-        let running: Vec<PathBuf> = crate::setup::running_executable_paths()
-            .into_iter()
-            .map(|exe| fs::canonicalize(&exe).unwrap_or(exe))
-            .collect();
-        let own_partial_suffix = format!(".partial-{}", std::process::id());
-        for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        for (name, path, is_partial) in candidates {
+            if !is_partial && !unregister_host_dir_bundles(&path) {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if Some(name.as_str()) == current
-                || name.ends_with(&own_partial_suffix)
-                || is_recently_issued(&name)
-            {
-                continue;
-            }
-            let path = fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path());
-            if running.iter().any(|exe| exe.starts_with(&path)) {
-                continue;
-            }
-            if name.contains(".partial-") || unregister_host_dir_bundles(&path) {
+            let still_unused = {
+                let _guard = CLONE_LOCK
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                !is_recently_issued(&name)
+            };
+            if still_unused {
                 let _ = fs::remove_dir_all(&path);
             }
         }

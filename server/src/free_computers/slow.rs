@@ -207,33 +207,38 @@ fn hosted_session(command: &str) -> Option<String> {
 
 #[cfg(unix)]
 fn ps() -> Option<Vec<(u32, u32, String)>> {
-    std::process::Command::new("ps")
-        .args(["-axww", "-o", "pid=,ppid=,args="])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| {
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .filter_map(|line| {
-                    let line = line.trim_start();
-                    let (pid, rest) = line.split_once(char::is_whitespace)?;
-                    let (parent, command) = rest.trim_start().split_once(char::is_whitespace)?;
-                    // Only the first words matter; a session's start script is thousands of lines.
-                    let command = command.chars().take(400).collect();
-                    Some((pid.parse().ok()?, parent.parse().ok()?, command))
-                })
-                .collect()
-        })
+    let mut command = std::process::Command::new("ps");
+    command.args(["-axww", "-o", "pid=,ppid=,args="]);
+    let output = crate::platform::process::run_bounded(
+        command,
+        crate::platform::process::RunLimits {
+            timeout: std::time::Duration::from_secs(5),
+            stdin: None,
+            stdout: crate::platform::process::Keep::Head(4 * 1024 * 1024),
+            stderr: crate::platform::process::Keep::Head(0),
+        },
+    )
+    .ok()?;
+    output.status.success().then(|| {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim_start();
+                let (pid, rest) = line.split_once(char::is_whitespace)?;
+                let (parent, command) = rest.trim_start().split_once(char::is_whitespace)?;
+                // Only the first words matter; a session's start script is thousands of lines.
+                let command = command.chars().take(400).collect();
+                Some((pid.parse().ok()?, parent.parse().ok()?, command))
+            })
+            .collect()
+    })
 }
 
 #[cfg(target_os = "linux")]
 mod os {
     use std::collections::{BTreeSet, HashMap};
     use std::path::Path;
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
     use super::Tree;
 
@@ -269,21 +274,27 @@ mod os {
         _trees: &HashMap<String, Tree>,
     ) -> Option<Vec<String>> {
         let pattern = format!("{}*", unit(own).trim_end_matches(".scope"));
-        Command::new("systemctl")
+        let mut command = Command::new("systemctl");
+        command
             .args(["--user", "list-units", "--type=scope", "--state=active"])
-            .args(["--plain", "--no-legend", "--no-pager", &pattern])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .lines()
-                    .filter_map(|line| line.split_whitespace().next())
-                    .map(str::to_string)
-                    .collect()
-            })
+            .args(["--plain", "--no-legend", "--no-pager", &pattern]);
+        let output = crate::platform::process::run_bounded(
+            command,
+            crate::platform::process::RunLimits {
+                timeout: std::time::Duration::from_secs(5),
+                stdin: None,
+                stdout: crate::platform::process::Keep::Head(512 * 1024),
+                stderr: crate::platform::process::Keep::Head(0),
+            },
+        )
+        .ok()?;
+        output.status.success().then(|| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_string)
+                .collect()
+        })
     }
 
     /// A gxserver an agent of slowed work started sits in that work's scope, and so would every
@@ -324,13 +335,18 @@ mod os {
     }
 
     fn quiet(program: &str, args: &[String]) -> bool {
-        Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        let mut command = Command::new(program);
+        command.args(args);
+        crate::platform::process::run_bounded(
+            command,
+            crate::platform::process::RunLimits {
+                timeout: std::time::Duration::from_secs(5),
+                stdin: None,
+                stdout: crate::platform::process::Keep::Head(0),
+                stderr: crate::platform::process::Keep::Head(0),
+            },
+        )
+        .is_ok_and(|output| output.status.success())
     }
 
     fn manager(method: &str, signature: &str, args: Vec<String>) -> bool {
@@ -390,13 +406,19 @@ mod os {
 
     /// False when it has to be tried again.
     pub(super) fn normal(unit: &str) -> bool {
-        let state = Command::new("systemctl")
-            .args(["--user", "is-active", "--quiet", unit])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .ok()
-            .and_then(|status| status.code());
+        let mut command = Command::new("systemctl");
+        command.args(["--user", "is-active", "--quiet", unit]);
+        let state = crate::platform::process::run_bounded(
+            command,
+            crate::platform::process::RunLimits {
+                timeout: std::time::Duration::from_secs(5),
+                stdin: None,
+                stdout: crate::platform::process::Keep::Head(0),
+                stderr: crate::platform::process::Keep::Head(0),
+            },
+        )
+        .ok()
+        .and_then(|output| output.status.code());
         match state {
             Some(0) => weigh(unit, 100),
             // It ended, or systemd doesn't know it.
