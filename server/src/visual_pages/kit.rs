@@ -278,7 +278,7 @@ gx-example{display:flex;flex-direction:column;min-width:0;border:1px solid var(-
 .gx-example-bar>.gx-example-restart{margin-left:auto;height:28px;background:transparent;border-color:transparent;color:var(--gx-muted)}
 .gx-example-bar>.gx-example-restart:hover{color:var(--gx-fg);background:color-mix(in srgb,var(--gx-fg) 6%,transparent)}
 .gx-figure{display:flex;flex-direction:column;gap:10px}
-.gx-figure>img{display:block;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--gx-line)}
+.gx-figure>img{display:block;box-sizing:border-box;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--gx-line)}
 .gx-figure figcaption{font-size:13px;line-height:1.5;color:var(--gx-muted)}
 .gx-frame{max-width:100%;overflow-x:auto;padding-bottom:4px}
 /* A mockup narrower than its frame sits in the middle; one that is wider starts at the left edge and scrolls. */

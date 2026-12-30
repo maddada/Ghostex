@@ -433,7 +433,11 @@ fn push_page_reference(
 ) {
     let raw = &html[span.clone()];
     let written = raw.trim();
-    if written.is_empty() || written.len() > IMAGE_PATH_MAX_BYTES {
+    // A picture already kept beside the page (parts/media.rs) has its address here, not a path.
+    if written.is_empty()
+        || written.len() > IMAGE_PATH_MAX_BYTES
+        || super::videos::inside::is_film_address(written)
+    {
         return;
     }
     let start = span.start + (raw.len() - raw.trim_start().len());

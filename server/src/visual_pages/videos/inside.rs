@@ -221,7 +221,7 @@ pub(in crate::visual_pages) fn pictures_inside(
 
 /// Whether `address` is a recording kept beside a page, also as a page read through a connected
 /// computer names it (`/linked/<computer>/visual/video/…`).
-fn is_film_address(address: &str) -> bool {
+pub(in crate::visual_pages) fn is_film_address(address: &str) -> bool {
     use super::super::computer;
     let path = address
         .strip_prefix(computer::PREFIX)

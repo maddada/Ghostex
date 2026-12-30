@@ -20,6 +20,9 @@ use serde_json::Value;
 use crate::ghostex_cli::rpc::{CliError, CliResult};
 use crate::visual_pages::{inline_markdown, render_status_page, StatusPage};
 
+/// What every page written here has in its head.
+const GENERATOR: &str = "content=\"ghostex visual build\"";
+
 const BUILD_HELP: &str = "Usage: ghostex visual build <spec.json> [--out page.html]
        ghostex visual build --example [status]
 
@@ -185,8 +188,7 @@ pub fn build_command(args: &[String]) -> CliResult<()> {
     let spec = read_spec(&text, &spec_path)?;
     let html = build_page(&spec, &spec_folder(&spec_path)).map_err(CliError::Other)?;
     let out = out.unwrap_or_else(|| spec_path.with_extension("html"));
-    fs::write(&out, html)
-        .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
+    write_page(&out, &html)?;
     println!("Wrote {}", out.display());
     if let Some(note) = context_picture_note(&spec) {
         println!("{note}");
@@ -196,6 +198,25 @@ pub fn build_command(args: &[String]) -> CliResult<()> {
         shell_word(&out.display().to_string())
     );
     Ok(())
+}
+
+/// Writes a page beside its spec, over the one written there before, never over a file of the agent's
+/// own: a drawing called like the spec (`plan.json` and `plan.html`) would be lost, and go into the
+/// next page as a page inside itself.
+fn write_page(out: &Path, html: &str) -> CliResult<()> {
+    let own = out.is_file()
+        && fs::read(out).is_ok_and(|bytes| {
+            let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+            !bytes.is_empty() && !head.contains(GENERATOR)
+        });
+    if own {
+        return Err(CliError::Other(format!(
+            "{} is a file of your own, and the page would be written over it. Give the spec another name than your drawing, such as page.json.",
+            out.display()
+        )));
+    }
+    fs::write(out, html)
+        .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))
 }
 
 fn read_spec(text: &str, path: &Path) -> CliResult<Value> {
@@ -231,8 +252,7 @@ pub(crate) fn page_of_spec(file: &str) -> CliResult<Option<PathBuf>> {
     let spec = read_spec(&text, &path)?;
     let html = build_page(&spec, &spec_folder(&path)).map_err(CliError::Other)?;
     let out = path.with_extension("html");
-    fs::write(&out, html)
-        .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
+    write_page(&out, &html)?;
     Ok(Some(out))
 }
 
@@ -1220,6 +1240,32 @@ fn attr(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_page_is_never_written_over_a_drawing_with_the_same_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        fs::write(at("plan.html"), "<p>my drawing</p>").unwrap();
+        let list = json!({ "title": "A plan to look at", "parts": [{ "canvas": { "html": "plan.html" } }] });
+        fs::write(at("plan.json"), list.to_string()).unwrap();
+        let refused = page_of_spec(at("plan.json").to_str().unwrap()).unwrap_err();
+        assert!(
+            refused.to_string().contains("a file of your own"),
+            "{refused}"
+        );
+        assert_eq!(
+            fs::read_to_string(at("plan.html")).unwrap(),
+            "<p>my drawing</p>"
+        );
+        // Under another name it is written, and written again after a change.
+        fs::write(at("page.json"), list.to_string()).unwrap();
+        for _ in 0..2 {
+            let page = page_of_spec(at("page.json").to_str().unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(fs::read_to_string(page).unwrap().contains("my drawing"));
+        }
+    }
 
     fn spec(pick_a: Value, pick_b: Option<Value>) -> Value {
         let mut second = json!({ "heading": "One long page", "text": "All in one list." });

@@ -74,13 +74,14 @@ fn cards(draw: &mut Draw, value: &Value) -> Drawn {
     let mut html = String::new();
     for card in cards {
         html.push_str("<div class=\"gx-card\">");
-        if let Some(word) = field(card, "tag") {
-            html.push_str(&tag(&word, field(card, "tone").as_deref())?);
-        }
+        // The title first, so that the titles of a row stand in one line with or without a tag.
         html.push_str(&format!(
             "<h3>{}</h3>",
             esc(&need(card, "title", "the card's title")?)
         ));
+        if let Some(word) = field(card, "tag") {
+            html.push_str(&tag(&word, field(card, "tone").as_deref())?);
+        }
         for text in field_lines(card, "what") {
             html.push_str(&format!("<p>{}</p>", line(&text)));
         }

@@ -25,7 +25,10 @@ use crate::visual_pages::{
 /// skip flag always records a real explanation.
 const MIN_SKIP_REASON_CHARS: usize = 10;
 
-/// `ghostex show <file.html> [--title <text>] [--json]`: repairs safe mechanical slips, runs the
+/// Stands in every page made of ready-made parts (visual_pages/parts/page.rs).
+const PARTS_MARK: &str = "<!--gx-parts-->";
+
+/// `ghostex show <page.json|file.html> [--title <text>] [--json]`: repairs safe mechanical slips, runs the
 /// full six-size check before publishing, publishes a self-contained HTML page through gxserver,
 /// and prints the ```visual block that shows it as a card in the chat.
 ///
@@ -140,7 +143,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     };
     let Some(file) = file.as_ref() else {
         return Err(CliError::Other(
-            "show needs an HTML file: ghostex show <file.html> [--title <text>] [--json]"
+            "show needs a file: ghostex show <page.json|file.html> [--title <text>] [--json]"
                 .to_string(),
         ));
     };
@@ -256,6 +259,12 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         overlap_hints,
         ..
     } = gate;
+    // How the parts fold on a narrow screen is theirs to do well: the agent has nothing to clean up there.
+    let phone = if page.html.contains(PARTS_MARK) {
+        Vec::new()
+    } else {
+        phone
+    };
     // Read from the page's HTML (works for local and `--computer` remote pages alike).
     let media = if skip_gate {
         Vec::new()
@@ -845,7 +854,7 @@ fn old_layout_hint(current_layout: bool) -> Option<String> {
 /// CDXC:LivePages 2026-12-30 DECISION:
 /// User (Q3799): "discourage building by hand unless really necessary".
 fn by_hand_hint(html: &str) -> Option<String> {
-    let made = ["<!--gx-parts-->", "name=\"generator\"", "data-gx-app"];
+    let made = [PARTS_MARK, "name=\"generator\"", "data-gx-app"];
     (!made.iter().any(|mark| html.contains(mark))).then(|| {
         "Note: you wrote this page's HTML yourself. Nearly every page can be made of ready-made parts, which fit a phone by themselves and get later repairs; a drawing of your own goes into a `canvas`. Start the next one with `ghostex visual parts`.".to_string()
     })

@@ -297,6 +297,40 @@ fn a_gallerys_pictures_stay_beside_the_page_and_outlive_the_agents_folder() {
 }
 
 #[test]
+fn every_part_with_a_large_picture_can_be_published() {
+    use crate::visual_pages::shared;
+    let folder = folder();
+    for (name, seed) in [
+        ("one.png", 1),
+        ("two.png", 2),
+        ("three.png", 3),
+        ("four.png", 4),
+    ] {
+        large(folder.path(), name, seed);
+    }
+    let stored = published(
+        &spec(json!([
+            { "picture": "one.png", "caption": "Below it" },
+            { "before_after": ["one.png", "two.png"] },
+            { "marks": { "picture": "three.png", "marks": [[10, 10, "Here"]] } },
+            { "device": { "picture": "four.png" } },
+            { "options": { "ask": "Which?", "choices": [
+                { "title": "A", "picture": "one.png" }, { "title": "B", "picture": "two.png" }] } },
+        ])),
+        folder.path(),
+    );
+    let today = page::today(&stored).unwrap();
+    assert_eq!(shared::page_picture_links(&today).len(), 4);
+    // Published again from its own copy, where the files are gone.
+    folder.close().unwrap();
+    let again = prepare_page(&stored, Path::new("/nowhere")).unwrap().html;
+    assert_eq!(
+        shared::page_picture_links(&page::today(&again).unwrap()).len(),
+        4
+    );
+}
+
+#[test]
 fn pictures_get_smaller_when_a_file_has_no_room_and_go_last_of_all() {
     use crate::visual_pages::videos::inside::{local_film, pictures_inside};
     let folder = folder();
