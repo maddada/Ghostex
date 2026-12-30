@@ -527,6 +527,11 @@ pub fn handle_with_ids(
         | ActionKind::DismissThreadCard => {
             crate::extras::inbox_actions::press(state, action, context, &mut next_request_id)
         }
+        // Only what the document carries changes (inbox_search.rs).
+        ActionKind::InboxSearch => {
+            state.extras.panels.inbox_search = flag(action, "open");
+            Vec::new()
+        }
         ActionKind::InboxReview => {
             crate::extras::inbox_review::handle(state, &action.params, next_request_id())
         }

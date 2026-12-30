@@ -176,6 +176,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) picture_preview_task: Option<(String, gpui::Task<()>)>,
     /// The Inbox rows held in place while the pointer is over its list (inbox_hold.rs).
     pub(in crate::app::native_chat) inbox_hold: Option<super::inbox_hold::InboxHold>,
+    /// The search in the Inbox's header, while open (inbox_search.rs).
+    pub(in crate::app::native_chat) inbox_search: Option<super::inbox_search::InboxSearch>,
     /// What the Inbox lists (work_cards/dock_lists.rs).
     pub(in crate::app::native_chat) dock_lists: super::super::work_cards::KeptLists,
     /// The height the Inbox's list was last drawn at, for `keep_inbox_height`.

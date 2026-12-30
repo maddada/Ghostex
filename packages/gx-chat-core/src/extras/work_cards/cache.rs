@@ -312,6 +312,7 @@ pub struct DockInputs {
     being_built_reading: Option<String>,
     being_built_dropped: std::collections::BTreeSet<String>,
     being_built_restarted: std::collections::BTreeSet<String>,
+    inbox_search: bool,
     inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
     last_mark_all_read: Option<crate::state::MarkAllReadUndo>,
     taken_back_notice: Option<crate::state::TakenBackNotice>,
@@ -392,6 +393,7 @@ impl DockInputs {
             being_built_reading: p.being_built.reading.clone(),
             being_built_dropped: p.being_built.dropped.clone(),
             being_built_restarted: p.being_built.restarted.clone(),
+            inbox_search: p.inbox_search,
             inbox_catch_up: p.inbox_catch_up.clone(),
             last_mark_all_read: p.last_mark_all_read.clone(),
             taken_back_notice: p.taken_back_notice.clone(),
@@ -464,6 +466,7 @@ impl DockInputs {
             being_built_reading,
             being_built_dropped,
             being_built_restarted,
+            inbox_search,
             inbox_catch_up,
             last_mark_all_read,
             taken_back_notice,
@@ -546,6 +549,7 @@ impl DockInputs {
             || *being_built_reading != p.being_built.reading
             || *being_built_dropped != p.being_built.dropped
             || *being_built_restarted != p.being_built.restarted
+            || *inbox_search != p.inbox_search
             || *inbox_catch_up != p.inbox_catch_up
             || *last_mark_all_read != p.last_mark_all_read
             || *taken_back_notice != p.taken_back_notice

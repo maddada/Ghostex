@@ -34,6 +34,7 @@ const RECENT_UNDO: RowKind = 11;
 const BUILT: RowKind = 12;
 const BUILT_TAG: RowKind = 13;
 pub(in crate::app::native_chat) const CATCH_UP: RowKind = 14;
+pub(in crate::app::native_chat) const SEARCH: RowKind = 15;
 
 /// A list of the dock's (`workDock`).
 #[derive(Clone, Copy)]

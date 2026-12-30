@@ -623,7 +623,8 @@ impl NativeChatView {
         if let Some(row) = recent.filter(|row| text(row, "kind") == "finished") {
             return Some(super::work_cards::recent_row_look(row));
         }
-        ["rows", "snoozed", "recent", "done"]
+        // `older` holds what the Inbox's search finds past Recent's day (inbox_search.rs).
+        ["rows", "snoozed", "recent", "done", "older"]
             .into_iter()
             .flat_map(|list| dock[list].as_array().into_iter().flatten())
             .chain(dock["statuses"]["rows"].as_array().into_iter().flatten())

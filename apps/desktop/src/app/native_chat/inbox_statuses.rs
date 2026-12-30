@@ -598,7 +598,7 @@ impl NativeChatView {
 
     /// Opens a Review row the way its button or a press on it does, and tells the core it was
     /// opened: it stays in Review, dimmed, until its button (Approve by then) is pressed.
-    fn open_review_row(
+    pub(super) fn open_review_row(
         &mut self,
         row: &Value,
         command: Value,

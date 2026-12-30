@@ -413,6 +413,10 @@ pub struct Document {
     /// The dock above a coordinator's chat box (`extras::work_cards::dock`): `{cards, line}`, or
     /// `null` for a chat with no work. Family f.
     pub work_dock: Tri<SharedValue>,
+    /// Every form and Live page this chat had, by when it was settled, for the Inbox's search
+    /// (`extras::inbox_search`): only while that is open. Family f.
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub inbox_past: Tri<SharedValue>,
     /// How each ask settled in the last hour went, by dock row key
     /// (`extras::work_cards::settled_asks`): `"answered"` or `"withdrawn"`. Family f.
     pub work_asks_settled: Tri<Value>,

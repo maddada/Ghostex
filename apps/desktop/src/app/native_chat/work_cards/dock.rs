@@ -140,7 +140,8 @@ impl NativeChatView {
             || !lists.snoozed.is_empty()
             || !lists.recent.is_empty()
             || lists.being_built.is_object()
-            || dock["catchUp"].is_object();
+            || dock["catchUp"].is_object()
+            || self.board.inbox_search.is_some();
         // Beside the docked Work panel a dock with nothing of its own left goes away: its bar's
         // counts are the panel's.
         if !has_dock_content && (!board.is_object() || beside_panel) {
@@ -161,6 +162,10 @@ impl NativeChatView {
         let collapsible = has_dock_content;
         let hidden_in_core = self.effective_dock_hidden();
         let open = collapsible && !hidden_in_core && (!folded_for_room || self.board.dock_peeked);
+        if !open {
+            // Its field and what it found are in the open Inbox.
+            self.close_inbox_search(cx);
+        }
         // Collapsing or opening, the rows ease their height and fade as the chat's other folds do
         // (disclosure_motion.rs, its timing and the reduced motion setting), the chevron turning
         // with them; the bar and the chat box under the dock follow its height.
@@ -227,12 +232,14 @@ impl NativeChatView {
                 Some(height) if queued > 0.0 => height.min(most - queued),
                 _ => most - queued,
             };
+            let searched = self.inbox_search_height(list_height, s);
             let list_frame = div()
                 .id("work-dock-rows")
                 .w_full()
                 .min_w_0()
                 .min_h_0()
                 .max_h(px(list_height))
+                .when_some(searched, |frame, height| frame.h(px(height)))
                 .overflow_y_scroll()
                 .track_scroll(&self.board.dock_scroll)
                 .on_scroll({
@@ -395,8 +402,14 @@ impl NativeChatView {
             list = list.child(self.board.dock_opened.content_end(&self.board.dock_scroll));
             // What is kept is the height of what the list holds, so a low pane still cuts it.
             let kept = kept.map(|height| height.min(list_height) - 2.0 * DOCK_LIST_PAD * s);
-            let list = list_frame
-                .child(list.when_some(kept, |list, height| list.min_h(px(height.max(0.0)))));
+            // What the search found stands in the list's place, at the same height.
+            let list = self
+                .inbox_search_results(searched, p, cx)
+                .unwrap_or_else(|| {
+                    list_frame
+                        .child(list.when_some(kept, |list, height| list.min_h(px(height.max(0.0)))))
+                        .into_any_element()
+                });
             let list_height = self.board.inbox_list_height.clone();
             let held = div()
                 .id("work-dock-list-hold")

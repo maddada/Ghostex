@@ -194,7 +194,9 @@ pub(super) fn send(
         return Vec::new();
     }
     let dock = super::work_cards::dock(state, context);
-    let row = (dock["recent"].as_array().into_iter().flatten())
+    let row = ["recent", "older"]
+        .into_iter()
+        .flat_map(|list| dock[list].as_array().into_iter().flatten())
         .find(|row| text(row, "key") == key && row["origin"].is_object());
     let change = op == "change";
     let Some(row) = row else {

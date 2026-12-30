@@ -104,6 +104,17 @@ impl NativeChatView {
             _ => "in progress",
         };
         let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
+        let bar_width = match self.board.dock_width.get() {
+            width if width > 0.0 => width,
+            _ => DOCK_ROW_WIDTH_GUESS,
+        };
+        // The search's button, or its field while it is open (inbox_search.rs).
+        let searching = open && self.board.inbox_search.is_some();
+        let search_width = if searching {
+            super::inbox_search::field_width(bar_width)
+        } else {
+            22.0
+        };
         let fold_all = (open.then(|| self.work_dock_fold_all_button(lists, p, cx))).flatten();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
         let catch_up = catch_up_button(&self.snapshot["workDock"], beside_panel);
@@ -143,7 +154,10 @@ impl NativeChatView {
             .unwrap_or_default();
         // "Can't reach <computer>", when it was last heard from and Retry take their own room, so the words beside the
         // counts go before the computer's name is cut.
-        let status_width = if computer.is_object() {
+        let status_width = if searching {
+            // The field takes its room from the status, which keeps its mark.
+            super::inbox_search::STATUS_WIDTH
+        } else if computer.is_object() {
             let retry = if computer["busy"] == true { 0.0 } else { 56.0 };
             let seen = ghostex_i18n::tr_sent(&text(&computer, "age"));
             let seen = if computer["busy"] == true
@@ -165,10 +179,8 @@ impl NativeChatView {
         } else {
             24.0 + dock_text_width("Worked for 59m 59s", bar_font, p, cx) + 12.0
         };
-        let room = match self.board.dock_width.get() {
-            width if width > 0.0 => width,
-            _ => DOCK_ROW_WIDTH_GUESS,
-        } - 12.0
+        let room = bar_width
+            - 12.0
             - STRIP_PAD_X
             - HEAD_GAP
             - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
@@ -183,6 +195,7 @@ impl NativeChatView {
                 0.0
             }
             - catch_up_width
+            - (search_width + HEAD_GAP)
             - status_width;
         let chip_width = |number: String, word: Option<&str>| {
             HEAD_CHIP_PAD * 2.0
@@ -435,6 +448,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(HEAD_GAP * s))
+                    .child(self.work_dock_search(searching, search_width, p, cx))
                     .child(inbox_badge)
                     .children(marks),
             )
@@ -483,6 +497,7 @@ impl NativeChatView {
                         return;
                     }
                     if open {
+                        this.close_inbox_search(cx);
                         this.set_optimistic_dock_hidden(true, cx);
                         return;
                     }

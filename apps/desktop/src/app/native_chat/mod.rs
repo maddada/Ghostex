@@ -95,6 +95,7 @@ pub(crate) use inbox_catch_up::low_room;
 pub(crate) use inbox_catch_up::seats;
 mod inbox_hold;
 mod inbox_pings;
+mod inbox_search;
 mod inbox_statuses;
 pub(crate) mod item_sender;
 pub(crate) mod steady_list;

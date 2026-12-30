@@ -501,7 +501,7 @@ pub(super) struct RowLabelFind {
 
 /// The find highlight behind each occurrence and the stronger one behind the selected occurrence:
 /// a browser find's yellow and orange, kept translucent so the text stays readable on either theme.
-fn search_highlight_colors(p: &ChatAppearance) -> (gpui::Hsla, gpui::Hsla) {
+pub(super) fn search_highlight_colors(p: &ChatAppearance) -> (gpui::Hsla, gpui::Hsla) {
     let yellow = gpui::Hsla::from(gpui::rgb(0xfacc15));
     let orange = gpui::Hsla::from(gpui::rgb(0xf97316));
     if p.light {
