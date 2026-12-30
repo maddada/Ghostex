@@ -433,6 +433,17 @@ impl IslandsStage {
         self.announce(cx);
     }
 
+    /// Opens it right of `by` and goes there, with both whole in view when there is room.
+    pub(super) fn open_with(&mut self, content: Content, by: ContentId, cx: &mut Context<Self>) {
+        self.held = None;
+        self.catch_up();
+        self.scene.open_beside(content, Some(by), true);
+        self.scene.show_with(content.id, by);
+        self.note_change();
+        self.nudge(cx);
+        self.announce(cx);
+    }
+
     /// Puts it in a tab right behind the one of `by`.
     pub(super) fn open_tab_behind(
         &mut self,

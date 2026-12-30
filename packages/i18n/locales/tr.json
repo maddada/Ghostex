@@ -4534,6 +4534,7 @@
   "Hover buttons also in context menu": "Üzerine gelince görünen düğmeler bağlam menüsünde de",
   "How Automatic works": "Otomatik nasıl çalışır",
   "How Autopilot answers": "Otomatik pilotun yanıt verme şekli",
+  "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "Botlar modunun görünümü ve çalışması: proje görselleri, Canlı sayfaların nerede açılacağı ve sessiz projelerin ne zaman arşivleneceği.",
   "How Ghostex follows each agent": "Ghostex her ajanı nasıl izler",
   "How Ghostex reaches GitHub to download language files, Collab, the Easy Connect helper and extensions.": "Ghostex'in dil dosyalarını, Collab'ı, Kolay Bağlan yardımcısını ve eklentileri indirmek için GitHub'a nasıl ulaştığı.",
   "How Ghostex works": "Ghostex nasıl çalışır",
@@ -13101,5 +13102,8 @@
   "~{words} words": "~{words} kelime",
   "~{words} words · Inheriting default": "~{words} kelime · Varsayılan devralınıyor",
   "~{words} words · {characters} chars": "~{words} kelime · {characters} karakter",
-  " repo. Reviewed and tested by @maddada.": " (@maddada tarafından incelendi ve test edildi)."
+  " repo. Reviewed and tested by @maddada.": " (@maddada tarafından incelendi ve test edildi).",
+  "{chat} opened {view}": "{chat}, {view} görünümünü açtı",
+  "An agent opened {view}": "Bir ajan {view} görünümünü açtı",
+  "{view} opened its view": "{view} kendi görünümünü açtı"
 }

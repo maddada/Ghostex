@@ -1305,7 +1305,8 @@ fn tick_computer(
             }
             match read {
                 Some(read) => {
-                    crate::coordinators::remote_thread_read_arrived(state, &key, Some(read));
+                    let works = observation == RemoteObservation::Working;
+                    crate::coordinators::remote_thread_read_arrived(state, &key, Some(read), works);
                 }
                 // A failed read keeps the card it last showed (remote_relay.rs `HOLD_MS`); one
                 // that never answered is an older computer.
@@ -1318,7 +1319,8 @@ fn tick_computer(
                 RemoteObservation::Waiting | RemoteObservation::Idle
             )
         {
-            crate::coordinators::remote_thread_read_arrived(state, &key, None);
+            let works = observation == RemoteObservation::Working;
+            crate::coordinators::remote_thread_read_arrived(state, &key, None, works);
         }
         if delivering {
             continue;

@@ -4535,6 +4535,7 @@
   "Hover buttons also in context menu": "Кнопки при наведении также в контекстном меню",
   "How Automatic works": "Как работает «Автоматически»",
   "How Autopilot answers": "Как отвечает Автопилот",
+  "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "Внешний вид и работа режима «Боты»: картинки проектов, где открываются страницы Live и когда неактивные проекты отправляются в архив.",
   "How Ghostex follows each agent": "Как Ghostex следит за каждым агентом",
   "How Ghostex reaches GitHub to download language files, Collab, the Easy Connect helper and extensions.": "Как Ghostex подключается к GitHub, чтобы скачивать языковые файлы, Collab, помощник Easy Connect и расширения.",
   "How Ghostex works": "Как работает Ghostex",
@@ -13103,5 +13104,8 @@
   "~{words} words": "Слов: ~{words}",
   "~{words} words · Inheriting default": "Слов: ~{words} · Наследует значение по умолчанию",
   "~{words} words · {characters} chars": "Слов: ~{words} · Символов: {characters}",
-  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada."
+  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada.",
+  "{chat} opened {view}": "Чат «{chat}» открыл {view}",
+  "An agent opened {view}": "Агент открыл {view}",
+  "{view} opened its view": "{view}: расширение открыло свой вид"
 }

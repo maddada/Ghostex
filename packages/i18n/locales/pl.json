@@ -4533,6 +4533,7 @@
   "Hover buttons also in context menu": "Przyciski po najechaniu także w menu kontekstowym",
   "How Automatic works": "Jak działa Automatycznie",
   "How Autopilot answers": "Jak odpowiada Autopilot",
+  "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "Wygląd i działanie trybu Boty: obrazki projektów, miejsce otwierania stron Live i czas archiwizowania cichych projektów.",
   "How Ghostex follows each agent": "Jak Ghostex śledzi każdego agenta",
   "How Ghostex reaches GitHub to download language files, Collab, the Easy Connect helper and extensions.": "Jak Ghostex łączy się z GitHubem, aby pobierać pliki języków, Collab, pomocnika Easy Connect i rozszerzenia.",
   "How Ghostex works": "Jak działa Ghostex",
@@ -13101,5 +13102,8 @@
   "~{words} words": "Słowa: ~{words}",
   "~{words} words · Inheriting default": "Słowa: ~{words} · Dziedziczy domyślne",
   "~{words} words · {characters} chars": "Słowa: ~{words} · Znaki: {characters}",
-  " repo. Reviewed and tested by @maddada.": " (repozytorium). Sprawdzone i przetestowane przez @maddada."
+  " repo. Reviewed and tested by @maddada.": " (repozytorium). Sprawdzone i przetestowane przez @maddada.",
+  "{chat} opened {view}": "{chat} otwiera {view}",
+  "An agent opened {view}": "Agent otwiera {view}",
+  "{view} opened its view": "{view} otwiera swój widok"
 }

@@ -14,7 +14,7 @@ pub(crate) use shell::AirFrame;
 
 use super::model::SettingsTabId;
 
-/// When a quiet project goes under Archived (`gxAirArchiveAfter`), also on Gx Air's card.
+/// When a quiet project goes under Archived (`gxAirArchiveAfter`), also on Settings > Bots mode.
 pub(crate) const ARCHIVE_CHOICES: [(&str, &str); 6] = [
     ("After 1 day", "1"),
     ("After 3 days", "3"),

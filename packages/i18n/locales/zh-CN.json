@@ -4537,6 +4537,7 @@
   "Hover buttons also in context menu": "悬停按钮也显示在上下文菜单中",
   "How Automatic works": "“自动”如何工作",
   "How Autopilot answers": "自动驾驶如何回答",
+  "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "机器人模式的外观和行为：项目图片、实时页面的打开位置，以及何时归档不活跃的项目。",
   "How Ghostex follows each agent": "Ghostex 如何跟踪每个智能体",
   "How Ghostex reaches GitHub to download language files, Collab, the Easy Connect helper and extensions.": "Ghostex 如何连接 GitHub，以下载语言文件、Collab、Easy Connect 辅助程序和扩展。",
   "How Ghostex works": "Ghostex 如何工作",
@@ -13106,5 +13107,8 @@
   "~{words} words": "约 {words} 词",
   "~{words} words · Inheriting default": "约 {words} 词 · 继承默认",
   "~{words} words · {characters} chars": "约 {words} 词 · {characters} 个字符",
-  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。"
+  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。",
+  "{chat} opened {view}": "{chat} 打开了 {view}",
+  "An agent opened {view}": "智能体打开了 {view}",
+  "{view} opened its view": "{view} 打开了自己的视图"
 }
