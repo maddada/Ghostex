@@ -318,12 +318,15 @@ fn way_rows(
         cx,
     );
     let own = state["way"] == "own";
-    let way = if state.is_null() {
+    let way = if tab.outside_apps.unread {
+        "Unknown"
+    } else if state.is_null() {
         "…"
+    } else if state["opening"] == true {
+        // Also the first time, before it counts as on.
+        "Opening the address…"
     } else if !on {
         if none { "None yet" } else { "Closed" }
-    } else if state["opening"] == true {
-        "Opening the address…"
     } else if own {
         text(state, "ownAddress")
     } else {
