@@ -145,9 +145,15 @@ pub struct FrameSlot {
     /// The latest GPU frame could not be drawn, so the page shows an old picture or none
     /// (`note_lost_frame`).
     lost: AtomicBool,
+    /// Unpremultiply Chromium's premultiplied BGRA pixels on CPU paints so GPUI's straight-alpha
+    /// polychrome sprite shader composites translucent pages without double-darkening.
+    unpremultiply_cpu: AtomicBool,
 }
 
 impl FrameSlot {
+    pub fn set_unpremultiply_cpu(&self, enabled: bool) {
+        self.unpremultiply_cpu.store(enabled, Ordering::Release);
+    }
     fn state(&self) -> std::sync::MutexGuard<'_, SlotState> {
         self.state
             .lock()
@@ -307,16 +313,17 @@ impl FrameSlot {
             self.pushed.fetch_add(1, Ordering::Relaxed);
             self.note_drawn(width, height);
         }
+        let unpremultiply = self.unpremultiply_cpu.load(Ordering::Acquire);
         let should_wake = {
             let mut state = self.state();
             if type_ == PaintElementType::VIEW {
-                state.paint_view(dirty_rects, buffer, width, height);
+                state.paint_view(dirty_rects, buffer, width, height, unpremultiply);
                 state.latest_is_gpu = false;
                 state.fresh = true;
                 true
             } else if state.popup.is_some() {
                 self.pushed.fetch_add(1, Ordering::Relaxed);
-                state.paint_popup(buffer, width, height);
+                state.paint_popup(buffer, width, height, unpremultiply);
                 state.latest_is_gpu = false;
                 state.fresh = true;
                 true
@@ -446,7 +453,14 @@ impl SlotState {
         }
     }
 
-    fn paint_view(&mut self, dirty_rects: Option<&[Rect]>, buffer: &[u8], width: u32, height: u32) {
+    fn paint_view(
+        &mut self,
+        dirty_rects: Option<&[Rect]>,
+        buffer: &[u8],
+        width: u32,
+        height: u32,
+        unpremultiply: bool,
+    ) {
         let len = width as usize * height as usize * 4;
         let same_size = self
             .cpu
@@ -470,11 +484,17 @@ impl SlotState {
             let target = Arc::make_mut(view_only);
             for rect in &rects {
                 copy_rect(target, width, buffer, width, *rect, (rect.x, rect.y));
+                if unpremultiply {
+                    unpremultiply_bgra_rect(target, width, *rect);
+                }
             }
         } else {
             let target = Arc::make_mut(view_only);
             target.clear();
             target.extend_from_slice(&buffer[..len]);
+            if unpremultiply {
+                unpremultiply_bgra_slice(target);
+            }
             self.whole = true;
             self.dirty.clear();
         }
@@ -513,7 +533,7 @@ impl SlotState {
         self.composite_popup();
     }
 
-    fn paint_popup(&mut self, buffer: &[u8], width: u32, height: u32) {
+    fn paint_popup(&mut self, buffer: &[u8], width: u32, height: u32, unpremultiply: bool) {
         if self.popup.is_none() {
             return;
         }
@@ -521,7 +541,11 @@ impl SlotState {
         if buffer.len() < len {
             return;
         }
-        self.popup_pixels = Some((width, height, buffer[..len].to_vec()));
+        let mut pixels = buffer[..len].to_vec();
+        if unpremultiply {
+            unpremultiply_bgra_slice(&mut pixels);
+        }
+        self.popup_pixels = Some((width, height, pixels));
         self.composite_popup();
     }
 
@@ -611,6 +635,60 @@ pub fn set_accelerated_paint_hook(hook: AcceleratedPaintHook) {
     let _ = ACCELERATED_PAINT_HOOK.set(hook);
 }
 
+/// Converts premultiplied BGRA pixels inside `rect` to straight alpha in place.
+///
+/// CDXC:Extensions 2026-12-30 WHY:
+/// Chromium's offscreen renderer emits premultiplied BGRA (`c * a`), whereas GPUI's polychrome
+/// sprite shaders (`gpui_wgpu` `fs_poly_sprite`, `gpui_windows` `polychrome_sprite_fragment`,
+/// `gpui_apple` `polychrome_sprite_fragment`) expect straight alpha and multiply RGB by alpha
+/// again when blending. Without unpremultiplying transparent pages, translucent cards over the
+/// app wallpaper darkened (`a^2` instead of `a`). Opaque (`255`) and clear (`0`) pixels skip
+/// division completely.
+fn unpremultiply_bgra_rect(pixels: &mut [u8], stride_pixels: u32, rect: FrameRect) {
+    let row_bytes = rect.width as usize * 4;
+    for row in 0..rect.height as usize {
+        let offset = ((rect.y as usize + row) * stride_pixels as usize + rect.x as usize) * 4;
+        let Some(slice) = pixels.get_mut(offset..offset + row_bytes) else {
+            return;
+        };
+        unpremultiply_bgra_slice(slice);
+    }
+}
+
+fn unpremultiply_bgra_slice(pixels: &mut [u8]) {
+    for px in pixels.chunks_exact_mut(4) {
+        let a = px[3];
+        if a != 0 && a != 255 {
+            let a32 = a as u32;
+            let half = a32 / 2;
+            px[0] = (((px[0] as u32) * 255 + half) / a32).min(255) as u8;
+            px[1] = (((px[1] as u32) * 255 + half) / a32).min(255) as u8;
+            px[2] = (((px[2] as u32) * 255 + half) / a32).min(255) as u8;
+        }
+    }
+}
+
 pub(crate) fn accelerated_paint_hook() -> Option<AcceleratedPaintHook> {
     ACCELERATED_PAINT_HOOK.get().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpremultiply_bgra_restores_translucent_white_and_preserves_opaque_and_clear() {
+        // rgba(255, 255, 255, 31/255) premultiplied -> [31, 31, 31, 31]
+        let mut pixels = vec![
+            31, 31, 31, 31, // translucent white card (#ffffff1f)
+            0, 0, 0, 0, // fully transparent
+            10, 20, 30, 255, // fully opaque
+            64, 32, 16, 128, // half alpha -> ~128, 64, 32
+        ];
+        unpremultiply_bgra_slice(&mut pixels);
+        assert_eq!(&pixels[0..4], &[255, 255, 255, 31]);
+        assert_eq!(&pixels[4..8], &[0, 0, 0, 0]);
+        assert_eq!(&pixels[8..12], &[10, 20, 30, 255]);
+        assert_eq!(&pixels[12..16], &[128, 64, 32, 128]);
+    }
 }

@@ -38,6 +38,7 @@ fn show_browser_dev_tools_window(
             None,
             None,
             true,
+            false,
             StdRc::new(Cell::new(false)),
         )),
         None,
@@ -734,6 +735,9 @@ wrap_life_span_handler! {
         code_window_popup_handler: Option<BrowserPopupOpenHandler>,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
         register_created_native_view: bool,
+        // Sandboxed extension pages (`sidebar.page`, `web` blocks): refuse every popup, sign-in
+        // popup, and external-app scheme launch (`mailto:`, `slack://`, etc.) unconditionally.
+        sandboxed: bool,
         app_initiated_close: StdRc<Cell<bool>>,
     }
 
@@ -882,6 +886,13 @@ wrap_life_span_handler! {
             // A closing browser being navigated to `about:blank` during deferred close must never
             // open a popup or tab from `unload`/`pagehide` handlers (GitHub #1357).
             if self.app_initiated_close.get() {
+                return 1;
+            }
+            // Sandboxed extension pages (Q1862) open no windows and no other apps.
+            if self.sandboxed {
+                if let Some(no_javascript_access) = no_javascript_access {
+                    *no_javascript_access = 1;
+                }
                 return 1;
             }
             // A sign-in popup (OAuth, Google sign-in) opens as its own native window with its

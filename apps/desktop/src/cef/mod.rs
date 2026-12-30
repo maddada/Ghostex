@@ -28,6 +28,9 @@ pub(crate) mod offscreen_slot_bridge;
 // Which frames of a Browser page play media: the renderer half, also in the helper binary.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod page_sound_bridge;
+// Renderer-side WebRTC lockdown for sandboxed extension web pages; also in the helper binary.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod extension_sandbox_bridge;
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod shell;
