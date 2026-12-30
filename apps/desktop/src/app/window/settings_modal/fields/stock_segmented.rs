@@ -6,6 +6,7 @@
 //! (The setting-row variant with its inset pill is segmented.rs.)
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
+use super::steady::Off;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -20,12 +21,14 @@ pub(crate) fn stock_segmented<V: 'static>(
     id: impl Into<SharedString>,
     options: &[(String, String)],
     selected: Option<&str>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     stretch: bool,
     on_select: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let id: SharedString = id.into();
+    let off = disabled.into();
+    let (disabled, waits) = (off.dimmed(), off.waits());
     let foreground = p.foreground;
     let border = p.hairline;
     let segments = options.iter().enumerate().map(|(index, (value, label))| {
@@ -64,7 +67,7 @@ pub(crate) fn stock_segmented<V: 'static>(
             })
             .when(!disabled, |this| {
                 this.on_press(cx, move |page, window, cx| {
-                    if !pressed {
+                    if !pressed && !waits {
                         on_select(page, value.clone(), window, cx);
                     }
                 })

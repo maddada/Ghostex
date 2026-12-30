@@ -351,7 +351,7 @@ impl SyncTab {
             options,
             &current,
             ComputerDropdownLook {
-                disabled,
+                disabled: disabled.into(),
                 ..ComputerDropdownLook::fixed(240.0)
             },
             |page: &mut Self, value, _window, cx| {

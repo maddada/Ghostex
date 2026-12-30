@@ -297,7 +297,7 @@ impl GhostexGpuiApp {
             options,
             picked,
             ComputerDropdownLook {
-                disabled: busy,
+                disabled: busy.into(),
                 ..ComputerDropdownLook::fill()
             },
             |app: &mut Self, id, _, cx| {

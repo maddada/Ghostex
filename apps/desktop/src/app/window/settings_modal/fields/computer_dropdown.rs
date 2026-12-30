@@ -7,6 +7,7 @@
 use super::super::super::native_modal_kit::*;
 use super::super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::row::{CONTROL_HEIGHT, settings_icon};
+use super::steady::Off;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Bounds, Context, Entity, FocusHandle,
@@ -79,7 +80,7 @@ pub(crate) struct ComputerDropdownLook {
     pub(crate) placeholder: Option<SharedString>,
     /// A quiet line under the list that can't be picked.
     pub(crate) footer: Option<SharedString>,
-    pub(crate) disabled: bool,
+    pub(crate) disabled: Off,
     /// Opens the list on this render (a deep link, the preview binary's open state).
     pub(crate) open_now: bool,
 }
@@ -237,7 +238,7 @@ fn dropdown_element(
     let p = *p;
     let menu: Entity<DropdownMenu> =
         window.use_keyed_state((id.clone(), 0usize), cx, |_, cx| DropdownMenu::new(cx));
-    if look.open_now && !menu.read(cx).open {
+    if look.open_now && !look.disabled.locked() && !menu.read(cx).open {
         menu.update(cx, |menu, cx| menu.open(&options, selected, window, cx));
     }
     let chosen = options.iter().find(|option| option.id == selected).cloned();
@@ -282,10 +283,13 @@ fn dropdown_element(
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(p.foreground))
-        .when(look.disabled, |this| this.opacity(0.5))
-        .when(!look.disabled, |this| {
+        .when(look.disabled.dimmed(), |this| this.opacity(0.5))
+        .when(!look.disabled.dimmed(), |this| {
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(p.raised_hover)))
+        })
+        .when(!look.disabled.locked(), |this| {
+            this
                 // Enter and Space are in `keys`: their click on key up would toggle the list again.
                 .on_click({
                     let toggle = toggle.clone();
@@ -337,7 +341,7 @@ fn dropdown_element(
         })
         .on_children_prepainted(capture_child_bounds(bounds.clone(), 0))
         .child(trigger);
-    let Some(bounds) = bounds.get().filter(|_| open) else {
+    let Some(bounds) = bounds.get().filter(|_| open && !look.disabled.waits()) else {
         return wrapper.into_any_element();
     };
     wrapper

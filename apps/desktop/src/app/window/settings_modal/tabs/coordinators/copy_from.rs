@@ -248,7 +248,7 @@ impl CoordinatorsTab {
                     "",
                     ComputerDropdownLook {
                         placeholder: Some("Copy from…".into()),
-                        disabled: busy,
+                        disabled: busy.into(),
                         ..ComputerDropdownLook::fixed(200.0)
                     },
                     move |page: &mut Self, value, _window, cx| {
