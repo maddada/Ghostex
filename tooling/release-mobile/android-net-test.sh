@@ -56,6 +56,8 @@ fi
 # Nothing of a release: without the version there is no update server, and with 0 no self-updater (app.config.js).
 unset GHOSTEX_RELEASE_VERSION GHOSTEX_RELEASE_BUILD_NUMBER GHOSTEX_OTA_SERVER
 export GHOSTEX_ANDROID_SELF_UPDATE=0
+# Its feedback and crash reports would look like the real app's.
+export EXPO_PUBLIC_GHOSTEX_FEEDBACK_RELAY_URL="${EXPO_PUBLIC_GHOSTEX_FEEDBACK_RELAY_URL:-http://127.0.0.1:9}"
 ORG_GRADLE_PROJECT_ghostexReleaseStoreFile="$KEY_DIR/key.jks"
 ORG_GRADLE_PROJECT_ghostexReleaseStorePassword="$(<"$KEY_DIR/password")"
 ORG_GRADLE_PROJECT_ghostexReleaseKeyAlias=nettest
@@ -97,6 +99,7 @@ done
 "$BUILD_TOOLS/apksigner" verify "$APK"
 
 mkdir -p "$OUTPUT"
-NAME="ghostex-net-test-$(git -C "$MOBILE_ROOT" branch --show-current | tr '/' '-')-$(git -C "$MOBILE_ROOT" rev-parse --short HEAD).apk"
+LABEL="${GHOSTEX_NET_TEST_LABEL:-$(git -C "$MOBILE_ROOT" rev-parse --short HEAD)}"
+NAME="ghostex-net-test-$LABEL.apk"
 cp "$APK" "$OUTPUT/$NAME"
 echo "Ghostex Net Test ready: $OUTPUT/$NAME"
