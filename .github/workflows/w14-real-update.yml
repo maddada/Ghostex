@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: there, os: macos-26, from: 15.0.2, to: 15.0.2, mode: held, n: 1, build: 52551842653 }
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: held, n: 2, build: 52551842653 }
+          - { part: there, os: macos-26, from: 15.0.2, to: 15.0.2, mode: held, n: 1, build: 52551842653, ctrlg: 'no' }
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: held, n: 2, build: 52551842653, ctrlg: 'no' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: release-macos-arm64, path: '${{ runner.temp }}/signed', run-id: '${{ matrix.build }}', github-token: '${{ github.token }}' }
       - run: /bin/bash tooling/w14-real/${{ matrix.part }}.sh
-        env: { FROM: '${{ matrix.from }}', TO: '${{ matrix.to }}', MODE: '${{ matrix.mode }}' }
+        env: { FROM: '${{ matrix.from }}', TO: '${{ matrix.to }}', MODE: '${{ matrix.mode }}', CTRLG: '${{ matrix.ctrlg }}' }
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with: { name: 'w14-real-${{ matrix.part }}-${{ matrix.from }}-to-${{ matrix.to }}-${{ matrix.mode }}-${{ matrix.n }}', path: '${{ runner.temp }}/w14/out', retention-days: 3 }
