@@ -261,7 +261,12 @@ pub(super) fn note_quiet(coordinator: &SessionKey, cards: &Value) {
     };
     let dismissed: HashMap<_, _> = (cards.as_array().into_iter().flatten())
         .filter(|card| card["status"] == "open" && card["dismissedAt"].is_string())
-        .map(|card| (thread_of(card), text(card, "key").to_string()))
+        .map(|card| {
+            // A card of another computer goes by the key it has there (remote_relay.rs).
+            let theirs = Some(text(card, "peerKey")).filter(|key| !key.is_empty());
+            let key = theirs.unwrap_or_else(|| text(card, "key"));
+            (thread_of(card), key.to_string())
+        })
         .collect();
     let mut quiet = quiet();
     let over: Vec<_> = (quiet.threads.iter())

@@ -207,11 +207,17 @@ fn still_wanted(db: &rusqlite::Connection, send: &PendingActiveSend) -> bool {
 /// The kept messages to try now.
 pub(super) fn take_due_active_sends(db: &rusqlite::Connection) -> Vec<PendingActiveSend> {
     let now = now_ms();
+    // One for a coordinator on its way to another computer waits until it arrived, and follows it.
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return Vec::new();
+    };
     let mut outbox = outbox();
     load(db, &mut outbox);
     let mut due = Vec::new();
     outbox.kept.retain_mut(|kept| {
-        if kept.in_flight || kept.retry_at_ms > now {
+        let waits =
+            kept.send.remote_server_id.is_none() && on_their_way.contains(&kept.send.target);
+        if kept.in_flight || kept.retry_at_ms > now || waits {
             return true;
         }
         let kept_for = match kept.send.scope_sync {
