@@ -48,7 +48,7 @@ const wanted = (): string[] => {
   return unknown.length === 0 ? names : fail(`no case ${unknown.join(', ')}; see \`cases\`.`);
 };
 
-async function measure(checkout: string, server: string | undefined, runs: number): Promise<Results> {
+async function measure(checkout: string, server: string | undefined, runs: number, out?: string): Promise<Results> {
   const programs = serverOf(checkout, server);
   const app = join(checkout, 'apps/mobile/app');
   if (!existsSync(join(app, 'node_modules'))) fail(`${app} has no packages; run \`bun install --frozen-lockfile\` there.`);
@@ -71,9 +71,13 @@ async function measure(checkout: string, server: string | undefined, runs: numbe
   for await (const chunk of inside.stdout) {
     const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
     rest = lines.pop()!;
-    for (const line of lines.filter((one) => one.startsWith('{"case"'))) {
+    for (const line of lines) {
+      if (line.startsWith('{"started"')) console.error(`net-lab: up after ${(JSON.parse(line).started / 1000).toFixed(1)} s`);
+      if (!line.startsWith('{"case"')) continue;
       const run = JSON.parse(line) as Run;
       results.runs.push(run);
+      // After each run, so a stopped lab keeps what it has.
+      if (out !== undefined) writeFileSync(out, JSON.stringify(results, null, 1));
       const said = 'error' in run ? run.error.split('\n')[0] : Object.entries(run.times).map(([name, ms]) => `${name} ${ms === null ? 'never' : Math.round(ms)}`).join('  ');
       console.error(`${run.case} #${run.run}  ${said}`);
     }
@@ -91,8 +95,7 @@ switch (positionals[0]) {
     for (const name of NAMES) console.log(`${name.padEnd(4)} ${CASES[name]!.title}`);
     break;
   case 'run': {
-    const results = await measure(resolve(values.checkout ?? join(LAB, '../..')), values.server, Number(values.runs));
-    if (values.out !== undefined) writeFileSync(values.out, JSON.stringify(results, null, 1));
+    const results = await measure(resolve(values.checkout ?? join(LAB, '../..')), values.server, Number(values.runs), values.out);
     console.log(table(results));
     break;
   }

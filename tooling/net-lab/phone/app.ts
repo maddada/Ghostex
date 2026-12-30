@@ -26,6 +26,16 @@ g.__DEV__ = false;
 process.env.EXPO_OS = 'android';
 process.env.NODE_ENV = 'production';
 
+/** React Native's WebSocket: headers come as a third argument, and Android's adds the origin (WebSocketModule.kt). */
+g.WebSocket = class extends WebSocket {
+  constructor(url: string, protocols?: string | string[], options?: { headers?: Record<string, string> }) {
+    super(url, {
+      ...(protocols !== undefined && { protocols }),
+      headers: { origin: new URL(url).origin.replace(/^ws/, 'http'), ...options?.headers },
+    } as unknown as string[]);
+  }
+};
+
 // ---------------------------------------------------------------- the app in front or behind
 
 type StateListener = (state: string) => void;

@@ -32,4 +32,5 @@ Every message must reach the agent exactly once and in order; a run where one di
 - Tailscale is a WireGuard link of the kernel: a direct path that follows the phone's address. Its own sign-in, relays and path search are not there.
 - The Easy Connect bridge is built for Linux with Tailscale's Android files (`bridge/gen`), so it hears of a network change as late as on Android.
 - The phone's own approval key is a file, and the approved pairing is written to the computer directly (`computer/pair.py`), as nobody is there to click.
+- Unsend is off, which else keeps each message back for 5 seconds.
 - Hours away are a few real seconds with the app's clocks set ahead. What the computer does during those hours is not simulated.

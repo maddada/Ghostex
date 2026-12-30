@@ -17,7 +17,9 @@ mount --bind "$lab/passwd" /etc/passwd
 for hidden in /home /data /srv /media /opt /tmp /var/tmp /run/user /dev/shm; do
   if [ -d $hidden ]; then mount -t tmpfs tmpfs $hidden; fi
 done
-mkdir -p /home/lab /run/user
+mkdir -p /home/lab /run/user /opt/ghostex/gxserver/bin
+# Where an installed Ghostex keeps them: a login that finds this computer's own /usr/bin/ghostex gets the lab's programs.
+mount --bind /mnt/bin /opt/ghostex/gxserver/bin
 chmod 1777 /tmp
 mount --bind /mnt/lab/home /home/lab
 exec unshare -U --map-user="$3" --map-group="$3" env -i HOME=/home/lab USER=lab LOGNAME=lab SHELL=/bin/bash LANG=C.UTF-8 \

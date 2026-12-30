@@ -14,8 +14,10 @@ try {
   // One of each case in turn, so a busy minute on this computer touches them all alike.
   for (let run = 1; run <= runs; run++) {
     for (const name of cases) {
+      const from = Date.now();
       try {
-        say({ case: name, title: CASES[name]!.title, run, ...(await runCase(lab, name)) });
+        const outcome = await runCase(lab, name);
+        say({ case: name, title: CASES[name]!.title, run, took: Date.now() - from, ...outcome });
       } catch (error) {
         say({ case: name, title: CASES[name]!.title, run, error: error instanceof Error ? error.message : String(error) });
       }

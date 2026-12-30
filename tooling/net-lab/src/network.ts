@@ -111,6 +111,7 @@ export class Network {
     this.spawn('core', ['python3', '-m', 'http.server', '--directory', join(this.folder, 'web'), '--bind', '20.0.0.53', '80'], { log: 'derpmap' });
     this.spawn('core', [join(this.built.tools, 'labnet'), 'dns', '20.0.0.53:53', `${RELAYS.relay1}=20.0.4.2`, `${RELAYS.relay2}=20.0.5.2`], { log: 'dns' });
     await this.until(() => this.in('phone', ['curl', '-sf', '--cacert', at('ca.pem'), `https://${RELAYS.relay1}/generate_204`, `https://${RELAYS.relay2}/generate_204`, DERP_MAP]) !== undefined, 'the relays');
+    for (const computer of ['100.64.0.1', '100.64.0.3']) await this.until(() => this.in('phone', ['ping', '-c', '1', '-W', '1', computer]) !== '', 'the link that stands for Tailscale');
   }
 
   relay(name: keyof typeof RELAYS): Bun.Subprocess {

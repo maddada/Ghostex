@@ -35,7 +35,7 @@ const LIBRARIES = [
   'org.slf4j:slf4j-api:2.0.17',
   'org.json:json:20180813',
   'com.squareup.okhttp3:okhttp:4.9.2',
-  'com.squareup.okio:okio-jvm:2.9.0',
+  'com.squareup.okio:okio:2.9.0',
   'androidx.annotation:annotation-jvm:1.9.1',
 ];
 /** Android libraries the module's screens and notifications name; only their classes are used, to compile against. */
@@ -44,16 +44,19 @@ const ANDROID_LIBRARIES = [
   'androidx.biometric:biometric:1.1.0',
   'androidx.fragment:fragment:1.6.1',
   'androidx.activity:activity:1.8.0',
-  'androidx.lifecycle:lifecycle-common',
-  'androidx.lifecycle:lifecycle-viewmodel',
-  'androidx.savedstate:savedstate',
+  'androidx.lifecycle:lifecycle-common:2.6.2',
+  'androidx.lifecycle:lifecycle-viewmodel:2.6.2',
+  'androidx.savedstate:savedstate:1.2.1',
   'com.facebook.react:react-android:0.88.2',
 ];
 
 async function sh(command: string[], options: { cwd?: string; env?: Record<string, string> } = {}): Promise<string> {
   const run = Bun.spawn(command, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdout: 'pipe', stderr: 'pipe' });
   const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
-  if (code !== 0) throw new Error(`${command.slice(0, 3).join(' ')} … ended with ${code}\n${(err + out).slice(-6000)}`);
+  if (code !== 0) {
+    writeFileSync(join(MEMORY, 'last-error.log'), err + out);
+    throw new Error(`${command.slice(0, 3).join(' ').slice(0, 200)} … ended with ${code}; all of it is in ${MEMORY}/last-error.log\n${(err + out).slice(-3000)}`);
+  }
   return out;
 }
 
@@ -97,7 +100,7 @@ async function library(coordinate: string, kind: 'jar' | 'aar'): Promise<string>
   const cached = join(homedir(), '.gradle/caches/modules-2/files-2.1', group, name);
   const versions = wanted === undefined ? (existsSync(cached) ? readdirSync(cached).sort(Bun.semver.order).reverse() : []) : [wanted];
   for (const version of versions) {
-    const found = files(join(cached, version), new RegExp(`^${name}-${version}(-release)?\\.${kind}$`))[0];
+    const found = files(join(cached, version), new RegExp(`^${name}(-jvm)?-${version}(-release)?\\.${kind}$`))[0];
     if (found !== undefined) return found;
   }
   if (wanted === undefined) throw new Error(`net-lab: ${coordinate} is not in Gradle's cache; build the phone app once.`);
@@ -153,7 +156,7 @@ async function androidClasses(): Promise<string[]> {
 function resourceClass(sources: string[]): string {
   const kinds = new Map<string, Set<string>>();
   for (const source of sources) {
-    for (const [, kind, name] of readFileSync(source, 'utf8').matchAll(/(?<!android\.)\bR\.([a-z]+)\.([a-zA-Z_]+)/g)) {
+    for (const [, kind, name] of readFileSync(source, 'utf8').matchAll(/(?<!android\.)\bR\.([a-z]+)\.([a-zA-Z_][a-zA-Z0-9_]*)/g)) {
       kinds.set(kind!, (kinds.get(kind!) ?? new Set()).add(name!));
     }
   }
@@ -168,7 +171,8 @@ async function buildBridge(checkout: string): Promise<string> {
     const env = { GOTMPDIR: work, GOFLAGS: '-mod=mod' };
     await sh(['go', 'run', join(LAB, 'bridge/gen/main.go'), bridge, work], { env });
     cpSync(join(LAB, 'bridge/host/main.go'), join(work, 'go/main.go'));
-    await sh(['go', 'build', '-trimpath', '-ldflags=-s -w', '-overlay', join(work, 'go/overlay.json'), '-o', join(work, 'bridge'), '.'], { cwd: join(work, 'go'), env });
+    await sh(['go', 'build', '-trimpath', '-ldflags=-s -w', '-o', join(work, 'bridge'), '.'], { cwd: join(work, 'go'), env });
+    rmSync(join(work, 'go'), { recursive: true });
   });
 }
 
@@ -199,6 +203,11 @@ async function buildNative(checkout: string, java: string, bridge: string): Prom
       ...own, ...lab, generated,
     ]);
     await sh([join(java, 'bin/javac'), '-nowarn', '-cp', `${classes}:${path}`, '-d', classes, ...javaSources]);
+    // Two files instead of some three thousand: kind to the disk, and quicker to start from.
+    for (const folder of ['classes', 'runtime']) {
+      await sh([join(java, 'bin/jar'), '--create', '--no-compress', '--file', join(work, `${folder}.jar`), '-C', join(work, folder), '.']);
+      rmSync(join(work, folder), { recursive: true });
+    }
     writeFileSync(join(work, 'libraries'), [...libraries, android].join(':'));
   });
 }
@@ -224,7 +233,7 @@ export async function build(checkout: string): Promise<Built> {
   const java = await javaHome();
   const [bridge, tools] = [await buildBridge(checkout), await buildTools(checkout)];
   const native = await buildNative(checkout, java, bridge);
-  const classPath = [join(native, 'classes'), join(native, 'runtime'), readFileSync(join(native, 'libraries'), 'utf8')].join(':');
+  const classPath = [join(native, 'classes.jar'), join(native, 'runtime.jar'), readFileSync(join(native, 'libraries'), 'utf8')].join(':');
   return { java, bridge: join(bridge, 'bridge'), native, classPath, tools };
 }
 

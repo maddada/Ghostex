@@ -10,4 +10,5 @@ public final class SystemClock {
   public static void sleep(long ms) {
     try { Thread.sleep(ms); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
   }
+  public static long currentThreadTimeMillis() { return java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime() / 1_000_000; }
 }

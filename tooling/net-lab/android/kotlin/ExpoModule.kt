@@ -58,6 +58,9 @@ class ModuleDefinitionBuilder {
     data.functions[name] = LabFunction(name, async, args, call)
   }
 
+  // As in Expo: without this one a body that takes nothing would fit two of the others.
+  @JvmName("FunctionWithoutArgs")
+  inline fun Function(name: String, crossinline body: () -> Any?) = add(name, false, listOf()) { body() }
   inline fun <reified R> Function(name: String, crossinline body: () -> R) = add(name, false, listOf()) { body() }
   inline fun <reified R, reified A> Function(name: String, crossinline body: (A) -> R) =
     add(name, false, listOf(typeOf<A>())) { body(it[0] as A) }
@@ -66,6 +69,8 @@ class ModuleDefinitionBuilder {
   inline fun <reified R, reified A, reified B, reified C> Function(name: String, crossinline body: (A, B, C) -> R) =
     add(name, false, listOf(typeOf<A>(), typeOf<B>(), typeOf<C>())) { body(it[0] as A, it[1] as B, it[2] as C) }
 
+  @JvmName("AsyncFunctionWithoutArgs")
+  inline fun AsyncFunction(name: String, crossinline body: () -> Any?) = add(name, true, listOf()) { body() }
   inline fun <reified R> AsyncFunction(name: String, crossinline body: () -> R) = add(name, true, listOf()) { body() }
   inline fun <reified R, reified A> AsyncFunction(name: String, crossinline body: (A) -> R) =
     add(name, true, listOf(typeOf<A>())) { body(it[0] as A) }

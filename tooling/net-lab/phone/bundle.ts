@@ -20,6 +20,7 @@ const HANDLES: Record<string, string> = {
   saveRegistered: 'src/machines/easyConnectLinkKeyState',
   deviceKeyPublic: 'src/machines/deviceKey',
   useConnectionHealth: 'src/machines/connectionHealth',
+  setUnsendOn: 'src/settingsSync/unsend',
 };
 
 const app = process.env.NETLAB_APP!;

@@ -1,7 +1,7 @@
 /** Tables of what the runs measured. */
 import type { Outcome } from './cases';
 
-export type Run = { case: string; title: string; run: number } & (Outcome | { error: string });
+export type Run = { case: string; title: string; run: number; took?: number } & (Outcome | { error: string });
 export type Results = { checkout: { commit: string; app: string; name: string }; startedAt: string; load: number; runs: Run[] };
 
 export function quantile(values: number[], q: number): number {
@@ -12,7 +12,7 @@ export function quantile(values: number[], q: number): number {
 }
 
 const WORDS: Record<string, string> = {
-  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted',
+  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', secondList: 'second live computer',
 };
 const seconds = (ms: number) => (ms === Infinity ? 'never' : ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`);
 
@@ -23,8 +23,9 @@ export function rows(results: Results): Row[] {
   const table: Row[] = [];
   for (const name of [...new Set(results.runs.map((run) => run.case))]) {
     const runs = results.runs.filter((run): run is Run & Outcome => run.case === name && !('error' in run));
-    for (const measure of Object.keys(runs[0]?.times ?? {})) {
-      const values = runs.map((run) => run.times[measure] ?? Infinity);
+    for (const measure of new Set(runs.flatMap((run) => Object.keys(run.times)))) {
+      // A measure a run leaves out did not apply there (no drop to notice); null means it was waited for in vain.
+      const values = runs.filter((run) => measure in run.times).map((run) => run.times[measure] ?? Infinity);
       const missed = values.filter((value) => value === Infinity).length;
       const at = (q: number) => (missed === 0 ? quantile(values, q) : [...values].sort((a, b) => a - b)[Math.ceil((values.length - 1) * q)]!);
       table.push({ case: name, title: runs[0]!.title, measure, count: values.length, median: at(0.5), slowest: at(0.95), missed });

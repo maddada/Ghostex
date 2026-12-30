@@ -19,7 +19,7 @@ public final class MockAndroid {
         // The JVM has java.* itself; the real org.json is on the class path.
         String name = entry.getName();
         if (!name.endsWith(".class") || name.startsWith("java/") || name.startsWith("javax/") || name.startsWith("org/json/")) continue;
-        ClassReader reader = new ClassReader(in.getInputStream(entry));
+        ClassReader reader = new ClassReader(in.getInputStream(entry).readAllBytes());
         ClassWriter writer = new ClassWriter(0);
         reader.accept(new Quiet(writer), 0);
         out.putNextEntry(new ZipEntry(name));

@@ -1,5 +1,5 @@
 /** One phone in the lab, from the outside: its processes, its data folder, and what it reported. */
-import { cpSync, mkdirSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { LAB, type Built } from './build';
@@ -46,6 +46,7 @@ export class Phone {
       for (const line of lines) {
         if (!line.startsWith('{"event"')) continue;
         this.reports.push(JSON.parse(line) as Report);
+        appendFileSync(join(this.folder, 'reports.jsonl'), `${line}\n`);
         for (const wake of [...this.waiting]) wake();
       }
     }
@@ -83,8 +84,11 @@ export class Phone {
 
   async event(name: string, seconds: number, since = 0): Promise<Report> {
     const report = await this.maybe(name, seconds, since);
-    if (report === null) throw new Error(`No ${name} within ${seconds} s; see ${this.folder}`);
-    return report;
+    if (report !== null) return report;
+    const asked = Date.now();
+    this.tell('state');
+    await this.maybe('state', 3, asked);
+    throw new Error(`No ${name} within ${seconds} s; see ${this.folder}/reports.jsonl`);
   }
 
   /** Android stops an app in the background; a phone that is asleep runs nothing at all. */

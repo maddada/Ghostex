@@ -9,7 +9,7 @@ iso = lambda time: time.strftime("%Y-%m-%dT%H:%M:%S.") + f"{time.microsecond // 
 device, token = uuid.uuid4().hex, "gxd_" + base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
 expires = now + datetime.timedelta(days=60)
 kind, blob = phone["sshPublicKey"].split()[:2]
-db = sqlite3.connect(os.path.expanduser("~/.ghostex/state/gxserver/state.db"))
+db = sqlite3.connect("file:" + os.path.expanduser("~/.local/state/ghostex/gxserver/state.db") + "?mode=rw", uri=True)
 row = {
     "id": device, "name": "Lab phone", "platform": "android",
     "sshKeyFingerprint": "SHA256:" + base64.b64encode(hashlib.sha256(base64.b64decode(blob)).digest()).decode().rstrip("="),

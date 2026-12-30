@@ -39,6 +39,11 @@ const inventory = () => app.useInventoryStore.getState().inventoriesByMachineId[
 
 let freshTitle: string | null = null;
 function lookAtList(): void {
+  if (app === undefined) return;
+  app.useMachinesStore.getState().machines.forEach(({ id }: { id: string }, index: number) => {
+    const list = app.useInventoryStore.getState().inventoriesByMachineId[id];
+    if (list?.summary != null && !list.fromCache) once(`list.live:${index}`);
+  });
   const list = inventory();
   if (list?.summary == null || !navigation.isReady()) return;
   once('list.painted', { fromCache: list.fromCache });
@@ -50,7 +55,8 @@ const sending = new Map<string, number>();
 function lookAtChat(): void {
   if (open === null) return;
   const state = open.host.getState();
-  const items = state.items as any[];
+  // A message stands inside its row; the answer of a finished turn is that row's last line, under the folded work.
+  const items = (state.items as any[]).flatMap((item) => (item.final ? [item, item.final] : [item.message ?? item]));
   if (items.length > 0) once('chat.painted', { by: 'core' });
   if (open.marker !== null && items.some((item) => String(item.text ?? '').includes(open!.marker!))) once('chat.live');
   for (const [text] of sending) {
@@ -84,6 +90,8 @@ const commands: Record<string, (args: any) => unknown> = {
   /** Adds the computer with an SSH key, as after typing its details; `route` adds the paired Easy Connect to it. */
   async addComputer({ machine, key }: { machine: object; key: string }) {
     while (!app.useMachinesStore.getState().hydrated) await Bun.sleep(5);
+    // Unsend holds each message back for 5 seconds; the lab measures what comes after.
+    app.setUnsendOn(false);
     const saved = await app.useMachinesStore.getState().addMachine(machine);
     if (!saved.ok) throw new Error(JSON.stringify(saved.errors));
     await app.credentials.setSshKey(saved.machine.id, key);
@@ -140,7 +148,7 @@ const commands: Record<string, (args: any) => unknown> = {
     say('state', {
       machine, routes: navigation.getState().routes.map((route: any) => route.name), failures,
       list: { fromCache: inventory()?.fromCache, error: inventory()?.lastError, sessions: inventory()?.summary?.sessions?.length },
-      chat: chat && { status: chat.status, items: chat.items.length, error: chat.error, last: chat.items.slice(-3), core: app.wasmCoreBridge.phase },
+      chat: chat && { status: chat.status, items: chat.items.length, error: chat.error, last: chat.items.slice(-3).map((item: any) => item.message ?? item), core: app.wasmCoreBridge.phase },
     });
   },
 };
@@ -148,6 +156,8 @@ const commands: Record<string, (args: any) => unknown> = {
 await loadApp();
 const pids = await prepareNative();
 await startNative();
+// What the app itself hears about its connections: the first word that one ended is when it noticed.
+GhostexNative.addListener('onConnectionState', ({ state }: { state: string }) => once(state === 'connected' ? 'connected' : state === 'connecting' ? 'dialling' : 'drop.noticed'));
 say('ready', { pids: [process.pid, ...pids] });
 
 const decoder = new TextDecoder();

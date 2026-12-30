@@ -3,7 +3,7 @@
 import json, os, sys, time, uuid
 
 OUT, TURNS = os.environ["LAB_OUT"], int(os.environ.get("LAB_TURNS", "200"))
-MIRROR = os.path.expanduser("~/.ghostex/state/gxserver/acp-mirror")
+MIRROR = os.path.expanduser("~/.local/state/ghostex/gxserver/acp-mirror")
 ANSWER = (
     "The oven schedule now reads the opening hours first and only then the orders, so a late order no longer pushes the "
     "first batch back. I checked it with twelve made-up orders and the totals agree with the paper list.\n\n"

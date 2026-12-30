@@ -8,7 +8,9 @@ import { LAB } from './build';
 import { run, type Network } from './network';
 
 export const UID = 1000;
-const TOKEN = '~/.local/state/ghostex/gxserver/auth/token';
+/** Where gxserver keeps its state (packages/paths); computer/*.py name it too. */
+const STATE = '~/.local/state/ghostex/gxserver';
+const TOKEN = `${STATE}/auth/token`;
 
 /** What a phone paired for Easy Connect leaves on its computer. */
 export type PairedPhone = { sshPublicKey: string; tailcatClientKey: string };
@@ -31,7 +33,7 @@ export class Computer {
   readonly folder: string;
   sessions: Session[] = [];
 
-  constructor(private readonly network: Network, folder: string, private readonly programs: string) {
+  constructor(private readonly network: Network, folder: string, private readonly programs: string, private readonly space = 'pc') {
     this.folder = folder;
   }
 
@@ -56,7 +58,7 @@ export class Computer {
 
   async start(): Promise<void> {
     mkdirSync(this.folder, { recursive: true });
-    this.init = Bun.spawn(['ip', 'netns', 'exec', 'pc', 'unshare', '-m', '--propagation', 'private', 'sh', join(LAB, 'computer/sealed.sh'), this.folder, this.programs, String(UID)], {
+    this.init = Bun.spawn(['ip', 'netns', 'exec', this.space, 'unshare', '-m', '--propagation', 'private', 'sh', join(LAB, 'computer/sealed.sh'), this.folder, this.programs, String(UID)], {
       stdin: 'ignore', stdout: 'inherit', stderr: 'inherit',
     });
     await this.network.until(() => readFileSync(`/proc/${this.init.pid}/comm`, 'utf8').trim() === 'sleep', 'the computer');
@@ -64,7 +66,6 @@ export class Computer {
     for (const file of ['agent.py', 'append.py']) writeFileSync(join(this.folder, file), readFileSync(join(LAB, 'computer', file)), { mode: 0o755 });
     symlinkSync('/mnt/bin/ghostex', join(this.folder, 'home/.local/bin/ghostex'));
     writeFileSync(join(this.folder, 'home/.local/bin/git'), readFileSync(join(LAB, 'computer/git')), { mode: 0o755 });
-    this.do(['sh', '-c', 'cd /mnt/lab/projects/bakery && git init -q && git -c user.name=Lab -c user.email=lab@example.com commit -q --allow-empty -m "Open the bakery"']);
     writeFileSync(join(this.folder, 'network-status'), 'online\n');
     run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', join(this.folder, 'host_key')]);
     writeFileSync(join(this.folder, 'home/.ssh/authorized_keys'), '', { mode: 0o600 });
@@ -85,11 +86,11 @@ export class Computer {
     this.sshd = this.spawn(['/usr/bin/sshd', '-D', '-e', '-f', '/mnt/lab/sshd_config'], 'sshd');
   }
 
-  async startServer(): Promise<void> {
+  async startServer(env: Record<string, string> = {}): Promise<void> {
     // As `cargo xtask test-server` starts one; its own home folder comes from the sealed file system instead.
     this.server = this.spawn(['/mnt/bin/gxserver', '--foreground', '--network-status-file', '/mnt/lab/network-status'], 'gxserver', {
       GHOSTEX_TAILCAT_BIN: '/mnt/bin/tailcat', GHOSTEX_TELEMETRY_DISABLED: '1', GHOSTEX_AGENT_SKILLS_REMOTE: 'off', GHOSTEX_OWNER_KEYS_STORE: 'file',
-      ...this.network.trust, SSL_CERT_FILE: '/mnt/lab/ca.pem',
+      ...this.network.trust, SSL_CERT_FILE: '/mnt/lab/ca.pem', ...env,
     });
     await this.network.until(() => this.do(['curl', '-sf', 'http://127.0.0.1:58744/api/health']) !== '', 'gxserver', 45);
   }
@@ -123,7 +124,7 @@ export class Computer {
 
   /** One more answer in the chat, as its agent writes it. */
   appendAnswer(session: Session, text: string): void {
-    const [file] = this.do(['sh', '-c', `ls ~/.ghostex/state/gxserver/acp-mirror/*-${session.sessionId}.jsonl`]).split('\n');
+    const [file] = this.do(['sh', '-c', `ls ${STATE}/acp-mirror/*-${session.sessionId}.jsonl`]).split('\n');
     this.do(['python3', '/mnt/lab/append.py', file!, text]);
   }
 
@@ -160,12 +161,24 @@ export class Computer {
   }
   private pinned = '0-255';
 
+  /** A project whose folder holds a repository of its own (a session folder): its repoStates call runs git. */
+  private addSlowProject(): string {
+    const folder = '/mnt/lab/projects/deliveries';
+    const record = {
+      kind: 'ghostexMultiRepoWorktree', version: 1, projectPath: folder, projectRel: '', branch: 'main',
+      repos: [{ name: 'van', rel: 'van', source: `${folder}/van`, kind: 'folder' }], createdAt: new Date().toISOString(),
+    };
+    this.do(['sh', '-c', 'mkdir -p "$1/van" && cd "$1/van" && git init -q && cat > ../.ghostex-worktree.json', 'sh', folder], JSON.stringify(record));
+    return this.ghostex('add-project', folder, '--json').project.projectId;
+  }
+
+  private slowProject?: string;
   private stuckCalls?: Bun.Subprocess;
   /**
    * gxserver does its slow work on 48 threads (server/src/main.rs), and 80 git calls that never answer hold them all, as
    * with a disk or a remote that hangs. computer/git waits while the file `git-hangs` is there.
    */
-  async stuck(on: boolean): Promise<void> {
+  async stuck(on: boolean, calls = 80): Promise<void> {
     const hangs = join(this.folder, 'git-hangs');
     if (!on) {
       if (this.stuckCalls === undefined) return;
@@ -174,11 +187,37 @@ export class Computer {
       this.stuckCalls = undefined;
       return;
     }
+    this.slowProject ??= this.addSlowProject();
     writeFileSync(hangs, '');
-    const body = JSON.stringify({ protocolVersion: 1, params: { action: 'repoStates', projectId: this.sessions[0]!.projectId } });
-    const script = `t=$(cat ${TOKEN}); for i in $(seq 80); do curl -s -o /dev/null http://127.0.0.1:58744/api/runGitAction -H "Authorization: Bearer $t" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$1" & done; wait`;
+    const body = JSON.stringify({ protocolVersion: 1, params: { action: 'repoStates', projectId: this.slowProject } });
+    const script = `t=$(cat ${TOKEN}); for i in $(seq ${calls}); do curl -s -o /dev/null http://127.0.0.1:58744/api/runGitAction -H "Authorization: Bearer $t" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$1" & done; wait`;
     this.stuckCalls = this.spawn(['sh', '-c', script, 'sh', body], 'stuck');
     await Bun.sleep(1500);
+  }
+
+  private lock?: Bun.Subprocess;
+  /**
+   * Another program holds the server's database, so nothing can be written, while one row wants to be: its folder is
+   * gone, and reading the list mends that. Both at once, or a read in between mends it; the server mends a row at most
+   * every 5 seconds, so the case begins after that.
+   */
+  async databaseLocked(on: boolean): Promise<void> {
+    if (!on) {
+      this.lock?.kill('SIGKILL');
+      this.lock = undefined;
+      return;
+    }
+    const script = [
+      'import os, sqlite3, sys, time',
+      `db = sqlite3.connect('file:' + os.path.expanduser('${STATE}/state.db') + '?mode=rw', uri=True, timeout=30, isolation_level=None)`,
+      "db.execute('BEGIN IMMEDIATE')",
+      "db.execute('UPDATE sessions SET cwd = NULL WHERE sessionId = ?', (sys.argv[1],))",
+      "db.execute('COMMIT')",
+      "db.execute('BEGIN IMMEDIATE')",
+      'time.sleep(3600)',
+    ].join('\n');
+    this.lock = this.spawn(['python3', '-c', script, this.sessions[1]!.sessionId], 'lock');
+    await Bun.sleep(5500);
   }
 
   stop(): void {

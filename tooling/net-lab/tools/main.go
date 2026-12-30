@@ -1,7 +1,7 @@
 // labnet: the two things the lab's network needs that a plain Linux computer may not have.
 //
 //	labnet dns <address:port> <name=ip>…       answers A questions for these names, and "no such name" for the rest
-//	labnet wg <interface> <listen port>        reads "private <key>" and "peer <public key> <allowed ip> [endpoint]" lines
+//	labnet wg <interface> <listen port>        reads "private <key>" and "peer <public key> <allowed ip,…> [endpoint]" lines
 //	labnet wgkey                               prints a new private key and its public key
 package main
 
@@ -78,11 +78,14 @@ func configureWireGuard(name string, port int) {
 			config.PrivateKey = &key
 			continue
 		}
-		_, allowed, err := net.ParseCIDR(words[2])
-		must(allowed, err)
+		var allowed []net.IPNet
+		for _, one := range strings.Split(words[2], ",") {
+			_, network, err := net.ParseCIDR(one)
+			allowed = append(allowed, *must(network, err))
+		}
 		// Tailscale keeps its own paths open; so does this.
 		keepAlive := 25 * time.Second
-		peer := wgtypes.PeerConfig{PublicKey: key, AllowedIPs: []net.IPNet{*allowed}, PersistentKeepaliveInterval: &keepAlive}
+		peer := wgtypes.PeerConfig{PublicKey: key, AllowedIPs: allowed, PersistentKeepaliveInterval: &keepAlive}
 		if len(words) > 3 {
 			peer.Endpoint = must(net.ResolveUDPAddr("udp4", words[3]))
 		}

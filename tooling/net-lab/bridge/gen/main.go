@@ -7,13 +7,13 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/build"
 	"go/format"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,8 +93,8 @@ var javaTypes = map[string]string{
 // Android it only looks every ten minutes, so a bridge built for Linux would recover far faster than a phone's.
 var asOnAndroid = []string{"net/netmon", "net/netns", "net/netknob", "net/dnscache", "wgengine/magicsock"}
 
-// overlay makes the Linux build use the Android files of those packages (`go build -overlay`).
-func overlay(goOut string) {
+// likeAndroid gives the Linux build a copy of the module in which those packages have their Android files.
+func likeAndroid(goOut string) {
 	list := exec.Command("go", "list", "-mod=mod", "-m", "-f", "{{.Dir}}", "tailscale.com")
 	list.Dir, list.Stderr = goOut, os.Stderr
 	found, err := list.Output()
@@ -103,7 +103,21 @@ func overlay(goOut string) {
 	android, linux := build.Default, build.Default
 	android.GOOS, linux.GOOS = "android", "linux"
 	constraint := regexp.MustCompile(`(?m)^//go:build .*$`)
-	replaced := map[string]string{}
+	own := filepath.Join(goOut, "tailscale")
+	must(filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		to := filepath.Join(own, strings.TrimPrefix(path, root))
+		if entry.IsDir() {
+			return os.MkdirAll(to, 0o755)
+		}
+		source, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(to, source, 0o644)
+	}))
 	for _, name := range asOnAndroid {
 		entries, err := os.ReadDir(filepath.Join(root, name))
 		must(err)
@@ -117,7 +131,7 @@ func overlay(goOut string) {
 			onLinux, err := linux.MatchFile(dir, entry.Name())
 			must(err)
 			if onLinux && !onAndroid {
-				replaced[filepath.Join(dir, entry.Name())] = ""
+				must(os.Remove(filepath.Join(own, name, entry.Name())))
 				continue
 			}
 			if !onAndroid {
@@ -133,19 +147,16 @@ func overlay(goOut string) {
 			if onLinux && bytes.Equal(changed, source) {
 				continue
 			}
-			copied := filepath.Join(goOut, "android", name, entry.Name())
-			must(os.MkdirAll(filepath.Dir(copied), 0o755))
-			must(os.WriteFile(copied, constraint.ReplaceAll(changed, nil), 0o644))
 			seen := entry.Name()
 			if !onLinux {
 				seen = strings.TrimSuffix(strings.TrimSuffix(seen, ".go"), "_android") + "_netlab.go"
 			}
-			replaced[filepath.Join(dir, seen)] = copied
+			must(os.WriteFile(filepath.Join(own, name, seen), constraint.ReplaceAll(changed, nil), 0o644))
 		}
 	}
-	text, err := json.MarshalIndent(map[string]any{"Replace": replaced}, "", "  ")
+	mod, err := os.ReadFile(filepath.Join(goOut, "go.mod"))
 	must(err)
-	must(os.WriteFile(filepath.Join(goOut, "overlay.json"), text, 0o644))
+	must(os.WriteFile(filepath.Join(goOut, "go.mod"), append(mod, "\nreplace tailscale.com => ./tailscale\n"...), 0o644))
 }
 
 func main() {
@@ -258,7 +269,7 @@ func main() {
 	sum, err := os.ReadFile(filepath.Join(bridge, "go.sum"))
 	must(err)
 	must(os.WriteFile(filepath.Join(goOut, "go.sum"), sum, 0o644))
-	overlay(goOut)
+	likeAndroid(goOut)
 
 	signature := func(f function) string {
 		var params []string

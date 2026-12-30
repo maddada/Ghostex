@@ -70,9 +70,15 @@ const away = (ms: number, dead: boolean, route: Route): Case => ({
     phone.tell('active');
     const { at: from } = await phone.event('app.resume', 10, told);
     const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
-    return { listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
+    return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
   },
 });
+
+/** When the app heard that its connection had ended; nothing when it never did, because it went on over the same one. */
+function noticed(phone: Phone, from: number): Measures {
+  const report = phone.reports.find(({ event, at }) => event === 'drop.noticed' && at >= from);
+  return report === undefined ? {} : { dropNoticed: report.at - from };
+}
 
 /** A cold start with something wrong on the way from the first moment. */
 const startWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone) => unknown): Case => ({
@@ -90,10 +96,13 @@ const breakWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone, 
   route,
   async run(lab, phone, sent) {
     await chatOpen(lab, phone);
+    phone.tell('watch');
+    const broken = Date.now();
     const from = await spoil(lab, phone, sent);
+    const drop = noticed(phone, broken);
     phone.tell('watch', lab.change());
     const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
-    return { listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
+    return { ...drop, listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
   },
 });
 
@@ -149,6 +158,17 @@ const cases: Record<string, Case> = {
   }),
   '12': startWith('Cold start over Easy Connect, the preferred relay is down', 'easyConnect', (lab) => lab.network.cable('relay1', { delay: 3, loss: 100 })),
   '13': startWith('Cold start over Easy Connect, UDP blocked', 'easyConnect', (lab) => lab.blockUdp()),
+  '14': {
+    title: 'Cold start with four computers, two of them silent',
+    route: 'fourComputers',
+    async run(lab, phone, sent) {
+      lab.silenceTwo();
+      const times = coldStart(lab, phone, sent);
+      const { at: from } = await phone.event('app.start', 30);
+      const secondList = await after(phone, 'list.live:3', from);
+      return { ...(await times), secondList };
+    },
+  },
   '15': startWith('Cold start over Easy Connect, packets above 1280 bytes vanish', 'easyConnect', (lab) => lab.dropAbove(1280)),
   '15t': startWith('Cold start over Tailscale, packets above 1280 bytes vanish', 'tailscale', (lab) => lab.dropAbove(1280)),
   '16': {
@@ -180,6 +200,7 @@ const cases: Record<string, Case> = {
     return back;
   }),
   '19': startWith('Cold start, server alive but its slow work stuck', 'tailscale', (lab) => lab.computer.stuck(true)),
+  '20': startWith("Cold start, the server's database locked by another program", 'tailscale', (lab) => lab.computer.databaseLocked(true)),
 };
 
 async function moveToCellular(lab: Lab, phone: Phone, sent: string[]): Promise<Measures> {
@@ -191,7 +212,7 @@ async function moveToCellular(lab: Lab, phone: Phone, sent: string[]): Promise<M
   // The person goes on writing: this message is already on its way when the phone has not noticed yet.
   const sendAccepted = send(lab, phone, sent);
   const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
-  return { listFresh, chatFresh, sendAccepted: await sendAccepted };
+  return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await sendAccepted };
 }
 
 export const CASES: Readonly<Record<string, Case>> = cases;
@@ -213,7 +234,8 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     phone.tell('state');
     const { failures } = await phone.event('state', 10);
     if (failures.length > 0) throw new Error(`The app's screens failed: ${failures[0]}`);
-    done = true;
+    // The folder of a phone that waited in vain is kept.
+    done = !Object.values(times).includes(null);
     return {
       times,
       sentBytes: up - before.sent, receivedBytes: down - before.received, packets: packets - before.packets,
@@ -222,6 +244,7 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
   } finally {
     await phone.stop();
     await lab.computer.stuck(false);
+    await lab.computer.databaseLocked(false);
     lab.computer.busy(false);
     if (done) lab.forget(phone);
   }

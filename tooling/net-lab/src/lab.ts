@@ -9,7 +9,7 @@ import { Phone, type AppBuild } from './phone';
 
 export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number };
 /** Which way the phone reached the computer last, so what its next start tries first. */
-export type Route = 'tailscale' | 'easyConnect';
+export type Route = 'tailscale' | 'easyConnect' | 'fourComputers';
 
 const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
@@ -17,6 +17,8 @@ const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' }
 export class Lab {
   readonly network: Network;
   readonly computer: Computer;
+  /** Only there once a case needs it: what the phone takes for three more computers. */
+  private second?: Computer;
   private readonly key: string;
   private readonly kept = new Map<Route, string>();
   private count = 0;
@@ -68,20 +70,35 @@ export class Lab {
     first.tell('background');
     await Bun.sleep(1000);
     await first.stop();
-    for (const route of ['tailscale', 'easyConnect'] as const) {
-      const phone = await this.phone(route, join(this.setup.folder, 'first-use/data'));
-      await this.useOnce(phone);
-      const kept = join(this.setup.folder, `kept-${route}`);
-      await phone.stop();
-      cpSync(join(phone.folder, 'data'), kept, { recursive: true, filter: (path) => !path.endsWith('.sock') });
-      this.kept.set(route, kept);
+  }
+
+  /** What the phone kept after it last used this route with everything well; made the first time a case asks. */
+  private async keptFor(route: Route): Promise<string> {
+    const known = this.kept.get(route);
+    if (known !== undefined) return known;
+    if (route === 'fourComputers' && this.second === undefined) {
+      this.second = new Computer(this.network, join(this.setup.folder, 'computer2'), this.setup.programs, 'pc2');
+      await this.second.start();
+      this.second.allowKey(readFileSync(join(this.setup.folder, 'phone_key.pub'), 'utf8'));
+      this.second.startChats(['Van'], 5);
     }
+    const phone = await this.phone(route, join(this.setup.folder, 'first-use/data'));
+    await this.useOnce(phone, route === 'fourComputers' ? ['Van', 'Shop', 'Mill'] : []);
+    const kept = join(this.setup.folder, `kept-${route}`);
+    await phone.stop();
+    cpSync(join(phone.folder, 'data'), kept, { recursive: true, filter: (path) => !path.endsWith('.sock') });
+    this.kept.set(route, kept);
+    return kept;
   }
 
   /** Until the list and the chat are fresh and saved on the phone. */
-  async useOnce(phone: Phone): Promise<void> {
+  private async useOnce(phone: Phone, more: string[]): Promise<void> {
     phone.tell('start');
     await phone.event('list.fresh', 60);
+    for (const [index, name] of more.entries()) {
+      phone.tell('addComputer', { machine: { name, host: `100.64.0.${3 + index}`, username: 'lab', port: 22, savePassword: false, syncsSettings: false }, key: this.key });
+      await phone.event(`list.live:${index + 1}`, 60);
+    }
     phone.tell('open', { chat: this.chat });
     await phone.event('chat.painted', 30);
     const text = this.marker('first');
@@ -97,12 +114,13 @@ export class Lab {
   }
 
   /** A phone just before the app's first line, as it was left after its last use over `route`. */
-  async phone(route: Route, data = this.kept.get(route)): Promise<Phone> {
+  async phone(route: Route, data?: string): Promise<Phone> {
+    data ??= await this.keptFor(route);
     this.restore();
     const phone = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, `phone-${++this.count}`));
     this.tailscale(true);
     await phone.prepare(this.warmUp(), data);
-    this.tailscale(route === 'tailscale');
+    this.tailscale(route !== 'easyConnect');
     phone.tell('network', { ...WIFI, up: true });
     return phone;
   }
@@ -112,6 +130,7 @@ export class Lab {
     for (const cable of ['wifi', 'cellular', 'home', 'office', 'relay1', 'relay2'] as const) this.network.usual(cable);
     for (const chain of ['in', 'out']) this.network.in('phone', ['nft', 'flush', 'chain', 'inet', 'lab', chain]);
     for (const space of ['home', 'carrier', 'office']) this.network.in(space, ['nft', 'flush', 'chain', 'inet', 'lab', 'forward']);
+    this.network.in('pc2', ['nft', 'flush', 'chain', 'inet', 'lab', 'in']);
     run(['ip', '-n', 'phone', 'route', 'replace', 'default', 'via', '192.168.1.1', 'dev', 'wlan0', 'metric', '100']);
   }
 
@@ -126,6 +145,11 @@ export class Lab {
   /** Tailscale runs on the phone, and nothing it sends reaches the computer. */
   tailscaleSilent(): void {
     this.network.in('office', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'udp', 'dport', '41641', 'drop']);
+  }
+
+  /** Two of the four computers are off: nothing comes back from them. */
+  silenceTwo(): void {
+    this.network.in('pc2', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'ip', 'daddr', '{ 100.64.0.3, 100.64.0.4 }', 'drop']);
   }
 
   blockUdp(): void {
@@ -168,6 +192,7 @@ export class Lab {
 
   stop(): void {
     this.computer.stop();
+    this.second?.stop();
     this.network.stop();
   }
 
