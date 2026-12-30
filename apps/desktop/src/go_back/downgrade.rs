@@ -397,6 +397,17 @@ pub(crate) fn sleep_running_native_chats_best_effort(target_version: &str) {
         if remaining < Duration::from_millis(300) {
             break;
         }
+        // Pause any unpaused queued prompts on this Native chat BEFORE sleeping it so 15.1's
+        // queue scheduler (`HoldAndWake`) does not immediately wake the session back up under
+        // 15.1 during the settle window. Queued prompts remain intact in `state.db` (paused)
+        // for the older version.
+        pause_session_queued_prompts_best_effort(&project_id, &session_id, deadline);
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining < Duration::from_millis(300) {
+            break;
+        }
         let call_timeout = remaining.min(Duration::from_secs(2));
         // Omit `sleepTrigger` so gxserver treats this as an explicit sleep (does not decline on
         // keep-awake leases, queued prompts, or never-prompted rows) while preserving history and
@@ -425,6 +436,74 @@ pub(crate) fn sleep_running_native_chats_best_effort(target_version: &str) {
             std::thread::sleep(settle);
         }
     }
+}
+
+fn pause_session_queued_prompts_best_effort(project_id: &str, session_id: &str, deadline: Instant) {
+    // Keep pausing bounded so a very long queue or slow server never starves `/api/sleepSession`
+    // and its teardown settle window within the 10 s total budget.
+    let reserve_for_sleep = deadline
+        .checked_sub(Duration::from_secs(2))
+        .unwrap_or(deadline);
+    let pause_deadline = (Instant::now() + Duration::from_secs(2)).min(reserve_for_sleep);
+    let Some(remaining) = pause_deadline.checked_duration_since(Instant::now()) else {
+        return;
+    };
+    if remaining < Duration::from_millis(200) {
+        return;
+    }
+    let Ok(queue_result) =
+        crate::app::helpers::board_gxserver::gxserver_health_and_daemon::gpui_gxserver_rpc_result(
+            "/api/readSessionChatQueue",
+            &serde_json::json!({
+                "projectId": project_id,
+                "sessionId": session_id,
+            }),
+            remaining.min(Duration::from_millis(800)),
+        )
+    else {
+        return;
+    };
+    for prompt_id in collect_unpaused_queued_prompt_ids(&queue_result) {
+        let Some(remaining) = pause_deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining < Duration::from_millis(150) {
+            break;
+        }
+        let _ = crate::app::helpers::board_gxserver::gxserver_health_and_daemon::gpui_gxserver_rpc_result(
+            "/api/updateSessionChatQueuedPrompt",
+            &serde_json::json!({
+                "projectId": project_id,
+                "sessionId": session_id,
+                "promptId": prompt_id,
+                "paused": true,
+            }),
+            remaining.min(Duration::from_millis(800)),
+        );
+    }
+}
+
+/// Collects IDs of deliverable (`state == "queued"`, `paused != true`) queued prompts in FIFO
+/// order so pausing them keeps their relative order and prevents `HoldAndWake` from re-waking
+/// a Native chat right after `/api/sleepSession`.
+fn collect_unpaused_queued_prompt_ids(queue_result: &serde_json::Value) -> Vec<String> {
+    let Some(queue) = queue_result
+        .get("queue")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    queue
+        .iter()
+        .filter(|entry| {
+            entry.get("state").and_then(serde_json::Value::as_str) == Some("queued")
+                && entry.get("paused").and_then(serde_json::Value::as_bool) != Some(true)
+        })
+        .filter_map(|entry| {
+            let id = entry.get("id")?.as_str()?.trim();
+            (!id.is_empty()).then(|| id.to_string())
+        })
+        .collect()
 }
 
 /// None when gxserver doesn't answer.
@@ -993,5 +1072,25 @@ mod tests {
                 ("p1".to_string(), "native_running_noncli".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn collects_only_unpaused_queued_prompt_ids_in_order() {
+        let queue = serde_json::json!({
+            "queue": [
+                { "id": "q1", "state": "queued", "paused": false },
+                { "id": "q2", "state": "queued", "paused": true },
+                { "id": "q3", "state": "sending", "paused": false },
+                { "id": "q4", "state": "failed", "paused": false },
+                { "id": "q5", "state": "queued" },
+                { "id": "   ", "state": "queued", "paused": false },
+                { "id": "q6", "state": "queued", "paused": false }
+            ]
+        });
+        assert_eq!(
+            collect_unpaused_queued_prompt_ids(&queue),
+            vec!["q1".to_string(), "q5".to_string(), "q6".to_string()]
+        );
+        assert!(collect_unpaused_queued_prompt_ids(&serde_json::json!({})).is_empty());
     }
 }
