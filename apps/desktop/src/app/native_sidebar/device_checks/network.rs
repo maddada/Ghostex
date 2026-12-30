@@ -851,7 +851,7 @@ mod tests {
             reports: vec![
                 (
                     "This computer".into(),
-                    Ok(json!({ "devices": [row("pc"), row("mini")] })),
+                    Ok(json!({ "devices": [row("pc"), row("mini"), row("away")] })),
                 ),
                 ("PC".into(), Ok(json!({}))),
                 ("Mac mini".into(), Ok(json!({}))),

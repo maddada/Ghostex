@@ -504,7 +504,7 @@ fn settings_page_with(
     };
     pinned_page(
         pinned,
-        header,
+        header.into_any_element(),
         header_top(titled),
         scroll.into_any_element(),
     )
@@ -682,10 +682,13 @@ mod tests {
                 let [preview, line, rows] = ends(cx, left, height);
                 assert_eq!(line - preview, 27.0, "left {left}, {height}px");
                 assert!(line <= height && rows <= height, "left {left}, {height}px");
+                assert!(left || rows - line >= ROWS_UNDER_PREVIEW, "{height}px");
             }
         }
         // With room enough the preview has its full height.
         let [preview, ..] = ends(cx, true, 900.0);
         assert_eq!(preview, 16.0 + 60.0 + 24.0 + 12.0 + 400.0);
+        let [preview, ..] = ends(cx, false, 900.0);
+        assert_eq!(preview, 16.0 + 60.0 + PINNED_GAP + 400.0);
     }
 }

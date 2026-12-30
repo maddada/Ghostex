@@ -236,6 +236,7 @@ fn rail(ink: &Ink) -> gpui::Div {
 
 fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
     let top = h_flex()
+        .flex_shrink_0()
         .h(z(30.0))
         .px(z(4.0))
         .items_center()
@@ -280,7 +281,7 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
             ink,
             div().pt(z(8.0)).child(new_session),
         ))
-        .child(div().h(z(8.0)))
+        .child(div().flex_shrink_0().h(z(8.0)))
         .child(
             marked(
                 state.look(Part::SessionList),

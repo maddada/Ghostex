@@ -830,13 +830,13 @@ impl GhostexGpuiApp {
                 if stays.is_none() && remove.member.as_deref().is_some_and(|id| !there(id)) {
                     checks.removal = None;
                     checks.notice = Some(CHANGED_PLACE.into());
-                    checks.mesh.shown = Some(shown);
+                    checks.mesh.keep(shown);
                     app.say_if_unseen("warning", CHANGED_PLACE.into(), "", String::new(), cx);
                     return cx.notify();
                 }
                 let busy = checks.mesh.busy;
                 if !busy {
-                    checks.mesh.shown = Some(shown);
+                    checks.mesh.keep(shown);
                 }
                 let Some(remove) = checks.removal.as_mut() else {
                     return;
@@ -998,7 +998,7 @@ impl GhostexGpuiApp {
         }
         (remove.member, remove.stays) = (member, stays);
         if !checks.mesh.busy {
-            checks.mesh.shown = Some(now);
+            checks.mesh.keep(now);
         }
         Some(why)
     }
