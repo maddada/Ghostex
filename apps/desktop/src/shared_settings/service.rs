@@ -27,7 +27,12 @@ fn snapshot_cache() -> &'static RwLock<Option<(SharedSidebarSettingsSnapshot, In
 fn publish_snapshot_cache(snapshot: &SharedSidebarSettingsSnapshot) {
     if snapshot.revision > 0 {
         if let Ok(mut cache) = snapshot_cache().write() {
-            *cache = Some((snapshot.clone(), Instant::now()));
+            if cache
+                .as_ref()
+                .is_none_or(|(previous, _)| snapshot.revision >= previous.revision)
+            {
+                *cache = Some((snapshot.clone(), Instant::now()));
+            }
         }
     }
 }
@@ -331,12 +336,14 @@ pub(crate) fn startup_settings_schema_version_is_current(expected: u64) -> bool 
 }
 
 pub(crate) fn invalidate_shared_sidebar_settings_cache() {
-    clear_snapshot_cache();
     if let Some(service) = SHARED_SIDEBAR_SETTINGS_SERVICE.get() {
         let mut service = service
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         service.invalidate_read_cache();
+        clear_snapshot_cache();
+    } else {
+        clear_snapshot_cache();
     }
 }
 
@@ -344,13 +351,16 @@ pub(crate) fn invalidate_shared_sidebar_settings_cache() {
 pub fn write_shared_sidebar_settings_payload(
     payload: &str,
 ) -> Result<SharedSidebarSettingsWriteResult, SharedSidebarSettingsWriteError> {
-    let result = shared_sidebar_settings_service()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .write_json_object_payload(payload);
-    if let Ok(written) = &result {
-        publish_snapshot_cache(&written.snapshot);
-    }
+    let result = {
+        let mut service = shared_sidebar_settings_service()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = service.write_json_object_payload(payload);
+        if let Ok(written) = &result {
+            publish_snapshot_cache(&written.snapshot);
+        }
+        result
+    };
     notify_settings_saved(&result);
     result
 }
@@ -358,13 +368,16 @@ pub fn write_shared_sidebar_settings_payload(
 pub fn write_shared_sidebar_settings_object(
     object: Map<String, Value>,
 ) -> Result<SharedSidebarSettingsWriteResult, SharedSidebarSettingsWriteError> {
-    let result = shared_sidebar_settings_service()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .write_json_object(object);
-    if let Ok(written) = &result {
-        publish_snapshot_cache(&written.snapshot);
-    }
+    let result = {
+        let mut service = shared_sidebar_settings_service()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let result = service.write_json_object(object);
+        if let Ok(written) = &result {
+            publish_snapshot_cache(&written.snapshot);
+        }
+        result
+    };
     notify_settings_saved(&result);
     result
 }

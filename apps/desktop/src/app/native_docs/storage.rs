@@ -322,6 +322,10 @@ impl GhostexGpuiApp {
                 for path in added {
                     this.native_docs_read(&path, cx);
                 }
+                this.native_docs.open_files_restored = true;
+                if std::mem::take(&mut this.native_docs.open_files_persist_pending) {
+                    this.native_docs_persist_open_files(cx);
+                }
                 cx.notify();
             });
         })
@@ -330,6 +334,10 @@ impl GhostexGpuiApp {
 
     /// Writes the open list and the selected file for the current project.
     pub(crate) fn native_docs_persist_open_files(&mut self, cx: &mut Context<Self>) {
+        if !self.native_docs.open_files_restored {
+            self.native_docs.open_files_persist_pending = true;
+            return;
+        }
         let Some(project_id) = self.native_docs_project_id() else {
             return;
         };

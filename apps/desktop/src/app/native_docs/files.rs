@@ -189,6 +189,9 @@ impl GhostexGpuiApp {
             }
             if restored {
                 this.native_docs_resume_parked(cx);
+                if !this.native_docs.open_files_restored {
+                    this.native_docs_restore_open_files(cx);
+                }
             } else {
                 this.native_docs_restore_open_files(cx);
                 this.native_docs_load_notes(cx);

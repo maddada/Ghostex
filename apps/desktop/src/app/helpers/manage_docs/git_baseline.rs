@@ -16,6 +16,7 @@ const GIT_PROGRAM: &str = if cfg!(windows) { "git" } else { "/usr/bin/git" };
 /// Bound `git` helper invocations so a locked or stalled repository never leaks a
 /// `background_executor` thread indefinitely.
 const MANAGE_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const MAX_MANAGE_GIT_STDOUT_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec<u8>)> {
     let mut command = git_command(AskedBy::Ghostex, GIT_PROGRAM, cwd, arguments);
@@ -30,11 +31,13 @@ pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok()?;
-    let stdout_reader = child.stdout.take().map(|mut pipe| {
+    let stdout_reader = child.stdout.take().map(|pipe| {
         std::thread::spawn(move || {
             use std::io::Read;
             let mut buf = Vec::new();
-            let _ = pipe.read_to_end(&mut buf);
+            let mut limited = pipe.take(MAX_MANAGE_GIT_STDOUT_BYTES);
+            let _ = limited.read_to_end(&mut buf);
+            let _ = std::io::copy(&mut limited.into_inner(), &mut std::io::sink());
             buf
         })
     });
@@ -46,9 +49,7 @@ pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec
                 if std::time::Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    if let Some(handle) = stdout_reader {
-                        let _ = handle.join();
-                    }
+                    drop(stdout_reader);
                     return None;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));

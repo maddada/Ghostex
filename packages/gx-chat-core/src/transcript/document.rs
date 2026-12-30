@@ -177,10 +177,15 @@ pub fn document_with(
             .entry(source)
             .and_modify(|(best, second)| {
                 let best_at = records[*best].at_ms.unwrap_or(0);
+                let same_as_best = e.id.eq_ignore_ascii_case(&records[*best].id);
                 if at >= best_at {
-                    *second = Some(*best);
+                    if !same_as_best {
+                        *second = Some(*best);
+                    }
                     *best = idx;
-                } else if second.is_none_or(|s| at >= records[s].at_ms.unwrap_or(0)) {
+                } else if !same_as_best
+                    && second.is_none_or(|s| at >= records[s].at_ms.unwrap_or(0))
+                {
                     *second = Some(idx);
                 }
             })

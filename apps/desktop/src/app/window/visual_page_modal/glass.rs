@@ -593,13 +593,18 @@ fn page_glass(bounds: Bounds<Pixels>, window: &Window, cx: &mut App) -> PageGlas
     let desktop = desktop_picture_path(bounds.center());
     let source = picture_source(desktop.as_deref());
     let Some(snapshot) = snapshot else {
-        return match stand_in_glass(bounds, window, cx, tint, desktop.as_deref(), &source)
-            .or_else(|| remembered_glass(bounds.size, tint, &source))
-        {
-            Some(glass) => PageGlassLookup::Ready(glass),
-            // Nothing names a desktop picture this moment, so none was changed either.
-            None if source.is_empty() => PageGlassLookup::Later { soon: false },
-            None => PageGlassLookup::None,
+        return match stand_in_glass(bounds, window, cx, tint, desktop.as_deref(), &source) {
+            StandInLookup::Ready(glass) => PageGlassLookup::Ready(glass),
+            StandInLookup::Pending => match remembered_glass(bounds.size, tint, &source) {
+                Some(glass) => PageGlassLookup::Ready(glass),
+                None => PageGlassLookup::Later { soon: true },
+            },
+            StandInLookup::None => match remembered_glass(bounds.size, tint, &source) {
+                Some(glass) => PageGlassLookup::Ready(glass),
+                // Nothing names a desktop picture this moment, so none was changed either.
+                None if source.is_empty() => PageGlassLookup::Later { soon: false },
+                None => PageGlassLookup::None,
+            },
         };
     };
     // Held against the screen (and always under the live blur, which is the screen behind the
@@ -666,6 +671,18 @@ fn remembered_glass(window_size: Size<Pixels>, tint: Rgba, source: &str) -> Opti
 /// User: "why is this not showing the blurred bg like it used to??? it's inline html in the macos app". The desktop is a Wallspace video wallpaper. Wallspace plays the video itself and names a still of it, `$TMPDIR/StaticWallpaper/<key>_static.jpg`, as the macOS desktop picture, and that file was gone again (the system log showed the main window's once-a-second read failing on it, "fileExists == false"). The fallback of 2026-11-16 above only helps once a picture has been seen, and none had been since the app started, so the page window painted the flat dusk top (`PAGE_TOP_DARK`). While the desktop picture can't be read, the page now uses Wallspace's own poster of the wallpaper it is playing (`wallspace_poster`), which is the same scene, placed as the main window's picture would be. The kept picture still comes after it, for any other desktop picture that disappears.
 /// CDXC:SessionChat 2026-11-20 WHY:
 /// User: "why is this inline html using my old wallpaper? make it use my current one". The user had moved from Wallspace to iWallpaper, whose desktop picture lies in its own sandbox, which macOS will not let Ghostex open (the system log: "could not open ... com.macosgame.iwallpaper/Data/Documents/DesktopImage/<uuid>.png", "Operation not permitted"). The poster was picked from Wallspace's preferences, which still named Wallspace's last wallpaper, so the page showed that old scene. The poster is now taken only when the desktop picture is a Wallspace still, and by that still's own key; any other desktop picture Ghostex can't open is read off the screen instead (`captured_desktop`), when Ghostex already may read the screen.
+enum StandInPicture {
+    Ready(Vec<u8>),
+    Pending,
+    Unavailable,
+}
+
+enum StandInLookup {
+    Ready(Glass),
+    Pending,
+    None,
+}
+
 fn stand_in_glass(
     bounds: Bounds<Pixels>,
     window: &Window,
@@ -673,13 +690,25 @@ fn stand_in_glass(
     tint: Rgba,
     desktop: Option<&std::path::Path>,
     source: &str,
-) -> Option<Glass> {
-    let display = window.display(cx)?.bounds();
-    let jpeg = desktop
-        .and_then(wallspace_poster)
-        .and_then(|poster| stand_in_picture(&poster, display.size, cx))
-        .or_else(|| captured_desktop(display, source, cx))?;
-    let jpeg = Arc::new(jpeg);
+) -> StandInLookup {
+    let Some(display) = window.display(cx).map(|display| display.bounds()) else {
+        return StandInLookup::None;
+    };
+    let picture = match desktop.and_then(wallspace_poster) {
+        Some(poster) => match stand_in_picture(&poster, display.size, cx) {
+            // While Wallspace's poster is decoding asynchronously, stay pending instead of
+            // falling through to `captured_desktop` (which would capture and cache the screen
+            // instead of the poster).
+            StandInPicture::Unavailable => captured_desktop(display, source, cx),
+            other => other,
+        },
+        None => captured_desktop(display, source, cx),
+    };
+    let jpeg = match picture {
+        StandInPicture::Ready(jpeg) => Arc::new(jpeg),
+        StandInPicture::Pending => return StandInLookup::Pending,
+        StandInPicture::Unavailable => return StandInLookup::None,
+    };
     remember_picture_async(
         Arc::clone(&jpeg),
         source.to_string(),
@@ -689,7 +718,7 @@ fn stand_in_glass(
         || crate::app::helpers::window_glass_picture_follows_screen())
     .then(|| point(-display.origin.x, -display.origin.y));
     let on_screen = screen_origin_offset.map(|delta| bounds.origin + delta);
-    Some(Glass {
+    StandInLookup::Ready(Glass {
         jpeg,
         bgra: None,
         rect: picture_rect(bounds.size, display.size, on_screen),
@@ -742,11 +771,12 @@ const CAPTURE_KEPT_FOR: Duration = Duration::from_secs(30);
 /// screen (it never asks) or on another system. Read again for each page window, when the desktop
 /// picture (`source`) or the display changes, and every `CAPTURE_KEPT_FOR`.
 #[cfg(target_os = "macos")]
-fn captured_desktop(display: Bounds<Pixels>, source: &str, cx: &App) -> Option<Vec<u8>> {
+fn captured_desktop(display: Bounds<Pixels>, source: &str, cx: &App) -> StandInPicture {
     type Key = (String, [u32; 4], u64);
     #[derive(Default)]
     struct DesktopCapture {
         last: Option<(Key, std::time::Instant, Vec<u8>)>,
+        last_failed: Option<(Key, std::time::Instant)>,
         pending: bool,
     }
     static CAPTURE: std::sync::LazyLock<std::sync::Mutex<DesktopCapture>> =
@@ -761,17 +791,27 @@ fn captured_desktop(display: Bounds<Pixels>, source: &str, cx: &App) -> Option<V
         ],
         PAGE_WINDOWS_OPENED.load(std::sync::atomic::Ordering::Relaxed),
     );
-    let mut capture = CAPTURE.lock().ok()?;
+    let Ok(mut capture) = CAPTURE.lock() else {
+        return StandInPicture::Unavailable;
+    };
     let current = capture
         .last
         .as_ref()
         .filter(|(last_key, _, _)| *last_key == key);
-    let needs_refresh = current.is_none_or(|(_, taken, _)| taken.elapsed() >= CAPTURE_KEPT_FOR);
+    let recently_failed = capture
+        .last_failed
+        .as_ref()
+        .is_some_and(|(failed_key, failed_at)| {
+            *failed_key == key && failed_at.elapsed() < CAPTURE_KEPT_FOR
+        });
+    let needs_refresh = match current {
+        Some((_, taken, _)) => taken.elapsed() >= CAPTURE_KEPT_FOR,
+        None => !recently_failed,
+    };
     let current = current.map(|(_, _, jpeg)| jpeg.clone());
     if needs_refresh && !capture.pending {
         capture.pending = true;
-        // The existing glass watch reads the result on its next tick. The page can open and move
-        // while ScreenCaptureKit waits for a frame.
+        // The glass watch re-checks shortly and swaps the capture in once ScreenCaptureKit finishes.
         cx.background_executor()
             .spawn(async move {
                 let center = display.center();
@@ -784,18 +824,25 @@ fn captured_desktop(display: Bounds<Pixels>, source: &str, cx: &App) -> Option<V
                 if let Ok(mut capture) = CAPTURE.lock() {
                     if let Some(picture) = picture {
                         capture.last = Some((key, std::time::Instant::now(), picture));
+                        capture.last_failed = None;
+                    } else {
+                        capture.last_failed = Some((key, std::time::Instant::now()));
                     }
                     capture.pending = false;
                 }
             })
             .detach();
     }
-    current
+    match current {
+        Some(jpeg) => StandInPicture::Ready(jpeg),
+        None if capture.pending => StandInPicture::Pending,
+        None => StandInPicture::Unavailable,
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn captured_desktop(_display: Bounds<Pixels>, _source: &str, _cx: &App) -> Option<Vec<u8>> {
-    None
+fn captured_desktop(_display: Bounds<Pixels>, _source: &str, _cx: &App) -> StandInPicture {
+    StandInPicture::Unavailable
 }
 
 /// What the desktop of the display holding (`x`, `y`) shows, as a JPEG (the native shim's
@@ -853,27 +900,35 @@ fn wallspace_key(desktop: &std::path::Path) -> Option<String> {
 /// as a desktop fills the screen) and softened like the main window's (`softened`). Made again on
 /// the background executor only when the file or the screen changes so decoding and blurring never
 /// stall the GPUI drawing thread.
-fn stand_in_picture(path: &std::path::Path, screen: Size<Pixels>, cx: &App) -> Option<Vec<u8>> {
+fn stand_in_picture(path: &std::path::Path, screen: Size<Pixels>, cx: &App) -> StandInPicture {
     type Key = (std::path::PathBuf, std::time::SystemTime, u32, u32);
     #[derive(Default)]
     struct StandInCache {
         last: Option<(Key, Vec<u8>)>,
         pending: Option<Key>,
+        failed: Option<Key>,
     }
     static LAST: std::sync::LazyLock<std::sync::Mutex<StandInCache>> =
         std::sync::LazyLock::new(Default::default);
-    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let Ok(modified) = std::fs::metadata(path).and_then(|m| m.modified()) else {
+        return StandInPicture::Unavailable;
+    };
     let key: Key = (
         path.to_path_buf(),
         modified,
         f32::from(screen.width).to_bits(),
         f32::from(screen.height).to_bits(),
     );
-    let mut cache = LAST.lock().ok()?;
+    let Ok(mut cache) = LAST.lock() else {
+        return StandInPicture::Unavailable;
+    };
     if let Some((last_key, jpeg)) = cache.last.as_ref()
         && *last_key == key
     {
-        return Some(jpeg.clone());
+        return StandInPicture::Ready(jpeg.clone());
+    }
+    if cache.failed.as_ref() == Some(&key) {
+        return StandInPicture::Unavailable;
     }
     if cache.pending.as_ref() != Some(&key) {
         cache.pending = Some(key.clone());
@@ -887,6 +942,11 @@ fn stand_in_picture(path: &std::path::Path, screen: Size<Pixels>, cx: &App) -> O
                 if let Ok(mut cache) = LAST.lock() {
                     if let Some(soft) = soft {
                         cache.last = Some((key.clone(), soft));
+                        if cache.failed.as_ref() == Some(&key) {
+                            cache.failed = None;
+                        }
+                    } else {
+                        cache.failed = Some(key.clone());
                     }
                     if cache.pending.as_ref() == Some(&key) {
                         cache.pending = None;
@@ -895,7 +955,7 @@ fn stand_in_picture(path: &std::path::Path, screen: Size<Pixels>, cx: &App) -> O
             })
             .detach();
     }
-    None
+    StandInPicture::Pending
 }
 
 /// `bytes`, a picture in any format the app reads, cut to the shape of `screen` around its middle

@@ -92,17 +92,35 @@ impl EditorApp {
 }
 
 fn load_image_preview_data_url(path: &str) -> Result<String, String> {
+    use std::io::Read as _;
+
     let file_path = resolve_image_preview_path(path)
         .ok_or_else(|| "Image preview path does not point to a local image.".to_string())?;
     let mime_type = image_preview_mime_type(&file_path)
         .ok_or_else(|| "Image preview path does not point to a local image.".to_string())?;
-    let metadata =
+    let path_meta =
         fs::metadata(&file_path).map_err(|error| format!("Image preview read failed: {error}"))?;
-    if metadata.len() > MAX_IMAGE_PREVIEW_BYTES {
+    if !path_meta.is_file() {
+        return Err("Image preview path does not point to a regular file.".to_string());
+    }
+    if path_meta.len() > MAX_IMAGE_PREVIEW_BYTES {
         return Err("Image preview exceeds the 32 MiB size limit.".to_string());
     }
-    let data =
-        fs::read(&file_path).map_err(|error| format!("Image preview read failed: {error}"))?;
+    let file = fs::File::open(&file_path)
+        .map_err(|error| format!("Image preview read failed: {error}"))?;
+    let file_meta = file
+        .metadata()
+        .map_err(|error| format!("Image preview read failed: {error}"))?;
+    if !file_meta.is_file() {
+        return Err("Image preview path does not point to a regular file.".to_string());
+    }
+    let mut data = Vec::new();
+    file.take(MAX_IMAGE_PREVIEW_BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|error| format!("Image preview read failed: {error}"))?;
+    if data.len() as u64 > MAX_IMAGE_PREVIEW_BYTES {
+        return Err("Image preview exceeds the 32 MiB size limit.".to_string());
+    }
     Ok(format!(
         "data:{mime_type};base64,{}",
         general_purpose::STANDARD.encode(data)

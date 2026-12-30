@@ -127,6 +127,31 @@ impl GxRpcPoolState {
             .any(|(key, _)| self.key_is_eligible(key.as_deref(), max_per_key))
     }
 
+    /// Counts queued jobs that can run concurrently right now under `max_per_key`, so a burst of
+    /// jobs for healthy machines spawns additional workers instead of piling behind one waking
+    /// idle thread.
+    fn eligible_queued(&self, max_per_key: Option<usize>) -> usize {
+        let Some(limit) = max_per_key else {
+            return self.queue.len();
+        };
+        let mut reserved: HashMap<&str, usize> = HashMap::new();
+        let mut eligible = 0usize;
+        for (key, _) in &self.queue {
+            match key.as_deref() {
+                None => eligible += 1,
+                Some(key) => {
+                    let active = self.in_flight_by_key.get(key).copied().unwrap_or(0);
+                    let planned = reserved.entry(key).or_insert(0);
+                    if active + *planned < limit {
+                        *planned += 1;
+                        eligible += 1;
+                    }
+                }
+            }
+        }
+        eligible
+    }
+
     fn pop_eligible(&mut self, max_per_key: Option<usize>) -> Option<RpcJob> {
         let index = self
             .queue
@@ -205,7 +230,7 @@ impl GxRpcThreadPool {
             // Another worker on this key is already active and will pick up the next item when it finishes.
             return Ok(());
         }
-        if state.idle_workers > 0 {
+        if state.eligible_queued(self.max_per_key) <= state.idle_workers {
             self.wake.notify_one();
             return Ok(());
         }

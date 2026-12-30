@@ -563,6 +563,12 @@ pub(crate) struct NativeDocsState {
     /// The poll that watches the open file and the files list.
     pub(crate) watch_task: Option<Task<()>>,
     pub(crate) stat_in_flight: bool,
+    /// Whether async open-file restoration from client storage has finished for this project.
+    /// `native_docs_persist_open_files` defers until this is true so an early tab open cannot
+    /// overwrite previously saved tabs before they are merged.
+    pub(crate) open_files_restored: bool,
+    /// An open-files persist was requested while async restoration was still running.
+    pub(crate) open_files_persist_pending: bool,
     /// The agent session the next opened file or reply came from (a chat link or Reply by
     /// Annotating); taken by that open.
     pub(crate) pending_origin: Option<ghostex_gx_core::SessionKey>,
@@ -739,6 +745,8 @@ impl NativeDocsState {
         self.drawer_focus = None;
         self.browser_area_key = None;
         self.stat_in_flight = false;
+        self.folders_in_flight.clear();
+        self.folders_loading.clear();
     }
 
     /// The search box, the focus handle, the palette, the windows, the watch, the pinned intent

@@ -67,19 +67,29 @@ pub(crate) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *cache
     };
+    struct RefreshGuard(&'static AtomicBool);
+    impl Drop for RefreshGuard {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
     if let Some((read_at, format)) = cached {
         if read_at.elapsed() >= Duration::from_secs(60) && !REFRESHING.swap(true, Ordering::AcqRel)
         {
-            let _ = std::thread::Builder::new()
+            if std::thread::Builder::new()
                 .name("ghostex-clock-format".into())
                 .spawn(|| {
+                    let _guard = RefreshGuard(&REFRESHING);
                     let next = os_clock_format().unwrap_or_default();
                     let mut cache = CACHE
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     *cache = Some((Instant::now(), next));
-                    REFRESHING.store(false, Ordering::Release);
-                });
+                })
+                .is_err()
+            {
+                REFRESHING.store(false, Ordering::Release);
+            }
         }
         return format;
     }
