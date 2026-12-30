@@ -160,12 +160,21 @@ fn computer(machine: &str, name: &str, state: &str) -> Value {
 }
 
 fn account(state: &str) -> Value {
+    let base = state.strip_suffix("-in-window").unwrap_or(state);
     let updated = chrono::Utc::now() - chrono::Duration::seconds(45);
-    let codex = state == "codex";
+    let codex = base == "codex";
+    let antigravity = base == "antigravity";
     let computers = if codex {
         vec![
             computer("local", "m7-arch", "signedIn"),
             computer("remote-2", "macbook 14", "signedOut"),
+        ]
+    } else if base == "signed-in" || antigravity {
+        vec![
+            computer("local", "m7-arch", "signedIn"),
+            computer("remote-1", "M7-Desktop", "signedIn"),
+            computer("remote-2", "macbook 14", "signedIn"),
+            computer("remote-4", "Mac Studio", "signedIn"),
         ]
     } else {
         vec![
@@ -173,7 +182,7 @@ fn account(state: &str) -> Value {
             computer(
                 "remote-1",
                 "M7-Desktop",
-                if state == "signed-in" || state.starts_with("resets") {
+                if base.starts_with("resets") {
                     "signedIn"
                 } else {
                     "signedOut"
@@ -182,7 +191,7 @@ fn account(state: &str) -> Value {
             computer(
                 "remote-2",
                 "macbook 14",
-                if state == "signed-in" || state.starts_with("resets") {
+                if base.starts_with("resets") {
                     "signedIn"
                 } else {
                     "signedOut"
@@ -191,6 +200,21 @@ fn account(state: &str) -> Value {
             computer("remote-3", "m7-old", "ignored"),
         ]
     };
+    if antigravity {
+        return json!({
+            "id": "antigravity-local",
+            "provider": "antigravity",
+            "indicator": "AG", "name": "Antigravity", "displayName": "Antigravity", "status": "ready",
+            "registered": true, "titlebarMachine": "local", "titlebarKey": "account-ag",
+            "usageUpdatedAt": updated.to_rfc3339(),
+            "plan": "Google AI Ultra",
+            "usage": [
+                {"id": "fiveHour", "model": "Claude/GPT", "usedPercent": 24, "limitWindowSeconds": 18000, "resetsAt": (chrono::Utc::now() + chrono::Duration::hours(3)).to_rfc3339()},
+                {"id": "sevenDay", "model": "Gemini", "usedPercent": 12, "limitWindowSeconds": 604800, "resetsAt": (chrono::Utc::now() + chrono::Duration::hours(72)).to_rfc3339()},
+            ],
+            "signInComputers": computers,
+        });
+    }
     json!({
         "id": if codex { "codex-sp" } else { "claude-sp" },
         "provider": if codex { "codex" } else { "claude" },
@@ -206,8 +230,36 @@ fn account(state: &str) -> Value {
         ],
         "usageHistory": {"status": "complete", "hasData": true, "days": []},
         // `usage_popup_account` sends no computers for an agent that starts on a hub.
-        "signInComputers": if state == "hub" { vec![] } else { computers },
+        "signInComputers": if base == "hub" { vec![] } else { computers },
     })
+}
+
+struct InWindowHost {
+    panel: Entity<account_usage::AccountUsagePanel>,
+}
+
+impl gpui::Render for InWindowHost {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, deferred, div};
+        let piece = div()
+            .id("ghostex-titlebar-popup-in-window")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .bg(prelude::titlebar_background())
+            .child(div().absolute().inset_0().child(self.panel.clone()));
+        div()
+            .size_full()
+            .child(crate::menu_press::watch_presses())
+            .child(
+                deferred(piece)
+                    .with_priority(crate::app::titlebar::in_window_popup::IN_WINDOW_POPUP_PRIORITY),
+            )
+    }
 }
 
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
@@ -216,6 +268,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
     } else {
         demo.state.clone()
     };
+    let in_window = state.ends_with("-in-window");
     let mut account = account(&state);
     let resets = state.starts_with("resets");
     if resets {
@@ -241,24 +294,48 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut gpui::App) {
         account["resetCredits"] = Value::Null;
     }
     let height = account_usage::estimated_height(&account);
-    let (window, _) = super::open_modal_window(
-        400.0,
-        height,
-        move |_window, cx| -> Entity<account_usage::AccountUsagePanel> {
-            let app = cx.new(|_| prelude::GhostexGpuiApp);
-            // The pop-up holds the app weakly: keep it alive so its buttons reach the stub.
-            std::mem::forget(app.clone());
-            cx.new(|cx| {
-                account_usage::AccountUsagePanel::new(
-                    app.downgrade(),
-                    prelude::ExtensionId("account-sp"),
-                    account,
-                    std::time::Duration::ZERO,
-                    cx,
-                )
-            })
-        },
-        cx,
-    );
+    let window = if in_window {
+        super::open_modal_window(
+            400.0,
+            height,
+            move |_window, cx| -> Entity<InWindowHost> {
+                let app = cx.new(|_| prelude::GhostexGpuiApp);
+                std::mem::forget(app.clone());
+                let panel = cx.new(|cx| {
+                    account_usage::AccountUsagePanel::new(
+                        app.downgrade(),
+                        prelude::ExtensionId("account-sp"),
+                        account,
+                        std::time::Duration::ZERO,
+                        cx,
+                    )
+                });
+                cx.new(|_| InWindowHost { panel })
+            },
+            cx,
+        )
+        .0
+    } else {
+        super::open_modal_window(
+            400.0,
+            height,
+            move |_window, cx| -> Entity<account_usage::AccountUsagePanel> {
+                let app = cx.new(|_| prelude::GhostexGpuiApp);
+                // The pop-up holds the app weakly: keep it alive so its buttons reach the stub.
+                std::mem::forget(app.clone());
+                cx.new(|cx| {
+                    account_usage::AccountUsagePanel::new(
+                        app.downgrade(),
+                        prelude::ExtensionId("account-sp"),
+                        account,
+                        std::time::Duration::ZERO,
+                        cx,
+                    )
+                })
+            },
+            cx,
+        )
+        .0
+    };
     prelude::WINDOW.with(|slot| *slot.borrow_mut() = Some(window.into()));
 }
