@@ -96,6 +96,10 @@ pub(crate) struct NativeAutomateView {
     pub(crate) dialog: Option<OpenAutomationDialog>,
     pub(crate) list_scroll: ScrollHandle,
     pub(crate) detail_scroll: ScrollHandle,
+    /// The pane's width as last drawn (`None` before the first draw); see layout.rs.
+    pub(crate) drawn_width: std::rc::Rc<std::cell::Cell<Option<f32>>>,
+    /// The detail was opened from the list; only a pane too narrow for both looks at it.
+    pub(crate) detail_open: bool,
     load_generation: u64,
     sessions_generation: u64,
     _refresh_task: Task<()>,
@@ -137,6 +141,8 @@ impl NativeAutomateView {
             dialog: None,
             list_scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
+            drawn_width: Default::default(),
+            detail_open: false,
             load_generation: 0,
             sessions_generation: 0,
             _refresh_task: refresh_task,
@@ -201,6 +207,7 @@ impl NativeAutomateView {
         self.error_message = None;
         self.busy_id = None;
         self.selected_automation_id = self.focus_request.take();
+        self.detail_open = self.selected_automation_id.is_some();
         self.selected_run_id = None;
         self.run_filter = None;
         self.sessions.clear();
@@ -216,6 +223,7 @@ impl NativeAutomateView {
         self.tab = AutomateTab::Automations;
         self.selected_automation_id = Some(id.clone());
         self.focus_request = Some(id);
+        self.open_detail();
         cx.notify();
     }
 
@@ -443,6 +451,7 @@ impl NativeAutomateView {
     pub(crate) fn set_tab(&mut self, tab: AutomateTab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.run_filter = None;
+        self.detail_open = false;
         cx.notify();
     }
 
@@ -464,6 +473,7 @@ impl NativeAutomateView {
                 .map(|run| run.id.clone())
         });
         self.tab = AutomateTab::Runs;
+        self.detail_open = false;
         cx.notify();
     }
 
@@ -471,6 +481,7 @@ impl NativeAutomateView {
     pub(crate) fn open_run_in_runs_tab(&mut self, run_id: &str, cx: &mut Context<Self>) {
         self.run_filter = None;
         self.selected_run_id = Some(run_id.to_string());
+        self.open_detail();
         self.tab = AutomateTab::Runs;
         cx.notify();
     }

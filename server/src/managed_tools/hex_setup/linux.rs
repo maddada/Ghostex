@@ -89,9 +89,7 @@ pub(super) fn install(
 ///
 /// CDXC:Dictate 2026-12-24 WHY: Hex's script writes this entry on every run, so an install turned "Launch at login" on, and an update turned it on again for whoever had it off. Ghostex opens Hex when it is needed, so the entry stays only where one was. `hex launch-at-login off` can't do this: it needs a running Hex.
 fn login_entries(home: &Path) -> [PathBuf; 2] {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map_or_else(|| home.join(".config"), PathBuf::from);
+    let config = ghostex_paths::xdg_dir_for_home(home, "XDG_CONFIG_HOME", ".config");
     ["anomaly.hex.desktop", "hex.desktop"].map(|name| config.join("autostart").join(name))
 }
 

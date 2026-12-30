@@ -450,6 +450,13 @@ fn project_message_quoting(
     if !sounds.is_empty() {
         projected.insert("sounds".to_string(), Value::Array(sounds));
     }
+    // Cards for the films, PDFs and documents it links (`media_files.rs`).
+    if is_user || message.role == ChatRole::Assistant {
+        let files = crate::transcript::media_files::message_media_files(&references);
+        if !files.is_empty() {
+            projected.insert("mediaFiles".to_string(), Value::Array(files));
+        }
+    }
     projected.insert("markdownReferences".to_string(), Value::Array(references));
     projected.insert(
         "collapsedReferences".to_string(),
@@ -1972,6 +1979,23 @@ fn turn_items(
             let loaded =
                 section.map(|rows| crate::transcript::transcript::section_part(turn, rows));
             let (started_ms, ended_ms, extends_to_ms) = turn_times(turn, loaded);
+            // Read off the times: gxserver may hold back the rows after the words.
+            let worked_until = turn
+                .work
+                .iter()
+                .filter(|row| {
+                    crate::transcript::turns::is_agent_work_row(row)
+                        && !crate::transcript::published_pages::is_published_page_row(row)
+                })
+                .filter_map(|row| row.timestamp)
+                .chain(turn.section.as_ref().and_then(|held| held.completed_at))
+                .max();
+            // A failed call is no reply either: Ghostex has the agent carry on after it.
+            let worked_on = turn.final_message.as_ref().is_some_and(|reply| {
+                reply.api_error.is_some()
+                    || !crate::transcript::turns::is_settled_reply(reply)
+                    || reply.timestamp < worked_until
+            });
             let deferred_value = turn
                 .section
                 .as_ref()
@@ -2094,6 +2118,7 @@ fn turn_items(
                     started_ms,
                     ended_ms,
                     extends_to_ms,
+                    worked_on,
                     unread: turn.section.is_some() && section.is_none(),
                     tool_calls,
                     sent_calls,

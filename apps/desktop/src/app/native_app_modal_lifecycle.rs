@@ -379,7 +379,8 @@ impl GhostexGpuiApp {
 
     /// Tells every chat whether an app modal is open over the main window, so their floating
     /// controls (which sit at a higher window level than the modal) step down while it is.
-    pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::App) {
+    pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::Context<Self>) {
+        self.hand_toasts_to_settings(self.app_toast_view.clone(), cx);
         crate::app::native_chat::frosted_overlay_window::set_app_modal_over_chat(
             self.native_app_modal.is_some()
                 || self.settings_window.is_some()
@@ -440,6 +441,9 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::UpdateAvailable => {
                 self.open_gpui_update_available_modal(open_message, cx);
             }
+            GpuiAppModalKind::WhatsNew => self.open_whats_new(cx),
+            // Never from a message (downgrade_lifecycle.rs opens it).
+            GpuiAppModalKind::Downgrade => {}
             GpuiAppModalKind::NewCoordinator => {
                 self.open_gpui_new_coordinator_modal(open_message, cx);
             }
@@ -625,6 +629,10 @@ impl GhostexGpuiApp {
                             app.settings_window = None;
                         } else {
                             app.native_app_modal = None;
+                            #[cfg(not(ghostex_web))]
+                            if kind == GpuiAppModalKind::Downgrade {
+                                app.downgrade_window_gone();
+                            }
                         }
                         app.sync_app_modal_over_chat(cx);
                     });
@@ -697,6 +705,10 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::MainComputer {
             self.main_card_closed(cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::Downgrade {
+            self.downgrade_window_gone();
         }
         #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::RemoteSetup {
@@ -779,6 +791,10 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::MainComputer {
             self.main_card_covered();
+        }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::Downgrade {
+            self.downgrade_window_gone();
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::RemoteSetup {

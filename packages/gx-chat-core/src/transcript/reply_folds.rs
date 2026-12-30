@@ -64,7 +64,7 @@ pub fn document(
     kept: &mut Option<KeptFolds>,
 ) -> Option<ReplyFolds> {
     let view = &state.transcript_view;
-    if !view.summary_mode {
+    if !crate::transcript::view_level::is_summary(view) {
         *kept = None;
         return None;
     }

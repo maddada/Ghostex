@@ -50,6 +50,7 @@ enum Outcome {
     Done(Value),
     Refused(String),
     Unsupported(String),
+    Withdrawn,
 }
 
 struct Waiter {
@@ -64,6 +65,11 @@ type ChannelKey = (String, String);
 static CHANNELS: LazyLock<Mutex<HashMap<ChannelKey, Channel>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static WAITERS: LazyLock<Mutex<HashMap<String, Waiter>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Instances dropped by `close_for_session` (sleep / kill), kept briefly so a dying host's final
+/// in-flight poll cannot re-register its channel after the session already transitioned to sleep.
+const CLOSED_INSTANCE_TTL: Duration = Duration::from_secs(60);
+static CLOSED_INSTANCES: LazyLock<Mutex<HashMap<(ChannelKey, String), Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// What an open channel said about itself on its last poll.
@@ -134,16 +140,51 @@ pub(crate) fn mark_approval_sync_needed(project_id: &str, session_id: &str) {
     }
 }
 
-/// Immediately drop any cached chat channel for `(project_id, session_id)` when its session
-/// sleeps or closes, so an immediate send does not hit the stale `LIVE_GRACE` window and wait on a
-/// dead host instead of waking the session.
+/// Immediately drop any cached chat channel for `(project_id, session_id)` WITHOUT banning its
+/// instance or clearing `startup_error` (used after a wake so a startup error reported by the new
+/// host while wake was returning stays visible).
+pub(crate) fn forget_for_session(project_id: &str, session_id: &str) {
+    close_session_channel(project_id, session_id, false, false);
+}
+
+/// Immediately drop any cached chat channel for `(project_id, session_id)` WITHOUT banning its
+/// instance, so a healthy live host reconnects on its very next poll.
 pub(crate) fn close_for_session(project_id: &str, session_id: &str) {
-    crate::acp::startup_error::clear(project_id, session_id);
+    close_session_channel(project_id, session_id, false, true);
+}
+
+/// Immediately drop any cached chat channel for `(project_id, session_id)` after its host process
+/// was actually stopped (non-declined sleep/kill/transition) and briefly reject polls from that
+/// exact dying instance so a final in-flight poll cannot re-register the dead host.
+pub(crate) fn close_and_ban_for_session(project_id: &str, session_id: &str) {
+    close_session_channel(project_id, session_id, true, true);
+}
+
+fn close_session_channel(
+    project_id: &str,
+    session_id: &str,
+    ban_instance: bool,
+    clear_startup_error: bool,
+) {
+    if clear_startup_error {
+        crate::acp::startup_error::clear(project_id, session_id);
+    }
     crate::acp::channel::invalidate_channel_state(project_id, session_id);
     let target = key(project_id, session_id);
+    // Remove the channel and record the banned instance atomically under the `CHANNELS` lock so a
+    // poll from the dying host cannot slip in between and re-register itself.
     let removed = {
         let mut channels = lock(&CHANNELS);
-        channels.remove(&target)
+        let removed = channels.remove(&target);
+        if ban_instance {
+            if let Some(instance) = removed.as_ref().and_then(|c| c.instance.clone()) {
+                let now = Instant::now();
+                let mut closed = lock(&CLOSED_INSTANCES);
+                closed.retain(|_, at| now.duration_since(*at) < CLOSED_INSTANCE_TTL);
+                closed.insert((target.clone(), instance), now);
+            }
+        }
+        removed
     };
     if let Some(channel) = removed {
         channel.wake.notify_waiters();
@@ -165,14 +206,32 @@ pub(crate) type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
 const WITHDRAWABLE: &str = "withdrawable";
 
 /// Takes back the commands `request_while` queued that no agent picked up yet; their senders read
-/// `Unavailable`. The caller has already made `StillWanted` answer no, so with the check and the
-/// push under one lock nothing slips in behind this.
+/// `Unavailable` immediately instead of waiting for `PICKUP_TIMEOUT`. The caller has already made
+/// `StillWanted` answer no, so with the check and the push under one lock nothing slips in behind
+/// this, and any command already picked up (`drain`) stays untouched.
 pub(crate) fn withdraw_unwanted(project_id: &str, session_id: &str) {
     crate::acp::channel::invalidate_channel_state(project_id, session_id);
-    if let Some(channel) = lock(&CHANNELS).get_mut(&key(project_id, session_id)) {
-        channel
-            .queue
-            .retain(|command| command.get(WITHDRAWABLE).is_none());
+    let mut withdrawn_ids = Vec::new();
+    let mut channels = lock(&CHANNELS);
+    if let Some(channel) = channels.get_mut(&key(project_id, session_id)) {
+        channel.queue.retain(|command| {
+            if command.get(WITHDRAWABLE).is_some() {
+                if let Some(id) = command.get("id").and_then(Value::as_str) {
+                    withdrawn_ids.push(id.to_string());
+                }
+                false
+            } else {
+                true
+            }
+        });
+    }
+    if !withdrawn_ids.is_empty() {
+        let mut waiters = lock(&WAITERS);
+        for id in withdrawn_ids {
+            if let Some(waiter) = waiters.remove(&id) {
+                let _ = waiter.reply.send(Outcome::Withdrawn);
+            }
+        }
     }
 }
 
@@ -286,6 +345,7 @@ fn answered(outcome: Outcome) -> Result<Value, ChannelError> {
         Outcome::Done(result) => Ok(result),
         Outcome::Refused(message) => Err(ChannelError::Failed(message)),
         Outcome::Unsupported(message) => Err(ChannelError::Unsupported(message)),
+        Outcome::Withdrawn => Err(ChannelError::Unavailable("withdrawn")),
     }
 }
 
@@ -394,52 +454,76 @@ async fn poll(
         })
         .unwrap_or_default();
     let is_acp = agent.starts_with("acp:");
-    if is_acp {
-        crate::acp::startup_error::clear(&channel_key.0, &channel_key.1);
-    }
     let agent_for_reconcile = agent.clone();
     let mut newly_registered = false;
     let mut needs_approval_sync = false;
-    let (wake, immediate_commands) = {
+    let registered = {
         let mut channels = lock(&CHANNELS);
-        let channel = channels.entry(channel_key.clone()).or_insert_with(|| {
-            newly_registered = true;
-            needs_approval_sync = true;
-            log_channel("piChatChannel.opened", &channel_key, &agent, version, pid);
-            Channel {
-                agent: agent.clone(),
-                pid,
-                instance: instance.clone(),
-                version,
-                capabilities: Vec::new(),
-                last_seen: Instant::now(),
-                polling: 0,
-                queue: VecDeque::new(),
-                wake: Arc::new(Notify::new()),
-                pending_approval_sync: false,
+        let banned = if let Some(ref inst) = instance {
+            let mut closed = lock(&CLOSED_INSTANCES);
+            let closed_key = (channel_key.clone(), inst.clone());
+            if closed
+                .get(&closed_key)
+                .is_some_and(|at| at.elapsed() < CLOSED_INSTANCE_TTL)
+            {
+                true
+            } else {
+                closed.remove(&closed_key);
+                false
             }
-        });
-        if channel.instance != instance {
-            // The session's agent was restarted, or Pi replaced its runtime (/new, /resume, reload).
-            newly_registered = true;
-            needs_approval_sync = true;
-            log_channel("piChatChannel.reopened", &channel_key, &agent, version, pid);
-            channel.pid = pid;
-            channel.instance = instance;
-        }
-        if std::mem::take(&mut channel.pending_approval_sync) {
-            needs_approval_sync = true;
-        }
-        channel.agent = agent;
-        channel.version = version;
-        channel.capabilities = capabilities;
-        channel.last_seen = Instant::now();
-        if !channel.queue.is_empty() {
-            (None, Some(drain(&mut channel.queue)))
         } else {
-            (Some(channel.wake.clone()), None)
+            false
+        };
+        if banned {
+            None
+        } else {
+            let channel = channels.entry(channel_key.clone()).or_insert_with(|| {
+                newly_registered = true;
+                needs_approval_sync = true;
+                log_channel("piChatChannel.opened", &channel_key, &agent, version, pid);
+                Channel {
+                    agent: agent.clone(),
+                    pid,
+                    instance: instance.clone(),
+                    version,
+                    capabilities: Vec::new(),
+                    last_seen: Instant::now(),
+                    polling: 0,
+                    queue: VecDeque::new(),
+                    wake: Arc::new(Notify::new()),
+                    pending_approval_sync: false,
+                }
+            });
+            if channel.instance != instance {
+                // The session's agent was restarted, or Pi replaced its runtime (/new, /resume, reload).
+                newly_registered = true;
+                needs_approval_sync = true;
+                log_channel("piChatChannel.reopened", &channel_key, &agent, version, pid);
+                channel.pid = pid;
+                channel.instance = instance;
+            }
+            if std::mem::take(&mut channel.pending_approval_sync) {
+                needs_approval_sync = true;
+            }
+            channel.agent = agent;
+            channel.version = version;
+            channel.capabilities = capabilities;
+            channel.last_seen = Instant::now();
+            if !channel.queue.is_empty() {
+                Some((None, Some(drain(&mut channel.queue))))
+            } else {
+                Some((Some(channel.wake.clone()), None))
+            }
         }
     };
+    let Some((wake, immediate_commands)) = registered else {
+        // Hold the answer briefly so a host that survived its stop does not spin-poll for 60 s.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        return Ok(json!({ "commands": [], "holdMs": 0 }));
+    };
+    if is_acp {
+        crate::acp::startup_error::clear(&channel_key.0, &channel_key.1);
+    }
 
     // Push the persisted ACP approval level ONCE on channel open/reconnect or when an earlier
     // live `"mode"` command timed out (`pending_approval_sync`). Normal polls never reconcile.
@@ -790,7 +874,8 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// What this session's coordinator handed it to read (coordinators/read_grants.rs), asked by its
+/// What this session's coordinator handed it to read (coordinators/read_grants.rs) plus this
+/// session's own saved connector-answers folder (connectors/agent/long_answer.rs), asked by its
 /// own Native host when the agent flags a read outside the project. The route lets a session ask
 /// only for itself, and a Native session only with its host's channel secret.
 fn read_grants(
@@ -804,7 +889,18 @@ fn read_grants(
             message: error.to_string(),
         })?;
     let grants = crate::coordinators::read_grants(&db, &project_id, &session_id);
-    Ok(json!({ "grants": crate::coordinators::grants_json(&grants) }))
+    let mut rows = crate::coordinators::grants_json(&grants);
+    if let Some(dir) =
+        crate::connectors::connector_answers_dir_if_present(&state.paths, &project_id, &session_id)
+    {
+        if let Some(list) = rows.as_array_mut() {
+            list.push(json!({
+                "path": dir.to_string_lossy(),
+                "folder": true,
+            }));
+        }
+    }
+    Ok(json!({ "grants": rows }))
 }
 
 /// Pi's `project_trust` check, asked by the extension before Pi draws its trust dialog: a folder

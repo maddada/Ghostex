@@ -861,7 +861,7 @@ impl GpuiSecurityUpgradeModalWindow {
                 return self
                     .panel()
                     .child(self.centered(format!(
-                        "Approve this computer on {computer}, in Settings \u{203a} Devices \u{203a} Pairing & access, if it shows {code_label}:"
+                        "Approve this computer on {computer}, in Settings \u{203a} Devices, if it shows {code_label}:"
                     )))
                     .child(self.code_block(pin.as_deref(), words))
                     .when(code_label != "this PIN", |ask| {

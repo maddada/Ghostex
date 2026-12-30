@@ -1207,7 +1207,7 @@ pub(crate) fn manage_with_security(
             &next.known_machines,
         ) {
             let name = blocker.as_deref().unwrap_or(&other.name);
-            bail!("Check the identity and Agent access for {name} in Saved computers.");
+            bail!("Check {name} in Settings > Devices: that it is the right computer and that Agents can use it is on.");
         }
     }
     if params["action"] == "allow" {
@@ -1432,7 +1432,7 @@ pub(super) fn remember_saved_hub(server: &str, machine: &str) {
     }
 }
 
-/// Called when a computer (`server`) is removed via Saved computers, Server links or Pairing & access:
+/// Called when a computer (`server`) is removed in Settings > Devices, with its server link or its pairing:
 /// - On the hub: removes and retires every relay entry naming `server` and closes open sockets.
 /// - On an endpoint where `server` is the paired peer: revokes on peer + hub, removes/retires locally, drops key, closes sockets.
 /// - On an endpoint where `server` is the backup hub: revokes backup on peer + hub, disables backup locally, closes sockets.
@@ -1516,7 +1516,7 @@ pub(super) fn forget_pairs(paths: &GxserverPaths, server: &str) -> bool {
     saved
 }
 
-/// Called when a paired computer (Connect a Computer) is removed in Pairing & access
+/// Called when a paired computer (Connect a Computer) is removed in Settings > Devices
 /// (`/api/removePairedDevice`), even when no server link pin existed.
 pub(crate) fn on_paired_computer_removed(
     paths: &GxserverPaths,

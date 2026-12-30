@@ -122,6 +122,20 @@ pub(crate) fn agent_tools() -> Result<Vec<Value>, String> {
     Ok(tools)
 }
 
+/// One more try at a list that failed; `true` once there is nothing left to try.
+pub(crate) fn retry_list() -> bool {
+    if !enabled() {
+        return true;
+    }
+    let Ok(tools) = agent_tools() else {
+        return false;
+    };
+    if !tools.is_empty() {
+        status::notify_changed();
+    }
+    true
+}
+
 /// One call inside an agent's `executor_call`: what its tool is, a label for the card and its input.
 pub(crate) struct PlannedCall {
     pub(crate) facts: ToolFacts,

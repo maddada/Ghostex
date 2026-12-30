@@ -518,9 +518,7 @@ pub fn agent_skill_global_dir(home_dir: &Path, agent_id: &str) -> Option<PathBuf
         "rovodev" => ".rovo/skills",
         "hermes-agent" => {
             return Some(
-                env::var_os("HERMES_HOME")
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
+                ghostex_paths::env_dir_for_home(home_dir, "HERMES_HOME")
                     .unwrap_or_else(|| home_dir.join(".hermes"))
                     .join("skills"),
             );

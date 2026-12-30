@@ -44,7 +44,8 @@ Usage:
 
 Behavior:
   Unlocked only when the user invokes the *Lead Boost or asks for `ghostex lead`
-  (\"use ghostex leads command\"). Stays a regular chat where you discuss and
+  (\"use ghostex leads command\"), or enabled leads for the project in Settings >
+  Projects. Stays a regular chat where you discuss and
   build directly with the user while spinning up workers whose final results,
   approvals, secret cards and Live pages route back to you.
   `ghostex leads` is an alias for `ghostex lead`.
@@ -725,6 +726,7 @@ Usage:
   gx visual --help
   gx visual check <file.json|-> [--width N] [--light] [--out file.png]
   gx visual check <page.html> [--width N] [--text-scale P] [--light] [--screens] [--out file.png]
+  gx visual parts [name ...]
   gx visual build <spec.json> [--out page.html]
   gx visual build --example
   gx visual export <file.html|page id|page URL> [--out file.html] [--json]
@@ -734,11 +736,10 @@ Usage:
 
 Guide:
   `gx visual guide pages` (or visuals, forms) prints the whole guide to that
-  kind: what to write, the layout, the look, how to check and publish it.
-  Read it once per conversation before you make one; it always matches this
-  Ghostex. `gx visual guide example` prints a complete Live page to copy the
-  shape of. `gx visual build` writes an options or report page from a short
-  JSON spec, with the Pick buttons and the layout already right.
+  kind. Read it once per conversation before you make one; it always matches
+  this Ghostex. `gx visual parts` lists the ready-made parts of a Live page
+  (galleries, graphs, mockups, choices), and `gx visual build` or `gx show`
+  makes the page from a short JSON list of them, right on every screen.
 
 Boosts:
   A Boost is a pill the user adds to a chat message (Live page, Chart it,
@@ -862,6 +863,7 @@ check:
   pill over text or a control with the page scrolled to its end, and what
   Ghostex had to fit for the phone (columns stacked, pills kept on one line,
   blocks scrolling sideways), with how to fix the page. It exits with an error while anything overflows or overlaps.
+  You don't need it before `ghostex show`, which runs the same check itself and refuses a broken page; use it when you want to see the page first.
 "
     .to_string()
 }

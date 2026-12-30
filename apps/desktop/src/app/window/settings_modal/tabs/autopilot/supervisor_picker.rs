@@ -73,10 +73,7 @@ pub(super) fn supervisor_pickers(
             |page: &mut AutopilotTab, _, event: &ModelPickerEvent, cx| {
                 match event {
                     // A pick answers with the page's new state.
-                    ModelPickerEvent::Picked(answer) => {
-                        page.view = Some(answer.clone());
-                        page.error = None;
-                    }
+                    ModelPickerEvent::Picked(answer) => page.take(answer.clone()),
                     ModelPickerEvent::Failed(error) => page.error = Some(error.clone()),
                 }
                 cx.notify();

@@ -10,7 +10,7 @@ use ghostex_gx_core::{
 use serde_json::Value;
 use web_time::{Duration, Instant};
 
-use super::{InboxAnswer, InboxItemRef, PageAsk, RETRY_FIRST, undo_for};
+use super::{InboxAnswer, InboxItemRef, PageAsk, RETRY_FIRST, UnsentReply, undo_for};
 use crate::GhostexGpuiApp;
 
 /// How long a run waits for a reader who left it for a chat.
@@ -31,10 +31,12 @@ pub(crate) struct OpenRun {
     notice: Option<String>,
 }
 
-/// What a row's menu writes to the agent with.
+/// What a row's menu writes to the agent with, or an Undo gives back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum InboxWrite {
     Reply,
+    /// The answers that were ticked, with nothing written beside them.
+    Ticks,
     /// The words that go with a suggestion into the queue (Comment + queue).
     Comment,
     /// The "Ask for changes" box under its Live page.
@@ -72,6 +74,56 @@ impl GhostexGpuiApp {
         (self.gx_store.inbox.run.as_ref()).is_some_and(|open| open.notice.is_some())
     }
 
+    /// Reopens a specific Inbox item after a restart ONLY if it is still open in the live Inbox
+    /// list (answered, dismissed, or snoozed items return `false` and nothing pops up).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn restore_inbox_run_item(
+        &mut self,
+        item_key: &str,
+        kind: InboxRunKind,
+        within: Option<String>,
+        floats: bool,
+        for_agents: bool,
+        write: Option<InboxWrite>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let id = InboxStepId(item_key.to_string());
+        let list = self.gx_store.inbox.list();
+        let run = if floats {
+            let finished = InboxRun::over(&list, InboxRunKind::Finished, None);
+            if finished.opens(&id) {
+                finished
+            } else {
+                InboxRun::new(&list)
+            }
+        } else {
+            let scoped = InboxRun::over(&list, kind, within);
+            if scoped.opens(&id) {
+                scoped
+            } else {
+                InboxRun::over(&list, kind, None)
+            }
+        };
+        if !run.opens(&id) {
+            return false;
+        }
+        self.hold_inbox_run(run);
+        if let Some(open) = &mut self.gx_store.inbox.run {
+            open.change().open(id.clone());
+            if floats {
+                open.notice = Some(id.0.clone());
+            }
+            if for_agents {
+                open.for_agents = Some(id.0.clone());
+            }
+            if let Some(write) = write {
+                open.write = Some((id.0.clone(), write));
+            }
+        }
+        cx.notify();
+        true
+    }
+
     /// The ▶ on the sidebar's Inbox row: the page, with Catch up open on it, or the one through what
     /// finished when nothing else is left.
     pub(crate) fn open_inbox_catch_up(&mut self, cx: &mut gpui::Context<Self>) {
@@ -96,6 +148,8 @@ impl GhostexGpuiApp {
         within: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         self.let_go_of_old_inbox_run();
         let going = !self.inbox_run_floats()
             && self
@@ -114,6 +168,8 @@ impl GhostexGpuiApp {
     /// A row pressed in the Inbox: its item beside the list, and Catch up goes on from it. A notice
     /// opens alone, floating over the list (CDXC:Inbox 2026-12-26 in gx-chat-core `notice_rows.rs`).
     pub(crate) fn open_in_inbox_run(&mut self, id: InboxStepId, cx: &mut gpui::Context<Self>) {
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         self.let_go_of_old_inbox_run();
         if self.inbox_run_floats() {
             self.gx_store.inbox.run = None;
@@ -181,20 +237,21 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// The words of a reply to `on` (or of a comment, as `write` says) that nobody got, for its box.
-    pub(crate) fn take_unsent_inbox_words(
+    /// The reply to `on` that nobody got (or the comment, as `write` says), for its box and ticks.
+    pub(crate) fn take_unsent_inbox_reply(
         &mut self,
         on: &InboxStepId,
         write: InboxWrite,
-    ) -> Option<String> {
-        let at = self.unsent_inbox_words(on)?;
-        if self.gx_store.inbox.unsent[at].1.0 != write {
+    ) -> Option<UnsentReply> {
+        let at = self.unsent_inbox_reply(on)?;
+        let comments = self.gx_store.inbox.unsent[at].1.write == InboxWrite::Comment;
+        if comments != (write == InboxWrite::Comment) {
             return None;
         }
-        Some(self.gx_store.inbox.unsent.remove(at).1.1)
+        Some(self.gx_store.inbox.unsent.remove(at).1)
     }
 
-    fn unsent_inbox_words(&self, on: &InboxStepId) -> Option<usize> {
+    fn unsent_inbox_reply(&self, on: &InboxStepId) -> Option<usize> {
         let run = self.inbox_run()?;
         let entry = run.entry(&on.0)?;
         let session = run.session(entry)?;
@@ -222,6 +279,8 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn stop_inbox_run(&mut self, cx: &mut gpui::Context<Self>) {
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         self.gx_store.inbox.run = None;
         // What was sent last can still be taken back, from the app's own toast now.
         #[cfg(not(ghostex_web))]
@@ -464,11 +523,11 @@ impl GhostexGpuiApp {
             Some(page_id) => self.inbox_run_put_back(page_id, cx),
             None => {
                 self.gx_store_undo_inbox_answers(&sent, cx);
-                // A reply is in its box again, as it was written.
+                // A reply is in its box again, as it was written, and what was ticked is ticked.
                 let on = self.inbox_run().and_then(|run| run.current().cloned());
                 let write = on.and_then(|on| {
-                    let at = self.unsent_inbox_words(&on)?;
-                    Some((on.0, self.gx_store.inbox.unsent[at].1.0))
+                    let at = self.unsent_inbox_reply(&on)?;
+                    Some((on.0, self.gx_store.inbox.unsent[at].1.write))
                 });
                 if let (Some(write), Some(open)) = (write, &mut self.gx_store.inbox.run) {
                     open.write = Some(write);

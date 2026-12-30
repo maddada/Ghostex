@@ -165,7 +165,12 @@ pub(super) async fn route_projects_http(
                 let list = if slim_payloads::wants(params, "checkOnly") {
                     Ok(ListProjectsResult::Read(Vec::new()))
                 } else if slim_payloads::wants(params, "slim") {
-                    if slim_payloads::wants(params, "chosenIconRefs") {
+                    if let Some(only) = params
+                        .get("onlyProjectId")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        repository.project_slim_result(only)
+                    } else if slim_payloads::wants(params, "chosenIconRefs") {
                         repository.list_projects_slim_chosen_icon_refs_result()
                     } else {
                         repository.list_projects_slim_result()
@@ -402,6 +407,7 @@ pub(super) async fn route_projects_http(
                 crate::session_chat_queue::forget_session_chat_queue(db, &project_id, None)?;
                 crate::chat_message_numbers::forget(db, &project_id, None);
                 crate::chat_compactions::forget(db, &project_id, None);
+                crate::connectors::remove_project_connector_answers(&state.paths, &project_id);
                 crate::session_chat_queue_attachments::sweep(&state.paths, db);
                 schedule_presentation_project_delta(
                     &state,

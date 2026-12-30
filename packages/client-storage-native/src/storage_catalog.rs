@@ -119,6 +119,7 @@ pub const CATALOG: &[CatalogStore] = &[
         false,
         Local,
     ),
+    store("inboxAnswers", "ghostex.inboxAnswers.v1", false, Local),
     store("accountOwner", "ghostex.accountSetupOwner", false, Local),
     store(
         "machineTab",

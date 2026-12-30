@@ -11,6 +11,9 @@ const SCREENSHOT_MAX_HEIGHT: f64 = 48000.0;
 /// The most PNG bytes kept of one size's screenshot; a longer page is cut there. An answer from
 /// gxserver holds at least one size (request.rs `ANSWER_MAX_BYTES`).
 const SCREENSHOT_MAX_BYTES: usize = 18 * 1024 * 1024;
+/// The most PNG bytes kept in a single slice; a heavier slice is retaken at half height so at
+/// least two parts fit within `SCREENSHOT_MAX_BYTES` instead of cutting after the first slice.
+const SCREENSHOT_PART_MAX_BYTES: usize = SCREENSHOT_MAX_BYTES / 2;
 pub(super) const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(crate) struct PageCheck {
@@ -32,6 +35,14 @@ pub(crate) struct PageCheckResult {
     pub(crate) report: Value,
     /// The page's screenshot, top to bottom: one file, or several parts for a long page.
     pub(crate) screenshots: Vec<PathBuf>,
+    /// Why the screenshot stopped before the bottom of the page, if it did.
+    pub(crate) screenshot_cut: Option<String>,
+}
+
+/// What a page check finished before it stopped (or all of it, when `error` is `None`).
+pub(crate) struct PageCheckRun {
+    pub(crate) results: Vec<PageCheckResult>,
+    pub(crate) error: Option<CliError>,
 }
 
 /// Prepares the page as `ghostex show` would and opens it once per width.
@@ -50,12 +61,28 @@ pub(crate) fn check_prepared_html(
     prepared_html: &str,
     checks: &[PageCheck],
 ) -> CliResult<Vec<PageCheckResult>> {
+    let run = check_prepared_html_partial(prepared_html, checks, None);
+    if let Some(error) = run.error {
+        return Err(error);
+    }
+    Ok(run.results)
+}
+
+/// Like `check_prepared_html`, keeping every width that finished before a later one failed.
+pub(crate) fn check_prepared_html_partial(
+    prepared_html: &str,
+    checks: &[PageCheck],
+    approved_folder: Option<&str>,
+) -> PageCheckRun {
     let mut results = Vec::new();
-    inspect_page(prepared_html, checks, |check, inspected| {
-        results.push(inspected.saved(check, None)?);
+    let outcome = inspect_page(prepared_html, checks, |check, inspected| {
+        results.push(inspected.saved(check, approved_folder)?);
         Ok(true)
-    })?;
-    Ok(results)
+    });
+    PageCheckRun {
+        results,
+        error: outcome.err(),
+    }
 }
 
 /// What the browser answered for one size, before anything is written.
@@ -63,6 +90,8 @@ pub(super) struct Inspected {
     pub(super) report: Value,
     /// The screenshot's PNG files, top to bottom.
     pub(super) screenshots: Vec<Vec<u8>>,
+    /// Why the screenshot stopped before the bottom of the page, if it did.
+    pub(super) screenshot_cut: Option<String>,
 }
 
 impl Inspected {
@@ -88,7 +117,16 @@ impl Inspected {
             text_scale: check.text_scale,
             report: self.report,
             screenshots,
+            screenshot_cut: self.screenshot_cut,
         })
+    }
+}
+
+fn check_error_label(check: &PageCheck) -> String {
+    let label = screen_label(check.width, check.text_scale);
+    match &check.screen {
+        Some(name) => format!("{label}, screen \"{name}\""),
+        None => label,
     }
 }
 
@@ -114,7 +152,8 @@ pub(super) fn inspect_page(
         Instant::now() + limits::RUN_TIME_LIMIT,
     )?;
     for check in checks {
-        let inspected = check_width(&mut browser, gate.page_url(), check)?;
+        let inspected = check_width(&mut browser, gate.page_url(), check)
+            .map_err(|error| CliError::Other(format!("{}: {error}", check_error_label(check))))?;
         if !take(check, inspected)? {
             break;
         }
@@ -214,38 +253,63 @@ fn check_width(browser: &mut Browser, page_url: &str, check: &PageCheck) -> CliR
         report.insert("screenShown".to_string(), Value::Bool(shown));
     }
     let mut screenshots = Vec::new();
+    let mut screenshot_cut = None;
     if check.screenshot.is_some() {
-        let height = report
+        let full_height = report
             .get("height")
             .and_then(Value::as_f64)
             .unwrap_or(900.0)
-            .clamp(1.0, SCREENSHOT_MAX_HEIGHT);
+            .max(1.0);
+        let height = full_height.min(SCREENSHOT_MAX_HEIGHT);
         let (mut top, mut bytes) = (0.0, 0);
+        let mut part_limit = SCREENSHOT_PART_HEIGHT;
         while top < height {
-            let part = (height - top).min(SCREENSHOT_PART_HEIGHT);
-            let shot = browser.call(
-                "Page.captureScreenshot",
-                json!({
-                    "format": "png",
-                    "captureBeyondViewport": true,
-                    "clip": { "x": 0, "y": top, "width": check.width, "height": part, "scale": 1 },
-                }),
-            )?;
-            let data = shot.get("data").and_then(Value::as_str).unwrap_or_default();
-            let png = BASE64_STANDARD.decode(data).map_err(|error| {
-                CliError::Other(format!("Chrome's screenshot could not be read: {error}"))
-            })?;
-            bytes += png.len();
-            if bytes > SCREENSHOT_MAX_BYTES && !screenshots.is_empty() {
+            let mut part = (height - top).min(part_limit);
+            let png = loop {
+                let shot = browser.call(
+                    "Page.captureScreenshot",
+                    json!({
+                        "format": "png",
+                        "captureBeyondViewport": true,
+                        "clip": { "x": 0, "y": top, "width": check.width, "height": part, "scale": 1 },
+                    }),
+                )?;
+                let data = shot.get("data").and_then(Value::as_str).unwrap_or_default();
+                let png = BASE64_STANDARD.decode(data).map_err(|error| {
+                    CliError::Other(format!("Chrome's screenshot could not be read: {error}"))
+                })?;
+                if png.len() <= SCREENSHOT_PART_MAX_BYTES || part <= 1.0 {
+                    break png;
+                }
+                part = (part / 2.0).floor().max(1.0);
+                part_limit = part;
+            };
+            if bytes + png.len() > SCREENSHOT_MAX_BYTES && !screenshots.is_empty() {
+                screenshot_cut = Some(format!(
+                    "Screenshot cut at {}px of {}px ({} MiB size limit per width).",
+                    top.round() as u32,
+                    full_height.round() as u32,
+                    SCREENSHOT_MAX_BYTES / (1024 * 1024),
+                ));
                 break;
             }
+            bytes += png.len();
             screenshots.push(png);
             top += part;
+        }
+        if screenshot_cut.is_none() && full_height > SCREENSHOT_MAX_HEIGHT {
+            screenshot_cut = Some(format!(
+                "Screenshot cut at {}px of {}px ({}px height limit).",
+                SCREENSHOT_MAX_HEIGHT as u32,
+                full_height.round() as u32,
+                SCREENSHOT_MAX_HEIGHT as u32,
+            ));
         }
     }
     Ok(Inspected {
         report,
         screenshots,
+        screenshot_cut,
     })
 }
 
@@ -317,11 +381,20 @@ mod tests {
             screenshot_path(page, Some(Path::new("/o/shot.png")), 390, 1.0, true),
             PathBuf::from("/o/shot-390.png")
         );
-        assert!(
-            screenshot_path(page, None, 1280, 1.0, true).ends_with("ghostex-visuals/mock-1280.png")
+        let folder = page_folder(page);
+        let desktop = screenshot_path(page, None, 1280, 1.0, true);
+        let large = screenshot_path(page, None, 900, 1.3, true);
+        assert!(desktop.ends_with(format!("ghostex-visuals/{folder}/mock-1280.png")));
+        assert!(large.ends_with(format!("ghostex-visuals/{folder}/mock-900-text130.png")));
+        assert_eq!(desktop.parent(), large.parent());
+
+        // Another page with the same file name gets its own folder so they never overwrite.
+        let other = screenshot_path(Path::new("/other/mock.html"), None, 1280, 1.0, true);
+        assert_ne!(desktop.parent(), other.parent());
+        assert_eq!(
+            other.parent().and_then(Path::parent),
+            desktop.parent().and_then(Path::parent)
         );
-        assert!(screenshot_path(page, None, 900, 1.3, true)
-            .ends_with("ghostex-visuals/mock-900-text130.png"));
     }
 
     /// The kit's phone fit (visual_pages/fit.rs) in a real browser: a fixed two-column grid, pills
@@ -378,6 +451,42 @@ mod tests {
             "{computer}"
         );
         assert!(fit(1, "overflow").is_empty(), "{computer}");
+    }
+
+    /// The library's promise (visual_pages/parts): what an agent makes of parts needs no look first.
+    #[test]
+    fn every_part_fits_a_phone_and_a_computer() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        image::RgbImage::from_fn(900, 600, |x, y| {
+            image::Rgb([(x / 4) as u8, (y / 3) as u8, 90])
+        })
+        .save(dir.path().join("example.png"))
+        .expect("a picture");
+        let checks = [PHONE_WIDTH, DESKTOP_WIDTH].map(|width| PageCheck {
+            width,
+            text_scale: 1.0,
+            light: false,
+            screenshot: None,
+            screen: None,
+        });
+        for part in crate::visual_pages::parts::all() {
+            let example: Value = serde_json::from_str(part.example).expect("an example");
+            let spec = json!({ "title": part.name, "parts": [{ part.name: example }] });
+            let html = crate::visual_pages::parts::page::build(&spec, dir.path())
+                .unwrap_or_else(|error| panic!("{}: {error}", part.name));
+            let page = dir.path().join(format!("{}.html", part.name));
+            std::fs::write(&page, html).expect("the page");
+            for result in check_page(&page, &checks).expect("the check") {
+                let found = overflow_findings(result.width, &result.report);
+                assert!(found.is_empty(), "{}: {found:?}", part.name);
+                let found = problem_findings(&result.report);
+                assert!(found.is_empty(), "{}: {found:?}", part.name);
+            }
+        }
     }
 
     /// Windows' own count of this account's failed sign-ins since its last good one.
@@ -543,8 +652,8 @@ mod tests {
             q4 = question("Q4", "Which name?", &["Alpha", "Beta"]),
             q5v = variants(&["Unrelated heading", "Another heading"]),
             q5 = question("Q5", "Which other?", &["One", "Two"]),
-            q6v = "<section data-question=\"Q6\" data-choice=\"x\"><h3>A. Already tied</h3><div class=\"gx-frame\">m</div></section><section><h3>B. Not tied</h3><div class=\"gx-frame\">m</div></section>",
-            q6 = question("Q6", "Which tied?", &["x", "y"]),
+            q6v = "<section data-question=\"Q6\" data-choice=\"x\"><h3>A. First tied</h3><div class=\"gx-frame\">m</div></section><section data-question=\"Q6\" data-choice=\"y\"><h3>B. Second tied</h3><div class=\"gx-frame\">m</div></section><section><h3>C. Not tied</h3><div class=\"gx-frame\">m</div></section>",
+            q6 = question("Q6", "Which tied?", &["x", "y", "z"]),
             q7 = question("Q7", "Anything with no mockups?", &["Yes", "No"]),
         );
         let Some(page) = eval_in_page(&body, PICKS) else {
@@ -561,7 +670,6 @@ mod tests {
                 ("Which layout?".into(), "B. Something else again=b".into()),
                 ("How dense?".into(), "Compact=a".into()),
                 ("How dense?".into(), "Roomy=b".into()),
-                ("Which colour?".into(), "A. Red=a".into()),
             ],
             "{page}"
         );
@@ -571,9 +679,9 @@ mod tests {
             .iter()
             .map(|item| item["tag"].as_str().unwrap_or_default().to_string())
             .collect::<Vec<_>>();
-        assert_eq!(untied, vec!["Q4", "Q5"], "{page}");
-        // Q6 is tied by its author: the kit leaves its other heading alone.
-        assert_eq!(kit["tied"], 1, "{page}");
+        assert_eq!(untied, vec!["Q3", "Q4", "Q5"], "{page}");
+        // Q6 is tied by its author: the kit leaves its third heading alone.
+        assert_eq!(kit["tied"], 2, "{page}");
         let picks = page["picks"].as_array().expect("picks");
         let texts = picks
             .iter()
@@ -586,8 +694,8 @@ mod tests {
                 "B. Something else again",
                 "Compact",
                 "Roomy",
-                "A. Red",
-                "A. Already tied",
+                "A. First tied",
+                "B. Second tied",
             ],
             "{page}"
         );
@@ -598,9 +706,10 @@ mod tests {
         // The messages name the questions.
         let report = json!({ "kit": kit });
         let findings = pick_findings(&report);
-        assert_eq!(findings.len(), 2);
-        assert!(findings[0].contains("Q4 \"Which name?\""), "{findings:?}");
-        assert!(findings[1].contains("data-question=\"Q5\""), "{findings:?}");
+        assert_eq!(findings.len(), 3);
+        assert!(findings[0].contains("Q3 \"Which colour?\""), "{findings:?}");
+        assert!(findings[1].contains("Q4 \"Which name?\""), "{findings:?}");
+        assert!(findings[2].contains("data-question=\"Q5\""), "{findings:?}");
     }
 
     /// A tied heading's Pick button picks its choice and shows it picked in both places; clicking
@@ -662,11 +771,406 @@ mod tests {
         assert_eq!(findings.len(), 2);
         assert!(findings[0].starts_with("Q1 \"Which layout?\" sits under mockups"));
         assert!(findings[0].contains("data-question=\"Q1\""));
+        assert!(findings[0].contains("data-gx-no-pick"));
+        assert!(findings[0].contains("never tie one picture to a single choice"));
+        assert!(findings[0].contains("never use data-gx-no-pick on options"));
         assert!(findings[1].starts_with("\"Plain\" sits under mockups"));
         assert!(
             pick_findings(&json!({"page":true,"kit":{"tied":1,"auto":[],"untied":[]}})).is_empty()
         );
         assert!(pick_findings(&json!({"page":true,"kit":null})).is_empty());
+    }
+
+    /// Issue #3208 and before/after pairs (Q3565): `ghostex visual build`'s plain choices
+    /// (`data-plain`) and context pictures marked `data-gx-no-pick` (including report sections
+    /// built by `visual build`) pass `autoTie`, while real designs without Pick buttons — both
+    /// lettered options under one combined picture and unmarked mockup pairs — are still refused.
+    #[test]
+    fn builder_plain_choices_and_marked_before_after_pass_while_real_designs_still_fail() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        // Tiny valid 1x1 PNG (issue #3208's dot.png) and 300x160 PNGs for before/after pictures.
+        let dot = dir.path().join("dot.png");
+        let before = dir.path().join("before.png");
+        let after = dir.path().join("after.png");
+        let write_png = |path: &Path, width: u32, height: u32, rgb: [u8; 3]| {
+            let img = image::RgbImage::from_pixel(width, height, image::Rgb(rgb));
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(img)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("encode png");
+            std::fs::write(path, png.into_inner()).expect("write png");
+        };
+        write_png(&dot, 1, 1, [100, 140, 200]);
+        write_png(&before, 300, 160, [180, 60, 60]);
+        write_png(&after, 300, 160, [60, 180, 90]);
+
+        let check_html = |name: &str, html: &str| -> Value {
+            let page = dir.path().join(format!("{name}.html"));
+            std::fs::write(&page, html).expect("write page");
+            let checks = [PageCheck {
+                width: DESKTOP_WIDTH,
+                text_scale: 1.0,
+                light: false,
+                screenshot: None,
+                screen: None,
+            }];
+            check_page(&page, &checks).expect("check page")[0]
+                .report
+                .clone()
+        };
+
+        // 1. Issue #3208: `visual build`'s plain choices (`data-plain`) under one picture pass
+        // cleanly.
+        let timer_report = check_html(
+            "timer",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Timer</title></head><body>
+<gx-questions>
+  <header><h1>Timer</h1></header>
+  <figure class="gx-figure"><img src="dot.png" alt=""></figure>
+  <gx-question name="How long?" title="How long?" data-plain>
+    <gx-choice value="5-min">A. 5 min</gx-choice>
+    <gx-choice value="10-min">B. 10 min</gx-choice>
+    <gx-choice value="15-min">C. 15 min</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(pick_findings(&timer_report).is_empty(), "{timer_report}");
+
+        // 2. Author-lettered choices (no `data-plain`, as `visual build` emits when titles carry
+        // their own letters) under one picture still fail.
+        let lettered_spec_report = check_html(
+            "lettered-spec",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Settings layout</title></head><body>
+<gx-questions>
+  <header><h1>Settings layout</h1></header>
+  <figure class="gx-figure"><img src="before.png" alt=""></figure>
+  <gx-question name="Which layout?" title="Which layout?">
+    <gx-choice value="a-tabs">A. Tabs</gx-choice>
+    <gx-choice value="b-one-long-page">B. One long page</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        let findings = pick_findings(&lettered_spec_report);
+        assert_eq!(findings.len(), 1, "{lettered_spec_report}");
+        assert!(findings[0].contains("combined picture"), "{findings:?}");
+
+        // 3. Hand-written Q641 page (lettered choices under one picture) still fails.
+        let q641_report = check_html(
+            "q641",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Settings layout</title></head><body>
+<gx-questions>
+  <header><h1>Settings layout</h1></header>
+  <figure class="gx-figure"><img src="before.png" alt="Combined"></figure>
+  <gx-question tag="Q1" title="Which layout?">
+    <gx-choice value="tabs">A. Tabs</gx-choice>
+    <gx-choice value="long">B. One long page</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        let findings = pick_findings(&q641_report);
+        assert_eq!(findings.len(), 1, "{q641_report}");
+        assert!(findings[0].contains("combined picture"), "{findings:?}");
+
+        // 4. Before-and-after report sections marked by `visual build` (`data-gx-no-pick` +
+        // `data-plain`) pass cleanly, even for a non-verdict question.
+        let ba_built_report = check_html(
+            "ba-built",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Project icon margin fix</title></head><body>
+<gx-questions>
+  <header><h1>Project icon margin fix</h1></header>
+  <h2>Before</h2>
+  <figure class="gx-figure" data-gx-no-pick><img src="before.png" alt=""></figure>
+  <h2>After</h2>
+  <figure class="gx-figure" data-gx-no-pick><img src="after.png" alt=""></figure>
+  <gx-question name="How many pixels of margin?" title="How many pixels of margin?" data-plain>
+    <gx-choice value="1-px">A. 1 px</gx-choice>
+    <gx-choice value="2-px">B. 2 px</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(
+            pick_findings(&ba_built_report).is_empty(),
+            "{ba_built_report}"
+        );
+
+        // 5. Hand-written before-and-after marked with `data-gx-no-pick` (both on each figure and
+        // on a wrapper inside `<gx-wide>`) passes cleanly.
+        let ba_marked_report = check_html(
+            "ba-marked",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Icon fix</title></head><body>
+<gx-questions>
+  <header><h1>Icon fix</h1></header>
+  <figure class="gx-figure" data-gx-no-pick><img src="before.png" alt="Before"></figure>
+  <figure class="gx-figure" data-gx-no-pick><img src="after.png" alt="After"></figure>
+  <gx-question tag="Q1" title="Repair the first?">
+    <gx-choice value="yes">Repair it</gx-choice>
+    <gx-choice value="no">Leave it</gx-choice>
+  </gx-question>
+  <gx-wide>
+    <div class="gx-grid" data-gx-no-pick>
+      <figure class="gx-figure"><img src="before.png" alt="Before"></figure>
+      <figure class="gx-figure"><img src="after.png" alt="After"></figure>
+    </div>
+  </gx-wide>
+  <gx-question tag="Q2" title="Repair the second?">
+    <gx-choice value="yes">Repair it</gx-choice>
+    <gx-choice value="no">Leave it</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(
+            pick_findings(&ba_marked_report).is_empty(),
+            "{ba_marked_report}"
+        );
+
+        // 6. Real unmarked designs above a question (even with `data-plain`, and even beside a
+        // marked context figure) are still refused.
+        let real_designs_report = check_html(
+            "real-designs",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Choose a layout</title></head><body>
+<gx-questions>
+  <header><h1>Choose a layout</h1></header>
+  <figure class="gx-figure" data-gx-no-pick><img src="before.png" alt="Today"></figure>
+  <figure class="gx-figure"><img src="before.png" alt="Design one"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="Design two"></figure>
+  <gx-question tag="Q1" title="Which design?" data-plain>
+    <gx-choice value="one">One</gx-choice>
+    <gx-choice value="two">Two</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        let findings = pick_findings(&real_designs_report);
+        assert_eq!(findings.len(), 1, "{real_designs_report}");
+        assert!(findings[0].contains("sits under mockups"), "{findings:?}");
+        assert!(findings[0].contains("data-gx-no-pick"), "{findings:?}");
+
+        // 7. Pictures of finished work above one verdict question ("Merge it?" / "Change
+        // something", Yes / No, "Repair it?" / "Leave it") pass without any Pick button or
+        // `data-gx-no-pick`, even when one picture was previously tied to a single choice.
+        let finished_work_report = check_html(
+            "finished-work-verdict",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Add Antigravity on connected computers</title></head><body>
+<gx-questions>
+  <header><h1>Add Antigravity on connected computers</h1></header>
+  <h2>Step 1</h2>
+  <figure class="gx-figure"><img src="before.png" alt="Step 1"></figure>
+  <h2>Step 2</h2>
+  <figure class="gx-figure"><img src="after.png" alt="Step 2"></figure>
+  <gx-question name="merge" title="Merge it?">
+    <gx-choice value="merge" recommended>A. Merge it</gx-choice>
+    <gx-choice value="change">B. Change something first</gx-choice>
+  </gx-question>
+  <h2>Before</h2>
+  <figure class="gx-figure"><img src="before.png" alt="Before"></figure>
+  <h2>After</h2>
+  <figure class="gx-figure"><img src="after.png" alt="After"></figure>
+  <gx-question tag="Q2" title="Repair it?">
+    <gx-choice value="repair" recommended>Repair it</gx-choice>
+    <gx-choice value="leave">Leave it</gx-choice>
+  </gx-question>
+  <figure class="gx-figure"><img src="before.png" alt="A"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="B"></figure>
+  <gx-question tag="Q3" title="Look right?">
+    <gx-choice value="yes">Yes</gx-choice>
+    <gx-choice value="no">No</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(
+            pick_findings(&finished_work_report).is_empty(),
+            "{finished_work_report}"
+        );
+
+        // 8. When only ONE choice of a question has a tied drawing (like the already-sent
+        // "Add Antigravity on connected computers" page), no star and no Pick/Picked button
+        // shows on that drawing, and the verdict question still passes cleanly. A real design
+        // question with only one choice tied gets no lonely Pick button AND is still refused.
+        let single_tie_verdict = eval_in_page(
+            r#"<gx-questions>
+              <header><h1>Add Antigravity on connected computers</h1></header>
+              <h2>Step 1</h2>
+              <div class="gx-frame"><div style="width:300px;height:120px">step 1</div></div>
+              <section data-question="merge" data-choice="merge">
+                <h2>In the list</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">in list</div></div>
+              </section>
+              <gx-question name="merge" title="Merge it?">
+                <gx-choice value="merge" recommended>A. Merge it</gx-choice>
+                <gx-choice value="change">B. Change something first</gx-choice>
+              </gx-question>
+            </gx-questions>"#,
+            r#"JSON.stringify({kit:window.__ghostexKit,picks:document.querySelectorAll(".gx-pick").length,cardStars:document.querySelectorAll("section[data-question] .gx-star").length,pickedCard:document.querySelectorAll("section.gx-picked").length,solo:document.querySelector("section[data-question]").hasAttribute("data-gx-solo"),border:getComputedStyle(document.querySelector("section[data-question]")).borderTopWidth})"#,
+        )
+        .expect("eval single tie verdict");
+        assert_eq!(single_tie_verdict["picks"], 0, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["cardStars"], 0, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["pickedCard"], 0, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["solo"], true, "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["border"], "0px", "{single_tie_verdict}");
+        assert_eq!(single_tie_verdict["kit"]["tied"], 0, "{single_tie_verdict}");
+        assert!(
+            pick_findings(&json!({ "kit": single_tie_verdict["kit"] })).is_empty(),
+            "{single_tie_verdict}"
+        );
+        let bad = card_findings(&json!({ "kit": single_tie_verdict["kit"] }));
+        assert_eq!(bad.len(), 1, "{single_tie_verdict}");
+        assert!(bad[0].contains("yes/change question"), "{bad:?}");
+
+        let single_tie_designs = eval_in_page(
+            r#"<gx-questions>
+              <header><h1>Settings layout</h1></header>
+              <section data-question="Q1" data-choice="tabs">
+                <h3>Tabs</h3>
+                <div class="gx-frame"><div style="width:300px;height:120px">tabs</div></div>
+              </section>
+              <section>
+                <h3>One long page</h3>
+                <div class="gx-frame"><div style="width:300px;height:120px">long</div></div>
+              </section>
+              <gx-question tag="Q1" title="Which layout?">
+                <gx-choice value="tabs" recommended>Tabs</gx-choice>
+                <gx-choice value="long">One long page</gx-choice>
+              </gx-question>
+            </gx-questions>"#,
+            r#"JSON.stringify({kit:window.__ghostexKit,picks:document.querySelectorAll(".gx-pick").length})"#,
+        )
+        .expect("eval single tie designs");
+        assert_eq!(single_tie_designs["picks"], 0, "{single_tie_designs}");
+        let findings = pick_findings(&json!({ "kit": single_tie_designs["kit"] }));
+        assert_eq!(findings.len(), 1, "{single_tie_designs}");
+        assert!(findings[0].contains("sits under mockups"), "{findings:?}");
+        let bad_single = card_findings(&json!({ "kit": single_tie_designs["kit"] }));
+        assert_eq!(bad_single.len(), 1, "{single_tie_designs}");
+        assert!(
+            bad_single[0].contains("tied to only one choice"),
+            "{bad_single:?}"
+        );
+
+        // 9. Competing designs whose labels happen to start with "Keep", "Fix", "Ship", "Update"
+        // or "Change <noun>" are NOT verdict questions and are still refused.
+        let competing_report = check_html(
+            "competing-designs",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Choose an approach</title></head><body>
+<gx-questions>
+  <header><h1>Choose an approach</h1></header>
+  <figure class="gx-figure"><img src="before.png" alt="Sidebar"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="Header"></figure>
+  <gx-question tag="Q1" title="Where should it live?">
+    <gx-choice value="sidebar">Fix in sidebar</gx-choice>
+    <gx-choice value="header">Fix in header</gx-choice>
+  </gx-question>
+  <figure class="gx-figure"><img src="before.png" alt="A"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="B"></figure>
+  <gx-question tag="Q2" title="Which button?">
+    <gx-choice value="a">Keep A</gx-choice>
+    <gx-choice value="b">Keep B</gx-choice>
+  </gx-question>
+  <figure class="gx-figure"><img src="before.png" alt="Ship A"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="Ship B"></figure>
+  <gx-question tag="Q3" title="Which to ship?">
+    <gx-choice value="a">Ship A</gx-choice>
+    <gx-choice value="b">Ship B</gx-choice>
+    <gx-choice value="wait">Wait</gx-choice>
+  </gx-question>
+  <figure class="gx-figure"><img src="before.png" alt="Header"></figure>
+  <figure class="gx-figure"><img src="after.png" alt="Footer"></figure>
+  <gx-question tag="Q4" title="Which part?">
+    <gx-choice value="header">Update the header</gx-choice>
+    <gx-choice value="footer">Change the footer</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        let findings = pick_findings(&competing_report);
+        assert_eq!(findings.len(), 4, "{competing_report}");
+
+        // 10. Verdict questions never show Pick/Picked/star/frame/ribbon however the agent wrote
+        // them: several pictures tied to the same choice, a tie on "change", ties on BOTH
+        // "Approve" and "Change it", "Build it?", and single-choice "Seen".
+        let verdict_ties = eval_in_page(
+            r#"<gx-questions>
+              <header><h1>Verdict edge cases</h1></header>
+              <section data-question="merge" data-choice="merge">
+                <span class="gx-ribbon">Recommended</span>
+                <h2>Picture 1</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">p1</div></div>
+              </section>
+              <section data-question="merge" data-choice="merge">
+                <h2>Picture 2</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">p2</div></div>
+              </section>
+              <gx-question name="merge" title="Merge it?">
+                <gx-choice value="merge" recommended>A. Merge it</gx-choice>
+                <gx-choice value="change">B. Change something</gx-choice>
+              </gx-question>
+              <section data-question="build" data-choice="build">
+                <h2>Built view</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">b1</div></div>
+              </section>
+              <section data-question="build" data-choice="change">
+                <h2>Change note</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">b2</div></div>
+              </section>
+              <gx-question name="build" title="Build it?">
+                <gx-choice value="build" recommended>Build it</gx-choice>
+                <gx-choice value="change">Change it</gx-choice>
+              </gx-question>
+              <section data-question="seen" data-choice="seen">
+                <h2>Result</h2>
+                <div class="gx-frame"><div style="width:300px;height:120px">s1</div></div>
+              </section>
+              <gx-question name="seen" title="Seen?">
+                <gx-choice value="seen" recommended>Seen</gx-choice>
+              </gx-question>
+            </gx-questions>"#,
+            r#"JSON.stringify({kit:window.__ghostexKit,picks:document.querySelectorAll(".gx-pick").length,cardStars:document.querySelectorAll("section[data-question] .gx-star").length,pickedCard:document.querySelectorAll("section.gx-picked").length,soloCount:document.querySelectorAll("section[data-gx-solo]").length,ribbonDisplay:getComputedStyle(document.querySelector("section .gx-ribbon")).display,borders:Array.from(document.querySelectorAll("section[data-question]")).map(s=>getComputedStyle(s).borderTopWidth)})"#,
+        )
+        .expect("eval verdict ties");
+        assert_eq!(verdict_ties["picks"], 0, "{verdict_ties}");
+        assert_eq!(verdict_ties["cardStars"], 0, "{verdict_ties}");
+        assert_eq!(verdict_ties["pickedCard"], 0, "{verdict_ties}");
+        assert_eq!(verdict_ties["soloCount"], 5, "{verdict_ties}");
+        assert_eq!(verdict_ties["ribbonDisplay"], "none", "{verdict_ties}");
+        assert_eq!(
+            verdict_ties["borders"],
+            json!(["0px", "0px", "0px", "0px", "0px"]),
+            "{verdict_ties}"
+        );
+        let bad = card_findings(&json!({ "kit": verdict_ties["kit"] }));
+        assert_eq!(bad.len(), 3, "{verdict_ties}");
+        assert!(
+            bad.iter().all(|f| f.contains("yes/change question")),
+            "{bad:?}"
+        );
+
+        // 11. Unmarked before/after pairs pass without `data-gx-no-pick`, and a single stray
+        // lettered heading with no picture does not trigger "sits under mockups".
+        let ba_and_stray = check_html(
+            "ba-unmarked-and-stray",
+            r#"<!doctype html><html><head><meta name="ghostex-page" content="v2"><title>Before and after</title></head><body>
+<gx-questions>
+  <header><h1>Before and after</h1></header>
+  <h2>Before</h2>
+  <figure class="gx-figure"><img src="before.png" alt="Before"><figcaption>Before</figcaption></figure>
+  <h2>After</h2>
+  <figure class="gx-figure"><img src="after.png" alt="After"><figcaption>After</figcaption></figure>
+  <gx-question tag="Q1" title="How many pixels of margin?">
+    <gx-choice value="1">1 px</gx-choice>
+    <gx-choice value="2">2 px</gx-choice>
+  </gx-question>
+  <h2>A. What happened</h2>
+  <p>Only text here, no picture.</p>
+  <gx-question tag="Q2" title="Which next?">
+    <gx-choice value="one">One</gx-choice>
+    <gx-choice value="two">Two</gx-choice>
+  </gx-question>
+</gx-questions></body></html>"#,
+        );
+        assert!(pick_findings(&ba_and_stray).is_empty(), "{ba_and_stray}");
+        assert!(card_findings(&ba_and_stray).is_empty(), "{ba_and_stray}");
     }
 
     /// The agy page (Q5147): two tied cards over a question that listed no `<gx-choice>`. The kit
@@ -963,6 +1467,7 @@ mod tests {
                 }
             }),
             screenshots: Vec::new(),
+            screenshot_cut: None,
         };
         let dup = PageCheckResult {
             width: DESKTOP_WIDTH,
@@ -970,6 +1475,7 @@ mod tests {
             text_scale: 1.0,
             report: result.report.clone(),
             screenshots: Vec::new(),
+            screenshot_cut: None,
         };
         let gate = publish_gate_report(&[result, dup]);
         assert!(gate.blocking.is_empty(), "{:?}", gate.blocking);
@@ -1162,6 +1668,138 @@ mod tests {
                 .unwrap()
                 .is_empty(),
             "{ambiguous}"
+        );
+    }
+
+    /// Issue #3367: a dense noise page at 1000px (double density) exceeds `SCREENSHOT_MAX_BYTES`
+    /// for a full 6000px slice; the check retakes at half height so every part stays within the
+    /// limit, finishes cleanly, and says when the page's picture was cut.
+    #[test]
+    fn dense_noise_page_at_1000px_splits_slices_and_notes_when_cut() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let page = dir.path().join("noise.html");
+        let shot = dir.path().join("noise-1000.png");
+        std::fs::write(
+            &page,
+            r#"<!doctype html><html><head><title>Noise</title><style>
+body{margin:0;padding:0;background:#000}canvas{display:block;width:1000px;max-width:none;height:3000px}
+</style></head><body>
+<canvas id="a" width="2000" height="6000"></canvas>
+<canvas id="b" width="2000" height="6000"></canvas>
+<script>
+let s = 0x12345678;
+for (const id of ['a', 'b']) {
+  const c = document.getElementById(id);
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(c.width, c.height);
+  const u = new Uint32Array(img.data.buffer);
+  for (let i = 0; i < u.length; i++) {
+    s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+    u[i] = (s | 0xff000000) >>> 0;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+</script></body></html>"#,
+        )
+        .expect("the noise page");
+        let checks = [PageCheck {
+            width: 1000,
+            text_scale: 1.0,
+            light: false,
+            screenshot: Some(shot),
+            screen: None,
+        }];
+        let results = check_page(&page, &checks).expect("noise check finishes");
+        assert_eq!(results.len(), 1);
+        let result = &results[0];
+        assert!(
+            result.screenshots.len() >= 2,
+            "expected halved slices to produce multiple part files, got {:?}",
+            result.screenshots
+        );
+        let mut total_bytes = 0usize;
+        for file in &result.screenshots {
+            let len = std::fs::metadata(file).expect("part file exists").len() as usize;
+            assert!(
+                len > 0 && len <= SCREENSHOT_PART_MAX_BYTES,
+                "part {} size {} must fit within {}",
+                file.display(),
+                len,
+                SCREENSHOT_PART_MAX_BYTES
+            );
+            total_bytes += len;
+        }
+        assert!(
+            total_bytes <= SCREENSHOT_MAX_BYTES,
+            "total bytes {total_bytes} exceeded {SCREENSHOT_MAX_BYTES}"
+        );
+        let cut = result
+            .screenshot_cut
+            .as_deref()
+            .expect("6000px noise page should note that its screenshot was cut");
+        assert!(cut.contains("Screenshot cut"), "{cut}");
+        let mut printed = Vec::new();
+        write_width_results(&mut printed, &results, false);
+        let text = String::from_utf8(printed).expect("utf8");
+        assert!(text.contains("Screenshot cut"), "{text}");
+    }
+
+    /// Issue #3367: when a second width fails, the finished first width is still returned and
+    /// printed, the error names the failing width, and the pre-publish check still fails as a whole.
+    #[test]
+    fn an_error_at_the_second_width_still_prints_the_first() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        let page = dir.path().join("second-fails.html");
+        std::fs::write(
+            &page,
+            r#"<!doctype html><html><head><title>Partial</title></head><body>
+<p>Hello</p>
+<script>
+if (window.innerWidth > 500) {
+  Object.defineProperty(document.documentElement, 'scrollWidth', {
+    get() { throw new Error('second-width-boom'); }
+  });
+}
+</script></body></html>"#,
+        )
+        .expect("the page");
+        let source = std::fs::read_to_string(&page).expect("read page");
+        let prepared = prepare_page(&source, dir.path()).expect("prepare");
+        let checks = [PHONE_WIDTH, DESKTOP_WIDTH].map(|width| PageCheck {
+            width,
+            text_scale: 1.0,
+            light: false,
+            screenshot: None,
+            screen: None,
+        });
+        let run = check_prepared_html_partial(&prepared.html, &checks, None);
+        assert_eq!(run.results.len(), 1, "first width should finish");
+        assert_eq!(run.results[0].width, PHONE_WIDTH);
+        let error = run.error.expect("second width should fail").to_string();
+        assert!(
+            error.contains(&screen_label(DESKTOP_WIDTH, 1.0)),
+            "error should name the failed width: {error}"
+        );
+        let mut printed = Vec::new();
+        write_width_results(&mut printed, &run.results, false);
+        let text = String::from_utf8(printed).expect("utf8");
+        assert!(
+            text.contains(&screen_label(PHONE_WIDTH, 1.0)),
+            "first width should be printed: {text}"
+        );
+        // The pre-publish check must still fail as a whole.
+        let gate = check_for_show(&prepared.html);
+        assert!(
+            gate.is_err(),
+            "pre-publish check must still fail as a whole"
         );
     }
 }

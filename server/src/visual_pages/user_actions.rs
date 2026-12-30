@@ -526,10 +526,7 @@ pub(crate) fn resolve_page_target(
     record: &Value,
 ) -> Option<PageTargetInfo> {
     let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
-    let reply_to_ref = record["replyToSessionRef"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let reply_to_ref = super::store::reply_session_ref(record);
     let primary_ref = reply_to_ref.unwrap_or(owner_ref);
     if primary_ref.is_empty() {
         return None;

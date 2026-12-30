@@ -88,7 +88,9 @@ impl NativeChatView {
         let sent = self.resource_modal_sent.as_deref() == Some(id);
         let form = &self.snapshot["questionForms"][id];
         // Until then it is not dispatched yet.
-        let out = sent && (form["sendInFlight"] == true || form["state"] != "open");
+        // With tapped answers going into the chat box, that is where they went.
+        let in_box = form["toChatBox"] == true && form["inBox"].is_string();
+        let out = sent && (form["sendInFlight"] == true || form["state"] != "open" || in_box);
         if out || !sent {
             self.resource_modal_sent = None;
         }

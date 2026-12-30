@@ -1717,6 +1717,12 @@ cat >"$APP_INFO_PLIST_TMP" <<EOF_PLIST
 	<string>Ghostex turns what you dictate in the chat into text.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Ghostex uses the camera only when you allow a website in a Chromium browser pane to use it, for features such as video calls.</string>
+	<!-- macOS 15 and later ask once before an app reaches the local network, for everything the app
+	starts itself: SSH to other computers and Chromium's network helper. Without this text the
+	question shows only macOS's generic one. The server and the sessions have their own
+	(package-macos-gxserver-bundles.sh). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Ghostex uses your local network to connect your phone and your other computers, and to open pages on your network.</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUEnableDownloaderService</key>

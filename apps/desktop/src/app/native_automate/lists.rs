@@ -124,6 +124,7 @@ impl NativeAutomateView {
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.selected_automation_id = Some(id.clone());
+                    this.open_detail();
                     cx.notify();
                 }))
                 .child(status_dot(if enabled {
@@ -222,6 +223,8 @@ impl NativeAutomateView {
         selected_id: Option<&str>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // With one side at a time the row has no room for its hover buttons; the detail has all four.
+        let row_buttons = !self.shows_one_side();
         let rows = runs
             .iter()
             .enumerate()
@@ -290,6 +293,7 @@ impl NativeAutomateView {
                 .group(group.clone())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.selected_run_id = Some(id.clone());
+                    this.open_detail();
                     cx.notify();
                 }))
                 .child(status_dot(if run.is_unread {
@@ -331,14 +335,16 @@ impl NativeAutomateView {
                             run.completed_at.as_deref().unwrap_or(&run.created_at),
                         ))),
                 )
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(px(2.0))
-                        .opacity(0.0)
-                        .group_hover(group, |this| this.opacity(1.0))
-                        .children(actions),
-                )
+                .when(row_buttons, |this| {
+                    this.child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .gap(px(2.0))
+                            .opacity(0.0)
+                            .group_hover(group, |this| this.opacity(1.0))
+                            .children(actions),
+                    )
+                })
                 .into_any_element()
             })
             .collect();

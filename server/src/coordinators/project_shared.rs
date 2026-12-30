@@ -631,6 +631,23 @@ pub fn read_shared_standing_rules(db: &Connection, project_id: &str) -> Vec<Stan
     read_rules_store(db, project_id).rules
 }
 
+/// As [`read_shared_standing_rules`], but one that can't be read is an error, not an empty list.
+pub fn try_read_shared_standing_rules(
+    db: &Connection,
+    project_id: &str,
+) -> Result<Vec<StandingRule>, Error> {
+    Ok(read_rules_store_strict(db, project_id)?.rules)
+}
+
+/// As [`read_shared_memory`], but one that can't be read is an error, not an empty list.
+pub fn try_read_shared_memory(
+    db: &Connection,
+    project_id: &str,
+) -> Result<Vec<CoordinatorMemoryNote>, Error> {
+    let store = read_memory_store_strict(db, project_id)?;
+    Ok(store_notes_to_memory(&store))
+}
+
 pub fn active_shared_standing_rules(db: &Connection, project_id: &str) -> Vec<StandingRule> {
     read_rules_store(db, project_id)
         .rules
@@ -992,19 +1009,14 @@ pub fn handle_shared_confirm_answer(
     tag: &str,
     outcome: &str,
     answer: &str,
+    note: &str,
     owner_caller: bool,
 ) -> Option<(String, bool)> {
     let tag_upper = tag.trim().to_ascii_uppercase();
     if tag_upper.is_empty() {
         return None;
     }
-    let ans_lower = answer.trim().to_ascii_lowercase();
-    let wants_confirm = outcome == "answered"
-        && (ans_lower.starts_with("confirm")
-            || ans_lower.starts_with("approve")
-            || ans_lower.starts_with("yes")
-            || ans_lower == "ok"
-            || ans_lower == "done");
+    let wants_confirm = super::standing_rules::confirms_rule(outcome, answer, note);
     if wants_confirm && !owner_caller {
         return None;
     }
@@ -1154,7 +1166,8 @@ mod tests {
                 "Q12",
                 "answered",
                 "Confirm rule",
-                false
+                "",
+                false,
             ),
             None
         );
@@ -1169,7 +1182,8 @@ mod tests {
                 "Q12",
                 "answered",
                 "Confirm rule",
-                true
+                "",
+                true,
             ),
             None
         );
@@ -1210,6 +1224,7 @@ mod tests {
             "Q12",
             "answered",
             "Confirm rule",
+            "",
             true,
         );
         assert!(confirmed.is_some_and(|(_, active)| active));

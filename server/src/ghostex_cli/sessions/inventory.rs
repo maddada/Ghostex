@@ -99,7 +99,18 @@ pub fn fetch_live_gxserver_session_list_with_caller(
      */
     let include_stopped = should_include_stopped_gxserver_sessions(flags);
     let need_recent_projects = parts == ListParts::Everything;
-    let projects_params = if flags.truthy("chosenIconRefs") {
+    // One named session needs one project; both narrowings are ignored by an older gxserver, whose
+    // whole answer is filtered below as before.
+    let only_project = match only {
+        Some([(project_id, _), rest @ ..]) if rest.iter().all(|(other, _)| other == project_id) => {
+            Some(project_id)
+        }
+        _ => None,
+    }
+    .filter(|_| parts == ListParts::Sessions && !flags.truthy("chosenIconRefs"));
+    let projects_params = if let Some(project_id) = only_project {
+        one_project_params(project_id)
+    } else if flags.truthy("chosenIconRefs") {
         json!({ "slim": true, "chosenIconRefs": true })
     } else {
         json!({ "slim": true })
@@ -107,7 +118,13 @@ pub fn fetch_live_gxserver_session_list_with_caller(
     let recent_params = json!({});
     // `slim`: rows without the texts this list never reads (CDXC:StateSync 2026-12-08 in
     // server/route_http/slim_payloads.rs); an older gxserver ignores it.
-    let sessions_params = json!({ "includeStopped": include_stopped, "slim": true });
+    let mut sessions_params = json!({ "includeStopped": include_stopped, "slim": true });
+    if let Some(only) = only {
+        sessions_params["onlySessions"] = only
+            .iter()
+            .map(|(project_id, session_id)| json!({ "projectId": project_id, "sessionId": session_id }))
+            .collect();
+    }
     // Reuse the resolved target and parallelize independent metadata reads for reusable
     // HTTP/relay targets so remote `ghostex sessions --computer` pays 1 RTT instead of 2–3
     // sequential RTTs. Ephemeral per-call SSH/tailcat tunnel plans resolve a fresh target for
@@ -170,6 +187,12 @@ pub fn fetch_live_gxserver_session_list_with_caller(
     Ok((list, caller_session))
 }
 
+/// `/api/listProjects` for one project's row; a gxserver from before `onlyProjectId` answers with
+/// every project, slim as before.
+fn one_project_params(project_id: &str) -> Value {
+    json!({ "slim": true, "onlyProjectId": project_id })
+}
+
 /// The CLI rows of only the sessions `selector` can name by an id (`/api/findSessions`), built and
 /// filtered as the full list builds them. `None` means the caller lists every session instead: a
 /// gxserver too old to have the lookup (another computer not yet updated), a lookup that failed or
@@ -190,7 +213,13 @@ pub fn fetch_selector_candidates(selector: &str, flags: &Flags) -> Option<Vec<Va
         .get("sessions")
         .and_then(Value::as_array)
         .filter(|rows| !rows.is_empty())?;
-    let projects_params = json!({ "slim": true });
+    let mut project_ids = rows
+        .iter()
+        .filter_map(|row| row.get("projectId").and_then(Value::as_str));
+    let projects_params = match project_ids.next() {
+        Some(first) if project_ids.all(|other| other == first) => one_project_params(first),
+        _ => json!({ "slim": true }),
+    };
     let projects_response = if reuse_target {
         request_gxserver_rpc(&target, "/api/listProjects", &projects_params, flags).ok()?
     } else {

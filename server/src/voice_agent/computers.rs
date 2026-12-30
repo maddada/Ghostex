@@ -1,4 +1,4 @@
-//! Sessions on the other computers this one is connected to (Settings > Devices > Saved computers,
+//! Sessions on the other computers this one is connected to (Settings > Devices,
 //! and the computers that connected to this one): their open sessions and projects for the voice
 //! agent, and every tool request about one of them, sent there through this gxserver's relay.
 //!

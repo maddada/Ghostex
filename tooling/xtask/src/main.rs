@@ -22,6 +22,7 @@ mod setup_worktree;
 mod start;
 mod start_server;
 mod tasks;
+mod test_env;
 #[cfg(unix)]
 mod test_server;
 mod util;

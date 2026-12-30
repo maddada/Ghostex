@@ -248,6 +248,7 @@ fn read_answer(session: &Value, question: &str, flags: &Flags) -> Option<String>
         &json!({
             "globalRef": session["globalRef"], "projectId": session["projectId"], "sessionId": session["sessionId"],
             "limit": READ_LIMIT,
+            "omitPictures": true,
         }),
         flags,
     )
@@ -266,6 +267,7 @@ fn wait_until_idle(session: &Value, deadline: Instant, flags: &Flags) -> bool {
         let mut params = json!({
             "globalRef": session["globalRef"], "projectId": session["projectId"], "sessionId": session["sessionId"],
             "limit": 1,
+            "omitPictures": true,
         });
         if let Some(fingerprint) = &fingerprint {
             params["fingerprint"] = json!(fingerprint);
@@ -541,6 +543,7 @@ fn wait_for_answer(
         let mut params = json!({
             "globalRef": session["globalRef"], "projectId": session["projectId"], "sessionId": session["sessionId"],
             "limit": READ_LIMIT,
+            "omitPictures": true,
         });
         if let Some(fingerprint) = &fingerprint {
             params["fingerprint"] = json!(fingerprint);

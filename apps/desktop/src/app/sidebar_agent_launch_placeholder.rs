@@ -581,40 +581,11 @@ impl GhostexGpuiApp {
             ),
             None => ghostex_gx_core::SessionKey::local(project_id, session_id),
         };
-        self.gx_store_tab_lifecycle_intent(ghostex_gx_core::Intent::HideSession { session }, cx);
-        match remote_machine_id {
-            Some(machine_id) => {
-                let params = serde_json::json!({
-                    "closeSource": "desktop.tabCloseBeforeCreate",
-                    "projectId": project_id,
-                    "reason": "closeTerminal",
-                    "sessionId": session_id,
-                });
-                let task = self.start_gpui_remote_sidebar_rpc(
-                    machine_id,
-                    "/api/killSession",
-                    Some(params),
-                    Duration::from_secs(15),
-                    crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode::FireAndForget,
-                    cx,
-                );
-                task.detach();
-            }
-            None => {
-                let params = serde_json::json!({
-                    "action": "close",
-                    "closeSource": "desktop.tabCloseBeforeCreate",
-                    "projectId": project_id,
-                    "reason": "closeTerminal",
-                    "sessionId": session_id,
-                });
-                cx.spawn(async move |_, _| {
-                    let _ =
-                        crate::app::gx_store::gx_rpc(None, "/api/transitionSession", params).await;
-                })
-                .detach();
-            }
-        }
+        let hide = ghostex_gx_core::Intent::HideSession {
+            session: session.clone(),
+        };
+        self.gx_store_tab_lifecycle_intent(hide, cx);
+        self.gx_store_close_discarded_session_in_background(&session, cx);
         true
     }
 

@@ -12,6 +12,10 @@ pub const UNKNOWN: &str = "Something went wrong while sending this. Try again.";
 /// Shown when no reason came at all.
 const NO_REASON: &str = "Ghostex couldn't deliver it.";
 
+/// gxserver's reason for a message nobody can tell about, which a move brought along
+/// (server/src/joined_chat/handed_over.rs). Its card and its row say "Maybe not received".
+pub const MAYBE_NOT_RECEIVED: &str = "The agent stopped before it confirmed this message.";
+
 const MAY_HAVE_ARRIVED: &str =
     "Ghostex can't tell if this arrived. Check the chat, then send it again if it isn't there.";
 const RESTARTED: &str = "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.";

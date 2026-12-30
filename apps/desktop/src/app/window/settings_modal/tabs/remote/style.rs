@@ -4,8 +4,8 @@
 //! small switch, compact buttons and inputs).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    RowSpec, editor_row, icon, settings_icon, settings_section, settings_switch, tooltip_text,
-    wrapped_tooltip_text,
+    Off, RowSpec, editor_row, icon, locked_cover, settings_icon, settings_section, settings_switch,
+    skeleton, tooltip_text, unseen, waiting_bar, waiting_name, wrapped_tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::RemoteTab;
@@ -17,7 +17,7 @@ use gpui::{
     radians, rgb,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::{Sizable as _, Size as ComponentSize, h_flex};
+use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 use std::time::Duration;
 
 pub(super) const ICON_ALERT: &str = "modals/settings/alert-triangle.svg";
@@ -130,7 +130,9 @@ pub(super) fn detail(t: &RemoteTokens, text: impl Into<SharedString>, wrap: bool
         .when(!wrap, |this| {
             this.overflow_hidden().whitespace_nowrap().text_ellipsis()
         })
-        .child(on_screen(text))
+        .child(on_screen(crate::app::window::native_modal_kit::tr_text(
+            text,
+        )))
 }
 
 /// `animate-spin` / `.settings-remote-spinner` on the Tabler loader.
@@ -349,13 +351,16 @@ pub(super) fn compact_button<V: 'static>(
     height: f32,
     text_size: f32,
     color: Option<Rgba>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let id: SharedString = id.into();
     let label: SharedString = label.into();
+    let label: SharedString = ghostex_i18n::tr(&label).to_owned().into();
     let fills = look_colors(p, look);
     let text = color.unwrap_or_else(|| look_text(p, look));
     let side = if height <= 24.0 { 10.0 } else { 12.0 };
@@ -388,7 +393,7 @@ pub(super) fn compact_button<V: 'static>(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_press(cx, on_click)
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .children(leading)
         .child(label)
@@ -404,11 +409,12 @@ pub(super) fn remote_input(
     side: f32,
     width: Option<f32>,
     monospace: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     window: &Window,
     cx: &gpui::App,
 ) -> AnyElement {
     use gpui::Focusable as _;
+    let off = disabled.into();
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     div()
         .when_some(width, |this, width| this.w(px(width)).flex_shrink_0())
@@ -423,7 +429,7 @@ pub(super) fn remote_input(
         .border_1()
         .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
         .bg(hsla(p.input_background()))
-        .when(disabled, |this| this.opacity(0.5))
+        .when(off.dimmed(), |this| this.opacity(0.5))
         .when(monospace, |this| this.font_family(MODAL_MONO_FONT))
         .child(
             div().flex_1().min_w_0().child(
@@ -432,7 +438,8 @@ pub(super) fn remote_input(
                     .appearance(false)
                     .bordered(false)
                     .focus_bordered(false)
-                    .disabled(disabled)
+                    .disabled(off.dimmed())
+                    .readonly(off.waits())
                     .w_full()
                     .px(px(0.0))
                     .py(px(0.0))
@@ -440,6 +447,7 @@ pub(super) fn remote_input(
                     .text_color(hsla(p.foreground)),
             ),
         )
+        .when(off.waits(), |this| this.relative().child(locked_cover()))
         .into_any_element()
 }
 
@@ -484,41 +492,31 @@ pub(super) fn chevron(open: bool, size: f32, color: Rgba) -> AnyElement {
     .into_any_element()
 }
 
-/// How a run of copy is emphasised (`<strong>`, `<em>`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Emph {
-    Plain,
-    /// `<strong>`: the foreground colour (Settings draws its medium weight in the regular face).
-    Strong,
-    Em,
-}
-
-/// A paragraph of runs that wraps as one text (`<span>` copy with `<strong>` and `<em>` inside).
-pub(super) fn rich_text(strong_color: Rgba, parts: &[(&str, Emph)]) -> gpui::StyledText {
+/// A translated sentence that wraps as one text, with the words for its `{places}` in italics: the
+/// names of what to press, in the app's language.
+pub(super) fn rich_text(sentence: &str, places: &[(&str, &str)]) -> gpui::StyledText {
     let mut text = String::new();
     let mut highlights = Vec::new();
-    for (part, emph) in parts {
+    let mut rest = sentence;
+    while let Some((before, name, after)) = rest.split_once('{').and_then(|(before, after)| {
+        let (name, after) = after.split_once('}')?;
+        Some((before, name, after))
+    }) {
+        text.push_str(before);
         let start = text.len();
-        text.push_str(part);
-        let range = start..text.len();
-        match emph {
-            Emph::Plain => {}
-            Emph::Strong => highlights.push((
-                range,
-                gpui::HighlightStyle {
-                    color: Some(hsla(strong_color)),
-                    ..Default::default()
-                },
-            )),
-            Emph::Em => highlights.push((
-                range,
-                gpui::HighlightStyle {
-                    font_style: Some(gpui::FontStyle::Italic),
-                    ..Default::default()
-                },
-            )),
+        if let Some((_, words)) = places.iter().find(|(place, _)| *place == name) {
+            text.push_str(ghostex_i18n::tr(words));
         }
+        highlights.push((
+            start..text.len(),
+            gpui::HighlightStyle {
+                font_style: Some(gpui::FontStyle::Italic),
+                ..Default::default()
+            },
+        ));
+        rest = after;
     }
+    text.push_str(rest);
     gpui::StyledText::new(text).with_highlights(highlights)
 }
 
@@ -601,7 +599,7 @@ pub(super) fn dialog_label(
                 .text_size(px(14.0))
                 .line_height(px(19.25))
                 .text_color(hsla(t.muted))
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         )
         .children(info.map(|text| info_hint(t, format!("remote-dialog-info-{label}"), group, text)))
         .into_any_element()
@@ -616,7 +614,7 @@ pub(super) fn dialog_switch_row(
     label: &'static str,
     info: &'static str,
     value: bool,
-    toggle: impl Fn(&mut RemoteTab) + 'static,
+    toggle: impl Fn(&mut RemoteTab, &mut Context<RemoteTab>) + 'static,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let p = t.p.nested_dialog();
@@ -632,7 +630,7 @@ pub(super) fn dialog_switch_row(
             false,
             RowToggle {
                 press: bind_press(cx, move |tab, _window, cx| {
-                    toggle(tab);
+                    toggle(tab, cx);
                     cx.notify();
                 }),
                 switch: Some(RowSwitchA11y {
@@ -740,7 +738,7 @@ pub(super) fn row_button<V: 'static>(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     busy: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
@@ -763,11 +761,38 @@ pub(super) fn row_button<V: 'static>(
         32.0,
         14.0,
         None,
-        disabled || busy,
+        disabled.into().or(busy),
         reason,
         on_click,
         cx,
     )
+}
+
+/// An [`editor_row`] with a line under its name, all of it still to come: as high as `row`, the real
+/// one with its likely content.
+pub(super) fn two_lines_coming(t: &RemoteTokens, row: AnyElement) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .child(unseen(row))
+        .child(
+            h_flex()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_between()
+                .gap(px(24.0))
+                .px(px(20.0))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .gap(px(4.0))
+                        .child(waiting_name(&t.p, 0, 18.9))
+                        .child(waiting_bar(&t.p, 260.0, 16.0)),
+                )
+                .child(skeleton(&t.p, div().w(px(68.0)).h(px(28.0))).flex_shrink_0()),
+        )
+        .into_any_element()
 }
 
 /// Something in a section's card that is no row (a notice, a form), with the rows' side space.

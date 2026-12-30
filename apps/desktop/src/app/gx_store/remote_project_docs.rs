@@ -22,12 +22,21 @@
 //! a read before it edits, and blocker 9's drop queue must never hold a remote drop for this
 //! computer's keys.
 //!
+//! CDXC:RemoteMachines 2026-12-29 DECISION:
+//! User, of what was still slow on another computer ("Changing groups"): "can we speed up the slow
+//! ones too?" An edit shows at once, over the copy that machine publishes (gx-core `DocumentEdit`),
+//! and when the machine refuses or does not answer it goes back and one notice says why. This
+//! supersedes "no toast" above; the call and its 20 seconds are the same. One document is on its
+//! way at a time: the next one holds everything the one before changed, so only the newest waits.
+//!
 //! SEE-ALSO: apps/desktop/src/app/gx_store/project_docs.rs.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use ghostex_gx_core::{CollectionsDocument, MachineId, SpacesDocument};
+use ghostex_gx_core::{
+    CollectionsDocument, Event, Intent, MachineId, SideStateUpdate, SpacesDocument,
+};
 use serde_json::{Value, json};
 
 use super::gx_rpc_with_timeout;
@@ -37,12 +46,27 @@ use crate::app::helpers::gpui_remote_sidebar_request_params;
 /// `requestRemoteGxserver`'s default limit, which both edits used.
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(20);
 
+const NOT_CONNECTED: &str = "That computer isn't connected.";
+/// By when a machine that took an edit has published it.
+const PUBLISHED_BY: Duration = Duration::from_secs(5);
+
+/// A document on its way, and as the list shows it meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Edited {
+    wire: Value,
+    shown: Option<SideStateUpdate>,
+}
+
 /// The per-machine state a remote edit needs, and what this run did with them. Memory only.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RemoteProjectDocsHost {
     /// `adoptCollections`'s `Math.max(parsed.nextCollectionNumber, previous?.nextCollectionNumber
     /// ?? 1)`, kept per machine.
     next_collection_numbers: HashMap<String, i64>,
+    /// The machine and path of each document on its way, with the newer one that goes after it.
+    sending: HashMap<(String, &'static str), Option<Edited>>,
+    /// When the last notice that an edit failed was shown.
+    said_ms: u64,
     pub(super) counters: RemoteProjectDocCounters,
 }
 
@@ -128,7 +152,12 @@ impl GhostexGpuiApp {
         self.gx_store_send_remote_project_doc(
             "/api/updateSidebarProjectCollections",
             machine_id,
-            document.to_wire_json(),
+            Edited {
+                shown: serde_json::from_value(document.to_wire_json())
+                    .ok()
+                    .map(SideStateUpdate::ProjectCollections),
+                wire: document.to_wire_json(),
+            },
             cx,
         );
     }
@@ -147,36 +176,123 @@ impl GhostexGpuiApp {
         self.gx_store_send_remote_project_doc(
             "/api/updateSidebarSpaces",
             machine_id,
-            document.to_wire_json(),
+            Edited {
+                shown: serde_json::from_value(document.to_wire_json())
+                    .ok()
+                    .map(SideStateUpdate::Spaces),
+                wire: document.to_wire_json(),
+            },
             cx,
         );
     }
 
-    /// `requestRemoteGxserver(remoteMachineId, path, { state })` with the old runtime's default
-    /// limit. The answer is not read (the runtime only forwarded it to a message source nobody
-    /// listened to), a failure shows nothing, as the runtime's unhandled rejection did, and the
-    /// machine's presentation is refreshed once the call is back either way, as the bridge did.
+    /// Shows the document and sends it, `{ state }`, down the machine's tunnel. The machine's
+    /// presentation is read again once the call is back, whatever it said: an edit nobody answered
+    /// for may still have landed.
     fn gx_store_send_remote_project_doc(
         &mut self,
         path: &'static str,
         machine_id: &str,
-        state: Value,
+        document: Edited,
         cx: &mut gpui::Context<Self>,
     ) {
-        let params = gpui_remote_sidebar_request_params(path, json!({ "state": state }));
-        let target = self.gpui_remote_gxserver_request_target(machine_id);
-        let (Some(params), Some(target)) = (params, target) else {
+        if self
+            .gpui_remote_gxserver_request_target(machine_id)
+            .is_none()
+        {
             self.gx_store.remote_project_docs.counters.unsent += 1;
+            self.gx_store_say_groups_not_changed(NOT_CONNECTED, cx);
             return;
-        };
-        let machine_id = machine_id.to_string();
+        }
+        self.gx_store_edit_remote_document(machine_id, &document, false, cx);
+        let slot = (machine_id.to_string(), path);
+        let sending = &mut self.gx_store.remote_project_docs.sending;
+        if let Some(next) = sending.get_mut(&slot) {
+            *next = Some(document);
+            return;
+        }
+        sending.insert(slot.clone(), None);
         cx.spawn(async move |this, cx| {
-            let _ = gx_rpc_with_timeout(Some(target), path, params, REMOTE_TIMEOUT).await;
-            let _ = this.update(cx, |this, _| {
-                this.refresh_gpui_remote_gxserver_presentation_in_background(&machine_id);
+            let mut document = document;
+            loop {
+                let state = json!({ "state": document.wire });
+                let request = this.update(cx, |this, _| {
+                    let params = gpui_remote_sidebar_request_params(path, state);
+                    params.zip(this.gpui_remote_gxserver_request_target(&slot.0))
+                });
+                let Ok(request) = request else { return };
+                let failed = match request {
+                    Some((params, target)) => {
+                        gx_rpc_with_timeout(Some(target), path, params, REMOTE_TIMEOUT)
+                            .await
+                            .err()
+                            .map(|error| match error.unanswered {
+                                true => "That computer didn't answer.".to_string(),
+                                false => error.message,
+                            })
+                    }
+                    None => Some(NOT_CONNECTED.to_string()),
+                };
+                let next = this.update(cx, |this, cx| {
+                    let docs = &mut this.gx_store.remote_project_docs;
+                    let next = docs.sending.get_mut(&slot).and_then(Option::take);
+                    if next.is_none() {
+                        docs.sending.remove(&slot);
+                        if let Some(why) = &failed {
+                            this.gx_store_edit_remote_document(&slot.0, &document, true, cx);
+                            this.gx_store_say_groups_not_changed(why, cx);
+                        }
+                    }
+                    this.refresh_gpui_remote_gxserver_presentation_in_background(&slot.0);
+                    next
+                });
+                match next {
+                    Ok(Some(next)) => document = next,
+                    Ok(None) if failed.is_none() => break,
+                    _ => return,
+                }
+            }
+            // The machine has it: what it publishes shows from here on, also when it kept what it
+            // had.
+            cx.background_executor().timer(PUBLISHED_BY).await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store_edit_remote_document(&slot.0, &document, true, cx);
             });
         })
         .detach();
+    }
+
+    fn gx_store_edit_remote_document(
+        &mut self,
+        machine_id: &str,
+        document: &Edited,
+        ends: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(shown) = document.shown.clone() else {
+            return;
+        };
+        let edit = Intent::EditDocument {
+            machine: MachineId::Remote(machine_id.to_string()),
+            document: Box::new(shown),
+            ends,
+        };
+        let output = (self.gx_store.core).handle(Event::Intent(edit), super::host::now_ms());
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
+    }
+
+    /// One notice for one press: an Ungroup sends the groups and the Spaces.
+    fn gx_store_say_groups_not_changed(&mut self, why: &str, cx: &mut gpui::Context<Self>) {
+        let now = super::host::now_ms();
+        let said = &mut self.gx_store.remote_project_docs.said_ms;
+        if now.saturating_sub(std::mem::replace(said, now)) < 2_000 {
+            return;
+        }
+        let why = format!("{why} It's back as it was.");
+        self.dispatch_gpui_app_modal_toast("error", "Couldn't change the groups", &why, cx);
     }
 
     /// The counters, for the periodic summary in `sidebar_remote.rs`.

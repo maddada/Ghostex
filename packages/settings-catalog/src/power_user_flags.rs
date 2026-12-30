@@ -89,6 +89,7 @@ pub const PAGES: &[PageFlags] = &[
             "chatAnswersWaitForIdle",
             "chatQueueWhileWorking",
             "chatInboxReplyArrow",
+            "chatAnswerTap",
             "markedHandoversStyle",
             "markedHandoversEmoji",
             "markedHandoversHeadingStrength",
@@ -121,7 +122,6 @@ pub const PAGES: &[PageFlags] = &[
             "chatUserMessageStyle",
             "chatMessageSpacing",
             "chatVariedWorkingWords",
-            "chatQuietViewCalm",
             "chatTypeToReply",
             "sessionChatFileEditPreviews",
             "chatAgentReplyBubble",
@@ -291,6 +291,11 @@ pub const PAGES: &[PageFlags] = &[
             "autoSleepViews",
         ],
     },
+    // On each project's own page, not on the list (settings_modal/tabs/projects/leads.rs).
+    PageFlags {
+        page: "projects",
+        keys: &["projectLeads"],
+    },
     PageFlags {
         page: "hotkeys",
         keys: &[
@@ -340,7 +345,7 @@ pub const PAGES: &[PageFlags] = &[
         ],
     },
     PageFlags {
-        page: "remote",
+        page: "easyConnect",
         keys: &[
             "easyConnectRelay",
             "servedPorts",

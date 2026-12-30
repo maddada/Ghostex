@@ -449,8 +449,7 @@ fn show(state: &AppState, id: &str, record: &Value, reopened_since: Option<&str>
         return;
     };
     let mut chats = super::user_actions::chats_for_page(&db, id, record);
-    if let Some((Some(project), Some(session))) = record["replyToSessionRef"]
-        .as_str()
+    if let Some((Some(project), Some(session))) = super::store::reply_session_ref(record)
         .map(crate::agent_hooks::probing::parse_global_session_ref)
     {
         if !chats.contains(&(project.clone(), session.clone())) {
@@ -516,10 +515,15 @@ fn waiting_in_queue(
     crate::session_chat_queue::SessionChatQueuedPrompt,
 )> {
     let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-    for key in ["replyToSessionRef", "sessionRef"] {
-        let Some((Some(project), Some(session))) = record[key]
-            .as_str()
-            .map(crate::agent_hooks::probing::parse_global_session_ref)
+    for reference in [
+        super::store::reply_session_ref(record),
+        record["sessionRef"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let (Some(project), Some(session)) =
+            crate::agent_hooks::probing::parse_global_session_ref(reference)
         else {
             continue;
         };

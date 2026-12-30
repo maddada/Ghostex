@@ -22,6 +22,7 @@ const SOURCES = [
   'apps/desktop/src/app/native_achievements',
   'apps/desktop/src/app/native_chat/unsend.rs',
   'apps/desktop/src/app/native_inbox/page_actions.rs',
+  'apps/desktop/src/app/native_media_gen/bar.rs',
   'apps/desktop/src/app/gx_air',
   'apps/desktop/src/app/islands',
   'apps/desktop/src/app/window',
@@ -33,10 +34,18 @@ const SOURCES = [
   'packages/gx-chat-core/src/composer/delivery_card.rs',
   'packages/gx-chat-core/src/composer/delivery_words.rs',
   'packages/gx-chat-core/src/extras/page_menu.rs',
+  'packages/gx-chat-core/src/menus/picker/model_menu.rs',
+  'packages/gx-chat-core/src/menus/picker/refresh.rs',
+  'packages/gx-core/src/background_model.rs',
+  'packages/gx-core/src/computer_icons.rs',
   'packages/gx-core/src/sidebar_menu',
   'packages/gx-core/src/sidebar_rail.rs',
   'packages/gx-core/src/sidebar_rail_off.rs',
+  'packages/gx-core/src/sidebar_view/machine_connection.rs',
+  'packages/gx-protocol/src/download_failure.rs',
   'packages/gx-protocol/src/freefall.rs',
+  'packages/gx-protocol/src/mac_permissions.rs',
+  'packages/gx-protocol/src/remote_screen.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',
   'packages/gx-protocol/src/suggestion_ratings.rs',
@@ -47,10 +56,14 @@ const SOURCES = [
 const CALL_SOURCES = ['apps/desktop/src', 'apps/gpui-web/src', 'packages/gx-core/src', 'packages/settings-catalog/src'];
 /** The sentences gxserver sends finished, which the app translates where it draws them (`tr_sent`). */
 const SENT = 'packages/i18n/src/sent.rs';
+/** The Boosts Ghostex brings: Settings > Boosts draws what each does. Their prompts are for agents. */
+const BOOSTS = 'packages/gx-chat-core/src/extras/boosts.rs';
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */
 const SKIP = ['packages/settings-catalog/src/help'];
-/** Drawn words that look like an identifier: the unit after a number box. */
-const LOWER_CASE_WORDS = ['seconds'];
+/** Drawn words that look like an identifier: the unit after a number box, and what an empty field shows. */
+const LOWER_CASE_WORDS = ['seconds', 'machine username'];
+/** Names written with a small letter, which a drawn sentence may begin with. */
+const SMALL_LETTER_NAME = /^(?:macOS [a-z]|gxserver [A-Za-z]|agentbox (?:on|reported) |xAI API key$)/;
 /** Each language's own name is never translated (the Language row lists them as they are). */
 const NATIVE_NAMES = new Set([
   'English',
@@ -73,13 +86,14 @@ const LITERAL = /(?<![A-Za-z0-9_#])"((?:[^"\\\n]|\\.)*)"/g;
 function looksLikeUi(text) {
   if (text.length < 2 || !/[A-Za-z]/.test(text)) return false;
   if (text.includes('{') || text.includes('\\')) return false;
-  if (!/^[A-Z0-9(•+−…]/u.test(text)) return false;
+  if (!/^[A-Z0-9(•+−…]/u.test(text) && !SMALL_LETTER_NAME.test(text)) return false;
   if (/^[A-Z0-9_]+$/.test(text) && /_/.test(text)) return false;
   if (/\.svg$|\.png$|::|^https?:|\.rs\b|\.json$|\.md$/.test(text)) return false;
   // A slash in a sentence ("+/− counts", "on/off") is words; one in a single token is a path.
   if (text.includes('/') && !text.includes(' ')) return false;
   if (/^[A-Z][a-z]+[A-Z][A-Za-z]*$/.test(text)) return false;
-  if (/^[A-Za-z0-9_.:-]+$/.test(text) && /[_.:]/.test(text)) return false;
+  // "Search..." is a word; "settings.json" is not.
+  if (/^[A-Za-z0-9_.:-]+$/.test(text) && /[_.:]/.test(text) && !/^[A-Z][a-z]+\.\.\.$/.test(text)) return false;
   if (/^[0-9a-f]{32,}$/.test(text) || text.endsWith(', monospace')) return false;
   if (NATIVE_NAMES.has(text)) return false;
   return true;
@@ -103,7 +117,9 @@ function* rustFiles(path) {
 /** The app-owned part of a file, with literals broken over lines by a trailing `\` joined again. */
 function drawnText(file) {
   const text = readFileSync(join(root, file), 'utf8');
-  const tests = text.indexOf('#[cfg(test)]');
+  // `#[cfg(all(test, …))]` too, but only at the tests themselves: above a `mod tests;` it stands at
+  // the top of the file.
+  const tests = text.search(/#\[cfg\(test\)\]|#\[cfg\(all\(test,[^\n]*\)\)\]\nmod \w+ \{/);
   return (tests >= 0 ? text.slice(0, tests) : text).replace(/\\\n\s*/g, '');
 }
 
@@ -138,8 +154,12 @@ function extract() {
       }
     }
   }
-  const sent = drawnText(SENT).match(/const SENT[^=]*= &\[([\s\S]*?)\n\];/)[1];
-  for (const match of sent.matchAll(LITERAL)) found.add(unescapeRust(match[1]));
+  // Its two lists: the sentences, and what stands behind one of them.
+  for (const [, sent] of drawnText(SENT).matchAll(/const (?:SENT|ADDED)[^=]*= &?\[([\s\S]*?)\n\];/g)) {
+    for (const match of sent.matchAll(LITERAL)) found.add(unescapeRust(match[1]));
+  }
+  for (const [, does] of drawnText(BOOSTS).matchAll(/^\s*description: "((?:[^"\\]|\\.)*)"/gm))
+    found.add(unescapeRust(does));
   return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

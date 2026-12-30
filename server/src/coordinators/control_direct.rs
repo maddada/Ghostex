@@ -155,6 +155,18 @@ fn write_changes(db: &Connection, k: &SessionKey, mut changes: Vec<Change>) -> R
     write_metadata(db, &changes_key(k), &json!({ "changes": changes }))
 }
 
+/// Copies direct switch-change history to a handoff successor while keeping `from` intact.
+pub(super) fn copy_for_handoff(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+    if from == to {
+        return Ok(());
+    }
+    let changes = read_changes(db, from)?;
+    if !changes.is_empty() {
+        write_changes(db, to, changes)?;
+    }
+    Ok(())
+}
+
 /// The record moves with the settings to the coordinator's next chat, so what the user turned
 /// back stays theirs there too. Replaces any stale history at `to` and removes `from`'s row.
 pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {

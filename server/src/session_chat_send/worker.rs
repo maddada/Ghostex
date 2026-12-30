@@ -834,6 +834,21 @@ pub(super) async fn run_session_chat_send_worker(
                         break;
                     }
                 }
+                SessionChatSendStep::GuardApprovalKey(key) => {
+                    if let Err(error) = write_screen_checked_keys(
+                        &project_id,
+                        &session_id,
+                        &zmx_name,
+                        &source,
+                        APPROVAL_SCREEN_UNREAD,
+                        |screen| key.for_screen(screen),
+                    )
+                    .await
+                    {
+                        outcome = Err(error);
+                        break;
+                    }
+                }
                 SessionChatSendStep::GuardOmpApprovalRequest {
                     tool,
                     summary,

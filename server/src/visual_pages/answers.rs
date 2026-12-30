@@ -122,10 +122,21 @@ async fn submit_inner(
             return reply(status, result);
         }
     }
-    let (answers, body_meta, taken) = match body {
+    let (answers, body_meta, taken, open, send_id) = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
             let (meta, taken) = (body.remove("meta"), body.remove("taken"));
-            (body.remove("answers").unwrap_or(Value::Null), meta, taken)
+            // The questions that wait for their Live page (cards.rs `send_but`).
+            let open: Vec<String> = body
+                .remove("open")
+                .and_then(|open| serde_json::from_value(open).ok())
+                .unwrap_or_default();
+            (
+                body.remove("answers").unwrap_or(Value::Null),
+                meta,
+                taken,
+                open,
+                body.remove("sendId"),
+            )
         }
         _ => {
             return reply(
@@ -168,6 +179,21 @@ async fn submit_inner(
             json!({"ok": false, "error": "The user took their answer back to change it."}),
         );
     }
+    if !open.is_empty() {
+        let sent = super::cards::submit_but(
+            &state,
+            &id,
+            &answers,
+            open,
+            send_id.as_ref().and_then(Value::as_str),
+            &questions,
+            taken.as_ref(),
+            &origin,
+        );
+        if let Some(reply) = sent.await {
+            return reply;
+        }
+    }
     let checked = started.elapsed();
     let stored = {
         let state_dir = state_dir.clone();
@@ -182,6 +208,13 @@ async fn submit_inner(
                 if seen_only {
                     return Some((answers, None));
                 }
+                // Words that did not arrive before go along (cards.rs `words_along`).
+                let answers = match answers.as_object() {
+                    Some(given) => {
+                        Value::Object(super::cards::words_along(record, given, &questions))
+                    }
+                    None => answers,
+                };
                 let change = match super::take_back::send_again(record, &answers, &questions) {
                     Again::First => None,
                     Again::Unchanged => {
@@ -192,7 +225,8 @@ async fn submit_inner(
                 };
                 let title = record["title"].as_str().unwrap_or("Live page").to_string();
                 let taken = super::taken::Taken::read(taken.as_ref(), record);
-                let rest = super::cards::take_rest(record, &id, &answers, &questions);
+                let mut rest = super::cards::take_rest(record, &id, &answers, &questions);
+                super::cards::keep_sent_words(record, &questions, &mut rest.keep);
                 if rest.is_empty() && change.is_none() {
                     return Some((rest.keep, None));
                 }
@@ -298,7 +332,7 @@ async fn submit_inner(
         if let Some(session_ref) = record.get("sessionRef").and_then(Value::as_str) {
             details.insert("sessionRef".to_string(), json!(session_ref));
         }
-        if let Some(reply_ref) = record.get("replyToSessionRef").and_then(Value::as_str) {
+        if let Some(reply_ref) = super::store::reply_session_ref(&record) {
             details.insert("replyToSessionRef".to_string(), json!(reply_ref));
         }
         details.insert("seenOnly".to_string(), json!(seen_only));
@@ -372,13 +406,17 @@ pub(super) fn note_answered(record: &Value, id: &str, seen_only: bool) {
         .map(|dt| dt.timestamp_millis())
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     crate::session_chat_resources::note_page_answered_immediately(id, seen_only, at_ms);
-    for key_name in ["sessionRef", "replyToSessionRef"] {
-        if let Some(reference) = record.get(key_name).and_then(Value::as_str) {
-            if let (Some(project), Some(session)) =
-                crate::agent_hooks::probing::parse_global_session_ref(reference)
-            {
-                crate::session_chat_queue::bump_inbox_version(&project, &session);
-            }
+    for reference in [
+        record.get("sessionRef").and_then(Value::as_str),
+        super::store::reply_session_ref(record),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let (Some(project), Some(session)) =
+            crate::agent_hooks::probing::parse_global_session_ref(reference)
+        {
+            crate::session_chat_queue::bump_inbox_version(&project, &session);
         }
     }
 }
@@ -392,9 +430,7 @@ pub(super) async fn note_after_approval(
 ) -> AfterApproval {
     let (state, record, id) = (state.clone(), record.clone(), id.to_string());
     tokio::task::spawn_blocking(move || {
-        let reference = record["replyToSessionRef"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
+        let reference = super::store::reply_session_ref(&record)
             .or_else(|| record["sessionRef"].as_str())
             .unwrap_or_default();
         if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
@@ -442,6 +478,8 @@ pub(super) fn refresh_after_answers(
         let started = Instant::now();
         note_flow_page_seen(&state, &record, &answers);
         settle_linked_done_statuses(&state, &record, &id);
+        super::card_pages::settle_answered(&state, &id);
+        super::cards::drop_failed_words(&state, &id);
         delivery::refresh(&state, &record);
         delivery::log_timing(
             &state,
@@ -679,42 +717,15 @@ pub(crate) async fn deliver_message(
             "chatAnswersWaitForIdle",
         );
     let error = if wait_for_idle {
-        // The user's own answers, queued until the agent is idle: recorded as theirs like the
-        // send below, so the queued send settles what they answer (security review of #996:
-        // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
-        // `users_own_words`).
-        if as_user {
-            crate::session_chat_send::sender_mark::note_user_send(
-                &state.paths,
-                &project_id,
-                &session_id,
-                &message,
-            );
-        }
-        let body = json!({"params": {
-            "projectId": project_id,
-            "sessionId": session_id,
-            "text": message,
-            "sendRequestId": send_request_id,
-        }});
-        let queue_state = state.clone();
-        let queued = crate::session_chat_send_requests::send_once(
+        queue_message(
             state,
-            "/api/queueSessionChatPrompt".to_string(),
+            project_id,
+            session_id,
+            message,
             send_request_id,
-            &body,
-            move |_, endpoint, request_id, body| async move {
-                crate::session_chat_queue_runtime::handle_session_chat_queue_http(
-                    &queue_state,
-                    endpoint,
-                    request_id,
-                    &body,
-                )
-                .await
-            },
+            as_user,
         )
-        .await;
-        send_error(queued).await
+        .await
     } else {
         // The user's own answers on a page: they settle the asks they name.
         if as_user {
@@ -741,6 +752,55 @@ pub(crate) async fn deliver_message(
         send_error(sent).await
     };
     (error, wait_for_idle)
+}
+
+/// Puts a message into the chat's queue, which the agent gets once it is idle. Returns the error
+/// that kept it out, if any.
+#[crate::one_copy]
+pub(super) async fn queue_message(
+    state: &Arc<AppState>,
+    project_id: String,
+    session_id: String,
+    message: String,
+    send_request_id: String,
+    as_user: bool,
+) -> Option<String> {
+    // The user's own answers, queued until the agent is idle: recorded as theirs like the
+    // send below, so the queued send settles what they answer (security review of #996:
+    // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
+    // `users_own_words`).
+    if as_user {
+        crate::session_chat_send::sender_mark::note_user_send(
+            &state.paths,
+            &project_id,
+            &session_id,
+            &message,
+        );
+    }
+    let body = json!({"params": {
+        "projectId": project_id,
+        "sessionId": session_id,
+        "text": message,
+        "sendRequestId": send_request_id,
+    }});
+    let queue_state = state.clone();
+    let queued = crate::session_chat_send_requests::send_once(
+        state,
+        "/api/queueSessionChatPrompt".to_string(),
+        send_request_id,
+        &body,
+        move |_, endpoint, request_id, body| async move {
+            crate::session_chat_queue_runtime::handle_session_chat_queue_http(
+                &queue_state,
+                endpoint,
+                request_id,
+                &body,
+            )
+            .await
+        },
+    )
+    .await;
+    send_error(queued).await
 }
 
 #[crate::one_copy]

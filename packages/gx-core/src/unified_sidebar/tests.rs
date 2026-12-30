@@ -45,6 +45,7 @@ fn view_of(row: SessionRow) -> SessionView {
         nesting: Default::default(),
         machine_fold: None,
         thread_of: None,
+        crew_working: false,
     }
 }
 

@@ -324,9 +324,10 @@ fn run(state: &AppState, params: &Map<String, Value>) -> Result<Value, DomainSta
         }),
         "composioCall" => {
             let workspace = workspace(state, params)?;
+            let whole_answer = params.get("wholeAnswer").and_then(Value::as_bool) == Some(true);
             outcome(
                 composio::call_tool(&state.paths, &workspace, text(params, "tool"), &arguments),
-                |text| json!({ "text": text }),
+                |text| json!({ "text": fit_composio_peer_answer(text, whole_answer) }),
             )
         }
         "executorPlanCalls" => outcome(
@@ -370,6 +371,16 @@ async fn oauth_finish(state: Arc<AppState>, params: &Map<String, Value>) -> Valu
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default();
     json!({ "status": status, "html": html })
+}
+
+/// Keeps the whole answer for a Ghostex that asked for it (`wholeAnswer: true`) and clips at
+/// 30,000 characters for older computers that pass `composioCall` text straight to their agent.
+fn fit_composio_peer_answer(text: String, whole_answer: bool) -> String {
+    if whole_answer {
+        text
+    } else {
+        composio::clip_legacy_output(&text)
+    }
 }
 
 /// `/api/connectorsRemote` on the main computer: a call from another computer's gxserver.
@@ -416,5 +427,32 @@ pub(crate) async fn handle_connectors_remote(
             rpc_success(request_id, result),
         ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composio_peer_answer_stays_whole_for_new_callers_and_clips_for_older_ones() {
+        let long = "a".repeat(35_000);
+        assert_eq!(fit_composio_peer_answer(long.clone(), true), long);
+        let clipped = fit_composio_peer_answer(long, false);
+        assert_eq!(
+            clipped.chars().count(),
+            30_000 + "…[truncated]".chars().count()
+        );
+        assert!(clipped.ends_with("…[truncated]"));
+
+        let long_err = format!("Error: {}", "e".repeat(35_000));
+        assert_eq!(fit_composio_peer_answer(long_err.clone(), true), long_err);
+        let clipped_err = fit_composio_peer_answer(long_err, false);
+        assert!(clipped_err.starts_with("Error: "));
+        assert!(clipped_err.ends_with("…[truncated]"));
+        assert_eq!(
+            clipped_err.strip_prefix("Error: ").unwrap().chars().count(),
+            30_000 + "…[truncated]".chars().count()
+        );
     }
 }

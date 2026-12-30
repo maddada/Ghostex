@@ -59,7 +59,8 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
 }
 
 /// The chat that sent a page: the worker a coordinator's chat got it from (`fromThread`), with what
-/// opens its chat, else the chat that published it.
+/// opens its chat, else the chat that published it. `None` when that chat is gone from this computer;
+/// one on another computer goes by the name it had when it sent the page.
 fn page_sender(state: &AppState, record: &Value, project: &str, session: &str) -> Option<Value> {
     let said = |session: &Value| {
         (
@@ -80,13 +81,15 @@ fn page_sender(state: &AppState, record: &Value, project: &str, session: &str) -
         .next()
         .unwrap_or_default();
     let elsewhere = !server.is_empty() && server != state.metadata.server_id.as_str();
-    let (title, agent) = (!elsewhere)
-        .then(|| crate::switch_requests::lookup_session(state, from_project, from_session))
-        .flatten()
-        .map_or_else(
-            || (text(from, "title").to_string(), String::new()),
-            |found| said(&found),
-        );
+    let (title, agent) = if elsewhere {
+        (text(from, "title").to_string(), String::new())
+    } else {
+        said(&crate::switch_requests::lookup_session(
+            state,
+            from_project,
+            from_session,
+        )?)
+    };
     Some(json!({
         "title": title,
         "agent": agent,
@@ -191,13 +194,15 @@ pub(crate) fn handle_read_http(
             answered,
         )
     });
-    // Who sent the page, for the page window's bar (added 2026-12-28).
+    // Who sent the page, for the page window's menu (added 2026-12-28).
     let sender = project_id
         .as_deref()
         .zip(session_id.as_deref())
         .and_then(|(project, session)| page_sender(state, record.as_deref()?, project, session));
     let mut answer = json!({
         "pageId": id,
+        "exists": record.is_some(),
+        "retired": record.as_deref().and_then(|record| record.get("retiredAt")).is_some(),
         "refreshable": source.is_some(),
         "changed": changed,
         "questionsLeft": questions_left,
@@ -401,4 +406,25 @@ fn refused(
             message: message.to_string(),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::store::{note_retired, read_record_shared, write_page};
+    use serde_json::Value;
+
+    #[test]
+    fn record_exists_and_retired_flags_match_page_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = "0123456789abcdef0123456789abcdef";
+        assert!(read_record_shared(dir.path(), missing).is_none());
+
+        let id = write_page(dir.path(), "Open page", "<p>hello</p>", None, None).unwrap();
+        let open = read_record_shared(dir.path(), &id).unwrap();
+        assert!(open.get("retiredAt").is_none());
+
+        note_retired(dir.path(), &id);
+        let retired = read_record_shared(dir.path(), &id).unwrap();
+        assert!(retired.get("retiredAt").and_then(Value::as_str).is_some());
+    }
 }

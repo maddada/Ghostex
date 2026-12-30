@@ -159,6 +159,14 @@ See, change and take back what you allowed, app by app, in Settings ›
 Connectors › Approvals and sign-ins › Allowed apps and tools, or on the app's
 own page there. **Ask for all again** clears an app.
 
+## Long answers
+
+When a connector returns more than 30,000 characters, Ghostex saves the full
+answer (up to 10 MiB per answer) to a private file for that chat and gives the
+agent the first 10,000 characters, the full length and the path to read the
+rest. Only that chat's agent may read its saved answers without asking; saved
+files are removed when the chat is deleted or after 7 days.
+
 ### Local or hosted Executor from chat
 
 Use a chat running on the intended computer, even when viewing that chat on a

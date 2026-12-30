@@ -10,6 +10,9 @@ use gpui::{
 };
 use serde_json::json;
 
+/// The room the notice with Undo takes over the chat box, with a gap above it.
+const UNDO_NOTICE_ROOM: f32 = crate::app::window::toast::TOAST_CARD_HEIGHT + 10.0;
+
 /// `art_reading_panel` for a pane whose chat is not there yet (session_chat_skeleton.rs).
 pub(crate) fn art_reading_panel_before_chat(p: &ChatAppearance) -> Option<gpui::AnyElement> {
     let solid = crate::app::helpers::art_reading_wash()?;
@@ -396,8 +399,9 @@ impl Render for NativeChatView {
             // (helpers/floating_glass.rs, `frosted_hosting_active`).
             let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
             let jump_down_in_pane = !hosted && rows > 0 && self.scroll_bottom_drawn.get();
-            // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it.
-            let lift_rows = lifted && !jump_down_in_pane;
+            // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it, nor
+            // above the saved copy's pill (saved_copy_line.rs).
+            let lift_rows = lifted && !jump_down_in_pane && !self.snapshot["savedCopy"].is_object();
             // The rows draw their moving parts themselves (`sync_motion_in_place`): no layer.
             let in_place = |key: &'static str, layer: Option<indicator_overlay::Layer>| {
                 let layer = layer.filter(|_| !rows_in_place);
@@ -410,6 +414,11 @@ impl Render for NativeChatView {
                 // which Flow gives its last size at once.
                 let glides = p.composer_matches_transcript || self.config.in_flow;
                 let glide = glides.then(|| self.glide.clone());
+                // The notice with Undo stands over the end of the messages (window/toast), so while
+                // it is up the last one ends above it. The room is the rows' alone.
+                let has_undo = self.snapshot["workDock"]["undoToast"].is_object()
+                    || crate::app::gx_store::inbox_answer_can_be_undone(&self.config, cx);
+                let notice_room = if has_undo { UNDO_NOTICE_ROOM } else { 0.0 };
                 let rows_and_stack = TranscriptStage {
                     rows: Box::new(move |stack_height| {
                         div()
@@ -419,7 +428,7 @@ impl Render for NativeChatView {
                             .flex()
                             .flex_col()
                             .size_full()
-                            .pb(px(stack_height))
+                            .pb(px(stack_height + notice_room))
                             .child(content())
                             // The running tool calls' shimmer and spinner, over their rows
                             // (row_motion.rs).

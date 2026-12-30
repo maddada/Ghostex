@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_core::MachineId;
 use ghostex_gx_protocol::remote_screen::{
-    RemoteScreenPendingApproval, RemoteScreenScope, RemoteScreenStatus,
+    MacosVersion, RemoteScreenPendingApproval, RemoteScreenScope, RemoteScreenStatus,
 };
 use gpui::AnyElement;
 use serde_json::{Value, json};
@@ -154,7 +154,11 @@ pub(crate) fn remote_screen_permission_hint(machine_id: &str, name: &str) -> Opt
     if !status.enabled {
         return None;
     }
-    status.permissions?.hint(name)
+    let macos = status
+        .macos_version
+        .as_deref()
+        .and_then(MacosVersion::parse);
+    crate::app::window::settings_modal::tabs::remote::still_needs(status.permissions?, macos, name)
 }
 
 /// Remote screen is on for this computer.
@@ -439,7 +443,7 @@ impl GhostexGpuiApp {
                     this.dispatch_gpui_workspace_action_toast_with_details(
                         "warning",
                         "Sharing did not stop",
-                        "Try again, or turn off Allow remote screen in Settings > Devices.",
+                        "Try again, or turn off “Show this screen on my other devices” in Settings > Devices.",
                         &error,
                         cx,
                     );

@@ -379,7 +379,7 @@ impl ExtensionsTab {
                     window,
                     cx,
                 );
-                let control = settings_textarea(p, &area, 64.0, false, false, window, cx);
+                let control = settings_textarea(p, &area, 64.0, 8, false, false, window, cx);
                 rows.push(setting_row(
                     p,
                     "view-editor-command-row",
@@ -698,7 +698,8 @@ impl ExtensionsTab {
                 .iter()
                 .any(|candidate| candidate.section_key == *section && candidate.space_id == *space)
             {
-                options.push((section.clone(), space.clone(), "Unavailable space".into()));
+                let name = ghostex_i18n::tr("Unavailable space").to_string();
+                options.push((section.clone(), space.clone(), name));
             }
         }
         let control = if options.is_empty() {
@@ -903,7 +904,11 @@ impl ExtensionsTab {
     pub(crate) fn start_choosing_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choosing_template = true;
         if self.template_query.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search templates"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(
+                    crate::app::window::native_modal_kit::tr_text("Search templates"),
+                )
+            });
             let subscription = cx.subscribe_in(
                 &input,
                 window,
@@ -945,7 +950,9 @@ impl ExtensionsTab {
         let rows: Vec<AnyElement> = all
             .into_iter()
             .filter(|template| {
-                format!("{} {}", template.name(), template.description())
+                let description = template.description();
+                let shown = ghostex_i18n::tr(&description);
+                format!("{} {description} {shown}", template.name())
                     .to_lowercase()
                     .contains(&query)
             })
@@ -1015,7 +1022,13 @@ impl ExtensionsTab {
                                 .into_any_element(),
                         ),
                         template.name(),
-                        Some(div().child(template.description()).into_any_element()),
+                        Some(
+                            div()
+                                .child(crate::app::window::native_modal_kit::tr_text(
+                                    template.description(),
+                                ))
+                                .into_any_element(),
+                        ),
                         Some(controls),
                     ))
                     .into_any_element()

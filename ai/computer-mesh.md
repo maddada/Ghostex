@@ -50,7 +50,7 @@ The user's decision (2026-12-25): "The phone asks, a computer approves". `/api/m
 
 ## Agent access
 
-One switch per computer. Agents pass between two computers only while both are on, and every older veto still counts: Saved computers, server links, an approved pair that is off, a damaged settings or mesh file. Off covers older links to that computer too, in both directions, and stays when one of the two leaves the mesh. A switch nobody touched leaves older links as they were.
+One switch per computer. Agents pass between two computers only while both are on, and every older veto still counts: the saved entry, server links, an approved pair that is off, a damaged settings or mesh file. Off covers older links to that computer too, in both directions, and stays when one of the two leaves the mesh. A switch nobody touched leaves older links as they were.
 
 A saved computer that is switched off speaks for its own computer only (the user's decision, 2026-12-29). When no server id is recorded for it, `connected_computers/saved_computers.rs` compares what is saved, without connecting: address (also through the SSH config), name, and the Easy Connect key when a server link or another entry here has it. The doors below have keys of their own, so they never match an entry. No match, no veto; a damaged entry is still a veto for all. Mesh and older pairs ask with the same names and addresses (`mesh::known`). Settings › Devices names the entry that blocks (`blockedBy`).
 

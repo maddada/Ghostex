@@ -29,7 +29,14 @@ impl NativeChatView {
         let pill = (self.snapshot["inboxReplyInChat"] == true)
             .then(|| super::reply_popover::question_reply_of(command))
             .flatten()
-            .and_then(|question| super::reply_popover::answer_pill(&question));
+            .and_then(|question| {
+                let pill = super::reply_popover::answer_pill(&question)?;
+                let picks = self.ticked_for(&question);
+                Some(match picks.is_empty() {
+                    true => pill,
+                    false => pill + &ghostex_gx_protocol::answer_to_note(&picks.join(", "), ""),
+                })
+            });
         let Some(pill) = pill else {
             self.open_reply_popover(command, window, cx);
             return;

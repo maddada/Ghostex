@@ -152,6 +152,16 @@ const NOTICES: &[&[&str]] = &[
         "Standing instructions, memory rules and playbook overrides were not copied. No action needed.",
     ],
     &[
+        "Ghostex coordinator handover: your open work (",
+        ") moved to \"",
+        "Finished work stays here as history. No action needed.",
+    ],
+    &[
+        "Ghostex coordinator handover: your open work (",
+        ") moved to \"",
+        "Your goal, instructions, memory notes, and standing rules were added to the main coordinator with attribution; Control panel settings and finished work stay here. No action needed.",
+    ],
+    &[
         "Ghostex verified handoff ",
         " committed: your work and role routing now belong to ",
         "any late message or report will route to the successor. No action needed.",
@@ -276,6 +286,18 @@ pub(crate) fn is_opening_prompt(message: &ChatMessage) -> bool {
 /// SEE-ALSO: `server/src/coordinators/quiet_turn_end.rs` (`is_internal_coordinator_wake_text`).
 pub fn is_internal_coordinator_wake_text(text: &str) -> bool {
     is_drawn_wake_text(text) || read(text.trim()) == Words::Hidden
+}
+
+/// Whether `text` is a reminder the agent set for itself (`ghostex reminder add`), which its chat
+/// draws like a message of the user's.
+/// SEE-ALSO: the sender, `server/src/automations/reminders.rs`.
+pub(crate) fn is_reminder(text: &str) -> bool {
+    text.trim_start()
+        .strip_prefix("Reminder R")
+        .and_then(|rest| rest.split_once(' '))
+        .is_some_and(|(number, rest)| {
+            number.parse::<u32>().is_ok() && rest.starts_with("(you set it on ")
+        })
 }
 
 /// Whether `text`, of a row the chat draws, is one Ghostex wrote: the hidden ones are gone by then

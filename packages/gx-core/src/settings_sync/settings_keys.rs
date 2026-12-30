@@ -268,9 +268,9 @@ pub fn describe_setting_key(conflict: &SyncConflict) -> Option<String> {
         return Some(format!(
             "{} is {} from {}, replacing {} from {}.",
             setting_title(setting),
-            show(&kept.value),
+            show_setting(setting, &kept.value),
             kept.origin_name,
-            show(&lost.value),
+            show_setting(setting, &lost.value),
             lost.origin_name,
         ));
     }
@@ -342,6 +342,11 @@ pub fn setting_title(setting: &str) -> String {
                 .map(|entry| entry.title)
         })
         .unwrap_or_else(|| setting.to_string())
+}
+
+fn show_setting(setting: &str, value: &Option<Value>) -> String {
+    let named = |value| ghostex_settings_catalog::new_chats_open_in::named(setting, value);
+    show(&value.clone().map(named))
 }
 
 fn show(value: &Option<Value>) -> String {
