@@ -42,10 +42,14 @@ mod step;
 
 pub(crate) use latest::rewind_last_message_for_input_rejected;
 pub(crate) use native::{go_back_to, rewind_in_flight};
+
 /// A chat that is going back, until the answer is dropped.
 #[cfg(test)]
-pub(crate) fn going_back(project_id: &str, session_id: &str) -> impl Sized {
-    RewindInFlightGuard::claim(project_id, session_id).expect("nothing goes back there yet")
+pub(crate) fn going_back(
+    project_id: &str,
+    session_id: &str,
+) -> Result<impl Sized, DomainStateError> {
+    RewindInFlightGuard::claim(project_id, session_id)
 }
 
 pub(crate) use step::{stopped_at, went_on_since, StoppedPart};
@@ -784,17 +788,27 @@ struct RewindInFlightGuard {
 }
 
 impl RewindInFlightGuard {
-    fn claim(project_id: &str, session_id: &str) -> Option<Self> {
+    fn claim(project_id: &str, session_id: &str) -> Result<Self, DomainStateError> {
+        let runs = || agent_busy("A rewind is already running for this session.");
         let key = format!("{project_id}|{session_id}");
         let mut in_flight = REWINDS_IN_FLIGHT
             .get_or_init(|| Mutex::new(Vec::new()))
             .lock()
-            .ok()?;
+            .map_err(|_| runs())?;
         if in_flight.contains(&key) {
-            return None;
+            return Err(runs());
         }
         in_flight.push(key.clone());
-        Some(Self { key })
+        drop(in_flight);
+        let claimed = Self { key };
+        // Asked after the claim, and a move marks the chat before it looks for one
+        // (joined_chat/computer.rs `stand_still`): of two at once, one always sees the other.
+        if crate::joined_chat::computer::is_moving(project_id, session_id) {
+            return Err(agent_busy(
+                "This chat is moving to another computer. Go back there once it has arrived.",
+            ));
+        }
+        Ok(claimed)
     }
 }
 
@@ -1433,11 +1447,7 @@ async fn rewind_session_chat(
     })
     .await?;
 
-    let Some(_guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
-        return Err(agent_busy(
-            "A rewind is already running for this session.".to_string(),
-        ));
-    };
+    let _guard = RewindInFlightGuard::claim(&target.project_id, &target.session_id)?;
     let prior_input_rejected = crate::session_chat_notice_progress::current_input_rejected_identity(
         state,
         &target.project_id,

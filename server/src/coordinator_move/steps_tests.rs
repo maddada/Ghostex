@@ -355,7 +355,8 @@ async fn it_stays_while_it_goes_back_to_an_earlier_message() {
             .expect("read")
             .expect("there")
     };
-    let going_back = crate::session_chat_rewind::going_back(&here.0, &here.1);
+    let goes_back = || crate::session_chat_rewind::going_back(&here.0, &here.1);
+    let going_back = goes_back().expect("nothing goes back there yet");
     let refused = leaving::not_movable(&old.db(), &session(), &here).expect_err("goes back");
     assert!(refused.message.contains("earlier message"), "{refused:?}");
     // One that began while the move waited for the turn to end.
@@ -364,6 +365,14 @@ async fn it_stays_while_it_goes_back_to_an_earlier_message() {
     assert!(still.is_err(), "its agent was stopped");
     drop(going_back);
     leaving::not_movable(&old.db(), &session(), &here).expect("movable");
+    // And one that begins while it stands still, also in a chat that is no coordinator.
+    let quiet = computer::quiet(&here).await.expect("quiet");
+    let still = computer::stand_still(&old.state, &here, &session(), quiet).await;
+    let still = still.expect("it stands still");
+    let refused = goes_back().err().expect("it is moving");
+    assert!(refused.message.contains("another computer"), "{refused:?}");
+    drop(still);
+    goes_back().expect("it goes on here");
 }
 
 #[test]
