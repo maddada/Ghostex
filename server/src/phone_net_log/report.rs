@@ -22,56 +22,56 @@ const GOALS: &[&str] = &["chat.live", "list.fresh", "chat.painted", "list.painte
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Step {
-    pub(crate) name: String,
+pub struct Step {
+    pub name: String,
     /// After the waterfall's start.
-    pub(crate) start_ms: f64,
+    pub start_ms: f64,
     /// `None`: it never ended.
-    pub(crate) ms: Option<f64>,
-    pub(crate) outcome: Option<String>,
+    pub ms: Option<f64>,
+    pub outcome: Option<String>,
     /// Timed by this computer.
-    pub(crate) computer: bool,
+    pub computer: bool,
     /// Happened at one moment.
-    pub(crate) moment: bool,
-    pub(crate) attrs: Map<String, Value>,
+    pub moment: bool,
+    pub attrs: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Connection {
-    pub(crate) phone: String,
-    pub(crate) run: String,
+pub struct Connection {
+    pub phone: String,
+    pub run: String,
     /// On this computer's clock.
-    pub(crate) at: i64,
-    pub(crate) trigger: String,
-    pub(crate) network: String,
-    pub(crate) route: String,
+    pub at: i64,
+    pub trigger: String,
+    pub network: String,
+    pub route: String,
     /// Until the first of what the person waited for, and which that was.
-    pub(crate) ready_ms: Option<f64>,
-    pub(crate) ready: Option<String>,
-    pub(crate) steps: Vec<Step>,
+    pub ready_ms: Option<f64>,
+    pub ready: Option<String>,
+    pub steps: Vec<Step>,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Usual {
-    pub(crate) step: String,
-    pub(crate) route: String,
-    pub(crate) network: String,
-    pub(crate) count: usize,
-    pub(crate) failed: usize,
-    pub(crate) median_ms: f64,
+pub struct Usual {
+    pub step: String,
+    pub route: String,
+    pub network: String,
+    pub count: usize,
+    pub failed: usize,
+    pub median_ms: f64,
     /// 95 of 100 were quicker.
-    pub(crate) slow_ms: f64,
+    pub slow_ms: f64,
 }
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Report {
-    pub(crate) phones: Vec<Value>,
-    pub(crate) connections: Vec<Connection>,
-    pub(crate) usual: Vec<Usual>,
-    pub(crate) drops: Vec<Value>,
+pub struct Report {
+    pub phones: Vec<Value>,
+    pub connections: Vec<Connection>,
+    pub usual: Vec<Usual>,
+    pub drops: Vec<Value>,
 }
 
 struct Run {
@@ -83,7 +83,7 @@ struct Run {
 }
 
 /// Everything stored since `since_ms` (this computer's clock), oldest first.
-pub(crate) fn report(entries: &[Value], phone: Option<&str>, since_ms: Option<u64>) -> Report {
+pub fn report(entries: &[Value], phone: Option<&str>, since_ms: Option<u64>) -> Report {
     let mut runs: BTreeMap<(String, String), Run> = BTreeMap::new();
     // By phone and the id the phone gave the socket.
     let mut ours: HashMap<(String, String), Vec<&Value>> = HashMap::new();

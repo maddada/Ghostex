@@ -65,7 +65,7 @@ fn file(folder: &Path, age: usize) -> PathBuf {
 }
 
 /// Every line kept, oldest first. A line cut short by a crash is left out.
-pub(crate) fn read_all(paths: &GxserverPaths) -> Vec<Value> {
+pub fn read_all(paths: &GxserverPaths) -> Vec<Value> {
     let folder = folder(paths);
     (0..=KEPT_FILES)
         .rev()
@@ -82,7 +82,7 @@ pub(crate) fn read_all(paths: &GxserverPaths) -> Vec<Value> {
 /// Every line of the `.jsonl` files in `folder`: a copied store, or what the test app appended over SSH
 /// to a computer whose Ghostex keeps no timings yet (src/netlog/overSsh.ts in the phone app). Ghostex
 /// did not write those, so each line is cleaned here as a hand-in is.
-pub(crate) fn read_folder(folder: &Path) -> std::io::Result<Vec<Value>> {
+pub fn read_folder(folder: &Path) -> std::io::Result<Vec<Value>> {
     let mut files: Vec<PathBuf> = fs::read_dir(folder)?
         .filter_map(|entry| Some(entry.ok()?.path()))
         .filter(|path| path.extension().is_some_and(|end| end == "jsonl") && path.is_file())
