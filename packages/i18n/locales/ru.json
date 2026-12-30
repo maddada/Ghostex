@@ -9282,6 +9282,7 @@
  "Updated 1": "Обновлено 1",
  "Updated just now": "Только что обновлено",
  "Updated theme roles": "Роли темы обновлены",
+ "Update Settings": "Настройки обновлений",
  "Updates": "Обновления",
  "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.": "Обновляет всё, что у показанной машины есть в списке и имеет обновление («Обновить все машины» рядом с выбором машины обновляет каждую подключённую машину): используемых вами агентов, Claude Swap и Codex Swap, быстрое управление компьютером, SpaceO, инструменты, которые установил Ghostex, расширения, удалённые машины, вид VS Code и среду Chromium. Сам Ghostex обновляется последним и один раз перезапускается; ваши агенты продолжают работать, а каждый агент, чей CLI изменился, перезапускается в тот же чат, когда завершает ход.",
  "Updating": "Обновление",

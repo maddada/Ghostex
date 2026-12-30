@@ -9280,6 +9280,7 @@
  "Updated 1": "Zaktualizowano 1",
  "Updated just now": "Zaktualizowano przed chwilą",
  "Updated theme roles": "Zaktualizowane role motywu",
+ "Update Settings": "Ustawienia aktualizacji",
  "Updates": "Aktualizacje",
  "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.": "Aktualizuje wszystko, co wyświetla pokazana maszyna i ma aktualizację (Zaktualizuj wszystkie maszyny, obok wyboru maszyny, aktualizuje każdą połączoną maszynę): używanych agentów, Claude Swap i Codex Swap, Szybkie sterowanie komputerem, SpaceO, narzędzia zainstalowane przez Ghostex, rozszerzenia, maszyny zdalne, widok VS Code i środowisko Chromium. Sam Ghostex aktualizuje się na końcu i restartuje raz; agenci nadal działają, a każdy agent, którego CLI się zmieniło, uruchamia się ponownie w tym samym czacie po zakończeniu swojej tury.",
  "Updating": "Aktualizowanie",

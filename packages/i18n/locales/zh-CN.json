@@ -9286,6 +9286,7 @@
  "Updated 1": "已更新 1",
  "Updated just now": "刚刚更新",
  "Updated theme roles": "已更新主题角色",
+ "Update Settings": "更新设置",
  "Updates": "更新",
  "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.": "更新所显示机器上列出的所有有更新的内容（机器选择器旁的“更新所有机器”会更新每台已连接的机器）：你使用的智能体、Claude Swap 和 Codex Swap、Fast Computer Use、SpaceO、Ghostex 安装的工具、扩展、远程机器、VS Code 视图和 Chromium 运行时。Ghostex 本身最后更新并只重启一次；你的智能体保持运行，每个 CLI 有变化的智能体会在完成当前轮次后重启，并回到同一个聊天。",
  "Updating": "正在更新",

@@ -9284,6 +9284,7 @@
  "Updated 1": "1件をアップデートしました",
  "Updated just now": "たった今更新されました",
  "Updated theme roles": "テーマの役割を更新しました",
+ "Update Settings": "アップデート設定",
  "Updates": "アップデート",
  "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.": "表示中のマシンが一覧するアップデート可能なものをすべてアップデートします(マシンピッカーの隣の「すべてのマシンをアップデート」は接続されたすべてのマシンが対象です): 使用中のエージェント、Claude Swap と Codex Swap、高速コンピューター操作、SpaceO、Ghostex がインストールしたツール、拡張機能、リモートマシン、VS Code ビュー、Chromium ランタイム。Ghostex 自身は最後にアップデートして一度再起動し、エージェントは動き続け、CLI が変わった各エージェントは、ターンを終えたあとに同じチャットに再起動します。",
  "Updating": "アップデート中",
