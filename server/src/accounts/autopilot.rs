@@ -195,7 +195,7 @@ pub(super) fn provider_has_eligible_room_for_model_in_pool(
     }
     saved
         .into_iter()
-        .filter(|account| account.auto_switchable())
+        .filter(|account| account.takes_chats())
         .any(|saved| {
             snapshot.accounts.iter().any(|discovered| {
                 super::endpoint::account_id(discovered) == saved.id && has_window_room(discovered)

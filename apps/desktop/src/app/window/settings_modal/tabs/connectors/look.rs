@@ -202,6 +202,7 @@ pub(super) fn nav_row(
             title: title.into(),
             detail,
             value,
+            ..OpenRow::default()
         },
         open,
         cx,

@@ -132,6 +132,7 @@ fn account_ids_of(workspace: &Value, provider: Provider) -> Vec<String> {
     let (list, single) = match provider {
         Provider::Claude => ("claudeAccountIds", Some("claudeAccountId")),
         Provider::Codex => ("codexAccountIds", None),
+        Provider::Grok => ("grokAccountIds", None),
     };
     let mut ids: Vec<String> = Vec::new();
     for item in workspace
@@ -333,6 +334,7 @@ pub(crate) fn create_workspace_in(
         "claudeAccountId",
         "claudeAccountIds",
         "codexAccountIds",
+        "grokAccountIds",
         "homeMachineId",
         "homeMachineName",
         "tracker",
@@ -360,7 +362,7 @@ pub(crate) fn create_workspace_in(
 }
 
 /// Applies `params` (`name`, `color`, `letter`, `icon`, `kind`, `claudeAccountId`,
-/// `claudeAccountIds`, `codexAccountIds`, `tracker`, `showSpacesFrom`, `hiddenSpaceIds`; `null` clears the icon, the
+/// `claudeAccountIds`, `codexAccountIds`, `grokAccountIds`, `tracker`, `showSpacesFrom`, `hiddenSpaceIds`; `null` clears the icon, the
 /// account(s), the tracker or a list) to one workspace.
 pub(crate) fn update_workspace_in(
     state: &Value,
@@ -390,6 +392,7 @@ pub(crate) fn update_workspace_in(
         "icon",
         "kind",
         "codexAccountIds",
+        "grokAccountIds",
         "homeMachineId",
         "homeMachineName",
         "tracker",
@@ -582,6 +585,10 @@ pub fn normalize_sidebar_workspaces_state(state: &Value) -> Value {
         let codex_account_ids = account_ids_of(&source, Provider::Codex);
         if !codex_account_ids.is_empty() {
             workspace.insert("codexAccountIds".into(), json!(codex_account_ids));
+        }
+        let grok_account_ids = account_ids_of(&source, Provider::Grok);
+        if !grok_account_ids.is_empty() {
+            workspace.insert("grokAccountIds".into(), json!(grok_account_ids));
         }
         if let Some(home_machine_id) = bounded_text(source.get("homeMachineId"), MAX_ID_CHARS) {
             workspace.insert("homeMachineId".into(), json!(home_machine_id));

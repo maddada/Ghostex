@@ -224,7 +224,7 @@ impl AccountsClient {
         self.pending = true;
         // A re-read of accounts already shown runs in the background and leaves every control
         // usable; only the first read and changes mark the page busy.
-        self.busy = mutation || (!self.answered && (self.data.is_some() || self.error.is_empty()));
+        self.busy = mutation || !self.answered;
         self.refreshing = params["refresh"].as_bool() == Some(true);
         cx.notify();
         let this = cx.weak_entity();
@@ -280,7 +280,7 @@ impl AccountsClient {
                             }
                         }
                     }
-                    client.busy = client.data.is_some() && !client.answered;
+                    client.busy = !client.answered;
                     client.refreshing = false;
                     client.pending = false;
                     cx.notify();

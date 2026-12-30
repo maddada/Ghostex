@@ -447,10 +447,10 @@ pub fn switch_card_presentation(
     let finishing = phase == "success" && !ready;
     let verified =
         progress.account_ready == Some(true) || phase == "success" || phase == "continuing";
-    let provider_name = if progress.provider == "claude" {
-        "Claude"
-    } else {
-        "Codex"
+    let provider_name = match progress.provider.as_str() {
+        "claude" => "Claude",
+        "grok" => "Grok Build",
+        _ => "Codex",
     };
     // A switch that only changes the model stays on the same account (model_fallback.rs). A retry
     // of a failed switch to the account the session already reached is still an account switch.

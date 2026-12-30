@@ -24,30 +24,30 @@ impl VoiceAgentTab {
         &mut self,
         p: &SettingsPalette,
         name: &str,
+        own_provider: &str,
         search: &TabSearch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<PageBlock> {
-        let (Some(provider_id), Some(status)) =
-            (self.remote_provider.clone(), self.remote_status.clone())
-        else {
-            let (text, failed) = match &self.read_error {
-                Some(error) => (
-                    format!("Couldn't read the voice agent on {name}: {error}"),
-                    true,
-                ),
-                None => (format!("Reading the voice agent on {name}…"), false),
-            };
-            let line = div()
-                .px(px(16.0))
-                .py(px(12.0))
-                .text_size(px(12.5))
-                .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                .child(text)
-                .into_any_element();
-            return settings_section(p, "Provider and voice", None, None, vec![line])
-                .map(|section| vec![PageBlock::section("provider", section)])
-                .unwrap_or_default();
+        // Until that computer answered, its rows are skeletons, laid out for this one's provider.
+        let coming = self.unread();
+        let (provider_id, status) = if coming {
+            let levels: serde_json::Map<String, serde_json::Value> = READ_OUT_FIELDS
+                .iter()
+                .map(|(_, field)| (field.to_string(), json!("")))
+                .collect();
+            let likely = json!({
+                "voices": { "xai": "", "openai": "" },
+                "speed": 1.0,
+                "waitForReply": false,
+                "readOut": levels,
+            });
+            (own_provider.to_string(), likely)
+        } else {
+            (
+                self.remote_provider.clone().unwrap_or_default(),
+                self.remote_status.clone().unwrap_or_default(),
+            )
         };
         let key_provider = if provider_id == "openai" {
             Provider::OpenAi
@@ -74,14 +74,14 @@ impl VoiceAgentTab {
                     "Get one at platform.openai.com under API keys. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI."
                 ),
             };
-            if let Some(row) = self.key_row(
-                p,
-                key_provider,
-                key_provider.row_key(),
-                &description,
-                window,
-                cx,
-            ) {
+            let hint = KeyHint {
+                text: &description,
+                longer: None,
+                likely: coming,
+            };
+            if let Some(row) =
+                self.key_row(p, key_provider, key_provider.row_key(), hint, window, cx)
+            {
                 rows.push(row);
             }
         }
@@ -192,7 +192,10 @@ impl VoiceAgentTab {
             rows.push(setting_row(
                 p,
                 WAIT_FOR_REPLY,
-                RowSpec::new(title).description(subtitle).dependent(),
+                RowSpec::new(title)
+                    .description(subtitle)
+                    .dependent()
+                    .coming(coming),
                 None,
                 control,
                 cx,
@@ -291,7 +294,13 @@ impl VoiceAgentTab {
             .into_iter()
             .filter(|option| offered.is_none_or(|offered| offered.contains(&option.value.as_str())))
             .collect();
-        let spec = RowSpec::new(title).description(subtitle);
+        let coming = self.unread();
+        let spec = if coming && matches!(key, XAI_VOICE | OPENAI_VOICE) {
+            // Its name says which provider it is.
+            RowSpec::coming_row(2)
+        } else {
+            RowSpec::new(title).description(subtitle).coming(coming)
+        };
         Some(select_field(
             self,
             p,
@@ -318,7 +327,8 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (title, subtitle, options) = Self::catalog_row(PROVIDER)?;
-        if !self.provider_choice {
+        let coming = self.unread();
+        if !self.provider_choice && !coming {
             let label = options
                 .iter()
                 .find(|option| option.value == provider_id)
@@ -344,7 +354,7 @@ impl VoiceAgentTab {
             self,
             p,
             PROVIDER,
-            RowSpec::new(title).description(subtitle),
+            RowSpec::new(title).description(subtitle).coming(coming),
             None,
             &options,
             provider_id,

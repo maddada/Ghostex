@@ -18,9 +18,12 @@ use gpui::{
 };
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
+
+/// The most rows a list's skeleton has (`skeleton_rows`).
+const MAX_SKELETON_ROWS: usize = 24;
 
 /// `NUMERIC_SETTINGS_DEBOUNCE_MS`.
 const NUMERIC_SETTINGS_DEBOUNCE: Duration = Duration::from_millis(180);
@@ -39,6 +42,9 @@ thread_local! {
     static REMEMBERED_TAB: Cell<Option<SettingsTabId>> = const { Cell::new(None) };
     /// `rememberedSettingsModalScrollTopByTab`.
     static REMEMBERED_SCROLL_TOPS: RefCell<HashMap<SettingsTabId, f32>> = RefCell::new(HashMap::new());
+    /// `remember_rows` of this app run. One for all stores: the Devices pages have one of their own,
+    /// which saves no memory, so the Settings window saves theirs with its own when it closes.
+    static REMEMBERED_ROWS: RefCell<BTreeMap<String, usize>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 fn remembered_scroll_top(tab: SettingsTabId) -> Option<f32> {
@@ -377,6 +383,11 @@ pub(crate) struct SettingsStore {
     picked_machine: Option<String>,
     /// Settings > Connectors shows its Sign-ins, the one view with a computer to pick.
     connectors_sign_ins: bool,
+    /// Shared Chats was asked for, and this window hasn't heard yet whether Collab is installed
+    /// (`follow_collab`).
+    collab_asked: bool,
+    /// This window has heard it.
+    collab_read: bool,
     /// The machines whose Windows Developer Mode notice (Agents and Integrations) was hidden with
     /// its X (`windowsLinkNoticeHiddenMachines` in `settingsModalNavigation`, keys from
     /// tabs/windows_link_notice.rs `machine_key`).
@@ -464,6 +475,8 @@ impl SettingsStore {
             open_forms,
             picked_machine: None,
             connectors_sign_ins: false,
+            collab_asked: false,
+            collab_read: false,
             windows_link_notice_hidden: Vec::new(),
             dismissed_row_cards: Vec::new(),
             reopened_row_cards: Vec::new(),
@@ -476,6 +489,14 @@ impl SettingsStore {
             quiet_switch: false,
             devices_results: false,
         };
+        // What the app knows already stands there from the first frame, and says which page opens;
+        // the reads in `new_settings_store` replace it in place (CDXC:Settings 2026-12-29 in
+        // fields/steady.rs).
+        for kind in [UPDATES_PAYLOAD, COLLAB_COMPONENT_PAYLOAD] {
+            if let Some(payload) = super::fields::last_answer(ANSWERS, None, kind) {
+                store.host_payloads.insert(kind.to_string(), payload);
+            }
+        }
         store.picked_machine = store.request.initial_machine_id.clone();
         // The retired `windowsLinkNoticeCollapsed` (one fold for every machine) is not read, and
         // the next navigation save drops it.
@@ -512,7 +533,14 @@ impl SettingsStore {
         if let Some(tab) = store.request.initial_extensions_tab.clone() {
             store.extensions_tab = tab;
         }
-        store.active_tab = store.initial_tab();
+        store.active_tab = match store.request.devices_page() {
+            Some(page) => page,
+            None => {
+                let asked = store.initial_tab();
+                store.collab_asked = asked == SettingsTabId::Collab;
+                store.resolve_tab(asked)
+            }
+        };
         store
             .group_last_tab
             .insert(store.active_tab.tier(), store.active_tab);
@@ -1007,7 +1035,16 @@ impl SettingsStore {
             self.optional_page_left = None;
         }
         self.apply_host_answer(&kind, &payload, cx);
+        if kind == CLAUDE_ROWS_PAYLOAD {
+            for field in CLAUDE_ROWS_FIELDS {
+                let rows = usize::from(payload[field].as_bool() != Some(false));
+                self.remember_rows(&claude_rows_list(field), rows, cx);
+            }
+        }
         self.host_payloads.insert(kind.clone(), payload);
+        if kind == COLLAB_COMPONENT_PAYLOAD {
+            self.follow_collab(cx);
+        }
         // An uninstall or install of the built-in browser hides or shows its rows at once.
         if kind == "pluginSettingsStatus"
             || kind == "extensionComponents"
@@ -1171,6 +1208,7 @@ impl SettingsStore {
     fn open_page_of_named_row(&mut self, step: super::search::SearchStep, cx: &mut Context<Self>) {
         let shown = |tab: SettingsTabId, section: &str, key: &str| {
             self.resolve_tab(tab) == tab
+                && (tab != SettingsTabId::Collab || self.collab_installed())
                 && self.page_turned_off(tab).is_none()
                 && if settings_catalog().extra_tab(tab.id()).is_some() {
                     self.tab_searches
@@ -1376,12 +1414,14 @@ impl SettingsStore {
     /// server/src/agents/claude_rows_shown.rs): Use a 1-hour prompt cache on a subscription, and
     /// Read live status while nothing runs Claude Terminal-based, and Use agent hooks while
     /// nothing runs Claude, Codex or OpenCode Terminal-based. gxserver's answer decides
-    /// ([`refresh_claude_rows`]); one that predates it hides neither. A changed row stays.
+    /// ([`refresh_claude_rows`]); one that predates it hides neither. Until it is there the rows are
+    /// those of the last time, at first none, as most people have. A changed row stays.
     fn hidden_claude_rows(&self) -> Vec<&'static str> {
-        let Some(answer) = self.host_payload(CLAUDE_ROWS_PAYLOAD) else {
-            return Vec::new();
+        let answer = self.host_payload(CLAUDE_ROWS_PAYLOAD);
+        let no = |field: &str| match answer {
+            Some(answer) => answer.get(field).and_then(Value::as_bool) == Some(false),
+            None => self.skeleton_rows(&claude_rows_list(field), 0) == 0,
         };
-        let no = |field: &str| answer.get(field).and_then(Value::as_bool) == Some(false);
         let (modes, acp_modes) = (self.value("agentSessionMode"), self.value("agentAcpMode"));
         let native = |agent: &str| {
             super::tabs::agents::model::session_mode_native(&modes, &acp_modes, agent)
@@ -1434,11 +1474,33 @@ impl SettingsStore {
         self.collab_component()["installed"] == true
     }
 
+    /// Whether anybody has said yet if Collab is installed.
+    pub(crate) fn collab_known(&self) -> bool {
+        self.host_payload(COLLAB_COMPONENT_PAYLOAD).is_some()
+    }
+
+    /// Collab was installed or removed since the app last heard of it, or it never had: whoever
+    /// asked for Shared Chats is led there, or to Extensions, by this window's first own answer.
+    /// Not by a later one, or installing Collab on Extensions would leave that page.
+    fn follow_collab(&mut self, cx: &mut Context<Self>) {
+        self.collab_read = true;
+        if !std::mem::take(&mut self.collab_asked) {
+            return;
+        }
+        let tab = self.resolve_tab(SettingsTabId::Collab);
+        if tab != self.active_tab {
+            if let Some(open) = self.page_history.get_mut(self.page_history_index) {
+                *open = tab;
+            }
+            self.show_tab(tab, false, cx);
+        }
+    }
+
     /// Where asking for page `tab` leads: itself, whether or not the rail lists it (one whose
-    /// extension is off offers to turn it on, off_page.rs), but Extensions for Shared Chats until
-    /// Collab is installed there, and Chat for a page this kind of computer doesn't have.
+    /// extension is off offers to turn it on, off_page.rs), but Extensions for Shared Chats when
+    /// Collab isn't installed, and Chat for a page this kind of computer doesn't have.
     pub(crate) fn resolve_tab(&self, tab: SettingsTabId) -> SettingsTabId {
-        if tab == SettingsTabId::Collab && !self.collab_installed() {
+        if tab == SettingsTabId::Collab && self.collab_known() && !self.collab_installed() {
             return SettingsTabId::Extensions;
         }
         if !self.built_in_extension_allows_page(tab) && self.page_turned_off(tab).is_none() {
@@ -1464,7 +1526,8 @@ impl SettingsStore {
     }
 
     /// `getInitialSettingsModalTab`: an explicit page wins; a plain Settings open returns to the
-    /// page remembered this app run, else the one saved in `settingsModalNavigation`.
+    /// page remembered this app run, else the one saved in `settingsModalNavigation`. Where it
+    /// leads is `resolve_tab`'s; a Devices page is found before (`SettingsOpenRequest::devices_page`).
     ///
     /// CDXC:Settings 2026-10-05 WHY:
     /// An open that names General (`initialTab: "settings"`, as `ghostex settings open <key>` sends for every General setting) or carries a General deep link (`initialSection`, the Sidebar Tags `createTag` action) used to read as a plain open and returned to the remembered page, so the prefilled search ran on Agents or Accounts and said "No settings on this page match your search" for rows that exist under General. Only an open that names no page returns to the remembered one.
@@ -1486,20 +1549,16 @@ impl SettingsStore {
                     .as_ref()
                     .map(|_| SettingsTabId::Sidebar)
             });
-        if let Some(page) = self.request.devices_page() {
-            return page;
-        }
         if let Some(requested) = self.request.initial_tab {
-            let tab = match section_page {
+            return match section_page {
                 Some(page) if requested.is_general_page() || page == SettingsTabId::Terminal => {
                     page
                 }
                 _ => requested,
             };
-            return self.resolve_tab(tab);
         }
         if let Some(page) = section_page {
-            return self.resolve_tab(page);
+            return page;
         }
         let requested = self.request.requested_tab();
         let remembered = REMEMBERED_TAB.with(Cell::get).or_else(|| {
@@ -1510,7 +1569,7 @@ impl SettingsStore {
         });
         // The page open last whose extension was turned off since is not asked for by anybody.
         let remembered = remembered.filter(|tab| self.page_turned_off(*tab).is_none());
-        self.resolve_tab(remembered.unwrap_or(requested))
+        remembered.unwrap_or(requested)
     }
 
     /// The page last open in icon-rail group `tier` during this Settings window visit, if any.
@@ -1629,7 +1688,8 @@ impl SettingsStore {
             self.forward_devices_page(tab, cx);
         }
         self.devices_results = false;
-        let tab = self.resolve_tab(tab);
+        let asked = tab;
+        let tab = self.resolve_tab(asked);
         if self.page_history.get(self.page_history_index) != Some(&tab) {
             self.page_history.truncate(self.page_history_index + 1);
             self.page_history.push(tab);
@@ -1638,6 +1698,7 @@ impl SettingsStore {
             self.page_history_index = self.page_history.len() - 1;
         }
         self.show_tab(tab, start_at_top, cx);
+        self.collab_asked = asked == SettingsTabId::Collab && !self.collab_read;
     }
 
     /// CDXC:Settings 2026-09-28 DECISION:
@@ -1667,6 +1728,7 @@ impl SettingsStore {
 
     fn show_tab(&mut self, tab: SettingsTabId, start_at_top: bool, cx: &mut Context<Self>) {
         let prev = self.active_tab;
+        self.collab_asked = false;
         self.remember_active_scroll();
         if prev != tab {
             if super::page_listing::asks_gxserver(prev) {
@@ -1941,7 +2003,42 @@ impl SettingsStore {
                 "on": self.cloud_services_on,
             });
         }
+        let mut rows = stored["listRows"].as_object().cloned().unwrap_or_default();
+        REMEMBERED_ROWS.with_borrow(|new| {
+            rows.extend(new.iter().map(|(list, rows)| (list.clone(), json!(rows))));
+        });
+        if !rows.is_empty() {
+            state["listRows"] = Value::Object(rows);
+        }
         state
+    }
+
+    /// How many rows `list` had when it was drawn last (`listRows` in `settingsModalNavigation`), so
+    /// its skeleton is as long on the first visit after a start (fields/steady.rs).
+    fn known_rows(&self, list: &str) -> Option<usize> {
+        let new = REMEMBERED_ROWS.with_borrow(|new| new.get(list).copied());
+        new.or_else(|| {
+            let rows = self.value("settingsModalNavigation")["listRows"][list].as_u64()?;
+            usize::try_from(rows).ok()
+        })
+    }
+
+    /// How many rows the skeleton of `list` gets: as many as the list had the last time, else
+    /// `guess`. At most [`MAX_SKELETON_ROWS`]: more than fits is never seen.
+    pub(crate) fn skeleton_rows(&self, list: &str, guess: usize) -> usize {
+        let rows = self.known_rows(list).unwrap_or(guess);
+        rows.min(MAX_SKELETON_ROWS)
+    }
+
+    /// `list` has this many rows by this visit's own answer. Only the number is kept. `list` names
+    /// the page and the list, such as `accounts/list`; one of a picked computer isn't kept.
+    pub(crate) fn remember_rows(&mut self, list: &str, rows: usize, cx: &mut Context<Self>) {
+        let rows = rows.min(MAX_SKELETON_ROWS);
+        if self.known_rows(list) == Some(rows) {
+            return;
+        }
+        REMEMBERED_ROWS.with_borrow_mut(|new| new.insert(list.to_string(), rows));
+        self.schedule_navigation_persist(cx);
     }
 
     /// `persistSettingsModalNavigation`: posts the debounced edit and the page/scroll memory when
@@ -2319,6 +2416,17 @@ pub(crate) fn refresh_collab_component(store: &Entity<SettingsStore>, cx: &mut A
 
 /// The host payload kind [`refresh_claude_rows`] keeps its answer under.
 const CLAUDE_ROWS_PAYLOAD: &str = "claudeRows";
+/// What decides there about a row each (`hidden_claude_rows`).
+const CLAUDE_ROWS_FIELDS: [&str; 3] = [
+    "paysByToken",
+    "terminalChatOpen",
+    "hookFreeTerminalChatOpen",
+];
+
+/// The list whose one row `field` decides about, for `remember_rows`.
+fn claude_rows_list(field: &str) -> String {
+    format!("claudeRows/{field}")
+}
 
 /// Asks this computer's gxserver which Claude rows matter here (`hidden_claude_rows`).
 fn refresh_claude_rows(store: &Entity<SettingsStore>, cx: &mut App) {
@@ -2352,17 +2460,7 @@ pub(crate) fn new_settings_store(
     cx: &mut App,
 ) -> Entity<SettingsStore> {
     let refresh_updates = host.clone();
-    let store = cx.new(|_| {
-        let mut store = SettingsStore::new(host, palette, request, sidebar_state, open_forms);
-        // What the app knows already stands there from the first frame; the reads below replace
-        // it in place (CDXC:Settings 2026-12-29 in fields/steady.rs).
-        for kind in [UPDATES_PAYLOAD, COLLAB_COMPONENT_PAYLOAD] {
-            if let Some(payload) = super::fields::last_answer(ANSWERS, None, kind) {
-                store.host_payloads.insert(kind.to_string(), payload);
-            }
-        }
-        store
-    });
+    let store = cx.new(|_| SettingsStore::new(host, palette, request, sidebar_state, open_forms));
     // The rail's Updates count needs the list before the Updates page is ever opened.
     refresh_updates(
         SettingsModalCommand::PostMessage(
@@ -2386,6 +2484,73 @@ mod tests {
     use super::super::super::native_modal_kit::ModalPalette;
     use super::*;
     use ghostex_i18n::Language;
+
+    fn opened_on_shared_chats(cx: &mut gpui::TestAppContext) -> Entity<SettingsStore> {
+        cx.new(|_| {
+            SettingsStore::new(
+                Rc::new(|_, _| {}),
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                SettingsOpenRequest {
+                    initial_tab: Some(SettingsTabId::Collab),
+                    ..Default::default()
+                },
+                Value::Null,
+                OpenFormMemory::from_stored(&Value::Null),
+            )
+        })
+    }
+
+    fn says(store: &Entity<SettingsStore>, installed: bool, cx: &mut gpui::TestAppContext) {
+        let answer = json!({ "type": COLLAB_COMPONENT_PAYLOAD, "installed": installed });
+        store.update(cx, |store, cx| store.receive_host_payload(answer, cx));
+    }
+
+    fn page(store: &Entity<SettingsStore>, cx: &mut gpui::TestAppContext) -> SettingsTabId {
+        store.read_with(cx, |store, _| store.active_tab())
+    }
+
+    /// `ghostex settings open --tab collab`.
+    #[gpui::test]
+    fn a_link_to_shared_chats_opens_it_where_collab_is_installed(cx: &mut gpui::TestAppContext) {
+        super::super::fields::forget_answers();
+        // The app hasn't heard of Collab yet.
+        let store = opened_on_shared_chats(cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Collab);
+        assert!(store.read_with(cx, |store, _| store.page_listed(SettingsTabId::Collab)));
+        says(&store, true, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Collab);
+
+        let kept = |installed: bool| json!({ "components": [{ "name": "collab", "installed": installed }] });
+        keep_rail_answers(Some(&kept(true)), None);
+        assert_eq!(page(&opened_on_shared_chats(cx), cx), SettingsTabId::Collab);
+
+        // It was installed since the app last heard: this window's own answer leads there.
+        super::super::fields::forget_answers();
+        keep_rail_answers(Some(&kept(false)), None);
+        let store = opened_on_shared_chats(cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Extensions);
+        says(&store, true, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Collab);
+    }
+
+    #[gpui::test]
+    fn without_collab_a_link_to_shared_chats_leads_to_extensions(cx: &mut gpui::TestAppContext) {
+        super::super::fields::forget_answers();
+        let store = opened_on_shared_chats(cx);
+        says(&store, false, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Extensions);
+        // Installing it there doesn't leave the page.
+        says(&store, true, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Extensions);
+
+        // Nor does an answer that comes after another page was opened.
+        let store = opened_on_shared_chats(cx);
+        store.update(cx, |store, cx| {
+            store.set_active_tab(SettingsTabId::Chat, cx)
+        });
+        says(&store, false, cx);
+        assert_eq!(page(&store, cx), SettingsTabId::Chat);
+    }
 
     #[gpui::test]
     fn a_notice_uses_the_translation_there_is(cx: &mut gpui::TestAppContext) {
@@ -2438,5 +2603,45 @@ mod tests {
                 words("shop stopped", "The disk is full."),
             ]
         );
+    }
+
+    /// They are drawn from the first frame as the last answer left them, not all and then fewer.
+    #[gpui::test]
+    fn the_claude_rows_begin_as_the_last_answer_left_them(cx: &mut gpui::TestAppContext) {
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let opened = |cx: &mut gpui::TestAppContext| {
+            let host: SettingsModalHost = Rc::new(|_, _| {});
+            let store = cx.new(|_| {
+                SettingsStore::new(
+                    host,
+                    SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                    SettingsOpenRequest::default(),
+                    Value::Null,
+                    OpenFormMemory::from_stored(&Value::Null),
+                )
+            });
+            store.update(cx, |store, cx| {
+                store.update_setting("agentSessionMode", json!({ "claude": "non-cli" }), cx);
+            });
+            store
+        };
+        let hidden = |store: &Entity<SettingsStore>, cx: &gpui::TestAppContext| {
+            store.read_with(cx, |store, _| store.hidden_claude_rows())
+        };
+        let first = opened(cx);
+        assert_eq!(
+            hidden(&first, cx),
+            ["claudeOneHourPromptCache", "readAgentLiveStatus"]
+        );
+        first.update(cx, |store, cx| {
+            let answer = json!({
+                "type": CLAUDE_ROWS_PAYLOAD, "paysByToken": true, "terminalChatOpen": false,
+            });
+            store.receive_host_payload(answer, cx);
+        });
+        assert_eq!(hidden(&first, cx), ["readAgentLiveStatus"]);
+        let next = opened(cx);
+        assert_eq!(hidden(&next, cx), ["readAgentLiveStatus"]);
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
     }
 }

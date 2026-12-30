@@ -3,12 +3,15 @@
 //! archived-box delete and phone starts (Q1011, Q1012, D7).
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    RowSpec, Spent, reset_key, select_field, settings_section, spent_of_limit, toggle_field,
+    RowSpec, Spent, reset_key, select_field, settings_section, spent_of_limit, spent_until_read,
+    toggle_field,
 };
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use super::cloud_limit::cost_row;
+use super::cloud_providers::LISTED;
 use super::notices::MONTH_REACHED;
+use super::rows::words_to_come;
 use ghostex_gx_protocol::cloud_box::{CloudProviderId, CloudSpend, CloudSpendState, setting_keys};
 use gpui::{AnyElement, Context, IntoElement, Window};
 use serde_json::json;
@@ -103,16 +106,17 @@ impl CloudBoxesTab {
         };
         let month = self.month_spend(cx);
         let reached = (month.as_ref()).is_some_and(|spend| spend.state == CloudSpendState::Reached);
+        let to_come = self.to_come("spend", cx);
         let mut before = None;
         let line = match (&self.cloud.spend, &self.cloud.spend_error) {
-            (_, Some(error)) => ghostex_i18n::tr_args(
+            (Some(_), Some(error)) => ghostex_i18n::tr_args(
                 "Ghostex could not read this month's costs: {error}",
                 &[("error", error)],
             ),
             _ if hidden => {
                 ghostex_i18n::tr("Costs are hidden while Broadcast mode is on.").to_string()
             }
-            (None, None) => ghostex_i18n::tr("Reading…").to_string(),
+            (None, _) => rule.to_string(),
             (Some(spend), None) => {
                 let with_parts = |rule: &str| match service_parts(spend) {
                     parts if parts.is_empty() => rule.to_string(),
@@ -126,28 +130,39 @@ impl CloudBoxesTab {
                 }
             }
         };
+        // Each service's part stands before the rule.
+        let parts =
+            Some(self.likely_parts(cx)).filter(|parts| to_come && !hidden && !parts.is_empty());
+        let line = match parts {
+            Some(parts) => words_to_come(p, format!("{parts}. {rule}")),
+            None => line.into_any_element(),
+        };
         let input = self.cap_input(window, cx);
         let spend = month.filter(|_| !hidden);
         let spend = spend.as_ref();
-        let control = spent_of_limit(
-            p,
-            Spent {
-                amount: spend.map(|spend| usd(spend.total_usd)),
-                part: spend.and_then(|spend| Some(spend.total_usd / spend.cap_usd?)),
-                warn: spend.is_some_and(|spend| {
-                    matches!(
-                        spend.state,
-                        CloudSpendState::Warn | CloudSpendState::Reached
-                    )
-                }),
-                limit: &input,
-                no_limit,
-                for_now: None,
-                per: ghostex_i18n::tr("a month").to_string().into(),
+        let likely = (to_come && !hidden).then_some(0.0);
+        let spent = Spent {
+            amount: spend.map(|spend| spend.total_usd).or(likely).map(usd),
+            part: match spend {
+                Some(spend) => spend.cap_usd.map(|cap| spend.total_usd / cap),
+                None => likely.filter(|_| !no_limit),
             },
-            window,
-            cx,
-        );
+            warn: spend.is_some_and(|spend| {
+                matches!(
+                    spend.state,
+                    CloudSpendState::Warn | CloudSpendState::Reached
+                )
+            }),
+            limit: &input,
+            no_limit,
+            for_now: None,
+            per: ghostex_i18n::tr("a month").to_string().into(),
+        };
+        let control = if to_come {
+            spent_until_read(p, spent, true, window, cx)
+        } else {
+            spent_of_limit(p, spent, window, cx)
+        };
         cost_row(
             p,
             "this-month",
@@ -157,6 +172,15 @@ impl CloudBoxesTab {
             before,
             control,
         )
+    }
+
+    /// What will most likely stand for [`service_parts`]: a part of each service that was on.
+    fn likely_parts(&self, cx: &Context<Self>) -> String {
+        (LISTED.iter())
+            .filter(|(id, _)| self.was_on(id, cx))
+            .map(|(_, name)| format!("{name} {}", usd(10.0)))
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 
     pub(super) fn cloud_lifetime_section(

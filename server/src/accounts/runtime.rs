@@ -141,7 +141,7 @@ impl AccountRuntime {
             if !allowed {
                 return;
             }
-            let tasks: Vec<_> = [Provider::Claude, Provider::Codex]
+            let tasks: Vec<_> = Provider::ALL
                 .into_iter()
                 .map(|provider| {
                     let task = std::thread::Builder::new()

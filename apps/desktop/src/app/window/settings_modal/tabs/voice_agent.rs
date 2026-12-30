@@ -15,12 +15,11 @@
 //! SEE-ALSO: server/src/voice_agent/http.rs, server/src/voice_agent/keys.rs, server/src/voice_agent/memory.rs.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, settings_catalog};
-use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, Wait, bool_segmented_key,
-    keep_answer, last_answer, reset_key, row_card, select_field, setting_row, settings_button,
-    settings_section, settings_text_input, settings_text_input_with_disabled, static_note,
-    with_row_card,
+    ButtonVariant, FieldStates, RoomSide, RowCardTone, RowSpec, SettingsPage, Wait,
+    bool_segmented_key, keep_answer, last_answer, reset_key, room_for, row_card, say_unread,
+    select_field, setting_row, settings_button, settings_section, settings_text_input,
+    settings_text_input_with_disabled, skeleton, unread_line, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -59,6 +58,15 @@ const OPENAI_KEY: &str = "voiceAgentOpenaiKey";
 const MEMORY: &str = "voiceAgentMemory";
 /// The catalog section of the read-out settings.
 const READ_OUT: &str = "readOut";
+
+/// How many buttons the last answer brought, for their skeletons (`SettingsStore::skeleton_rows`):
+/// what stands beside a provider's key field, Use my ChatGPT sign-in, and Memory's Forget.
+const KEY_BUTTONS: [(Provider, &str); 2] = [
+    (Provider::Xai, "voiceAgent/keyButtons/xai"),
+    (Provider::OpenAi, "voiceAgent/keyButtons/openai"),
+];
+const SIGN_IN_BUTTON: &str = "voiceAgent/signInButton";
+const FORGET_BUTTON: &str = "voiceAgent/forgetButton";
 
 const DICTATION_HISTORY: &str = "voiceAgentDictationHistory";
 
@@ -123,6 +131,16 @@ impl Provider {
     }
 }
 
+/// What stands under a key field.
+#[derive(Clone, Copy)]
+pub(super) struct KeyHint<'a> {
+    pub(super) text: &'a str,
+    /// The longer one that an answer may bring: its room is kept.
+    pub(super) longer: Option<&'a str>,
+    /// Which provider's key it is isn't known yet either: the whole row is only its room.
+    pub(super) likely: bool,
+}
+
 /// One provider's key field and what the page knows about its saved key.
 struct KeyField {
     input: Entity<InputState>,
@@ -168,6 +186,8 @@ pub(crate) struct VoiceAgentTab {
     /// Why the last save on the remote machine failed.
     remote_note: Option<String>,
     read_error: Option<String>,
+    /// A read is on its way.
+    reading: bool,
     /// The status shown is this visit's own answer. Until then what the last visit knew is only
     /// drawn: the turn words wait, because they are saved as one list.
     own_status: bool,
@@ -276,6 +296,7 @@ impl VoiceAgentTab {
             remote_busy: false,
             remote_note: None,
             read_error: None,
+            reading: false,
             own_status: false,
             wait: Wait::begin(cx),
             language: None,
@@ -327,8 +348,10 @@ impl VoiceAgentTab {
             // Another computer: nothing of the last one's keys stays on screen.
             self.forget_status();
             self.keys_machine = machine.clone();
+            self.read_error = None;
             self.wait = Wait::begin(cx);
         }
+        self.reading = true;
         if self.unread()
             && let Some(status) = last_answer("voiceAgent", machine.as_deref(), "status")
         {
@@ -347,6 +370,7 @@ impl VoiceAgentTab {
                     if page.keys_machine != asked {
                         return;
                     }
+                    page.reading = false;
                     match result {
                         Ok(status) => {
                             page.read_error = None;
@@ -358,6 +382,7 @@ impl VoiceAgentTab {
                             }
                             keep_answer("voiceAgent", asked.as_deref(), "status", known);
                             page.take_status(&status);
+                            page.remember_buttons(cx);
                         }
                         Err(error) => {
                             // Known values make way for the error: they may be old.
@@ -440,9 +465,56 @@ impl VoiceAgentTab {
         }
     }
 
-    /// Nothing answered yet what is set up here, so where the rows stand isn't known.
+    /// Nothing answered yet what is set up here, or it couldn't be read: what the answer brings are
+    /// skeletons.
     fn unread(&self) -> bool {
-        self.memory.is_none() && self.read_error.is_none()
+        self.memory.is_none()
+    }
+
+    /// Why the page couldn't be read, in one line under its title.
+    fn say_unread(&self, p: &super::super::palette::SettingsPalette, cx: &mut Context<Self>) {
+        let dictation = self.page == SettingsTabId::Dictation;
+        let of_dictate = self.dictate.read_error().filter(|_| dictation);
+        let Some(error) = of_dictate.or(self.read_error.as_deref()) else {
+            return;
+        };
+        let reading = self.reading || (dictation && self.dictate.reading());
+        let line = unread_line(
+            p,
+            "voice-unread",
+            error,
+            reading,
+            move |page: &mut Self, _window, cx| {
+                page.read_status(cx);
+                if dictation {
+                    page.read_dictate(cx);
+                }
+                cx.notify();
+            },
+            cx,
+        );
+        say_unread(line, cx);
+    }
+
+    /// What the next visit's skeletons need of this computer's answer: only how many buttons.
+    fn remember_buttons(&mut self, cx: &mut Context<Self>) {
+        if self.keys_machine.is_some() {
+            return;
+        }
+        let keys = KEY_BUTTONS.map(|(provider, list)| {
+            let field = self.key(provider);
+            let removes = field.configured == Some(true) || field.unreadable;
+            (list, if removes { 2 } else { 1 })
+        });
+        let signs_in = self.chatgpt_signin_available && !self.openai.chatgpt_signin;
+        let forgets = self.memory_pending || self.memory.as_ref().is_some_and(|m| m.is_object());
+        self.store.update(cx, |store, cx| {
+            for (list, count) in keys {
+                store.remember_rows(list, count, cx);
+            }
+            store.remember_rows(SIGN_IN_BUTTON, usize::from(signs_in), cx);
+            store.remember_rows(FORGET_BUTTON, usize::from(forgets), cx);
+        });
     }
 
     /// Sends the pasted key once (or an empty one to remove it). gxserver checks it with the
@@ -621,12 +693,14 @@ impl VoiceAgentTab {
             (None, None) if self.memory_pending => {
                 "Saving a summary of the last conversation…".to_string()
             }
-            (None, None) if self.memory.is_some() => "Nothing remembered yet.".to_string(),
-            // Not read yet: a line like Cloud Boxes' "Checking…" rather than an empty one, which
-            // left the wide row a blank band under its title.
-            (None, None) => "Checking…".to_string(),
+            (None, None) => "Nothing remembered yet.".to_string(),
         };
-        let can_forget = remembered.is_some() || self.memory_pending;
+        let coming = self.unread();
+        let can_forget = if coming {
+            self.store.read(cx).skeleton_rows(FORGET_BUTTON, 0) > 0
+        } else {
+            remembered.is_some() || self.memory_pending
+        };
         let failed = self.memory_error.is_some();
         let control = h_flex()
             .w_full()
@@ -638,10 +712,14 @@ impl VoiceAgentTab {
                     .min_w_0()
                     .text_size(px(12.5))
                     .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                    .child(status),
+                    .child(if coming {
+                        h_flex().child(skeleton(p, div().child(status)))
+                    } else {
+                        div().child(status)
+                    }),
             )
             .when(can_forget, |this| {
-                this.child(settings_button(
+                let forget = settings_button(
                     p,
                     SharedString::from(format!("{MEMORY}-forget")),
                     super::machine_picker::label_naming(
@@ -655,7 +733,8 @@ impl VoiceAgentTab {
                     None,
                     move |page: &mut Self, _window, cx| page.forget_memory(cx),
                     cx,
-                ))
+                );
+                this.child(or_skeleton(p, coming, forget))
             })
             .into_any_element();
         Some(setting_row(
@@ -722,12 +801,18 @@ impl VoiceAgentTab {
         p: &super::super::palette::SettingsPalette,
         provider: Provider,
         row_key: &'static str,
-        description: &str,
+        hint: KeyHint,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (title, _, _) = Self::catalog_row(row_key)?;
-        let subtitle = description.to_string();
+        let coming = self.unread() || hint.likely;
+        let rows = |list: &str, guess: usize| self.store.read(cx).skeleton_rows(list, guess);
+        let buttons = KEY_BUTTONS
+            .iter()
+            .find(|(known, _)| *known == provider)
+            .map_or(1, |(_, list)| rows(list, 1));
+        let sign_in_button = rows(SIGN_IN_BUTTON, 0) > 0;
         let field = self.key(provider);
         let input = field.input.clone();
         let configured = field.configured;
@@ -743,9 +828,20 @@ impl VoiceAgentTab {
         // CDXC:VoiceMode 2026-11-16 DECISION: GitHub #629, picked by the user: OpenAI voice can use
         // the ChatGPT sign-in Codex keeps instead of a pasted key, offered beside Save whenever Codex
         // is signed in with ChatGPT here and that sign-in isn't already in use.
-        let offer_signin =
-            provider == Provider::OpenAi && self.chatgpt_signin_available && !chatgpt_signin;
+        let offer_signin = provider == Provider::OpenAi
+            && if coming {
+                sign_in_button
+            } else {
+                self.chatgpt_signin_available && !chatgpt_signin
+            };
+        let can_remove = if coming {
+            buttons > 1
+        } else {
+            configured == Some(true) || unreadable
+        };
         let status: SharedString = match (busy, configured) {
+            // Only its room: what is saved is still to come.
+            _ if coming => saved_on.into(),
             (true, _) => format!("Checking the key with {}…", provider.label()).into(),
             (false, _) if unreadable => {
                 "This saved key can't be read anymore. Paste it again.".into()
@@ -763,6 +859,29 @@ impl VoiceAgentTab {
         let save_id = SharedString::from(format!("{row_key}-save"));
         let remove_id = SharedString::from(format!("{row_key}-remove"));
         let signin_id = SharedString::from(format!("{row_key}-chatgpt-signin"));
+        // The field is there from the start, unless its provider isn't known yet.
+        let key_input = settings_text_input(p, &input, None, true, window, cx);
+        let key_input = if hint.likely {
+            skeleton(p, key_input).flex_1().into_any_element()
+        } else {
+            key_input
+        };
+        let hint_line = |text: &str| {
+            div()
+                .text_size(px(12.5))
+                .text_color(hsla(p.muted))
+                .child(text.to_string())
+                .into_any_element()
+        };
+        let hint_block = if hint.likely {
+            skeleton(p, hint_line(hint.text))
+        } else {
+            room_for(
+                RoomSide::Start,
+                Some(hint_line(hint.text)),
+                hint.longer.map(hint_line).into_iter().collect(),
+            )
+        };
         let control = v_flex()
             .w_full()
             .gap(px(6.0))
@@ -778,27 +897,31 @@ impl VoiceAgentTab {
                             .flex_1()
                             .flex_basis(px(120.0))
                             .min_w_0()
-                            .child(settings_text_input(p, &input, None, true, window, cx)),
+                            .child(key_input),
                     )
-                    .child(settings_button(
-                        p,
-                        save_id,
-                        if configured == Some(true) {
-                            "Replace"
+                    .child({
+                        let replaces = if coming {
+                            can_remove
                         } else {
-                            "Save"
-                        },
-                        None,
-                        ButtonVariant::Outline,
-                        busy,
-                        None,
-                        move |page: &mut Self, window, cx| {
-                            page.save_key(provider, false, window, cx)
-                        },
-                        cx,
-                    ))
+                            configured == Some(true)
+                        };
+                        let save = settings_button(
+                            p,
+                            save_id,
+                            if replaces { "Replace" } else { "Save" },
+                            None,
+                            ButtonVariant::Outline,
+                            busy,
+                            None,
+                            move |page: &mut Self, window, cx| {
+                                page.save_key(provider, false, window, cx)
+                            },
+                            cx,
+                        );
+                        or_skeleton(p, coming, save)
+                    })
                     .when(offer_signin, |this| {
-                        this.child(settings_button(
+                        let sign_in = settings_button(
                             p,
                             signin_id,
                             "Use my ChatGPT sign-in",
@@ -808,10 +931,11 @@ impl VoiceAgentTab {
                             None,
                             move |page: &mut Self, window, cx| page.use_chatgpt_signin(window, cx),
                             cx,
-                        ))
+                        );
+                        this.child(or_skeleton(p, coming, sign_in))
                     })
-                    .when(configured == Some(true) || unreadable, |this| {
-                        this.child(settings_button(
+                    .when(can_remove, |this| {
+                        let remove = settings_button(
                             p,
                             remove_id,
                             super::machine_picker::label_naming(
@@ -828,33 +952,36 @@ impl VoiceAgentTab {
                                 page.save_key(provider, true, window, cx)
                             },
                             cx,
-                        ))
+                        );
+                        this.child(or_skeleton(p, coming, remove))
                     }),
             )
             // Where to get one, and that the other page uses the same key (Q1711), in full: rows
             // show no description text.
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.muted))
-                    .child(subtitle.clone()),
-            )
+            .child(hint_block)
             .when(!status.is_empty() || note.is_some(), |this| {
-                this.child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(hsla(match &note {
-                            Some((false, _)) => p.destructive,
-                            None if unreadable && !busy => p.destructive,
-                            _ => p.muted,
-                        }))
-                        .child(match note {
-                            Some((_, text)) => SharedString::from(text),
-                            None => status,
-                        }),
-                )
+                let line = div()
+                    .text_size(px(12.5))
+                    .text_color(hsla(match &note {
+                        Some((false, _)) => p.destructive,
+                        None if unreadable && !busy => p.destructive,
+                        _ => p.muted,
+                    }))
+                    .child(match note {
+                        Some((_, text)) => SharedString::from(text),
+                        None => status,
+                    });
+                this.child(if coming {
+                    h_flex().child(skeleton(p, line))
+                } else {
+                    line
+                })
             })
             .into_any_element();
+        if hint.likely {
+            let spec = RowSpec::coming_name(1).wide();
+            return Some(setting_row(p, row_key, spec, None, control, cx));
+        }
         Some(setting_row(
             p,
             row_key,
@@ -912,6 +1039,7 @@ impl Render for VoiceAgentTab {
         } else {
             self.voice_agent_blocks(&p, &values, &search, window, cx)
         };
+        self.say_unread(&p, cx);
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();
             blocks.push(PageBlock::plain(render_no_matches(
@@ -962,9 +1090,6 @@ impl VoiceAgentTab {
         ) {
             blocks.push(PageBlock::section("dictate", section));
         }
-        if self.dictate.unread() || self.unread() {
-            return blocks;
-        }
         // A browser hears nothing while another app is in front.
         if !remote && !cfg!(ghostex_web) {
             let visible = |key: &str| search.row_visible("heyGhostex", key);
@@ -1003,16 +1128,8 @@ impl VoiceAgentTab {
         self.sync_keys_machine(cx);
         let mut blocks = Vec::new();
         if let Some(name) = self.keys_machine_name(cx) {
-            blocks.extend(self.remote_voice_agent_blocks(p, &name, search, window, cx));
-            return blocks;
-        }
-        if self.unread() {
-            let coming = [SPEED, CALL_MODE];
-            let shown = coming
-                .into_iter()
-                .filter(|key| search.row_visible("provider", key));
-            note_followed_coming(shown, cx);
-            blocks.push(PageBlock::plain(static_note(p, "Reading…", false)));
+            let own = values.string(PROVIDER);
+            blocks.extend(self.remote_voice_agent_blocks(p, &name, &own, search, window, cx));
             return blocks;
         }
         let provider = values.string(PROVIDER);
@@ -1089,39 +1206,28 @@ impl VoiceAgentTab {
                 && (search.row_visible("provider", key_provider.row_key())
                     || search.row_visible("provider", PROVIDER))
             {
+                let with_sign_in = "Get one at platform.openai.com under API keys, or use the ChatGPT sign-in Codex has on this computer. Dictation uses this key too when its engine is OpenAI. Each provider bills your account while a conversation is open.";
                 let description = match key_provider {
                     Provider::Xai => {
                         "Get one at console.x.ai under API Keys. Dictation uses this key too when its engine is xAI. Each provider bills your account while a conversation is open."
                     }
-                    Provider::OpenAi if self.chatgpt_signin_available => {
-                        "Get one at platform.openai.com under API keys, or use the ChatGPT sign-in Codex has on this computer. Dictation uses this key too when its engine is OpenAI. Each provider bills your account while a conversation is open."
-                    }
+                    Provider::OpenAi if self.chatgpt_signin_available => with_sign_in,
                     Provider::OpenAi => {
                         "Get one at platform.openai.com under API keys. Dictation uses this key too when its engine is OpenAI. Each provider bills your account while a conversation is open."
                     }
                 };
-                if let Some(row) = self.key_row(
-                    p,
-                    key_provider,
-                    key_provider.row_key(),
-                    description,
-                    window,
-                    cx,
-                ) {
-                    let card = self.read_error.clone().map(|error| {
-                        row_card(
-                            "voice-agent-keys-error",
-                            RowCardTone::Error,
-                            "Couldn't read your saved keys",
-                        )
-                        .detail(Some(error))
-                        .action(NoticeAction::primary(
-                            "Try again",
-                            bind_press(cx, |page: &mut Self, _window, cx| page.read_status(cx)),
-                        ))
-                        .render(p)
-                    });
-                    provider_rows.push(with_row_card(row, card));
+                let may_sign_in = key_provider == Provider::OpenAi
+                    && self.unread()
+                    && self.store.read(cx).skeleton_rows(SIGN_IN_BUTTON, 0) > 0;
+                let hint = KeyHint {
+                    text: description,
+                    longer: may_sign_in.then_some(with_sign_in),
+                    likely: false,
+                };
+                if let Some(row) =
+                    self.key_row(p, key_provider, key_provider.row_key(), hint, window, cx)
+                {
+                    provider_rows.push(row);
                 }
             }
         }
@@ -1250,7 +1356,11 @@ impl VoiceAgentTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let saved = self.language.clone()?;
+        let coming = self.unread();
+        let saved = match self.language.clone() {
+            None if coming => String::new(),
+            saved => saved?,
+        };
         let (title, subtitle, _) = Self::catalog_row(LANGUAGE)?;
         let mut options = vec![SettingOption {
             label: "Same as the calling device".to_string(),
@@ -1261,7 +1371,7 @@ impl VoiceAgentTab {
             self,
             p,
             LANGUAGE,
-            RowSpec::new(title).description(subtitle),
+            RowSpec::new(title).description(subtitle).coming(coming),
             None,
             &options,
             &saved,
@@ -1280,7 +1390,11 @@ impl VoiceAgentTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let code = self.turn_words_language()?;
+        let coming = self.unread();
+        let code = match self.turn_words_language() {
+            None if coming => "en".to_string(),
+            code => code?,
+        };
         let (title, subtitle, _) = Self::catalog_row(TURN_WORDS)?;
         // The editor holds the shown language's words, refilled after a language change, and after
         // a read while nothing was typed.
@@ -1291,7 +1405,8 @@ impl VoiceAgentTab {
         let words = words.join(", ");
         let same_language = self.turn_words_shown.as_deref() == Some(code.as_str());
         let in_field = self.turn_words_input.read(cx).value().to_string();
-        if !self.language_busy
+        if !coming
+            && !self.language_busy
             && refills_words(same_language, &in_field, &self.turn_words_filled, &words)
         {
             self.turn_words_filled = words.clone();
@@ -1314,6 +1429,19 @@ impl VoiceAgentTab {
         let save_id = SharedString::from(format!("{TURN_WORDS}-save"));
         let reset_id = SharedString::from(format!("{TURN_WORDS}-reset"));
         let save_code = code.clone();
+        let words_input = settings_text_input_with_disabled(
+            p,
+            &self.turn_words_input,
+            None,
+            false,
+            unread,
+            window,
+            cx,
+        );
+        let hint = div()
+            .text_size(px(12.5))
+            .text_color(hsla(p.muted))
+            .child(format!("{subtitle} {which}"));
         let control = v_flex()
             .w_full()
             .gap(px(6.0))
@@ -1322,15 +1450,11 @@ impl VoiceAgentTab {
                     .w_full()
                     .gap(px(8.0))
                     .items_center()
-                    .child(settings_text_input_with_disabled(
-                        p,
-                        &self.turn_words_input,
-                        None,
-                        false,
-                        unread,
-                        window,
-                        cx,
-                    ))
+                    .child(if coming {
+                        skeleton(p, words_input).flex_1().into_any_element()
+                    } else {
+                        words_input
+                    })
                     .child(settings_button(
                         p,
                         save_id,
@@ -1375,12 +1499,8 @@ impl VoiceAgentTab {
                         cx,
                     )),
             )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.muted))
-                    .child(format!("{subtitle} {which}")),
-            )
+            // Which language's words these are comes with them.
+            .child(if coming { skeleton(p, hint) } else { hint })
             .when_some(note, |this, text| {
                 this.child(
                     div()
@@ -1398,6 +1518,19 @@ impl VoiceAgentTab {
             control,
             cx,
         ))
+    }
+}
+
+/// `control`, or a skeleton of its size while what it shows is still to come.
+fn or_skeleton(
+    p: &super::super::palette::SettingsPalette,
+    coming: bool,
+    control: AnyElement,
+) -> AnyElement {
+    if coming {
+        skeleton(p, control).into_any_element()
+    } else {
+        control
     }
 }
 

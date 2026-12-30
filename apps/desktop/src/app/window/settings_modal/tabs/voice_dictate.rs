@@ -19,7 +19,6 @@
 //! apps/desktop/src/app/voice_agent/dictate_hotkey.rs, microphones.rs.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
-use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
     ButtonVariant, RowCard, RowCardTone, RowSpec, Wait, card_inset, format_hotkey_label,
     keep_answer, last_answer, row_card, setting_row, settings_button, settings_segmented,
@@ -52,6 +51,16 @@ pub(super) const HOTKEY_MODE: &str = "dictateHotkeyMode";
 pub(super) const MICROPHONE: &str = "dictateMicrophone";
 pub(super) const SPACING: &str = "dictateInsertSpacing";
 
+/// How many rows (of Hex's, how many lines) the engine had the last time, for their skeletons
+/// (`SettingsStore::skeleton_rows`).
+const HEX_LINES: &str = "dictation/hexLines";
+const KEY_ROWS: &str = "dictation/keyRows";
+const LANGUAGE_ROWS: &str = "dictation/languageRows";
+const REMOVE_ROWS: &str = "dictation/removeRows";
+/// Which engines the picker had beside OpenAI and xAI: they make it wider.
+const HEX_CHOICES: &str = "dictation/hexChoices";
+const SUPERWHISPER_CHOICES: &str = "dictation/superwhisperChoices";
+
 /// The hotkey Dictate ships with, and the one offered when macOS takes it.
 const DEFAULT_CHORD: &str = "ctrl+alt+space";
 const MAC_FALLBACK_CHORD: &str = "ctrl+alt+d";
@@ -67,6 +76,8 @@ pub(crate) struct DictateState {
     /// The machine `answer` is from (`None`: this computer).
     machine: Option<String>,
     read_error: Option<String>,
+    /// A read is on its way.
+    reading: bool,
     /// The last change's failure, shown under the section.
     action_error: Option<String>,
     devices_requested: bool,
@@ -90,6 +101,7 @@ impl DictateState {
             held: None,
             machine: None,
             read_error: None,
+            reading: false,
             action_error: None,
             devices_requested: false,
             hex_removable: None,
@@ -109,8 +121,17 @@ impl DictateState {
         self.machine.as_deref()
     }
 
+    /// The settings are still to come, or couldn't be read: their rows are skeletons.
     pub(super) fn unread(&self) -> bool {
-        self.answer.is_none() && self.read_error.is_none()
+        self.answer.is_none()
+    }
+
+    pub(super) fn read_error(&self) -> Option<&str> {
+        self.read_error.as_deref()
+    }
+
+    pub(super) fn reading(&self) -> bool {
+        self.reading
     }
 }
 
@@ -135,6 +156,7 @@ impl VoiceAgentTab {
                     if page.picked_machine(cx) != asked {
                         return;
                     }
+                    page.dictate.reading = false;
                     match result {
                         Ok(answer) => page.take_dictate_answer(asked, answer, cx),
                         // Known values make way for the error: they may be old.
@@ -155,8 +177,11 @@ impl VoiceAgentTab {
         self.dictate.hex_checked = false;
         self.dictate.wait = Wait::begin(cx);
         self.dictate.held = None;
+        self.dictate.reading = true;
+        if self.dictate.machine != machine {
+            self.dictate.read_error = None;
+        }
         self.dictate.machine = machine;
-        self.dictate.read_error = None;
         if !self.dictate.devices_requested {
             self.dictate.devices_requested = true;
             post_store_message(&self.store, json!({ "type": "requestDictateDevices" }), cx);
@@ -325,47 +350,59 @@ impl VoiceAgentTab {
             .action_error
             .as_deref()
             .map(|error| dictate_action_card(error).render(p));
-        let ready = self.dictate.answer.is_some();
-        if !ready {
-            let (text, failed) = match &self.dictate.read_error {
-                Some(error) => (format!("Could not read Dictate's settings: {error}"), true),
-                None => ("Reading Dictate's settings…".to_string(), false),
-            };
-            if visible(ENGINE) {
-                let line = div()
-                    .px(px(16.0))
-                    .py(px(12.0))
-                    .text_size(px(12.5))
-                    .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                    .child(text)
-                    .into_any_element();
-                rows.push(with_row_card(line, action_card.take()));
+        let unread = self.dictate.unread();
+        let last_time = |list: &str, guess: usize| self.store.read(cx).skeleton_rows(list, guess);
+        let (hex_lines, key_rows) = (last_time(HEX_LINES, 1), last_time(KEY_ROWS, 0));
+        let (language_rows, remove_rows) = (last_time(LANGUAGE_ROWS, 1), last_time(REMOVE_ROWS, 0));
+        if visible(ENGINE) {
+            let row = self.engine_row(p, cx);
+            rows.push(with_row_card(row, action_card.take()));
+        }
+        if unread {
+            // The engine decides which rows follow it: as many skeletons as the last time.
+            if visible(ENGINE) && hex_lines > 0 {
+                rows.push(self.hex_row_coming(p, hex_lines, cx));
             }
-            // How many rows the engine needs decides where the others stand.
-            if self.dictate.unread() {
-                if self.dictate.machine.is_none() {
-                    let coming = [HOTKEY_MODE, SPACING];
-                    note_followed_coming(coming.into_iter().filter(|row| visible(row)), cx);
-                }
-                return rows;
+            if visible(ENGINE) && key_rows > 0 {
+                rows.extend(self.engine_key_row(p, visible, window, cx));
+            }
+            if visible(LANGUAGE) && language_rows > 0 {
+                rows.extend(self.language_row(p, window, cx));
+            }
+            if visible(ENGINE) && remove_rows > 0 {
+                remove_hex = Some(self.hex_remove_row_coming(p, cx));
             }
         } else {
-            if visible(ENGINE) {
-                let row = self.engine_row(p, cx);
-                rows.push(with_row_card(row, action_card.take()));
-                if let Some(row) = self.hex_row(p, window, cx) {
-                    rows.push(row);
-                    remove_hex = self.hex_remove_row(p, cx);
-                }
-            }
-            if let Some(row) = self.engine_key_row(p, visible, window, cx) {
-                rows.push(row);
-            }
-            if visible(LANGUAGE)
-                && let Some(row) = self.language_row(p, window, cx)
+            let mut hex_lines = 0;
+            if visible(ENGINE)
+                && let Some((row, lines)) = self.hex_row(p, window, cx)
             {
                 rows.push(row);
+                hex_lines = lines;
+                remove_hex = self.hex_remove_row(p, cx);
             }
+            let key_row = self.engine_key_row(p, visible, window, cx);
+            let language_row = if visible(LANGUAGE) {
+                self.language_row(p, window, cx)
+            } else {
+                None
+            };
+            // Only of this computer, and never what a search left of the rows.
+            if self.dictate.machine.is_none() && visible(ENGINE) && visible(LANGUAGE) {
+                let shown = [
+                    (HEX_LINES, hex_lines),
+                    (KEY_ROWS, usize::from(key_row.is_some())),
+                    (LANGUAGE_ROWS, usize::from(language_row.is_some())),
+                    (REMOVE_ROWS, usize::from(remove_hex.is_some())),
+                ];
+                self.store.update(cx, |store, cx| {
+                    for (list, count) in shown {
+                        store.remember_rows(list, count, cx);
+                    }
+                });
+            }
+            rows.extend(key_row);
+            rows.extend(language_row);
         }
         // The hotkey, microphone and spacing are this computer's own.
         let here = self.dictate.machine.is_none();
@@ -432,12 +469,33 @@ impl VoiceAgentTab {
             .to_string();
         // Hex first, as the recommended engine, where Hex 3 ships for the shown computer
         // (CDXC:Dictate 2026-11-07); a computer already set to it keeps the choice in view.
-        let hex = (Self::hex_offered(&answer) || engine == "hex").then_some(("Hex", "hex"));
+        let unread = self.dictate.unread();
+        let last_time = |list: &str, guess: usize| self.store.read(cx).skeleton_rows(list, guess);
+        let hex = if unread {
+            last_time(HEX_CHOICES, 1) > 0
+        } else {
+            Self::hex_offered(&answer) || engine == "hex"
+        };
+        let hex = hex.then_some(("Hex", "hex"));
         // Superwhisper where it is installed on the shown computer (Linux, Omarchy ships it;
         // CDXC:Dictate 2026-11-14 in server/src/voice_agent/speech/superwhisper.rs).
-        let superwhisper = (answer["superwhisper"]["available"] == true
-            || engine == "superwhisper")
-            .then_some(("Superwhisper", "superwhisper"));
+        let superwhisper = if unread {
+            last_time(SUPERWHISPER_CHOICES, 0) > 0
+        } else {
+            answer["superwhisper"]["available"] == true || engine == "superwhisper"
+        };
+        if !unread && self.dictate.machine.is_none() {
+            let choices = [
+                (HEX_CHOICES, hex.is_some()),
+                (SUPERWHISPER_CHOICES, superwhisper),
+            ];
+            self.store.update(cx, |store, cx| {
+                for (list, offered) in choices {
+                    store.remember_rows(list, usize::from(offered), cx);
+                }
+            });
+        }
+        let superwhisper = superwhisper.then_some(("Superwhisper", "superwhisper"));
         let options = hex
             .into_iter()
             .chain(superwhisper)
@@ -480,7 +538,9 @@ impl VoiceAgentTab {
         setting_row(
             p,
             ENGINE,
-            RowSpec::new(title).description(description),
+            RowSpec::new(title)
+                .description(description)
+                .coming(self.dictate.unread()),
             None,
             control,
             cx,
@@ -494,7 +554,7 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (title, subtitle, _) = Self::catalog_row(LANGUAGE)?;
-        let answer = self.dictate.answer.clone()?;
+        let answer = self.dictate.answer.clone().unwrap_or_default();
         // Superwhisper dictates in its own language setting.
         if answer["settings"]["engine"] == "superwhisper" {
             return None;
@@ -532,7 +592,10 @@ impl VoiceAgentTab {
         Some(setting_row(
             p,
             LANGUAGE,
-            RowSpec::new(title).description(subtitle).dependent(),
+            RowSpec::new(title)
+                .description(subtitle)
+                .dependent()
+                .coming(self.dictate.unread()),
             None,
             control,
             cx,

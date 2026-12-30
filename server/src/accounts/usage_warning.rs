@@ -968,7 +968,7 @@ fn another_can_take_over(
         .filter(|a| {
             a.provider == provider
                 && a.id != current
-                && a.auto_switchable()
+                && a.takes_chats()
                 && super::workspace_pool::in_pool(&a.id, pool)
         })
         .any(|a| {
@@ -1006,10 +1006,7 @@ fn room_model(state: &AppState, provider: Provider, session: &Value) -> Option<S
 }
 
 fn provider_label(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 /// The account as every surface of this warning names it: its short name, else its email

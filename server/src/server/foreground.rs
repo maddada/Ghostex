@@ -651,6 +651,7 @@ pub async fn run_gxserver_foreground(
             .name("gx-replaced-logins".to_string())
             .spawn(move || crate::accounts::replaced_login::clear_left(&home));
     }
+    crate::accounts::grok_homes::Homes::of(&paths).clear_removed();
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());

@@ -203,6 +203,7 @@ fn install_method(home: &Path, provider: Provider, executable: &Path) -> Install
             }
             InstallMethod::Unknown
         }
+        Provider::Grok => InstallMethod::Unknown,
         Provider::Codex => {
             if let Some(dir) = script_install_dir(&resolved) {
                 return InstallMethod::Script {
@@ -335,6 +336,7 @@ fn pip_install_python(cswap: &Path) -> Option<PathBuf> {
 /// User, of Install's description showing "1.0.0.post1+ghostex", uv and `curl -fsSL … | sh`: plain words for non-technical users, "no version strings or shell commands in the main UI", then the shared Install button's tooltip "plain words too (no versions, uv or curl)". The plan says where it comes from, that it's checked and that no password is needed; the commands stay in the job's output (Copy details).
 fn install_plan(home: &Path, provider: Provider) -> (String, Option<String>) {
     match provider {
+        Provider::Grok => (String::new(), Some(NO_HELPER.into())),
         Provider::Claude if claude_swap_build::pinned().is_some() => (
             "Downloads Claude Swap from GitHub, checks that it arrived intact and sets it up for you. No password needed.".to_string(),
             managed_tools::platform::arch()
@@ -438,6 +440,7 @@ fn latest_version(provider: Provider, fresh: bool) -> Result<String, String> {
         ))
         .ok()
         .and_then(|tag| managed_tools::tools::version_in(&tag)),
+        Provider::Grok => None,
     }
     .ok_or_else(|| {
         "Couldn't reach the release server. Check your connection and try again.".to_string()
@@ -530,6 +533,9 @@ fn tool_view(home: &Path, provider: Provider, fresh: bool) -> Value {
     })
 }
 
+/// Grok's accounts are folders of Grok Build itself (grok_homes.rs), with no tool to install.
+const NO_HELPER: &str = "Grok accounts need no extra tool.";
+
 fn response(home: &Path, fresh: bool) -> Value {
     let tools: Vec<Value> = std::thread::scope(|scope| {
         let tasks: Vec<_> = [Provider::Claude, Provider::Codex]
@@ -551,7 +557,7 @@ fn response(home: &Path, fresh: bool) -> Value {
             .filter_map(|task| task.ok()?.join().ok())
             .collect()
     });
-    json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{}},"defaultAccounts":{},"newSessionAccounts":{},"helperTools":tools})
+    json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{},"grok":{}},"defaultAccounts":{},"newSessionAccounts":{},"helperTools":tools})
 }
 
 /// CDXC:AgentProviders 2026-09-28 DECISION:
@@ -576,6 +582,9 @@ pub(crate) fn dispatch(
             let provider: Provider =
                 serde_json::from_value(params.get("provider").cloned().unwrap_or_default())
                     .map_err(|_| DomainStateError::bad_request("Choose Claude or Codex."))?;
+            if provider == Provider::Grok {
+                return Err(DomainStateError::bad_request(NO_HELPER));
+            }
             let action = params
                 .get("action")
                 .and_then(Value::as_str)
@@ -592,6 +601,7 @@ pub(crate) fn dispatch(
                         return Err(DomainStateError::bad_request(reason));
                     }
                     match provider {
+                        Provider::Grok => return Err(DomainStateError::bad_request(NO_HELPER)),
                         Provider::Claude if claude_swap_build::pinned().is_some() => {
                             Work::Wanted(WheelInstaller::Uv(None), Action::Install)
                         }

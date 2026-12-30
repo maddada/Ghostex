@@ -64,6 +64,8 @@ pub struct SessionMenuInput<'a> {
     pub has_inactive_threads: bool,
     /// Another computer is on the list, so a coordinator has somewhere to move to.
     pub has_other_computers: bool,
+    /// The row's computer keeps several Grok Build accounts ([`super::MenuHost::grok_accounts`]).
+    pub grok_accounts: bool,
     pub now_ms: u64,
     /// Where Move to Group can send the row. `None` for the per-publish build, which never offers
     /// it, and for a row outside a project and its user-made groups.
@@ -934,13 +936,14 @@ fn postpone_rows(
     vec![layout_submenu("postponeBy", children)]
 }
 
-/// Switch Account, for a Claude or Codex session (or a cloud one before it starts on claude.ai).
+/// Switch Account, for a Claude, Codex or (with several accounts) Grok Build session (or a cloud one before it starts on claude.ai).
 fn switch_account_rows(
     id: &str,
     row: &SessionRow,
     group: &MenuGroup<'_>,
     caps: &SessionCapabilities,
     in_box: bool,
+    grok_accounts: bool,
 ) -> Vec<MenuItem> {
     let account_provider = transcript_agent(
         row.menu_facts.agent_name.as_deref(),
@@ -953,7 +956,9 @@ fn switch_account_rows(
     });
     if caps.is_browser_session
         || group.is_stale
-        || !((!in_box && matches!(account_provider, Some("claude") | Some("codex")))
+        || !((!in_box
+            && (matches!(account_provider, Some("claude") | Some("codex"))
+                || (grok_accounts && account_provider == Some("grok"))))
             || cloud_account_open)
     {
         return Vec::new();
@@ -1174,7 +1179,9 @@ impl Places<'_, '_> {
                 false,
                 MenuCommand::command(message::full_reload_session(id)),
             )],
-            "switchAccount" => switch_account_rows(id, row, group, caps, in_box),
+            "switchAccount" => {
+                switch_account_rows(id, row, group, caps, in_box, input.grok_accounts)
+            }
             "delayedSend" if caps.can_delayed_send && input.settings.delayed_send_enabled => {
                 vec![layout_row(
                     "delayedSend",

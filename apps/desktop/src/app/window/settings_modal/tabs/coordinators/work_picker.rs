@@ -83,7 +83,7 @@ impl CoordinatorsTab {
         p: &SettingsPalette,
         index: usize,
         kind: &'static str,
-        title: &'static str,
+        spec: RowSpec,
         pick: &Value,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -107,7 +107,7 @@ impl CoordinatorsTab {
             } else {
                 format!("coordinatorWork-{kind}")
             }),
-            RowSpec::new(title),
+            spec,
             None,
             field.into_any_element(),
             cx,

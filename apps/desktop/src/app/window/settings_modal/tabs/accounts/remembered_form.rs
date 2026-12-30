@@ -4,7 +4,7 @@
 //! browser step cannot resume; a sign-in code is never stored.
 use super::super::super::model::SettingsTabId;
 use super::connect::{FlowState, job_active};
-use super::data::PROVIDERS;
+use super::data::chat_provider;
 use super::manager::SetupDraft;
 use super::{AccountsTab, Pane};
 use gpui::{App, Context};
@@ -44,7 +44,7 @@ impl AccountsTab {
         let Some(provider) = form
             .get("provider")
             .and_then(Value::as_str)
-            .and_then(|provider| PROVIDERS.into_iter().find(|known| *known == provider))
+            .and_then(chat_provider)
         else {
             return;
         };

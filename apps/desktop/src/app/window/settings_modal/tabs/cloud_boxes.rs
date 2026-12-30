@@ -18,9 +18,9 @@
 use super::super::super::native_modal_kit::ui_focus_ring_inset;
 use super::super::fields::{
     ButtonVariant, FieldStates, HasMoreMenu, ListItemStatus, MenuRow, MoreMenu, OpenMenu,
-    SettingsPage, Wait, card_inset, description_info_button, info_button, plain_fold_header,
-    settings_button, settings_icon, settings_list_item, settings_more_menu, settings_section,
-    tooltip_text, unseen,
+    SettingsPage, Wait, card_inset, description_info_button, hold_link, info_button,
+    plain_fold_header, settings_button, settings_icon, settings_list_item, settings_more_menu,
+    settings_section, skeleton, tooltip_text,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -62,9 +62,9 @@ mod service_groups;
 
 pub(crate) use cloud_logins::CLAUDE_TOKENS_URL;
 use cloud_state::{AGENTBOX_BOXES, AGENTBOX_STATUS};
-use last_answers::waiting_words;
+use last_answers::AGENTBOX_ROWS;
 use model::{BoxRow, ProviderKind, StatusSummary, provider_rows, status_summary};
-use rows::{Line, Row, RowIcon, price_block};
+use rows::{Line, Row, RowIcon};
 
 const ICON_BOX: &str = "modals/settings/box.svg";
 const ICON_SPARKLES: &str = "modals/settings/sparkles.svg";
@@ -239,7 +239,7 @@ impl CloudBoxesTab {
                             page.status_error = None;
                             // Something the user started or asked for may have changed it.
                             page.cloud.regroup |= refresh;
-                            page.remember_answers();
+                            page.remember_answers(cx);
                         }
                         Err(error) => {
                             page.cloud.note_answer(AGENTBOX_STATUS, false);
@@ -283,7 +283,7 @@ impl CloudBoxesTab {
                             page.cloud.note_answer(AGENTBOX_BOXES, true);
                             page.boxes = Some(model::box_rows(&list));
                             page.boxes_error = None;
-                            page.remember_answers();
+                            page.remember_answers(cx);
                         }
                         Err(error) => {
                             page.cloud.note_answer(AGENTBOX_BOXES, false);
@@ -429,13 +429,44 @@ pub(super) fn info_row(
     state: Option<String>,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
+    let title = info_title(p, id, title, tooltip);
+    let state = (state.filter(|state| !state.is_empty()))
+        .map(|state| div().child(state).into_any_element());
+    info_row_of(p, id, status, icon, title, state, controls)
+}
+
+/// The name of an [`info_row`] with its (i).
+fn info_title(
+    p: &SettingsPalette,
+    id: &str,
+    title: impl Into<SharedString>,
+    tooltip: impl Into<SharedString>,
+) -> AnyElement {
     let info = description_info_button(
         p,
         ElementId::Name(format!("cloud-boxes-row-{id}-info").into()),
         format!("cloud-boxes-row-{id}").into(),
         tooltip,
     );
-    let title = div().min_w_0().child(title.into());
+    h_flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(4.0))
+        .child(div().min_w_0().child(title.into()))
+        .child(info)
+        .into_any_element()
+}
+
+/// [`info_row`] with parts drawn already, such as skeletons.
+fn info_row_of(
+    p: &SettingsPalette,
+    id: &str,
+    status: Option<ListItemStatus>,
+    icon: &'static str,
+    title: AnyElement,
+    state: Option<AnyElement>,
+    controls: Vec<AnyElement>,
+) -> AnyElement {
     let group: SharedString = format!("cloud-boxes-row-{id}").into();
     let icon = settings_icon(icon, 17.0, p.muted).into_any_element();
     let controls = (!controls.is_empty()).then(|| {
@@ -450,12 +481,6 @@ pub(super) fn info_row(
             )
             .into_any_element()
     });
-    let title_line = h_flex()
-        .min_w_0()
-        .items_center()
-        .gap(px(4.0))
-        .child(title)
-        .child(info);
     div()
         .id(ElementId::Name(group.clone()))
         .group(group)
@@ -464,10 +489,8 @@ pub(super) fn info_row(
             p,
             status,
             Some(icon),
-            title_line,
-            state
-                .filter(|state| !state.is_empty())
-                .map(|state| div().child(state).into_any_element()),
+            title,
+            state,
             controls,
         ))
         .into_any_element()
@@ -532,7 +555,7 @@ impl CloudBoxesTab {
             Some(offer) if !offer.is_empty() => ghostex_i18n::tr_sent(offer),
             _ => "Not installed".to_string(),
         };
-        let mut awaited = None;
+        let mut to_come = None;
         // (dot, the row's short state, the full sentence for its tooltip)
         let (dot, state, mut full) = if !connected {
             (
@@ -547,20 +570,16 @@ impl CloudBoxesTab {
                 format!("Ghostex could not read agentbox status: {error}"),
             )
         } else if checking {
-            awaited = Some(if was_on {
+            to_come = Some(if was_on {
                 [
                     ghostex_i18n::tr("Docker running"),
                     ghostex_i18n::tr("No cloud set up"),
                 ]
                 .join(" · ")
             } else {
-                offer()
+                self.likely_offer("agentbox")
             });
-            (
-                ListItemStatus::Neutral,
-                "Checking…".to_string(),
-                String::new(),
-            )
+            (ListItemStatus::Neutral, String::new(), String::new())
         } else if !summary.supported {
             (
                 ListItemStatus::Warning,
@@ -568,6 +587,7 @@ impl CloudBoxesTab {
                 "Boxes run on macOS and Linux. On Windows, use Ghostex inside WSL.".to_string(),
             )
         } else if summary.installed == Some(false) {
+            to_come = (self.to_come("sizes", cx)).then(|| self.likely_offer("agentbox"));
             (ListItemStatus::Neutral, offer(), String::new())
         } else if summary.too_old.is_some() {
             let version = summary.version.as_deref().unwrap_or("here");
@@ -611,10 +631,8 @@ impl CloudBoxesTab {
             full = format!("The last check failed: {error}");
         }
         let installed = summary.installed == Some(true);
-        let mut controls: Vec<AnyElement> = (self.cloud.about("agentbox"))
-            .and_then(|about| price_block(p, &about.price, &about.price_of))
-            .into_iter()
-            .collect();
+        let price = self.service_price(p, "agentbox", cx);
+        let mut controls: Vec<AnyElement> = price.into_iter().collect();
         let missing = summary.installed == Some(false) || summary.too_old.is_some();
         if connected && (missing || (checking && !was_on)) && summary.supported {
             let held = self.cloud.held(AGENTBOX_STATUS);
@@ -630,10 +648,14 @@ impl CloudBoxesTab {
                 |page: &mut Self, _window, cx| page.run_terminal_command("install", &[], cx),
                 cx,
             );
-            controls.push(if checking { unseen(button) } else { button });
+            controls.push(if checking {
+                skeleton(p, button).into_any_element()
+            } else {
+                button
+            });
         }
         if checking && was_on {
-            controls.push(unseen(div().size(px(32.0))));
+            controls.push(skeleton(p, div().size(px(32.0))).into_any_element());
         } else if connected && (installed || (self.status.is_none() && !checking)) {
             let mut menu = vec![
                 MenuRow::action("Refresh", |page: &mut Self, cx| page.refresh_all(cx))
@@ -669,9 +691,9 @@ impl CloudBoxesTab {
             icon: RowIcon::Plain(ICON_BOX),
             title: homepage_link(p, "agentbox", "AgentBox", AGENTBOX_HOMEPAGE, cx),
             info,
-            line: Line {
-                awaited,
-                ..Line::new(dot, state)
+            line: match to_come {
+                Some(likely) => Line::to_come(likely),
+                None => Line::new(dot, state),
             },
             controls,
         }
@@ -876,21 +898,15 @@ impl Render for CloudBoxesTab {
         self.cloud.drawn = true;
         self.cloud_watch(cx);
         let tracker = (self.store).update(cx, |store, _| store.tracker(SettingsTabId::CloudBoxes));
-        if self.waits_for_answers(cx) && blocks.is_empty() {
-            // The page forgets a deep link to a section it doesn't draw.
-            let linked = tracker.borrow().pending_scroll.clone();
-            self.cloud.linked = linked.or(self.cloud.linked.take());
-            blocks.push(PageBlock::plain(waiting_words(&p, "Checking…")));
-            let page = settings_page(&self.store, SettingsTabId::CloudBoxes, &p, blocks, cx);
-            return v_flex().size_full().child(page).into_any_element();
-        }
-        if let Some(linked) = self.cloud.linked.take() {
-            tracker.borrow_mut().pending_scroll.get_or_insert(linked);
-        }
-        self.cloud.first_visit = Some(self.first_visit(cx));
-        let first_visit = !search.tab.is_searching && self.first_visit(cx);
+        self.say_what_is_unread(&p, cx);
+        let first_visit = self.first_visit(cx);
+        self.cloud.first_visit = Some(first_visit);
+        // Someone new doesn't have the part a link may go to, and the answers say who is new.
+        let shape_known = !first_visit || !self.waits_for_answers(cx);
+        hold_link(&tracker, &mut self.cloud.linked, shape_known);
+        let first_visit = first_visit && !search.tab.is_searching;
         if first_visit {
-            blocks.extend(self.is_it_for_you(&p).map(PageBlock::plain));
+            blocks.extend(self.is_it_for_you(&p, cx).map(PageBlock::plain));
         } else if !search.tab.is_searching {
             blocks.extend(self.cloud_notices(&p, cx).into_iter().map(PageBlock::plain));
         }
@@ -983,7 +999,14 @@ impl CloudBoxesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ready_to_use = summary.supported && summary.installed != Some(false);
+        // Until AgentBox answers, whether it is installed is what the last visit saw.
+        let to_come = self.to_come(AGENTBOX_STATUS, cx);
+        let ready_to_use = summary.supported
+            && if to_come {
+                self.rows_to_come(AGENTBOX_ROWS, 0, cx) > 0
+            } else {
+                summary.installed != Some(false)
+            };
         let visible = |section: &'static str| {
             let search = search.clone();
             move |key: &str| search.row_visible(section, key)
@@ -994,22 +1017,14 @@ impl CloudBoxesTab {
                     .map(|element| PageBlock::section("overview", element)),
             );
         }
-        // How many servers there are, and which of these groups, isn't known before that.
-        if self.checks_agentbox(cx) {
+        // The page forgets a link to a group it doesn't draw; this one may still come.
+        if self.checks_agentbox(cx) && !ready_to_use {
             let tracker =
                 (self.store).update(cx, |store, _| store.tracker(SettingsTabId::CloudBoxes));
             let mut tracker = tracker.borrow_mut();
-            let linked = tracker.pending_scroll.as_deref();
-            if linked.is_some_and(|section| ADVANCED_SECTIONS[1..].contains(&section)) {
+            if tracker.pending_scroll.as_deref() == Some("boxes") {
                 self.cloud.linked = tracker.pending_scroll.take();
             }
-            if ADVANCED_SECTIONS[1..]
-                .iter()
-                .any(|id| search.section(id).has_visible())
-            {
-                blocks.push(PageBlock::plain(waiting_words(p, "Checking…")));
-            }
-            return;
         }
         if summary.supported && search.section("providers").has_visible() {
             blocks.extend(
@@ -1034,10 +1049,6 @@ impl CloudBoxesTab {
                 self.boxes_section(p, visible("boxes"), cx)
                     .map(|element| PageBlock::section("boxes", element)),
             );
-            // The list is as long as it turns out to be.
-            if self.boxes_loading && self.boxes.is_none() && self.boxes_error.is_none() {
-                return;
-            }
         }
         if search.section("howTo").has_visible() {
             blocks.extend(

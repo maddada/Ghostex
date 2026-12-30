@@ -32,6 +32,9 @@ impl UpdatesTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows: Vec<AnyElement> = Vec::new();
+        if payload.is_none() {
+            rows.extend(self.go_back_to_come(p, cx));
+        }
         if let Some(offer) = payload
             .map(|payload| &payload["goBack"])
             .filter(|offer| offer.is_object())

@@ -445,10 +445,13 @@ fn pass(
     let auto = |provider: Provider| match provider {
         Provider::Claude => enabled(CLAUDE_SETTING),
         Provider::Codex => enabled(CODEX_SETTING),
+        // Grok gives no resets to use.
+        Provider::Grok => false,
     };
     let at_limit = |provider: Provider| match provider {
         Provider::Claude => enabled(CLAUDE_AT_LIMIT_SETTING),
         Provider::Codex => enabled(CODEX_AT_LIMIT_SETTING),
+        Provider::Grok => false,
     };
     let snapshot = state.accounts.refresh(&state.paths.home_dir, false);
     let now = Utc::now();
@@ -1010,10 +1013,7 @@ fn auto_redeem_now(
 }
 
 fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 fn local_time(at: DateTime<Utc>) -> String {

@@ -484,10 +484,8 @@ impl AgentsTab {
         let status = self.local_hook_status(cx);
         let loading = self.hook_status_loading;
         // The rows' lines count from this first drawing on.
-        if !self.roster_pending(cx) {
-            let listed = self.listed_agents(cx);
-            self.held_button_room(&listed, status.as_ref(), loading, window, cx);
-        }
+        let listed = self.listed_agents(cx);
+        self.held_button_room(&listed, status.as_ref(), loading, window, cx);
         let agents = self.ordered_agents(cx);
         let mut broken = 0;
         let mut rows: Vec<AnyElement> = Vec::new();

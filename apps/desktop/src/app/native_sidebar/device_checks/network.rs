@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::window::settings_modal::fields::steady::unseen;
+use crate::app::window::settings_modal::fields::steady::{unseen, waiting_bar};
 use std::collections::BTreeSet;
 
 /// CDXC:RemoteMachines 2026-12-13 DECISION:
@@ -97,7 +97,7 @@ pub(super) fn network(
         });
         let known = sid.and_then(|id| servers.get(id).copied());
         let stale = checks.stale || checks.reports[*i].1.as_ref().is_ok_and(expired_report);
-        let (status, color) = state_label(r, stale);
+        let (status, color) = app.state_of(*i, r, stale);
         let b = known.or(matches).unwrap_or_else(|| {
             nodes.push(MeshNode {
                 name: device_name(r).to_owned(),
@@ -258,7 +258,6 @@ pub(super) fn network(
         *names.entry(node.name.clone()).or_default() += 1;
     }
     for (index, node) in nodes.into_iter().enumerate() {
-        let (left, top) = mesh_position(index, n);
         let active = node.highlighted
             || selected == Some(node.selection.as_str())
             || (index == 0 && checks.pair.is_none() && selected.is_none());
@@ -269,65 +268,18 @@ pub(super) fn network(
         } else {
             node.name
         };
-        let icon = machine
-            .as_deref()
-            .and_then(|id| app.sidebar_machine_icon_asset(id))
-            .or_else(|| {
-                if index == 0 {
-                    crate::app::gx_chat::session_directory::this_computer_icon()
-                } else {
-                    None
-                }
-            })
-            .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
+        let status = tile_status(&node.status, node.color).into_any_element();
+        let mut tile = tile(
+            app,
+            index,
+            n,
+            active,
+            machine.as_deref(),
+            label.clone(),
+            status,
+        )
+        .aria_label(format!("{label} · {}", node.status));
         let drag = machine.filter(|id| can_drag && eligible(id));
-        let mut tile = v_flex()
-            .id(("mesh-node", index))
-            .aria_label(format!("{label} · {}", node.status))
-            .absolute()
-            .left(gpui::relative(left))
-            .top(px(top))
-            .w(gpui::relative(MESH_W))
-            .h(px(MESH_H))
-            .rounded(px(9.))
-            .border_1()
-            .border_color(if active {
-                ink
-            } else {
-                titlebar_popup_menu_border_color()
-            })
-            .bg(card_fill())
-            .justify_center()
-            .items_center()
-            .gap(px(4.))
-            .px(px(5.))
-            .child(super::super::computer_mark::computer_icon(
-                icon,
-                19.,
-                1.,
-                ink,
-                index == 0 && crate::app::gx_chat::session_directory::mark_this_computer(),
-                quiet,
-            ))
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(label.clone()),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(node.color)
-                    .child(crate::app::screenshot_mode::masked_string(
-                        ghostex_i18n::tr(&node.status).to_owned(),
-                    )),
-            );
         // Nothing is known of it any more that a click could show.
         tile = if node.gone {
             tile.opacity(0.5)
@@ -569,30 +521,124 @@ fn drag_line() -> gpui::Div {
     muted("Drag one onto another to connect.").px(px(21.))
 }
 
-/// The map of `n` computers while it is still to come: empty tiles in their places.
-pub(super) fn waiting_map(checks: &Checks, n: usize) -> AnyElement {
+/// The map while this computer's answer is still to come: the computers the app knows by itself, in the
+/// places they keep. What is known of each, and the lines between them, come with the answer.
+pub(super) fn waiting_map(checks: &Checks, app: &GhostexGpuiApp) -> AnyElement {
     checks.map_stands.set(true);
-    let tiles = (0..n).map(|index| {
-        let (left, top) = mesh_position(index, n);
-        div()
-            .absolute()
-            .left(gpui::relative(left))
-            .top(px(top))
-            .w(gpui::relative(MESH_W))
-            .h(px(MESH_H))
-            .rounded(px(9.))
-            .border_1()
-            .border_color(titlebar_popup_menu_border_color())
-            .bg(card_fill())
-    });
-    let map = div().relative().w_full().flex_none().h(px(mesh_height(n)));
+    let palette = SettingsPalette::resolve(&app.gpui_native_panel_palette());
+    let known = app.known_computers();
+    let n = known.len();
+    let mut map = div().relative().w_full().flex_none().h(px(mesh_height(n)));
+    for (index, one) in known.iter().enumerate() {
+        place_in(&checks.tile_order, &one.id);
+        let twice = known.iter().filter(|other| other.name == one.name).count() > 1;
+        let label = if twice {
+            format!("{} · {}", one.name, index + 1)
+        } else {
+            one.name.clone()
+        };
+        let quiet = titlebar_active_text_color().opacity(0.72);
+        let status = if index == 0 {
+            tile_status("This computer", quiet).into_any_element()
+        } else {
+            let bar = h_flex().absolute().inset_0().justify_center();
+            div()
+                .relative()
+                .w_full()
+                .child(unseen(tile_status("Connected", quiet)))
+                .child(bar.child(waiting_bar(&palette, 58., 12.)))
+                .into_any_element()
+        };
+        map = map.child(tile(
+            app,
+            index,
+            n,
+            index == 0,
+            Some(&one.id),
+            label,
+            status,
+        ));
+    }
     v_flex()
         .w_full()
         .flex_none()
         .gap(px(12.))
-        .child(map.children(tiles))
-        .when(n > 1, |map| map.child(unseen(drag_line())))
+        .child(map)
+        .when(n > 1, |map| map.child(drag_line()))
         .into_any_element()
+}
+
+/// The tile of a computer at its place on the map of `n`.
+fn tile(
+    app: &GhostexGpuiApp,
+    index: usize,
+    n: usize,
+    active: bool,
+    machine: Option<&str>,
+    label: String,
+    status: AnyElement,
+) -> gpui::Stateful<gpui::Div> {
+    let ink = titlebar_active_text_color();
+    let (left, top) = mesh_position(index, n);
+    let icon = machine
+        .and_then(|id| app.sidebar_machine_icon_asset(id))
+        .or_else(|| {
+            if index == 0 {
+                crate::app::gx_chat::session_directory::this_computer_icon()
+            } else {
+                None
+            }
+        })
+        .unwrap_or(crate::app::window::native_modal_kit::ComputerGlyph::PLAIN);
+    v_flex()
+        .id(("mesh-node", index))
+        .absolute()
+        .left(gpui::relative(left))
+        .top(px(top))
+        .w(gpui::relative(MESH_W))
+        .h(px(MESH_H))
+        .rounded(px(9.))
+        .border_1()
+        .border_color(if active {
+            ink
+        } else {
+            titlebar_popup_menu_border_color()
+        })
+        .bg(card_fill())
+        .justify_center()
+        .items_center()
+        .gap(px(4.))
+        .px(px(5.))
+        .child(super::super::computer_mark::computer_icon(
+            icon,
+            19.,
+            1.,
+            ink,
+            index == 0 && crate::app::gx_chat::session_directory::mark_this_computer(),
+            ink.opacity(0.72),
+        ))
+        .child(
+            div()
+                .w_full()
+                .text_center()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(crate::app::screenshot_mode::masked_string(label)),
+        )
+        .child(status)
+}
+
+/// The line under the name on a tile.
+fn tile_status(status: &str, color: gpui::Hsla) -> gpui::Div {
+    div()
+        .w_full()
+        .text_center()
+        .truncate()
+        .text_size(px(12.))
+        .text_color(color)
+        .child(crate::app::screenshot_mode::masked_string(
+            ghostex_i18n::tr(status).to_owned(),
+        ))
 }
 
 fn mesh_position(index: usize, n: usize) -> (f32, f32) {
@@ -805,7 +851,7 @@ mod tests {
             reports: vec![
                 (
                     "This computer".into(),
-                    Ok(json!({ "devices": [row("pc"), row("mini")] })),
+                    Ok(json!({ "devices": [row("pc"), row("mini"), row("away")] })),
                 ),
                 ("PC".into(), Ok(json!({}))),
                 ("Mac mini".into(), Ok(json!({}))),

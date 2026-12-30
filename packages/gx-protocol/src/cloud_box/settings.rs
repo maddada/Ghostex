@@ -53,6 +53,18 @@ pub struct ProjectCloudBoxSettings {
     pub secrets: CloudBoxSecretPicks,
 }
 
+impl ProjectCloudBoxSettings {
+    /// Whether something was picked or saved for the project's boxes. What the new-chat tray last
+    /// used isn't.
+    pub fn picked(&self) -> bool {
+        let unpicked = Self {
+            remember: self.remember.clone(),
+            ..Self::default()
+        };
+        *self != unpicked
+    }
+}
+
 /// The ticked list "Send to the box" (Q1020).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -2,7 +2,7 @@
 //! and the box the limit is typed in. Rows of these line up below each other.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
-use super::settings_number_input;
+use super::{settings_number_input, skeleton};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Entity, IntoElement as _, ParentElement as _, SharedString, Styled as _,
@@ -36,12 +36,55 @@ pub(crate) struct Spent<'a> {
     pub(crate) per: SharedString,
 }
 
+/// What of a [`Spent`] an answer still has to bring.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unread {
+    Nothing,
+    Amount,
+    AmountAndLimit,
+}
+
 pub(crate) fn spent_of_limit(
     p: &SettingsPalette,
     spent: Spent,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
+    render(p, spent, Unread::Nothing, window, cx)
+}
+
+/// [`spent_of_limit`] before its answer: `spent` has the likely amount and part, which only give the
+/// skeletons their size. The box is there already when its limit is a setting (`limit_known`).
+pub(crate) fn spent_until_read(
+    p: &SettingsPalette,
+    spent: Spent,
+    limit_known: bool,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let unread = if limit_known {
+        Unread::Amount
+    } else {
+        Unread::AmountAndLimit
+    };
+    render(p, spent, unread, window, cx)
+}
+
+fn render(
+    p: &SettingsPalette,
+    spent: Spent,
+    unread: Unread,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let until_read = |waits: bool, of: AnyElement| {
+        if waits {
+            skeleton(p, of).flex_shrink_0().into_any_element()
+        } else {
+            of
+        }
+    };
+    let amount_waits = unread != Unread::Nothing;
     let word = |text: SharedString| {
         div()
             .flex_shrink_0()
@@ -57,7 +100,7 @@ pub(crate) fn spent_of_limit(
         (BAR_WIDTH, LIMIT_WIDTH)
     };
     let bar = (spent.part.filter(|_| spent.amount.is_some()))
-        .map(|part| spent_bar(p, bar_width, part, spent.warn));
+        .map(|part| until_read(amount_waits, spent_bar(p, bar_width, part, spent.warn)));
     let before_box = match (&spent.for_now, &spent.amount) {
         (Some(_), _) => ghostex_i18n::tr("then $"),
         (None, Some(_)) => ghostex_i18n::tr("of $"),
@@ -72,13 +115,14 @@ pub(crate) fn spent_of_limit(
         .gap(px(8.0))
         .children(bar)
         .children(spent.amount.map(|amount| {
-            div()
+            let amount = div()
                 .min_w(px(AMOUNT_WIDTH))
                 .text_right()
                 .text_size(px(14.0))
                 .text_color(hsla(p.foreground))
                 .whitespace_nowrap()
-                .child(amount)
+                .child(amount);
+            until_read(amount_waits, amount.into_any_element())
         }))
         .children(for_now.map(|limit| {
             div()
@@ -95,12 +139,9 @@ pub(crate) fn spent_of_limit(
                 .items_center()
                 .gap(px(8.0))
                 .child(word(before_box.to_string().into()))
-                .child(settings_number_input(
-                    p,
-                    spent.limit,
-                    limit_width,
-                    window,
-                    cx,
+                .child(until_read(
+                    unread == Unread::AmountAndLimit,
+                    settings_number_input(p, spent.limit, limit_width, window, cx),
                 ))
                 .child(word(spent.per).min_w(px(PER_WIDTH))),
         )

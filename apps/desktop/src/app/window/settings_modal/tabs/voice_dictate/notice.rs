@@ -2,7 +2,7 @@
 //! the engine picker, saved on the computer the machine picker shows (GitHub #1740).
 //! SEE-ALSO: the Voice Agent page's key row in voice_agent.rs.
 
-use super::super::voice_agent::Provider;
+use super::super::voice_agent::{KeyHint, Provider};
 use super::*;
 
 impl VoiceAgentTab {
@@ -15,10 +15,13 @@ impl VoiceAgentTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let engine = self.dictate.answer.as_ref()?["settings"]["engine"].clone();
-        let (provider, row_key) = match engine.as_str()? {
-            "openai" => (Provider::OpenAi, OPENAI_KEY),
-            "xai" => (Provider::Xai, XAI_KEY),
+        let likely = self.dictate.unread();
+        let answer = self.dictate.answer.as_ref();
+        let (provider, row_key) = match answer.and_then(|a| a["settings"]["engine"].as_str()) {
+            Some("openai") => (Provider::OpenAi, OPENAI_KEY),
+            Some("xai") => (Provider::Xai, XAI_KEY),
+            // Which one is still to come: both rows are as high.
+            None if likely => (Provider::Xai, XAI_KEY),
             _ => return None,
         };
         if !visible(row_key) && !visible(ENGINE) {
@@ -32,6 +35,11 @@ impl VoiceAgentTab {
                 "Get one at console.x.ai under API Keys. The Voice Agent uses this key too, on Grok Voice."
             }
         };
-        self.key_row(p, provider, row_key, description, window, cx)
+        let hint = KeyHint {
+            text: description,
+            longer: None,
+            likely,
+        };
+        self.key_row(p, provider, row_key, hint, window, cx)
     }
 }

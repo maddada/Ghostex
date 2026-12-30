@@ -63,13 +63,17 @@ pub(super) fn refresh_summary<V: HasCustomizeCoordinator>(page: &mut V, cx: &mut
         RPC_TIMEOUT,
         move |result, cx| {
             let _ = this.update(cx, |page, cx| {
-                if let Ok(view) = result {
-                    let loaded = CustomizeLoaded::from_view(&view);
-                    let state = page.customize_coordinator();
-                    state.summary_badge = Some(loaded.summary_badge);
-                    state.old_copies = loaded.old_copies;
-                    cx.notify();
+                let state = page.customize_coordinator();
+                match result {
+                    Ok(view) => {
+                        let loaded = CustomizeLoaded::from_view(&view);
+                        state.summary_badge = Some(loaded.summary_badge);
+                        state.old_copies = loaded.old_copies;
+                    }
+                    // Nothing waits any longer, and nothing is claimed.
+                    Err(_) => _ = state.summary_badge.get_or_insert_default(),
                 }
+                cx.notify();
             });
         },
         cx,

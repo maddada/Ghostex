@@ -30,7 +30,7 @@
 
 mod cli;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -58,11 +58,13 @@ const EXPIRED: &str = "Grok Build's sign-in on this computer has expired. Open G
 const TEAM: &str = "This Grok Build sign-in is a team's, which has no personal usage limit.";
 const NO_USAGE: &str = "Grok Build didn't report this plan's usage.";
 
-/// Grok Build's folder: `GROK_HOME`, else `~/.grok`.
-fn grok_home() -> PathBuf {
+/// Grok Build's folder: `GROK_HOME`, else `~/.grok`. A gxserver started from a Grok chat has that
+/// chat's account folder there, which is not the computer's own.
+pub(crate) fn grok_home() -> PathBuf {
     std::env::var_os("GROK_HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
+        .filter(|home| !crate::accounts::grok_homes::is_added(home))
         .unwrap_or_else(|| crate::resume_lookup::home_dir().join(".grok"))
 }
 
@@ -84,9 +86,14 @@ struct Login {
     team: bool,
 }
 
-/// Grok Build's current sign-in from `auth.json`, never kept or written back.
+/// Grok Build's current sign-in from the main folder's `auth.json`, never kept or written back.
 fn login() -> Result<Login, Failure> {
-    let text = match std::fs::read_to_string(grok_home().join("auth.json")) {
+    login_in(&grok_home())
+}
+
+/// The entry of `folder`'s `auth.json` that holds Grok Build's sign-in.
+fn entry_in(folder: &Path) -> Result<Value, Failure> {
+    let text = match std::fs::read_to_string(folder.join("auth.json")) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(Failure::NeedsSignIn(SIGNED_OUT.into()))
@@ -104,18 +111,26 @@ fn login() -> Result<Login, Failure> {
     let mut oidc = None;
     let mut legacy = None;
     for (scope, entry) in &root {
-        let Some(key) = entry["key"].as_str().filter(|key| !key.trim().is_empty()) else {
+        if entry["key"]
+            .as_str()
+            .is_none_or(|key| key.trim().is_empty())
+        {
             continue;
-        };
+        }
         if scope.starts_with(OIDC_SCOPE) {
-            oidc = Some((entry, key));
+            oidc = Some(entry);
         } else if scope == LEGACY_SCOPE || scope.contains("/sign-in") {
-            legacy = Some((entry, key));
+            legacy = Some(entry);
         }
     }
-    let (entry, key) = oidc
-        .or(legacy)
-        .ok_or_else(|| Failure::NeedsSignIn(SIGNED_OUT.into()))?;
+    oidc.or(legacy)
+        .cloned()
+        .ok_or_else(|| Failure::NeedsSignIn(SIGNED_OUT.into()))
+}
+
+fn login_in(folder: &Path) -> Result<Login, Failure> {
+    let entry = entry_in(folder)?;
+    let key = entry["key"].as_str().unwrap_or_default();
     let expired = entry["expires_at"]
         .as_str()
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
@@ -123,18 +138,88 @@ fn login() -> Result<Login, Failure> {
     if expired {
         return Err(Failure::NeedsSignIn(EXPIRED.into()));
     }
-    let text = |field: &str| entry[field].as_str().unwrap_or_default().trim().to_string();
-    let name = [text("first_name"), text("last_name")]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let person = person_of(&entry);
     Ok(Login {
         token: key.trim().to_string(),
-        email: text("email"),
-        name,
-        team: text("principal_type").eq_ignore_ascii_case("team"),
+        email: person.email,
+        name: person.name,
+        team: person.team,
     })
+}
+
+/// Who a Grok folder is signed in as, without the token.
+pub(crate) struct Person {
+    /// xAI's own id of the person; empty in sign-ins of older Grok Builds.
+    pub user_id: String,
+    pub email: String,
+    pub name: String,
+    pub team: bool,
+}
+
+fn person_of(entry: &Value) -> Person {
+    let text = |field: &str| entry[field].as_str().unwrap_or_default().trim().to_string();
+    Person {
+        user_id: text("user_id"),
+        email: text("email"),
+        name: [text("first_name"), text("last_name")]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+        team: text("principal_type").eq_ignore_ascii_case("team"),
+    }
+}
+
+/// Who `folder` is signed in as; also when its token ran out, which Grok Build renews itself.
+pub(crate) fn person_in(folder: &Path) -> Option<Person> {
+    entry_in(folder).ok().map(|entry| person_of(&entry))
+}
+
+/// The plan usage of the account signed in in `folder` (accounts/grok_homes.rs).
+pub(crate) struct FolderUsage {
+    pub signed_out: bool,
+    pub usage: Vec<UsageWindow>,
+    pub error: Option<String>,
+}
+
+/// Reads `folder`'s plan usage the way the "Grok Build" entry is read: Grok Build's own report,
+/// else the billing service. A token that ran out is not a sign-out: Grok Build is asked for its
+/// models, which renews the token in its own folder, and the read is tried once more.
+pub(crate) fn read_folder(folder: &Path) -> FolderUsage {
+    let read = || match cli::read(Some(folder))? {
+        Some(reading) => Ok(reading),
+        None => read_with(&login_in(folder)?),
+    };
+    let mut result = read();
+    if matches!(&result, Err(Failure::NeedsSignIn(why)) if why == EXPIRED) {
+        match cli::signed_in(folder) {
+            Some(true) => result = read(),
+            Some(false) => result = Err(Failure::NeedsSignIn(SIGNED_OUT.into())),
+            None => {}
+        }
+    }
+    match result {
+        Ok(reading) => FolderUsage {
+            signed_out: false,
+            usage: reading.usage,
+            error: None,
+        },
+        Err(Failure::NeedsSignIn(why)) if why != EXPIRED => FolderUsage {
+            signed_out: true,
+            usage: Vec::new(),
+            error: Some("Grok Build is signed out of this account. Sign in again.".into()),
+        },
+        Err(Failure::NeedsSignIn(_)) => FolderUsage {
+            signed_out: false,
+            usage: Vec::new(),
+            error: Some("This account's usage shows again once a Grok chat runs on it.".into()),
+        },
+        Err(failure) => FolderUsage {
+            signed_out: false,
+            usage: Vec::new(),
+            error: Some(failure.message()),
+        },
+    }
 }
 
 fn get(path: &str, token: &str) -> Result<http::Answer, Failure> {
@@ -162,7 +247,7 @@ pub(super) fn sign_in(progress: &Progress) -> Result<(SignedIn, Reading), Failur
 }
 
 fn read_plan() -> Result<(SignedIn, Reading), Failure> {
-    let (reading, email, name) = if let Some(reading) = cli::read()? {
+    let (reading, email, name) = if let Some(reading) = cli::read(None)? {
         // The plan report identifies no user. Do not attach a possibly unrelated
         // email from an older install to the CLI's current quota.
         (reading, String::new(), String::new())
@@ -190,7 +275,7 @@ pub(super) fn who() -> Option<String> {
 }
 
 /// The entry's row title: the email Grok Build's sign-in names, else its name.
-pub(super) fn display_name(email: &str, name: &str) -> String {
+pub(crate) fn display_name(email: &str, name: &str) -> String {
     [email.trim(), name.trim()]
         .into_iter()
         .find(|text| !text.is_empty())

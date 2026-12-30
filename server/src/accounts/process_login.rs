@@ -15,6 +15,11 @@ pub(crate) fn identity(process_id: i64, agent: &str, home: &Path) -> Option<Stri
             "CODEX_HOME",
             ghostex_paths::agent_homes::codex_default_home(home),
         ),
+        "grok" => (
+            Provider::Grok,
+            "GROK_HOME",
+            super::usage_only::grok::grok_home(),
+        ),
         _ => return None,
     };
     let root = match environment_value(process_id, key)? {

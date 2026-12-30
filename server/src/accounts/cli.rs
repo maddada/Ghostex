@@ -253,7 +253,7 @@ pub(crate) fn resolve_ready_account<'a>(
     let working = || {
         let rows: Vec<String> = accounts
             .iter()
-            .filter(|account| account.auto_switchable() && ready(account))
+            .filter(|account| account.takes_chats() && ready(account))
             .map(|account| describe(account))
             .collect();
         if rows.is_empty() {
@@ -318,9 +318,9 @@ pub(super) fn switch_session(
     let project = repository
         .get_project(session["projectId"].as_str().unwrap_or_default())?
         .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
-    let provider = launch::provider(&project, &session).ok_or_else(|| {
+    let provider = launch::account_provider(&project, &session).ok_or_else(|| {
         DomainStateError::bad_request(
-            "This session is not a Claude or Codex session, so it has no account to switch.",
+            "This session is not a Claude, Codex or Grok session, so it has no account to switch.",
         )
     })?;
     let user_named = params.get("userNamed").and_then(Value::as_bool) == Some(true);

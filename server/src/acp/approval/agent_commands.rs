@@ -508,7 +508,7 @@ fn codex_words_allowed(words: &[&str], conversation: bool) -> bool {
     true
 }
 
-/// The words after `cswap` or `xswap` when they are `run <account> [--share-history] --`, from
+/// The words after `cswap` or `xswap` when they are `run <account> [--share-history|--no-share-history] --`, from
 /// the word after `--` on: the CLI's own words, with no CLI name in front, which is how Ghostex
 /// writes an account's command (accounts/launch.rs `command`). `None` for any other shape.
 fn after_account_wrapper<'a, 'b>(words: &'a [&'b str]) -> Option<&'a [&'b str]> {
@@ -521,7 +521,10 @@ fn after_account_wrapper<'a, 'b>(words: &'a [&'b str]) -> Option<&'a [&'b str]> 
         return None;
     }
     at += 1;
-    if words.get(at) == Some(&"--share-history") {
+    if matches!(
+        words.get(at),
+        Some(&("--share-history" | "--no-share-history"))
+    ) {
         at += 1;
     }
     if words.get(at) != Some(&"--") {

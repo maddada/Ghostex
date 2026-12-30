@@ -12,8 +12,9 @@ use super::super::fields::toggle_from_row;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, Off, RowCardTone, SettingsPage, Wait, keep_answer,
     last_answer, local_tool_install_id, row_card, row_card_dismiss, row_card_folded,
-    row_card_reopen, row_issue_icon, run_in_terminal_button, settings_button, settings_icon,
-    settings_section, switch_control, tooltip_text, with_row_card,
+    row_card_reopen, row_issue_icon, run_in_terminal_button, say_unread, settings_button,
+    settings_icon, settings_section, settings_section_unread, skeleton, switch_control,
+    tooltip_text, unread_line, waiting_bar, waiting_card, waiting_name, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -23,6 +24,7 @@ use super::super::search::TabSearch;
 use super::super::store::{
     SettingsStore, SettingsStoreEvent, post_store_message, store_copy_to_clipboard,
 };
+use super::agents::model::agents_from_hud;
 use super::{machine_picker, windows_link_notice};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -43,10 +45,13 @@ mod open_code_browse;
 mod remote_machine;
 mod skill_agents;
 mod spaceo;
+mod still;
 mod tool_sections;
 mod tools;
 mod trycua_info;
 mod updates;
+
+use still::controls_to_come;
 
 const SKILLS_MODULE: &str = super::super::catalog::module::AGENT_SKILLS;
 
@@ -330,7 +335,14 @@ fn tinted_label(
 
 /// CDXC:Settings 2026-10-06 DECISION:
 /// User: every skill row shows the command that runs it ("`$ghostex-computer-use` for example"), but "only show the command to run it if it's installed".
-fn skill_invocation(p: &SettingsPalette, skill_name: &str) -> AnyElement {
+///
+/// `coming`: whether it is installed isn't known yet.
+fn skill_invocation(p: &SettingsPalette, skill_name: &str, coming: bool) -> AnyElement {
+    if coming {
+        // A sign of the 13px code font is 7.8px wide.
+        let width = (skill_name.chars().count() + 1) as f32 * 7.8;
+        return waiting_bar(p, width, 18.9).into_any_element();
+    }
     div()
         .flex_shrink_0()
         .font_family(MODAL_MONO_FONT)
@@ -372,6 +384,8 @@ pub(crate) struct IntegrationsTab {
     /// The check that opening the page started hasn't answered; `wait` is since when.
     first_check: bool,
     wait: Wait,
+    /// The app's status isn't known yet: what is drawn is a likely one, with skeletons (still.rs).
+    coming: bool,
     /// Which copy button shows its `copied` state, and the task that turns it off.
     copied: Option<&'static str>,
     copied_task: Option<Task<()>>,
@@ -406,11 +420,14 @@ impl IntegrationsTab {
                     if let Some(status) = page.store.read(cx).host_payload(kind) {
                         keep_answer(PAGE, None, "cliStatus", status.clone());
                     }
+                    page.remember_lists(cx);
                     // An install, uninstall or Refresh here changes which agents see each skill.
                     if page.shown_machine.is_none() && !page.remote.loading {
                         page.load_remote_integrations(cx);
                     }
                     cx.notify();
+                } else if kind == "macPermissions" {
+                    page.remember_permissions(cx);
                 }
             },
         )
@@ -445,9 +462,10 @@ impl IntegrationsTab {
             loading: missing,
             first_check: missing,
             wait: Wait::begin(cx),
+            coming: missing,
             copied: None,
             copied_task: None,
-            managed: tools::ManagedToolsState::default(),
+            managed: tools::ManagedToolsState::last_known(None, cx),
             _mac_permissions: None,
             shown_machine: None,
             shown_machine_name: None,
@@ -471,7 +489,7 @@ impl IntegrationsTab {
         }
         self.shown_machine = machine;
         self.remote = remote_machine::RemoteIntegrations::last_known(self.shown_machine.as_deref());
-        self.managed = tools::ManagedToolsState::default();
+        self.managed = tools::ManagedToolsState::last_known(self.shown_machine.as_deref(), cx);
         self.load_remote_integrations(cx);
         self.load_managed_tools(cx);
         true
@@ -737,7 +755,7 @@ impl IntegrationsTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let cli_ready = flag(status, "installed") == Some(true);
-        let (label, tone) = if checking {
+        let (label, tone) = if checking || self.coming {
             ("Checking", ListItemStatus::Neutral)
         } else if cli_ready {
             ("Installed", ListItemStatus::Success)
@@ -1093,7 +1111,8 @@ impl IntegrationsTab {
                 None => button,
             }]
         };
-        let installed_prefix = if installed {
+        let controls = controls_to_come(p, self.coming, controls);
+        let installed_prefix = if installed && !self.coming {
             match version {
                 Some(version) => format!("Version {version} installed. "),
                 None => "Installed. ".to_string(),
@@ -1112,7 +1131,7 @@ impl IntegrationsTab {
         rows.push(integration_row_with_info(
             p,
             "trycua",
-            Some(if checking {
+            Some(if checking || self.coming {
                 ListItemStatus::Neutral
             } else if installed {
                 ListItemStatus::Success
@@ -1217,6 +1236,7 @@ impl IntegrationsTab {
                     cx,
                 ));
             }
+            let controls = controls_to_come(p, self.coming, controls);
             rows.push(integration_row(
                 p,
                 "trycua-install-command",
@@ -1332,7 +1352,8 @@ impl IntegrationsTab {
                     .into_any_element(),
             );
         }
-        settings_section(
+        let unread = self.skills_unread_line(p, cx);
+        settings_section_unread(
             p,
             "Agent skills",
             Some(
@@ -1342,6 +1363,7 @@ impl IntegrationsTab {
                 )
                 .into(),
             ),
+            unread,
             Some(actions),
             groups,
         )
@@ -1427,11 +1449,12 @@ impl IntegrationsTab {
             ));
         }
         controls.push(install);
+        let controls = controls_to_come(p, self.coming, controls);
         let agent_lines = self.skill_agent_lines(p, skill, installed, cx);
         let row = integration_row(
             p,
             &format!("skill-{}", skill.id),
-            Some(if installed {
+            Some(if installed && !self.coming {
                 ListItemStatus::Success
             } else {
                 ListItemStatus::Neutral
@@ -1439,7 +1462,7 @@ impl IntegrationsTab {
             Some(skill_icon(&skill.id)),
             RowTitle {
                 link: (installed && !skill.skill_name.is_empty())
-                    .then(|| skill_invocation(p, &skill.skill_name)),
+                    .then(|| skill_invocation(p, &skill.skill_name, self.coming)),
                 label: skill.name.clone(),
                 description: format!("{}\n\n{}", skill.description, skill.command),
                 badge: None,
@@ -1559,11 +1582,13 @@ impl Render for IntegrationsTab {
             )
         };
         // Until this visit's status comes the last one stands, marked as being checked once that
-        // takes long.
+        // takes long. Without one the page draws a likely one, with skeletons for what it says.
         let status = status.or_else(|| last_answer(PAGE, None, "cliStatus"));
-        let status = status.as_ref();
+        self.coming = status.is_none();
+        let status = status.unwrap_or_else(|| self.likely_status(cx));
+        let status = Some(&status);
         let waits = self.first_check && self.wait.off(false, false, cx).waits();
-        let checking = status.is_none() || (self.loading && !waits);
+        let checking = self.loading && !waits;
         let mut blocks: Vec<PageBlock> = Vec::new();
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();
@@ -1615,11 +1640,15 @@ impl IntegrationsTab {
             &["computerBrowserUse", "hiddenScreen"]
         };
         for (anchor, element) in self.remote_sections(p, cx) {
-            if wanted.contains(&anchor)
-                || matches!(anchor, "remoteError" | "remoteLoading" | "remoteGhostexOld")
-            {
+            if wanted.contains(&anchor) || anchor == "remoteGhostexOld" {
                 blocks.push(PageBlock::section(anchor, element));
             }
+        }
+        // These pages have no Tools list, where a list that couldn't be read says why.
+        if self.remote.error.is_none()
+            && let Some(line) = self.tools_unread_line(p, cx)
+        {
+            say_unread(line, cx);
         }
         if tab == SettingsTabId::BrowserUse {
             let name = self.shown_machine_label();
@@ -1720,13 +1749,16 @@ impl IntegrationsTab {
     ) {
         // A remote machine's integrations answer says its platform; this computer's is the build's.
         // The notice waits for that answer, which says when the machine can already make symbolic
-        // links (Developer Mode on), so it never flashes before hiding; when this computer's request
-        // fails it shows, as if the answer were "can't".
+        // links (Developer Mode on), so it never flashes before hiding. Where it stood the last time
+        // on this computer, its room is there from the first frame.
         let windows = match &self.shown_machine {
             Some(_) => windows_link_notice::is_windows(self.remote.platform().as_deref()),
             None => cfg!(target_os = "windows"),
         };
-        if windows && self.remote.can_create_symlinks() == Some(false) {
+        let notice_to_come = self.remote.can_create_symlinks().is_none()
+            && self.shown_machine.is_none()
+            && self.store.read(cx).skeleton_rows(still::LINK_NOTICE, 0) > 0;
+        if windows && (notice_to_come || self.remote.can_create_symlinks() == Some(false)) {
             let remote_name = self
                 .shown_machine
                 .as_ref()
@@ -1739,6 +1771,11 @@ impl IntegrationsTab {
                 remote_name.as_deref(),
                 cx,
             ) {
+                let notice = if notice_to_come {
+                    waiting_card(p, notice).into_any_element()
+                } else {
+                    notice
+                };
                 blocks.push(PageBlock::section("windowsLinkNotice", notice));
             }
         }
@@ -1746,10 +1783,6 @@ impl IntegrationsTab {
         if self.shown_machine.is_some() {
             for (anchor, element) in self.remote_sections(p, cx) {
                 blocks.push(PageBlock::section(anchor, element));
-            }
-            // What stands above Tools comes with both answers, so it waits for them.
-            if self.managed.reading() || self.remote.unread() {
-                return;
             }
             blocks.extend(
                 self.managed_tools_section(p, cx)
@@ -1772,11 +1805,6 @@ impl IntegrationsTab {
                     self.cli_section(p, status, checking, cx)
                         .map(|element| PageBlock::section("ghostexCli", element)),
                 );
-            }
-            // A skill's row grows by a line for each agent that has it: until that is known, neither
-            // the skills nor what stands under them is drawn.
-            if status.is_none() || self.remote.unread() {
-                return;
             }
             if search.row_visible(section, "bundledAgentSkills") {
                 blocks.extend(

@@ -182,7 +182,7 @@ pub(crate) fn resolve_session_chat_read_state(
         .unwrap_or_default();
     let uses_own_login = project
         .as_ref()
-        .and_then(|project| crate::accounts::launch::provider(project, &session))
+        .and_then(|project| crate::accounts::launch::account_provider(project, &session))
         .is_some_and(|provider| {
             crate::accounts::launch::session_uses_own_login(provider, &session)
         });

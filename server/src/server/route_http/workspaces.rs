@@ -205,6 +205,7 @@ pub(super) async fn route_workspaces_http(
                     let workspace_id = required_workspace(&current, params)?;
                     refuse_other_trackers(params)?;
                     let next = update_workspace_in(&current, &workspace_id, params)?;
+                    crate::accounts::membership::refuse_apart_in_personal(db, &current, &next)?;
                     let workspaces = write_sidebar_workspaces(db, &next)?;
                     if workspaces != current {
                         broadcast_workspaces(&handler_state, db, &workspaces)?;
@@ -234,6 +235,9 @@ pub(super) async fn route_workspaces_http(
                             let current = read_sidebar_workspaces(db)?;
                             let workspace_id = required_workspace(&current, params)?;
                             let next = delete_workspace_in(&current, &workspace_id)?;
+                            crate::accounts::membership::refuse_apart_in_personal(
+                                db, &current, &next,
+                            )?;
                             let workspaces = write_sidebar_workspaces(db, &next)?;
                             if crate::workspaces::workspaces_feature_enabled() {
                                 events.push(json!({"type":"sidebarWorkspacesChanged","sidebarWorkspaces":workspaces}));
@@ -593,7 +597,7 @@ fn queue_workspace_projects(
 /// Callers hold the presentation event sequencer. Nothing is sent while the Workspaces built-in
 /// extension is off: clients then hold no workspaces document, and one frame would bring the tile
 /// back.
-fn broadcast_workspaces(
+pub(crate) fn broadcast_workspaces(
     state: &AppState,
     db: &rusqlite::Connection,
     workspaces: &Value,

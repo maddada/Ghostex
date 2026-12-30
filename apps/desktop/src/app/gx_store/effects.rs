@@ -1,6 +1,6 @@
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use ghostex_gx_core::Effect;
+use ghostex_gx_core::{Effect, MachineId};
 
 use super::host::GxStoreHost;
 use crate::GhostexGpuiApp;
@@ -149,7 +149,17 @@ impl GhostexGpuiApp {
                 self.gx_store_refresh_notification_feed(machine, cx)
             }
             Effect::RefetchInbox { machine } => self.gx_store_refresh_inbox(machine, cx),
-            Effect::AccountMetersChanged { .. } => {
+            Effect::AccountMetersChanged { machine } => {
+                // The agents say whether Grok Build has several accounts there (`grokAccounts`).
+                match machine.remote_id() {
+                    None => self.gx_store_perform_hud_effect(
+                        Effect::RefetchSidebarHud {
+                            machine: MachineId::Local,
+                        },
+                        cx,
+                    ),
+                    Some(machine_id) => self.gx_store_read_remote_sidebar_hud(machine_id, cx),
+                }
                 self.titlebar_accounts_revision = self.titlebar_accounts_revision.wrapping_add(1);
                 self.refresh_titlebar_accounts(cx);
                 self.flow_space_read_accounts(cx);

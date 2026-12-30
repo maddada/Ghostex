@@ -823,6 +823,7 @@ export interface GxserverSidebarWorkspace {
   claudeAccountId?: string;
   claudeAccountIds?: readonly string[];
   codexAccountIds?: readonly string[];
+  grokAccountIds?: readonly string[];
   color: string;
   homeMachineId?: string;
   homeMachineName?: string;

@@ -930,6 +930,7 @@ impl<'a> SidebarMenus<'a> {
             has_other_computers: self.inputs.host.machines.iter().any(|tab| {
                 tab.machine_id != crate::LOCAL_MACHINE_ID && tab.fed && !tab.this_computer
             }),
+            grok_accounts: self.host.grok_accounts(group.group_id),
             now_ms: self.now_ms,
             group_moves,
         }

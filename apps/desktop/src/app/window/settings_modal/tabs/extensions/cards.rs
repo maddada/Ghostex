@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// `.extension-card-grid { gap: 0.625rem }`.
-const GRID_GAP: f32 = 10.0;
+pub(crate) const GRID_GAP: f32 = 10.0;
 /// A card's main row: its icon tile, the name line and one line of description, always this tall
 /// (CDXC:Extensions 2026-11-11 "same height" in `grid_card`).
 pub(crate) const CARD_ROW_HEIGHT: f32 = 40.0;

@@ -835,6 +835,7 @@ fn gxserver_private_paths() -> Vec<String> {
         paths.auth_dir.clone(),
         paths.state_db_file.clone(),
         paths.logs_dir.clone(),
+        crate::accounts::grok_homes::root(&paths),
         paths
             .app_data_dir
             .join(crate::connectors::CONNECTOR_ANSWERS_DIR),

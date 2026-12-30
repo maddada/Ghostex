@@ -37,7 +37,8 @@ pub fn decorate(
             .and_then(Value::as_object)
             .is_none()
         {
-            decorate_quota_wait(object, &quota_wait, now_ms, utc_offset_minutes, clock);
+            let hide = hide_account_emails;
+            decorate_quota_wait(object, &quota_wait, hide, now_ms, utc_offset_minutes, clock);
             return;
         }
     }
@@ -434,9 +435,13 @@ fn decorate_usage_warning(object: &mut Map<String, Value>, hide_account_emails: 
     );
 }
 
+/// `ACTION_MOVE` of server/src/accounts/grok_limit.rs.
+const MOVE_GROK_ACCOUNT: &str = "moveGrokAccount";
+
 fn decorate_quota_wait(
     object: &mut Map<String, Value>,
     wait: &Map<String, Value>,
+    hide_account_emails: bool,
     now_ms: f64,
     utc_offset_minutes: i32,
     clock: ClockFormat,
@@ -481,19 +486,75 @@ fn decorate_quota_wait(
             (title, detail)
         }
     };
+    // Another Grok Build account has room (server/src/accounts/grok_limit.rs): "Use Work" first.
+    let use_other = object
+        .get("actions")
+        .and_then(Value::as_array)
+        .and_then(|actions| actions.iter().find(|one| one["id"] == MOVE_GROK_ACCOUNT))
+        .and_then(|one| one["label"].as_str())
+        .map(|label| match label.strip_prefix("Use ") {
+            Some(account) if hide_account_emails => format!("Use {}", mask_account_text(account)),
+            _ => label.to_string(),
+        })
+        .map(|label| {
+            json!({
+                "id": MOVE_GROK_ACCOUNT,
+                "label": label,
+                "kind": "restartAgent",
+                "primary": true,
+                "answer": { "kind": "restartAgent", "actionId": MOVE_GROK_ACCOUNT },
+            })
+        });
+    object.insert("tone".to_string(), json!("wait"));
+    if let (Some(use_other), true) = (&use_other, mode != "quotaWaiting") {
+        let until = resets_at.map(|at| local_clock_short(at, now_ms, utc_offset_minutes, clock));
+        object.insert("title".to_string(), json!("Grok Build is out of room"));
+        object.insert(
+            "detail".to_string(),
+            json!(match when.as_deref() {
+                Some(when) => format!("Another account has room. This one resets {when}."),
+                None => "Another account has room.".to_string(),
+            }),
+        );
+        let answer = |id: &str, label: String| {
+            json!({
+                "id": id,
+                "label": label,
+                "kind": "restartAgent",
+                "answer": { "kind": "restartAgent", "actionId": id },
+            })
+        };
+        let wait = match until {
+            Some(until) => format!("Wait until {until}"),
+            None => "Wait for reset".to_string(),
+        };
+        object.insert(
+            "actions".to_string(),
+            json!([
+                use_other,
+                answer("waitForQuotaReset", wait),
+                answer(
+                    "dismissUsageLimit",
+                    "Stop, I\u{2019}ll continue it myself".to_string()
+                ),
+            ]),
+        );
+        return;
+    }
     object.insert("title".to_string(), json!(title));
     object.insert("detail".to_string(), json!(detail));
-    object.insert("tone".to_string(), json!("wait"));
     // Rebuild actions cleanly in the exact order:
     // - quotaBlocked: Wait for reset (primary), Switch model, Terminal view (+ Dismiss in renderer)
     // - quotaWaiting: Switch model (primary), Terminal view, Cancel wait (+ Dismiss in renderer)
     let mut actions = Vec::new();
     if mode == "quotaWaiting" {
+        let first = use_other.is_none();
+        actions.extend(use_other);
         actions.push(json!({
             "id": "switchModel",
             "label": "Switch model",
             "kind": "openModelPicker",
-            "primary": true,
+            "primary": first,
             "answer": Value::Null,
         }));
         actions.push(json!({
@@ -691,6 +752,7 @@ pub fn wait_words(
         let provider_label = match provider {
             "claude" => "Claude",
             "codex" => "Codex",
+            "grok" => "Grok Build",
             other => other,
         };
         let action = alternative_action(wait, model.unwrap_or_default(), &name);
@@ -1144,5 +1206,52 @@ mod tests {
         decorate(&mut object, false, NOW, DUBAI, ClockFormat::default());
         assert_eq!(object["title"], "Usage limit reached");
         assert!(object.get("tone").is_none());
+    }
+
+    #[test]
+    fn a_grok_chat_at_its_limit_offers_the_account_with_room() {
+        let card = |hide: bool, mode: &str, actions: Value| {
+            let mut object = json!({
+                "kind": "usageLimit",
+                "title": "Usage limit",
+                "actions": actions,
+                "quotaWait": { "mode": mode, "resetsAt": "2026-10-11T12:30:00Z" },
+            })
+            .as_object()
+            .cloned()
+            .unwrap();
+            decorate(&mut object, hide, NOW, DUBAI, ClockFormat::default());
+            object
+        };
+        let labels = |object: &Map<String, Value>| -> Vec<String> {
+            let actions = object["actions"].as_array().unwrap();
+            let label = |one: &Value| one["label"].as_str().unwrap().to_string();
+            actions.iter().map(label).collect()
+        };
+        let using = |name: &str| {
+            json!([{ "id": "moveGrokAccount", "label": format!("Use {name}"),
+                "kind": "restartAgent" }])
+        };
+        let asked = card(false, "quotaBlocked", using("Work"));
+        assert_eq!(asked["title"], "Grok Build is out of room");
+        let shown = labels(&asked);
+        assert_eq!(shown[0], "Use Work");
+        assert!(shown[1].starts_with("Wait until "));
+        assert_eq!(shown.len(), 3);
+        assert_eq!(asked["actions"][0]["answer"]["actionId"], "moveGrokAccount");
+        // Waiting already, the account stays one press away.
+        assert_eq!(
+            labels(&card(false, "quotaWaiting", using("Work")))[0],
+            "Use Work"
+        );
+        assert!(
+            !labels(&card(true, "quotaBlocked", using("a.person@example.com")))[0]
+                .contains("a.person@example.com")
+        );
+        // With nothing to move to, the card is as before.
+        assert_eq!(
+            labels(&card(false, "quotaBlocked", json!([])))[0],
+            "Wait for reset"
+        );
     }
 }
