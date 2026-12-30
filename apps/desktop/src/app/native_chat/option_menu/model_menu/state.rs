@@ -679,8 +679,13 @@ impl ChatOptionMenuPanel {
             let new_footer = state.footer_start();
             if own_shown {
                 state.cursor.active = selected_row(&state.view);
-                // Enter still sends a level the keys moved.
-                state.cursor.reached = std::mem::take(&mut state.cursor.own_level);
+                // Enter still sends a level the keys moved, unless the list lost the chat's model
+                // (Fetch latest models): the first row is not what was meant then.
+                state.cursor.reached = std::mem::take(&mut state.cursor.own_level)
+                    && state
+                        .rows()
+                        .get(state.cursor.active)
+                        .is_some_and(|row| row["selected"] == true);
             } else if old_fold == Some(state.cursor.active) {
                 state.cursor.active = state.fold_stop().unwrap_or(state.cursor.active);
             } else if old_mode == Some(state.cursor.active) {
