@@ -241,7 +241,7 @@ mod tests {
                     })
                     .as_object()
                     .unwrap(),
-                    true,
+                    false,
                 )
                 .unwrap();
             let started =
