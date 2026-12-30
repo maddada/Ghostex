@@ -3,23 +3,33 @@
 //! header draw the same button.
 
 use gpui::{
-    AnyElement, Hsla, IntoElement, ParentElement as _, Styled as _, canvas, div, point, px,
+    AnyElement, Div, Hsla, IntoElement, ParentElement as _, Styled as _, canvas, div, point, px,
 };
+
+/// The ring's width and its percentage's text size in the desktop header, at 100%.
+pub(crate) const RING: f32 = 14.0;
+pub(crate) const RING_LABEL: f32 = 12.0;
 
 /// The ring's percentage, in a box as wide as "100%" so the button keeps its width (and the
 /// header its layout) whatever the label says, empty while the context use is not known yet.
-pub(crate) fn session_details_ring_label(label: String, color: Hsla, scale: f32) -> AnyElement {
+pub(crate) fn session_details_ring_label(label: String, color: Hsla, scale: f32) -> Div {
     div()
         .flex_shrink_0()
         .min_w(px(30.0 * scale))
-        .text_size(px(12.0 * scale))
+        .text_size(px(RING_LABEL * scale))
         .text_color(color)
         .child(label)
-        .into_any_element()
 }
 
-/// A ring `size` pixels wide, `percent` of it drawn in `ink` over a full `track`.
-pub(crate) fn session_details_ring(percent: f32, track: Hsla, ink: Hsla, size: f32) -> AnyElement {
+/// A ring `size` pixels wide in the middle of `room`, `percent` of it drawn in `ink` over a full
+/// `track`.
+pub(crate) fn session_details_ring(
+    percent: f32,
+    track: Hsla,
+    ink: Hsla,
+    size: f32,
+    room: f32,
+) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -47,7 +57,7 @@ pub(crate) fn session_details_ring(percent: f32, track: Hsla, ink: Hsla, size: f
             }
         },
     )
-    .size(px(size))
+    .size(px(room))
     .flex_shrink_0()
     .into_any_element()
 }
