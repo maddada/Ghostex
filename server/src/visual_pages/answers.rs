@@ -227,6 +227,7 @@ async fn submit_inner(
     let stored = {
         let state_dir = state_dir.clone();
         let id = id.clone();
+        let sent_from = sent_from.clone();
         let answers = answers.clone();
         let autopilot_by = origin
             .is_autopilot()
@@ -365,6 +366,9 @@ async fn submit_inner(
         );
     }
     note_answered(&record, &id, seen_only);
+    if sent_from != id {
+        note_answered(&record, &sent_from, seen_only);
+    }
     // Autopilot answering for the user is not the user replying.
     if !origin.is_autopilot() {
         crate::achievements::note(&state, "first-look");
@@ -438,7 +442,8 @@ async fn submit_inner(
         let (worker, page) = (state.clone(), id.clone());
         tokio::task::spawn_blocking(move || super::change_send::forget_unsent(&worker, &page));
     }
-    refresh_after_answers(state, record, answers, id);
+    let handed_from = (sent_from != id).then_some(sent_from);
+    refresh_after_answers_with_source(state, record, answers, id, handed_from);
     // Existing clients use ok/answeredAt to close the page. deliveryPending describes where
     // "delivered" is an acceptance acknowledgement for those clients.
     let mut response = json!({"ok": true, "answeredAt": answered_at, "queued": wait_for_idle,
@@ -526,12 +531,26 @@ pub(super) fn refresh_after_answers(
     answers: Value,
     id: String,
 ) {
+    refresh_after_answers_with_source(state, record, answers, id, None);
+}
+
+fn refresh_after_answers_with_source(
+    state: Arc<AppState>,
+    record: Value,
+    answers: Value,
+    id: String,
+    handed_from: Option<String>,
+) {
     tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         note_flow_page_seen(&state, &record, &answers);
         settle_linked_done_statuses(&state, &record, &id);
         super::card_pages::settle_answered(&state, &id);
         super::cards::drop_failed_words(&state, &id);
+        if let Some(sent_from) = handed_from.as_deref() {
+            settle_linked_done_statuses(&state, &record, sent_from);
+            super::card_pages::settle_answered(&state, sent_from);
+        }
         delivery::refresh(&state, &record);
         delivery::log_timing(
             &state,
