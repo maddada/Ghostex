@@ -34,6 +34,10 @@ impl GhostexGpuiApp {
             self.bring_back_native_sidebar_fork(&command["message"], cx);
             return;
         }
+        if command["type"] == "command" && command["message"]["type"] == "deleteSession" {
+            self.delete_native_sidebar_chat(&command, cx);
+            return;
+        }
         self.web_run_sidebar_command(command, cx);
     }
 }

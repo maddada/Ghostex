@@ -135,15 +135,14 @@ impl SessionsTabState {
             .find(|session| session["historyId"].as_str() == Some(history_id))
     }
 
-    pub(crate) fn remove_closed(&mut self, history_id: &str) {
-        if let Some(sessions) = &mut self.remote_sessions {
-            sessions.retain(|session| session["historyId"].as_str() != Some(history_id));
-        }
-    }
-
     /// A closed row was restored: it and the older copies it stood for leave the list.
     pub(crate) fn mark_restored(&mut self, session: &Value) {
         self.restored_keys.insert(dedupe_key(session));
+    }
+
+    /// It is a closed one again.
+    pub(crate) fn unmark_restored(&mut self, session: &Value) {
+        self.restored_keys.remove(&dedupe_key(session));
     }
 
     /// CDXC:RemoteMachines 2026-11-21 DECISION:

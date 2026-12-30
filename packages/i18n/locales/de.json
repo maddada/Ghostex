@@ -13180,5 +13180,16 @@
   "~{words} words": "~{words} Wörter",
   "~{words} words · Inheriting default": "~{words} Wörter · Erbt den Standard",
   "~{words} words · {characters} chars": "~{words} Wörter · {characters} Zeichen",
-  " repo. Reviewed and tested by @maddada.": "-Repo. Geprüft und getestet von @maddada."
+  " repo. Reviewed and tested by @maddada.": "-Repo. Geprüft und getestet von @maddada.",
+  "Are you sure?": "Sind Sie sicher?",
+  "Chat deleted": "Chat gelöscht",
+  "Couldn't bring the chat back": "Der Chat konnte nicht zurückgeholt werden",
+  "Couldn't delete the chat": "Der Chat konnte nicht gelöscht werden",
+  "Delete? Its threads stay": "Löschen? Die Threads bleiben",
+  "Deleted {count} chats": "{count} Chats gelöscht",
+  "Deleted “{title}”": "„{title}“ gelöscht",
+  "Stop and delete? Threads stay": "Stoppen und löschen? Threads bleiben",
+  "Stop it and delete?": "Stoppen und löschen?",
+  "This chat was deleted.": "Dieser Chat wurde gelöscht.",
+  "The main coordinator can't be deleted. Close it first.": "Der Hauptkoordinator kann nicht gelöscht werden. Schließen Sie ihn zuerst."
 }

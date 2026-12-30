@@ -760,6 +760,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // (domain/repository/session_find.rs); ids and the rows listSessions would return.
         | "/api/findSessions"
         | "/api/removeSession"
+        | crate::session_delete::DELETE_ENDPOINT
+        | crate::session_delete::UNDO_ENDPOINT
         | "/api/readSessionText"
         /*
         CDXC:PromptSearch 2026-08-20:

@@ -13,6 +13,9 @@ const SENT: &[&str] = &[
     // Settings > Sync, and About's reset (settings_sync/not_seen.rs and http.rs).
     "Settings on your computers would change. Settings > Sync shows what changes before anything does.",
     "It took too long, so nothing was reset, but Sync is off now. Try again, or turn it back on in Settings > Sync.",
+    // Delete of a chat and its Undo (session_delete.rs, server/session_delete_http.rs).
+    "This chat was deleted.",
+    "The main coordinator can't be deleted. Close it first.",
     // Settings > Sync, the import of a settings file (gx-core/src/settings_transfer.rs).
     "This file isn't a Ghostex settings export. Pick a file saved with Export settings.",
     "Skipped {settings}: not in this version of Ghostex.",

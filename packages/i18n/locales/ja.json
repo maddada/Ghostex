@@ -13185,5 +13185,16 @@
   "~{words} words": "約{words}語",
   "~{words} words · Inheriting default": "約{words}語 · デフォルトを継承中",
   "~{words} words · {characters} chars": "約{words}語 · {characters}文字",
-  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。"
+  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。",
+  "Are you sure?": "本当によろしいですか？",
+  "Chat deleted": "チャットを削除しました",
+  "Couldn't bring the chat back": "チャットを元に戻せませんでした",
+  "Couldn't delete the chat": "チャットを削除できませんでした",
+  "Delete? Its threads stay": "削除しますか？スレッドは残ります",
+  "Deleted {count} chats": "{count} 件のチャットを削除しました",
+  "Deleted “{title}”": "「{title}」を削除しました",
+  "Stop and delete? Threads stay": "停止して削除しますか？スレッドは残ります",
+  "Stop it and delete?": "停止して削除しますか？",
+  "This chat was deleted.": "このチャットは削除されました。",
+  "The main coordinator can't be deleted. Close it first.": "メインのコーディネーターは削除できません。先に閉じてください。"
 }

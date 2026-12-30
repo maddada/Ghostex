@@ -1,0 +1,346 @@
+//! The user's Delete of a chat: what is gone at once, what its Undo gives back, and what a restart
+//! in between leaves (crate::session_delete).
+use super::*;
+use crate::server::session_delete_http::{remove, resume, Step};
+use crate::session_delete::{self, UNDO_FOR_MS};
+use rusqlite::params;
+
+struct Home {
+    _temp: tempfile::TempDir,
+    state: Arc<AppState>,
+    project: String,
+}
+
+impl Home {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+        let project = {
+            let db = open_gxserver_database(&state.paths).unwrap();
+            let params = json!({ "name": "Garden", "path": temp.path() });
+            DomainRepository::new(&db, &state.metadata.server_id)
+                .create_project(params.as_object().unwrap())
+                .unwrap()["projectId"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        Self {
+            _temp: temp,
+            state,
+            project,
+        }
+    }
+
+    fn db(&self) -> rusqlite::Connection {
+        open_gxserver_database(&self.state.paths).unwrap()
+    }
+
+    /// A chat whose agent has ended, so nothing here starts or stops a process.
+    fn chat(&self, title: &str, more: Value) -> String {
+        let db = self.db();
+        let mut params = json!({ "agentId": "claude", "kind": "agent", "projectId": self.project,
+            "title": title });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let id = DomainRepository::new(&db, &self.state.metadata.server_id)
+            .create_session(params.as_object().unwrap(), true)
+            .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        db.execute(
+            "UPDATE sessions SET lifecycleState = 'stopped', isPinned = 1, sidebarOrder = 7, lastActiveAt = '2026-12-01T10:00:00.000Z' WHERE sessionId = ?1",
+            [&id],
+        )
+        .unwrap();
+        crate::domain::note_sessions_written();
+        id
+    }
+
+    async fn call(&self, token: &str, path: &str, chat: &str) -> (StatusCode, Value) {
+        let params = json!({ "params": { "projectId": self.project, "sessionId": chat } });
+        let response = route_http(
+            self.state.clone(),
+            rpc_request(path, token, params),
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .await
+        .response;
+        (response.status(), response_json(response).await)
+    }
+
+    async fn delete(&self, chat: &str) -> StatusCode {
+        let token = self.state.auth_token.clone();
+        self.call(&token, session_delete::DELETE_ENDPOINT, chat)
+            .await
+            .0
+    }
+
+    async fn undo(&self, chat: &str) -> StatusCode {
+        let token = self.state.auth_token.clone();
+        self.call(&token, session_delete::UNDO_ENDPOINT, chat)
+            .await
+            .0
+    }
+
+    fn key(&self, chat: &str) -> session_delete::Key {
+        (self.project.clone(), chat.to_string())
+    }
+
+    /// The removal as it runs `after` the delete.
+    fn removal(&self, chat: &str, after: i64) -> Step {
+        let now = chrono::Utc::now().timestamp_millis() + after;
+        remove(&self.state, &self.key(chat), now, 1)
+    }
+
+    /// Every row of the database that names the chat, but the mark.
+    fn rows(&self, chat: &str) -> Vec<String> {
+        let db = self.db();
+        let mut tables: Vec<String> = db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // Counted up for the clients at every change, whatever it is about.
+        tables.retain(|table| !table.starts_with("presentation"));
+        let mut found = Vec::new();
+        for table in tables {
+            let Ok(mut statement) = db.prepare(&format!("SELECT * FROM \"{table}\"")) else {
+                continue;
+            };
+            let columns = statement.column_count();
+            let mut rows = statement.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let text = (0..columns)
+                    .map(|at| format!("{:?}", row.get_ref(at).unwrap()))
+                    .map(|value| readable(&value))
+                    .collect::<Vec<_>>()
+                    .join("|");
+                if text.contains(chat) && !text.contains("sessionDelete:") {
+                    found.push(format!("{table}: {text}"));
+                }
+            }
+        }
+        found
+    }
+
+    fn listed(&self, chat: &str) -> bool {
+        let db = self.db();
+        let server_id = &self.state.metadata.server_id;
+        let sessions = DomainRepository::new(&db, server_id)
+            .list_presentation_sessions()
+            .unwrap();
+        let list = crate::presentation::read_presentation_snapshot(
+            &db, server_id, None, false, false, sessions,
+        )
+        .unwrap();
+        list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|session| session["sessionId"] == chat)
+    }
+
+    fn among_closed_chats(&self, chat: &str) -> bool {
+        crate::presentation::closed_chat_names(&self.db(), &self.state.metadata.server_id, true)
+            .unwrap()
+            .iter()
+            .any(|row| row[1] == chat)
+    }
+
+    /// Everything of a chat that isn't in its own row.
+    fn fill(&self, chat: &str) {
+        let db = self.db();
+        let key = (&self.project, chat);
+        db.execute(
+            "INSERT INTO session_chat_queued_prompts (promptId, projectId, sessionId, position, text, state, createdAt, updatedAt, startupSend, version, paused) VALUES ('waits-' || ?2, ?1, ?2, 0, 'Water the plants', 'queued', '2026-12-01', '2026-12-01', 0, 1, 0)",
+            params![key.0, key.1],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO chat_message_numbers (projectId, sessionId, number, messageId, sentAt, textHash, quote, lineCount, charCount, createdAt) VALUES (?1, ?2, 1, 'm1', 1, 'h', 'hi', 1, 2, '2026-12-01')",
+            params![key.0, key.1],
+        )
+        .unwrap();
+        crate::agents::standing_role::write_standing_role(&db, &self.key(chat), "Gardener", None)
+            .unwrap();
+    }
+}
+
+/// `Text([72, 105])` as the words it holds.
+fn readable(value: &str) -> String {
+    let Some(bytes) = value
+        .strip_prefix("Text([")
+        .and_then(|rest| rest.strip_suffix("])"))
+    else {
+        return value.to_string();
+    };
+    let bytes: Vec<u8> = bytes
+        .split(", ")
+        .filter_map(|byte| byte.parse().ok())
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[tokio::test]
+async fn an_undone_delete_changes_nothing_of_the_chat() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    home.fill(&chat);
+    let before = home.rows(&chat);
+    assert!(home.listed(&chat) && home.among_closed_chats(&chat));
+
+    assert_eq!(home.delete(&chat).await, StatusCode::OK);
+    assert!(!home.listed(&chat) && !home.among_closed_chats(&chat));
+    // Nothing is taken away while Undo runs.
+    assert_eq!(home.rows(&chat), before);
+    assert!(matches!(home.removal(&chat, 0), Step::Again(_)));
+
+    assert_eq!(home.undo(&chat).await, StatusCode::OK);
+    assert!(home.listed(&chat) && home.among_closed_chats(&chat));
+    assert_eq!(home.rows(&chat), before);
+    // The removal that was on its way finds nothing to do.
+    assert_eq!(home.removal(&chat, UNDO_FOR_MS + 1), Step::Over);
+    assert_eq!(home.rows(&chat), before);
+}
+
+#[tokio::test]
+async fn once_undo_is_over_the_chat_is_gone_with_all_that_hangs_off_it() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    let other = home.chat("Tulips", json!({}));
+    home.fill(&chat);
+    assert_eq!(home.delete(&chat).await, StatusCode::OK);
+
+    assert_eq!(home.removal(&chat, UNDO_FOR_MS + 1), Step::Over);
+    assert_eq!(home.rows(&chat), Vec::<String>::new());
+    assert!(!session_delete::is_deleted(&home.project, &chat));
+    assert_eq!(home.undo(&chat).await, StatusCode::NOT_FOUND);
+    assert!(home.listed(&other));
+}
+
+#[tokio::test]
+async fn a_restart_leaves_the_chat_there_or_deleted_never_half() {
+    let home = Home::new();
+    let [back, gone, half, used] = ["Back", "Gone", "Half", "Used"].map(|title| {
+        let chat = home.chat(title, json!({}));
+        home.fill(&chat);
+        chat
+    });
+    let before = home.rows(&back);
+    for chat in [&back, &gone, &half, &used] {
+        assert_eq!(home.delete(chat).await, StatusCode::OK);
+    }
+    // The server stops in the middle of one removal, and an older Ghostex goes on with another.
+    let late = chrono::Utc::now().timestamp_millis() + UNDO_FOR_MS + 1;
+    assert!(session_delete::begin_removal(&home.db(), &home.key(&half), late).unwrap());
+    home.db()
+        .execute(
+            "UPDATE sessions SET lastActiveAt = '2099-01-01T00:00:00.000Z' WHERE sessionId = ?1",
+            [&used],
+        )
+        .unwrap();
+    for chat in [&back, &gone, &half, &used] {
+        session_delete::server_stopped(&home.key(chat));
+    }
+
+    resume(&home.state);
+    for chat in [&back, &gone, &half] {
+        assert!(!home.listed(chat));
+    }
+    assert!(home.listed(&used));
+
+    assert_eq!(home.undo(&back).await, StatusCode::OK);
+    assert_eq!(home.rows(&back), before);
+    // Its removal had begun: it is finished, and no Undo stops it.
+    assert_eq!(home.undo(&half).await, StatusCode::NOT_FOUND);
+    assert_eq!(home.removal(&half, 0), Step::Over);
+    assert_eq!(home.removal(&gone, UNDO_FOR_MS + 1), Step::Over);
+    assert_eq!(home.removal(&used, UNDO_FOR_MS + 1), Step::Over);
+    assert!(home.rows(&half).is_empty() && home.rows(&gone).is_empty());
+    assert!(home.listed(&back) && home.listed(&used));
+}
+
+#[tokio::test]
+async fn an_agent_can_neither_delete_a_chat_nor_undo_it() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    for role in [
+        crate::security::SessionRole::Agent,
+        crate::security::SessionRole::Coordinator,
+    ] {
+        let token = home
+            .state
+            .security
+            .issue_session_token(&home.project, &chat, role, false)
+            .unwrap();
+        for path in [
+            session_delete::DELETE_ENDPOINT,
+            session_delete::UNDO_ENDPOINT,
+        ] {
+            let (status, _) = home.call(&token, path, &chat).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+    assert!(home.listed(&chat));
+}
+
+#[tokio::test]
+async fn a_deleted_coordinator_leaves_its_threads_and_the_main_one_stays() {
+    let home = Home::new();
+    let [main, coordinator, thread] =
+        ["Main", "Second", "Its thread"].map(|title| home.chat(title, json!({})));
+    let db = home.db();
+    for chat in [&main, &coordinator] {
+        crate::coordinators::insert_coordinator(&db, &home.project, chat, "", "").unwrap();
+    }
+    crate::coordinators::link_thread(
+        &db,
+        &home.project,
+        &thread,
+        &home.project,
+        &coordinator,
+        "Dig",
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE sessions SET lifecycleState = 'sleeping' WHERE sessionId IN (?1, ?2)",
+        [&main, &thread],
+    )
+    .unwrap();
+    crate::domain::note_sessions_written();
+    let repository = DomainRepository::new(&db, &home.state.metadata.server_id);
+    let mains = crate::coordinators::main_coordinators(&db, &repository);
+    assert_eq!(mains.get(&home.project), Some(&main));
+
+    assert_eq!(home.delete(&main).await, StatusCode::CONFLICT);
+    assert_eq!(home.delete(&coordinator).await, StatusCode::OK);
+    assert_eq!(home.removal(&coordinator, UNDO_FOR_MS + 1), Step::Over);
+    assert!(home.listed(&main) && home.listed(&thread));
+    let kept = repository.get_session(&home.project, &thread).unwrap();
+    assert_eq!(kept.unwrap()["lifecycleState"], "sleeping");
+}
+
+#[tokio::test]
+async fn nothing_is_done_with_a_deleted_chat_until_undo() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    assert_eq!(home.delete(&chat).await, StatusCode::OK);
+    let token = home.state.auth_token.clone();
+    for path in [
+        "/api/wakeSession",
+        "/api/restorePreviousSession",
+        "/api/removeSession",
+    ] {
+        let (status, body) = home.call(&token, path, &chat).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(body["message"], "This chat was deleted.", "{path}: {body}");
+    }
+    assert_eq!(home.undo(&chat).await, StatusCode::OK);
+    assert!(home.listed(&chat));
+}

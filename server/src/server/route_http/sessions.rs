@@ -874,6 +874,16 @@ pub(super) async fn route_sessions_http(
                 Ok(json!({ "session": session }))
             },
         ).await,
+        crate::session_delete::DELETE_ENDPOINT | crate::session_delete::UNDO_ENDPOINT => {
+            super::super::session_delete_http::handle_session_delete_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/readPresentationSnapshot" => {
             // Fast path for peer `onlySessions` + `sessionsOnly` polls carrying `ifRevision`:
             // when no writer is active, every requested session was repaired within `REPAIR_EVERY`,

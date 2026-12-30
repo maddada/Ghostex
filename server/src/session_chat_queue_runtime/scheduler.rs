@@ -629,6 +629,11 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Delivering;
         }
+        // Deleted: its messages wait as they are until an Undo, or go with it.
+        if crate::session_delete::is_deleted(project_id, session_id) {
+            self.reset_gate(key);
+            return Assessment::Skip;
+        }
         // Hold queued messages (including coordinator thread reports) while a Terminal <-> Native
         // switch is cycling the provider so the scheduler never races a duplicate wake against it.
         // The same while Retry starts a slow agent again, or while a Native rewind is in flight.

@@ -125,6 +125,10 @@ pub struct PresentationCapabilities {
     /// (`/api/draftWorktree`). An older one closes it at once.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub unused_drafts: bool,
+    /// The daemon has `/api/deleteSession` with its Undo (server/src/session_delete.rs). On an
+    /// older one a deleted chat could not come back, so clients offer no Delete there.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub delete_session: bool,
 }
 
 /// One synthetic group per project today (`<projectId>:active`). User-made groups live in

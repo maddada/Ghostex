@@ -51,6 +51,9 @@ fn sidebar_row_to_chat(item: &Value) -> Value {
     if let Some(letter) = item["letter"].as_str() {
         row["letter"] = json!(letter);
     }
+    if let Some(question) = item["confirmLabel"].as_str() {
+        row["confirmLabel"] = json!(question);
+    }
     for flag in ["checked", "disabled", "danger", "confirm", "custom"] {
         if item[flag] == true {
             row[flag] = json!(true);

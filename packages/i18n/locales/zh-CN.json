@@ -13187,5 +13187,16 @@
   "~{words} words": "约 {words} 词",
   "~{words} words · Inheriting default": "约 {words} 词 · 继承默认",
   "~{words} words · {characters} chars": "约 {words} 词 · {characters} 个字符",
-  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。"
+  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。",
+  "Are you sure?": "确定吗？",
+  "Chat deleted": "聊天已删除",
+  "Couldn't bring the chat back": "无法恢复聊天",
+  "Couldn't delete the chat": "无法删除聊天",
+  "Delete? Its threads stay": "删除？其线程会保留",
+  "Deleted {count} chats": "已删除 {count} 个聊天",
+  "Deleted “{title}”": "已删除“{title}”",
+  "Stop and delete? Threads stay": "停止并删除？线程会保留",
+  "Stop it and delete?": "停止并删除？",
+  "This chat was deleted.": "此聊天已删除。",
+  "The main coordinator can't be deleted. Close it first.": "无法删除主协调器。请先关闭它。"
 }

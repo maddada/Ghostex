@@ -1042,6 +1042,9 @@ async fn route_http_unboxed(
     if let Some(error) = crate::coordinator_move::refused(&state, &endpoint.path, &body_json) {
         return domain_error_response(endpoint.path, request_id, error);
     }
+    if let Some(error) = crate::session_delete::refused(&endpoint.path, &body_json) {
+        return domain_error_response(endpoint.path, request_id, error);
+    }
     // Route capabilities and the owner's signed approval for sensitive actions (#495).
     if let Some(response) =
         super::super::security_gates::gate(&state, &caller, &endpoint.path, &request_id, &body_json)

@@ -78,6 +78,17 @@ impl GhostexGpuiApp {
         undone && self.islands_on() && !focused
     }
 
+    /// `session` was deleted and is back by Undo, as the same session: its island goes where it was,
+    /// in every window that had it.
+    pub(crate) fn islands_undeleted(&mut self, session: &SessionKey, cx: &mut Context<Self>) {
+        for app in crate::app::workspace_windows::other_workspace_window_apps(cx.entity_id()) {
+            app.update(cx, |app, cx| {
+                app.islands_put_back(session, session, cx);
+            });
+        }
+        self.islands_put_back(session, session, cx);
+    }
+
     /// Returns whether it has the focus in a lane.
     fn islands_put_back(
         &mut self,
@@ -85,6 +96,10 @@ impl GhostexGpuiApp {
         now: &SessionKey,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Brought back before the strip heard that it was gone.
+        if closed == now && self.islands.contents.id_of(now).is_some() {
+            return false;
+        }
         let Some(stage) = self.islands.stage.clone() else {
             if saved::rename(&mut self.islands.saved, closed, now) {
                 self.persist_shell_layout_state();

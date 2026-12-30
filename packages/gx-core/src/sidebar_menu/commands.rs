@@ -386,6 +386,11 @@ pub(crate) mod message {
         json!({ "type": "closeSession", "sessionId": session_id, "closeSource": "sidebarMenu" })
     }
 
+    /// A row menu's Delete (delete_chat.rs), whose Undo brings the chat back.
+    pub(crate) fn delete_session(session_id: &str) -> Value {
+        json!({ "type": "deleteSession", "sessionId": session_id })
+    }
+
     /// A multi-selection's Close Selected, one per selected row.
     pub(crate) fn close_selected_session(session_id: &str) -> Value {
         json!({ "type": "closeSession", "sessionId": session_id, "closeSource": "multiSelect" })

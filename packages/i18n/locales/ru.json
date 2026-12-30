@@ -13184,5 +13184,16 @@
   "~{words} words": "Слов: ~{words}",
   "~{words} words · Inheriting default": "Слов: ~{words} · Наследует значение по умолчанию",
   "~{words} words · {characters} chars": "Слов: ~{words} · Символов: {characters}",
-  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada."
+  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada.",
+  "Are you sure?": "Точно?",
+  "Chat deleted": "Чат удалён",
+  "Couldn't bring the chat back": "Не удалось вернуть чат",
+  "Couldn't delete the chat": "Не удалось удалить чат",
+  "Delete? Its threads stay": "Удалить? Потоки останутся",
+  "Deleted {count} chats": "Удалено чатов: {count}",
+  "Deleted “{title}”": "Чат «{title}» удалён",
+  "Stop and delete? Threads stay": "Остановить и удалить? Потоки останутся",
+  "Stop it and delete?": "Остановить и удалить?",
+  "This chat was deleted.": "Этот чат удалён.",
+  "The main coordinator can't be deleted. Close it first.": "Главный координатор нельзя удалить. Сначала закройте его."
 }

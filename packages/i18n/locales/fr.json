@@ -13181,5 +13181,16 @@
   "~{words} words": "~{words} mots",
   "~{words} words · Inheriting default": "~{words} mots · Hérite de la valeur par défaut",
   "~{words} words · {characters} chars": "~{words} mots · {characters} caractères",
-  " repo. Reviewed and tested by @maddada.": " (dépôt). Vérifiées et testées par @maddada."
+  " repo. Reviewed and tested by @maddada.": " (dépôt). Vérifiées et testées par @maddada.",
+  "Are you sure?": "Confirmer ?",
+  "Chat deleted": "Chat supprimé",
+  "Couldn't bring the chat back": "Impossible de rétablir le chat",
+  "Couldn't delete the chat": "Impossible de supprimer le chat",
+  "Delete? Its threads stay": "Supprimer ? Ses fils restent",
+  "Deleted {count} chats": "{count} chats supprimés",
+  "Deleted “{title}”": "« {title} » supprimé",
+  "Stop and delete? Threads stay": "Arrêter et supprimer ? Les fils restent",
+  "Stop it and delete?": "L'arrêter et le supprimer ?",
+  "This chat was deleted.": "Ce chat a été supprimé.",
+  "The main coordinator can't be deleted. Close it first.": "Le coordinateur principal ne peut pas être supprimé. Fermez-le d'abord."
 }

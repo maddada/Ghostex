@@ -72,6 +72,7 @@ pub(crate) fn action_item(
         hotkey,
         danger,
         confirm: danger,
+        asking: false,
         disabled,
         separator: false,
     }
@@ -96,6 +97,7 @@ pub(crate) fn separator() -> QuickAccessMenuItem {
         hotkey: String::new(),
         danger: false,
         confirm: false,
+        asking: false,
         disabled: false,
         separator: true,
     }

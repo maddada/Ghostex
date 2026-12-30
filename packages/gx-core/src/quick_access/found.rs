@@ -143,17 +143,60 @@ impl QuickAccessController {
         let Some(history_id) = key.strip_prefix("closed:") else {
             return;
         };
+        let title = self.closed_title(history_id);
         self.leave_list(history_id);
-        self.sessions.remove_closed(history_id);
-        if let Some(session) = parse_history_id(history_id) {
-            if let Some(names) = self.search.names.get_mut(&machine_of(&session)) {
-                names.forget_chat(&session);
-            }
-        }
+        self.set_chat_unlisted(history_id, true);
         effects.push(QuickAccessEffect::Post(json!({
             "historyId": history_id,
+            "title": title,
             "type": "deletePreviousSession",
         })));
+    }
+
+    fn closed_title(&self, history_id: &str) -> String {
+        if let Some(row) = self.sessions.closed_row(history_id) {
+            return super::sessions::card_title(row);
+        }
+        parse_history_id(history_id)
+            .and_then(|session| {
+                let names = self.search.names.get(&machine_of(&session))?;
+                Some(names.chat(&session)?.title.text.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    fn set_chat_unlisted(&mut self, history_id: &str, unlisted: bool) {
+        if let Some(session) = parse_history_id(history_id) {
+            if let Some(names) = self.search.names.get_mut(&machine_of(&session)) {
+                names.set_unlisted(&session, unlisted);
+            }
+        }
+    }
+
+    /// A deleted chat is back, by Undo or because it could not be deleted: its row returns to its
+    /// place.
+    pub(crate) fn chat_is_back(
+        &mut self,
+        history_id: &str,
+        context: &QuickAccessContext<'_>,
+        effects: &mut Vec<QuickAccessEffect>,
+    ) {
+        if !self.search.gone.remove(history_id) {
+            return;
+        }
+        if let Some(row) = self.sessions.closed_row(history_id).cloned() {
+            self.sessions.unmark_restored(&row);
+        }
+        self.set_chat_unlisted(history_id, false);
+        // The list named while it was deleted doesn't have it.
+        self.request_names(context, effects);
+    }
+
+    /// Whether the computer of a closed chat can bring a deleted one back
+    /// (gx-protocol `delete_session`). Search offers no Delete where it can't.
+    fn can_delete(&self, key: &str, context: &QuickAccessContext<'_>) -> bool {
+        (key.strip_prefix("closed:").and_then(parse_history_id))
+            .is_some_and(|session| context.data.deletes_chats.contains(&machine_of(&session)))
     }
 
     /// Enter on a page, Inbox item, work item, Space, GBot, automation or setting.
@@ -280,7 +323,7 @@ impl QuickAccessController {
             false,
             platform,
         ));
-        if closed {
+        if closed && self.can_delete(key, context) {
             menu.push(separator());
             menu.push(action_item(
                 "remove",

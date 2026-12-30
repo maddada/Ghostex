@@ -192,6 +192,11 @@ impl GhostexGpuiApp {
             self.bring_back_native_sidebar_fork(&command["message"], cx);
             return;
         }
+        // Delete, whose toast has an Undo of its own (delete_chat.rs).
+        if command["type"] == "command" && command["message"]["type"] == "deleteSession" {
+            self.delete_native_sidebar_chat(&command, cx);
+            return;
+        }
         // Mark Unread on a session row or multi-selection (Q5425): sets the unseen attention dot
         // locally and reports `markUnread` to the session's daemon.
         if command["type"] == "command" && command["message"]["type"] == "markSessionUnread" {

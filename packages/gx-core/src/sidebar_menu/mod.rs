@@ -22,6 +22,9 @@ mod clone_on;
 mod collection;
 mod commands;
 mod copy;
+mod delete_chat;
+#[cfg(test)]
+mod delete_chat_tests;
 mod group;
 mod header;
 mod host;

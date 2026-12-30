@@ -332,12 +332,18 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                             );
                         }
                     }
-                    let closed_threads = super::coordinator_close::close_threads_with_coordinator(
-                        state,
-                        &db,
-                        &repository,
-                        &(lifecycle.project_id.clone(), lifecycle.session_id.clone()),
-                    );
+                    // A deleted coordinator's threads stay (session_delete_http.rs).
+                    let deleted = params.get("closeSource").and_then(Value::as_str)
+                        == Some(super::session_delete_http::CLOSE_SOURCE);
+                    let closed_threads = match deleted {
+                        true => 0,
+                        false => super::coordinator_close::close_threads_with_coordinator(
+                            state,
+                            &db,
+                            &repository,
+                            &(lifecycle.project_id.clone(), lifecycle.session_id.clone()),
+                        ),
+                    };
                     if closed_threads > 0 {
                         output.result["closedThreads"] = json!(closed_threads);
                     }
