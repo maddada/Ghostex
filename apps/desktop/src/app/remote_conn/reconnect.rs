@@ -6,9 +6,11 @@ use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::helpers::remote::attach::*;
 use crate::app::helpers::remote::config::*;
 use crate::app::helpers::remote::connect::*;
+use crate::app::helpers::remote::kept_port::GpuiRemoteKeptPort;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::model::runtime_state::*;
+use crate::app::remote_conn::beside::OldLink;
 use crate::shared_settings;
 
 impl GhostexGpuiApp {
@@ -48,26 +50,40 @@ impl GhostexGpuiApp {
         if !self.remote_reconnect_admit(&remote_machine_id, automatic) {
             return;
         }
-        let connect_generation =
-            self.next_gpui_remote_gxserver_connect_generation(&remote_machine_id);
+        // Another link beside one that fell silent, which stays until this one answers (beside.rs).
+        let beside = self
+            .gx_store
+            .remote_reconnect
+            .beside(&remote_machine_id)
+            .filter(|_| automatic);
+        // What runs on the link that stays keeps its generation (`give_way_to_link_beside`).
+        let connect_generation = match beside {
+            Some(_) => self
+                .remote_gxserver_connect_generations
+                .get(&remote_machine_id)
+                .copied()
+                .unwrap_or_default(),
+            None => self.next_gpui_remote_gxserver_connect_generation(&remote_machine_id),
+        };
         let settings_snapshot = shared_settings::shared_sidebar_settings_snapshot();
         let config = gpui_remote_machine_config_from_settings(
             settings_snapshot.object(),
             &remote_machine_id,
         );
-        if self
-            .source_code_server_runtime
-            .target
-            .as_ref()
-            .is_some_and(|target| {
-                matches!(
-                    &target.endpoint,
-                    SourceCodeServerRuntimeEndpoint::Remote {
-                        remote_machine_id: runtime_machine_id,
-                        ..
-                    } if runtime_machine_id == &remote_machine_id
-                )
-            })
+        if beside.is_none()
+            && self
+                .source_code_server_runtime
+                .target
+                .as_ref()
+                .is_some_and(|target| {
+                    matches!(
+                        &target.endpoint,
+                        SourceCodeServerRuntimeEndpoint::Remote {
+                            remote_machine_id: runtime_machine_id,
+                            ..
+                        } if runtime_machine_id == &remote_machine_id
+                    )
+                })
         {
             self.refresh_source_code_server_runtime_child(cx);
             // CDXC:CodeEditor 2026-09-23 WHY:
@@ -84,7 +100,9 @@ impl GhostexGpuiApp {
                 self.stop_source_code_server_runtime(cx);
             }
         }
-        self.stop_code_runtime_of(&remote_machine_id, automatic && !install_approved, cx);
+        if beside.is_none() {
+            self.stop_code_runtime_of(&remote_machine_id, automatic && !install_approved, cx);
+        }
         let Some(mut config) = config else {
             self.dispatch_gpui_remote_machine_status(remote_machine_id.as_str(), "invalid", cx);
             self.dispatch_gpui_sidebar_toast(
@@ -103,6 +121,11 @@ impl GhostexGpuiApp {
                 == Some(true);
         config.reinstall_package = reinstalling;
         if automatic && config.disabled {
+            if let Some(number) = beside {
+                self.gx_store
+                    .remote_reconnect
+                    .end_beside(&remote_machine_id, number);
+            }
             self.stop_gpui_remote_gxserver_connection(&remote_machine_id);
             self.dispatch_gpui_remote_machine_status(
                 remote_machine_id.as_str(),
@@ -122,7 +145,7 @@ impl GhostexGpuiApp {
                 .remote_machine_connect_states
                 .get(remote_machine_id.as_str())
                 .is_some_and(|state| gpui_remote_gxserver_status_state_is_broken(state.as_str()));
-        if !silent_retry {
+        if !silent_retry && beside.is_none() {
             self.stop_gpui_remote_gxserver_connection(&remote_machine_id);
             let status_state = if install_approved || reinstalling {
                 "installing"
@@ -173,7 +196,7 @@ impl GhostexGpuiApp {
                         if !in_progress {
                             return false;
                         }
-                        if silent_retry
+                        if (silent_retry || beside.is_some())
                             && matches!(progress.state, GpuiRemoteGxserverConnectState::Connecting)
                         {
                             return true;
@@ -193,12 +216,18 @@ impl GhostexGpuiApp {
         })
         .detach();
         let pairing_machine_id = remote_machine_id.clone();
+        let old_port = beside.and_then(|_| {
+            self.remote_gxserver_connections
+                .get(&remote_machine_id)
+                .map(|connection| connection.local_port)
+        });
         // Run blocking SSH connect on its own OS thread instead of GPUI's shared background
         // executor pool so an unreachable remote computer never starves UI-adjacent background work.
         let (result_tx, result_rx) = futures::channel::oneshot::channel();
         let spawned = std::thread::Builder::new()
             .name("ghostex-remote-connect".into())
             .spawn(move || {
+                let old_link = old_port.map(OldLink::ask);
                 let easy_connect = config.uses_easy_connect();
                 let mut result =
                     gpui_connect_remote_gxserver(config, install_approved, Some(progress_tx));
@@ -216,13 +245,15 @@ impl GhostexGpuiApp {
                         name = saved_machine_name(&pairing_machine_id)
                     );
                 }
-                let _ = result_tx.send(result);
+                let old_link_answered = old_link.is_some_and(OldLink::answered);
+                let _ = result_tx.send((result, old_link_answered));
             })
             .is_ok();
         if !spawned {
             self.finish_gpui_reconnect_remote_machine(
                 remote_machine_id,
                 connect_generation,
+                beside.map(|number| (number, true)),
                 automatic,
                 reinstalling,
                 GpuiRemoteGxserverConnectResult::without_connection(
@@ -234,13 +265,14 @@ impl GhostexGpuiApp {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let Ok(result) = result_rx.await else {
+            let Ok((result, old_link_answered)) = result_rx.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
                 this.finish_gpui_reconnect_remote_machine(
                     remote_machine_id,
                     connect_generation,
+                    beside.map(|number| (number, old_link_answered)),
                     automatic,
                     reinstalling,
                     result,
@@ -255,6 +287,7 @@ impl GhostexGpuiApp {
         &mut self,
         remote_machine_id: String,
         connect_generation: u64,
+        beside: Option<(u64, bool)>,
         automatic: bool,
         reinstalling: bool,
         mut result: GpuiRemoteGxserverConnectResult,
@@ -267,9 +300,28 @@ impl GhostexGpuiApp {
             result.terminate_connection();
             return;
         }
+        if let Some((number, old_link_answered)) = beside
+            && !self.take_link_beside(
+                &remote_machine_id,
+                number,
+                result.state,
+                old_link_answered,
+                cx,
+            )
+        {
+            result.terminate_connection();
+            return;
+        }
         match result.state {
             GpuiRemoteGxserverConnectState::Connected => {
-                if let Some(connection) = result.connection {
+                if let Some(mut connection) = result.connection {
+                    connection.kept_ports = gpui_remote_gxserver_earlier_ports(
+                        &remote_machine_id,
+                        connection.local_port,
+                    )
+                    .into_iter()
+                    .map(|port| GpuiRemoteKeptPort::lead(port, connection.local_port))
+                    .collect();
                     /*
                     Reconnects replace the machine's connection entry. The
                     outgoing connection owns an `ssh -N` tunnel child that
@@ -288,6 +340,7 @@ impl GhostexGpuiApp {
                         remote_machine_id.clone(),
                         cx,
                     );
+                    self.remote_reconnect_learn_door(&remote_machine_id, cx);
                     // Its Ghostex version and update, for the machine tab and Settings > Devices (app_update.rs).
                     self.refresh_remote_app_update(remote_machine_id.clone(), cx);
                     // Its sidebar meters read again now, so cards faded while it was away clear

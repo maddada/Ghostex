@@ -132,6 +132,10 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     /// The way back for the machine's agents to reach this computer (helpers/remote/reverse_tunnel.rs),
     /// opened after connecting (remote_conn/connected_computers.rs).
     pub(crate) reverse_tunnel: Option<crate::app::helpers::GpuiRemoteReverseTunnel>,
+    /// Nothing comes through the tunnel at the moment (remote_conn/beside.rs).
+    pub(crate) silent: bool,
+    /// The addresses of the tunnels this one replaced, leading here (helpers/remote/kept_port.rs).
+    pub(crate) kept_ports: Vec<crate::app::helpers::remote::kept_port::GpuiRemoteKeptPort>,
     /// Process-wide reservation of `local_port`, kept after `child`/`forward` so drop releases the
     /// port only after the tunnel listener is gone.
     pub(crate) port_guard: Option<crate::app::helpers::GpuiRemoteTunnelPortGuard>,
@@ -154,6 +158,7 @@ impl GpuiRemoteGxserverConnection {
             cancel.store(true, Ordering::SeqCst);
         }
         crate::app::helpers::gpui_remote_drop_kept_connections(self.local_port);
+        self.kept_ports.clear();
         if let Some(mut child) = self.child.take() {
             gpui_forget_remote_tunnel(child.id());
             let _ = child.kill();
@@ -190,6 +195,12 @@ pub(crate) struct GpuiRemoteGxserverRequestTarget {
 /// the tunnel's liveness check: its failure is what tears a dead tunnel down.
 pub(crate) enum GpuiRemoteGxserverPresentationStreamMessage {
     Failed,
+    /// The tunnel works, but no gxserver has answered behind it for a while.
+    ServerStaysAway,
+    /// Nothing comes through the tunnel at the moment.
+    Silent,
+    /// Something came through it again.
+    Answers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
