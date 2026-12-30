@@ -134,6 +134,7 @@ impl GhostexGpuiApp {
             })
             .when_some(crown_tooltip, |identity, tooltip| {
                 let scale = appearance.scale;
+                let tooltip = ghostex_i18n::tr(&tooltip).to_string();
                 identity.managed_discrete_tooltip_with_placement(
                     tooltip_span.placement(),
                     appearance.tooltip_delay,

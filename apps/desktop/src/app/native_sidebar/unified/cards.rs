@@ -597,7 +597,7 @@ impl GhostexGpuiApp {
             self.session_computer_name(session)
                 .map(|name| format!("On {name}")),
             card.row.menu_facts.branch.clone(),
-            from_ghostex_ai.then(|| "Opened by Ghostex AI".to_string()),
+            from_ghostex_ai.then(|| ghostex_i18n::tr("Opened by Ghostex AI").to_string()),
         ]
         .into_iter()
         .flatten()
