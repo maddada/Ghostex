@@ -19,8 +19,8 @@ use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
-    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, done_words, offered,
-    sweep_count,
+    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, done_words, merge_picks,
+    offered, sweep_count,
 };
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
@@ -527,7 +527,11 @@ fn sweep_rows<'a>(
         let count = (projects.clone())
             .map(|project| sweep_count(project, sweep))
             .sum();
-        row(label, icon, &sweep.hint(count), sweep_command(sweep))
+        let mut command = sweep_command(sweep);
+        if sweep == InboxSweep::MergePings {
+            command["picks"] = projects.clone().flat_map(merge_picks).collect();
+        }
+        row(label, icon, &sweep.hint(count), command)
     });
     read.into_iter().chain(sweeps).collect()
 }
@@ -892,7 +896,8 @@ impl GhostexGpuiApp {
                 if op == "readPings" {
                     self.gx_store_read_inbox_pings(project, cx);
                 } else if let Some(sweep) = InboxSweep::named(text(command, "sweep")) {
-                    self.gx_store_sweep_inbox(sweep, project, cx);
+                    let picks = command["picks"].as_array().map_or(&[][..], Vec::as_slice);
+                    self.gx_store_sweep_inbox(sweep, project, picks, cx);
                 }
             }
             "snoozeAll" => {

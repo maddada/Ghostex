@@ -207,6 +207,25 @@ pub(crate) fn sweep_count(project: &InboxProject, sweep: InboxSweep) -> usize {
         .count()
 }
 
+/// The pings of `project` that Merge everything counted: its press takes these and no others, so one
+/// that comes while the ⋯ is open, or asks for something else by then, waits for its own yes.
+pub(crate) fn merge_picks(project: &InboxProject) -> Vec<Value> {
+    (project.pings.iter())
+        .filter(|row| InboxSweep::MergePings.command(row).is_some())
+        .map(|row| pick_of(project, row))
+        .collect()
+}
+
+fn pick_of(project: &InboxProject, row: &Value) -> Value {
+    json!([
+        project.machine.remote_id(),
+        project.project_id,
+        row["sessionId"],
+        row["id"],
+        row["offer"],
+    ])
+}
+
 /// Whether Mark all pings as read would do anything. An older gxserver cannot be asked.
 pub(crate) fn can_read_pings(project: &InboxProject) -> bool {
     project.marks_pings_read && project.unread > 0
@@ -219,11 +238,13 @@ fn is(project: &InboxProject, of: &Option<(MachineId, String)>) -> bool {
 
 impl GhostexGpuiApp {
     /// Takes what `sweep` is for out of the list, of `project` (its computer and id) or of all the
-    /// projects shown, behind one Undo.
+    /// projects shown, behind one Undo. Merge everything takes the `picks` it counted
+    /// ([`merge_picks`]).
     pub(crate) fn gx_store_sweep_inbox(
         &mut self,
         sweep: InboxSweep,
         project: Option<(MachineId, String)>,
+        picks: &[Value],
         cx: &mut gpui::Context<Self>,
     ) {
         let list = self.gx_store.inbox.list();
@@ -231,6 +252,9 @@ impl GhostexGpuiApp {
         let mut picked = Vec::new();
         for shown in list.shown().filter(|shown| is(shown, &project)) {
             for row in sweep.rows(shown) {
+                if sweep == InboxSweep::MergePings && !picks.contains(&pick_of(shown, row)) {
+                    continue;
+                }
                 if sweep == InboxSweep::DismissPings && row["kind"] != "savedAnswer" {
                     pings.add(row);
                 }
@@ -251,6 +275,9 @@ impl GhostexGpuiApp {
             },
             _ => sweep.words(picked.len()),
         };
+        if picked.is_empty() && sweep == InboxSweep::MergePings {
+            return;
+        }
         self.gx_store_take_many(sweep, picked, words, cx);
     }
 

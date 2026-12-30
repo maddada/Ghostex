@@ -142,7 +142,7 @@ fn is_open(link: &str) -> bool {
 /// they may merge in, and with no failing checks or changes asked for, which its agent has to see to
 /// first. `None` while that is not known: after a start, only what was kept of the last read is, and
 /// a pull request read alone doesn't say who may merge it.
-fn is_ready(link: &str) -> Option<bool> {
+pub(super) fn is_ready(link: &str) -> Option<bool> {
     let info = crate::work_mode::cached_work_pull_request("", link)?;
     let pr = crate::coordinators::item_pr(link)?;
     let ready = pr["state"]
@@ -155,14 +155,6 @@ fn is_ready(link: &str) -> Option<bool> {
     } else {
         Some(false)
     }
-}
-
-/// The pull requests of `note` a Merge is for.
-pub(super) fn ready_pull_requests(note: &StatusNote) -> Vec<String> {
-    (note.pull_requests.iter())
-        .filter(|link| is_ready(link) == Some(true))
-        .cloned()
-        .collect()
 }
 
 /// Whether a pull request the status links has not been read yet, so it may still move to Review.

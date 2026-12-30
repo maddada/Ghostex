@@ -333,8 +333,12 @@ pub fn answered_rows(
                 // A to-do's open row is a checkbox (`row_mark`), with or without answers.
                 "askKind": "todo",
                 // Back under Pings (or Blocked, for one that holds its thread), unread
-                // (`reopen`).
-                "markUnread": { "type": "markInboxUnread", "todoTag": tag },
+                // (`reopen`). Not one whose agent was told to merge (gxserver `merge_asks.rs`).
+                "markUnread": if item["staysDone"] == true {
+                    Value::Null
+                } else {
+                    json!({ "type": "markInboxUnread", "todoTag": tag })
+                },
                 // Its read-only view says "Dismissed 5m ago" where an answer's says "Answered".
                 "settledWord": if dismissed { "Dismissed" } else { "" },
                 "title": text(item, "title"),

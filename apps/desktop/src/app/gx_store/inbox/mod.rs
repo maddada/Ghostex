@@ -32,7 +32,7 @@ use web_time::{Duration, Instant};
 
 pub(crate) use asked::PageAsk;
 pub(crate) use clear_all::{
-    InboxSweep, can_read_pings, can_sweep, offered, queued_in, sweep_count,
+    InboxSweep, can_read_pings, can_sweep, merge_picks, offered, queued_in, sweep_count,
 };
 pub(crate) use on_record::{
     can_be_undone as inbox_answer_can_be_undone, chat_opened as inbox_chat_opened,

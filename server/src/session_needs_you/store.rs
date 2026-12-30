@@ -404,7 +404,7 @@ const SEEN_STATUSES_KEEP: usize = 20;
 const MAX_STATUS_DETAIL_CHARS: usize = 4_000;
 
 /// When `at` was, and never for what is no time.
-fn at_ms(at: &str) -> i64 {
+pub(super) fn at_ms(at: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(at).map_or(i64::MIN, |at| at.timestamp_millis())
 }
 
@@ -680,11 +680,14 @@ impl NeedsYouRecord {
         .as_ref()
     }
 
-    /// Whether a merge question stands in for status `id`, open or answered (merge_asks.rs).
-    fn is_asked(&self, id: &str) -> bool {
-        let open = self.open.iter().map(|item| &item.merge);
-        let settled = self.settled.iter().map(|item| &item.merge);
-        (open.chain(settled).flatten()).any(|ask| ask.status == id)
+    /// Whether a merge question stands in for the status, open or, once the user is done with both,
+    /// answered (merge_asks.rs).
+    fn is_asked(&self, note: &StatusNote) -> bool {
+        let open = self.open.iter().filter_map(|item| item.merge.as_ref());
+        let settled = (self.settled.iter())
+            .filter(|_| !note.seen_at.is_empty())
+            .filter_map(|item| item.merge.as_ref());
+        open.chain(settled).any(|ask| ask.status == note.id)
     }
 
     /// Snoozes an open to-do until `until` (RFC3339), or clears its snooze when `None`.
@@ -1207,12 +1210,16 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             if !item.answer_details.is_empty() {
                 value["answerDetails"] = json!(item.answer_details);
             }
+            // Recent offers no Mark as unread for it.
+            if super::merge_asks::stays_done(item) {
+                value["staysDone"] = json!(true);
+            }
             value
         }).collect::<Vec<_>>(),
         // To-do style statuses (`StatusNote`), unseen and recently seen: the Inbox's Statuses
         // section and Recent (gx-chat-core extras/inbox_statuses.rs). A key of its own, so an
         // older client, which reads `items` only, never shows one as an ask.
-        "statuses": record.statuses.iter().filter(|note| !note.is_held() && !record.is_asked(&note.id)).map(|note| {
+        "statuses": record.statuses.iter().filter(|note| !note.is_held() && !record.is_asked(note)).map(|note| {
             let mut value = json!({
                 "id": note.id,
                 "title": note.title,

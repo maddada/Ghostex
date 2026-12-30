@@ -753,6 +753,10 @@ pub(crate) fn handle_needs_you_request_with_window(
                 Ok((record, note))
             })?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
+            drop(_lock);
+            if !note.pull_requests.is_empty() {
+                super::merge_asks::alert(state, repository, &owner);
+            }
             if !note.review_why.is_empty() {
                 crate::achievements::note(state, "for-your-eyes");
             }
@@ -1495,6 +1499,10 @@ pub(crate) fn add_auto_status_note_with_extras(
     .ok()??;
     let (record, note) = written;
     changed(state, db, repository, project_id, session_id, &record);
+    drop(_lock);
+    if !extras.links.is_empty() {
+        super::merge_asks::alert(state, repository, &owner);
+    }
     if kind == "suggestion" && extras.rating.is_empty() {
         super::suggestion_rater::soon();
     }
@@ -1884,6 +1892,14 @@ pub(crate) fn route_board_answer(
                     "Only the user can take back their answer about their limit resets.",
                 ));
             }
+            if record
+                .settled_of(&tag)
+                .is_some_and(super::merge_asks::stays_done)
+            {
+                return Err(bad(
+                    ghostex_gx_chat_core::extras::inbox_hints::STAYS_ANSWERED,
+                ));
+            }
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
             if restored {
@@ -1897,6 +1913,11 @@ pub(crate) fn route_board_answer(
                     .map_err(bad)?;
                 record.set_snoozed(&tag, Some(store::snooze_end_iso(back)));
                 crate::session_snoozed_waits::wake_at(&project_id, &session_id, back);
+            }
+            // Its pull request may have been merged, or be asked about elsewhere, since.
+            if restored && record.merge_of(&tag).is_some() {
+                let key = (project_id.clone(), session_id.clone());
+                super::merge_asks::settle(db, &key, &mut record);
             }
             if restored {
                 store::write(db, &project_id, &session_id, &record)?;
@@ -2017,7 +2038,8 @@ pub(crate) fn route_board_answer(
         super::review::send(job);
         // The agent hears it in gxserver's own words (merge_asks.rs), so the clients send none, and
         // one from a phone app that still does (11.2.1) is dropped.
-        crate::coordinators::record_forwarded_ask_echo(&coord_key, "", &tag, &words);
+        let echo = ghostex_gx_protocol::answer_with_note(&words, &note);
+        crate::coordinators::record_forwarded_ask_echo(&coord_key, "", &tag, &echo);
         return Ok(Some(json!({
             "item": tag,
             "answered": words,
