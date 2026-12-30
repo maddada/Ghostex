@@ -794,11 +794,9 @@ impl NativeChatView {
         // extras/dock_stack.rs), the one bar above the box.
         let card_above_box = working_card.is_some();
         // The last transcript row's own gap is the space above the card (working_card.rs), when
-        // the working card, or the Inbox's activity line, is the top element in the stack.
-        footer = footer.when(
-            (card_above_box || dock.is_some()) && errors.is_empty(),
-            |this| this.pt_0(),
-        );
+        // the working card is the top element in the stack. The activity line has no edge of its
+        // own, so it keeps the stack's space above it, or scrolled rows would touch its words.
+        footer = footer.when(card_above_box && errors.is_empty(), |this| this.pt_0());
         // The working card joins the stack under the dock (below), so it can sit between the dock
         // and the box.
         let mut working_card = working_card;
