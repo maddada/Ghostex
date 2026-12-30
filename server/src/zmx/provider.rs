@@ -720,6 +720,17 @@ pub(crate) fn start_session_provider_with_observed_state(
                 reason,
                 false,
             );
+        } else if !crate::acp::channel::runs_elsewhere(&probed_session)
+            && !crate::agents::session_is_draft(&probed_session)
+        {
+            // The chat waits for a Native agent this start did not bring: watched like one that
+            // never came up, so it ends in the card with Try again, not in Starting for good.
+            crate::acp::startup_error::clear(&lifecycle.project_id, &lifecycle.session_id);
+            crate::acp::startup_error::note_host_launch(
+                &lifecycle.project_id,
+                &lifecycle.session_id,
+                &crate::acp::session_acp_family(&probed_session).unwrap_or_default(),
+            );
         }
     }
     let mut output = json!({

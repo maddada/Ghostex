@@ -1303,7 +1303,7 @@ pub(crate) const AGENT_OWNED_LAUNCH_KEYS: [&str; 6] = [
 /// What a started conversation adds to a draft's keys: everything on the row that is about the
 /// agent having it, not about the chat. A chat that changes its agent sets these aside
 /// (joined_chat/switch.rs), so a new runtime setting an agent writes about itself belongs here.
-const STARTED_AGENT_RUNTIME_KEYS: [&str; 36] = [
+const STARTED_AGENT_RUNTIME_KEYS: [&str; 38] = [
     "accountSwitchAttempt",
     "accountSwitchQueued",
     "accountSuppressedUsageNotice",
@@ -1340,6 +1340,10 @@ const STARTED_AGENT_RUNTIME_KEYS: [&str; 36] = [
     "importedHandoverPath",
     "importedReadOnly",
     "importedFrom",
+    // Where a conversation found outside Ghostex lives: kept, the next agent was started
+    // Terminal-based in that folder (GitHub #3522, joined_chat/outside_mark.rs).
+    "externalSession",
+    "externalAgentHome",
 ];
 
 /// Whether a runtime setting belongs to the agent that has a chat rather than to the chat.

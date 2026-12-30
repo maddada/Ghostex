@@ -2208,15 +2208,23 @@ impl SwitchWait {
 /// cannot run inside Ghostex's local `acp-host` wrapper (`resume_plan.rs` bypasses `acp-host` for
 /// these, so flipping `nonCliMode` would leave them unusable).
 fn session_ineligible_reason(session: &Value) -> Option<&'static str> {
+    elsewhere_reason(session).or_else(|| {
+        (session
+            .pointer("/runtimeSettings/externalSession")
+            .and_then(Value::as_bool)
+            == Some(true))
+        .then_some("Native mode is not available for externally attached chats.")
+    })
+}
+
+/// Whether `session`'s agent runs in a box or in Claude's cloud, not in its terminal here.
+pub(crate) fn runs_elsewhere(session: &Value) -> bool {
+    elsewhere_reason(session).is_some()
+}
+
+fn elsewhere_reason(session: &Value) -> Option<&'static str> {
     if crate::agentbox::is_agentbox_session(session) {
         return Some("Native mode is not available for chats running in a box.");
-    }
-    if session
-        .pointer("/runtimeSettings/externalSession")
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        return Some("Native mode is not available for externally attached chats.");
     }
     if session
         .pointer("/runtimeSettings/claudeCloud")
