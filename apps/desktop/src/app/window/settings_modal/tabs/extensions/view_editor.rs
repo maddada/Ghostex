@@ -698,7 +698,8 @@ impl ExtensionsTab {
                 .iter()
                 .any(|candidate| candidate.section_key == *section && candidate.space_id == *space)
             {
-                options.push((section.clone(), space.clone(), "Unavailable space".into()));
+                let name = ghostex_i18n::tr("Unavailable space").to_string();
+                options.push((section.clone(), space.clone(), name));
             }
         }
         let control = if options.is_empty() {

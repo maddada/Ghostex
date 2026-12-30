@@ -6,7 +6,7 @@
 //! The links themselves: CDXC:Sidebar 2026-11-22 DECISION in packages/gx-core/src/custom_links.rs.
 //! SEE-ALSO: apps/desktop/src/app/custom_link_modal_lifecycle.rs (open, save), apps/desktop/src/bin/native_modal_demo/custom_links.rs (the preview).
 use super::native_modal_kit::*;
-use super::space_editor_modal::{SPACE_EDITOR_ICONS, command_score};
+use super::space_editor_modal::{SPACE_EDITOR_ICONS, command_score, words_score};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Image,
@@ -86,12 +86,12 @@ fn custom_link_icon_asset(icon: &str) -> SharedString {
 
 fn custom_link_icon_label(icon: Option<&str>) -> &'static str {
     let Some(icon) = icon else {
-        return SITE_ICON_LABEL;
+        return ghostex_i18n::tr(SITE_ICON_LABEL);
     };
     SPACE_EDITOR_ICONS
         .iter()
         .find(|entry| entry.id == icon)
-        .map_or(SITE_ICON_LABEL, |entry| entry.label)
+        .map_or_else(|| ghostex_i18n::tr(SITE_ICON_LABEL), |entry| entry.shown())
 }
 
 pub(crate) struct GpuiCustomLinkModalWindow {
@@ -270,12 +270,12 @@ impl GpuiCustomLinkModalWindow {
         if query.is_empty() {
             return (true, (0..SPACE_EDITOR_ICONS.len()).collect());
         }
-        let show_site_default = command_score("Site icon default favicon globe", query) > 0.0;
+        let show_site_default = words_score("Site icon default favicon globe", query) > 0.0;
         let mut scored: Vec<(usize, f64)> = SPACE_EDITOR_ICONS
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
-                let score = command_score(entry.label, query).max(command_score(entry.id, query));
+                let score = entry.score(query).max(command_score(entry.id, query));
                 (score > 0.0).then_some((index, score))
             })
             .collect();
@@ -317,7 +317,7 @@ impl GpuiCustomLinkModalWindow {
                 div()
                     .id("custom-link-icon-site-default")
                     .role(gpui::Role::Button)
-                    .aria_label(SITE_ICON_LABEL)
+                    .aria_label(ghostex_i18n::tr(SITE_ICON_LABEL))
                     .aria_selected(selected)
                     .size(px(34.0))
                     .flex_shrink_0()
@@ -348,7 +348,7 @@ impl GpuiCustomLinkModalWindow {
                 div()
                     .id(SharedString::from(format!("custom-link-icon-{icon_id}")))
                     .role(gpui::Role::Button)
-                    .aria_label(entry.label)
+                    .aria_label(entry.shown())
                     .aria_selected(selected)
                     .size(px(34.0))
                     .flex_shrink_0()

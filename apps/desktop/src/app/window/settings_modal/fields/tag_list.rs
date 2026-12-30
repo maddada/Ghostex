@@ -8,7 +8,7 @@
 //! written straight through (`updateCustomSessionTags`), never through the settings draft
 //! (CDXC:Sessions 2026-09-11 WHY in packages/core-ui/settings-modal.tsx (deleted 2026-10-01)).
 use super::super::super::native_modal_kit::*;
-use super::super::super::space_editor_modal::{SPACE_EDITOR_ICONS, command_score};
+use super::super::super::space_editor_modal::SPACE_EDITOR_ICONS;
 use super::super::catalog::{module, settings_catalog};
 use super::super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::controls::{ButtonVariant, settings_button, settings_icon_button, switch_control};
@@ -639,7 +639,7 @@ fn icon_results(query: &str) -> Vec<usize> {
     let mut scored: Vec<(usize, f64)> = SPACE_EDITOR_ICONS
         .iter()
         .enumerate()
-        .map(|(index, icon)| (index, command_score(icon.label, query)))
+        .map(|(index, icon)| (index, icon.score(query)))
         .filter(|(_, score)| *score > 0.0)
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -896,7 +896,7 @@ fn icon_picker_popover<V: SettingsPage>(
                     .size(px(16.0))
                     .text_color(hsla(p.foreground)),
             )
-            .child(icon.label)
+            .child(icon.shown())
     });
     let search_results = results.clone();
     let list: AnyElement = if results.is_empty() {

@@ -221,13 +221,22 @@ impl SearchableList {
 /// cmdk's filter: every item while the query is empty, otherwise the items whose value scores
 /// above zero, best score first (stable).
 pub(crate) fn filter_by_score(values: &[String], query: &str) -> Vec<usize> {
+    filter_scored(values.len(), query, |index, query| {
+        command_score(&values[index], query)
+    })
+}
+
+/// [`filter_by_score`] of `count` items, with how well each fits the query.
+pub(crate) fn filter_scored(
+    count: usize,
+    query: &str,
+    score: impl Fn(usize, &str) -> f64,
+) -> Vec<usize> {
     if query.trim().is_empty() {
-        return (0..values.len()).collect();
+        return (0..count).collect();
     }
-    let mut scored: Vec<(usize, f64)> = values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| (index, command_score(value, query)))
+    let mut scored: Vec<(usize, f64)> = (0..count)
+        .map(|index| (index, score(index, query)))
         .filter(|(_, score)| *score > 0.0)
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));

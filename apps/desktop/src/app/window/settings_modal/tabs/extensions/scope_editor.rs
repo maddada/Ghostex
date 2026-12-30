@@ -30,6 +30,25 @@ pub(crate) struct ScopeOption {
     pub(crate) is_space: bool,
     pub(crate) label: String,
     pub(crate) hint: Option<String>,
+    /// The label and hint in English when they are words of ours: the search finds both.
+    english: String,
+}
+
+/// A Space or project a saved rule names that the sidebar no longer has.
+fn gone_option(id: String, is_space: bool) -> ScopeOption {
+    let label = if is_space {
+        "Unavailable space"
+    } else {
+        "Unavailable project"
+    };
+    let hint = "No longer in the sidebar";
+    ScopeOption {
+        id,
+        is_space,
+        label: ghostex_i18n::tr(label).to_string(),
+        hint: Some(ghostex_i18n::tr(hint).to_string()),
+        english: format!("{label} {hint}"),
+    }
 }
 
 fn space_option_id(key: &str) -> String {
@@ -193,6 +212,7 @@ fn scope_options(
             is_space: true,
             label: space.name.clone(),
             hint: None,
+            english: String::new(),
         })
         .collect();
     for (key, _) in &scope.spaces {
@@ -204,12 +224,7 @@ fn scope_options(
         {
             continue;
         }
-        space_options.push(ScopeOption {
-            id: space_option_id(key),
-            is_space: true,
-            label: "Unavailable space".into(),
-            hint: Some("No longer in the sidebar".into()),
-        });
+        space_options.push(gone_option(space_option_id(key), true));
     }
     let mut project_options: Vec<ScopeOption> = projects
         .iter()
@@ -218,18 +233,14 @@ fn scope_options(
             is_space: false,
             label: project.name.clone(),
             hint: (!project.path.is_empty()).then(|| project.path.clone()),
+            english: String::new(),
         })
         .collect();
     for (id, _) in &scope.projects {
         if projects.iter().any(|project| project.project_id == *id) {
             continue;
         }
-        project_options.push(ScopeOption {
-            id: project_option_id(id),
-            is_space: false,
-            label: "Unavailable project".into(),
-            hint: Some("No longer in the sidebar".into()),
-        });
+        project_options.push(gone_option(project_option_id(id), false));
     }
     (space_options, project_options)
 }
@@ -786,9 +797,10 @@ impl ExtensionsTab {
             .iter()
             .filter(|option| {
                 format!(
-                    "{} {}",
+                    "{} {} {}",
                     option.label,
-                    option.hint.clone().unwrap_or_default()
+                    option.hint.clone().unwrap_or_default(),
+                    option.english
                 )
                 .to_lowercase()
                 .contains(&query)
