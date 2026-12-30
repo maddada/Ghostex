@@ -151,19 +151,26 @@ pub(crate) fn read_sidebar_pinned() -> bool {
 }
 
 /// Moves the Docs page's newer browser-era state into the native database, once, before native
-/// Docs first reads it (`import_docs_browser_state`).
+/// Docs first reads it (`import_docs_browser_state`). Safe to call from background threads.
 pub(crate) fn import_browser_state_once() {
-    let profile = std::env::var_os("GHOSTEX_GPUI_CEF_CACHE_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| crate::shared_settings::ghostex_storage_paths().cef_cache_dir())
-        .join("Default");
-    let result = crate::app::gx_store::with_write_connection(|connection| {
-        ghostex_client_storage::import_docs_browser_state(connection, &profile).map_err(|error| {
-            eprintln!("[ghostex-gpui] Could not move the Docs page's saved state: {error:#}");
-            "import"
-        })
+    static IMPORT_ONCE: std::sync::Once = std::sync::Once::new();
+    IMPORT_ONCE.call_once(|| {
+        let profile = std::env::var_os("GHOSTEX_GPUI_CEF_CACHE_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| crate::shared_settings::ghostex_storage_paths().cef_cache_dir())
+            .join("Default");
+        let result = crate::app::gx_store::with_write_connection(|connection| {
+            ghostex_client_storage::import_docs_browser_state(connection, &profile).map_err(
+                |error| {
+                    eprintln!(
+                        "[ghostex-gpui] Could not move the Docs page's saved state: {error:#}"
+                    );
+                    "import"
+                },
+            )
+        });
+        let _ = result;
     });
-    let _ = result;
 }
 
 /// The formatting bar's remembered fold; open unless the user folded it.
@@ -185,8 +192,54 @@ pub(crate) fn read_word_wrap() -> bool {
 }
 
 impl GhostexGpuiApp {
+    /// Imports legacy browser-era Docs state once and loads the app-wide Docs toggles off the UI
+    /// thread so first opening Files never stalls `Render::render`.
+    pub(crate) fn native_docs_load_preferences(&mut self, cx: &mut Context<Self>) {
+        if self.native_docs.prefs_loaded {
+            return;
+        }
+        self.native_docs.prefs_loaded = true;
+        cx.spawn(async move |this, cx| {
+            let (sidebar_pinned, format_bar_collapsed, word_wrap) = cx
+                .background_executor()
+                .spawn(async move {
+                    import_browser_state_once();
+                    (
+                        read_sidebar_pinned(),
+                        read_format_bar_collapsed(),
+                        read_word_wrap(),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let mut changed = false;
+                if !this.native_docs.sidebar_pinned_touched
+                    && this.native_docs.sidebar_pinned != sidebar_pinned
+                {
+                    this.native_docs.sidebar_pinned = sidebar_pinned;
+                    changed = true;
+                }
+                if !this.native_docs.format_bar_collapsed_touched
+                    && this.native_docs.format_bar_collapsed != format_bar_collapsed
+                {
+                    this.native_docs.format_bar_collapsed = format_bar_collapsed;
+                    changed = true;
+                }
+                if !this.native_docs.word_wrap_touched && this.native_docs.word_wrap != word_wrap {
+                    this.native_docs.word_wrap = word_wrap;
+                    changed = true;
+                }
+                if changed {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Writes the wrap toggle.
     pub(crate) fn native_docs_persist_word_wrap(&mut self, cx: &mut Context<Self>) {
+        self.native_docs.word_wrap_touched = true;
         let wrap = self.native_docs.word_wrap;
         cx.background_executor()
             .spawn(async move {
@@ -200,6 +253,7 @@ impl GhostexGpuiApp {
 
     /// Writes the formatting bar's fold.
     pub(crate) fn native_docs_persist_format_bar(&mut self, cx: &mut Context<Self>) {
+        self.native_docs.format_bar_collapsed_touched = true;
         let collapsed = self.native_docs.format_bar_collapsed;
         cx.background_executor()
             .spawn(async move {
@@ -218,35 +272,60 @@ impl GhostexGpuiApp {
             .map(|project| project.project_id.clone())
     }
 
-    /// Reopens the files that were open when Docs last closed, with their drafts.
+    /// Reopens the files that were open when Docs last closed, with their drafts, reading client
+    /// storage off the UI thread so switching projects never blocks the main thread on SQLite.
     pub(crate) fn native_docs_restore_open_files(&mut self, cx: &mut Context<Self>) {
         let Some(project_id) = self.native_docs_project_id() else {
             return;
         };
-        self.native_docs.drafts = read_drafts(&project_id);
-        let open = read_open_files(&project_id);
-        let active = read_active_file(&project_id, &open).or_else(|| open.first().cloned());
-        let mut added = Vec::new();
-        for path in open {
-            if self.native_docs.document(&path).is_none() {
-                let mut document = super::state::DocsDocument::new(path.clone(), path.clone());
-                document.dirty = self.native_docs.drafts.contains_key(&path);
-                document.restored = true;
-                self.native_docs.documents.push(document);
-                added.push(path);
-            }
-        }
-        // CDXC:Docs 2026-11-13 WHY: the selection is set before any file is read, because a read
-        // can close its file at once (a remote file outside the project, reopened after a restart);
-        // set afterwards, it named that closed file, and a narrow Files pane showed only "Select a
-        // file" with no list.
-        self.native_docs.active = active.clone();
-        if let Some(active) = active.as_deref() {
-            self.native_docs.history.seed_initial(active);
-        }
-        for path in added {
-            self.native_docs_read(&path, cx);
-        }
+        let generation = self.native_docs.generation;
+        cx.spawn(async move |this, cx| {
+            let (drafts, open, active) = cx
+                .background_executor()
+                .spawn(async move {
+                    import_browser_state_once();
+                    let drafts = read_drafts(&project_id);
+                    let open = read_open_files(&project_id);
+                    let active =
+                        read_active_file(&project_id, &open).or_else(|| open.first().cloned());
+                    (drafts, open, active)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.native_docs.generation != generation {
+                    return;
+                }
+                for (path, draft) in drafts {
+                    this.native_docs.drafts.entry(path).or_insert(draft);
+                }
+                let mut added = Vec::new();
+                for path in open {
+                    if this.native_docs.document(&path).is_none() {
+                        let mut document =
+                            super::state::DocsDocument::new(path.clone(), path.clone());
+                        document.dirty = this.native_docs.drafts.contains_key(&path);
+                        document.restored = true;
+                        this.native_docs.documents.push(document);
+                        added.push(path);
+                    }
+                }
+                // CDXC:Docs 2026-11-13 WHY: the selection is set before any file is read, because
+                // a read can close its file at once (a remote file outside the project, reopened
+                // after a restart); set afterwards, it named that closed file, and a narrow Files
+                // pane showed only "Select a file" with no list.
+                if this.native_docs.active.is_none() {
+                    this.native_docs.active = active.clone();
+                    if let Some(active) = active.as_deref() {
+                        this.native_docs.history.seed_initial(active);
+                    }
+                }
+                for path in added {
+                    this.native_docs_read(&path, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Writes the open list and the selected file for the current project.
@@ -361,6 +440,7 @@ impl GhostexGpuiApp {
 
     /// Writes the files list's pinned intent.
     pub(crate) fn native_docs_persist_sidebar_pinned(&mut self, cx: &mut Context<Self>) {
+        self.native_docs.sidebar_pinned_touched = true;
         let pinned = self.native_docs.sidebar_pinned;
         cx.background_executor()
             .spawn(async move {

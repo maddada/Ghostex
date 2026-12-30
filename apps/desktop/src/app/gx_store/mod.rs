@@ -243,6 +243,8 @@ pub(crate) use remote_clients::enabled_remote_machines;
 pub(crate) use remote_last_contact::remote_last_contact_ms;
 pub(crate) use remote_last_seen::remote_last_connected_ms;
 pub(crate) use rpc::{gx_rpc, gx_rpc_with_timeout};
+#[cfg(not(ghostex_web))]
+pub(crate) use rpc::{on_local_pool, on_remote_pool};
 #[allow(unused_imports)]
 pub(crate) use rpc_types::GxRpcError;
 pub(crate) use session_deep_link::note_app_started_for_session_links;

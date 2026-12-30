@@ -416,36 +416,35 @@ fn scan_row(message: &ChatMessage, at: usize) -> Option<ScanRow> {
 /// `page_answers_in` keep them.
 fn merge_scans<'a>(rows: impl Iterator<Item = &'a ScanRow>) -> Scans {
     let mut merged = Scans::default();
+    let mut answer_index: std::collections::HashMap<&'a str, usize> =
+        std::collections::HashMap::new();
+    let mut seen_askers: std::collections::HashSet<&'a str> = std::collections::HashSet::new();
+    let mut seen_forms: std::collections::HashSet<&'a str> = std::collections::HashSet::new();
     for row in rows {
         for answers in &row.answers {
             // A later answer replaces the earlier one where it first arrived, as `page_answers_in`
             // keeps it (a one-click answer changed after the agent read it).
-            match merged
-                .answers
-                .iter_mut()
-                .find(|known| known.page_id == answers.page_id)
-            {
-                Some(known) => *known = answers.clone(),
-                None => merged.answers.push(answers.clone()),
+            if let Some(&idx) = answer_index.get(answers.page_id.as_str()) {
+                merged.answers[idx] = answers.clone();
+            } else {
+                answer_index.insert(answers.page_id.as_str(), merged.answers.len());
+                merged.answers.push(answers.clone());
             }
         }
         for entry in &row.found {
-            let seen = match entry {
-                Found::Asker(asker) => merged
-                    .found
-                    .iter()
-                    .any(|known| matches!(known, Found::Asker(known) if known.id == asker.id)),
+            let keep = match entry {
+                Found::Asker(asker) => seen_askers.insert(asker.id.as_str()),
                 Found::Withdraw(_)
                 | Found::Said(_)
                 | Found::Answers(..)
-                | Found::OutsideAnswers { .. } => false,
+                | Found::OutsideAnswers { .. } => true,
             };
-            if !seen {
+            if keep {
                 merged.found.push(entry.clone());
             }
         }
         for form in &row.forms {
-            if !merged.forms.iter().any(|known| known.id == form.id) {
+            if seen_forms.insert(form.id.as_str()) {
                 merged.forms.push(form.clone());
             }
         }

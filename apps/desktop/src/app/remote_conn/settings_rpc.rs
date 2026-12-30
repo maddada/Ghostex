@@ -527,29 +527,55 @@ impl GhostexGpuiApp {
                 });
             self.gx_store_clear_verified_hook_agents(Some(&machine_id), agent_ids.as_deref());
         }
-        let background = cx.background_executor().clone();
         cx.spawn(async move |_, cx| {
-            let result = background
-                .spawn(async move {
-                    // Use this desktop's existing system prompt. No presence flag or new
-                    // credential goes to the computer, which still requires its owner session.
-                    if path == "/api/executorSetup" && params["action"] != "check" {
-                        let action = if params["action"] == "install" { "Install Executor" } else { "Sign in to Executor" };
-                        let server = params["serverId"].as_str().unwrap_or_default();
-                        ghostex_owner_keys::confirm_presence(&format!("{action} on {name} ({server})"))
-                            .map_err(|error| format!("Could not confirm on this device. {error}"))?;
-                    }
-                    match gpui_remote_gxserver_post_typed_operation(&target, &path, &params, timeout)
-                    {
-                        Ok((status_code, body)) => {
-                            settings_remote_answer(&name, status_code, &body)
+            // Run OS presence prompts (Touch ID / Windows Hello) on a dedicated short-lived thread
+            // and the blocking remote HTTP call on the per-machine-fair remote RPC pool so neither
+            // occupies GPUI's background_executor threads.
+            let presence = if path == "/api/executorSetup" && params["action"] != "check" {
+                let action = if params["action"] == "install" {
+                    "Install Executor"
+                } else {
+                    "Sign in to Executor"
+                };
+                let server = params["serverId"].as_str().unwrap_or_default();
+                let prompt = format!("{action} on {name} ({server})");
+                let (tx, rx) = futures::channel::oneshot::channel();
+                let spawned = std::thread::Builder::new()
+                    .name("ghostex-confirm-presence".into())
+                    .spawn(move || {
+                        let res = ghostex_owner_keys::confirm_presence(&prompt)
+                            .map(|_| ())
+                            .map_err(|error| format!("Could not confirm on this device. {error}"));
+                        let _ = tx.send(res);
+                    });
+                match spawned {
+                    Ok(_) => rx
+                        .await
+                        .unwrap_or_else(|_| Err("Could not confirm on this device.".to_string())),
+                    Err(error) => Err(format!("Could not confirm on this device. {error}")),
+                }
+            } else {
+                Ok(())
+            };
+            let result = match presence {
+                Err(error) => Err(error),
+                Ok(()) => {
+                    let machine_id = target.machine_id.clone();
+                    crate::app::gx_store::on_remote_pool(machine_id, move || {
+                        match gpui_remote_gxserver_post_typed_operation(
+                            &target, &path, &params, timeout,
+                        ) {
+                            Ok((status_code, body)) => {
+                                settings_remote_answer(&name, status_code, &body)
+                            }
+                            Err(_) => Err(format!(
+                                "{name} did not answer. Check that it is still connected in Settings > Devices."
+                            )),
                         }
-                        Err(_) => Err(format!(
-                            "{name} did not answer. Check that it is still connected in Settings > Devices."
-                        )),
-                    }
-                })
-                .await;
+                    })
+                    .await
+                }
+            };
             cx.update(|cx| reply(result, cx));
         })
         .detach();

@@ -137,10 +137,11 @@ impl GhostexGpuiApp {
     ) -> bool {
         if self.native_docs.focus.is_none() {
             self.native_docs.focus = Some(cx.focus_handle());
-            super::storage::import_browser_state_once();
-            self.native_docs.sidebar_pinned = super::storage::read_sidebar_pinned();
-            self.native_docs.format_bar_collapsed = super::storage::read_format_bar_collapsed();
-            self.native_docs.word_wrap = super::storage::read_word_wrap();
+            // Start with defaults on the render thread and load persisted preferences + legacy
+            // browser-era LevelDB state on the background executor inside the deferred block below.
+            self.native_docs.sidebar_pinned = true;
+            self.native_docs.format_bar_collapsed = false;
+            self.native_docs.word_wrap = false;
             self.native_docs.line_numbers = true;
             self.native_docs.git_changes = true;
             // Docs starts with the full content width, as the former React Docs page did.
@@ -180,6 +181,9 @@ impl GhostexGpuiApp {
         }
         let generation = self.native_docs.generation;
         cx.defer_in(window, move |this, _window, cx| {
+            if !this.native_docs.prefs_loaded {
+                this.native_docs_load_preferences(cx);
+            }
             if this.native_docs.generation != generation {
                 return;
             }

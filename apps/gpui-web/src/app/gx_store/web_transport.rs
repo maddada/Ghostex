@@ -40,8 +40,38 @@ fn js_error(error: JsValue) -> String {
         .unwrap_or_else(|| "unknown JavaScript error".to_string())
 }
 
+const DEFAULT_POST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 async fn post_envelope(url: &str, token: Option<&str>, body: &Value) -> Result<Value, String> {
-    post_envelope_with(url, token, None, body, None).await
+    post_envelope_timed(url, token, None, body, DEFAULT_POST_TIMEOUT).await
+}
+
+async fn post_envelope_timed(
+    url: &str,
+    token: Option<&str>,
+    bootstrap_secret: Option<&str>,
+    body: &Value,
+    timeout: std::time::Duration,
+) -> Result<Value, String> {
+    use futures::future::{Either, select};
+    let controller = web_sys::AbortController::new()
+        .map_err(|_| "Unable to start a timed request.".to_string())?;
+    let signal = controller.signal();
+    let request = std::pin::pin!(post_envelope_with(
+        url,
+        token,
+        bootstrap_secret,
+        body,
+        Some(&signal),
+    ));
+    let deadline = std::pin::pin!(sleep_ms(timeout.as_millis().min(i32::MAX as u128) as i32));
+    match select(request, deadline).await {
+        Either::Left((result, _)) => result,
+        Either::Right(_) => {
+            controller.abort();
+            Err("The request timed out. Try again.".to_string())
+        }
+    }
 }
 
 async fn post_envelope_with(
@@ -177,12 +207,12 @@ pub(crate) async fn bootstrap() -> Result<GxserverEndpoint, String> {
     let secret = bootstrap_secret().ok_or(
         "Open Ghostex Web with the link `ghostex web` printed; it carries this run's key.",
     )?;
-    let envelope = post_envelope_with(
+    let envelope = post_envelope_timed(
         "/api/webBootstrap",
         None,
         Some(&secret),
         &json!({}),
-        Some(std::time::Duration::from_secs(30)),
+        std::time::Duration::from_secs(30),
     )
     .await?;
     if envelope["ok"] != true {

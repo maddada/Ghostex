@@ -290,6 +290,8 @@ fn spawn_connection_thread(stream: Stream, proxy: EventLoopProxy<DaemonEvent>) {
                 return;
             }
         };
+        #[cfg(unix)]
+        let _ = writer_stream.set_send_timeout(Some(Duration::from_millis(500)));
         let connection = ClientConnection {
             writer: Arc::new(Mutex::new(writer_stream)),
         };

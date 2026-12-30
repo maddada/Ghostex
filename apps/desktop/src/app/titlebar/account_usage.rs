@@ -987,13 +987,31 @@ impl GhostexGpuiApp {
                         break;
                     }
                     let target = target.clone();
-                    let result = cx.background_executor().spawn(async move {
-                        let params = json!({"operation":"titlebar", "cachedOnly":cached_only, "refresh":refresh});
-                        match target {
-                            Some(target) => gpui_remote_gxserver_rpc_result(&target, "/api/agentAccounts", &params, Duration::from_secs(60)),
-                            None => gpui_gxserver_rpc_result("/api/agentAccounts", &params, Duration::from_secs(60)),
+                    let params = json!({"operation":"titlebar", "cachedOnly":cached_only, "refresh":refresh});
+                    let result = match target {
+                        Some(target) => {
+                            let machine_id = target.machine_id.clone();
+                            crate::app::gx_store::on_remote_pool(machine_id, move || {
+                                gpui_remote_gxserver_rpc_result(
+                                    &target,
+                                    "/api/agentAccounts",
+                                    &params,
+                                    Duration::from_secs(60),
+                                )
+                            })
+                            .await
                         }
-                    }).await;
+                        None => {
+                            crate::app::gx_store::on_local_pool(move || {
+                                gpui_gxserver_rpc_result(
+                                    "/api/agentAccounts",
+                                    &params,
+                                    Duration::from_secs(60),
+                                )
+                            })
+                            .await
+                        }
+                    };
                     let count_failure = result.is_err() && !cached_answered && !failure_counted;
                     failure_counted |= count_failure;
                     cached_answered |= cached_only && result.is_ok();

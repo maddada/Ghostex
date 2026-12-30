@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 use crate::*;
 
+const MAX_IMAGE_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
+
 impl EditorApp {
     pub(crate) fn handle_paste_image(&mut self, window_id: WindowId, message: &Value) {
         let Some(request_id) = self.request_id_for_window(window_id) else {
@@ -28,22 +30,25 @@ impl EditorApp {
             return;
         }
 
-        let result = save_pasted_image(session, message);
-        let detail = match result {
-            Ok(path) => json!({
-                "type": "imagePasteResult",
-                "requestId": paste_request_id,
-                "path": path,
-            }),
-            Err(error) => json!({
-                "type": "imagePasteResult",
-                "requestId": paste_request_id,
-                "error": error,
-            }),
-        };
-        if let Some(window) = self.windows.get(&window_id) {
-            dispatch_host_message(window, &detail);
-        }
+        let session_file_path = session.file_path.clone();
+        let message = message.clone();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = save_pasted_image(&session_file_path, &message);
+            let detail = match result {
+                Ok(path) => json!({
+                    "type": "imagePasteResult",
+                    "requestId": paste_request_id,
+                    "path": path,
+                }),
+                Err(error) => json!({
+                    "type": "imagePasteResult",
+                    "requestId": paste_request_id,
+                    "error": error,
+                }),
+            };
+            let _ = proxy.send_event(DaemonEvent::HostMessage { window_id, detail });
+        });
     }
 
     pub(crate) fn handle_load_image_preview(&mut self, window_id: WindowId, message: &Value) {
@@ -62,24 +67,27 @@ impl EditorApp {
         // The thumbnail shelf must load every image path already present in
         // the prompt text. Resolve short ~ paths natively and send data URLs
         // back to the web layer so webview local-file read limits do not
-        // block thumbnail or popup rendering.
-        let detail = match load_image_preview_data_url(path) {
-            Ok(data_url) => json!({
-                "type": "imagePreviewResult",
-                "requestId": preview_request_id,
-                "path": path,
-                "dataUrl": data_url,
-            }),
-            Err(error) => json!({
-                "type": "imagePreviewResult",
-                "requestId": preview_request_id,
-                "path": path,
-                "error": error,
-            }),
-        };
-        if let Some(window) = self.windows.get(&window_id) {
-            dispatch_host_message(window, &detail);
-        }
+        // block thumbnail or popup rendering. Offload disk read + base64
+        // encoding so the tao event loop stays responsive.
+        let path = path.to_string();
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let detail = match load_image_preview_data_url(&path) {
+                Ok(data_url) => json!({
+                    "type": "imagePreviewResult",
+                    "requestId": preview_request_id,
+                    "path": path,
+                    "dataUrl": data_url,
+                }),
+                Err(error) => json!({
+                    "type": "imagePreviewResult",
+                    "requestId": preview_request_id,
+                    "path": path,
+                    "error": error,
+                }),
+            };
+            let _ = proxy.send_event(DaemonEvent::HostMessage { window_id, detail });
+        });
     }
 }
 
@@ -88,6 +96,11 @@ fn load_image_preview_data_url(path: &str) -> Result<String, String> {
         .ok_or_else(|| "Image preview path does not point to a local image.".to_string())?;
     let mime_type = image_preview_mime_type(&file_path)
         .ok_or_else(|| "Image preview path does not point to a local image.".to_string())?;
+    let metadata =
+        fs::metadata(&file_path).map_err(|error| format!("Image preview read failed: {error}"))?;
+    if metadata.len() > MAX_IMAGE_PREVIEW_BYTES {
+        return Err("Image preview exceeds the 32 MiB size limit.".to_string());
+    }
     let data =
         fs::read(&file_path).map_err(|error| format!("Image preview read failed: {error}"))?;
     Ok(format!(
@@ -125,7 +138,7 @@ fn image_preview_mime_type(path: &Path) -> Option<&'static str> {
     }
 }
 
-fn save_pasted_image(session: &EditorSession, message: &Value) -> Result<PathBuf, String> {
+fn save_pasted_image(session_file_path: &Path, message: &Value) -> Result<PathBuf, String> {
     let base64_data = message
         .get("base64Data")
         .and_then(Value::as_str)
@@ -137,7 +150,7 @@ fn save_pasted_image(session: &EditorSession, message: &Value) -> Result<PathBuf
     let data = general_purpose::STANDARD
         .decode(encoded)
         .map_err(|_| "Image paste data was not valid base64.".to_string())?;
-    let image_directory = ensure_image_directory(&session.file_path)
+    let image_directory = ensure_image_directory(session_file_path)
         .map_err(|error| format!("Unable to prepare image directory: {error}"))?;
     let suggested_name = message
         .get("suggestedName")

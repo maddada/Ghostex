@@ -149,10 +149,21 @@ fn summary_label(agents: &[&Value]) -> String {
 }
 
 /// The script as a fenced `js` block through the transcript's own Markdown pass, so it gets the
-/// code block every reply's code gets (its header, copy and wrap).
+/// code block every reply's code gets (its header, copy and wrap). Cached per thread because
+/// running workflow cards re-project once a second to advance duration labels while the script
+/// text itself is immutable.
 fn script_markdown(script: &str) -> String {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    const MAX_CACHED_SCRIPTS: usize = 64;
+    thread_local! {
+        static CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    }
     if script.is_empty() {
         return String::new();
+    }
+    if let Some(hit) = CACHE.with(|cache| cache.borrow().get(script).cloned()) {
+        return hit;
     }
     // A fence longer than any run of backticks inside the script, which can hold template strings.
     let longest = script
@@ -161,10 +172,18 @@ fn script_markdown(script: &str) -> String {
         .max()
         .unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
-    crate::transcript::native_markdown::native_markdown(
+    let rendered = crate::transcript::native_markdown::native_markdown(
         &format!("{fence}js\n{script}\n{fence}"),
         false,
-    )
+    );
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= MAX_CACHED_SCRIPTS {
+            cache.clear();
+        }
+        cache.insert(script.to_string(), rendered.clone());
+    });
+    rendered
 }
 
 /// One agent row, and whether its clock is still moving.

@@ -17,6 +17,11 @@ impl EditorApp {
                 connection,
             } => self.handle_request(request, connection, target),
             DaemonEvent::WebMessage { window_id, body } => self.handle_web_message(window_id, body),
+            DaemonEvent::HostMessage { window_id, detail } => {
+                if let Some(window) = self.windows.get(&window_id) {
+                    dispatch_host_message(window, &detail);
+                }
+            }
             DaemonEvent::SaveAllAndExit => self.save_all_sessions_and_exit(),
             DaemonEvent::EnsureWarm => self.ensure_warm_window(target),
         }

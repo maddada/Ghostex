@@ -533,6 +533,12 @@ pub(crate) struct NativeDocsState {
     pub(crate) active: Option<String>,
     /// Per-pane Back/Forward trail of visited files and their scroll positions (`history.rs`).
     pub(crate) history: super::history::DocsHistory,
+    /// App-wide saved Docs UI toggles (`sidebar_pinned`, `format_bar_collapsed`, `word_wrap`)
+    /// have finished loading off the UI thread.
+    pub(crate) prefs_loaded: bool,
+    pub(crate) sidebar_pinned_touched: bool,
+    pub(crate) format_bar_collapsed_touched: bool,
+    pub(crate) word_wrap_touched: bool,
     /// The persisted intent: the files list is pinned (docked on a wide view) or hidden.
     pub(crate) sidebar_pinned: bool,
     /// A drawer or a peek showing the list over the document.
@@ -745,6 +751,10 @@ impl NativeDocsState {
         self.open_files_focus_handle = from.open_files_focus_handle.take();
         self.palette = from.palette.take();
         self.appearance_signature = from.appearance_signature;
+        self.prefs_loaded = from.prefs_loaded;
+        self.sidebar_pinned_touched = from.sidebar_pinned_touched;
+        self.format_bar_collapsed_touched = from.format_bar_collapsed_touched;
+        self.word_wrap_touched = from.word_wrap_touched;
         self.sidebar_pinned = from.sidebar_pinned;
         self.format_bar_collapsed = from.format_bar_collapsed;
         self.blocks = from.blocks.clone();

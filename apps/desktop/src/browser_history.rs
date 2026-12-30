@@ -106,9 +106,17 @@ fn sender() -> Option<mpsc::Sender<Command>> {
     }
 }
 
+const MAX_STORED_VISITS: i64 = 20_000;
+const PRUNE_EVERY_INSERTS: usize = 500;
+const MAX_TRACKED_TABS: usize = 1_024;
+
 fn run_worker(receiver: mpsc::Receiver<Command>) {
     let database = open_database().map_err(|error| error.to_string());
+    if let Ok(db) = &database {
+        let _ = prune_old_visits(db);
+    }
     let mut current_visits = HashMap::<(u64, u64), (i64, String)>::new();
+    let mut inserts_since_prune = 0usize;
     for command in receiver {
         match command {
             Command::Record {
@@ -119,8 +127,17 @@ fn run_worker(receiver: mpsc::Receiver<Command>) {
                 let address = page.url.clone();
                 let page = page.without_sign_in_secrets();
                 let result = database.as_ref().map_err(Clone::clone).and_then(|db| {
-                    record_visit(db, &mut current_visits, key, page, address, navigation)
-                        .map_err(|error| error.to_string())
+                    let inserted =
+                        record_visit(db, &mut current_visits, key, page, address, navigation)
+                            .map_err(|error| error.to_string())?;
+                    if inserted {
+                        inserts_since_prune += 1;
+                        if inserts_since_prune >= PRUNE_EVERY_INSERTS {
+                            inserts_since_prune = 0;
+                            let _ = prune_old_visits(db);
+                        }
+                    }
+                    Ok(())
                 });
                 if let Err(error) = result {
                     eprintln!("Could not save browser history: {error}");
@@ -131,10 +148,11 @@ fn run_worker(receiver: mpsc::Receiver<Command>) {
                     .into_iter()
                     .map(HistoryPage::without_sign_in_secrets)
                     .collect();
-                let result = database
-                    .as_ref()
-                    .map_err(Clone::clone)
-                    .and_then(|db| import_pages(db, pages).map_err(|error| error.to_string()));
+                let result = database.as_ref().map_err(Clone::clone).and_then(|db| {
+                    import_pages(db, pages).map_err(|error| error.to_string())?;
+                    let _ = prune_old_visits(db);
+                    Ok(())
+                });
                 if let Err(error) = result {
                     eprintln!("Could not import browser history: {error}");
                 }
@@ -169,7 +187,7 @@ fn record_visit(
     // Where the tab really is, codes and all: two sign-ins in a row are two visits.
     address: String,
     navigation: bool,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<bool> {
     let current = current_visits.get(&key).filter(|(_, url)| *url == address);
     if let Some((id, _)) = current {
         db.execute(
@@ -178,15 +196,30 @@ fn record_visit(
                 project_name = CASE WHEN ?3 = '' THEN project_name ELSE ?3 END WHERE id = ?4",
             params![page.title, page.favicon_url, page.project_name, id],
         )?;
+        Ok(false)
     } else if navigation {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as i64;
         insert_visit(db, &page, timestamp)?;
+        if current_visits.len() >= MAX_TRACKED_TABS && !current_visits.contains_key(&key) {
+            current_visits.clear();
+        }
         current_visits.insert(key, (db.last_insert_rowid(), address));
+        Ok(true)
+    } else {
+        Ok(false)
     }
-    Ok(())
+}
+
+fn prune_old_visits(db: &Connection) -> rusqlite::Result<usize> {
+    db.execute(
+        "DELETE FROM visits WHERE id IN (
+            SELECT id FROM visits ORDER BY visited_at DESC, id DESC LIMIT -1 OFFSET ?1
+        )",
+        [MAX_STORED_VISITS],
+    )
 }
 
 fn get_visit(db: &Connection, id: i64) -> rusqlite::Result<Option<HistoryPage>> {

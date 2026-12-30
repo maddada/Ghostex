@@ -18,7 +18,7 @@
 //! SEE-ALSO: apps/desktop/src/app/gx_store/rpc_types.rs (the shared error type),
 //! docs/2026-09-25/app-runtime-port/LEDGER.md (how families use it).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -93,32 +93,96 @@ pub(crate) async fn gx_rpc_with_timeout(
 /// Elastic bounded worker pool for blocking `gx_rpc` HTTP calls.
 ///
 /// Replaces spawning a fresh OS thread per RPC while keeping separate capacity for local and
-/// remote calls so stalled remote tunnels can never starve local gxserver traffic. Idle workers
-/// exit after `RPC_POOL_IDLE_TIMEOUT`.
+/// remote calls so stalled remote tunnels can never starve local gxserver traffic. Remote pools
+/// also cap concurrent workers per `machine_id` so one stalled computer cannot starve healthy
+/// remote machines. Idle workers exit after `RPC_POOL_IDLE_TIMEOUT`.
 struct GxRpcThreadPool {
     name: &'static str,
     max_workers: usize,
+    max_per_key: Option<usize>,
     state: Mutex<GxRpcPoolState>,
     wake: Condvar,
 }
 
+type RpcJob = (Option<String>, Box<dyn FnOnce() + Send + 'static>);
+
 struct GxRpcPoolState {
-    queue: VecDeque<Box<dyn FnOnce() + Send + 'static>>,
+    queue: VecDeque<RpcJob>,
+    in_flight_by_key: HashMap<String, usize>,
     workers: usize,
     idle_workers: usize,
+}
+
+impl GxRpcPoolState {
+    fn key_is_eligible(&self, key: Option<&str>, max_per_key: Option<usize>) -> bool {
+        let (Some(key), Some(limit)) = (key, max_per_key) else {
+            return true;
+        };
+        self.in_flight_by_key.get(key).copied().unwrap_or(0) < limit
+    }
+
+    fn has_eligible(&self, max_per_key: Option<usize>) -> bool {
+        self.queue
+            .iter()
+            .any(|(key, _)| self.key_is_eligible(key.as_deref(), max_per_key))
+    }
+
+    fn pop_eligible(&mut self, max_per_key: Option<usize>) -> Option<RpcJob> {
+        let index = self
+            .queue
+            .iter()
+            .position(|(key, _)| self.key_is_eligible(key.as_deref(), max_per_key))?;
+        let (key, job) = self.queue.remove(index)?;
+        if let Some(ref key) = key
+            && max_per_key.is_some()
+        {
+            *self.in_flight_by_key.entry(key.clone()).or_insert(0) += 1;
+        }
+        Some((key, job))
+    }
+}
+
+struct InFlightKeyGuard {
+    pool: Arc<GxRpcThreadPool>,
+    key: Option<String>,
+}
+
+impl Drop for InFlightKeyGuard {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take()
+            && self.pool.max_per_key.is_some()
+        {
+            let mut state = self
+                .pool
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(count) = state.in_flight_by_key.get_mut(&key) {
+                if *count <= 1 {
+                    state.in_flight_by_key.remove(&key);
+                } else {
+                    *count -= 1;
+                }
+            }
+            self.pool.wake.notify_all();
+        }
+    }
 }
 
 const RPC_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const LOCAL_RPC_POOL_MAX_WORKERS: usize = 16;
 const REMOTE_RPC_POOL_MAX_WORKERS: usize = 32;
+const REMOTE_RPC_POOL_MAX_PER_MACHINE: usize = 6;
 
 impl GxRpcThreadPool {
-    fn new(name: &'static str, max_workers: usize) -> Arc<Self> {
+    fn new(name: &'static str, max_workers: usize, max_per_key: Option<usize>) -> Arc<Self> {
         Arc::new(Self {
             name,
             max_workers,
+            max_per_key,
             state: Mutex::new(GxRpcPoolState {
                 queue: VecDeque::new(),
+                in_flight_by_key: HashMap::new(),
                 workers: 0,
                 idle_workers: 0,
             }),
@@ -126,13 +190,22 @@ impl GxRpcThreadPool {
         })
     }
 
-    fn execute(self: &Arc<Self>, job: impl FnOnce() + Send + 'static) -> Result<(), ()> {
+    fn execute(
+        self: &Arc<Self>,
+        key: Option<String>,
+        job: impl FnOnce() + Send + 'static,
+    ) -> Result<(), ()> {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.queue.push_back(Box::new(job));
-        if state.queue.len() <= state.idle_workers {
+        let eligible = state.key_is_eligible(key.as_deref(), self.max_per_key);
+        state.queue.push_back((key, Box::new(job)));
+        if !eligible {
+            // Another worker on this key is already active and will pick up the next item when it finishes.
+            return Ok(());
+        }
+        if state.idle_workers > 0 {
             self.wake.notify_one();
             return Ok(());
         }
@@ -154,7 +227,7 @@ impl GxRpcThreadPool {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.workers = state.workers.saturating_sub(1);
             if state.workers > 0 {
-                self.wake.notify_one();
+                self.wake.notify_all();
                 return Ok(());
             }
             let _ = state.queue.pop_back();
@@ -165,22 +238,24 @@ impl GxRpcThreadPool {
 
     fn worker_loop(self: Arc<Self>) {
         loop {
-            let job = {
+            let (key, job) = {
                 let mut state = self
                     .state
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Some(job) = state.queue.pop_front() {
-                    job
+                if let Some(item) = state.pop_eligible(self.max_per_key) {
+                    item
                 } else {
                     state.idle_workers += 1;
                     let (mut state, wait) = self
                         .wake
-                        .wait_timeout_while(state, RPC_POOL_IDLE_TIMEOUT, |s| s.queue.is_empty())
+                        .wait_timeout_while(state, RPC_POOL_IDLE_TIMEOUT, |s| {
+                            !s.has_eligible(self.max_per_key)
+                        })
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     state.idle_workers = state.idle_workers.saturating_sub(1);
-                    match state.queue.pop_front() {
-                        Some(job) => job,
+                    match state.pop_eligible(self.max_per_key) {
+                        Some(item) => item,
                         None if wait.timed_out() => {
                             state.workers = state.workers.saturating_sub(1);
                             return;
@@ -188,6 +263,10 @@ impl GxRpcThreadPool {
                         None => continue,
                     }
                 }
+            };
+            let _guard = InFlightKeyGuard {
+                pool: Arc::clone(&self),
+                key,
             };
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
         }
@@ -199,10 +278,16 @@ fn gx_rpc_pool(is_remote: bool) -> &'static Arc<GxRpcThreadPool> {
     static REMOTE: OnceLock<Arc<GxRpcThreadPool>> = OnceLock::new();
     if is_remote {
         REMOTE.get_or_init(|| {
-            GxRpcThreadPool::new("ghostex-gx-rpc-remote", REMOTE_RPC_POOL_MAX_WORKERS)
+            GxRpcThreadPool::new(
+                "ghostex-gx-rpc-remote",
+                REMOTE_RPC_POOL_MAX_WORKERS,
+                Some(REMOTE_RPC_POOL_MAX_PER_MACHINE),
+            )
         })
     } else {
-        LOCAL.get_or_init(|| GxRpcThreadPool::new("ghostex-gx-rpc", LOCAL_RPC_POOL_MAX_WORKERS))
+        LOCAL.get_or_init(|| {
+            GxRpcThreadPool::new("ghostex-gx-rpc", LOCAL_RPC_POOL_MAX_WORKERS, None)
+        })
     }
 }
 
@@ -213,11 +298,11 @@ fn gx_rpc_pool(is_remote: bool) -> &'static Arc<GxRpcThreadPool> {
 /// The background executor has as many threads as the computer has cores on Linux, and these calls
 /// wait up to 20 s for a gxserver that is not up yet. The sidebar's first calls after an update held
 /// all of them, and the start of gxserver waited for one ("busy" for minutes).
-async fn on_local_pool<R: Send + 'static>(
+pub(crate) async fn on_local_pool<R: Send + 'static>(
     call: impl FnOnce() -> Result<R, String> + Send + 'static,
 ) -> Result<R, String> {
     let (sender, receiver) = oneshot::channel();
-    let queued = gx_rpc_pool(false).execute(move || {
+    let queued = gx_rpc_pool(false).execute(None, move || {
         if !sender.is_canceled() {
             let _ = sender.send(call());
         }
@@ -230,6 +315,27 @@ async fn on_local_pool<R: Send + 'static>(
         .unwrap_or_else(|_| Err("The gxserver request was dropped.".to_string()))
 }
 
+/// Runs `call`, which blocks on a remote computer's gxserver tunnel, on the remote pool with
+/// per-machine fairness so one stalled machine cannot starve healthy remote machines or the GPUI
+/// background executor.
+pub(crate) async fn on_remote_pool<R: Send + 'static>(
+    machine_id: String,
+    call: impl FnOnce() -> Result<R, String> + Send + 'static,
+) -> Result<R, String> {
+    let (sender, receiver) = oneshot::channel();
+    let queued = gx_rpc_pool(true).execute(Some(machine_id), move || {
+        if !sender.is_canceled() {
+            let _ = sender.send(call());
+        }
+    });
+    if queued.is_err() {
+        return Err("Could not start the remote gxserver request.".to_string());
+    }
+    receiver
+        .await
+        .unwrap_or_else(|_| Err("The remote gxserver request was dropped.".to_string()))
+}
+
 async fn gx_rpc_once(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     path: &str,
@@ -239,7 +345,8 @@ async fn gx_rpc_once(
     let (sender, receiver) = oneshot::channel();
     let owned_path = path.to_string();
     let pool = gx_rpc_pool(remote.is_some());
-    let queued = pool.execute(move || {
+    let key = remote.as_ref().map(|target| target.machine_id.clone());
+    let queued = pool.execute(key, move || {
         if sender.is_canceled() {
             return;
         }
@@ -374,5 +481,38 @@ mod tests {
         }
         // The one nobody waited for any more was never made.
         assert_eq!(made.load(Ordering::SeqCst), LOCAL_RPC_POOL_MAX_WORKERS + 4);
+    }
+
+    #[test]
+    fn stalled_remote_machine_does_not_starve_other_remote_machines() {
+        let pool = GxRpcThreadPool::new("test-remote-fair", 4, Some(2));
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        // Fill the slow machine's per-machine cap (2 active) plus 2 queued behind it.
+        for _ in 0..4 {
+            let release_rx = Arc::clone(&release_rx);
+            let started_tx = started_tx.clone();
+            pool.execute(Some("machine-slow".to_string()), move || {
+                let _ = started_tx.send(());
+                let _ = release_rx.lock().unwrap().recv();
+            })
+            .unwrap();
+        }
+        for _ in 0..2 {
+            started_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("slow machine workers should start");
+        }
+        // A healthy machine still executes immediately even while machine-slow has queued jobs.
+        let (fast_tx, fast_rx) = mpsc::channel::<()>();
+        pool.execute(Some("machine-fast".to_string()), move || {
+            let _ = fast_tx.send(());
+        })
+        .unwrap();
+        fast_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("healthy machine must not wait behind stalled machine");
+        drop(release_tx);
     }
 }

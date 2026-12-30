@@ -677,7 +677,7 @@ fn stand_in_glass(
     let display = window.display(cx)?.bounds();
     let jpeg = desktop
         .and_then(wallspace_poster)
-        .and_then(|poster| stand_in_picture(&poster, display.size))
+        .and_then(|poster| stand_in_picture(&poster, display.size, cx))
         .or_else(|| captured_desktop(display, source, cx))?;
     let jpeg = Arc::new(jpeg);
     remember_picture_async(
@@ -850,11 +850,18 @@ fn wallspace_key(desktop: &std::path::Path) -> Option<String> {
 }
 
 /// The picture at `path`, cut to the shape of a screen `screen` points in size (the middle of it,
-/// as a desktop fills the screen) and softened like the main window's (`softened`). Made again only
-/// when the file or the screen changes.
-fn stand_in_picture(path: &std::path::Path, screen: Size<Pixels>) -> Option<Vec<u8>> {
+/// as a desktop fills the screen) and softened like the main window's (`softened`). Made again on
+/// the background executor only when the file or the screen changes so decoding and blurring never
+/// stall the GPUI drawing thread.
+fn stand_in_picture(path: &std::path::Path, screen: Size<Pixels>, cx: &App) -> Option<Vec<u8>> {
     type Key = (std::path::PathBuf, std::time::SystemTime, u32, u32);
-    static LAST: std::sync::Mutex<Option<(Key, Vec<u8>)>> = std::sync::Mutex::new(None);
+    #[derive(Default)]
+    struct StandInCache {
+        last: Option<(Key, Vec<u8>)>,
+        pending: Option<Key>,
+    }
+    static LAST: std::sync::LazyLock<std::sync::Mutex<StandInCache>> =
+        std::sync::LazyLock::new(Default::default);
     let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
     let key: Key = (
         path.to_path_buf(),
@@ -862,18 +869,33 @@ fn stand_in_picture(path: &std::path::Path, screen: Size<Pixels>) -> Option<Vec<
         f32::from(screen.width).to_bits(),
         f32::from(screen.height).to_bits(),
     );
-    if let Ok(last) = LAST.lock()
-        && let Some((last_key, jpeg)) = last.as_ref()
+    let mut cache = LAST.lock().ok()?;
+    if let Some((last_key, jpeg)) = cache.last.as_ref()
         && *last_key == key
     {
         return Some(jpeg.clone());
     }
-    let jpeg = screen_shaped_jpeg(&std::fs::read(path).ok()?, screen)?;
-    let soft = softened(&jpeg, f32::from(screen.width));
-    if let Ok(mut last) = LAST.lock() {
-        *last = Some((key, soft.clone()));
+    if cache.pending.as_ref() != Some(&key) {
+        cache.pending = Some(key.clone());
+        let path = path.to_path_buf();
+        cx.background_executor()
+            .spawn(async move {
+                let soft = std::fs::read(&path)
+                    .ok()
+                    .and_then(|bytes| screen_shaped_jpeg(&bytes, screen))
+                    .map(|jpeg| softened(&jpeg, f32::from(screen.width)));
+                if let Ok(mut cache) = LAST.lock() {
+                    if let Some(soft) = soft {
+                        cache.last = Some((key.clone(), soft));
+                    }
+                    if cache.pending.as_ref() == Some(&key) {
+                        cache.pending = None;
+                    }
+                }
+            })
+            .detach();
     }
-    Some(soft)
+    None
 }
 
 /// `bytes`, a picture in any format the app reads, cut to the shape of `screen` around its middle

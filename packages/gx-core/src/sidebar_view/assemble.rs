@@ -4,7 +4,7 @@
 //! SEE-ALSO: the deleted sidebar page's `model.ts` (`createNativeSidebarSnapshot`),
 //! collections.ts, empty-state.ts, and space-navigation.ts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::active_projects::{
     active_projects, ActiveFacts, ActiveGroup, ACTIVE_SPACE_COLOR, ACTIVE_SPACE_ICON,
@@ -701,12 +701,20 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     // session_group_tree.rs), so they join the collection's ids right after their project instead
     // of standing at the top level: everything that walks the list in drawn order (the rows, the
     // next/previous session, slots, the close successor) then meets them where they are drawn.
-    let session_groups_of = |project: &str| {
-        rendered_ids
-            .iter()
-            .filter(|group_id| owner_project_group_id(group_id).as_deref() == Some(project))
+    let mut session_groups_by_project: HashMap<String, Vec<String>> = HashMap::new();
+    for group_id in &rendered_ids {
+        if let Some(owner) = owner_project_group_id(group_id) {
+            session_groups_by_project
+                .entry(owner)
+                .or_default()
+                .push(group_id.clone());
+        }
+    }
+    let session_groups_of = |project: &str| -> Vec<String> {
+        session_groups_by_project
+            .get(project)
             .cloned()
-            .collect::<Vec<_>>()
+            .unwrap_or_default()
     };
     let nested_session_groups: BTreeSet<String> = collection_items
         .iter()
@@ -716,6 +724,11 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         })
         .flatten()
         .flat_map(|project| session_groups_of(project))
+        .collect();
+    let group_index_by_id: HashMap<String, usize> = groups
+        .iter()
+        .enumerate()
+        .map(|(index, group)| (group.core.group_id.clone(), index))
         .collect();
     let mut hidden_collection_group_ids: BTreeSet<String> = BTreeSet::new();
     for item in collection_items {
@@ -745,9 +758,9 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     hidden_collection_group_ids.extend(group_ids);
                     continue;
                 }
-                for group in &mut groups {
-                    if group_ids.contains(&group.core.group_id) {
-                        group.collection_color = Some(collection.color.clone());
+                for group_id in &group_ids {
+                    if let Some(&index) = group_index_by_id.get(group_id) {
+                        groups[index].collection_color = Some(collection.color.clone());
                     }
                 }
                 let sessions: Vec<_> = collection_groups(&groups, &group_ids)

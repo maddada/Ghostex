@@ -161,6 +161,31 @@ pub fn document_with(
         .iter()
         .map(|id| id.to_ascii_lowercase())
         .collect();
+    // Pre-index the newest unretired page per source in one O(N) pass so retired-page lookups
+    // stay O(1) instead of rescanning all resource records per retired page.
+    let mut newest_by_source: std::collections::HashMap<&str, (usize, Option<usize>)> =
+        std::collections::HashMap::new();
+    for (idx, e) in records.iter().enumerate() {
+        if e.kind != "page" || retired_set.contains(&e.id.to_ascii_lowercase()) {
+            continue;
+        }
+        let Some(source) = e.source.as_deref().filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+        let at = e.at_ms.unwrap_or(0);
+        newest_by_source
+            .entry(source)
+            .and_modify(|(best, second)| {
+                let best_at = records[*best].at_ms.unwrap_or(0);
+                if at >= best_at {
+                    *second = Some(*best);
+                    *best = idx;
+                } else if second.is_none_or(|s| at >= records[s].at_ms.unwrap_or(0)) {
+                    *second = Some(idx);
+                }
+            })
+            .or_insert((idx, None));
+    }
     let find_replacement_ref = |page_id: &str| -> Option<Value> {
         if let Some(rep) = index_view.replaced_by_page(page_id) {
             let url = rep
@@ -183,15 +208,16 @@ pub fn document_with(
             .page_by_id_ignore_ascii_case(page_id)
             .and_then(|e| e.source.as_deref())
             .filter(|s| !s.trim().is_empty())?;
-        let newest = records
-            .iter()
-            .filter(|e| {
-                e.kind == "page"
-                    && !e.id.eq_ignore_ascii_case(page_id)
-                    && e.source.as_deref() == Some(source)
-                    && !retired_set.contains(&e.id.to_ascii_lowercase())
-            })
-            .max_by_key(|e| e.at_ms.unwrap_or(0))?;
+        let &(best, second) = newest_by_source.get(source)?;
+        let newest = if !records[best].id.eq_ignore_ascii_case(page_id) {
+            &records[best]
+        } else {
+            let s = second?;
+            if records[s].id.eq_ignore_ascii_case(page_id) {
+                return None;
+            }
+            &records[s]
+        };
         let url = crate::questions::open_questions::page_url(state, &newest.id)
             .or_else(|| newest.url.clone());
         let mut out = serde_json::json!({ "id": newest.id, "title": newest.title });
