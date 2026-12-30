@@ -78,6 +78,9 @@ table ip nat {
 }
 table inet lab {
   chain forward { type filter hook forward priority 0; }
+  # As every home router: what nobody asked for is dropped. Answered instead, it takes the phone's port away on this NAT,
+  # and Easy Connect never finds its direct path.
+  chain in { type filter hook input priority 0; iifname "wan" ct state new drop; }
 }
 NFT
 done

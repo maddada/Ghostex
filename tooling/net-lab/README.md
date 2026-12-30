@@ -34,6 +34,7 @@ Every message must reach the agent exactly once and in order; a run where one di
 - Nothing is drawn, and this computer is faster than a phone: only waiting is measured well, not computing. Android's time before the app's first line is left out.
 - The SSH code is warmed up before the clock starts, as an installed app has it compiled ahead of time.
 - Tailscale is a WireGuard link of the kernel: a direct path that follows the phone's address. Its own sign-in, relays and path search are not there. After a change of network it follows one second later; that second is assumed, not measured, and case 5s takes two.
+- All routers, the mobile carrier's too, let two sides find a direct path. Many real carriers don't; there Easy Connect stays on the relay.
 - The Easy Connect bridge is built for Linux with Tailscale's Android files (`bridge/gen`), so it hears of a network change as late as on Android.
 - The phone's own approval key is a file, and the approved pairing is written to the computer directly (`computer/pair.py`), as nobody is there to click.
 - Unsend is off, which else keeps each message back for 5 seconds.
