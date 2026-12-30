@@ -10,10 +10,11 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::toggle_from_row;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowCardTone, SettingsPage, local_tool_install_id,
-    row_card, row_card_dismiss, row_card_folded, row_card_reopen, row_issue_icon,
-    run_in_terminal_button, settings_button, settings_icon, settings_section, switch_control,
-    tooltip_text, with_row_card,
+    ButtonVariant, FieldStates, ListItemStatus, Off, RowCardTone, SettingsPage, Wait, keep_answer,
+    last_answer, local_tool_install_id, row_card, row_card_dismiss, row_card_folded,
+    row_card_reopen, row_issue_icon, run_in_terminal_button, say_unread, settings_button,
+    settings_icon, settings_section, settings_section_unread, skeleton, switch_control,
+    tooltip_text, unread_line, waiting_bar, waiting_card, waiting_name, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -23,6 +24,7 @@ use super::super::search::TabSearch;
 use super::super::store::{
     SettingsStore, SettingsStoreEvent, post_store_message, store_copy_to_clipboard,
 };
+use super::agents::model::agents_from_hud;
 use super::{machine_picker, windows_link_notice};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -43,10 +45,15 @@ mod open_code_browse;
 mod remote_machine;
 mod skill_agents;
 mod spaceo;
+mod still;
 mod tool_sections;
 mod tools;
 mod trycua_info;
 mod updates;
+
+use still::controls_to_come;
+pub(crate) use still::{SKILL_AGENTS, TOOLS, skill_rows_of};
+pub(crate) use tools::tool_rows_of;
 
 const SKILLS_MODULE: &str = super::super::catalog::module::AGENT_SKILLS;
 
@@ -237,12 +244,12 @@ fn install_job(
     let field = |key: &str| job.and_then(|job| job.get(key)).and_then(Value::as_str);
     let running = field("status") == Some("running");
     let operation = field("operation").unwrap_or("install").to_string();
-    let verb = match operation.as_str() {
-        "update" => "Updating",
-        "reinstall" => "Reinstalling",
-        "uninstall" => "Uninstalling",
-        "repair" => "Repairing",
-        _ => "Installing",
+    let doing = match operation.as_str() {
+        "update" => ghostex_i18n::tr_args("Updating {name}…", &[("name", name)]),
+        "reinstall" => ghostex_i18n::tr_args("Reinstalling {name}…", &[("name", name)]),
+        "uninstall" => ghostex_i18n::tr_args("Uninstalling {name}…", &[("name", name)]),
+        "repair" => ghostex_i18n::tr_args("Repairing {name}…", &[("name", name)]),
+        _ => ghostex_i18n::tr_args("Installing {name}…", &[("name", name)]),
     };
     let output = field("output").unwrap_or_default().to_string();
     let progress = output
@@ -253,21 +260,40 @@ fn install_job(
         .map(str::to_string);
     let detail = if running {
         Some(format!(
-            "{verb} {name}…{}",
+            "{doing}{}",
             progress
                 .as_ref()
                 .map(|line| format!(" {line}"))
                 .unwrap_or_default()
         ))
     } else if field("status") == Some("failed") {
-        Some(format!(
-            "The last {operation} did not finish: {}",
-            field("error")
-                .filter(|error| !error.is_empty())
-                .map(str::to_string)
-                .or(progress)
-                .unwrap_or_else(|| "no output".to_string())
-        ))
+        let why = field("error")
+            .filter(|error| !error.is_empty())
+            .map(str::to_string)
+            .or(progress)
+            .unwrap_or_else(|| ghostex_i18n::tr("no output").to_string());
+        Some(match operation.as_str() {
+            "update" => ghostex_i18n::tr_args(
+                "The last update did not finish: {error}",
+                &[("error", &why)],
+            ),
+            "reinstall" => ghostex_i18n::tr_args(
+                "The last reinstall did not finish: {error}",
+                &[("error", &why)],
+            ),
+            "uninstall" => ghostex_i18n::tr_args(
+                "The last uninstall did not finish: {error}",
+                &[("error", &why)],
+            ),
+            "repair" => ghostex_i18n::tr_args(
+                "The last repair did not finish: {error}",
+                &[("error", &why)],
+            ),
+            _ => ghostex_i18n::tr_args(
+                "The last install did not finish: {error}",
+                &[("error", &why)],
+            ),
+        })
     } else {
         None
     };
@@ -277,7 +303,7 @@ fn install_job(
         operation: running.then_some(operation),
         detail,
         output,
-        running_reason: running.then(|| format!("{verb} {name}…")),
+        running_reason: running.then(|| doing.clone()),
         plan: text(status, plan_key).map(str::to_string),
         blocked_reason: blocked_key
             .and_then(|key| text(status, key))
@@ -324,13 +350,22 @@ fn tinted_label(
         .text_size(px(11.0))
         .line_height(px(16.0))
         .text_color(hsla(rgb(if p.light { text_light } else { text_dark })))
-        .child(label.to_string())
+        .child(crate::app::window::native_modal_kit::tr_text(
+            label.to_string(),
+        ))
         .into_any_element()
 }
 
 /// CDXC:Settings 2026-10-06 DECISION:
 /// User: every skill row shows the command that runs it ("`$ghostex-computer-use` for example"), but "only show the command to run it if it's installed".
-fn skill_invocation(p: &SettingsPalette, skill_name: &str) -> AnyElement {
+///
+/// `coming`: whether it is installed isn't known yet.
+fn skill_invocation(p: &SettingsPalette, skill_name: &str, coming: bool) -> AnyElement {
+    if coming {
+        // A sign of the 13px code font is 7.8px wide.
+        let width = (skill_name.chars().count() + 1) as f32 * 7.8;
+        return waiting_bar(p, width, 18.9).into_any_element();
+    }
     div()
         .flex_shrink_0()
         .font_family(MODAL_MONO_FONT)
@@ -359,6 +394,9 @@ pub(crate) fn integrations_tab_view(
         .into()
 }
 
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "integrations";
+
 pub(crate) struct IntegrationsTab {
     store: Entity<SettingsStore>,
     /// Which page this is: Integrations, Browser Use or Computer Use.
@@ -366,6 +404,11 @@ pub(crate) struct IntegrationsTab {
     fields: FieldStates,
     /// `ghostexCliStatusLoading`: set when a request or action is posted, cleared by the answer.
     loading: bool,
+    /// The check that opening the page started hasn't answered; `wait` is since when.
+    first_check: bool,
+    wait: Wait,
+    /// The app's status isn't known yet: what is drawn is a likely one, with skeletons (still.rs).
+    coming: bool,
     /// Which copy button shows its `copied` state, and the task that turns it off.
     copied: Option<&'static str>,
     copied_task: Option<Task<()>>,
@@ -396,11 +439,18 @@ impl IntegrationsTab {
                 let SettingsStoreEvent::HostPayload(kind) = event;
                 if kind == "ghostexCliStatus" {
                     page.loading = false;
+                    page.first_check = false;
+                    if let Some(status) = page.store.read(cx).host_payload(kind) {
+                        keep_answer(PAGE, None, "cliStatus", status.clone());
+                    }
+                    page.remember_lists(cx);
                     // An install, uninstall or Refresh here changes which agents see each skill.
                     if page.shown_machine.is_none() && !page.remote.loading {
                         page.load_remote_integrations(cx);
                     }
                     cx.notify();
+                } else if kind == "macPermissions" {
+                    page.remember_permissions(cx);
                 }
             },
         )
@@ -433,13 +483,16 @@ impl IntegrationsTab {
             tab,
             fields: FieldStates::default(),
             loading: missing,
+            first_check: missing,
+            wait: Wait::begin(cx),
+            coming: missing,
             copied: None,
             copied_task: None,
-            managed: tools::ManagedToolsState::default(),
+            managed: tools::ManagedToolsState::last_known(None, cx),
             _mac_permissions: None,
             shown_machine: None,
             shown_machine_name: None,
-            remote: remote_machine::RemoteIntegrations::default(),
+            remote: remote_machine::RemoteIntegrations::last_known(None),
             trycua_info_open: false,
             trycua_info_trigger: Rc::new(Cell::new(None)),
         };
@@ -458,8 +511,8 @@ impl IntegrationsTab {
             return false;
         }
         self.shown_machine = machine;
-        self.remote = remote_machine::RemoteIntegrations::default();
-        self.managed = tools::ManagedToolsState::default();
+        self.remote = remote_machine::RemoteIntegrations::last_known(self.shown_machine.as_deref());
+        self.managed = tools::ManagedToolsState::last_known(self.shown_machine.as_deref(), cx);
         self.load_remote_integrations(cx);
         self.load_managed_tools(cx);
         true
@@ -470,7 +523,12 @@ impl IntegrationsTab {
         self.post_message(json!({ "type": kind }), cx);
     }
 
+    /// Nothing but a check goes out before the first answer: the buttons look as always until that
+    /// takes long (`Off` in fields/steady.rs).
     fn post_message(&mut self, message: Value, cx: &mut Context<Self>) {
+        if self.first_check && message["type"] != "requestGhostexCliStatus" {
+            return;
+        }
         self.loading = true;
         post_store_message(&self.store, message, cx);
         cx.notify();
@@ -563,7 +621,9 @@ fn integration_row_with_info(
                 .text_size(px(14.0))
                 .line_height(px(18.9))
                 .text_color(hsla(p.foreground))
-                .child(title.label.clone()),
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    title.label.clone(),
+                )),
         )
         .children(title.link)
         // A product-state badge (Beta) is the Settings row badge (`setting_row` in fields/row.rs): a
@@ -675,7 +735,7 @@ fn ghost_icon_button(
     icon: &'static str,
     color: Rgba,
     tooltip: String,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: String,
     on_click: impl Fn(&mut IntegrationsTab, &mut Window, &mut Context<IntegrationsTab>) + 'static,
     cx: &mut Context<IntegrationsTab>,
@@ -685,6 +745,7 @@ fn ghost_icon_button(
     } else {
         css_fade(rgb(0x262626), 0.5)
     };
+    let off = disabled.into();
     div()
         .id(id)
         .flex_shrink_0()
@@ -693,15 +754,17 @@ fn ghost_icon_button(
         .items_center()
         .justify_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
-        .when(disabled, |this| {
+        .when(off.dimmed(), |this| {
             this.opacity(0.5).tooltip(tooltip_text(disabled_reason))
         })
-        .when(!disabled, |this| {
+        .when(!off.dimmed(), |this| {
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(hover)))
                 .tooltip(tooltip_text(tooltip))
                 .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
-                    on_click(page, window, cx);
+                    if !off.waits() {
+                        on_click(page, window, cx);
+                    }
                 }))
         })
         .child(settings_icon(icon, 16.0, color))
@@ -717,7 +780,7 @@ impl IntegrationsTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let cli_ready = flag(status, "installed") == Some(true);
-        let (label, tone) = if checking {
+        let (label, tone) = if checking || self.coming {
             ("Checking", ListItemStatus::Neutral)
         } else if cli_ready {
             ("Installed", ListItemStatus::Success)
@@ -749,8 +812,9 @@ impl IntegrationsTab {
                 cx,
             ),
         ];
-        // What is wrong and how to fix it, from the CLI status (`gpui_cli_problem`).
-        let problem = (!checking && !cli_ready)
+        // What is wrong and how to fix it, from the CLI status (`gpui_cli_problem`). It stays while
+        // a check runs.
+        let problem = (!cli_ready)
             .then(|| text(status, "cliProblem"))
             .flatten()
             .map(str::to_string);
@@ -777,7 +841,11 @@ impl IntegrationsTab {
                 link: None,
                 label: "Command line tool".to_string(),
                 description: format!(
-                    "{label}. Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup. gx is linked when that alias is available and not taken by another command."
+                    "{}. {}",
+                    ghostex_i18n::tr(label),
+                    ghostex_i18n::tr(
+                        "Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup. gx is linked when that alias is available and not taken by another command."
+                    )
                 ),
                 badge: None,
                 pill: None,
@@ -888,13 +956,17 @@ impl IntegrationsTab {
         let name = trycua_name();
         let current = text(status, "cuaDriverVersion");
         let installed_suffix = current
-            .map(|current| format!(" (installed v{current})"))
+            .map(|current| {
+                format!(
+                    " {}",
+                    ghostex_i18n::tr_args("(installed v{version})", &[("version", &current)])
+                )
+            })
             .unwrap_or_default();
         let job = trycua_job(status);
-        let checking_reason = job
-            .running_reason
-            .clone()
-            .unwrap_or_else(|| format!("{name} status is being checked."));
+        let checking_reason = job.running_reason.clone().unwrap_or_else(|| {
+            ghostex_i18n::tr_args("{name} status is being checked.", &[("name", &name)])
+        });
         let busy = checking || job.running;
         let running = |operations: &[&str]| {
             job.operation
@@ -926,7 +998,8 @@ impl IntegrationsTab {
             },
             p.foreground,
             format!(
-                "Reinstall the latest {name}{installed_suffix}. {}",
+                "{}{installed_suffix}. {}",
+                ghostex_i18n::tr_args("Reinstall the latest {name}", &[("name", &name)]),
                 job.plan.clone().unwrap_or_default()
             )
             .trim()
@@ -949,7 +1022,10 @@ impl IntegrationsTab {
                 ICON_TRASH
             },
             p.foreground,
-            format!("Uninstall {name} (keeps Accessibility and Screen Recording permissions)"),
+            ghostex_i18n::tr_args(
+                "Uninstall {name} (keeps Accessibility and Screen Recording permissions)",
+                &[("name", &name)],
+            ),
             busy,
             checking_reason,
             |page, _window, cx| page.post("uninstallCuaDriver", cx),
@@ -1036,7 +1112,7 @@ impl IntegrationsTab {
         } else {
             let disabled = checking || job.running || job.blocked_reason.is_some();
             let reason = if checking {
-                format!("{name} status is being checked.")
+                ghostex_i18n::tr_args("{name} status is being checked.", &[("name", &name)])
             } else {
                 job.running_reason
                     .clone()
@@ -1047,9 +1123,9 @@ impl IntegrationsTab {
                 p,
                 "integrations-trycua-install",
                 if job.running {
-                    format!("Installing {name}…")
+                    ghostex_i18n::tr_args("Installing {name}…", &[("name", &name)])
                 } else {
-                    format!("Install {name}")
+                    ghostex_i18n::tr_args("Install {name}", &[("name", &name)])
                 },
                 Some(if job.running {
                     ICON_LOADER
@@ -1072,10 +1148,14 @@ impl IntegrationsTab {
                 None => button,
             }]
         };
-        let installed_prefix = if installed {
+        let controls = controls_to_come(p, self.coming, controls);
+        let installed_prefix = if installed && !self.coming {
             match version {
-                Some(version) => format!("Version {version} installed. "),
-                None => "Installed. ".to_string(),
+                Some(version) => format!(
+                    "{} ",
+                    ghostex_i18n::tr_args("Version {version} installed.", &[("version", version)])
+                ),
+                None => format!("{} ", ghostex_i18n::tr("Installed.")),
             }
         } else {
             String::new()
@@ -1083,15 +1163,20 @@ impl IntegrationsTab {
         // CDXC:ManagedTools 2026-12-08 DECISION: Q845 "plus wording": before Install, the row says
         // that Cua Driver's own setup window comes next on a Mac, so it is no surprise.
         let next_step = if !installed && cfg!(target_os = "macos") {
-            " Installing it opens Cua Driver's own setup window, where you allow Accessibility and Screen Recording."
+            format!(
+                " {}",
+                ghostex_i18n::tr(
+                    "Installing it opens Cua Driver's own setup window, where you allow Accessibility and Screen Recording."
+                )
+            )
         } else {
-            ""
+            String::new()
         };
         let info = self.trycua_info_button(p, next_step.trim(), cx);
         rows.push(integration_row_with_info(
             p,
             "trycua",
-            Some(if checking {
+            Some(if checking || self.coming {
                 ListItemStatus::Neutral
             } else if installed {
                 ListItemStatus::Success
@@ -1102,9 +1187,7 @@ impl IntegrationsTab {
             RowTitle {
                 link: Some(self.trycua_repository_link(p, cx)),
                 label: name.clone(),
-                description: format!(
-                    "{installed_prefix}{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its cua-driver skill teaches agents the driver's commands.{next_step}"
-                ),
+                description: format!("{installed_prefix}{}{next_step}", ghostex_i18n::tr_args("{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its cua-driver skill teaches agents the driver's commands.", &[("name", &name)])),
                 badge: None,
                 pill: None,
             },
@@ -1196,6 +1279,7 @@ impl IntegrationsTab {
                     cx,
                 ));
             }
+            let controls = controls_to_come(p, self.coming, controls);
             rows.push(integration_row(
                 p,
                 "trycua-install-command",
@@ -1204,9 +1288,7 @@ impl IntegrationsTab {
                 RowTitle {
                     link: None,
                     label: "Install command".to_string(),
-                    description: format!(
-                        "Install {name} runs this command in the background and shows its progress here. You can also run it yourself."
-                    ),
+                    description: ghostex_i18n::tr_args("Install {name} runs this command in the background and shows its progress here. You can also run it yourself.", &[("name", &name)]),
                     badge: None,
                     pill: None,
                 },
@@ -1311,16 +1393,19 @@ impl IntegrationsTab {
                     .into_any_element(),
             );
         }
-        settings_section(
+        let unread = self.skills_unread_line(p, cx);
+        settings_section_unread(
             p,
             "Agent skills",
             Some(
                 format!(
-                    "{} Uninstall all removes those too.",
-                    tool_sections::TOOL_SKILLS_POINTER
+                    "{} {}",
+                    ghostex_i18n::tr(tool_sections::TOOL_SKILLS_POINTER),
+                    ghostex_i18n::tr("Uninstall all removes those too.")
                 )
                 .into(),
             ),
+            unread,
             Some(actions),
             groups,
         )
@@ -1393,7 +1478,7 @@ impl IntegrationsTab {
                 SharedString::from(format!("integrations-skill-uninstall-{}", skill.id)),
                 ICON_TRASH,
                 p.foreground,
-                format!("Uninstall {}", skill.name),
+                ghostex_i18n::tr_args("Uninstall {name}", &[("name", &skill.name)]),
                 checking,
                 "Skill status is being checked.".to_string(),
                 move |page, _window, cx| {
@@ -1406,11 +1491,12 @@ impl IntegrationsTab {
             ));
         }
         controls.push(install);
+        let controls = controls_to_come(p, self.coming, controls);
         let agent_lines = self.skill_agent_lines(p, skill, installed, cx);
         let row = integration_row(
             p,
             &format!("skill-{}", skill.id),
-            Some(if installed {
+            Some(if installed && !self.coming {
                 ListItemStatus::Success
             } else {
                 ListItemStatus::Neutral
@@ -1418,14 +1504,20 @@ impl IntegrationsTab {
             Some(skill_icon(&skill.id)),
             RowTitle {
                 link: (installed && !skill.skill_name.is_empty())
-                    .then(|| skill_invocation(p, &skill.skill_name)),
+                    .then(|| skill_invocation(p, &skill.skill_name, self.coming)),
                 label: skill.name.clone(),
                 description: format!("{}\n\n{}", skill.description, skill.command),
                 badge: None,
                 pill: if needs_trycua {
-                    Some(format!("Needs {}", trycua_name()))
+                    Some(ghostex_i18n::tr_args(
+                        "Needs {name}",
+                        &[("name", &trycua_name())],
+                    ))
                 } else if needs_spaceo {
-                    Some(format!("Needs {}", spaceo::spaceo_name()))
+                    Some(ghostex_i18n::tr_args(
+                        "Needs {name}",
+                        &[("name", &spaceo::spaceo_name())],
+                    ))
                 } else {
                     None
                 },
@@ -1498,9 +1590,7 @@ impl IntegrationsTab {
             p,
             "Floating Capture",
             Some(
-                format!(
-                    "A button over every app: screenshot, mark up and send a prompt to any session without switching to Ghostex. {hotkey} opens the button's panel. With the same keys, A captures an area, Space the current app, F the full screen, and T writes a prompt, straight away. Turn it off in Settings > Extensions > Beta."
-                )
+                ghostex_i18n::tr_args("A button over every app: screenshot, mark up and send a prompt to any session without switching to Ghostex. {hotkey} opens the button's panel. With the same keys, A captures an area, Space the current app, F the full screen, and T writes a prompt, straight away. Turn it off in Settings > Extensions > Beta.", &[("hotkey", &hotkey)])
                 .into(),
             ),
             None,
@@ -1537,8 +1627,14 @@ impl Render for IntegrationsTab {
                 store.host_payload("ghostexCliStatus").cloned(),
             )
         };
-        let status = status.as_ref();
-        let checking = self.loading || status.is_none();
+        // Until this visit's status comes the last one stands, marked as being checked once that
+        // takes long. Without one the page draws a likely one, with skeletons for what it says.
+        let status = status.or_else(|| last_answer(PAGE, None, "cliStatus"));
+        self.coming = status.is_none();
+        let status = status.unwrap_or_else(|| self.likely_status(cx));
+        let status = Some(&status);
+        let waits = self.first_check && self.wait.off(false, false, cx).waits();
+        let checking = self.loading && !waits;
         let mut blocks: Vec<PageBlock> = Vec::new();
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();
@@ -1590,17 +1686,21 @@ impl IntegrationsTab {
             &["computerBrowserUse", "hiddenScreen"]
         };
         for (anchor, element) in self.remote_sections(p, cx) {
-            if wanted.contains(&anchor)
-                || matches!(anchor, "remoteError" | "remoteLoading" | "remoteGhostexOld")
-            {
+            if wanted.contains(&anchor) || anchor == "remoteGhostexOld" {
                 blocks.push(PageBlock::section(anchor, element));
             }
+        }
+        // These pages have no Tools list, where a list that couldn't be read says why.
+        if self.remote.error.is_none()
+            && let Some(line) = self.tools_unread_line(p, cx)
+        {
+            say_unread(line, cx);
         }
         if tab == SettingsTabId::BrowserUse {
             let name = self.shown_machine_label();
             blocks.push(PageBlock::plain(super::super::fields::static_note(
                 p,
-                format!("OpenCode Browse uses the Chrome on the computer it runs on, so it is set up in Settings on {name}."),
+                ghostex_i18n::tr_args("OpenCode Browse uses the Chrome on the computer it runs on, so it is set up in Settings on {name}.", &[("name", &name)]),
                 false,
             )));
         }
@@ -1695,13 +1795,16 @@ impl IntegrationsTab {
     ) {
         // A remote machine's integrations answer says its platform; this computer's is the build's.
         // The notice waits for that answer, which says when the machine can already make symbolic
-        // links (Developer Mode on), so it never flashes before hiding; when this computer's request
-        // fails it shows, as if the answer were "can't".
+        // links (Developer Mode on), so it never flashes before hiding. Where it stood the last time
+        // on this computer, its room is there from the first frame.
         let windows = match &self.shown_machine {
             Some(_) => windows_link_notice::is_windows(self.remote.platform().as_deref()),
             None => cfg!(target_os = "windows"),
         };
-        if windows && self.remote.can_create_symlinks() == Some(false) {
+        let notice_to_come = self.remote.can_create_symlinks().is_none()
+            && self.shown_machine.is_none()
+            && self.store.read(cx).skeleton_rows(still::LINK_NOTICE, 0) > 0;
+        if windows && (notice_to_come || self.remote.can_create_symlinks() == Some(false)) {
             let remote_name = self
                 .shown_machine
                 .as_ref()
@@ -1714,6 +1817,11 @@ impl IntegrationsTab {
                 remote_name.as_deref(),
                 cx,
             ) {
+                let notice = if notice_to_come {
+                    waiting_card(p, notice).into_any_element()
+                } else {
+                    notice
+                };
                 blocks.push(PageBlock::section("windowsLinkNotice", notice));
             }
         }
@@ -1758,5 +1866,36 @@ impl IntegrationsTab {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detail(job: Value) -> Option<String> {
+        install_job(Some(&json!({ "job": job })), "A tool", "job", "plan", None).detail
+    }
+
+    /// The reason, else the last line the job wrote, else that it wrote nothing.
+    #[test]
+    fn a_failed_job_says_why() {
+        let failed = |operation: &str, error: &str, output: &str| {
+            detail(json!({
+                "status": "failed", "operation": operation, "error": error, "output": output,
+            }))
+        };
+        assert_eq!(
+            failed("update", "The disk is full", "Downloading\n").as_deref(),
+            Some("The last update did not finish: The disk is full"),
+        );
+        assert_eq!(
+            failed("install", "", "Downloading\nUnpacking\n\n").as_deref(),
+            Some("The last install did not finish: Unpacking"),
+        );
+        assert_eq!(
+            failed("repair", "", "").as_deref(),
+            Some("The last repair did not finish: no output"),
+        );
     }
 }

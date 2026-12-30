@@ -249,7 +249,12 @@ fn unwrap_one_page_card(text: &str) -> Option<(String, &str)> {
     let page = title.map_or("a Live page".to_string(), |title| {
         format!("\u{201c}{title}\u{201d}")
     });
-    Some((format!("{words} \u{b7} Sent on its own from {page}"), after))
+    let how = if head.contains(" asks=\"live-page\"") {
+        "Asked from"
+    } else {
+        "Sent on its own from"
+    };
+    Some((format!("{words} \u{b7} {how} {page}"), after))
 }
 
 #[cfg(test)]

@@ -20,12 +20,13 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, row_card,
-    setting_row, settings_button, settings_segmented, settings_select, toggle_field_with,
-    with_row_card,
+    ButtonVariant, Options, RowCard, RowCardTone, RowSpec, Wait, card_inset, format_hotkey_label,
+    keep_answer, last_answer, row_card, setting_row, settings_button, settings_segmented,
+    settings_select, toggle_field_with, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
+use super::super::saves::{Call, Notice, send};
 use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
 use super::voice_agent::VoiceAgentTab;
 use gpui::prelude::FluentBuilder as _;
@@ -35,10 +36,12 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 mod hex;
 mod notice;
+pub(crate) mod shape;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -51,6 +54,16 @@ pub(super) const HOTKEY_MODE: &str = "dictateHotkeyMode";
 pub(super) const MICROPHONE: &str = "dictateMicrophone";
 pub(super) const SPACING: &str = "dictateInsertSpacing";
 
+/// How many rows (of Hex's, how many lines) the engine had the last time, for their skeletons
+/// (`SettingsStore::skeleton_rows`).
+pub(crate) const HEX_LINES: &str = "dictation/hexLines";
+const KEY_ROWS: &str = "dictation/keyRows";
+const LANGUAGE_ROWS: &str = "dictation/languageRows";
+pub(crate) const REMOVE_ROWS: &str = "dictation/removeRows";
+/// Which engines the picker had beside OpenAI and xAI: they make it wider.
+const HEX_CHOICES: &str = "dictation/hexChoices";
+const SUPERWHISPER_CHOICES: &str = "dictation/superwhisperChoices";
+
 /// The hotkey Dictate ships with, and the one offered when macOS takes it.
 const DEFAULT_CHORD: &str = "ctrl+alt+space";
 const MAC_FALLBACK_CHORD: &str = "ctrl+alt+d";
@@ -60,17 +73,27 @@ const DICTATE_HOTKEY_ID: &str = "toggleDictation";
 pub(crate) struct DictateState {
     /// `/api/readDictateSettings`' answer, `None` until it arrived.
     answer: Option<Value>,
+    /// The first answer, while Hex is asked whether Remove Hex has a row: both show at once, so
+    /// that row pushes nothing down (CDXC:Settings 2026-12-29 in fields/steady.rs).
+    held: Option<Value>,
     /// The machine `answer` is from (`None`: this computer).
     machine: Option<String>,
     read_error: Option<String>,
+    /// A read is on its way.
+    reading: bool,
     /// The last change's failure, shown under the section.
     action_error: Option<String>,
     devices_requested: bool,
     /// What Remove Hex would free, when the shown computer's Hex is Ghostex's to remove (`hex.rs`).
     hex_removable: Option<u64>,
+    /// `hex_removable` is this visit's own answer; until then Remove waits.
+    hex_checked: bool,
+    /// Since when it waits.
+    wait: Wait,
     hex_remove_confirm: bool,
     hex_remove_focus: gpui::FocusHandle,
-    hex_removing: Option<Task<()>>,
+    /// The computers whose Hex is being removed.
+    hex_removing: BTreeSet<Option<String>>,
     /// Open Hex was pressed and the row is checking again until Hex runs.
     hex_opening: Option<Task<()>>,
 }
@@ -79,14 +102,18 @@ impl DictateState {
     pub(crate) fn new(cx: &mut Context<VoiceAgentTab>) -> Self {
         Self {
             answer: None,
+            held: None,
             machine: None,
             read_error: None,
+            reading: false,
             action_error: None,
             devices_requested: false,
             hex_removable: None,
+            hex_checked: false,
+            wait: Wait::default(),
             hex_remove_confirm: false,
             hex_remove_focus: cx.focus_handle(),
-            hex_removing: None,
+            hex_removing: BTreeSet::new(),
             hex_opening: None,
         }
     }
@@ -97,6 +124,27 @@ impl DictateState {
     pub(crate) fn machine(&self) -> Option<&str> {
         self.machine.as_deref()
     }
+
+    /// The settings are still to come, or couldn't be read: their rows are skeletons.
+    pub(super) fn unread(&self) -> bool {
+        self.answer.is_none()
+    }
+
+    pub(super) fn read_error(&self) -> Option<&str> {
+        self.read_error.as_deref()
+    }
+
+    pub(super) fn reading(&self) -> bool {
+        self.reading
+    }
+}
+
+/// Whether Hex is asked too if it is Ghostex's to remove.
+fn hex_installed(answer: &Value) -> bool {
+    matches!(
+        answer["hex"]["state"].as_str(),
+        Some("ready" | "notRunning")
+    )
 }
 
 impl VoiceAgentTab {
@@ -120,19 +168,32 @@ impl VoiceAgentTab {
                     if page.picked_machine(cx) != asked {
                         return;
                     }
+                    page.dictate.reading = false;
                     match result {
-                        Ok(answer) => page.take_dictate_answer(answer, cx),
-                        Err(error) => page.dictate.read_error = Some(error),
+                        Ok(answer) => page.take_dictate_answer(asked, answer, cx),
+                        // Known values make way for the error: they may be old.
+                        Err(error) => {
+                            page.dictate.answer = None;
+                            page.dictate.read_error = Some(error);
+                        }
                     }
                     cx.notify();
                 });
             },
             cx,
         );
+        // What the last answer said shows until this one comes.
+        self.dictate.answer = last_answer("dictation", machine.as_deref(), "settings");
+        self.dictate.hex_removable =
+            last_answer::<Option<u64>>("dictation", machine.as_deref(), "hexRemovable").flatten();
+        self.dictate.hex_checked = false;
+        self.dictate.wait = Wait::begin(cx);
+        self.dictate.held = None;
+        self.dictate.reading = true;
+        if self.dictate.machine != machine {
+            self.dictate.read_error = None;
+        }
         self.dictate.machine = machine;
-        self.dictate.answer = None;
-        self.dictate.hex_removable = None;
-        self.dictate.read_error = None;
         if !self.dictate.devices_requested {
             self.dictate.devices_requested = true;
             post_store_message(&self.store, json!({ "type": "requestDictateDevices" }), cx);
@@ -146,10 +207,45 @@ impl VoiceAgentTab {
         }
     }
 
-    fn take_dictate_answer(&mut self, answer: Value, cx: &mut Context<Self>) {
+    /// Takes the settings of the computer `asked`, if it is still the one shown.
+    fn take_dictate_answer(
+        &mut self,
+        asked: Option<String>,
+        answer: Value,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dictate.machine != asked {
+            return;
+        }
         self.dictate.read_error = None;
+        let installed = hex_installed(&answer);
+        if installed && self.dictate.answer.is_none() {
+            self.dictate.held = Some(answer);
+        } else {
+            self.show_dictate_answer(answer);
+        }
+        self.read_hex_removable(installed, cx);
+    }
+
+    fn show_dictate_answer(&mut self, answer: Value) {
+        keep_answer(
+            "dictation",
+            self.dictate.machine(),
+            "settings",
+            answer.clone(),
+        );
+        self.dictate.held = None;
         self.dictate.answer = Some(answer);
-        self.read_hex_removable(cx);
+    }
+
+    /// What Remove Hex would free, or that it has no row; the answer that waited for it shows now.
+    fn take_hex_removable(&mut self, bytes: Option<u64>) {
+        keep_answer("dictation", self.dictate.machine(), "hexRemovable", bytes);
+        self.dictate.hex_removable = bytes;
+        self.dictate.hex_checked = true;
+        if let Some(answer) = self.dictate.held.take() {
+            self.show_dictate_answer(answer);
+        }
     }
 
     /// Saves part of the settings (`/api/setDictateSettings`), which answers the whole object.
@@ -162,24 +258,25 @@ impl VoiceAgentTab {
         }
         self.dictate.action_error = None;
         let machine = self.picked_machine(cx);
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            machine.as_deref(),
-            "/api/setDictateSettings",
-            json!({ "patch": patch }),
-            READ_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    match result {
-                        Ok(answer) => page.take_dictate_answer(answer, cx),
-                        Err(error) => {
-                            page.dictate.action_error = Some(error);
-                            page.read_dictate(cx);
-                        }
-                    }
-                    cx.notify();
-                });
+        let call = Call {
+            store: &self.store,
+            machine: machine.as_deref(),
+            path: "/api/setDictateSettings",
+            params: json!({ "patch": patch }),
+            timeout: READ_TIMEOUT,
+            notice: Some(Notice::new(&self.store, machine.as_deref(), cx)),
+        };
+        let (shown, asked) = (machine.clone(), machine.clone());
+        send(
+            cx.entity().downgrade(),
+            call,
+            move |page| page.dictate.machine == shown,
+            move |page, result, cx| match result {
+                Ok(answer) => page.take_dictate_answer(asked, answer, cx),
+                Err(error) => {
+                    page.dictate.action_error = Some(error);
+                    page.read_dictate(cx);
+                }
             },
             cx,
         );
@@ -202,7 +299,7 @@ impl VoiceAgentTab {
                     if page.picked_machine(cx) == asked
                         && let Ok(answer) = result
                     {
-                        page.take_dictate_answer(answer, cx);
+                        page.take_dictate_answer(asked, answer, cx);
                         cx.notify();
                     }
                 });
@@ -236,39 +333,59 @@ impl VoiceAgentTab {
             .action_error
             .as_deref()
             .map(|error| dictate_action_card(error).render(p));
-        let ready = self.dictate.answer.is_some();
-        if !ready {
-            let (text, failed) = match &self.dictate.read_error {
-                Some(error) => (format!("Could not read Dictate's settings: {error}"), true),
-                None => ("Reading Dictate's settings…".to_string(), false),
-            };
-            if visible(ENGINE) {
-                let line = div()
-                    .px(px(16.0))
-                    .py(px(12.0))
-                    .text_size(px(12.5))
-                    .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                    .child(text)
-                    .into_any_element();
-                rows.push(with_row_card(line, action_card.take()));
+        let unread = self.dictate.unread();
+        let last_time = |list: &str, guess: usize| self.store.read(cx).skeleton_rows(list, guess);
+        let (hex_lines, key_rows) = (last_time(HEX_LINES, 1), last_time(KEY_ROWS, 0));
+        let (language_rows, remove_rows) = (last_time(LANGUAGE_ROWS, 1), last_time(REMOVE_ROWS, 0));
+        if visible(ENGINE) {
+            let row = self.engine_row(p, cx);
+            rows.push(with_row_card(row, action_card.take()));
+        }
+        if unread {
+            // The engine decides which rows follow it: as many skeletons as the last time.
+            if visible(ENGINE) && hex_lines > 0 {
+                rows.push(self.hex_row_coming(p, hex_lines, cx));
+            }
+            if visible(ENGINE) && key_rows > 0 {
+                rows.extend(self.engine_key_row(p, visible, window, cx));
+            }
+            if visible(LANGUAGE) && language_rows > 0 {
+                rows.extend(self.language_row(p, window, cx));
+            }
+            if visible(ENGINE) && remove_rows > 0 {
+                remove_hex = Some(self.hex_remove_row_coming(p, cx));
             }
         } else {
-            if visible(ENGINE) {
-                let row = self.engine_row(p, cx);
-                rows.push(with_row_card(row, action_card.take()));
-                if let Some(row) = self.hex_row(p, window, cx) {
-                    rows.push(row);
-                    remove_hex = self.hex_remove_row(p, cx);
-                }
-            }
-            if let Some(row) = self.engine_key_row(p, visible, window, cx) {
-                rows.push(row);
-            }
-            if visible(LANGUAGE)
-                && let Some(row) = self.language_row(p, window, cx)
+            let mut hex_lines = 0;
+            if visible(ENGINE)
+                && let Some((row, lines)) = self.hex_row(p, window, cx)
             {
                 rows.push(row);
+                hex_lines = lines;
+                remove_hex = self.hex_remove_row(p, cx);
             }
+            let key_row = self.engine_key_row(p, visible, window, cx);
+            let language_row = if visible(LANGUAGE) {
+                self.language_row(p, window, cx)
+            } else {
+                None
+            };
+            // Only of this computer, and never what a search left of the rows.
+            if self.dictate.machine.is_none() && visible(ENGINE) && visible(LANGUAGE) {
+                let shown = [
+                    (HEX_LINES, hex_lines),
+                    (KEY_ROWS, usize::from(key_row.is_some())),
+                    (LANGUAGE_ROWS, usize::from(language_row.is_some())),
+                    (REMOVE_ROWS, usize::from(remove_hex.is_some())),
+                ];
+                self.store.update(cx, |store, cx| {
+                    for (list, count) in shown {
+                        store.remember_rows(list, count, cx);
+                    }
+                });
+            }
+            rows.extend(key_row);
+            rows.extend(language_row);
         }
         // The hotkey, microphone and spacing are this computer's own.
         let here = self.dictate.machine.is_none();
@@ -335,12 +452,33 @@ impl VoiceAgentTab {
             .to_string();
         // Hex first, as the recommended engine, where Hex 3 ships for the shown computer
         // (CDXC:Dictate 2026-11-07); a computer already set to it keeps the choice in view.
-        let hex = (Self::hex_offered(&answer) || engine == "hex").then_some(("Hex", "hex"));
+        let unread = self.dictate.unread();
+        let last_time = |list: &str, guess: usize| self.store.read(cx).skeleton_rows(list, guess);
+        let hex = if unread {
+            last_time(HEX_CHOICES, 1) > 0
+        } else {
+            Self::hex_offered(&answer) || engine == "hex"
+        };
+        let hex = hex.then_some(("Hex", "hex"));
         // Superwhisper where it is installed on the shown computer (Linux, Omarchy ships it;
         // CDXC:Dictate 2026-11-14 in server/src/voice_agent/speech/superwhisper.rs).
-        let superwhisper = (answer["superwhisper"]["available"] == true
-            || engine == "superwhisper")
-            .then_some(("Superwhisper", "superwhisper"));
+        let superwhisper = if unread {
+            last_time(SUPERWHISPER_CHOICES, 0) > 0
+        } else {
+            answer["superwhisper"]["available"] == true || engine == "superwhisper"
+        };
+        if !unread && self.dictate.machine.is_none() {
+            let choices = [
+                (HEX_CHOICES, hex.is_some()),
+                (SUPERWHISPER_CHOICES, superwhisper),
+            ];
+            self.store.update(cx, |store, cx| {
+                for (list, offered) in choices {
+                    store.remember_rows(list, usize::from(offered), cx);
+                }
+            });
+        }
+        let superwhisper = superwhisper.then_some(("Superwhisper", "superwhisper"));
         let options = hex
             .into_iter()
             .chain(superwhisper)
@@ -365,25 +503,27 @@ impl VoiceAgentTab {
             Some(message) => match answer["engine"]["problem"]["code"].as_str() {
                 // The key row right under this one takes it.
                 Some("noKey" | "keyUnreadable") => String::new(),
-                _ => message.to_string(),
+                _ => ghostex_i18n::tr_sent(message),
             },
             None if engine == "superwhisper" => {
-                "Transcribes with Superwhisper, in the language, tone and vocabulary set in Superwhisper.".to_string()
+                ghostex_i18n::tr("Transcribes with Superwhisper, in the language, tone and vocabulary set in Superwhisper.").to_string()
             }
             None => match answer["engine"]["label"].as_str() {
-                Some(label) => format!("Transcribes with {label}."),
+                Some(label) => ghostex_i18n::tr_args("Transcribes with {label}.", &[("label", &label)]),
                 None => String::new(),
             },
         };
         let description = if status.is_empty() {
             subtitle
         } else {
-            format!("{subtitle}\n{status}")
+            format!("{}\n{status}", ghostex_i18n::tr(&subtitle))
         };
         setting_row(
             p,
             ENGINE,
-            RowSpec::new(title).description(description),
+            RowSpec::new(title)
+                .description(description)
+                .coming(self.dictate.unread()),
             None,
             control,
             cx,
@@ -397,7 +537,7 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (title, subtitle, _) = Self::catalog_row(LANGUAGE)?;
-        let answer = self.dictate.answer.clone()?;
+        let answer = self.dictate.answer.clone().unwrap_or_default();
         // Superwhisper dictates in its own language setting.
         if answer["settings"]["engine"] == "superwhisper" {
             return None;
@@ -435,7 +575,10 @@ impl VoiceAgentTab {
         Some(setting_row(
             p,
             LANGUAGE,
-            RowSpec::new(title).description(subtitle).dependent(),
+            RowSpec::new(title)
+                .description(subtitle)
+                .dependent()
+                .coming(self.dictate.unread()),
             None,
             control,
             cx,
@@ -478,7 +621,7 @@ impl VoiceAgentTab {
                     })
                     .text_size(px(13.0))
                     .text_color(hsla(p.foreground))
-                    .child(label),
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
             )
             .child(settings_button(
                 p,
@@ -500,9 +643,15 @@ impl VoiceAgentTab {
             && chord.trim().eq_ignore_ascii_case(DEFAULT_CHORD);
         let description = if conflict {
             format!(
-                "{subtitle}\nmacOS uses {} to switch input sources, so it never reaches Ghostex. Pick {} in Hotkeys, or turn the input source shortcut off in System Settings > Keyboard > Keyboard Shortcuts.",
-                format_hotkey_label(DEFAULT_CHORD),
-                format_hotkey_label(MAC_FALLBACK_CHORD)
+                "{}\n{}",
+                ghostex_i18n::tr(&subtitle),
+                ghostex_i18n::tr_args(
+                    "macOS uses {hotkey} to switch input sources, so it never reaches Ghostex. Pick {other} in Hotkeys, or turn the input source shortcut off in System Settings > Keyboard > Keyboard Shortcuts.",
+                    &[
+                        ("hotkey", &format_hotkey_label(DEFAULT_CHORD)),
+                        ("other", &format_hotkey_label(MAC_FALLBACK_CHORD))
+                    ]
+                )
             )
         } else {
             subtitle
@@ -559,8 +708,8 @@ impl VoiceAgentTab {
             .map(str::to_string);
         let mut options = vec![SettingOption {
             label: match &default_name {
-                Some(name) => format!("System default ({name})"),
-                None => "System default".to_string(),
+                Some(name) => ghostex_i18n::tr_args("System default ({name})", &[("name", &name)]),
+                None => ghostex_i18n::tr("System default").to_string(),
             },
             value: String::new(),
         }];
@@ -580,7 +729,10 @@ impl VoiceAgentTab {
         }
         if !saved.is_empty() && devices.is_some() && !names.contains(&saved) {
             options.push(SettingOption {
-                label: format!("{saved} (not connected: the default is used)"),
+                label: ghostex_i18n::tr_args(
+                    "{name} (not connected: the default is used)",
+                    &[("name", &saved)],
+                ),
                 value: saved.clone(),
             });
         }
@@ -588,7 +740,7 @@ impl VoiceAgentTab {
             self,
             p,
             "dictate-microphone",
-            &options,
+            Options::said(&options),
             &saved,
             None,
             false,
@@ -602,7 +754,13 @@ impl VoiceAgentTab {
             cx,
         );
         let description = if self.dictate.machine.is_some() {
-            format!("{subtitle} It is this computer's microphone, whichever computer transcribes.")
+            format!(
+                "{} {}",
+                ghostex_i18n::tr(&subtitle),
+                ghostex_i18n::tr(
+                    "It is this computer's microphone, whichever computer transcribes."
+                )
+            )
         } else {
             subtitle
         };
@@ -644,4 +802,138 @@ pub(crate) fn input_source_conflict(store: &Entity<SettingsStore>, cx: &gpui::Ap
         .host_payload("dictateDevices")
         .and_then(|devices| devices["inputSourceConflict"].as_bool())
         .unwrap_or(false)
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::sync::tests::settings;
+    use super::super::voice_agent::dictation_tab_view;
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn settings_of_another_computer_are_neither_shown_nor_kept(cx: &mut TestAppContext) {
+        let (store, _host) = settings(cx);
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| dictation_tab_view(&store, window, cx));
+        let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+            panic!("the Dictation page");
+        };
+        let answer = |engine: &str| json!({ "settings": { "engine": engine }, "hex": {} });
+        page.update(cx, |page, cx| {
+            page.dictate.machine = Some("B".to_string());
+            page.take_dictate_answer(Some("A".to_string()), answer("openai"), cx);
+            assert!(page.dictate.answer.is_none());
+            assert!(last_answer::<Value>("dictation", Some("B"), "settings").is_none());
+
+            page.take_dictate_answer(Some("B".to_string()), answer("xai"), cx);
+            assert_eq!(page.dictate.answer, Some(answer("xai")));
+        });
+    }
+
+    #[gpui::test]
+    fn a_failed_save_the_page_cannot_show_is_a_notice(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        for closed in [false, true] {
+            let (store, host) = settings(cx);
+            let cx = cx.add_empty_window();
+            let page = cx.update(|window, cx| dictation_tab_view(&store, window, cx));
+            let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+                panic!("the Dictation page");
+            };
+            page.update(cx, |page, cx| {
+                page.set_dictate(json!({ "engine": "openai" }), cx);
+                page.dictate.machine = Some("B".to_string());
+            });
+            let asked = host.borrow_mut().asked.pop();
+            let Some((path, reply)) = asked else {
+                panic!("nothing was saved");
+            };
+            assert_eq!(path, "/api/setDictateSettings");
+            if closed {
+                drop(page);
+                cx.run_until_parked();
+            }
+            cx.update(|_, cx| reply(Err("no answer".to_string()), cx));
+            assert_eq!(host.borrow().told, ["This computer: no answer"]);
+        }
+    }
+
+    #[gpui::test]
+    fn the_answers_alone_give_the_rows_the_page_remembers(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let hex = |state: &str, more: Value| {
+            let mut hex = json!({ "available": true, "state": state });
+            let more = more.as_object().cloned().unwrap_or_default();
+            hex.as_object_mut().unwrap().extend(more);
+            hex
+        };
+        let models = json!([{ "id": "a", "name": "A" }]);
+        let ready = hex("ready", json!({ "models": models }));
+        let problem = json!({ "models": models, "problem": { "message": "No microphone" } });
+        let superwhisper = json!({ "available": true });
+        for (engine, hex, superwhisper) in [
+            ("hex", ready.clone(), json!({})),
+            ("hex", hex("ready", problem), json!({})),
+            ("hex", hex("ready", json!({})), json!({})),
+            (
+                "hex",
+                hex("ready", json!({ "models": models, "setupPercent": 40 })),
+                json!({}),
+            ),
+            ("hex", hex("notRunning", json!({})), superwhisper.clone()),
+            ("hex", hex("notInstalled", json!({})), json!({})),
+            (
+                "hex",
+                json!({ "available": false, "state": "unsupported" }),
+                json!({}),
+            ),
+            ("openai", ready.clone(), json!({})),
+            ("xai", hex("notInstalled", json!({})), superwhisper.clone()),
+            ("superwhisper", json!({ "available": false }), superwhisper),
+        ] {
+            let answer = json!({
+                "settings": { "engine": engine }, "hex": hex, "superwhisper": superwhisper,
+            });
+            let removable = json!({ "removableBytes": 5 });
+            super::super::super::fields::forget_answers();
+            let window = cx.add_empty_window();
+            let page = window.update(|window, cx| dictation_tab_view(&store, window, cx));
+            let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+                panic!("the Dictation page");
+            };
+            host.borrow_mut().asked.clear();
+            page.update(window, |page, cx| {
+                page.take_dictate_answer(None, answer.clone(), cx)
+            });
+            let mut answered = vec![(shape::SHAPE, json!({}), Some(answer.clone()))];
+            if let Some((path, params)) = shape::next_read(&answered) {
+                let (asked, reply) = host.borrow_mut().asked.pop().expect("Remove Hex is asked");
+                assert_eq!(asked, path);
+                window.update(|_, cx| reply(Ok(removable.clone()), cx));
+                answered.push((path, params, Some(removable)));
+            }
+            assert!(host.borrow().asked.is_empty() && shape::next_read(&answered).is_none());
+            window.update(|window, cx| {
+                page.update(cx, |page, cx| {
+                    let p = page.store.read(cx).palette();
+                    page.dictate_rows(&p, &|_| true, window, cx);
+                });
+            });
+            let shape = shape::shape(&answered);
+            assert_eq!(shape.len(), 6);
+            store.read_with(window, |store, _| {
+                for (list, rows) in shape {
+                    assert_eq!(store.skeleton_rows(list, 99), rows, "{list}: {answer}");
+                }
+            });
+        }
+        // An older gxserver refuses, and one without a picked engine says so.
+        for nothing in [None, Some(Value::Null)] {
+            let answered = [(shape::SHAPE, json!({}), nothing)];
+            assert!(shape::next_read(&answered).is_none() && shape::shape(&answered).is_empty());
+        }
+    }
 }

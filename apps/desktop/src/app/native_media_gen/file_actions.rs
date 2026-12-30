@@ -1,7 +1,6 @@
 //! What a gallery item's file offers: Download (native_docs/download.rs), Copy Path, and Show in
 //! Folder on the computer it is on.
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use ghostex_i18n::tr;
@@ -16,7 +15,6 @@ use serde_json::json;
 use super::model::{GalleryItem, MediaGenPage};
 use super::sound::file_bytes;
 use crate::app::gx_store::gx_rpc_with_timeout;
-use crate::app::helpers::download_button::DownloadPress;
 use crate::app::window::native_modal_kit::{ModalButtonTone, ModalPalette};
 
 const FILE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -93,22 +91,6 @@ impl MediaGenPage {
             Err(words) => (false, words),
         });
         cx.notify();
-    }
-
-    /// The Download button on an item's card, for one with a file.
-    pub(super) fn item_download_press(
-        &self,
-        item: &GalleryItem,
-        cx: &Context<Self>,
-    ) -> Option<DownloadPress> {
-        item.file_path.as_ref().filter(|path| !path.is_empty())?;
-        let (page, item) = (cx.weak_entity(), item.clone());
-        Some(DownloadPress {
-            label: Rc::new(|| tr("Download")),
-            press: Rc::new(move |cx| {
-                let _ = page.update(cx, |page, cx| page.download_item(&item, cx));
-            }),
-        })
     }
 
     fn download_item(&mut self, item: &GalleryItem, cx: &mut Context<Self>) {

@@ -173,14 +173,15 @@ fn text(body: &'static str, size: f32, color: Rgba) -> gpui::Div {
         .text_size(z(size))
         .line_height(z(size * 1.45))
         .text_color(hsla(color))
-        .child(body)
+        .child(crate::app::window::native_modal_kit::tr_text(body))
 }
 
-/// The preview's frame: a window-coloured card with a hairline edge.
+/// The preview's frame: a window-coloured card with a hairline edge, cut off where its room ends.
 fn frame(id: &'static str) -> gpui::Stateful<gpui::Div> {
     v_flex()
         .id(id)
         .w_full()
+        .min_h_0()
         .rounded(z(14.0))
         .border_1()
         .overflow_hidden()
@@ -267,41 +268,49 @@ pub(super) fn box_preview(
         )))
         .child(label("Queued · Tab", 11.0, ink.dim));
     v_flex()
+        .min_h_0()
         .child(
             frame("chat-box-preview")
                 .border_color(hsla(ink.line))
                 .bg(hsla(ink.window))
-                .p(z(12.0))
-                .gap(z(8.0))
-                .child(reply)
-                .child(working)
-                .child(block_part(
-                    state.look(Part::BranchCard),
-                    36.0,
-                    &ink,
-                    branch_card,
-                ))
-                .child(block_part(
-                    state.look(Part::QueuedMessage),
-                    32.0,
-                    &ink,
-                    queued,
-                ))
-                .child(composer(&ink, state, min_lines))
-                .child(send_hint(&ink, state, mod_key))
-                .child(block_part(
-                    state.look(Part::StatusLine),
-                    22.0,
-                    &ink,
-                    h_flex()
-                        .size_full()
-                        .px(z(6.0))
-                        .gap(z(10.0))
-                        .items_center()
-                        .child(label("Opus", 11.5, ink.muted))
-                        .child(label("42% context", 11.5, ink.muted))
-                        .child(label("main", 11.5, ink.muted)),
-                )),
+                // In a lower room the end of the chat stays: the chat box is what the rows change.
+                .justify_end()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .flex_shrink_0()
+                        .p(z(12.0))
+                        .gap(z(8.0))
+                        .child(reply)
+                        .child(working)
+                        .child(block_part(
+                            state.look(Part::BranchCard),
+                            36.0,
+                            &ink,
+                            branch_card,
+                        ))
+                        .child(block_part(
+                            state.look(Part::QueuedMessage),
+                            32.0,
+                            &ink,
+                            queued,
+                        ))
+                        .child(composer(&ink, state, min_lines))
+                        .child(send_hint(&ink, state, mod_key))
+                        .child(block_part(
+                            state.look(Part::StatusLine),
+                            22.0,
+                            &ink,
+                            h_flex()
+                                .size_full()
+                                .px(z(6.0))
+                                .gap(z(10.0))
+                                .items_center()
+                                .child(label("Opus", 11.5, ink.muted))
+                                .child(label("42% context", 11.5, ink.muted))
+                                .child(label("main", 11.5, ink.muted)),
+                        )),
+                ),
         )
         .into_any_element()
 }
@@ -417,17 +426,17 @@ fn composer(ink: &Ink, state: &PreviewState, min_lines: usize) -> AnyElement {
 /// The line under the chat box naming the keys that send and add a line.
 fn send_hint(ink: &Ink, state: &PreviewState, mod_key: &str) -> AnyElement {
     let words = if state.shows(Part::ModEnterSends) {
-        format!("{mod_key} sends · Enter adds a line")
+        ghostex_i18n::tr_args("{key} sends · Enter adds a line", &[("key", mod_key)])
     } else {
-        "Enter sends · Shift+Enter adds a line".to_string()
+        ghostex_i18n::tr("Enter sends · Shift+Enter adds a line").to_string()
     };
     let words = crate::hotkey_label::text_with_key_icons(&words);
     let tab = if state.shows(Part::QueuedMessage) {
-        " · Tab queues"
+        format!(" · {}", ghostex_i18n::tr("Tab queues"))
     } else if state.shows(Part::TabIndents) {
-        " · Tab indents"
+        format!(" · {}", ghostex_i18n::tr("Tab indents"))
     } else {
-        ""
+        String::new()
     };
     h_flex()
         .px(z(4.0))
@@ -478,6 +487,7 @@ pub(super) fn transcript_preview(
             .child(agent_reply(&ink, state))
             .child(running_turn(&ink, state)),
     )
+    .flex_shrink_0()
     .w(relative(share));
     frame("chat-transcript-preview")
         .border_color(hsla(ink.line))
@@ -569,7 +579,7 @@ fn your_message(ink: &Ink, state: &PreviewState) -> AnyElement {
         .into_any_element()
 }
 
-/// The work between your message and the reply: tool lines, or Quiet View's one line.
+/// The work between your message and the reply: tool lines, or the one line they fold into.
 fn work(ink: &Ink, state: &PreviewState) -> AnyElement {
     let tool = |path: &'static str, words: &'static str| {
         h_flex()
@@ -715,33 +725,22 @@ fn agent_reply(ink: &Ink, state: &PreviewState) -> AnyElement {
         .into_any_element()
 }
 
-/// The turn that is running: the working word, or Quiet View's one line.
+/// The turn that is running: the working word, or its one line.
 fn running_turn(ink: &Ink, state: &PreviewState) -> AnyElement {
     let word = if state.shows(Part::VariedWord) {
         "Pondering"
     } else {
         "Thinking"
     };
-    let calm = state.shows(Part::Calm);
-    let folded = (state.shows(Part::QuietLine) && !state.shows(Part::ExpandLast)) || calm;
+    let folded = state.shows(Part::QuietLine) && !state.shows(Part::ExpandLast);
     let line: AnyElement = if folded {
         h_flex()
             .gap(z(6.0))
             .items_center()
             .child(icon("titlebar/loader2.svg", 11.0, ink.muted))
-            .child(label(
-                if calm {
-                    "Working · 1m 12s"
-                } else {
-                    "Working · Now the tests"
-                },
-                12.0,
-                ink.muted,
-            ))
+            .child(label("Working · Now the tests", 12.0, ink.muted))
             // The calls so far, at the right end (native_chat/quiet_view.rs).
-            .when(!calm, |line| {
-                line.child(div().ml_auto().child(label("8 calls", 10.0, ink.dim)))
-            })
+            .child(div().ml_auto().child(label("8 calls", 10.0, ink.dim)))
             .into_any_element()
     } else {
         v_flex()
@@ -766,8 +765,8 @@ fn running_turn(ink: &Ink, state: &PreviewState) -> AnyElement {
             )
             .into_any_element()
     };
-    // Whichever row is pointed at outlines this turn (Expand, Calm or the working word).
-    let look = [Part::ExpandLast, Part::Calm, Part::VariedWord]
+    // Whichever row is pointed at outlines this turn (Expand or the working word).
+    let look = [Part::ExpandLast, Part::VariedWord]
         .into_iter()
         .map(|part| state.look(part))
         .find(|look| look.lit || look.glow > 0.0 || look.leaving)

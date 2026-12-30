@@ -21,6 +21,21 @@ pub(super) enum AppAnswer {
 pub(super) async fn ask_app(state: &AppState, op: &str) -> AppAnswer {
     let mut payload = Map::new();
     payload.insert("op".to_string(), json!(op));
+    ask_app_payload(state, op, payload).await
+}
+
+/// Asks the app to install the update; `auto` tells a newer app to hold right before restarting so
+/// gxserver can re-check that nobody came back during the download. Older apps ignore `auto`.
+pub(super) async fn ask_app_install(state: &AppState, auto: bool) -> AppAnswer {
+    let mut payload = Map::new();
+    payload.insert("op".to_string(), json!("install"));
+    if auto {
+        payload.insert("auto".to_string(), json!(true));
+    }
+    ask_app_payload(state, "install", payload).await
+}
+
+async fn ask_app_payload(state: &AppState, op: &str, payload: Map<String, Value>) -> AppAnswer {
     let timeout = if op == "status" {
         STATUS_TIMEOUT_MS
     } else {

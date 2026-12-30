@@ -173,7 +173,7 @@ pub(crate) fn build_zmx_shell_provider_command(input: ZmxShellProviderCommandInp
         input.gxserver_auth_token_file,
         input.gxserver_base_url,
         input.gxserver_protocol_version,
-        super::scripts::session_token_environment(input.session_token.as_deref()),
+        super::scripts::session_token_environment(input.session_token_file.as_deref()),
     )
 }
 
@@ -235,11 +235,11 @@ fn start(
     let editor = format!("\"{}\" prompt-editor", cli.to_string_lossy());
     // The profile runs after ConPTY applies launch.cwd and may change location.
     // Restore the selected project before any agent command can run.
-    let has_acp_secret = environment.contains_key(crate::acp::channel::ACP_CHANNEL_SECRET_ENV);
+    let has_acp_secret = environment.contains_key(crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV);
     let clear_acp_secret = if has_acp_secret {
         format!(
             "; Remove-Item -LiteralPath 'Env:{}' -ErrorAction SilentlyContinue",
-            crate::acp::channel::ACP_CHANNEL_SECRET_ENV
+            crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV
         )
     } else {
         String::new()

@@ -214,7 +214,7 @@ pub(super) fn computer_letters_field(
                     row.child(compact_button(
                         &t.p,
                         SharedString::from(format!("computer-letters-use-{machine_id}")),
-                        format!("Use {letters}"),
+                        ghostex_i18n::tr_args("Use {letters}", &[("letters", &letters)]),
                         None,
                         Look::Filled,
                         32.0,

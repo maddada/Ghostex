@@ -161,7 +161,7 @@ fn is_allowlisted_ghostex_args(args: &[String]) -> bool {
         ) => true,
         ("connectors", Some("reconnect")) => is_connector_sign_in(args),
         ("cloud", Some("connect" | "providers" | "status" | "list" | "ls")) => true,
-        ("account-login", Some("claude" | "codex")) => true,
+        ("account-login", Some("claude" | "codex" | "grok")) => true,
         ("accounts", Some("status" | "list" | "hub")) => true,
         ("agent-cli", Some("status" | "install" | "update" | "add-to-path")) => true,
         ("agent-hooks", Some("status" | "install")) => true,

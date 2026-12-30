@@ -441,7 +441,10 @@ impl NativeChatView {
             return false;
         }
         let command = match (phase.as_str(), keys.key.as_str()) {
-            (_, "escape") => value["close"].clone(),
+            (_, "escape") => {
+                self.close_catch_up_past_preview(cx);
+                return true;
+            }
             ("status" | "ask", "enter") => {
                 self.catch_up_pop_out(cx);
                 return true;
@@ -561,7 +564,7 @@ impl NativeChatView {
             glass,
             s,
         )
-        .on_click(cx.listener(move |this, _, _, cx| this.invoke(close.clone(), cx)));
+        .on_click(cx.listener(|this, _, _, cx| this.close_catch_up_past_preview(cx)));
         div()
             .flex_shrink_0()
             .flex()

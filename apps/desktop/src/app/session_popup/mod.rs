@@ -752,6 +752,10 @@ impl GhostexGpuiApp {
             },
             ..Default::default()
         };
+        #[cfg(target_os = "linux")]
+        let was_left = saved
+            .as_ref()
+            .is_some_and(|saved| (if expanded { saved.full } else { saved.small }).is_some());
         let app = cx.entity();
         // Deferred: the click arrives inside a window update, where opening a window is refused.
         cx.defer(move |cx| {
@@ -780,6 +784,10 @@ impl GhostexGpuiApp {
             });
             let observed = app.clone();
             let on_close = app.downgrade();
+            #[cfg(target_os = "linux")]
+            let in_use = was_left
+                .then(crate::linux_hyprland::usable_areas::workspace_in_use)
+                .flatten();
             let opened = cx.open_window(options, move |window, cx| {
                 // Masked in Broadcast mode (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
                 window.set_window_title(&crate::app::screenshot_mode::masked_string(title.clone()));
@@ -807,6 +815,12 @@ impl GhostexGpuiApp {
             };
             let handle: AnyWindowHandle = handle.into();
             crate::app::helpers::set_own_glass_window(handle.window_id(), true);
+            #[cfg(target_os = "linux")]
+            if let Some(in_use) = in_use {
+                let _ = handle.update(cx, |_, window, _| {
+                    crate::app::window::screen_points::return_to(window, placed_frame, in_use)
+                });
+            }
             let native = handle
                 .update(cx, |_, window, _| {
                     crate::app::helpers::cef_parent_native_view(window)
@@ -817,6 +831,15 @@ impl GhostexGpuiApp {
                 .flatten();
             if pinned && let Some(native) = native {
                 platform::set_window_stays_on_top(native, true);
+            }
+            #[cfg(target_os = "linux")]
+            if !floating && let Some(native) = native {
+                crate::app::window::screen_points::leave_room_for_shadow(
+                    handle,
+                    native,
+                    placed_frame,
+                    cx,
+                );
             }
             if floating
                 && cfg!(target_os = "linux")
@@ -836,7 +859,12 @@ impl GhostexGpuiApp {
                     platform::release_fixed_size(native, min);
                     // Window managers centre a new floating window on its parent; put it where it
                     // was asked to go.
-                    platform::set_window_frame(native, placed_frame, scale);
+                    let frame = cx.update(|cx| {
+                        handle.update(cx, |_, window, _| {
+                            crate::app::window::screen_points::with_shadow(window, placed_frame)
+                        })
+                    });
+                    platform::set_window_frame(native, frame.unwrap_or(placed_frame), scale);
                 })
                 .detach();
             }
@@ -1061,6 +1089,7 @@ impl GhostexGpuiApp {
         };
         let current = window_global_bounds(window, cx);
         let mut target = Bounds::centered_at(current.center(), target_size);
+        target = crate::app::window::screen_points::with_shadow(window, target);
         if let Some(display) = window.display(cx) {
             target = clamp_into(target, display.visible_bounds());
         }

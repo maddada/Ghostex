@@ -167,6 +167,15 @@ pub(crate) fn carry_to_restored_chat(
                     moved = true;
                 }
             }
+            if let Some(server) = record
+                .pointer("/changeRequest/targetRef")
+                .and_then(Value::as_str)
+                .and_then(|chat| chat.strip_suffix(&closed))
+                .map(str::to_string)
+            {
+                record["changeRequest"]["targetRef"] = json!(format!("{server}{restored}"));
+                moved = true;
+            }
             moved
         };
         edit_record(state_dir, &entry.id, point_at_restored);

@@ -11,7 +11,7 @@ mod antigravity;
 mod cli_login;
 mod copilot;
 mod cursor;
-mod grok;
+pub(crate) mod grok;
 mod http;
 mod retire;
 mod sealed;
@@ -460,6 +460,43 @@ pub(crate) fn offered_here() -> Vec<&'static str> {
     .collect()
 }
 
+/// The saved accounts that are shown at all, each with its epoch.
+fn listed(paths: &GxserverPaths) -> Vec<(store::UsageAccount, u64)> {
+    let grok_accounts = super::grok_homes::Homes::of(paths).in_use();
+    snapshot_accounts_with_epochs(paths)
+        .into_iter()
+        .filter(|(account, _)| !retire::is_retired(account.provider))
+        // This computer's own Grok sign-in is account 1 of the accounts then (grok_homes.rs).
+        .filter(|(account, _)| account.provider != UsageProvider::Grok || !grok_accounts)
+        .filter(|(account, _)| {
+            account.provider != UsageProvider::Antigravity || antigravity::supported_here()
+        })
+        .collect()
+}
+
+fn status(account: &store::UsageAccount, cached: Option<&Cached>) -> &'static str {
+    if account.user_disabled {
+        "disabled"
+    } else {
+        cached.map_or("loading", |cached| cached.status)
+    }
+}
+
+/// What [`rows`] says of how these accounts stand, and not whose they are (`accounts/shape.rs`). It
+/// has none of them read.
+pub(super) fn states(paths: &GxserverPaths) -> Vec<Value> {
+    let state = |(account, _): (store::UsageAccount, u64)| {
+        json!({
+            "provider": account.provider,
+            "usageOnly": true,
+            "registered": true,
+            "userDisabled": account.user_disabled,
+            "status": status(&account, reading(&account.id).as_ref()),
+        })
+    };
+    listed(paths).into_iter().map(state).collect()
+}
+
 /// The rows for `usageAccounts`. `sidebar_only` keeps the accounts shown in the sidebar.
 pub(crate) fn rows(
     paths: &GxserverPaths,
@@ -467,13 +504,7 @@ pub(crate) fn rows(
     wait: Wait,
     user_asked: bool,
 ) -> Vec<Value> {
-    let snapshotted: Vec<_> = snapshot_accounts_with_epochs(paths)
-        .into_iter()
-        .filter(|(account, _)| !retire::is_retired(account.provider))
-        .filter(|(account, _)| {
-            account.provider != UsageProvider::Antigravity || antigravity::supported_here()
-        })
-        .collect();
+    let snapshotted = listed(paths);
     let active: Vec<_> = snapshotted
         .iter()
         .filter(|(account, _)| {
@@ -559,7 +590,7 @@ pub(crate) fn rows(
                 "email": email,
                 "showInTitlebar": account.show_in_titlebar && !account.user_disabled,
                 "userDisabled": account.user_disabled,
-                "status": if account.user_disabled { "disabled" } else { cached.as_ref().map_or("loading", |c| c.status) },
+                "status": status(account, cached.as_ref()),
                 "usage": cached.as_ref().map(|c| c.usage.clone()).unwrap_or_default(),
                 "plan": cached.as_ref().and_then(|c| c.plan.clone()),
                 "details": cached.as_ref().map(|c| c.details.clone()).unwrap_or_default(),

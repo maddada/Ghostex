@@ -84,7 +84,7 @@ fn pick<'a>(
                 .last_used_accounts
                 .get(&provider)
                 .and_then(|id| registered(id))
-                .filter(|account| account.disabled.is_none())
+                .filter(|account| account.disabled.is_none() && !account.keep_apart)
             {
                 return Some(account);
             }
@@ -112,7 +112,8 @@ fn pick<'a>(
     registry
         .accounts
         .iter()
-        .filter(|a| a.provider == provider && a.auto_switchable())
+        // One kept apart takes new chats in its own workspace (`pick_from_pool`) or by hand.
+        .filter(|a| a.provider == provider && a.takes_chats())
         .map(|a| (a, usage(a)))
         .min_by(|(a, left), (b, right)| {
             let by_usage = match (left, right) {
@@ -313,7 +314,7 @@ pub(crate) fn quick_launch_accounts(
     registry: &Registry,
     snapshot: &Snapshot,
 ) -> BTreeMap<Provider, String> {
-    [Provider::Claude, Provider::Codex]
+    Provider::ALL
         .into_iter()
         .filter_map(|provider| {
             if let Some(hub) = super::hub::launch::default_hub(registry, provider) {
@@ -417,6 +418,7 @@ mod tests {
             signed_in_at: None,
             synced: None,
             sign_in_ignored: false,
+            keep_apart: false,
         };
         (saved, found)
     }

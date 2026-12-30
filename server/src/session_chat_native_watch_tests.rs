@@ -25,6 +25,22 @@ fn less_is_known_so_it_waits_longer() {
     assert!(is_lost(None, Agent::Idle, LONG_IDLE));
     assert!(!is_lost(Some(false), Agent::Silent, IDLE));
     assert!(is_lost(Some(false), Agent::Silent, LONG_IDLE));
+
+    // A chat whose host died is silent, then put to sleep before it starts again: that counts anew.
+    let silent_since = Instant::now().checked_sub(IDLE);
+    let mut follow = Followed {
+        idle_since: silent_since.map(|since| (Agent::Silent, since)),
+        ..Default::default()
+    };
+    assert!(follow.idle_since.is_none() || follow.idle_for(Agent::Silent) >= IDLE);
+    assert!(follow.idle_for(Agent::Idle) < Duration::from_secs(5));
+    // One whose terminal is gone is lost, not asleep.
+    let gone =
+        json!({ "lifecycleState": "running", "providerState": { "lifecycleState": "missing" } });
+    assert_eq!(agent_now(&gone, "P", "G"), Agent::Silent);
+    let asleep =
+        json!({ "lifecycleState": "sleeping", "providerState": { "lifecycleState": "missing" } });
+    assert_eq!(agent_now(&asleep, "P", "G"), Agent::Idle);
 }
 
 #[test]
@@ -132,4 +148,117 @@ async fn a_lost_message_becomes_one_not_sent_row_dated_when_it_was_sent() {
     assert_eq!(queue[0].state, "failed");
     assert_eq!(queue[0].error_message.as_deref(), Some(NOT_RECORDED));
     assert_eq!(queue[0].created_at, "2026-12-26T18:52:13.469Z");
+}
+
+/// The chat's host died while its agent compacted, with three messages and a queued one waiting.
+#[tokio::test]
+async fn what_a_dead_host_held_goes_out_again_first_and_in_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let state = crate::server::tests::helpers::test_app_state(paths.clone());
+    let db = open_gxserver_database(&paths).unwrap();
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    let project = repository
+        .create_project(
+            json!({ "name": "Held", "path": temp.path() })
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    let project_id = project["projectId"].as_str().unwrap().to_string();
+    let chat = || {
+        repository
+            .create_session(
+                json!({ "projectId": project_id, "kind": "agent", "agentId": "claude",
+                    "cwd": temp.path(), "lifecycleState": "running" })
+                .as_object()
+                .unwrap(),
+                false,
+            )
+            .unwrap()
+    };
+    let follow = |session: &Value, texts: &[&str]| {
+        change(&state, |sends| {
+            sends.extend(texts.iter().map(|text| WatchedSend {
+                id: uuid::Uuid::new_v4().to_string(),
+                project_id: project_id.clone(),
+                session_id: session["sessionId"].as_str().unwrap().to_string(),
+                text: text.to_string(),
+                delivered: None,
+                image_paths: Vec::new(),
+                sent_at_ms: chrono::Utc::now().timestamp_millis(),
+            }))
+        });
+    };
+    let queue = |session: &Value| {
+        let id = session["sessionId"].as_str().unwrap();
+        crate::session_chat_queue::read_session_chat_queue_snapshot(&paths, &project_id, id).queue
+    };
+    let texts = |session: &Value| {
+        queue(session)
+            .into_iter()
+            .map(|row| row.text)
+            .collect::<Vec<_>>()
+    };
+    let session = chat();
+    let id = session["sessionId"].as_str().unwrap();
+    let paths_of = Some(&paths);
+    crate::session_chat_queue::append_prompt(
+        paths_of,
+        &db,
+        &project_id,
+        id,
+        "queued",
+        false,
+        &[],
+        None,
+        None,
+    )
+    .unwrap();
+    let held = ["the page's answers", "second", "second"];
+    follow(&session, &held);
+
+    // Not while the host may still have them.
+    assert!(!bring_back(&state, &session, || false));
+    assert_eq!(texts(&session), ["queued"]);
+
+    assert!(bring_back(&state, &session, || true));
+    let expected = ["the page's answers", "second", "second", "queued"];
+    assert_eq!(texts(&session), expected);
+    assert!((queue(&session).iter()).all(|row| row.state == "queued" && !row.paused));
+    // Once: neither the next start nor the look at lost messages brings them again.
+    assert!(bring_back(&state, &session, || true));
+    assert_eq!(texts(&session), expected);
+    assert!(!watched()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|send| send.session_id == id));
+
+    // After a Stop they wait for the user.
+    let mut stopped = chat();
+    stopped["runtimeSettings"]["agentActivity"]["userInterrupted"] = json!(true);
+    follow(&stopped, &["third"]);
+    assert!(bring_back(&state, &stopped, || true));
+    assert!(queue(&stopped).iter().all(|row| row.paused));
+    assert_eq!(texts(&stopped), ["third"]);
+
+    // Every start asks by itself; a sleep and a chat that stays closed don't.
+    let other = chat();
+    follow(&other, &["fourth"]);
+    let start = |session: &Value, path: &str, unless_closed: bool| {
+        let params = json!({ "projectId": project_id, "sessionId": session["sessionId"],
+            "unlessClosed": unless_closed });
+        before_start(&state, path, params.as_object().unwrap());
+    };
+    start(&other, "/api/sleepSession", false);
+    let closed = json!({ "projectId": project_id, "sessionId": other["sessionId"],
+        "lifecycleState": "stopped" });
+    repository
+        .update_session_for_lifecycle(closed.as_object().unwrap())
+        .unwrap();
+    start(&other, "/api/wakeSession", true);
+    assert!(texts(&other).is_empty());
+    start(&other, "/api/wakeSession", false);
+    assert_eq!(texts(&other), ["fourth"]);
 }

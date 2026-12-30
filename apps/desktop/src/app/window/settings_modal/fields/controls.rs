@@ -3,8 +3,8 @@
 //! never white: CDXC:AppModal 2026-10-14 on `neutral_button_fills`), and `ToggleField`.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
-use super::SettingsPage;
 use super::row::{PageAction, RowSpec, reset_key, setting_row, settings_icon, tooltip_text};
+use super::{Off, SettingsPage};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -195,22 +195,23 @@ pub(crate) fn switch_control<V: 'static>(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     checked: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_change: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> SwitchControl {
-    let press = (!disabled).then(|| {
-        bind_press(cx, move |this: &mut V, window, cx| {
+    let off = disabled.into();
+    let press = (!off.dimmed()).then(|| {
+        off.press(bind_press(cx, move |this: &mut V, window, cx| {
             on_change(this, !checked, window, cx);
-        })
+        }))
     });
     SwitchControl::new(
         id.into(),
         label.into(),
         checked,
         disabled_reason,
-        settings_switch(p, checked, disabled),
+        settings_switch(p, checked, off.dimmed()),
         press,
     )
 }
@@ -302,7 +303,7 @@ pub(crate) fn settings_button<V: 'static>(
     label: impl Into<SharedString>,
     leading_icon: Option<&'static str>,
     variant: ButtonVariant,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
@@ -314,7 +315,7 @@ pub(crate) fn settings_button<V: 'static>(
         leading_icon,
         variant,
         ButtonSize::Default,
-        disabled,
+        disabled.into(),
         disabled_reason,
         bind_press(cx, on_click),
     )
@@ -336,7 +337,7 @@ pub(crate) fn settings_button_sized<V: 'static>(
     leading_icon: Option<&'static str>,
     variant: ButtonVariant,
     size: ButtonSize,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
@@ -348,7 +349,7 @@ pub(crate) fn settings_button_sized<V: 'static>(
         leading_icon,
         variant,
         size,
-        disabled,
+        disabled.into(),
         disabled_reason,
         bind_press(cx, on_click),
     )
@@ -362,10 +363,11 @@ fn settings_button_bound(
     leading_icon: Option<&'static str>,
     variant: ButtonVariant,
     size: ButtonSize,
-    disabled: bool,
+    off: Off,
     disabled_reason: Option<SharedString>,
     on_click: BoundPress,
 ) -> AnyElement {
+    let (disabled, on_click) = (off.dimmed(), off.press(on_click));
     let label = tr_text(label);
     let disabled_reason = tr_text_opt(disabled_reason);
     let variant = match variant {
@@ -440,7 +442,7 @@ pub(crate) fn settings_icon_button<V: 'static>(
     size: f32,
     variant: ButtonVariant,
     tooltip: Option<SharedString>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
@@ -452,7 +454,7 @@ pub(crate) fn settings_icon_button<V: 'static>(
         size,
         variant,
         tooltip,
-        disabled,
+        disabled.into(),
         bind_press(cx, on_click),
     )
 }
@@ -466,9 +468,10 @@ fn settings_icon_button_bound(
     size: f32,
     variant: ButtonVariant,
     tooltip: Option<SharedString>,
-    disabled: bool,
+    off: Off,
     on_click: BoundPress,
 ) -> AnyElement {
+    let (disabled, on_click) = (off.dimmed(), off.press(on_click));
     let fills = button_colors(p, variant);
     let color = button_text(p, variant);
     div()

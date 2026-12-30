@@ -5,17 +5,19 @@
 //! Every page entity implements [`SettingsPage`]; the field functions take the page, build their
 //! element with listeners on it, and save through its store. Widget state that must outlive a
 //! render (text buffers, slider positions, open dropdowns) lives in the page's [`FieldStates`].
+pub(crate) mod action_words;
 pub(crate) mod advanced;
+pub(crate) mod and_list;
 pub(crate) mod checkbox;
 pub(crate) mod chips;
 pub(crate) mod color;
 pub(crate) mod computer_dropdown;
 pub(crate) mod controls;
+pub(crate) mod dates;
 pub(crate) mod diagnostic_logging;
 pub(crate) mod dialog;
 pub(crate) mod dialog_sheet;
 pub(crate) mod font_picker;
-pub(crate) mod grok_logins;
 pub(crate) mod home_secret_folders;
 pub(crate) mod hotkey_recorder;
 pub(crate) mod hover_actions;
@@ -46,6 +48,7 @@ pub(crate) mod service_row;
 pub(crate) mod sized_button;
 pub(crate) mod slider;
 pub(crate) mod spent;
+pub(crate) mod steady;
 pub(crate) mod stock_segmented;
 pub(crate) mod sub_page;
 pub(crate) mod tag_list;
@@ -54,6 +57,7 @@ pub(crate) mod textarea;
 pub(crate) mod word_width;
 
 pub(crate) use advanced::*;
+pub(crate) use and_list::and_list;
 pub(crate) use checkbox::*;
 pub(crate) use chips::*;
 pub(crate) use color::*;
@@ -63,7 +67,6 @@ pub(crate) use diagnostic_logging::*;
 pub(crate) use dialog::*;
 pub(crate) use dialog_sheet::*;
 pub(crate) use font_picker::*;
-pub(crate) use grok_logins::*;
 pub(crate) use home_secret_folders::*;
 pub(crate) use hotkey_recorder::*;
 pub(crate) use hover_actions::*;
@@ -91,6 +94,7 @@ pub(crate) use service_row::*;
 pub(crate) use sized_button::*;
 pub(crate) use slider::*;
 pub(crate) use spent::*;
+pub(crate) use steady::*;
 pub(crate) use stock_segmented::*;
 pub(crate) use sub_page::*;
 pub(crate) use tag_list::*;

@@ -88,15 +88,30 @@ impl GhostexGpuiApp {
         let ground = self.islands.inbox_ground.clone();
         ground.borrow_mut().clear();
         let page = match full {
-            // Below the lights when the sidebar leaves them here.
-            Some(page) => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .when_some(notch, |page, notch| page.pt(px(notch.height)))
-                .when(caption > 0.0, |page| page.pt(px(HEADER_H * chat_scale())))
-                .child(div().flex().flex_1().min_h_0().w_full().child(page))
-                .into_any_element(),
+            // Below the lights or window buttons, with a drag strip across that top band.
+            Some(page) => {
+                let top_band = notch.map_or(0.0, |notch| notch.height)
+                    + if caption > 0.0 {
+                        HEADER_H * chat_scale()
+                    } else {
+                        0.0
+                    };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .when(top_band > 0.0, |page| {
+                        page.child(crate::app::render::window_drag_region::window_drag_region(
+                            div()
+                                .id("islands-full-page-top-drag")
+                                .w_full()
+                                .h(px(top_band))
+                                .flex_shrink_0(),
+                        ))
+                    })
+                    .child(div().flex().flex_1().min_h_0().w_full().child(page))
+                    .into_any_element()
+            }
             None => self.render_inbox_page(window, cx),
         };
         let buttons = (caption > 0.0).then(|| WorkAreaCardNotch {
