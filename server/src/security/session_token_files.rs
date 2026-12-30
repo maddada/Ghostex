@@ -66,7 +66,11 @@ impl SessionTokenFiles {
 
     /// At gxserver's start: every session's file holds the session's token again (one may have
     /// been lost, or be behind the save of a renewed one), and files of sessions that are gone go.
-    pub(super) fn bring_up_to_date(&self, sessions: &[(String, Option<String>)]) {
+    /// Returns `(token, file)` for any live session whose file name an older gxserver forgot.
+    pub(super) fn bring_up_to_date(
+        &self,
+        sessions: &[(String, Option<String>)],
+    ) -> Vec<(String, String)> {
         for (token, file) in sessions {
             let Some(file) = file else { continue };
             if read_file(&self.path(file)).as_deref() != Some(token) {
@@ -77,18 +81,26 @@ impl SessionTokenFiles {
         }
         // By content, not by name: a file an older gxserver forgot the name of may still be read by
         // a running session.
+        let mut recovered = Vec::new();
         for entry in fs::read_dir(self.path(FOLDER)).into_iter().flatten() {
             let Ok(entry) = entry else { continue };
             // A write that was cut off leaves its temporary file, with a token in it.
             let held = read_file(&entry.path())
                 .filter(|_| entry.path().extension().is_some_and(|kind| kind == "key"));
-            if !sessions
-                .iter()
-                .any(|(token, _)| Some(token) == held.as_ref())
+            if let Some((token, saved_file)) = held
+                .as_ref()
+                .and_then(|held| sessions.iter().find(|(token, _)| token == held))
             {
+                if saved_file.is_none() && !recovered.iter().any(|(seen, _)| seen == token) {
+                    if let Some(name) = entry.file_name().to_str() {
+                        recovered.push((token.clone(), format!("{FOLDER}/{name}")));
+                    }
+                }
+            } else {
                 let _ = fs::remove_file(entry.path());
             }
         }
+        recovered
     }
 }
 
@@ -321,6 +333,12 @@ mod tests {
         keys.restart();
         assert!(read_file(&file).is_some_and(|held| held == token));
         assert!(keys.is_session(&token, "G1"));
+        assert_eq!(keys.file("G1"), file);
+        let renewed = keys.start("G1");
+        assert_eq!(keys.file("G1"), file);
+        assert!(read_file(&file).is_some_and(|held| held == renewed));
+        keys.state.revoke_session_token("P1", "G1");
+        assert!(!file.exists());
     }
 
     #[cfg(unix)]

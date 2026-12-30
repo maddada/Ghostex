@@ -189,14 +189,20 @@ impl SecurityState {
         state.approver_keys.restore(saved.approver_keys);
         state.session_tokens.restore(saved.session_tokens);
         let files = session_token_files::SessionTokenFiles::new(auth_dir);
-        files.bring_up_to_date(
-            &state
-                .session_tokens
-                .snapshot()
-                .into_iter()
-                .map(|entry| (entry.token, entry.file))
+        let snapshot = state.session_tokens.snapshot();
+        let recovered = files.bring_up_to_date(
+            &snapshot
+                .iter()
+                .map(|entry| (entry.token.clone(), entry.file.clone()))
                 .collect::<Vec<_>>(),
         );
+        for (token, file) in &recovered {
+            if let Some(entry) = snapshot.iter().find(|entry| &entry.token == token) {
+                state
+                    .session_tokens
+                    .file_or(&entry.project_id, &entry.session_id, || file.clone());
+            }
+        }
         state.token_files = Some(files);
         let dropped = state.session_tokens.restore_owner(saved.owner_sessions);
         if dropped > 0 {
@@ -235,6 +241,9 @@ impl SecurityState {
             now_ms(),
         );
         state.persist_path = Some(Arc::new(path));
+        if !recovered.is_empty() {
+            let _ = state.save();
+        }
         Ok(state)
     }
 
