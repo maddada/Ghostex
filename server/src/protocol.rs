@@ -1237,6 +1237,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         crate::media::SET_MEDIA_GEN_KEY_ENDPOINT | crate::media::READ_MEDIA_GEN_SHAPE_ENDPOINT => {
             full_local(path)
         }
+        // The Library (library/http.rs): the user's own apps on any of their devices; who else may
+        // read the list is decided there. Only the app on this computer hands a file in by path.
+        "/api/saveToLibrary" => full_local(path),
+        path if crate::library::is_library_endpoint(path) => remote_allowed(path),
         // Freefall (freefall/): local install/start/keys/state reporting stay FullLocal; remote
         // command/status (`/api/freefallCommand`) is RemoteAllowed so paired phones can drive and
         // watch Freefall while `owner_only` in server/security_gates.rs refuses agents and peers.
@@ -1550,6 +1554,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/appUpdateCheck"
         | "/api/appUpdateInstall"
         | "/api/appUpdateSetAuto"
+        | "/api/appUpdateReady"
         // Run in terminal types a command into a new terminal here, so it stays with the app update endpoints.
         | "/api/openShownCommandTerminal"
         // CDXC:Updates 2026-11-05 WHY: Settings > Updates can install the app's update (Update all ends with it), so it stays with the app update endpoints above.

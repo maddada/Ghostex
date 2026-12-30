@@ -107,7 +107,7 @@ impl GhostexGpuiApp {
                 let reviews = &mut app.native_sidebar.panel_reviews;
                 if let Err(error) = answer {
                     reviews.retain(|(id, _)| *id != key);
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Review couldn't be sent",
                         &error.message,
