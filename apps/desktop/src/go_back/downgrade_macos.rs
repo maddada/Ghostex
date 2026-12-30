@@ -525,7 +525,7 @@ fn stop_sparkle_helpers_for_bundle(running_bundle: &Path) {
         .to_string_lossy()
         .into_owned();
     let Ok(output) = Command::new("/bin/ps")
-        .args(["-axo", "pid=,args="])
+        .args(["-axww", "-o", "pid=,args="])
         .output()
     else {
         return;
