@@ -544,3 +544,670 @@ async fn fresh_host_registered_while_snapshot_was_sleeping_is_not_refused() {
     assert_eq!(payload["result"]["leafId"], "a1");
     assert_eq!(*rewinds.lock().unwrap(), vec![Some("a1".to_string())]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn late_host_answer_returns_in_progress_then_adopts_identity_and_keeps_pending_rewind() {
+    use crate::session_chat_rewind::native::test_response_wait;
+
+    // 1. Before-first-prompt rewind (`leafId: null`): host answers after the response wait limit,
+    //    request returns in time with `inProgress: true`, and the detached task still adopts the
+    //    fresh conversation id into SQLite once the host answers.
+    let adopt_chat = StoppedNativeChat::new(&[
+        user_row("u1", None, "first prompt"),
+        assistant_row("a1", "u1", "first reply"),
+    ]);
+    let fresh_session_id = uuid::Uuid::new_v4().to_string();
+    test_response_wait::set(
+        &adopt_chat.project,
+        &adopt_chat.session,
+        Duration::from_millis(150),
+    );
+    let wakes1 = Arc::new(AtomicUsize::new(0));
+    let wakes1_hook = wakes1.clone();
+    test_wake::set(&adopt_chat.project, &adopt_chat.session, move || {
+        wakes1_hook.fetch_add(1, Ordering::SeqCst);
+        WakeOutcome::Woke
+    });
+    let host1_state = adopt_chat.state.clone();
+    let host1_project = adopt_chat.project.clone();
+    let host1_session = adopt_chat.session.clone();
+    let host1_wakes = wakes1.clone();
+    let host1_fresh = fresh_session_id.clone();
+    let host1 = tokio::spawn(async move {
+        while host1_wakes.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        {
+            let db = open_gxserver_database(&host1_state.paths).unwrap();
+            let repo = DomainRepository::new(&db, host1_state.metadata.server_id.as_str());
+            repo.update_session(
+                json!({
+                    "projectId": host1_project,
+                    "sessionId": host1_session,
+                    "lifecycleState": "running",
+                })
+                .as_object()
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let reference = json!(format!(
+            "{}:{}:{}",
+            host1_state.metadata.server_id, host1_project, host1_session
+        ));
+        loop {
+            let poll = json!({
+                "action": "poll",
+                "sessionRef": reference,
+                "agent": "acp:claude",
+                "pid": 1,
+                "instance": "i-late-adopt",
+                "version": 1,
+                "capabilities": ["state", "send", "rewind"],
+                "holdMs": 300,
+            });
+            let Ok(answer) =
+                crate::pi_chat_channel::dispatch(&host1_state, poll.as_object().unwrap()).await
+            else {
+                break;
+            };
+            for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                if command["kind"] == "rewind" {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                }
+                let result = if command["kind"] == "rewind" {
+                    json!({ "sessionId": host1_fresh, "leafId": null, "childPid": 777 })
+                } else {
+                    json!({ "family": "claude", "working": false, "childExited": false })
+                };
+                let ack = json!({
+                    "action": "ack",
+                    "sessionRef": reference,
+                    "id": command["id"],
+                    "ok": true,
+                    "result": result,
+                });
+                let _ =
+                    crate::pi_chat_channel::dispatch(&host1_state, ack.as_object().unwrap()).await;
+            }
+        }
+    });
+
+    let started = std::time::Instant::now();
+    let (status, payload) = adopt_chat.rewind("u1").await;
+    let elapsed = started.elapsed();
+    test_response_wait::clear(&adopt_chat.project, &adopt_chat.session);
+    assert!(status.is_success(), "{status} {payload}");
+    assert!(
+        elapsed < Duration::from_millis(400),
+        "request should return promptly once wait limit hits, took {elapsed:?}"
+    );
+    assert_eq!(payload["result"]["ok"], true, "{payload}");
+    assert_eq!(payload["result"]["inProgress"], true, "{payload}");
+    assert!(
+        crate::session_chat_rewind::rewind_in_flight(&adopt_chat.project, &adopt_chat.session),
+        "detached task must keep RewindInFlightGuard until host finishes"
+    );
+
+    let mut adopted = false;
+    for _ in 0..80 {
+        if !crate::session_chat_rewind::rewind_in_flight(&adopt_chat.project, &adopt_chat.session) {
+            let db = open_gxserver_database(&adopt_chat.state.paths).unwrap();
+            let repo = DomainRepository::new(&db, adopt_chat.state.metadata.server_id.as_str());
+            let row = repo
+                .get_session(&adopt_chat.project, &adopt_chat.session)
+                .unwrap()
+                .unwrap();
+            if row["runtimeSettings"]["agentSessionId"].as_str() == Some(fresh_session_id.as_str())
+            {
+                adopted = true;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    host1.abort();
+    assert!(
+        adopted,
+        "detached task must adopt the new session id after the HTTP response returned early"
+    );
+
+    // 2. Mid-conversation rewind (`leafId: Some("a1")`): late host answer must keep the pending
+    //    rewind record intact rather than rolling it back.
+    let leaf_chat = StoppedNativeChat::new(&[
+        user_row("u1", None, "first prompt"),
+        assistant_row("a1", "u1", "first reply"),
+        user_row("u2", Some("a1"), "second prompt"),
+        assistant_row("a2", "u2", "second reply"),
+    ]);
+    test_response_wait::set(
+        &leaf_chat.project,
+        &leaf_chat.session,
+        Duration::from_millis(150),
+    );
+    let wakes2 = Arc::new(AtomicUsize::new(0));
+    let wakes2_hook = wakes2.clone();
+    test_wake::set(&leaf_chat.project, &leaf_chat.session, move || {
+        wakes2_hook.fetch_add(1, Ordering::SeqCst);
+        WakeOutcome::Woke
+    });
+    let host2_state = leaf_chat.state.clone();
+    let host2_project = leaf_chat.project.clone();
+    let host2_session = leaf_chat.session.clone();
+    let host2_wakes = wakes2.clone();
+    let host2 = tokio::spawn(async move {
+        while host2_wakes.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        {
+            let db = open_gxserver_database(&host2_state.paths).unwrap();
+            let repo = DomainRepository::new(&db, host2_state.metadata.server_id.as_str());
+            repo.update_session(
+                json!({
+                    "projectId": host2_project,
+                    "sessionId": host2_session,
+                    "lifecycleState": "running",
+                })
+                .as_object()
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let reference = json!(format!(
+            "{}:{}:{}",
+            host2_state.metadata.server_id, host2_project, host2_session
+        ));
+        loop {
+            let poll = json!({
+                "action": "poll",
+                "sessionRef": reference,
+                "agent": "acp:claude",
+                "pid": 2,
+                "instance": "i-late-leaf",
+                "version": 1,
+                "capabilities": ["state", "send", "rewind"],
+                "holdMs": 300,
+            });
+            let Ok(answer) =
+                crate::pi_chat_channel::dispatch(&host2_state, poll.as_object().unwrap()).await
+            else {
+                break;
+            };
+            for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                if command["kind"] == "rewind" {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                }
+                let result = if command["kind"] == "rewind" {
+                    let leaf = command["params"]["leafId"].as_str().map(str::to_string);
+                    json!({ "sessionId": "restarted", "leafId": leaf, "childPid": 888 })
+                } else {
+                    json!({ "family": "claude", "working": false, "childExited": false })
+                };
+                let ack = json!({
+                    "action": "ack",
+                    "sessionRef": reference,
+                    "id": command["id"],
+                    "ok": true,
+                    "result": result,
+                });
+                let _ =
+                    crate::pi_chat_channel::dispatch(&host2_state, ack.as_object().unwrap()).await;
+            }
+        }
+    });
+
+    let (status2, payload2) = leaf_chat.rewind("u2").await;
+    test_response_wait::clear(&leaf_chat.project, &leaf_chat.session);
+    assert!(status2.is_success(), "{status2} {payload2}");
+    assert_eq!(payload2["result"]["inProgress"], true, "{payload2}");
+    for _ in 0..80 {
+        if !crate::session_chat_rewind::rewind_in_flight(&leaf_chat.project, &leaf_chat.session) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    host2.abort();
+    assert!(!crate::session_chat_rewind::rewind_in_flight(
+        &leaf_chat.project,
+        &leaf_chat.session
+    ));
+    assert_eq!(
+        crate::session_chat_rewind_state::session_chat_pending_rewind(&leaf_chat.transcript)
+            .and_then(|pending| pending.leaf_id),
+        Some("a1".to_string()),
+        "pending rewind must still stand after the detached task finishes"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn late_rewind_failure_pauses_queued_messages_and_shows_notice_without_sending() {
+    use crate::session_chat_queue_runtime as queue;
+    use crate::session_chat_rewind::native::test_response_wait;
+
+    let chat = StoppedNativeChat::new(&[
+        user_row("u1", None, "first prompt"),
+        assistant_row("a1", "u1", "first reply"),
+        user_row("u2", Some("a1"), "second prompt"),
+        assistant_row("a2", "u2", "second reply"),
+    ]);
+    test_response_wait::set(&chat.project, &chat.session, Duration::from_millis(150));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_hook = wakes.clone();
+    test_wake::set(&chat.project, &chat.session, move || {
+        wakes_hook.fetch_add(1, Ordering::SeqCst);
+        WakeOutcome::Woke
+    });
+
+    let sent_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sent_clone = sent_prompts.clone();
+    let host_state = chat.state.clone();
+    let host_project = chat.project.clone();
+    let host_session = chat.session.clone();
+    let host_wakes = wakes.clone();
+    let host = tokio::spawn(async move {
+        while host_wakes.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        {
+            let db = open_gxserver_database(&host_state.paths).unwrap();
+            let repo = DomainRepository::new(&db, host_state.metadata.server_id.as_str());
+            repo.update_session(
+                json!({
+                    "projectId": host_project,
+                    "sessionId": host_session,
+                    "lifecycleState": "running",
+                })
+                .as_object()
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let reference = json!(format!(
+            "{}:{}:{}",
+            host_state.metadata.server_id, host_project, host_session
+        ));
+        loop {
+            let poll = json!({
+                "action": "poll",
+                "sessionRef": reference,
+                "agent": "acp:claude",
+                "pid": 4,
+                "instance": "i-late-failure",
+                "version": 1,
+                "capabilities": ["state", "send", "rewind"],
+                "holdMs": 300,
+            });
+            let Ok(answer) =
+                crate::pi_chat_channel::dispatch(&host_state, poll.as_object().unwrap()).await
+            else {
+                break;
+            };
+            for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                if command["kind"] == "rewind" {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let ack = json!({
+                        "action": "ack",
+                        "sessionRef": reference,
+                        "id": command["id"],
+                        "ok": false,
+                        "error": "host refused rewind",
+                    });
+                    let _ = crate::pi_chat_channel::dispatch(&host_state, ack.as_object().unwrap())
+                        .await;
+                    continue;
+                }
+                if command["kind"] == "send" {
+                    sent_clone.lock().unwrap().push(
+                        command["params"]["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                    );
+                }
+                let result = if command["kind"] == "state" {
+                    json!({ "family": "claude", "working": false, "childExited": false })
+                } else {
+                    json!({ "accepted": true })
+                };
+                let ack = json!({
+                    "action": "ack",
+                    "sessionRef": reference,
+                    "id": command["id"],
+                    "ok": true,
+                    "result": result,
+                });
+                let _ =
+                    crate::pi_chat_channel::dispatch(&host_state, ack.as_object().unwrap()).await;
+            }
+        }
+    });
+
+    let (stop_tx, stop_rx) = tokio::sync::broadcast::channel(1);
+    queue::SessionChatQueueRuntime::new(
+        chat.state.paths.clone(),
+        chat.state.metadata.server_id.clone(),
+        queue::session_chat_queue_sender_factory(&chat.state),
+        crate::session_chat_model_selection::sender(&chat.state),
+        queue::session_chat_queue_publisher_factory(&chat.state),
+        queue::session_chat_queue_notice_reader(&chat.state),
+        queue::session_chat_queue_limit_reader(&chat.state),
+        queue::session_chat_queue_composer_reader(&chat.state),
+        queue::session_chat_queue_compacting_refresher(&chat.state),
+        queue::session_chat_queue_waker(&chat.state),
+        queue::session_chat_queue_stuck_notifier(&chat.state),
+        queue::session_chat_queue_input_box_reloader(&chat.state),
+    )
+    .start(stop_rx);
+
+    let (status, payload) = chat.rewind("u2").await;
+    test_response_wait::clear(&chat.project, &chat.session);
+    assert!(status.is_success(), "{status} {payload}");
+    assert_eq!(payload["result"]["inProgress"], true, "{payload}");
+    assert!(crate::session_chat_rewind::rewind_in_flight(
+        &chat.project,
+        &chat.session
+    ));
+
+    {
+        let db = open_gxserver_database(&chat.state.paths).unwrap();
+        crate::session_chat_queue::enqueue_session_chat_prompt(
+            &db,
+            &chat.project,
+            &chat.session,
+            "edited prompt after late rewind",
+            true,
+        )
+        .unwrap();
+    }
+    queue::kick_session_chat_queue();
+
+    for _ in 0..80 {
+        if !crate::session_chat_rewind::rewind_in_flight(&chat.project, &chat.session) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!crate::session_chat_rewind::rewind_in_flight(
+        &chat.project,
+        &chat.session
+    ));
+
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let _ = stop_tx.send(());
+    host.abort();
+
+    assert!(
+        sent_prompts.lock().unwrap().is_empty(),
+        "queued message must never be sent after a late rewind failure: {:?}",
+        sent_prompts.lock().unwrap()
+    );
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let snapshot = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+        &db,
+        &chat.project,
+        &chat.session,
+    );
+    assert_eq!(snapshot.queue.len(), 1);
+    assert!(
+        snapshot.queue[0].paused,
+        "queued prompt must be paused after late rewind failure: {:?}",
+        snapshot.queue[0]
+    );
+    let notice = crate::session_chat_notice::resolve_session_chat_terminal_notice(
+        &chat.project,
+        &chat.session,
+        None,
+    )
+    .expect("chat notice must explain the late rewind failure");
+    assert!(
+        notice
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Queued messages were paused"),
+        "{notice:?}"
+    );
+    // Dismissing with the notice's `detected_at` clears it across all clients.
+    let dismiss_params = json!({
+        "projectId": chat.project,
+        "sessionId": chat.session,
+        "actionId": crate::session_chat_agent_restart::ACTION_DISMISS_AGENT_NOTE,
+        "noticeDetectedAt": notice.detected_at,
+    });
+    crate::session_chat_agent_restart::restart(&chat.state, dismiss_params.as_object().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        crate::session_chat_notice::resolve_session_chat_terminal_notice(
+            &chat.project,
+            &chat.session,
+            None,
+        )
+        .is_none(),
+        "dismissAgentNote with matching detectedAt must clear the late rewind failure notice"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn late_rewind_failure_pauses_sending_row_and_never_reaches_host() {
+    use crate::session_chat_queue_runtime as queue;
+    use crate::session_chat_rewind::native::test_response_wait;
+
+    let chat = StoppedNativeChat::new(&[
+        user_row("u1", None, "first prompt"),
+        assistant_row("a1", "u1", "first reply"),
+        user_row("u2", Some("a1"), "second prompt"),
+        assistant_row("a2", "u2", "second reply"),
+    ]);
+    test_response_wait::set(&chat.project, &chat.session, Duration::from_millis(150));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_hook = wakes.clone();
+    test_wake::set(&chat.project, &chat.session, move || {
+        wakes_hook.fetch_add(1, Ordering::SeqCst);
+        WakeOutcome::Woke
+    });
+
+    let sent_prompts = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sent_clone = sent_prompts.clone();
+    let host_state = chat.state.clone();
+    let host_project = chat.project.clone();
+    let host_session = chat.session.clone();
+    let host_wakes = wakes.clone();
+    let host = tokio::spawn(async move {
+        while host_wakes.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        {
+            let db = open_gxserver_database(&host_state.paths).unwrap();
+            let repo = DomainRepository::new(&db, host_state.metadata.server_id.as_str());
+            repo.update_session(
+                json!({
+                    "projectId": host_project,
+                    "sessionId": host_session,
+                    "lifecycleState": "running",
+                })
+                .as_object()
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let reference = json!(format!(
+            "{}:{}:{}",
+            host_state.metadata.server_id, host_project, host_session
+        ));
+        loop {
+            let poll = json!({
+                "action": "poll",
+                "sessionRef": reference,
+                "agent": "acp:claude",
+                "pid": 5,
+                "instance": "i-late-sending",
+                "version": 1,
+                "capabilities": ["state", "send", "rewind"],
+                "holdMs": 300,
+            });
+            let Ok(answer) =
+                crate::pi_chat_channel::dispatch(&host_state, poll.as_object().unwrap()).await
+            else {
+                break;
+            };
+            for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                if command["kind"] == "rewind" {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let ack = json!({
+                        "action": "ack",
+                        "sessionRef": reference,
+                        "id": command["id"],
+                        "ok": false,
+                        "error": "host refused rewind",
+                    });
+                    let _ = crate::pi_chat_channel::dispatch(&host_state, ack.as_object().unwrap())
+                        .await;
+                    continue;
+                }
+                if command["kind"] == "send" {
+                    sent_clone.lock().unwrap().push(
+                        command["params"]["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                    );
+                }
+                let result = if command["kind"] == "state" {
+                    json!({ "family": "claude", "working": false, "childExited": false })
+                } else {
+                    json!({ "accepted": true })
+                };
+                let ack = json!({
+                    "action": "ack",
+                    "sessionRef": reference,
+                    "id": command["id"],
+                    "ok": true,
+                    "result": result,
+                });
+                let _ =
+                    crate::pi_chat_channel::dispatch(&host_state, ack.as_object().unwrap()).await;
+            }
+        }
+    });
+
+    let (status, payload) = chat.rewind("u2").await;
+    test_response_wait::clear(&chat.project, &chat.session);
+    assert!(status.is_success(), "{status} {payload}");
+    assert_eq!(payload["result"]["inProgress"], true, "{payload}");
+
+    // Enqueue a message and put it into `state = 'sending'` to simulate an in-flight delivery try
+    // running at the exact instant the host refuses the late rewind.
+    let prompt_id = {
+        let db = open_gxserver_database(&chat.state.paths).unwrap();
+        let prompt = crate::session_chat_queue::enqueue_session_chat_prompt(
+            &db,
+            &chat.project,
+            &chat.session,
+            "in-flight sending prompt during late failure",
+            true,
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE session_chat_queued_prompts SET state = 'sending' WHERE promptId = ?1",
+            rusqlite::params![prompt.id],
+        )
+        .unwrap();
+        prompt.id
+    };
+
+    // Simulate `deliver_session_chat_queued_prompt` returning the row to `queued` on `agentBusy`
+    // 200 ms AFTER the late-failure handler marks it `paused = 1` (while `RewindInFlightGuard` is
+    // still waiting for `sending` rows to settle!).
+    let settle_paths = chat.state.paths.clone();
+    let settle_project = chat.project.clone();
+    let settle_session = chat.session.clone();
+    let settle_prompt = prompt_id.clone();
+    let guard_was_still_held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let guard_flag = guard_was_still_held.clone();
+    let settler = tokio::spawn(async move {
+        for _ in 0..100 {
+            let is_paused = {
+                let db = open_gxserver_database(&settle_paths).unwrap();
+                db.query_row(
+                    "SELECT paused FROM session_chat_queued_prompts WHERE promptId = ?1",
+                    rusqlite::params![settle_prompt],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap_or(false)
+            };
+            if is_paused {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        guard_flag.store(
+            crate::session_chat_rewind::rewind_in_flight(&settle_project, &settle_session),
+            Ordering::SeqCst,
+        );
+        let db = open_gxserver_database(&settle_paths).unwrap();
+        db.execute(
+            "UPDATE session_chat_queued_prompts SET state = 'queued', errorMessage = NULL WHERE promptId = ?1 AND state = 'sending'",
+            rusqlite::params![settle_prompt],
+        )
+        .unwrap();
+    });
+
+    for _ in 0..120 {
+        if !crate::session_chat_rewind::rewind_in_flight(&chat.project, &chat.session) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    settler.await.unwrap();
+    assert!(
+        guard_was_still_held.load(Ordering::SeqCst),
+        "RewindInFlightGuard must stay held until the sending row settles back to queued"
+    );
+
+    // Start the real queue runtime after the guard drops and verify the paused row never sends.
+    let (stop_tx, stop_rx) = tokio::sync::broadcast::channel(1);
+    queue::SessionChatQueueRuntime::new(
+        chat.state.paths.clone(),
+        chat.state.metadata.server_id.clone(),
+        queue::session_chat_queue_sender_factory(&chat.state),
+        crate::session_chat_model_selection::sender(&chat.state),
+        queue::session_chat_queue_publisher_factory(&chat.state),
+        queue::session_chat_queue_notice_reader(&chat.state),
+        queue::session_chat_queue_limit_reader(&chat.state),
+        queue::session_chat_queue_composer_reader(&chat.state),
+        queue::session_chat_queue_compacting_refresher(&chat.state),
+        queue::session_chat_queue_waker(&chat.state),
+        queue::session_chat_queue_stuck_notifier(&chat.state),
+        queue::session_chat_queue_input_box_reloader(&chat.state),
+    )
+    .start(stop_rx);
+    queue::kick_session_chat_queue();
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let _ = stop_tx.send(());
+    host.abort();
+
+    assert!(
+        sent_prompts.lock().unwrap().is_empty(),
+        "sending row must end paused and never reach host: {:?}",
+        sent_prompts.lock().unwrap()
+    );
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    let snapshot = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+        &db,
+        &chat.project,
+        &chat.session,
+    );
+    assert_eq!(snapshot.queue.len(), 1);
+    assert_eq!(
+        snapshot.queue[0].state,
+        crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_QUEUED
+    );
+    assert!(
+        snapshot.queue[0].paused,
+        "previously sending row must end paused: {:?}",
+        snapshot.queue[0]
+    );
+    crate::session_chat_rewind::native::clear_late_failure(&chat.project, &chat.session);
+}

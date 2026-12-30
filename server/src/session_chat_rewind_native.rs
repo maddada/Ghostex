@@ -15,14 +15,210 @@ const NATIVE_REWIND_TIMEOUT: Duration = Duration::from_secs(90);
 /// How long rewind waits for a stopped Native agent to start and connect its host channel.
 const NATIVE_REWIND_WAKE_TIMEOUT: Duration = Duration::from_secs(45);
 const NATIVE_REWIND_WAKE_POLL: Duration = Duration::from_millis(150);
+/// How long the HTTP request waits for the detached rewind task before returning an in-progress
+/// answer (below older desktop clients' 60 s timeout and phone clients' 75 s timeout). The task
+/// keeps running until the host answers, adopting the new identity and resnapshotting the chat.
+const NATIVE_REWIND_RESPONSE_WAIT: Duration = Duration::from_secs(55);
+
+#[cfg(test)]
+pub(crate) mod test_response_wait {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+    use std::time::Duration;
+
+    static OVERRIDES: LazyLock<Mutex<HashMap<(String, String), Duration>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+
+    pub(crate) fn set(project_id: &str, session_id: &str, wait: Duration) {
+        OVERRIDES
+            .lock()
+            .unwrap()
+            .insert((project_id.to_string(), session_id.to_string()), wait);
+    }
+
+    pub(crate) fn clear(project_id: &str, session_id: &str) {
+        OVERRIDES
+            .lock()
+            .unwrap()
+            .remove(&(project_id.to_string(), session_id.to_string()));
+    }
+
+    pub(super) fn get(project_id: &str, session_id: &str) -> Option<Duration> {
+        OVERRIDES
+            .lock()
+            .ok()?
+            .get(&(project_id.to_string(), session_id.to_string()))
+            .copied()
+    }
+}
+
+#[cfg(test)]
+fn response_wait(project_id: &str, session_id: &str) -> Duration {
+    test_response_wait::get(project_id, session_id).unwrap_or(NATIVE_REWIND_RESPONSE_WAIT)
+}
+
+#[cfg(not(test))]
+fn response_wait(_project_id: &str, _session_id: &str) -> Duration {
+    NATIVE_REWIND_RESPONSE_WAIT
+}
+
+#[derive(Clone)]
+struct LateRewindFailure {
+    title: String,
+    detail: String,
+    detected_at: String,
+}
+
+type LateFailureMap = Mutex<HashMap<(String, String), LateRewindFailure>>;
+
+static LATE_REWIND_FAILURES: std::sync::LazyLock<LateFailureMap> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn record_late_failure(project_id: &str, session_id: &str, title: String, detail: String) {
+    if let Ok(mut map) = LATE_REWIND_FAILURES.lock() {
+        map.insert(
+            (project_id.to_string(), session_id.to_string()),
+            LateRewindFailure {
+                title,
+                detail,
+                detected_at: chrono::Utc::now()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            },
+        );
+    }
+}
+
+pub(crate) fn clear_late_failure(project_id: &str, session_id: &str) {
+    if let Ok(mut map) = LATE_REWIND_FAILURES.lock() {
+        map.remove(&(project_id.to_string(), session_id.to_string()));
+    }
+}
+
+pub(crate) fn dismiss_late_failure(project_id: &str, session_id: &str, detected_at: &str) -> bool {
+    let Ok(mut map) = LATE_REWIND_FAILURES.lock() else {
+        return false;
+    };
+    let key = (project_id.to_string(), session_id.to_string());
+    if map
+        .get(&key)
+        .is_some_and(|failure| failure.detected_at == detected_at)
+    {
+        map.remove(&key);
+        return true;
+    }
+    false
+}
+
+async fn pause_queued_for_late_failure(
+    paths: &crate::paths::GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+) -> (usize, bool) {
+    async fn try_pause(
+        paths: &crate::paths::GxserverPaths,
+        project_id: &str,
+        session_id: &str,
+        attempts: usize,
+    ) -> Result<usize, ()> {
+        for attempt in 0..attempts {
+            let paths = paths.clone();
+            let pid = project_id.to_string();
+            let sid = session_id.to_string();
+            let res = tokio::task::spawn_blocking(move || {
+                open_gxserver_database(&paths).ok().and_then(|db| {
+                    crate::session_chat_queue::pause_queued_prompts_for_session(&db, &pid, &sid)
+                        .ok()
+                })
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(count) = res {
+                return Ok(count);
+            }
+            if attempt + 1 < attempts {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        Err(())
+    }
+
+    let mut total_paused = 0usize;
+    let mut pause_failed = false;
+    match try_pause(paths, project_id, session_id, 5).await {
+        Ok(n) => total_paused += n,
+        Err(()) => pause_failed = true,
+    }
+
+    // While `RewindInFlightGuard` is still held, wait for any in-flight `sending` row to settle
+    // back to `queued` (every delivery attempt sees `rewind_in_flight() == true` -> `agentBusy`,
+    // keeping `paused = 1`), then pause once more for anything enqueued during the wait.
+    let wait_started = std::time::Instant::now();
+    let mut settled = false;
+    while wait_started.elapsed() < Duration::from_secs(3) {
+        let paths = paths.clone();
+        let pid = project_id.to_string();
+        let sid = session_id.to_string();
+        let still_sending = tokio::task::spawn_blocking(move || {
+            open_gxserver_database(&paths).ok().and_then(|db| {
+                crate::session_chat_queue::has_sending_prompts_for_session(&db, &pid, &sid).ok()
+            })
+        })
+        .await
+        .ok()
+        .flatten();
+        if still_sending == Some(false) {
+            settled = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if !settled {
+        pause_failed = true;
+    }
+
+    match try_pause(paths, project_id, session_id, 3).await {
+        Ok(n) => total_paused += n,
+        Err(()) => pause_failed = true,
+    }
+    (total_paused, pause_failed)
+}
+
+/// Non-blocking chat notice explaining a detached rewind that failed after the HTTP request
+/// already returned in-progress.
+pub(crate) fn late_failure_notice(
+    project_id: &str,
+    session_id: &str,
+) -> Option<crate::session_chat_notice::SessionChatTerminalNotice> {
+    let failure = LATE_REWIND_FAILURES
+        .lock()
+        .ok()?
+        .get(&(project_id.to_string(), session_id.to_string()))?
+        .clone();
+    let mut notice = crate::session_chat_notice::SessionChatTerminalNotice::new(
+        crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_NOTE,
+        crate::session_chat_notice::SessionChatTerminalNoticeSeverity::Error,
+        crate::session_chat_notice::SessionChatTerminalNoticeSource::Watchdog,
+        failure.title,
+    )
+    .with_detail(failure.detail)
+    .with_input_blocking(false);
+    notice.detected_at = failure.detected_at;
+    Some(notice)
+}
 
 /// CDXC:SessionChat 2026-12-29 WHY:
 /// GitHub #3118: a Native chat whose process stopped (idle auto-stop or Ghostex restart) failed
 /// `/api/rewindSessionChat` immediately with `"Claude Code isn't connected yet. Try again in a
 /// moment."` because nothing woke the stopped agent. Rewind now validates the target message first
-/// (so an un-rewindable pre-compaction message fails fast without spinning up a process), wakes
-/// the stopped session or heals an exited host the way sending a message does, waits for the
-/// host's `"rewind"` channel, and then rewinds.
+/// (so an un-rewindable pre-compaction message fails fast without spinning up a process), then runs
+/// wake + host rewind + identity adoption + resnapshot in a detached task that owns
+/// `RewindInFlightGuard`. The HTTP request waits at most 55 s before returning an in-progress
+/// answer; even if it returns early or the client disconnects, the task finishes cleanly with the
+/// full 90 s host timeout instead of rolling back a rewind the host already started or dropping
+/// identity adoption. If the detached task fails after the request already returned in-progress,
+/// it pauses any messages queued during the rewind BEFORE releasing `RewindInFlightGuard` and
+/// records a chat notice so nothing is sent into the un-rewound conversation.
 pub(super) async fn rewind(
     state: &AppState,
     target: SessionChatSendTarget,
@@ -35,9 +231,10 @@ pub(super) async fn rewind(
         "pi" => "Pi Agent",
         _ => "Claude Code",
     };
-    let Some(_guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
+    let Some(guard) = RewindInFlightGuard::claim(&target.project_id, &target.session_id) else {
         return Err(agent_busy("A rewind is already running for this session."));
     };
+    clear_late_failure(&target.project_id, &target.session_id);
     not_working(&target.session, label)?;
     // Validate transcript-level eligibility before waking a stopped agent so messages from before
     // a compaction or unknown prompts return their exact error without starting a process.
@@ -48,6 +245,130 @@ pub(super) async fn rewind(
         validate_before_wake(&check_session, &check_message_id, &check_agent)
     })
     .await?;
+
+    let wait = response_wait(&target.project_id, &target.session_id);
+    let task_state = state.clone();
+    let task_message_id = message_id.to_string();
+    let task_agent = agent.to_string();
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    let responder = std::sync::Arc::new(Mutex::new(Some(tx)));
+    let task_responder = responder.clone();
+    tokio::spawn(async move {
+        let _guard = guard;
+        let project_id = target.project_id.clone();
+        let session_id = target.session_id.clone();
+        let outcome =
+            run_detached_rewind(&task_state, target, &task_message_id, &task_agent, label).await;
+        let sender = task_responder
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let undelivered = match sender {
+            Some(tx) => tx.send(outcome).err(),
+            None => Some(outcome),
+        };
+        if let Some(Err(error)) = undelivered {
+            // The HTTP caller already returned in-progress (or disconnected): pause any messages
+            // queued or currently being retried during the rewind BEFORE `_guard` drops so nothing
+            // sends into the un-rewound chat, and surface the reason in the chat.
+            let (paused_count, pause_failed) =
+                pause_queued_for_late_failure(&task_state.paths, &project_id, &session_id).await;
+            let detail = if pause_failed {
+                format!(
+                    "{} Queued messages could not all be paused and may go out. Check the chat before sending more.",
+                    error.message
+                )
+            } else if paused_count > 0 {
+                format!(
+                    "{} Queued messages were paused so nothing was sent before you check.",
+                    error.message
+                )
+            } else {
+                error.message.clone()
+            };
+            record_late_failure(
+                &project_id,
+                &session_id,
+                format!("{label} couldn't go back"),
+                detail,
+            );
+            crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                &task_state,
+                &project_id,
+                &session_id,
+            );
+            crate::session_chat_options::forget_session_chat_options(
+                &task_state,
+                &project_id,
+                &session_id,
+            );
+            crate::session_chat_options::schedule_session_chat_option_redetect(
+                &task_state,
+                &project_id,
+                &session_id,
+                Some(&task_agent),
+            );
+            crate::session_chat_follower::request_session_chat_resnapshot(
+                &task_state,
+                &project_id,
+                &session_id,
+            );
+            log_session_chat_rewind(
+                LogLevel::Warn,
+                "sessionChatRewindFailed",
+                json!({
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                    "targetMessageId": task_message_id,
+                    "agent": task_agent,
+                    "native": true,
+                    "error": error.code,
+                    "pausedQueued": paused_count,
+                    "pauseFailed": pause_failed,
+                }),
+                Some(error.message),
+            );
+        }
+    });
+
+    match tokio::time::timeout(wait, &mut rx).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(_)) => Err(session_not_running(format!(
+            "{label} rewind stopped before it finished. Check the chat before trying again."
+        ))),
+        Err(_) => {
+            let took = responder.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if took.is_none() {
+                // The detached task already took the sender and is about to send (or just sent)
+                // its outcome; await it directly so a delivered outcome is never reported as
+                // in-progress.
+                return match rx.await {
+                    Ok(outcome) => outcome,
+                    Err(_) => Err(session_not_running(format!(
+                        "{label} rewind stopped before it finished. Check the chat before trying again."
+                    ))),
+                };
+            }
+            Ok(json!({
+                "ok": true,
+                "inProgress": true,
+                "warning": format!(
+                    "{label} is still going back to that message. The chat will update as soon as it finishes."
+                ),
+                "targetMessageId": message_id,
+                "leafId": null,
+            }))
+        }
+    }
+}
+
+async fn run_detached_rewind(
+    state: &AppState,
+    target: SessionChatSendTarget,
+    message_id: &str,
+    agent: &str,
+    label: &str,
+) -> Result<Value, DomainStateError> {
     let target = ensure_connected(state, target, label).await?;
     idle(&target.session, label)?;
     let result = match agent {
