@@ -8,14 +8,16 @@
 //! User: "also please let's remove from "active" space old projects if possible even if they have pings/etc". A session that waits on the user keeps its project for 24 hours from when it began to wait or was last used, whichever is later, also while something it started (a dev server) still runs in the background; one that works, or waits for nothing and still runs something in the background, keeps it with no end. Only this list drops the project: the wait stays in the Inbox, on the project itself and on its own Space's tile. Supersedes the part of 2026-11-12 where a waiting session kept its project with no end.
 //!
 //! CDXC:Spaces 2026-12-30 DECISION:
-//! User, of a phone screenshot with a parent folder without a chat, the agents' work folder twice and a folder of Ghostex's own data in it: "Why do i see all this crap here fam / These aren't active projects...". A project is listed only for a chat the list draws in it, so never with nothing to open. A chat an agent started (a coordinator's thread, a subworker) counts for the project of the coordinator it is drawn under; the project it works in it keeps only while it works, or like any chat once the user wrote in it, and never one with nothing else to open. Agents' work folders and Ghostex's own folders (`is_agents_folder`) count only for a chat the user wrote in. What Ghostex AI started is the user's own request and counts like the user's chats. The project of the open session stays, as before. Narrows 2026-11-12, where any session kept its project.
+//! User, of a phone screenshot with a parent folder without a chat, the agents' work folder twice and a folder of Ghostex's own data in it: "Why do i see all this crap here fam / These aren't active projects...". A project is listed only for a chat the list draws in it, so never with nothing to open. A chat an agent started (a coordinator's thread, a subworker) counts for the project of the coordinator it is drawn under; the project it works in it keeps only while it works, or like any chat once the user wrote in it, and never one with nothing else to open. Agents' work folders and Ghostex's own folders (`is_agents_folder`) count only for a chat the user wrote in (sent through Ghostex: what is typed into an agent's terminal is not recorded). What Ghostex AI started, on any computer, is the user's own request and counts like the user's chats, and so does an agent's chat that waits on the user with no coordinator in the list to show it. The project of the open session stays, as before. Narrows 2026-11-12, where any session kept its project.
 //! SEE-ALSO: apps/mobile/app/src/spaces/activeProjects.ts (the phone's twin), packages/settings-catalog/src/spaces.rs (`ACTIVE_PROJECTS_KEY`), assemble.rs (the list), unified_sidebar/build.rs (the Unified scope), apps/desktop/src/app/native_sidebar/active_projects.rs (the star tile).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::keys::{ProjectKey, SessionKey};
+use crate::presentation_store::PresentationStore;
 
 use super::inputs::{SidebarInputs, LOCAL_MACHINE_ID};
+use super::projects::normalize_worktree;
 use super::view::SessionRow;
 
 /// The reserved Space id the Active projects tile selects. No saved Space can take it: a Space id
@@ -70,6 +72,84 @@ pub(crate) fn row_keeps_active(row: &SessionRow, now_ms: u64) -> (bool, Option<u
 /// The end of a project that no clock takes out of the list.
 pub(crate) const NO_END: u64 = u64::MAX;
 
+/// What the rule reads of every computer's store rather than of the rows a list draws: with
+/// computers combined the other computers' Ghostex AI rows are left out (`one_ghostex_ai_row`), and
+/// one entry can hold clones in several folders (`merged.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActiveFacts {
+    /// Every computer's Ghostex AI.
+    ghostex_ai: BTreeSet<SessionKey>,
+    /// The chats a Ghostex AI has on another computer, whose rows name no `coordinator_parent`.
+    asked_elsewhere: BTreeSet<SessionKey>,
+    /// The projects in an agents' folder ([`is_agents_folder`]). A worktree counts as the project it
+    /// belongs to, wherever agents put its folder.
+    agents_folders: BTreeSet<ProjectKey>,
+}
+
+impl ActiveFacts {
+    pub(crate) fn from_store(store: &PresentationStore) -> Self {
+        let mut facts = Self::default();
+        for (machine, presentation) in store.machines() {
+            let Some(loaded) = presentation.loaded() else {
+                continue;
+            };
+            for project in loaded.projects() {
+                if project.is_home || project.is_help_home || project.is_no_project {
+                    continue;
+                }
+                let worktree = normalize_worktree(project.worktree.as_ref()).or_else(|| {
+                    let domain = presentation.domain_project(&project.project_id)?;
+                    normalize_worktree(domain.get("worktree"))
+                });
+                let path = match &worktree {
+                    Some(worktree) => Some(worktree.parent_project_path.as_str()),
+                    None => project.path.as_deref(),
+                };
+                if path.is_some_and(is_agents_folder) {
+                    facts.agents_folders.insert(ProjectKey {
+                        machine: machine.clone(),
+                        project_id: project.project_id.clone(),
+                    });
+                }
+            }
+            for session in loaded.server_sessions().filter(|session| session.is_chief) {
+                facts.ghostex_ai.insert(SessionKey {
+                    machine: machine.clone(),
+                    project_id: session.project_id.clone(),
+                    session_id: session.session_id.clone(),
+                });
+                for thread in session.coordinator_remote_threads.iter().flatten() {
+                    let (project_id, session_id) = (&thread.project_id, &thread.session_id);
+                    facts.asked_elsewhere.extend(
+                        store
+                            .machine_for_server_session(&thread.server_id, project_id, session_id)
+                            .map(|machine| SessionKey {
+                                machine,
+                                project_id: project_id.clone(),
+                                session_id: session_id.clone(),
+                            }),
+                    );
+                }
+            }
+        }
+        facts
+    }
+
+    /// Ghostex AI's threads stay in the project they work in (CDXC:Chief 2026-12-28 in chief.rs).
+    fn started_by_ghostex_ai(&self, row: &SessionRow) -> bool {
+        let is = |keys: &BTreeSet<SessionKey>, key: &Option<SessionKey>| {
+            key.as_ref().is_some_and(|key| keys.contains(key))
+        };
+        is(&self.ghostex_ai, &row.coordinator_parent) || is(&self.asked_elsewhere, &row.key)
+    }
+
+    /// Whether the project `row` works in is an agents' folder.
+    fn in_agents_folder(&self, row: &SessionRow) -> bool {
+        let project = row.key.as_ref().map(SessionKey::project_key);
+        project.is_some_and(|project| self.agents_folders.contains(&project))
+    }
+}
+
 /// One group of the list, as the rule reads it.
 pub(crate) struct ActiveGroup<'a> {
     /// Its project's group: its own id, or the one a user-made session group belongs to.
@@ -90,11 +170,11 @@ pub(crate) struct ActiveProjects {
 /// The longest chain of openers a thread follows to its coordinator (thread_fold.rs `MAX_CHAIN`).
 const MAX_CHAIN: usize = 4;
 
-/// The projects of `groups` that are active at `now_ms`. `agents_folders` are the owners that are
-/// an agents' folder ([`is_agents_folder`]), and `group_of` names the group that lists a project.
+/// The projects of `groups` that are active at `now_ms`. `group_of` names the group that lists a
+/// project.
 pub(crate) fn active_projects(
     groups: &[ActiveGroup<'_>],
-    agents_folders: &BTreeSet<String>,
+    facts: &ActiveFacts,
     group_of: &dyn Fn(&ProjectKey) -> String,
     now_ms: u64,
 ) -> ActiveProjects {
@@ -127,17 +207,21 @@ pub(crate) fn active_projects(
             true => as_any,
             false => (row.activity == "working").then_some(NO_END),
         };
-        let own = row.is_users_own() || started_by_ghostex_ai(row, &listed);
-        let ends = match own || leader.is_some() {
+        let own = row.is_users_own() || facts.started_by_ghostex_ai(row);
+        // With no coordinator in the list to show the wait, only its own project can.
+        let asks = row.needs_user_only || row.has_question();
+        let ends = match own || leader.is_some() || asks {
             true => as_any,
             false => as_agents,
         };
-        if let Some(ends) = ends.filter(|_| wrote || !agents_folders.contains(drawn_in)) {
+        // Each chat by the folder it is in: one entry can hold the user's folder and agents' clones.
+        let top = leader.map_or(row, |(_, top)| top);
+        if let Some(ends) = ends.filter(|_| wrote || !facts.in_agents_folder(top)) {
             keep(&mut found.until, drawn_in, ends);
         }
         if let (Some(ends), Some(_), Some(key)) = (as_agents, leader, &row.key) {
             let works_in = group_of(&key.project_key());
-            if works_in != drawn_in && (wrote || !agents_folders.contains(&works_in)) {
+            if works_in != drawn_in && (wrote || !facts.in_agents_folder(row)) {
                 worked_in.push((works_in, ends));
             }
         }
@@ -179,15 +263,6 @@ fn leader_of<'a>(
         at = next.1;
     }
     leader
-}
-
-/// Ghostex AI's threads stay in the project they work in (CDXC:Chief 2026-12-28 in chief.rs).
-fn started_by_ghostex_ai(
-    row: &SessionRow,
-    listed: &HashMap<&SessionKey, (&str, &SessionRow)>,
-) -> bool {
-    let parent = row.coordinator_parent.as_ref();
-    parent.is_some_and(|parent| listed.get(parent).is_some_and(|(_, row)| row.is_chief))
 }
 
 /// Whether `path` is a folder agents or Ghostex keep their own files in, which nobody works in by

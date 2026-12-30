@@ -21,6 +21,7 @@ use crate::core::Core;
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
 
+use super::active_projects::ActiveFacts;
 use super::assemble::{assemble, empty_state_deadline_ms, AssembleInput};
 use super::collections::CollectionsState;
 use super::groups::{
@@ -1233,12 +1234,17 @@ impl SidebarViewModel {
         let spaces = merged_documents
             .0
             .map(|spaces| super::home_space::without_home_only(store, effective, &machine, spaces));
+        let active_facts = match effective.settings.active_projects {
+            true => ActiveFacts::from_store(store),
+            false => ActiveFacts::default(),
+        };
         let active_until_ms;
         (state.view, state.left_out, active_until_ms) = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
             placed: &placed,
             listed_in: &listed_in,
+            active_facts: &active_facts,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,
@@ -1281,6 +1287,7 @@ impl SidebarViewModel {
             super::chief::machines_with_home(store, effective, &state.view.chiefs);
         state.view.project_copies = project_copies;
         state.view.merged_project_rows = merged_project_rows;
+        state.view.active_facts = Arc::new(active_facts);
         // A project leaves Active projects once its hours are up, with no store change.
         state.next_deadline_ms = min_deadline(state.next_deadline_ms, active_until_ms);
         // The waiting copy of an empty sidebar moves with the clock alone.

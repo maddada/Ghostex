@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::keys::{MachineId, ProjectKey, SessionKey};
-use crate::sidebar_view::active_projects::{active_projects, is_agents_folder, ActiveGroup};
+use crate::sidebar_view::active_projects::{active_projects, ActiveGroup};
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::spaces::space_of_project;
 use crate::sidebar_view::{
@@ -1065,17 +1065,10 @@ fn active_project_groups(
 ) -> (HashMap<String, Stay>, HashMap<SessionKey, String>) {
     let mut owners = HashMap::new();
     let mut groups = Vec::new();
-    let mut agents_folders = BTreeSet::new();
     for group in &view.groups {
         let sessions = &group.core.sessions;
         let owner = crate::sidebar_view::owner_project_group_id(&group.core.group_id)
             .unwrap_or_else(|| group.core.group_id.clone());
-        let project = group.core.project_context.as_ref().filter(|project| {
-            !project.is_home && !project.is_no_project && project.worktree.is_none()
-        });
-        if project.is_some_and(|project| is_agents_folder(&project.path)) {
-            agents_folders.insert(owner.clone());
-        }
         let focused = sessions.iter().any(|session| session.is_focused);
         let here = opened.here(focused, group.core.is_active);
         let stay = opened.stay(&owner, sessions, here);
@@ -1091,7 +1084,7 @@ fn active_project_groups(
         });
     }
     let group_of = |project: &ProjectKey| project.to_sidebar_group_id();
-    let found = active_projects(&groups, &agents_folders, &group_of, now_ms);
+    let found = active_projects(&groups, &view.active_facts, &group_of, now_ms);
     owners.extend(found.until.into_keys().map(|owner| (owner, Stay::Yes)));
     (owners, found.led_from)
 }

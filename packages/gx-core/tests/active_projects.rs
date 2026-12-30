@@ -73,8 +73,13 @@ fn lead(extra: Value) -> Value {
 
 fn frame(server_id: &str, projects: &[(&str, &str)], chats: &[Value]) -> String {
     let rows = projects.iter().map(|(id, path)| {
+        // Two clones of one repository.
+        let origin =
+            matches!(*id, "release" | "mine").then_some("https://github.com/me/release.git");
         json!({
             "projectId": id,
+            "isHome": *id == "home",
+            "gitRemoteOriginUrl": origin,
             "title": id,
             "path": path,
             "pathState": "available",
@@ -233,16 +238,15 @@ fn only_the_project_the_user_works_on_is_listed_with_its_coordinators_threads() 
     );
 }
 
-#[test]
-fn the_unified_sidebar_lists_the_same_and_keeps_the_threads_under_the_coordinators_card() {
-    let core = as_reported();
+/// The Unified sidebar's cards under Active projects, each with its threads.
+fn unified(core: &Core) -> Vec<(String, Vec<String>)> {
     let lanes: Vec<(MachineId, SidebarViewModel)> =
         [MachineId::Local, MachineId::Remote(OTHER.to_string())]
             .into_iter()
             .map(|machine| {
                 let mut model = SidebarViewModel::new();
                 let inputs = neutral_indicator_inputs(&inputs(), &machine);
-                model.update(&core, &inputs, &Default::default(), NOW_MS);
+                model.update(core, &inputs, &Default::default(), NOW_MS);
                 (machine, model)
             })
             .collect();
@@ -270,16 +274,107 @@ fn the_unified_sidebar_lists_the_same_and_keeps_the_threads_under_the_coordinato
         NOW_MS,
     );
     let shelves = [&view.drafts, &view.pinned, &view.active, &view.working];
-    let cards: Vec<_> = shelves.into_iter().flatten().collect();
-    assert_eq!(cards.len(), 1, "one card, the coordinator's");
-    assert_eq!(cards[0].session.row.alias, "lead");
-    let mut threads: Vec<&str> = cards[0]
-        .threads
+    let cards = shelves.into_iter().flatten().map(|card| {
+        let threads = card.threads.iter();
+        let mut threads: Vec<String> = threads
+            .map(|thread| thread.session.row.alias.clone())
+            .collect();
+        threads.sort();
+        (card.session.row.alias.clone(), threads)
+    });
+    let mut cards: Vec<_> = cards.collect();
+    cards.sort();
+    cards
+}
+
+#[test]
+fn the_unified_sidebar_lists_the_same_and_keeps_the_threads_under_the_coordinators_card() {
+    let threads = ["build", "helper", "rebuild"].map(str::to_string);
+    assert_eq!(
+        unified(&as_reported()),
+        [("lead".to_string(), threads.to_vec())]
+    );
+}
+
+/// Ghostex AI of a computer, last used days ago, with its chats on other computers.
+fn ghostex_ai(remote_threads: Value) -> Value {
+    chat(
+        "home",
+        "ai",
+        json!({ "isChief": true, "meaningfulActivityAt": DAYS_AGO, "coordinatorRemoteThreads": remote_threads }),
+    )
+}
+
+const HOME: (&str, &str) = ("home", "/home/me/.config/ghostex/home");
+const SITE: (&str, &str) = ("site", "/Users/me/site");
+
+#[test]
+fn what_another_computers_ghostex_ai_started_keeps_its_project_once_it_is_done() {
+    let asked = json!({ "coordinatorProjectId": "home", "coordinatorSessionId": "ai" });
+    let core = core(
+        (&[HOME], &[ghostex_ai(json!([]))]),
+        (
+            &[HOME, SITE],
+            &[ghostex_ai(json!([])), thread("site", "asked", asked)],
+        ),
+    );
+    assert!(names(&core).contains(&"site".to_string()));
+    assert!(unified(&core).iter().any(|(card, _)| card == "asked"));
+}
+
+#[test]
+fn what_ghostex_ai_here_started_on_another_computer_keeps_its_project_once_it_is_done() {
+    let started = json!([
+        { "serverId": "S2t", "projectId": "site", "sessionId": "asked",
+          "threadState": "finished", "startedByCoordinator": true },
+    ]);
+    let asked = |id| chat("site", id, json!({ "startedByCoordinator": true }));
+    let with = |id| {
+        core(
+            (&[HOME], &[ghostex_ai(started.clone())]),
+            (&[SITE], &[asked(id)]),
+        )
+    };
+    assert!(names(&with("asked")).contains(&"site".to_string()));
+    assert!(unified(&with("asked"))
         .iter()
-        .map(|thread| thread.session.row.alias.as_str())
-        .collect();
-    threads.sort_unstable();
-    assert_eq!(threads, ["build", "helper", "rebuild"]);
+        .any(|(card, _)| card == "asked"));
+    // The same chat, which no Ghostex AI names.
+    assert!(!names(&with("other")).contains(&"site".to_string()));
+    assert!(!unified(&with("other"))
+        .iter()
+        .any(|(card, _)| card == "other"));
+}
+
+#[test]
+fn agents_clone_listed_first_does_not_make_the_users_folder_an_agents_folder() {
+    let mine = [("mine", "/Users/me/release")];
+    let terminal = |project, used| {
+        chat(
+            project,
+            "terminal",
+            json!({ "kind": "terminal", "meaningfulActivityAt": used }),
+        )
+    };
+    let used = |clone, folder| {
+        listed(&core(
+            (&[("release", WORK)], &[terminal("release", clone)]),
+            (&mine, &[terminal("mine", folder)]),
+        ))
+    };
+    let both = ["terminal", "terminal"].map(str::to_string).to_vec();
+    // One entry, named after the first copy.
+    assert_eq!(used(DAYS_AGO, AN_HOUR_AGO), [("release".to_string(), both)]);
+    assert!(used(AN_HOUR_AGO, DAYS_AGO).is_empty());
+}
+
+#[test]
+fn an_agents_chat_that_asks_the_user_keeps_its_project_when_no_coordinator_is_listed() {
+    let projects = [("site", "/home/me/site")];
+    let asks = thread("site", "T", json!({ "pendingQuestionCount": 1 }));
+    assert_eq!(alone(&projects, &[asks]), ["site"]);
+    let finished = thread("site", "T", json!({ "activity": "attention" }));
+    assert_eq!(alone(&projects, &[finished]), Vec::<String>::new());
 }
 
 #[test]

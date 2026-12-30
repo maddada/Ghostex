@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::active_projects::{
-    active_projects, is_agents_folder, ActiveGroup, ACTIVE_SPACE_COLOR, ACTIVE_SPACE_ICON,
+    active_projects, ActiveFacts, ActiveGroup, ACTIVE_SPACE_COLOR, ACTIVE_SPACE_ICON,
     ACTIVE_SPACE_ID, ACTIVE_SPACE_LABEL, NO_END,
 };
 use super::collections::{project_sidebar_collections, CollectionItem, CollectionsState};
@@ -39,6 +39,7 @@ pub(crate) struct AssembleInput<'a> {
     /// The group ids no longer drawn (a folded worktree, another computer's copy of a project),
     /// each with the group that lists its sessions.
     pub(crate) listed_in: &'a BTreeMap<String, String>,
+    pub(crate) active_facts: &'a ActiveFacts,
     pub(crate) builds: &'a BTreeMap<String, GroupBuild>,
     pub(crate) meta: &'a ProjectMeta,
     pub(crate) ui: &'a SidebarUiState,
@@ -242,7 +243,6 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     let mut passing: BTreeSet<String> = BTreeSet::new();
     if active_projects_on {
         let mut groups: Vec<ActiveGroup<'_>> = Vec::new();
-        let mut agents_folders: BTreeSet<String> = BTreeSet::new();
         for plan in input.plans {
             if is_autopilot_group(&plan.group_id) {
                 continue;
@@ -252,16 +252,6 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             };
             let owner =
                 owner_project_group_id(&plan.group_id).unwrap_or_else(|| plan.group_id.clone());
-            // A worktree counts as the project it belongs to, wherever agents put its folder.
-            let project = plan.project.as_ref().filter(|project| {
-                !project.is_home
-                    && !project.is_help_home
-                    && !project.is_no_project
-                    && project.worktree.is_none()
-            });
-            if project.is_some_and(|project| is_agents_folder(&project.path)) {
-                agents_folders.insert(owner.clone());
-            }
             let opened = &input.ui.opened_last;
             let here = opened.here(build.contains_focused_session(), build.core.is_active);
             match opened.stay(&owner, &build.store_rows, here) {
@@ -284,7 +274,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             }
             group_id
         };
-        let found = active_projects(&groups, &agents_folders, &group_of, input.now_ms);
+        let found = active_projects(&groups, input.active_facts, &group_of, input.now_ms);
         for (owner, ends) in found.until {
             if active_owners.insert(owner) && ends != NO_END {
                 active_until_ms = Some(active_until_ms.map_or(ends, |known| known.min(ends)));
@@ -910,6 +900,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         // Filled by the caller from the merge (`merged.rs`).
         project_copies: Default::default(),
         merged_project_rows: Vec::new(),
+        active_facts: Default::default(),
         show_all_projects_row: (empty_projects > 0).then_some(ShowAllProjectsRow {
             empty_projects,
             showing: input.ui.show_all_projects,
