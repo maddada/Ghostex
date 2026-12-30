@@ -79,6 +79,7 @@ type tunnel interface {
 	DialTCPPort(ctx context.Context, port uint16) (net.Conn, error)
 	Close() error
 	SessionPing(ctx context.Context) error
+	SessionUp() bool
 	Relink() bool
 	RenewSession()
 	SetOnline(online bool)
@@ -483,6 +484,7 @@ func rendezvous(f *forward) error {
 		}
 	}
 	go hello()
+	go beginSession(ctx, f.client)
 	running, said := 1, 1
 	again := time.NewTimer(helloEvery[0])
 	defer again.Stop()
@@ -493,6 +495,7 @@ func rendezvous(f *forward) error {
 			running--
 			if a.err == nil {
 				f.noteRoundTrip(a.took)
+				f.awaitSession()
 				log.Printf("tailcat[%s]: peer reachable in %v", f.id, elapsed(start))
 				return nil
 			}

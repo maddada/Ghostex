@@ -211,6 +211,9 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 // On Android the tunnel library looks at the interfaces only every ten minutes and relies on the app to tell it of a change; nothing did, so after Wi-Fi to mobile data every tunnel sat on a dead relay connection until a request timed out. The sockets of the network before are gone for good, so the links are made again at once, without asking first whether they still answer. Without a network the relay connections stop: each would otherwise retry every few seconds.
 // SEE-ALSO: apps/mobile/app/modules/ghostex-native/android/src/main/java/expo/modules/ghostexnative/GhostexNetworkObserver.kt, apps/mobile/app/modules/ghostex-native/ios/GhostexNetworkObserver.swift
 func NetworkChanged(online bool) {
+	if online {
+		forgetSilentRelays()
+	}
 	tunnels := allForwards()
 	log.Printf("tailcat: network changed, online=%v (%d tunnels)", online, len(tunnels))
 	for _, f := range tunnels {

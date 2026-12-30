@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/tailscale/tailcat"
@@ -41,7 +42,12 @@ func (t clientTunnel) system() *tsd.System {
 		return nil
 	}
 	defer starting.Unlock()
-	backend := c.Elem().FieldByName("lb")
+	return systemOf(c)
+}
+
+// systemOf returns the running parts of a tailcat client or server.
+func systemOf(end reflect.Value) *tsd.System {
+	backend := end.Elem().FieldByName("lb")
 	if !backend.IsValid() {
 		return nil
 	}
@@ -111,6 +117,23 @@ func (t clientTunnel) RenewSession() {
 	if peer, ok := dev.LookupActivePeer(info.ServerPublic.NodePublic.Raw32()); ok {
 		peer.ExpireCurrentKeypairs()
 	}
+}
+
+// SessionUp reports whether the WireGuard session was ever agreed on.
+func (t clientTunnel) SessionUp() bool {
+	sys := t.system()
+	info, err := tailcat.ParseAddr(t.Server)
+	if sys == nil || err != nil {
+		return false
+	}
+	peer, ok := sys.Engine.Get().PeerByKey(info.ServerPublic.NodePublic)
+	return ok && peer.IsValid() && !peer.LastHandshake().IsZero()
+}
+
+// greeted reports whether the computer ever answered the hello.
+func (t clientTunnel) greeted() bool {
+	up := field[atomic.Bool](reflect.ValueOf(t.Client), "upDone")
+	return up != nil && up.Load()
 }
 
 var errNoSessionPing = errors.New("this tailcat library has no session ping")

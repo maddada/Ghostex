@@ -17,10 +17,15 @@ import (
 // relayLookupTimeout bounds the lookup that keeps a relay's addresses fresh. It runs beside a connected tunnel.
 const relayLookupTimeout = 10 * time.Second
 
+// silentRelayFor is how long a relay that stayed silent while another one answered gets no head start.
+const silentRelayFor = 10 * time.Minute
+
 // relayIPs are the addresses a relay's hostname had when a tunnel last connected through it.
 type relayIPs struct {
 	V4 string `json:"v4,omitempty"`
 	V6 string `json:"v6,omitempty"`
+	// SilentAt is when it stayed silent while another relay answered, in Unix seconds; 0 since it answered.
+	SilentAt int64 `json:"silentAt,omitempty"`
 }
 
 var relays = struct {
@@ -161,15 +166,64 @@ func forgetRelay(address string) {
 func keepRelay(host string, ips relayIPs) {
 	relays.Lock()
 	defer relays.Unlock()
-	if relays.known[host] == ips {
+	ips.SilentAt = relays.known[host].SilentAt
+	keepRelaysLocked(map[string]relayIPs{host: ips})
+}
+
+// noteRelay keeps whether address's relay stayed silent while another one answered, or answered itself.
+//
+// CDXC:RemotePairing 2026-12-31 WHY:
+// With the preferred relay down every connect waited out its head start, after a restart of the app too. For ten minutes the next address starts together with it instead. It is still asked: the note costs nothing when it is wrong, and whichever answers is used, after the same checks.
+func noteRelay(address string, silent bool) {
+	host := relayName(address)
+	if host == "unknown" {
 		return
 	}
-	if ips == (relayIPs{}) {
-		delete(relays.known, host)
-	} else {
-		relays.known[host] = ips
+	relays.Lock()
+	defer relays.Unlock()
+	known := relays.known[host]
+	known.SilentAt = 0
+	if silent {
+		known.SilentAt = time.Now().Unix()
 	}
-	if relays.file == "" {
+	keepRelaysLocked(map[string]relayIPs{host: known})
+}
+
+func relaySilentLately(address string) bool {
+	relays.Lock()
+	defer relays.Unlock()
+	at := relays.known[relayName(address)].SilentAt
+	ago := time.Since(time.Unix(at, 0))
+	return at != 0 && ago >= 0 && ago < silentRelayFor
+}
+
+// forgetSilentRelays gives every relay its head start back: another network may reach it.
+func forgetSilentRelays() {
+	relays.Lock()
+	defer relays.Unlock()
+	changed := map[string]relayIPs{}
+	for host, known := range relays.known {
+		known.SilentAt = 0
+		changed[host] = known
+	}
+	keepRelaysLocked(changed)
+}
+
+// keepRelaysLocked changes what is known about relays and writes it down when it is new. Callers hold relays.
+func keepRelaysLocked(changed map[string]relayIPs) {
+	same := true
+	for host, ips := range changed {
+		if relays.known[host] == ips {
+			continue
+		}
+		same = false
+		if ips == (relayIPs{}) {
+			delete(relays.known, host)
+		} else {
+			relays.known[host] = ips
+		}
+	}
+	if same || relays.file == "" {
 		return
 	}
 	encoded, err := json.Marshal(relays.known)

@@ -107,7 +107,7 @@ type lane struct {
 // Start returns a loopback port that leads to remotePort of the machine, through the first address that answers.
 //
 // CDXC:RemotePairing 2026-12-30 WHY:
-// The addresses were dialled one after the other, so a relay that did not answer cost its whole 20 s before the next one was asked. Now the next address starts after a short head start. Two addresses on one relay still take turns: a relay delivers a key's traffic only to that key's newest connection, so dialled together they would starve each other.
+// The addresses were dialled one after the other, so a relay that did not answer cost its whole 20 s before the next one was asked. Now the next address starts after a short head start, or at once when the relay before it was silent lately (noteRelay). Two addresses on one relay still take turns: a relay delivers a key's traffic only to that key's newest connection, so dialled together they would starve each other.
 func (d *Dial) Start(remotePort int) (int, error) {
 	defer d.ended()
 	if len(d.addresses) == 0 {
@@ -124,6 +124,9 @@ func (d *Dial) Start(remotePort int) (int, error) {
 	for i := range waiting {
 		waiting[i] = i
 	}
+	// hadHeadStart are the addresses that began before the others and could have answered by now.
+	hadHeadStart := map[int]bool{}
+	var failed []int
 	startNext := func() bool {
 		for at, index := range waiting {
 			relay := relayName(d.addresses[index])
@@ -136,6 +139,7 @@ func (d *Dial) Start(remotePort int) (int, error) {
 			}
 			waiting = append(waiting[:at:at], waiting[at+1:]...)
 			running[index] = relay
+			hadHeadStart[index] = !relaySilentLately(d.addresses[index])
 			go func() {
 				l := d.acquire(d.addresses[index], remotePort)
 				l.index = index
@@ -146,9 +150,17 @@ func (d *Dial) Start(remotePort int) (int, error) {
 		return false
 	}
 	startNext()
+	headStart := func() time.Duration {
+		for index := range running {
+			if hadHeadStart[index] {
+				return d.stagger
+			}
+		}
+		return 0
+	}
 	// A lane that gets through although nobody waits for it any more must not keep its tunnel.
 	defer func() { go dropLate(d.id, results, len(running)) }()
-	head := time.NewTimer(d.stagger)
+	head := time.NewTimer(headStart())
 	defer head.Stop()
 	var firstErr error
 	firstErrIndex := len(d.addresses)
@@ -170,9 +182,13 @@ func (d *Dial) Start(remotePort int) (int, error) {
 				d.mu.Lock()
 				d.address, d.reused = l.index, l.reused
 				d.mu.Unlock()
+				if !l.reused {
+					d.noteRelays(l.index, running, failed, hadHeadStart)
+				}
 				log.Printf("tailcat[%s]: forwarding 127.0.0.1:%d -> peer:%d (address %d, reused=%v)", d.id, l.port, remotePort, l.index, l.reused)
 				return l.port, nil
 			}
+			failed = append(failed, l.index)
 			if l.index < firstErrIndex {
 				firstErr, firstErrIndex = l.err, l.index
 			}
@@ -183,6 +199,23 @@ func (d *Dial) Start(remotePort int) (int, error) {
 			}
 		}
 	}
+}
+
+// noteRelays remembers which relays stayed silent although they had a head start over the address that answered. A
+// tunnel that was there already says nothing about them: it only had to be asked.
+func (d *Dial) noteRelays(answered int, running map[int]string, failed []int, hadHeadStart map[int]bool) {
+	relay := relayName(d.addresses[answered])
+	for index, other := range running {
+		if index < answered && other != relay && hadHeadStart[index] {
+			noteRelay(d.addresses[index], true)
+		}
+	}
+	for _, index := range failed {
+		if relayName(d.addresses[index]) != relay {
+			noteRelay(d.addresses[index], true)
+		}
+	}
+	noteRelay(d.addresses[answered], false)
 }
 
 // dropLate closes the tunnels of lanes that ended after their dial did, unless the machine uses them.

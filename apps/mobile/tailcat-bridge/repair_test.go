@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/netip"
 	"path/filepath"
+	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
+	"tailscale.com/types/ipproto"
 )
 
 // The repair reaches unexported fields by name; a library update that moves them must fail here, not on a phone.
@@ -319,6 +323,102 @@ func TestStopEndsDialsThatHaveNotEnded(t *testing.T) {
 	defer mu.Unlock()
 	if len(forwards["stop"])+len(dials["stop"]) != 0 {
 		t.Fatal("something was left after StopForward")
+	}
+}
+
+func TestSilentRelayGetsNoHeadStart(t *testing.T) {
+	first, second := newLab(t, 929), newLabOn(t, 930, "localhost")
+	usePhoneKey(t)
+	first.link.refuse(true)
+	dial := func() time.Duration {
+		t.Helper()
+		start := time.Now()
+		d := NewDial("silent")
+		d.AddAddress(first.address)
+		d.AddAddress(second.address)
+		d.SetStagger(2000)
+		if _, err := d.Start(labEchoPort); err != nil {
+			t.Fatal(err)
+		}
+		if d.Address() != 1 {
+			t.Fatalf("address %d answered", d.Address())
+		}
+		StopForward("silent")
+		return time.Since(start)
+	}
+	if took := dial(); took < 2*time.Second {
+		t.Fatalf("the preferred relay had no head start: %v", took)
+	}
+	if took := dial(); took >= 2*time.Second {
+		t.Fatalf("the relay that stayed silent had its head start again: %v", took)
+	}
+	NetworkChanged(true)
+	if relaySilentLately(first.address) {
+		t.Fatal("still held against the relay on another network")
+	}
+	// It answers again, and its head start is back.
+	first.link.refuse(false)
+	d := NewDial("silent")
+	d.AddAddress(first.address)
+	d.AddAddress(second.address)
+	d.SetStagger(5000)
+	if _, err := d.Start(labEchoPort); err != nil {
+		t.Fatal(err)
+	}
+	if d.Address() != 0 {
+		t.Fatal("the preferred relay is not used although it answers")
+	}
+}
+
+func TestSessionBeginsWithTheHello(t *testing.T) {
+	l := newLab(t, 931)
+	usePhoneKey(t)
+	// The computer learns this phone's key; from then on it answers the session's first packet at once.
+	mustStart(t, l, "session")
+	StopForward("session")
+	port := mustStart(t, l, "session")
+	if !currentForward(t, "session").client.SessionUp() {
+		t.Fatal("the hello was answered and the session has not begun")
+	}
+	echo(t, dialEcho(t, port), 10*time.Second)
+}
+
+func TestPacketsStaySmall(t *testing.T) {
+	l := newLab(t, 932)
+	usePhoneKey(t)
+	port := mustStart(t, l, "small")
+	var largest [2]atomic.Int64
+	for side, end := range []any{currentForward(t, "small").client.(clientTunnel).Client, l.server} {
+		sys := systemOf(reflect.ValueOf(end))
+		if sys == nil {
+			t.Fatalf("no running parts in %T", end)
+		}
+		sys.Tun.Get().SetConnectionCounter(func(_ ipproto.Proto, _, _ netip.AddrPort, packets, bytes int, _ bool) {
+			for size := int64(bytes / packets); ; {
+				before := largest[side].Load()
+				if size <= before || largest[side].CompareAndSwap(before, size) {
+					return
+				}
+			}
+		})
+	}
+	c := dialEcho(t, port)
+	defer c.Close()
+	sent := make([]byte, 200_000)
+	go func() { _, _ = c.Write(sent) }()
+	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
+	if _, err := io.ReadFull(c, make([]byte, len(sent))); err != nil {
+		t.Fatal(err)
+	}
+	for side, who := range []string{"phone", "computer"} {
+		size := largest[side].Load()
+		t.Logf("largest packet of the %s: %d", who, size)
+		if size > innerPacket {
+			t.Errorf("the %s sent a packet of %d bytes, more than %d", who, size, innerPacket)
+		}
+		if size < innerPacket-100 {
+			t.Errorf("the %s filled only %d bytes of a packet", who, size)
+		}
 	}
 }
 

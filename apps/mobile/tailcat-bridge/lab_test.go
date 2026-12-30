@@ -53,6 +53,7 @@ func newLabOn(t *testing.T, regionID int64, relayHost string) *lab {
 	t.Helper()
 	// The tests are about the relay path; on one computer a direct path would win at once.
 	envknob.Setenv("TS_DEBUG_NEVER_DIRECT_UDP", "true")
+	forgetSilentRelays()
 	d := derpserver.New(key.NewNode(), logger.Discard)
 	relay := httptest.NewUnstartedServer(derpserver.Handler(d))
 	relay.Config.ErrorLog = log.New(io.Discard, "", 0)
