@@ -34,6 +34,10 @@ pub struct SessionChatStream {
     emit_order: std::sync::Mutex<()>,
     /// The generation's latest frames, for a client that resumes ([`SessionChatStream::resume`]).
     recent: std::sync::Mutex<RecentFrames>,
+    /// Set when a state frame arrived before any generation snapshot was published
+    /// (`emit_sequenced_if_active`), so a sleeping session's one-shot snapshot task immediately
+    /// follows `(epoch, 1)` with a fresh state frame carrying the concurrent mutation.
+    dirty_before_snapshot: AtomicBool,
 }
 
 /// CDXC:SessionChat 2026-11-12 DECISION:
@@ -68,6 +72,7 @@ impl SessionChatStream {
             seq: AtomicI64::new(0),
             emit_order: std::sync::Mutex::new(()),
             recent: std::sync::Mutex::new(RecentFrames::default()),
+            dirty_before_snapshot: AtomicBool::new(false),
         }
     }
 
@@ -140,10 +145,75 @@ impl SessionChatStream {
     pub fn begin_generation(&self) -> i64 {
         let _order = self.lock_emit_order();
         *self.lock_recent() = RecentFrames::default();
+        self.dirty_before_snapshot.store(false, Ordering::SeqCst);
         self.seq.store(0, Ordering::SeqCst);
         let epoch = next_stream_epoch();
         self.epoch.store(epoch, Ordering::SeqCst);
         epoch
+    }
+
+    /// Atomically starts a new generation (`epoch = next_stream_epoch()`, `seq = 1`), records
+    /// the snapshot frame as the generation's opening entry in `recent`, and broadcasts it while
+    /// holding `emit_order` so no state frame can interleave ahead of `seq == 1`.
+    pub fn emit_generation_snapshot<Build, Broadcast>(
+        &self,
+        build: Build,
+        broadcast: Broadcast,
+    ) -> i64
+    where
+        Build: FnOnce(i64, i64) -> Value,
+        Broadcast: FnOnce(Value),
+    {
+        let _order = self.lock_emit_order();
+        *self.lock_recent() = RecentFrames::default();
+        let epoch = next_stream_epoch();
+        self.epoch.store(epoch, Ordering::SeqCst);
+        self.seq.store(1, Ordering::SeqCst);
+        let frame = build(epoch, 1);
+        self.lock_recent().push(1, &frame);
+        broadcast(frame);
+        epoch
+    }
+
+    /// Publishes the next sequenced frame in the current generation, or records
+    /// `dirty_before_snapshot` and returns `false` when no generation snapshot has landed yet
+    /// (`epoch == 0 || seq == 0`). Never publishes under `epoch == 0`.
+    pub fn emit_sequenced_if_active<Build, Broadcast>(
+        &self,
+        build: Build,
+        broadcast: Broadcast,
+    ) -> bool
+    where
+        Build: FnOnce(i64, i64) -> Value,
+        Broadcast: FnOnce(Value),
+    {
+        let _order = self.lock_emit_order();
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        let current_seq = self.seq.load(Ordering::SeqCst);
+        if epoch == 0 || current_seq == 0 {
+            self.dirty_before_snapshot.store(true, Ordering::SeqCst);
+            return false;
+        }
+        let seq = current_seq + 1;
+        self.seq.store(seq, Ordering::SeqCst);
+        let frame = build(epoch, seq);
+        self.lock_recent().push(seq, &frame);
+        broadcast(frame);
+        true
+    }
+
+    /// Reads and clears whether a state update raced ahead of an active generation snapshot.
+    pub fn take_dirty_before_snapshot(&self) -> bool {
+        self.dirty_before_snapshot.swap(false, Ordering::SeqCst)
+    }
+
+    /// Clears the stream when a session vanishes or is removed so stale frames cannot be resumed.
+    pub fn reset(&self) {
+        let _order = self.lock_emit_order();
+        *self.lock_recent() = RecentFrames::default();
+        self.dirty_before_snapshot.store(false, Ordering::SeqCst);
+        self.seq.store(0, Ordering::SeqCst);
+        self.epoch.store(0, Ordering::SeqCst);
     }
 
     pub fn current(&self) -> (i64, i64) {

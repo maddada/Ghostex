@@ -159,6 +159,55 @@ pub(crate) fn schedule_session_chat_option_redetect(
     true
 }
 
+/// Screen-derived fields that survive when a session is not running (sleeping/stopped):
+/// memory-guard / stopped-threads / night-cover notices, and on-disk Claude/Antigravity workflow
+/// cards. Kept identical to the non-running branch in `session_chat_read.rs` so state frames and
+/// one-shot sleeping snapshots never blank cards the initial HTTP read shows.
+pub(crate) struct NonRunningScreenState {
+    pub(crate) notice: Option<crate::session_chat_notice::SessionChatTerminalNotice>,
+    pub(crate) workflows: Option<crate::session_chat_claude_workflow_cards::SessionChatWorkflows>,
+}
+
+pub(crate) fn read_non_running_screen_state(
+    session: &Value,
+    project_id: &str,
+    session_id: &str,
+) -> NonRunningScreenState {
+    let agent = crate::session_chat_follower::session_chat_display_agent_for_session(session);
+    let agent_session_path = read_runtime_text(session, "agentSessionPath");
+    let stopped_card =
+        crate::session_chat_notice::session_chat_watchdog_notice(project_id, session_id)
+            .filter(|notice| notice.kind == crate::memory_guard::NOTICE_KIND)
+            .or_else(|| crate::memory_guard::card_from_record(session))
+            .or_else(|| crate::coordinators::stopped_threads_card(project_id, session_id));
+    let notice = stopped_card
+        .or_else(|| crate::accounts::long_token::night_cover::card(project_id, session_id));
+    let workflows = if agent.as_deref() == Some("claude") {
+        crate::session_chat_claude_workflow_cards::read_session_chat_workflows(
+            agent_session_path.as_deref(),
+        )
+    } else if matches!(
+        agent.as_deref(),
+        Some("antigravity" | "antigravity-cli" | "agy")
+    ) {
+        crate::session_chat_antigravity_fleet::read_antigravity_helper_cards(session)
+    } else {
+        None
+    };
+    NonRunningScreenState { notice, workflows }
+}
+
+/*
+CDXC:SessionChat 2026-12-30 WHY:
+GitHub #3525: a sleeping coordinator has no running transcript follower task (`entry.task = None`),
+so gating `sessionChatState` frames on `entry.task` dropped every `republish_session_chat` update
+while the coordinator slept. Questions from worker threads appeared in the Inbox immediately while
+the coordinator's open chat stayed stale until the coordinator woke up (and PR #3504's
+`inboxDeliveries` cards and answered checkmarks were similarly dropped). Any subscribed or
+lingering entry (`entry.wanted()`) now receives state frames: a live follower emits as before, and
+a sleeping/stopped entry emits into its active stream generation (`emit_sequenced_if_active`, never
+under `epoch == 0`) while preserving non-running cards and `screenProbed: true`.
+*/
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_session_chat_options_state_frame(
     followers: &Arc<Mutex<HashMap<String, SessionChatFollowerEntry>>>,
@@ -170,19 +219,18 @@ pub(crate) fn emit_session_chat_options_state_frame(
     detected: Option<&crate::session_chat_options::SessionChatDetectedOptions>,
     screen: crate::session_chat::SessionChatScreenState<'_>,
 ) {
-    let stream = {
+    let (stream, task_alive) = {
         let Ok(followers) = followers.lock() else {
             return;
         };
         let Some(entry) = followers.get(&session_observer_key(project_id, session_id)) else {
             return;
         };
-        let follower_active =
-            entry.wanted() && entry.task.as_ref().is_some_and(|task| !task.is_finished());
-        if !follower_active {
+        if !entry.wanted() {
             return;
         }
-        entry.stream.clone()
+        let task_alive = entry.task.as_ref().is_some_and(|task| !task.is_finished());
+        (entry.stream.clone(), task_alive)
     };
     let Ok(db) = open_gxserver_database(paths) else {
         return;
@@ -191,6 +239,8 @@ pub(crate) fn emit_session_chat_options_state_frame(
     let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
         return;
     };
+    let _ = crate::coordinators::build_missing_coordinator_panels(&db, &repository);
+    let followable = is_session_chat_followable_session(&session);
     let prompt = crate::agents::session_chat_prompt_setting(&session)
         .as_deref()
         .and_then(crate::session_chat::parse_stored_session_chat_prompt);
@@ -198,20 +248,36 @@ pub(crate) fn emit_session_chat_options_state_frame(
     // shown yet (CDXC:SessionChat 2026-11-26 in session_chat_notice/classify.rs). Every producer
     // that restates the session through this frame (send-queue updates, probes, coordinators)
     // carries it, since the frame replaces the client's notice.
-    let derived_notice = screen
-        .notice
-        .is_none()
-        .then(|| {
-            crate::session_chat_notice::with_omp_hook_terminal_notice(
-                crate::session_chat_composer::session_chat_composer_agent_id(&session).as_deref(),
-                crate::agents::session_chat_prompt_setting(&session).as_deref(),
-                None,
-            )
-        })
-        .flatten();
-    let screen = crate::session_chat::SessionChatScreenState {
-        notice: screen.notice.or(derived_notice.as_ref()),
-        ..screen
+    let derived_notice = if followable {
+        screen
+            .notice
+            .is_none()
+            .then(|| {
+                crate::session_chat_notice::with_omp_hook_terminal_notice(
+                    crate::session_chat_composer::session_chat_composer_agent_id(&session)
+                        .as_deref(),
+                    crate::agents::session_chat_prompt_setting(&session).as_deref(),
+                    None,
+                )
+            })
+            .flatten()
+    } else {
+        None
+    };
+    let non_running =
+        (!followable).then(|| read_non_running_screen_state(&session, project_id, session_id));
+    let screen = if let Some(non_running) = non_running.as_ref() {
+        crate::session_chat::SessionChatScreenState {
+            notice: screen.notice.or(non_running.notice.as_ref()),
+            workflows: screen.workflows.or(non_running.workflows.as_ref()),
+            probed: true,
+            ..screen
+        }
+    } else {
+        crate::session_chat::SessionChatScreenState {
+            notice: screen.notice.or(derived_notice.as_ref()),
+            ..screen
+        }
     };
     let working = session_chat_hook_working(&session);
     let status = if working {
@@ -221,54 +287,61 @@ pub(crate) fn emit_session_chat_options_state_frame(
     };
     let agent_session_id = read_runtime_text(&session, "agentSessionId");
     let queue =
-        crate::session_chat_queue::read_session_chat_queue_snapshot(paths, project_id, session_id);
+        crate::session_chat_queue::read_session_chat_frame_snapshot(paths, project_id, session_id);
+    let build_frame = |epoch: i64, seq: i64| {
+        let mut frame = crate::session_chat::build_session_chat_prompt_state_frame(
+            project_id,
+            session_id,
+            epoch,
+            seq,
+            status,
+            prompt.as_ref(),
+            agent_session_id.as_deref(),
+            GXSERVER_PROTOCOL_VERSION,
+            server_id,
+            working,
+            detected,
+            screen,
+            Some(&queue),
+        );
+        // The local-command rows a screen probe just refined ride the same
+        // frame the probe publishes, or an open chat never sees them.
+        if let Value::Object(map) = &mut frame {
+            crate::session_chat_app_command::insert_session_chat_app_commands(
+                map, project_id, session_id,
+            );
+            crate::coordinators::insert_coordinator_threads(map, project_id, session_id);
+            crate::side_chats::insert_side_chats(map, project_id, session_id);
+            crate::secret_requests::insert_secret_requests(map, project_id, session_id, true);
+            crate::session_snoozed_waits::insert_snoozed_waits(map, project_id, session_id);
+            crate::owner_asks::insert_owner_asks(map, project_id, session_id, true);
+            crate::session_needs_you::insert_needs_you(map, project_id, session_id);
+            crate::session_branch_change::insert_branch_change(map, project_id, session_id);
+            crate::coordinators::insert_relayed_answers(map, project_id, session_id);
+            crate::autopilot::insert_chat_autopilot(map, project_id, session_id);
+            crate::collab_shim::insert_chat_collab(map, project_id, session_id);
+            crate::agent_message_deliveries::insert_agent_message_deliveries(
+                map,
+                project_id,
+                session_id,
+                crate::agent_message_deliveries::DeliveriesFrame::State,
+            );
+        }
+        frame
+    };
     // Same seq discipline as the prompt frame: take the epoch and the seq and
     // publish as one step, because the follower task publishes into the SAME
     // counter and can start a new generation in between
     // (CDXC:AgentScreenDetection 2026-08-24).
-    stream.emit_sequenced(
-        |seq| {
-            let (epoch, _) = stream.current();
-            let mut frame = crate::session_chat::build_session_chat_prompt_state_frame(
-                project_id,
-                session_id,
-                epoch,
-                seq,
-                status,
-                prompt.as_ref(),
-                agent_session_id.as_deref(),
-                GXSERVER_PROTOCOL_VERSION,
-                server_id,
-                working,
-                detected,
-                screen,
-                Some(&queue),
-            );
-            // The local-command rows a screen probe just refined ride the same
-            // frame the probe publishes, or an open chat never sees them.
-            if let Value::Object(map) = &mut frame {
-                crate::session_chat_app_command::insert_session_chat_app_commands(
-                    map, project_id, session_id,
-                );
-                crate::coordinators::insert_coordinator_threads(map, project_id, session_id);
-                crate::side_chats::insert_side_chats(map, project_id, session_id);
-                crate::secret_requests::insert_secret_requests(map, project_id, session_id, true);
-                crate::session_snoozed_waits::insert_snoozed_waits(map, project_id, session_id);
-                crate::owner_asks::insert_owner_asks(map, project_id, session_id, true);
-                crate::session_needs_you::insert_needs_you(map, project_id, session_id);
-                crate::session_branch_change::insert_branch_change(map, project_id, session_id);
-                crate::coordinators::insert_relayed_answers(map, project_id, session_id);
-                crate::autopilot::insert_chat_autopilot(map, project_id, session_id);
-                crate::collab_shim::insert_chat_collab(map, project_id, session_id);
-                crate::agent_message_deliveries::insert_agent_message_deliveries(
-                    map,
-                    project_id,
-                    session_id,
-                    crate::agent_message_deliveries::DeliveriesFrame::State,
-                );
-            }
-            frame
-        },
-        |frame| event_hub.broadcast(frame),
-    );
+    if task_alive {
+        stream.emit_sequenced(
+            |seq| {
+                let (epoch, _) = stream.current();
+                build_frame(epoch, seq)
+            },
+            |frame| event_hub.broadcast(frame),
+        );
+    } else {
+        stream.emit_sequenced_if_active(build_frame, |frame| event_hub.broadcast(frame));
+    }
 }

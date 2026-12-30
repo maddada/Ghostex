@@ -218,6 +218,7 @@ pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
 pub(crate) use screen_questions::*;
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
+pub(crate) use session_work::session_work_fingerprint_digest;
 pub use session_work::{
     carry_session_work, forget_remote_threads, insert_session_work, read_topic,
     session_work_summary, take_summary_changes, work_items_extension_on, write_topic,

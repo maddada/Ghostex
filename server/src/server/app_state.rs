@@ -115,6 +115,9 @@ pub(crate) struct SessionChatFollowerEntry {
     pub(crate) fingerprint: String,
     pub(crate) limit: usize,
     pub(crate) task: Option<tokio::task::JoinHandle<()>>,
+    /// One-shot snapshot task for a subscribed non-running (sleeping/stopped) session; kept apart
+    /// from `task` so live-follower wedge/reconcile logic never treats a sleeping chat as running.
+    pub(crate) snapshot_task: Option<tokio::task::JoinHandle<()>>,
     pub(crate) stream: Arc<crate::session_chat::SessionChatStream>,
     pub(crate) resnapshot: Arc<tokio::sync::Notify>,
     /*
@@ -134,6 +137,15 @@ impl SessionChatFollowerEntry {
     /// Subscribed, or still lingering after its last subscriber left.
     pub(crate) fn wanted(&self) -> bool {
         self.subscribers > 0 || crate::session_chat::now_epoch_ms() < self.linger_until_ms
+    }
+
+    pub(crate) fn abort_tasks(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.snapshot_task.take() {
+            task.abort();
+        }
     }
 }
 
