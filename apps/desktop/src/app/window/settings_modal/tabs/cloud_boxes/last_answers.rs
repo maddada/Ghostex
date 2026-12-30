@@ -11,8 +11,8 @@ use super::cloud_limit::DailyLimit;
 use super::cloud_state::{AGENTBOX_BOXES, AGENTBOX_STATUS, CloudState};
 use super::model::{BoxRow, ProviderKind, provider_rows, status_summary};
 use ghostex_gx_protocol::cloud_box::{
-    CloudAgentLogin, CloudBox, CloudBoxSize, CloudPrices, CloudProvider, CloudRunBox, CloudSpend,
-    ServiceAbout,
+    CloudAgentLogin, CloudBox, CloudBoxSessionRow, CloudBoxSize, CloudPrices, CloudProvider,
+    CloudRunBox, CloudSpend, ServiceAbout,
 };
 use gpui::{App, Context};
 use serde_json::Value;
@@ -105,6 +105,43 @@ fn without_sign_in_pages(mut logins: Vec<CloudAgentLogin>) -> Vec<CloudAgentLogi
     logins
 }
 
+/// What the page draws of a service: the account's id at the service and what the key is for aren't.
+fn drawn_service(provider: CloudProvider) -> CloudProvider {
+    CloudProvider {
+        org_id: None,
+        connected_at: None,
+        purpose: None,
+        ..provider
+    }
+}
+
+/// What the page draws of a chat's box: how to reach it, its folders and its repository aren't.
+fn drawn_box(row: CloudBox) -> CloudBox {
+    CloudBox {
+        // Only whether there is one.
+        provider_box_id: row.provider_box_id.map(|_| String::new()),
+        // Its last part stands for the project's name.
+        project_key: (row.project_key.trim_end_matches('/').rsplit('/').next())
+            .unwrap_or_default()
+            .to_string(),
+        snapshot_id: None,
+        tailcat_address: None,
+        gxserver_version: None,
+        private_dir: None,
+        created_by: None,
+        snapshot_update_reason: None,
+        sessions: (row.sessions.into_iter())
+            .map(|chat| CloudBoxSessionRow {
+                branch: None,
+                agent_session_id: None,
+                home_session_id: None,
+                ..chat
+            })
+            .collect(),
+        ..row
+    }
+}
+
 /// The boxes without the address of what runs in them: it can carry a key, and it ends with the box.
 fn without_addresses(mut boxes: Vec<BoxRow>) -> Vec<BoxRow> {
     for row in &mut boxes {
@@ -119,9 +156,10 @@ impl CloudBoxesTab {
     pub(super) fn remember_answers(&self, cx: &mut Context<Self>) {
         let cloud = &self.cloud;
         let answers = LastAnswers {
-            providers: cloud.providers.clone(),
+            providers: (cloud.providers.clone())
+                .map(|rows| rows.into_iter().map(drawn_service).collect()),
             spend: cloud.spend.clone(),
-            boxes: cloud.boxes.clone(),
+            boxes: (cloud.boxes.clone()).map(|rows| rows.into_iter().map(drawn_box).collect()),
             run_boxes: cloud.run_boxes.clone(),
             logins: cloud.logins.clone().map(without_sign_in_pages),
             limit: cloud.limit.clone(),

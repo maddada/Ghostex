@@ -87,6 +87,64 @@ fn the_page_of_a_sign_in_ends_with_the_visit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn only_what_the_page_draws_is_kept_for_the_next_visit(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let _first = open(&store, cx);
+    let providers = json!({ "providers": [{
+        "id": "instabox", "label": "Instabox", "state": "connected",
+        "connectMethods": ["browser"], "available": true, "plan": "pro",
+        "accountLabel": "sam", "accountEmail": "sam@example.com",
+        "orgId": "org-1", "purpose": "Builds", "connectedAt": "2026-12-01T10:00:00Z",
+    }] });
+    requests.answer("cloudBoxes providers", Ok(providers), cx);
+    let boxes = json!({ "boxes": [{
+        "boxId": "gx_one", "provider": "instabox", "providerBoxId": "machine-1",
+        "name": "box-one", "state": "running",
+        "projectKey": "github.com/example/cake-shop", "tailcatAddress": "address-1",
+        "privateDir": "/private/one", "gxserverVersion": "1.0.0", "costTotalUsd": 1.5,
+        "sessions": [{
+            "projectId": "project-1", "sessionId": "session-1", "title": "fix the login page",
+            "agentSessionId": "agent-1", "branch": "login",
+        }],
+    }] });
+    requests.answer("cloudBoxes list", Ok(boxes), cx);
+
+    let again = open(&store, cx);
+    let (service, row) = again.read_with(cx, |page, _| {
+        let service = page.cloud.providers.as_ref().expect("known")[0].clone();
+        let row = page.cloud.boxes.as_ref().expect("known")[0].clone();
+        (json!(service), json!(row))
+    });
+    for (drawn, value) in [
+        (&service["label"], "Instabox"),
+        (&service["plan"], "pro"),
+        (&service["accountEmail"], "sam@example.com"),
+        (&row["name"], "box-one"),
+        (&row["projectKey"], "cake-shop"),
+        (&row["sessions"][0]["title"], "fix the login page"),
+    ] {
+        assert_eq!(drawn, value);
+    }
+    let kept = format!("{service}{row}");
+    for hidden in [
+        "org-1",
+        "Builds",
+        "2026-12-01",
+        "machine-1",
+        "github.com",
+        "address-1",
+        "/private",
+        "1.0.0",
+        "agent-1",
+        "\"login\"",
+    ] {
+        assert!(!kept.contains(hidden), "{hidden} is kept");
+    }
+}
+
+#[gpui::test]
 fn a_list_from_before_a_destroy_is_not_used(cx: &mut TestAppContext) {
     let (store, host) = settings(cx);
     let cx = cx.add_empty_window();
