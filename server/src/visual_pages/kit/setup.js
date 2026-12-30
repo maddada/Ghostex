@@ -102,7 +102,7 @@ function setup(root){
     notes=el("textarea","gx-text");notes.setAttribute("aria-labelledby","gx-notes-title");notes.placeholder=seen?"Write a reply about the page, or paste images (optional)":"Write anything more, or paste images (optional)";notes.__gxThumbs=true;
     notes.addEventListener("input",changed);notesHead.append(notesTitle);notesCard.append(notesHead,notes);
   }else if(last&&last.text)last.el.setAttribute("data-gx-own-notes","");
-  var ownNotes=!notes&&last&&!last.isChoice&&!last.choices.length&&OWN_NOTES.test(last.title)&&last.text?last.text:null;
+  var ownNotes=!notes&&last&&!last.isChoice&&!last.choices.length&&OWN_NOTES.test(last.title)&&last.text?last.el.querySelector("textarea.gx-text"):null;
   var notesTarget=notes||ownNotes;
   var bar=el("div","gx-send"),button=el("button","gx-send-button"),label=el("span"),status=el("span","gx-send-status"),sendCount=el("span","gx-send-count");
   [[sendCount,"count"],[status,"status"],[button,"send"]].forEach(function(i){i[0].setAttribute("data-gx-item",i[1]);});
