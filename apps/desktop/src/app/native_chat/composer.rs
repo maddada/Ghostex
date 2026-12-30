@@ -656,6 +656,7 @@ impl NativeChatView {
         self.sync_composer_code(p, cx);
         let maximized = self.maximized_window.is_some();
         self.sync_composer_rows(p, window, cx);
+        self.settle_queue_rows(p, window, cx);
         let rows = self.composer_rows;
         let metrics = &*super::composer_animation::METRICS;
         let input = self.input.as_ref().unwrap().clone();
@@ -984,6 +985,7 @@ impl NativeChatView {
                     },
                 ))
                 .children(self.quote_drag_listeners(cx))
+                .children(self.queue_drag_listeners(cx))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
