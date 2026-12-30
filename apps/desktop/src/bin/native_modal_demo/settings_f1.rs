@@ -17,7 +17,8 @@
 //! link), `extensions-scope-menu` (its picker open), `extensions-arrange` (Arrange views), `extensions-delete-view` (Delete
 //! confirmation over the Configure view deep link),
 //! `extensions-select` (the type filter open), `extensions-offline` (no gxserver),
-//! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons);
+//! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons),
+//! `extensions-featured-installed` (the Community extension Staff picks shows first is installed);
 //! `accounts`,
 //! `accounts-editor` (an account's pane), `accounts-advanced` (its Advanced open),
 //! `accounts-fable-reset` (an account's pane with a Fable-only reset; `-confirm` asks to use it),
@@ -191,12 +192,42 @@ pub(super) enum Answer {
     Reply(Result<Value, String>),
 }
 
+/// `GHOSTEX_NATIVE_MODAL_DEMO_EXTENSIONS_UNREAD=1`, with any `extensions…` state: the app knows the
+/// extensions and reading them again fails, so their cards are locked and the page says why.
+fn unread(state: &str) -> bool {
+    state.starts_with("extensions")
+        && super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_EXTENSIONS_UNREAD") == "1"
+}
+
+/// `extensions-featured-installed`: installs it, and gives the app what it asks at its start
+/// (`read_settings_rail` in app/updates/mod.rs), unless Settings opens before that. The same for
+/// [`unread`].
+pub(super) fn prepare(state: &str, app_asked: bool) {
+    let fixture = extensions();
+    let featured_installed = state == "extensions-featured-installed";
+    if featured_installed {
+        let featured = fixture["catalog"]["extensions"]
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["featured"].is_u64()))
+            .map(|entry| entry["name"].clone());
+        rpc(state, "/api/installExtension", &json!({ "id": featured }));
+    }
+    if (featured_installed && app_asked) || unread(state) {
+        super::super::settings_modal::tabs::extensions::know_extensions(
+            Some(json!({ "extensions": installed() })),
+            Some(json!({ "catalog": fixture["catalog"], "url": fixture["catalogUrl"] })),
+        );
+    }
+}
+
 pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
     match path {
         "/api/listExtensions" | "/api/extensionsCatalog" if state == "extensions-loading" => {
             Answer::Never
         }
-        "/api/listExtensions" | "/api/extensionsCatalog" if state == "extensions-error" => {
+        "/api/listExtensions" | "/api/extensionsCatalog"
+            if state == "extensions-error" || unread(state) =>
+        {
             Answer::Reply(Err("The extension registry could not be read.".to_string()))
         }
         "/api/listExtensions" => Answer::Reply(Ok(json!({ "extensions": installed() }))),
@@ -274,18 +305,6 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
             Answer::Reply(Ok(json!({ "extension": extension })))
         }
         "/api/agentAccounts" => accounts_rpc(state, params),
-        // Themes' AI card: who draws a designed theme's artwork (server/src/chief/theme_design.rs),
-        // `GHOSTEX_NATIVE_MODAL_DEMO_ARTIST` = codex (the default), gemini or code.
-        "/api/chief" if params["op"] == "themeArtist" => {
-            let artist = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_ARTIST");
-            let artist = match artist.as_str() {
-                "gemini" => "gemini",
-                "code" => "code",
-                _ => "codex",
-            };
-            let note = "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.";
-            Answer::Reply(Ok(json!({ "artist": artist, "note": note })))
-        }
         _ => Answer::NotMine,
     }
 }

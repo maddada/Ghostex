@@ -26,6 +26,7 @@ mod more_pages;
 mod on_tab;
 pub(crate) mod page_tabs;
 pub(crate) mod place;
+mod preferences_draft;
 mod rail_off_rows;
 mod remembered_form;
 mod remote_machine;
@@ -44,6 +45,7 @@ use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::should_show_section;
 use super::super::store::{SettingsStore, SettingsStoreEvent, post_store_message};
 use browser::BrowserState;
+pub(crate) use browser::know_extensions;
 use data::{ExtensionFilter, ViewScope, custom_views, official_agent_clis, view_scope};
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
@@ -121,7 +123,7 @@ pub(crate) struct ExtensionsTab {
     /// The custom view card being dragged (`DragDropProvider` of "Your views").
     pub(crate) grid_drag: Option<GridDrag>,
     /// The preferences being edited on an installed extension's page.
-    pub(crate) preferences_draft: Option<(String, serde_json::Map<String, Value>)>,
+    pub(crate) preferences_draft: Option<preferences_draft::PreferencesDraft>,
     /// The inputs masked as passwords (`sync_masked`).
     pub(crate) masked_inputs: std::collections::HashMap<gpui::SharedString, bool>,
     /// The page opened a preview state's dialog or menu already.
@@ -156,9 +158,16 @@ impl SettingsPage for ExtensionsTab {
 impl ExtensionsTab {
     pub(crate) fn new(
         store: Entity<SettingsStore>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Back at Ghostex after the list couldn't be read: gxserver may answer again.
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() && page.was_active && page.browser.outdated() {
+                page.try_again(cx);
+            }
+        })
+        .detach();
         // The page view outlives a switch to another page, which is when it closes and reopens.
         cx.observe(&store, |page, _, cx| {
             page.sync_active(cx);
@@ -177,7 +186,7 @@ impl ExtensionsTab {
         let mut page = Self {
             store,
             fields: FieldStates::default(),
-            browser: BrowserState::default(),
+            browser: BrowserState::last_known(),
             filter: ExtensionFilter::default(),
             view_editor: None,
             delete_view: None,
@@ -342,6 +351,7 @@ impl ExtensionsTab {
         self.browser.selected_installed = None;
         self.browser.selected_store = None;
         self.browser.consent = None;
+        self.browser.begin_visit(cx);
         self.load_browser(cx);
         super::machine_picker::request_machine_states(&self.store, cx);
         // Back on the page with a machine picked: read its switches afresh (the first read is
@@ -734,6 +744,19 @@ impl Render for ExtensionsTab {
             && let Some(section) = self.render_more_pages_section(&p, cx)
         {
             blocks.push(PageBlock::section("morePages", section));
+        }
+        // The installed cards here are locked while the list can't be read. There is no line above
+        // them that could say so, so it stands at the end, where it moves nothing (`say_unread`).
+        if tab == page_tabs::PageTab::StaffPicks
+            && !searching
+            && self.browser.outdated()
+            && let Some(unread) = self.render_unread_line(&p, cx)
+        {
+            let line = div().w_full().text_size(px(13.0)).line_height(px(18.85));
+            blocks.push(PageBlock {
+                margin_top: 16.0,
+                ..PageBlock::plain(line.child(unread))
+            });
         }
         if let Some(dialog) = self.render_arrange_dialog(&p, window, cx) {
             blocks.push(PageBlock::plain(dialog));

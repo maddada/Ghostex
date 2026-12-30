@@ -54,6 +54,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, SettingsValues};
+use super::extensions::cards::page_column_width;
 use colours::{
     COLOURFULNESS_LAST_POSITION, area_colourfulness_patch, colourfulness_display_step,
     colourfulness_patch, colourfulness_points, colourfulness_step_index, preset_label,
@@ -154,6 +155,8 @@ pub(crate) fn theme_tab_view(
 /// their longest ("Midnight · follows dark mode").
 const COLOUR_ROW_SIDE_BY_SIDE: f32 = 880.0;
 const COLOURFULNESS_ROW_SIDE_BY_SIDE: f32 = 640.0;
+/// The left and right border of a card of rows.
+const CARD_BORDERS: f32 = 2.0;
 
 pub(crate) struct ThemeTab {
     pub(super) store: Entity<SettingsStore>,
@@ -191,8 +194,6 @@ pub(crate) struct ThemeTab {
     prompt_gallery: prompt_gallery::PromptGallery,
     /// Your themes: naming and the ⋯ menu open (user_themes.rs).
     user_themes: user_themes::UserThemes,
-    /// The AI card's line about who draws the artwork (ai_card.rs).
-    ai_card: ai_card::AiCard,
     /// The Colours card's width at the last paint, so rows too narrow for their label and control
     /// side by side put the control under the label (`stacks`).
     row_width: Rc<Cell<f32>>,
@@ -279,12 +280,11 @@ impl ThemeTab {
             submit: submit::SubmitForm::default(),
             prompt_gallery: prompt_gallery::PromptGallery::default(),
             user_themes: user_themes::UserThemes::default(),
-            ai_card: ai_card::AiCard::default(),
-            row_width: Rc::new(Cell::new(f32::INFINITY)),
+            row_width: Rc::default(),
             pop_up: None,
         };
+        page.start_at_width(page_column_width(window) - CARD_BORDERS);
         if page.page == SettingsTabId::Theme {
-            page.load_theme_artist(cx);
             // A deep link to one of Customize this look's groups opens it (customize.rs).
             if let Some(section) = page.store.read(cx).request().initial_section.clone() {
                 page.open_fold_for(&section);
@@ -880,6 +880,16 @@ impl ThemeTab {
             cx,
         );
         self.measure_row(row, cx)
+    }
+
+    /// What the rows, the themes and the artworks measure is `card` until they were drawn: the
+    /// width inside the cards.
+    fn start_at_width(&self, card: f32) {
+        self.row_width.set(card);
+        self.library.start_at_width(card);
+        self.prompt_gallery
+            .artworks_width
+            .set(card - artwork::AROUND_TILES);
     }
 
     /// Whether a row needing `side_by_side` points for its label and control together stacks them.

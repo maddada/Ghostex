@@ -1,6 +1,5 @@
 //! While Autopilot answers for you: the steps it takes only when the user allows them (its hard
 //! limits), the folders outside a project it may change, and what it does with GitHub commands.
-use super::super::super::fields::settings_note_row;
 use super::*;
 
 /// The hard limits: their key in Autopilot's `limits`, label and line (moved from Settings >
@@ -76,9 +75,6 @@ impl PermissionsTab {
     ) -> Option<gpui::Div> {
         let config = self.autopilot_config();
         let mut rows = Vec::new();
-        if self.autopilot.is_none() && self.error.is_none() {
-            rows.push(settings_note_row(p, "Reading Autopilot's settings…"));
-        }
         if config["limits"].is_object() {
             let open = searching || self.steps_open;
             rows.push(settings_fold_row(

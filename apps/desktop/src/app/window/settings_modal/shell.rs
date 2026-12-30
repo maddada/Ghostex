@@ -44,6 +44,9 @@ pub(crate) const BODY_PADDING: f32 = 16.0;
 pub(crate) type DevicesPage =
     std::rc::Rc<dyn Fn(SettingsTabId, &mut Window, &mut App) -> Option<AnyElement>>;
 
+/// Draws the app's notices over the window's lower edge (`GpuiSettingsModalWindow::show_notices`).
+pub(crate) type SettingsNotices = std::rc::Rc<dyn Fn() -> Option<AnyElement>>;
+
 pub(crate) struct SettingsModalConfig {
     pub(crate) palette: ModalPalette,
     pub(crate) request: SettingsOpenRequest,
@@ -78,6 +81,8 @@ pub(crate) struct GpuiSettingsModalWindow {
     pub(crate) extension_results: super::search_hits::ExtensionResults,
     pub(crate) collab_install: super::search_hits::CollabInstallState,
     devices_page: Option<DevicesPage>,
+    /// The app's notices, while this window shows them.
+    notices: Option<SettingsNotices>,
     /// Set once the window's first frame is drawn: GPUI draws that frame inside `open_window`,
     /// while the app that owns the Devices page is still being updated, so the page waits a frame.
     devices_ready: bool,
@@ -170,6 +175,7 @@ impl GpuiSettingsModalWindow {
             extension_results: Default::default(),
             collab_install: Default::default(),
             devices_page: config.devices_page,
+            notices: None,
             devices_ready: false,
             air: Default::default(),
             devices_query: initial_query.clone(),
@@ -628,6 +634,21 @@ fn search_hint_language() -> (ghostex_i18n::Language, Option<String>) {
     (language, ghostex_i18n::installed_version(language))
 }
 
+impl GpuiSettingsModalWindow {
+    /// Shows the app's notices over the page, which moves for none of them: this window covers
+    /// their place in the main window (window/toast/placement.rs).
+    pub(crate) fn show_notices(
+        &mut self,
+        notices: Option<SettingsNotices>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.notices.is_some() || notices.is_some() {
+            self.notices = notices;
+            cx.notify();
+        }
+    }
+}
+
 impl Render for GpuiSettingsModalWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.search_hint_language != search_hint_language() {
@@ -648,9 +669,11 @@ impl Render for GpuiSettingsModalWindow {
             }
             _ => self.page_element(active_tab, window, cx),
         };
+        let notices = self.notices.as_ref().and_then(|notices| notices());
         if self.store.read(cx).request().air {
             return self
                 .render_air(&p, active_tab, page, cx)
+                .children(notices)
                 .track_focus(&self.focus_handle)
                 .on_key_down(cx.listener(Self::on_key_down));
         }
@@ -705,6 +728,7 @@ impl Render for GpuiSettingsModalWindow {
                     .child(div().flex_1().min_h_0().w_full().children(page))
                     .children(hidden_hits),
             ))
+            .children(notices)
     }
 }
 

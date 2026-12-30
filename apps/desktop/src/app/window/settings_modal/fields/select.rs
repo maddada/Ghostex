@@ -7,6 +7,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::row::{CONTROL_HEIGHT, PageAction, RowSpec, setting_row, settings_icon, tooltip_text};
+use super::steady::Off;
 use super::{FieldStates, SettingsPage};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -81,7 +82,7 @@ pub(crate) fn settings_select<V: SelectOwner>(
     options: &[SettingOption],
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
@@ -114,7 +115,7 @@ pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
     options: &[SettingOption],
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
@@ -130,7 +131,7 @@ pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
         None,
         value,
         width,
-        disabled,
+        disabled.into(),
         disabled_reason,
         3,
         None,
@@ -150,7 +151,7 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
     options: &[(SettingOption, Option<String>)],
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     // Words the closed dropdown shows in grey instead of the picked option's: what applies while
     // the option itself says "Same for every agent".
@@ -171,7 +172,7 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
         None,
         value,
         width,
-        disabled,
+        disabled.into(),
         disabled_reason,
         1,
         quiet,
@@ -194,7 +195,7 @@ pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
     unavailable: &[String],
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
@@ -210,7 +211,7 @@ pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
         None,
         value,
         width,
-        disabled,
+        disabled.into(),
         disabled_reason,
         1,
         None,
@@ -245,7 +246,7 @@ pub(crate) fn settings_select_with_footer<V: SelectOwner>(
         Some(footer),
         value,
         width,
-        false,
+        Off::No,
         None,
         1,
         None,
@@ -266,7 +267,7 @@ fn settings_select_shared<V: SelectOwner>(
     footer: Option<SharedString>,
     value: &str,
     width: Option<f32>,
-    disabled: bool,
+    off: Off,
     disabled_reason: Option<SharedString>,
     popup_priority: usize,
     quiet: Option<SharedString>,
@@ -276,7 +277,8 @@ fn settings_select_shared<V: SelectOwner>(
 ) -> AnyElement {
     let unavailable: Vec<String> = unavailable.to_vec();
     let selected = options.iter().position(|option| option.value == value);
-    if page.select_fields().pending_open_select.as_ref() == Some(&id) {
+    let disabled = off.dimmed();
+    if !off.waits() && page.select_fields().pending_open_select.as_ref() == Some(&id) {
         page.select_fields().pending_open_select = None;
         toggle_select(page, &id, selected, window, cx);
     }
@@ -345,13 +347,20 @@ fn settings_select_shared<V: SelectOwner>(
             this.tooltip(tooltip_text(reason))
         })
         .when(!disabled, |this| {
-            let click_id = id.clone();
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(p.raised_hover)))
-                .on_press(cx, move |page, window, cx| {
-                    toggle_select(page, &click_id, selected, window, cx);
-                })
-                .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
+        })
+        .when(off.waits(), |this| {
+            // Also not the row behind it.
+            this.on_click(|_, _, app| app.stop_propagation())
+        })
+        .when(!off.locked(), |this| {
+            let click_id = id.clone();
+            this.on_press(cx, move |page, window, cx| {
+                toggle_select(page, &click_id, selected, window, cx);
+            })
+            .on_key_down(cx.listener(
+                move |page, event: &KeyDownEvent, window, cx| {
                     let key = event.keystroke.key.as_str();
                     let count = key_options.len();
                     let state = page.select_fields().select_state(&key_id, cx);
@@ -401,7 +410,8 @@ fn settings_select_shared<V: SelectOwner>(
                         ModalSelectKey::Ignored => {}
                     }
                     cx.notify();
-                }))
+                },
+            ))
         })
         .child(
             div()
@@ -421,7 +431,7 @@ fn settings_select_shared<V: SelectOwner>(
         .min_w_0()
         .on_children_prepainted(capture_child_bounds(trigger_bounds.clone(), 0))
         .child(trigger);
-    if !open {
+    if !open || off.waits() {
         return wrapper.into_any_element();
     }
     let Some(bounds) = trigger_bounds.get() else {

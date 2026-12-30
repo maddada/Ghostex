@@ -306,27 +306,43 @@ impl LinuxUpdate {
 
     /// The card's line: what Update does, or what to do instead.
     fn line(&self) -> String {
+        use ghostex_i18n::{tr, tr_args};
         let run_in_terminal = self.run_in_terminal.is_some();
-        let line = match (&self.command, self.appimage, self.here) {
-            _ if self.password && self.here => "It needs your password. Update asks for it first.",
-            _ if self.password => "It needs the password on {computer}. Update asks for it first.",
-            (Some(_), _, true) if run_in_terminal => {
-                "It needs your password. Run in terminal types it in for you, so you only press Enter. Any agent can check it first."
+        let computer: &[(&str, &str)] = &[("computer", &self.computer)];
+        // Each text stands in its own call: extract-strings.mjs finds a `{computer}` only there.
+        match (&self.command, self.appimage, self.here) {
+            _ if self.password && self.here => {
+                tr("It needs your password. Update asks for it first.").to_string()
             }
-            (Some(_), _, false) if run_in_terminal => {
-                "It needs the password on {computer}. Run in terminal types it in, so you only press Enter."
-            }
+            _ if self.password => tr_args(
+                "It needs the password on {computer}. Update asks for it first.",
+                computer,
+            ),
+            (Some(_), _, true) if run_in_terminal => tr(
+                "It needs your password. Run in terminal types it in for you, so you only press Enter. Any agent can check it first.",
+            )
+            .to_string(),
+            (Some(_), _, false) if run_in_terminal => tr_args(
+                "It needs the password on {computer}. Run in terminal types it in, so you only press Enter.",
+                computer,
+            ),
             (Some(_), _, true) => {
-                "It needs your password, so run it in a terminal. Any agent can check it first."
+                tr("It needs your password, so run it in a terminal. Any agent can check it first.")
+                    .to_string()
             }
-            (Some(_), _, false) => {
-                "It needs a password on {computer}, so run it in a terminal there."
+            (Some(_), _, false) => tr_args(
+                "It needs a password on {computer}, so run it in a terminal there.",
+                computer,
+            ),
+            (None, true, true) => {
+                tr("Update downloads the new version and restarts Ghostex.").to_string()
             }
-            (None, true, true) => "Update downloads the new version and restarts Ghostex.",
-            (None, true, false) => "Open Ghostex on {computer} and use its update button.",
-            (None, false, _) => "Download the new version from the release page.",
-        };
-        ghostex_i18n::tr_args(line, &[("computer", &self.computer)])
+            (None, true, false) => tr_args(
+                "Open Ghostex on {computer} and use its update button.",
+                computer,
+            ),
+            (None, false, _) => tr("Download the new version from the release page.").to_string(),
+        }
     }
 
     /// Update runs here only for the AppImage, which downloads and swaps itself.

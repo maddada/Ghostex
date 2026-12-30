@@ -8,6 +8,7 @@ use super::super::super::fields::{ButtonVariant, icon, settings_icon, settings_i
 use super::RemoteTab;
 use super::model::{SSH_ACCESS_PLATFORMS, ssh_access_instructions};
 use super::style::*;
+use super::your_devices::Answer;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -124,7 +125,7 @@ pub(super) fn ssh_access_row(
         24.0,
         14.0,
         None,
-        !rpc || enabling,
+        tab.waits_for(Answer::Access, cx).or(!rpc || enabling),
         (!rpc).then(|| "This action needs the Ghostex server connection.".into()),
         |tab: &mut RemoteTab, _window, cx| tab.enable_ssh_access(cx),
         cx,

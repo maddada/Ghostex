@@ -24,7 +24,7 @@ use super::*;
 pub(super) const TEAM_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What Settings knows about one workspace's team.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct TeamConnectionState {
     loading: bool,
     loaded: bool,
@@ -37,6 +37,31 @@ pub(crate) struct TeamConnectionState {
 }
 
 impl TeamConnectionState {
+    /// Without the team's address, which the page doesn't draw.
+    pub(super) fn to_keep(&self) -> Self {
+        let mut connection = self.connection.clone();
+        if let Some(connection) = connection.as_mut().and_then(Value::as_object_mut) {
+            connection.remove("deploymentUrl");
+            connection.remove("siteUrl");
+            // It can name the address.
+            if let Some(error) = connection.get_mut("teamError") {
+                *error = json!("");
+            }
+        }
+        Self {
+            loaded: true,
+            connection,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(all(test, feature = "modal-demo-snapshot"))]
+    pub(super) fn names(&self, key: &str) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|it| it.get(key).is_some())
+    }
+
     pub(super) fn connected(&self) -> bool {
         self.connection.is_some()
     }
@@ -102,6 +127,7 @@ impl WorkspacesTab {
                     let state = page.team.entry(workspace_id.clone()).or_default();
                     state.loading = false;
                     state.loaded = true;
+                    let worked = result.is_ok();
                     match result {
                         Ok(result) => {
                             state.error = None;
@@ -116,6 +142,7 @@ impl WorkspacesTab {
                         }
                         Err(error) => state.error = Some(error),
                     }
+                    page.read_ended(Read::Team, &workspace_id, worked);
                     cx.notify();
                 });
             },

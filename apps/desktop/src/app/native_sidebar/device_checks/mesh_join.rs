@@ -159,6 +159,8 @@ impl GhostexGpuiApp {
             let mut joined: Vec<Joined> = vec![];
             // What the page said of one that gave no answer, and that is there now.
             let mut outdated: Vec<String> = vec![];
+            // What went wrong without a click and stands in the computer's own row.
+            let mut in_its_row: Vec<String> = vec![];
             let mut others: Option<Others> = None;
             // Over which connections, once one of `targets` was replaced.
             let mut reached: Option<Vec<(String, GpuiRemoteGxserverRequestTarget)>> = None;
@@ -264,6 +266,11 @@ impl GhostexGpuiApp {
                 // The group it is taken into has to hear of the off right after.
                 soon |= matches!(done, Ok(Came::TheyDo)) && note.easy == Some(false);
                 if let Err(error) = &done {
+                    let waits = |target| held_back(target).is_some();
+                    let away = *error == comes_back(&new.name);
+                    if background && (away || new.target.as_ref().is_some_and(waits)) {
+                        in_its_row.push(error.clone());
+                    }
                     log::warn!("could not finish bringing a computer in: {error}");
                     soon |= is_setting_up(error, &new.name);
                 }
@@ -326,6 +333,7 @@ impl GhostexGpuiApp {
                             panel.notice.clear();
                         }
                     }
+                    Some(error) if in_its_row.contains(error) => {}
                     Some(error) => panel.notice = error.clone(),
                     None if !joined.is_empty() => panel.notice.clear(),
                     None => {}

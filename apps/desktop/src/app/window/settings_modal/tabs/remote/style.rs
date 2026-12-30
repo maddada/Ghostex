@@ -4,8 +4,8 @@
 //! small switch, compact buttons and inputs).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    RowSpec, editor_row, icon, settings_icon, settings_section, settings_switch, tooltip_text,
-    wrapped_tooltip_text,
+    Off, RowSpec, editor_row, icon, locked_cover, settings_icon, settings_section, settings_switch,
+    tooltip_text, wrapped_tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::RemoteTab;
@@ -349,11 +349,13 @@ pub(super) fn compact_button<V: 'static>(
     height: f32,
     text_size: f32,
     color: Option<Rgba>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let id: SharedString = id.into();
     let label: SharedString = label.into();
     let label: SharedString = ghostex_i18n::tr(&label).to_owned().into();
@@ -389,7 +391,7 @@ pub(super) fn compact_button<V: 'static>(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_press(cx, on_click)
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .children(leading)
         .child(label)
@@ -405,11 +407,12 @@ pub(super) fn remote_input(
     side: f32,
     width: Option<f32>,
     monospace: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     window: &Window,
     cx: &gpui::App,
 ) -> AnyElement {
     use gpui::Focusable as _;
+    let off = disabled.into();
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     div()
         .when_some(width, |this, width| this.w(px(width)).flex_shrink_0())
@@ -424,7 +427,7 @@ pub(super) fn remote_input(
         .border_1()
         .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
         .bg(hsla(p.input_background()))
-        .when(disabled, |this| this.opacity(0.5))
+        .when(off.dimmed(), |this| this.opacity(0.5))
         .when(monospace, |this| this.font_family(MODAL_MONO_FONT))
         .child(
             div().flex_1().min_w_0().child(
@@ -433,7 +436,8 @@ pub(super) fn remote_input(
                     .appearance(false)
                     .bordered(false)
                     .focus_bordered(false)
-                    .disabled(disabled)
+                    .disabled(off.dimmed())
+                    .readonly(off.waits())
                     .w_full()
                     .px(px(0.0))
                     .py(px(0.0))
@@ -441,6 +445,7 @@ pub(super) fn remote_input(
                     .text_color(hsla(p.foreground)),
             ),
         )
+        .when(off.waits(), |this| this.relative().child(locked_cover()))
         .into_any_element()
 }
 
@@ -741,7 +746,7 @@ pub(super) fn row_button<V: 'static>(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     busy: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
@@ -764,7 +769,7 @@ pub(super) fn row_button<V: 'static>(
         32.0,
         14.0,
         None,
-        disabled || busy,
+        disabled.into().or(busy),
         reason,
         on_click,
         cx,

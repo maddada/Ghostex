@@ -480,14 +480,17 @@ impl CollabTab {
 
 fn ago(at_ms: i64) -> String {
     let minutes = (chrono::Utc::now().timestamp_millis() - at_ms).max(0) / 60_000;
-    let counted =
-        |text: &str, count: i64| ghostex_i18n::tr_args(text, &[("count", &count.to_string())]);
     match minutes {
         0 => ghostex_i18n::tr("just now").to_string(),
-        1..=59 => counted("{count} min ago", minutes),
-        60..=1439 => counted("{count} h ago", minutes / 60),
+        1..=59 => ghostex_i18n::tr_args("{count} min ago", &[("count", &minutes.to_string())]),
+        60..=1439 => {
+            ghostex_i18n::tr_args("{count} h ago", &[("count", &(minutes / 60).to_string())])
+        }
         1440..=2879 => ghostex_i18n::tr("1 day ago").to_string(),
-        _ => counted("{count} days ago", minutes / 1440),
+        _ => ghostex_i18n::tr_args(
+            "{count} days ago",
+            &[("count", &(minutes / 1440).to_string())],
+        ),
     }
 }
 
@@ -499,7 +502,7 @@ impl CollabTab {
             let guest = entry["guest"]
                 .as_str()
                 .unwrap_or(ghostex_i18n::tr("A guest"));
-            let named = |event: &str| ghostex_i18n::tr_args(event, &[("guest", guest)]);
+            let named: &[(&str, &str)] = &[("guest", guest)];
             let text = entry["text"].as_str().unwrap_or_default();
             let short: String = text.chars().take(90).collect();
             let images = entry["images"].as_u64().unwrap_or(0);
@@ -531,14 +534,18 @@ impl CollabTab {
                         _ => "Not accepted",
                     },
                 ),
-                (Some("joined"), _) => (named("{guest} joined"), ListItemStatus::Neutral, "Joined"),
+                (Some("joined"), _) => (
+                    ghostex_i18n::tr_args("{guest} joined", named),
+                    ListItemStatus::Neutral,
+                    "Joined",
+                ),
                 (Some("left"), _) => (
-                    named("{guest} left"),
+                    ghostex_i18n::tr_args("{guest} left", named),
                     ListItemStatus::Neutral,
                     "Left the chat",
                 ),
                 (Some("removed"), _) => (
-                    named("{guest} was removed"),
+                    ghostex_i18n::tr_args("{guest} was removed", named),
                     ListItemStatus::Neutral,
                     "Removed and blocked",
                 ),

@@ -48,6 +48,22 @@ pub(crate) struct TailcatStatus {
     pub(super) raw: Value,
 }
 
+impl TailcatStatus {
+    /// What a page may remember to draw: no tokens, no client keys and nothing raw.
+    pub(super) fn without_secrets(&self) -> Self {
+        Self {
+            token: None,
+            allowed_client_keys: Vec::new(),
+            relay: TailcatRelay {
+                token: None,
+                ..self.relay.clone()
+            },
+            raw: Value::Null,
+            ..self.clone()
+        }
+    }
+}
+
 /// `TailcatRelayStatus`: the relay choice and the second helper's state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TailcatRelay {
@@ -274,8 +290,6 @@ pub(crate) struct PairedDevice {
     pub(super) platform: String,
     pub(super) paired_at: String,
     pub(super) last_seen_at: Option<String>,
-    /// The phone's Easy Connect client key; `None` for a phone paired by an older Ghostex app.
-    pub(super) tailcat_client_key: Option<String>,
     /// Paired before 11.0.1 (`status: "legacy"`): it has no access left and must pair again.
     pub(super) legacy: bool,
     /// Paired through its own SSH login (Tailscale, the local network), GitHub #495.
@@ -422,7 +436,6 @@ pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevi
             platform: text(device, "platform").unwrap_or_default(),
             paired_at: text(device, "pairedAt").unwrap_or_default(),
             last_seen_at: non_empty(device, "lastSeenAt"),
-            tailcat_client_key: non_empty(device, "tailcatClientKey"),
             legacy: text(device, "status").as_deref() == Some("legacy"),
             over_ssh: device.get("overSsh").and_then(Value::as_bool) == Some(true),
             all_computers: device.get("allComputers").and_then(Value::as_bool) == Some(true),
@@ -1165,6 +1178,25 @@ pub(super) fn machine_probe_key(machine: &Value) -> Option<String> {
         ]
         .join("|"),
     )
+}
+
+#[cfg(test)]
+mod remembered_tests {
+    use super::*;
+
+    #[test]
+    fn easy_connect_is_remembered_without_its_addresses_and_keys() {
+        let status = read_tailcat_status_result(&serde_json::json!({"status":{
+            "enabled":true,"binaryFound":true,"token":"tc1-first","allowedClientKeys":["nodekey-phone"],
+            "relay":{"mode":"ghostex","host":"relay.example.com","token":"tc1-second"}
+        }}));
+        let kept = status.unwrap().without_secrets();
+        assert!(kept.enabled && kept.binary_found);
+        let all = format!("{kept:?}");
+        for secret in ["tc1-first", "tc1-second", "nodekey-phone"] {
+            assert!(!all.contains(secret), "{secret} is remembered");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -15,9 +15,10 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    FieldStates, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
+    FieldStates, Off, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
     setting_row, settings_icon, settings_list_item, settings_section, settings_select,
-    settings_sized_button, settings_text_input, switch_control, tooltip_text,
+    settings_sized_button, settings_text_input, settings_text_input_with_disabled, switch_control,
+    tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, helper_label, normalize_account_indicator_input};
@@ -32,7 +33,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The width of every text field and menu in the detail pane.
 pub(crate) const DETAIL_CONTROL_WIDTH: f32 = 194.0;
@@ -47,6 +48,8 @@ pub(crate) struct EditorDraft {
     /// that updates the account's name doesn't make an unedited draft look edited on commit.
     pub(crate) saved_name: String,
     pub(crate) indicator: String,
+    /// The same for the badge.
+    pub(crate) saved_indicator: String,
     pub(crate) remove: bool,
     pub(crate) advanced: bool,
     pub(super) editing: bool,
@@ -56,30 +59,73 @@ pub(crate) struct EditorDraft {
     pub(crate) swap_target: String,
 }
 
+impl EditorDraft {
+    pub(super) fn new(account: &Account) -> Self {
+        Self {
+            name: account.name(),
+            saved_name: account.name(),
+            indicator: account.indicator(),
+            saved_indicator: account.indicator(),
+            remove: false,
+            advanced: false,
+            editing: false,
+            confirm_reset: None,
+            reset_busy: false,
+            reset_notice: None,
+            swap_target: String::new(),
+        }
+    }
+
+    /// Takes what is saved now where the user changed nothing.
+    fn follow(&mut self, account: &Account) {
+        let name = account.name();
+        if !self.name_edited() {
+            self.name = name.clone();
+        }
+        self.saved_name = name;
+        let indicator = account.indicator();
+        if self.indicator == self.saved_indicator {
+            self.indicator = indicator.clone();
+        }
+        self.saved_indicator = indicator;
+    }
+
+    fn name_edited(&self) -> bool {
+        self.name.trim() != self.saved_name.trim()
+    }
+
+    /// What saves the name and badge the user changed on `account`, `None` when nothing did.
+    fn update(&self, account: &Account) -> Option<Value> {
+        let name =
+            Some(self.name.trim()).filter(|name| self.name_edited() && *name != account.name());
+        let indicator = Some(&self.indicator).filter(|indicator| {
+            **indicator != self.saved_indicator && **indicator != account.indicator()
+        });
+        if name.is_none() && indicator.is_none() {
+            return None;
+        }
+        // gxserver wants the name, the colour and the switching with every update.
+        let mut params = json!({
+            "operation": "update",
+            "id": account.id(),
+            "name": name.map_or_else(|| account.name(), str::to_string),
+            "color": account.color(),
+            "eligible": account.eligible(),
+        });
+        if let Some(indicator) = indicator {
+            params["indicator"] = json!(indicator);
+        }
+        Some(params)
+    }
+}
+
 impl AccountsTab {
     pub(crate) fn editor_draft(&mut self, account: &Account) -> EditorDraft {
-        let current = account.name();
         let draft = self
             .editors
             .entry(account.id())
-            .or_insert_with(|| EditorDraft {
-                name: current.clone(),
-                saved_name: current.clone(),
-                indicator: account.indicator(),
-                remove: false,
-                advanced: false,
-                editing: false,
-                confirm_reset: None,
-                reset_busy: false,
-                reset_notice: None,
-                swap_target: String::new(),
-            });
-        if draft.saved_name != current {
-            if draft.name.trim() == draft.saved_name.trim() {
-                draft.name = current.clone();
-            }
-            draft.saved_name = current;
-        }
+            .or_insert_with(|| EditorDraft::new(account));
+        draft.follow(account);
         draft.clone()
     }
 
@@ -95,49 +141,35 @@ impl AccountsTab {
         }
     }
 
-    /// Saves the pane's name and badge when they differ from the saved
-    /// account. A blank name goes back to the saved one instead.
+    /// Saves the pane's name and badge when the user changed them. A blank name goes back to the
+    /// saved one instead. Nothing is saved from accounts this visit hasn't read.
     pub(crate) fn commit_editor(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(draft) = self.editors.get(id).cloned() else {
             return;
         };
-        let Some(account) = self.client.read(cx).data.as_ref().and_then(|data| {
-            data.accounts()
-                .into_iter()
-                .find(|account| account.id() == id)
-        }) else {
+        let client = self.client.read(cx);
+        let Some(account) = client
+            .data
+            .as_ref()
+            .filter(|_| client.answered)
+            .and_then(|data| {
+                data.accounts()
+                    .into_iter()
+                    .find(|account| account.id() == id)
+            })
+        else {
             return;
         };
-        let current_name = account.name();
-        let name_edited = draft.name.trim() != draft.saved_name.trim();
-        if name_edited && draft.name.trim().is_empty() {
+        if draft.name_edited() && draft.name.trim().is_empty() {
             self.update_editor(id, cx, |draft| {
-                draft.name = current_name.clone();
-                draft.saved_name = current_name;
+                draft.name = account.name();
+                draft.saved_name = account.name();
             });
             return;
         }
-        let name_changed = name_edited && draft.name.trim() != current_name;
-        if !name_changed && draft.indicator == account.indicator() {
-            return;
+        if let Some(params) = draft.update(&account) {
+            self.account_request(params, None, cx);
         }
-        let committed_name = if name_changed {
-            draft.name.trim().to_string()
-        } else {
-            current_name
-        };
-        self.account_request(
-            json!({
-                "operation": "update",
-                "id": id,
-                "name": committed_name,
-                "color": account.color(),
-                "eligible": account.eligible(),
-                "indicator": draft.indicator,
-            }),
-            None,
-            cx,
-        );
     }
 
     /// Saves the pane when `input` loses focus or takes Enter (subscribed once per input).
@@ -188,7 +220,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hide = self.hide_emails(cx);
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let id = account.id();
         let provider: &'static str = if account.provider() == "claude" {
             "claude"
@@ -303,7 +335,7 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child("Hidden from the sidebar. New chats, switches and usage checks skip this account. Your login stays saved and open chats keep running.")
+                    .child(ghostex_i18n::tr("Hidden from the sidebar. New chats, switches and usage checks skip this account. Your login stays saved and open chats keep running."))
                     .into_any_element(),
             );
         } else if flow_started {
@@ -339,9 +371,9 @@ impl AccountsTab {
             let reason = match account.synced_from().filter(|_| on_token.is_none()) {
                 // CDXC:SettingsSync 2026-11-07 WHY in gx-core settings_sync/lists.rs: logins stay on each computer.
                 Some(from) => self.here_or_there(&format!("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."), |name| format!("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there."), cx),
-                None if on_token.is_some() => format!(
-                    "Its sign-in ended. Chats run on the one-year one since {} until you sign in again.",
-                    on_token.as_deref().unwrap_or_default()
+                None if on_token.is_some() => ghostex_i18n::tr_args(
+                    "Its sign-in ended. Chats run on the one-year one since {time} until you sign in again.",
+                    &[("time", on_token.as_deref().unwrap_or_default())],
                 ),
                 None => "Its login stopped working. Reconnect to see its usage and use it again."
                     .to_string(),
@@ -555,7 +587,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -683,7 +715,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -723,7 +755,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let provider: &'static str = if account.provider() == "claude" {
@@ -787,7 +819,7 @@ impl AccountsTab {
         account: &Account,
         accounts: &[Account],
         draft: &EditorDraft,
-        busy: bool,
+        busy: Off,
         hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -880,12 +912,12 @@ impl AccountsTab {
                 p,
                 None,
                 None,
-                "Remove from Ghostex",
+                ghostex_i18n::tr("Remove from Ghostex"),
                 Some(
                     div()
-                        .child(format!(
-                            "The saved login stays in {}.",
-                            helper_label(&account.provider())
+                        .child(ghostex_i18n::tr_args(
+                            "The saved login stays in {helper}.",
+                            &[("helper", helper_label(&account.provider()))],
                         ))
                         .into_any_element(),
                 ),
@@ -964,11 +996,12 @@ impl AccountsTab {
                         .border_color(hsla(p.hairline))
                         .child(account_mark(p, &account.provider(), &badge, 1.0)),
                 )
-                .child(div().flex_1().min_w_0().child(settings_text_input(
+                .child(div().flex_1().min_w_0().child(settings_text_input_with_disabled(
                     p,
                     &indicator_input,
                     None,
                     false,
+                    self.client.read(cx).unread(cx),
                     window,
                     cx,
                 )))
@@ -985,7 +1018,7 @@ impl AccountsTab {
         account: &Account,
         accounts: &[Account],
         draft: &EditorDraft,
-        busy: bool,
+        busy: Off,
         hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1042,7 +1075,7 @@ impl AccountsTab {
                 None,
                 SizedButtonVariant::Outline,
                 SizedButtonSize::Default,
-                busy || target.is_empty(),
+                busy.or(target.is_empty()),
                 None,
                 move |page: &mut Self, _window, cx| {
                     if page.client.read(cx).busy {
@@ -1100,7 +1133,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         hide: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1228,4 +1261,51 @@ fn placeholder_select(p: &SettingsPalette, select: AnyElement) -> AnyElement {
                 .child(ghostex_i18n::tr("Swap with…")),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(name: &str, badge: &str) -> Account {
+        Account {
+            raw: json!({
+                "id": "a", "provider": "claude", "name": name, "indicator": badge,
+                "color": "blue", "eligible": true,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_draft_nobody_touched_follows_what_is_saved() {
+        let mut draft = EditorDraft::new(&account("Work", "w"));
+        let now = account("Office", "of");
+        draft.follow(&now);
+        assert_eq!(
+            (draft.name.as_str(), draft.indicator.as_str()),
+            ("Office", "of")
+        );
+        assert_eq!(draft.update(&now), None);
+    }
+
+    #[test]
+    fn only_what_the_user_changed_is_saved() {
+        let mut draft = EditorDraft::new(&account("Work", "w"));
+        draft.name = "Agency".into();
+        let now = account("Work", "of");
+        draft.follow(&now);
+        let saved = draft.update(&now).expect("the new name");
+        assert_eq!(saved["name"], "Agency");
+        assert_eq!(saved.get("indicator"), None);
+
+        let mut draft = EditorDraft::new(&account("Work", "w"));
+        draft.indicator = "x".into();
+        let now = account("Office", "of");
+        draft.follow(&now);
+        let saved = draft.update(&now).expect("the new badge");
+        assert_eq!(
+            (&saved["name"], &saved["indicator"]),
+            (&json!("Office"), &json!("x"))
+        );
+    }
 }

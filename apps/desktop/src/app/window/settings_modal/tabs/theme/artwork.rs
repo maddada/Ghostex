@@ -618,10 +618,7 @@ impl ThemeTab {
             cx,
         ));
         // One row of tiles, spread to fill it, paged with the arrows in the card's header.
-        let width = match self.prompt_gallery.artworks_width.get() {
-            measured if measured > 1.0 => measured,
-            _ => 640.0,
-        };
+        let width = self.prompt_gallery.artworks_width.get();
         let per_page = artworks_per_page(width);
         let gap = if per_page > 1 {
             ((width - per_page as f32 * TILE_WIDTH) / (per_page - 1) as f32).max(TILE_GAP)
@@ -641,9 +638,7 @@ impl ThemeTab {
             Backdrop::YourImage => artworks.len() + 1,
             Backdrop::Live => artworks.len() + 2,
         };
-        if self.prompt_gallery.artworks_opened_for != Some((dark, picked_slot))
-            && self.prompt_gallery.artworks_width.get() > 1.0
-        {
+        if self.prompt_gallery.artworks_opened_for != Some((dark, picked_slot)) {
             self.prompt_gallery.artworks_opened_for = Some((dark, picked_slot));
             self.prompt_gallery.artworks_page = picked_slot / per_page;
         }
@@ -660,7 +655,7 @@ impl ThemeTab {
             .relative()
             .w_full()
             .min_w_0()
-            .px(px(16.0))
+            .px(px(AROUND_TILES / 2.0))
             .pt(px(14.0))
             .pb(px(12.0))
             .child(
@@ -674,7 +669,7 @@ impl ThemeTab {
             .child(
                 canvas(
                     move |bounds, _, cx| {
-                        let next = f32::from(bounds.size.width) - 32.0;
+                        let next = f32::from(bounds.size.width) - AROUND_TILES;
                         if (measured.replace(next) - next).abs() > 0.5 {
                             cx.notify(entity);
                         }
@@ -689,10 +684,7 @@ impl ThemeTab {
 
     /// The Artwork card's header arrows: "1 / 4" between the previous and next page of tiles.
     fn artworks_pager(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let width = match self.prompt_gallery.artworks_width.get() {
-            measured if measured > 1.0 => measured,
-            _ => 640.0,
-        };
+        let width = self.prompt_gallery.artworks_width.get();
         let pages = ARTWORK_TILES.div_ceil(artworks_per_page(width)).max(1);
         let page = self.prompt_gallery.artworks_page.min(pages - 1);
         page_arrows(
@@ -746,6 +738,8 @@ impl ThemeTab {
 /// A tile's width and the least gap between two (presets.rs `theme_tile`).
 const TILE_WIDTH: f32 = 80.0;
 const TILE_GAP: f32 = 8.0;
+/// Left and right of the row of tiles.
+pub(super) const AROUND_TILES: f32 = 32.0;
 /// None, the artworks, Your image and Animated.
 const ARTWORK_TILES: usize = ghostex_settings_catalog::ARTWORKS.len() + 3;
 

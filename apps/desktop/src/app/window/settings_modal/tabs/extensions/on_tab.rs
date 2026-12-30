@@ -189,14 +189,14 @@ impl ExtensionsTab {
         } else {
             v_flex().w_full().children(groups).into_any_element()
         };
-        plain_section(
-            p,
-            "",
-            div()
-                .child(ghostex_i18n::tr("Everything you have turned on, from every tab. Something you turn off here stays until you leave the tab."))
-                .into_any_element(),
-            None,
-            body,
-        )
+        let about = div()
+            .child(ghostex_i18n::tr("Everything you have turned on, from every tab. Something you turn off here stays until you leave the tab."))
+            .into_any_element();
+        let about = if self.browser.outdated() {
+            self.said_or_unread(p, about, cx)
+        } else {
+            about
+        };
+        plain_section(p, "", about, None, body)
     }
 }

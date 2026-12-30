@@ -20,6 +20,7 @@ mod flow_steps;
 mod instructions;
 mod jira;
 mod slack_flow;
+mod still;
 mod team;
 mod tracker;
 
@@ -27,7 +28,7 @@ use super::super::catalog::SettingOption;
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, RowSpec, SettingsPage,
-    computer_dropdown, setting_row, settings_button, settings_icon, settings_section,
+    computer_dropdown, hold_link, setting_row, settings_button, settings_icon, settings_section,
     settings_segmented, settings_text_input, static_note, switch_control,
 };
 use super::super::model::SettingsTabId;
@@ -46,6 +47,7 @@ use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+use still::Read;
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 /// Checking a Linear key is a call to Linear.
@@ -105,6 +107,8 @@ pub(crate) struct WorkspacesTab {
     flow_steps: HashMap<String, flow_steps::FlowStepsState>,
     /// Each workspace's primary tracker (Linear or GitHub).
     trackers: HashMap<String, tracker::TrackerState>,
+    /// Which of these answers are this visit's own.
+    reads: still::Reads,
 }
 
 impl SettingsPage for WorkspacesTab {
@@ -134,7 +138,7 @@ impl WorkspacesTab {
             let _ = page.update(cx, |page, cx| page.reload(cx));
         })
         .detach();
-        Self {
+        let mut page = Self {
             store,
             shown,
             fields: FieldStates::default(),
@@ -159,7 +163,10 @@ impl WorkspacesTab {
             slack_flows: HashMap::new(),
             flow_steps: HashMap::new(),
             trackers: HashMap::new(),
-        }
+            reads: still::Reads::begin(cx),
+        };
+        page.start_with_the_last_answers();
+        page
     }
 
     fn rpc_available(&self, cx: &App) -> bool {
@@ -186,13 +193,16 @@ impl WorkspacesTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    let worked = result.is_ok();
                     match result {
                         Ok(result) => {
                             page.workspaces = result.get("sidebarWorkspaces").cloned();
                             page.error = None;
+                            page.read_each_workspace(cx);
                         }
                         Err(error) => page.error = Some(error),
                     }
+                    page.read_ended(Read::Workspaces, "", worked);
                     cx.notify();
                 });
             },
@@ -206,11 +216,13 @@ impl WorkspacesTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    let worked = result.is_ok();
                     if let Ok(result) = result {
                         page.linear_keys = result.get("linearKeys").cloned();
                         page.jira = result.get("jira").cloned();
-                        cx.notify();
                     }
+                    page.read_ended(Read::Status, "", worked);
+                    cx.notify();
                 });
             },
             cx,
@@ -395,6 +407,7 @@ impl WorkspacesTab {
         &mut self,
         p: &SettingsPalette,
         workspace: &Value,
+        stands: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -539,22 +552,43 @@ impl WorkspacesTab {
 
         // Show another workspace's Spaces in this one's Spaces row.
         rows.extend(self.show_spaces_rows(p, workspace, cx));
+        let mut rows = self.hold(&[Read::Workspaces], &workspace_id, rows, cx);
+        let title = if name.is_empty() {
+            workspace_id.clone()
+        } else {
+            name.clone()
+        };
+        let what = if kind == "work" {
+            "Work workspace"
+        } else {
+            "Personal workspace"
+        };
+        if !stands {
+            return settings_section(p, title, Some(what.into()), None, rows)
+                .map(IntoElement::into_any_element);
+        }
 
         // Primary tracker (and the GitHub Projects scope while `gh` lacks it).
-        rows.extend(self.tracker_rows(p, &workspace_id, cx));
+        let tracker = self.tracker_rows(p, &workspace_id, cx);
+        rows.extend(self.hold(
+            &[Read::Workspaces, Read::Tracker],
+            &workspace_id,
+            tracker,
+            cx,
+        ));
 
-        // Linear API key.
-        rows.push(self.linear_key_row(p, &workspace_id, is_default, window, cx));
-
-        // Jira sign-in: site, email and API token.
-        rows.push(self.jira_row(p, &workspace_id, window, cx));
+        // Linear API key, then the Jira sign-in: site, email and API token.
+        let keys = [
+            self.linear_key_row(p, &workspace_id, is_default, window, cx),
+            self.jira_row(p, &workspace_id, window, cx),
+        ];
+        rows.extend(self.hold(&[Read::Workspaces, Read::Status], &workspace_id, keys, cx));
 
         // Workspace computer (shown when remote computers are saved or this workspace lives on
         // another computer). Instructions, accounts and connectors live only on that one
         // computer's gxserver with no multi-machine sync.
-        if let Some(row) = self.workspace_computer_row(p, workspace, window, cx) {
-            rows.push(row);
-        }
+        let computer = self.workspace_computer_row(p, workspace, window, cx);
+        rows.extend(self.hold(&[Read::Workspaces], &workspace_id, computer, cx));
 
         let home_machine_id = text(workspace, "homeMachineId");
         if home_machine_id.trim().is_empty() {
@@ -562,13 +596,21 @@ impl WorkspacesTab {
             rows.push(self.agent_instructions_row(p, &workspace_id, &name, window, cx));
 
             // Claude accounts (multi-account) and per-account claude.ai connectors + guide.
-            rows.extend(self.claude_accounts_rows(p, workspace, cx));
-            rows.extend(self.codex_accounts_row(p, workspace, cx));
+            let mut accounts = self.claude_accounts_rows(p, workspace, cx);
+            accounts.extend(self.codex_accounts_row(p, workspace, cx));
+            rows.extend(self.hold(
+                &[Read::Workspaces, Read::Accounts],
+                &workspace_id,
+                accounts,
+                cx,
+            ));
         } else {
-            rows.push(self.remote_workspace_local_only_row(p, workspace, cx));
+            let elsewhere = self.remote_workspace_local_only_row(p, workspace, cx);
+            rows.extend(self.hold(&[Read::Workspaces], &workspace_id, [elsewhere], cx));
         }
 
-        rows.extend(self.connection_rows(p, &workspace_id, window, cx));
+        let team = self.connection_rows(p, &workspace_id, window, cx);
+        rows.extend(self.hold(&[Read::Workspaces, Read::Team], &workspace_id, team, cx));
 
         // Browser sign-ins and site permissions, while the built-in browser is installed
         // (CDXC:CefRuntime 2026-12-08 in tabs/general/web_runtime.rs).
@@ -638,7 +680,7 @@ impl WorkspacesTab {
         if !is_default {
             let confirming = self.confirm_delete.as_deref() == Some(workspace_id.as_str());
             let target = workspace_id.clone();
-            rows.push(setting_row(
+            let delete = setting_row(
                 p,
                 format!("workspace-delete-{workspace_id}"),
                 RowSpec::new("Delete workspace").description(if confirming {
@@ -672,26 +714,11 @@ impl WorkspacesTab {
                     cx,
                 ),
                 cx,
-            ));
+            );
+            rows.extend(self.hold(&[Read::Workspaces], &workspace_id, [delete], cx));
         }
 
-        let title = if name.is_empty() {
-            workspace_id.clone()
-        } else {
-            name
-        };
-        settings_section(
-            p,
-            title,
-            Some(SharedString::from(if kind == "work" {
-                "Work workspace"
-            } else {
-                "Personal workspace"
-            })),
-            None,
-            rows,
-        )
-        .map(IntoElement::into_any_element)
+        settings_section(p, title, Some(what.into()), None, rows).map(IntoElement::into_any_element)
     }
 
     fn workspace_computer_row(
@@ -1147,20 +1174,28 @@ impl Render for WorkspacesTab {
         }
         // What follows needs the service to save: dimmed while it does not answer.
         let first_control_block = blocks.len();
+        let stands = self.rest_stands(cx);
+        let tracker = self
+            .store
+            .update(cx, |store, _| store.tracker(SettingsTabId::Workspaces));
+        hold_link(&tracker, &mut self.reads.linked, stands);
         for workspace in self.ordered_workspaces() {
             let anchor = format!("workspace-{}", text(&workspace, "workspaceId"));
-            if let Some(section) = self.workspace_section(&p, &workspace, window, cx) {
+            if let Some(section) = self.workspace_section(&p, &workspace, stands, window, cx) {
                 blocks.push(PageBlock::section(anchor.clone(), section));
+            }
+            if !stands {
+                break;
             }
             if text(&workspace, "kind") == "work" {
                 let workspace_id = text(&workspace, "workspaceId");
                 let name = text(&workspace, "name");
-                if let Some(section) = self.slack_flow_section(&p, &workspace_id, &name, window, cx)
-                {
+                let flow = self.slack_flow_section(&p, &workspace_id, &name, window, cx);
+                for section in self.hold(&[Read::Team, Read::SlackFlow], &workspace_id, flow, cx) {
                     blocks.push(PageBlock::section(format!("{anchor}-team-flow"), section));
                 }
-                if let Some(section) = self.flow_steps_section(&p, &workspace_id, &name, window, cx)
-                {
+                let steps = self.flow_steps_section(&p, &workspace_id, &name, window, cx);
+                for section in self.hold(&[Read::Steps], &workspace_id, steps, cx) {
                     blocks.push(PageBlock::section(format!("{anchor}-flow-steps"), section));
                 }
             }

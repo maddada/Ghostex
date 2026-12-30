@@ -167,9 +167,17 @@ fn dispatch_extension_operation(
             let canvas_moved = super::canvas_migration::pending_note(registry.extensions_dir());
             Ok(json!({ "extensions": extensions, "canvasMoved": canvas_moved }))
         }
-        "/api/extensionsCatalog" => serde_json::to_value(registry.catalog()?).map_err(|error| {
-            ExtensionError::internal(format!("Could not encode catalog: {error}"))
-        }),
+        "/api/extensionsCatalog" => {
+            // `cached`: the app asks at its start, for the first look at Settings > Extensions.
+            let snapshot = if params.get("cached").and_then(Value::as_bool) == Some(true) {
+                registry.cached_catalog()?
+            } else {
+                registry.catalog()?
+            };
+            serde_json::to_value(snapshot).map_err(|error| {
+                ExtensionError::internal(format!("Could not encode catalog: {error}"))
+            })
+        }
         "/api/extensionStoreContent" => {
             reject_extension_token(token_extension_id)?;
             let id = required_text(&params, "id")?;
