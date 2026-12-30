@@ -101,7 +101,7 @@ pub(crate) async fn handle_worktree_session_http(
                 caller.is_user_device(),
                 false,
             ) {
-                Ok(params) => match place_worktree_session_create(state, params) {
+                Ok(params) => match place_worktree_session_create(state, caller, params) {
                     Ok(params) => {
                         let created = create_worktree_session(state, &params).await;
                         if let Some(created) = created.as_ref().ok().filter(|_| makes_subworker) {
@@ -174,6 +174,7 @@ pub(crate) fn note_subworker(
 /// checkout.
 fn place_worktree_session_create(
     state: &AppState,
+    caller: &crate::security::Principal,
     mut params: Map<String, Value>,
 ) -> std::result::Result<Map<String, Value>, DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -181,9 +182,18 @@ fn place_worktree_session_create(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    crate::gbots::add_create_project_path(state, &db, &repository, &mut params)?;
+    crate::gbots::add_create_project_path(state, &db, &repository, caller, &mut params)?;
     if let Some(project) = repository.get_project(&read_project_id(&params)?)? {
         crate::gbots::refuse_bot_project_create(&project, &params)?;
+        // Before the checkout: a session folder takes its parent's mark (`mark_like_parent`).
+        crate::agents::worker_folders::note_create(
+            state,
+            &db,
+            &repository,
+            caller,
+            &params,
+            &project,
+        )?;
     }
     Ok(params)
 }
