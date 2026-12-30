@@ -61,6 +61,7 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     "sessionSnooze",
     "projectSessionOrder",
     "mutes",
+    "oneMainCoordinator",
     /*
     CDXC:Git 2026-07-29-00:00:
     Sidebar V2's card row hides its branch/PR affordances against daemons that
@@ -268,4 +269,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0118_achievements",
     "0119_achievement_notices",
     "0120_new_chat_openers",
+    "0121_coordinator_moves",
 ];

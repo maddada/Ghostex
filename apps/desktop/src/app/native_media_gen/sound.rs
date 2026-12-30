@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use super::model::{GalleryItem, GenKind, MediaGenPage, ModelOption};
 use crate::app::gx_store::gx_rpc_with_timeout;
+use crate::app::helpers::download_button::DownloadPress;
 use crate::app::sound_player::{
     SoundData, SoundFailure, SoundLoad, SoundLook, SoundSource, sound_player,
 };
@@ -96,31 +97,31 @@ pub(super) fn seconds_words(seconds: u32) -> String {
 }
 
 impl MediaGenPage {
-    fn facts_now(&self, cx: &App) -> Option<SoundFacts> {
-        self.active_sound_model(cx)?.sound.clone()
+    fn facts_now(&self) -> Option<SoundFacts> {
+        self.active_sound_model()?.sound.clone()
     }
 
     /// The model's voices with a word about each, and which one is on.
-    pub(super) fn voice_choices(&self, cx: &App) -> (Vec<(String, Option<String>)>, Option<usize>) {
-        let voices = self.facts_now(cx).unwrap_or_default().voices;
+    pub(super) fn voice_choices(&self) -> (Vec<(String, Option<String>)>, Option<usize>) {
+        let voices = self.facts_now().unwrap_or_default().voices;
         let names = voices
             .iter()
             .map(|voice| (voice.label.clone(), voice.note.clone().map(Into::into)))
             .collect();
-        (names, self.picked_voice_index(cx))
+        (names, self.picked_voice_index())
     }
 
-    pub(super) fn language_choices(&self, cx: &App) -> (Vec<String>, Option<usize>) {
-        let languages = self.facts_now(cx).unwrap_or_default().languages;
+    pub(super) fn language_choices(&self) -> (Vec<String>, Option<usize>) {
+        let languages = self.facts_now().unwrap_or_default().languages;
         let names = [tr("From the text").to_string()]
             .into_iter()
             .chain(languages.iter().map(|language| language.label.clone()))
             .collect();
-        (names, self.picked_language_index(cx))
+        (names, self.picked_language_index())
     }
 
-    pub(super) fn length_choices(&self, cx: &App) -> (Vec<u32>, Option<u32>) {
-        let Some(facts) = self.facts_now(cx) else {
+    pub(super) fn length_choices(&self) -> (Vec<u32>, Option<u32>) {
+        let Some(facts) = self.facts_now() else {
             return (Vec::new(), None);
         };
         let now = self.sound_seconds(&facts);
@@ -139,15 +140,15 @@ impl MediaGenPage {
     }
 
     /// The model takes the length as a wish and may miss it a little.
-    pub(super) fn length_is_a_wish(&self, cx: &App) -> bool {
-        self.facts_now(cx)
+    pub(super) fn length_is_a_wish(&self) -> bool {
+        self.facts_now()
             .and_then(|facts| facts.seconds)
             .is_some_and(|range| range.wish)
     }
 
     /// The picked voice to listen to.
-    pub(super) fn voice_sample(&self, p: &ModalPalette, cx: &App) -> Option<AnyElement> {
-        let facts = self.facts_now(cx)?;
+    pub(super) fn voice_sample(&self, p: &ModalPalette) -> Option<AnyElement> {
+        let facts = self.facts_now()?;
         let voice = facts.voice(&self.sound_voice(&facts)?)?.clone();
         let sample = voice.sample?;
         Some(
@@ -166,7 +167,7 @@ impl MediaGenPage {
         if self.kind != GenKind::Audio {
             return None;
         }
-        let most = self.facts_now(cx)?.max_characters?;
+        let most = self.facts_now()?.max_characters?;
         let now = self.sound.text.read(cx).value().trim().chars().count() as u32;
         (now > 0).then(|| {
             div()
@@ -187,7 +188,7 @@ impl MediaGenPage {
 
     /// The model the Audio tab uses now: what was typed or picked, else the saved one or its
     /// fallback, whichever makes this kind of sound.
-    pub(super) fn active_sound_model(&self, cx: &App) -> Option<&ModelOption> {
+    pub(super) fn active_sound_model(&self) -> Option<&ModelOption> {
         let sound = self.sound.sound;
         let known = |spec: &str| {
             self.models.iter().find(|model| {
@@ -221,6 +222,17 @@ impl MediaGenPage {
             .filter_map(|spec| self.models.iter().find(|model| &model.spec == spec))
             .filter(makes_it)
             .collect()
+    }
+
+    /// What a sound of `model` costs in dollars: 0 in a plan, `None` while there is no text to price.
+    pub(super) fn sound_usd(&self, model: &ModelOption, cx: &App) -> Option<f64> {
+        let facts = model.sound.as_ref()?;
+        if facts.price.is_none() {
+            return Some(0.0);
+        }
+        let text = self.sound.text.read(cx).value();
+        let usd = facts.estimate_usd(self.sound.sound, text.trim(), self.sound.seconds);
+        (usd > 0.0).then_some(usd)
     }
 
     /// What a sound of `model` costs with what is asked for now.
@@ -318,7 +330,7 @@ impl MediaGenPage {
             };
             return self.sound_banner(words.to_string(), cx);
         }
-        let model = self.active_sound_model(cx).cloned();
+        let model = self.active_sound_model().cloned();
         let Some(spec) = self
             .typed_model
             .clone()
@@ -407,14 +419,14 @@ impl MediaGenPage {
         )
     }
 
-    fn picked_voice_index(&self, cx: &App) -> Option<usize> {
-        let facts = self.active_sound_model(cx)?.sound.as_ref()?;
+    fn picked_voice_index(&self) -> Option<usize> {
+        let facts = self.active_sound_model()?.sound.as_ref()?;
         let picked = self.sound_voice(facts)?;
         facts.voices.iter().position(|voice| voice.id == picked)
     }
 
-    fn picked_language_index(&self, cx: &App) -> Option<usize> {
-        let facts = self.active_sound_model(cx)?.sound.as_ref()?;
+    fn picked_language_index(&self) -> Option<usize> {
+        let facts = self.active_sound_model()?.sound.as_ref()?;
         let picked = self.sound.language.as_deref();
         Some(
             facts
@@ -427,7 +439,7 @@ impl MediaGenPage {
 
     pub(super) fn choose_voice(&mut self, index: usize, cx: &mut Context<Self>) {
         let voices = self
-            .active_sound_model(cx)
+            .active_sound_model()
             .and_then(|model| model.sound.as_ref())
             .map(|facts| &facts.voices);
         self.sound.voice = voices
@@ -438,7 +450,7 @@ impl MediaGenPage {
 
     pub(super) fn choose_language(&mut self, index: usize, cx: &mut Context<Self>) {
         let languages = self
-            .active_sound_model(cx)
+            .active_sound_model()
             .and_then(|model| model.sound.as_ref())
             .map(|facts| &facts.languages);
         self.sound.language = index
@@ -454,6 +466,7 @@ impl MediaGenPage {
         p: &ModalPalette,
         item: &GalleryItem,
         shows_name: bool,
+        download: Option<DownloadPress>,
     ) -> AnyElement {
         let mut look = SoundLook::of_palette(p);
         look.shows_name = shows_name;
@@ -461,11 +474,19 @@ impl MediaGenPage {
         div()
             .w_full()
             .block_mouse_except_scroll()
-            .child(sound_player(self.sound_source(item), look))
+            .child(sound_player(
+                self.sound_source(item).download(download),
+                look,
+            ))
             .into_any_element()
     }
 
-    pub(super) fn render_sound_card(&self, p: &ModalPalette, item: &GalleryItem) -> AnyElement {
+    pub(super) fn render_sound_card(
+        &self,
+        p: &ModalPalette,
+        item: &GalleryItem,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         v_flex()
             .w_full()
             .px(px(8.0))
@@ -477,7 +498,7 @@ impl MediaGenPage {
                     .text_color(hsla(p.muted))
                     .child(sound_kind_words(item)),
             )
-            .child(self.render_sound_item(p, item, false))
+            .child(self.render_sound_item(p, item, false, self.item_download_press(item, cx)))
             .into_any_element()
     }
 

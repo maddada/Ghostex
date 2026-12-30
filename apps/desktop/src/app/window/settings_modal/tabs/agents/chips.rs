@@ -4,7 +4,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, settings_button_sized, settings_icon, settings_section,
-    settings_section_heading, tooltip_text,
+    settings_section_heading, settings_text_width, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
@@ -24,6 +24,10 @@ use serde_json::json;
 const TIDY_UP_DISMISSED: &str = "agentsTidyUpOfferDismissed";
 /// The offer needs at least this many unused agents to be worth showing.
 const TIDY_UP_MIN: usize = 3;
+/// Between the tiles of Add an agent.
+const TILE_GAP: f32 = 8.0;
+/// What the Your own agent tile holds beside its name: border, padding, icon, plus and gaps.
+const TILE_AROUND_NAME: f32 = 2.0 * (1.0 + 12.0) + 18.0 + 14.0 + 2.0 * 10.0 + 1.0;
 
 impl AgentsTab {
     /// Add an agent: a tile per agent that is off and was never used (a click turns it on), and
@@ -58,11 +62,27 @@ impl AgentsTab {
             .child(settings_icon(icons::PLUS, 14.0, p.muted).flex_shrink_0())
             .into_any_element(),
         );
-        let columns = match self.list_width.get().map(f32::from) {
-            Some(width) if width < 560.0 => 2,
-            Some(width) if width < 800.0 => 3,
+        let width = self.list_width.get().map_or(800.0, f32::from);
+        let most: u16 = match width {
+            width if width < 560.0 => 2,
+            width if width < 800.0 => 3,
             _ => 4,
         };
+        // Fewer to a line where the last tile's name is longer in the app's language.
+        let own = TILE_AROUND_NAME
+            + settings_text_width(
+                ghostex_i18n::tr("Your own agent"),
+                14.0,
+                gpui::FontWeight::NORMAL,
+                window,
+            );
+        let columns = (2..=most)
+            .rev()
+            .find(|columns| {
+                let columns = f32::from(*columns);
+                (width - TILE_GAP * (columns - 1.0)) / columns >= own
+            })
+            .unwrap_or(2);
         let form = self.editor.is_some().then(|| {
             let form = self.render_editor(p, window, cx);
             settings_section(
@@ -82,7 +102,7 @@ impl AgentsTab {
                     .w_full()
                     .grid()
                     .grid_cols(columns)
-                    .gap(px(8.0))
+                    .gap(px(TILE_GAP))
                     .children(tiles),
             )
             .children(form.flatten().map(|form| form.pt(px(12.0))))

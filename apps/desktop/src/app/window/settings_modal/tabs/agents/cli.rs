@@ -10,7 +10,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, run_in_terminal_button,
-    settings_button_sized, settings_icon, settings_list_item, tooltip_text,
+    settings_button_sized, settings_icon, settings_list_item, settings_text_width, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -1888,6 +1888,7 @@ fn cli_quiet_link(
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
     let fills = neutral_button_fills(p.light);
+    let label = ghostex_i18n::tr(label);
     h_flex()
         .id(id)
         .role(gpui::Role::Button)
@@ -1917,6 +1918,17 @@ fn cli_quiet_link(
         .child(settings_icon(icons::REFRESH, 14.0, p.foreground))
         .child(label)
         .into_any_element()
+}
+
+/// How wide a row's Update button is in the app's language: its border, padding, icon, gap and word.
+pub(super) fn update_button_width(window: &Window) -> f32 {
+    let word = settings_text_width(
+        ghostex_i18n::tr("Update"),
+        12.5,
+        gpui::FontWeight::NORMAL,
+        window,
+    );
+    2.0 * (1.0 + 8.0) + 14.0 + 5.0 + word
 }
 
 /// A filled `size='sm'` action with a `title` (the Kit tooltip stands in for the native one).

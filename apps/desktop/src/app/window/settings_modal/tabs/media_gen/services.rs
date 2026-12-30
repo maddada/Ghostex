@@ -2,6 +2,7 @@
 //! (Codex, Antigravity, each through its own CLI) and the services their key pays per picture
 //! (OpenRouter, fal.ai, Google AI Studio), with the form a key is pasted in.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::word_width::settings_text_width;
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, MenuRow, MoreMenu, ServiceRow, card_inset, dollars, info_button,
     open_page, service_link, service_mark, settings_button, settings_icon, settings_more_menu,
@@ -25,6 +26,10 @@ use std::time::Duration;
 const ICON_KEY: &str = "modals/settings/key.svg";
 const ICON_SHIELD: &str = "modals/settings/shield-check.svg";
 const ICON_ARROW: &str = "modals/settings/arrow-up-right.svg";
+/// What a key's row offers: for a service without a key, and for a saved key that can't be read.
+const KEY_BUTTONS: [&str; 2] = ["Add Key…", "Paste Key…"];
+/// What a button holds beside its words: borders and sides.
+const KEY_BUTTON_AROUND: f32 = 2.0 + 2.0 * 12.0;
 const SAVE_KEY_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// A service that is paid per picture with the user's own key.
@@ -414,11 +419,7 @@ impl MediaGenTab {
             settings_button(
                 p,
                 SharedString::from(format!("media-gen-add-key-{}", service.id)),
-                if known.unreadable {
-                    "Paste Key…"
-                } else {
-                    "Add Key…"
-                },
+                KEY_BUTTONS[usize::from(known.unreadable)],
                 None,
                 ButtonVariant::Outline,
                 false,
@@ -435,7 +436,17 @@ impl MediaGenTab {
         )
         .info(info)
         .status(status)
-        .action(action);
+        .action(action)
+        .action_width(
+            KEY_BUTTONS
+                .into_iter()
+                .map(|label| {
+                    let word = ghostex_i18n::tr(label);
+                    KEY_BUTTON_AROUND
+                        + settings_text_width(word, 14.0, gpui::FontWeight::NORMAL, window)
+                })
+                .fold(0.0, f32::max),
+        );
         if let Some((picture, video)) = media.prices(service.id) {
             row = row.price(
                 ghostex_i18n::tr_args("About {price} a picture", &[("price", &dollars(picture))]),

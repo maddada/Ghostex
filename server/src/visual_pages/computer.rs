@@ -140,6 +140,7 @@ pub(crate) async fn relay(
         url.push_str(query);
     }
     let page = path.len() == VISUAL_PAGE_ROUTE_PREFIX.len() + id.len();
+    let page_script = query.split('&').any(|q| q == serve::PAGE_SCRIPT_QUERY);
     let policy = if page {
         let host = format!("127.0.0.1:{port}{PREFIX}{sid}");
         let assets = query
@@ -197,6 +198,7 @@ pub(crate) async fn relay(
             }
         };
         let csp = policy
+            .as_deref()
             .map(|p| format!("sandbox allow-scripts allow-forms allow-popups; {p}"))
             .unwrap_or_else(|| "sandbox; default-src 'none'".into());
         let mut builder = axum::http::Response::builder()
@@ -215,6 +217,14 @@ pub(crate) async fn relay(
             .limit(SESSION_CHAT_IMAGE_MAX_BYTES as u64)
             .read_to_vec()
             .ok()?;
+        let data = if page && status.is_success() {
+            match policy.as_deref() {
+                Some(p) => serve::upgrade_relayed_page(data, p, page_script),
+                None => data,
+            }
+        } else {
+            data
+        };
         Some(RoutedResponse {
             endpoint_path: None,
             response: builder.body(Body::from(data)).ok()?,

@@ -1,6 +1,7 @@
 //! What turning Sync switches on, or picking a main computer, would change on the user's other
 //! computers: the confirm that shows it before anything changes (`/api/previewSettingsSync`), and
-//! the card that offers Everything else on the main computer.
+//! the card that offers Everything else on the main computer. "Use <main>'s settings" on the other
+//! pages asks the same way (tabs/follow_main.rs).
 //!
 //! CDXC:SettingsSync 2026-12-28 DECISION:
 //! The coordinator, for the user (Live page Q3318, Q3319): computers whose settings differ today are never overwritten silently, so someone who already has several computers sees what will change first. Nothing is asked when nothing would change.
@@ -10,13 +11,13 @@ use super::super::super::fields::{
     settings_dialog, settings_section, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::store_gxserver_rpc;
+use super::super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::{READ_TIMEOUT, SyncTab, flag, list, primary_name, text};
 use ghostex_i18n::{tr, tr_args, tr_sent};
 use gpui::{
-    AnyElement, Context, Div, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -26,7 +27,7 @@ const THIS: &str = "this computer";
 
 /// What the confirm would do.
 #[derive(Clone, PartialEq)]
-pub(super) enum Ask {
+pub(crate) enum Ask {
     /// Turn these Sync switches on (their settings keys).
     Switches(Vec<&'static str>),
     /// Pick this computer as the main one.
@@ -39,15 +40,17 @@ struct Pending {
     /// The switches left on in the confirm.
     chosen: BTreeSet<String>,
     show_list: bool,
+    /// Not drawn yet: it opens after an answer, with the keys still on the page behind it.
+    opening: bool,
 }
 
-pub(super) struct TurnOnState {
+pub(crate) struct TurnOnState {
     pending: Option<Pending>,
     focus: FocusHandle,
 }
 
 impl TurnOnState {
-    pub(super) fn new(focus: FocusHandle) -> Self {
+    pub(crate) fn new(focus: FocusHandle) -> Self {
         Self {
             pending: None,
             focus,
@@ -157,24 +160,39 @@ impl Pending {
     }
 }
 
-impl SyncTab {
+/// A view that shows what turning a Sync switch on, or picking a main computer, changes on the
+/// user's computers before it is saved: Settings > Sync, and "Use <main>'s settings" on the other
+/// pages (tabs/follow_main.rs).
+pub(crate) trait AsksFirst: Sized + 'static {
+    /// `None` once Settings is closed.
+    fn store(&self) -> Option<Entity<SettingsStore>>;
+    fn question(&mut self) -> &mut TurnOnState;
+    /// The preview is being read, or is there.
+    fn reading(&mut self, reading: bool);
+    fn failed(&mut self, error: String, cx: &mut Context<Self>);
+    /// Saves what was asked about.
+    fn save(&mut self, path: &'static str, params: Value, cx: &mut Context<Self>);
+
     /// Asks what `ask` would change, then does it at once when nothing would, or shows the confirm.
-    pub(super) fn ask_first(&mut self, ask: Ask, cx: &mut Context<Self>) {
+    fn ask_first(&mut self, ask: Ask, cx: &mut Context<Self>) {
         let params = match &ask {
             Ask::Switches(keys) => json!({ "switches": keys }),
             Ask::Main(server_id) => json!({ "mainServerId": server_id }),
         };
-        self.loading = true;
+        let Some(store) = self.store() else {
+            return;
+        };
+        self.reading(true);
         cx.notify();
         let this = cx.weak_entity();
         store_gxserver_rpc(
-            &self.store.clone(),
+            &store,
             "/api/previewSettingsSync",
             params,
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    page.loading = false;
+                    page.reading(false);
                     match result {
                         Ok(answer) => {
                             let chosen = match &ask {
@@ -183,14 +201,15 @@ impl SyncTab {
                                 }
                                 Ask::Main(_) => BTreeSet::new(),
                             };
-                            page.turn_on.pending = Some(Pending {
+                            page.question().pending = Some(Pending {
                                 ask,
                                 answer,
                                 chosen,
                                 show_list: false,
+                                opening: true,
                             });
                             if page
-                                .turn_on
+                                .question()
                                 .pending
                                 .as_ref()
                                 .is_some_and(Pending::changes_nothing)
@@ -198,7 +217,7 @@ impl SyncTab {
                                 page.do_what_was_asked(cx);
                             }
                         }
-                        Err(error) => page.error = Some(error),
+                        Err(error) => page.failed(error, cx),
                     }
                     cx.notify();
                 });
@@ -208,16 +227,16 @@ impl SyncTab {
     }
 
     fn do_what_was_asked(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = self.turn_on.pending.take() else {
+        let Some(pending) = self.question().pending.take() else {
             return;
         };
         match pending.ask {
-            Ask::Switches(_) => self.call(
+            Ask::Switches(_) => self.save(
                 "/api/turnOnSettingsSync",
                 json!({ "switches": pending.chosen }),
                 cx,
             ),
-            Ask::Main(server_id) => self.call(
+            Ask::Main(server_id) => self.save(
                 "/api/setSettingsSyncPrimary",
                 json!({ "serverId": server_id }),
                 cx,
@@ -226,84 +245,22 @@ impl SyncTab {
     }
 
     fn close_turn_on(&mut self, cx: &mut Context<Self>) {
-        self.turn_on.pending = None;
+        self.question().pending = None;
         cx.notify();
     }
 
-    /// The card that offers Everything else to a main computer whose other computers have settings
-    /// of their own (the "Set things once" card offers it with the rest).
-    pub(super) fn everything_else_offer(
-        &mut self,
-        p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let status = self.status.clone()?;
-        if !flag(&status, "offerEverythingElse") {
-            return None;
-        }
-        let main = primary_name(Some(&status))?;
-        let disabled = self.loading || !self.rpc_available(cx);
-        let later = settings_button(
-            p,
-            "sync-everything-else-later",
-            "Not now",
-            None,
-            ButtonVariant::Outline,
-            disabled,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.call(
-                    "/api/answerSettingsSyncOffer",
-                    json!({ "accept": false, "offer": "everythingElse" }),
-                    cx,
-                )
-            },
-            cx,
-        );
-        let see = settings_button(
-            p,
-            "sync-everything-else-see",
-            "See what changes",
-            None,
-            ButtonVariant::Default,
-            disabled,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.ask_first(Ask::Switches(vec!["syncEverythingElse"]), cx)
-            },
-            cx,
-        );
-        let row = setting_row(
-            p,
-            "syncOfferEverythingElse",
-            RowSpec::new("Set everything else once too"),
-            None,
-            h_flex()
-                .gap(px(8.0))
-                .child(later)
-                .child(see)
-                .into_any_element(),
-            cx,
-        );
-        settings_section(
-            p,
-            "New: Everything else",
-            Some(tr_args(
-                "How chats look, the sidebar, the terminal, the browser and more were set on each computer by hand. Your other computers can use {computer}'s now.",
-                &[("computer", &main)],
-            ).to_string().into()),
-            None,
-            vec![row],
-        )
-    }
-
-    pub(super) fn render_turn_on_dialog(
+    /// The confirm, while it is asked.
+    fn render_turn_on_dialog(
         &mut self,
         p: &SettingsPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let pending = self.turn_on.pending.as_ref()?;
+        let focus = self.question().focus.clone();
+        if std::mem::take(&mut self.question().pending.as_mut()?.opening) {
+            focus.focus(window, cx);
+        }
+        let pending = self.question().pending.as_ref()?;
         let p = &p.nested_dialog();
         let main = super::short_id(&text(&pending.answer["main"], "name"));
         let categories = list(&pending.answer, "categories");
@@ -340,6 +297,11 @@ impl SyncTab {
             .iter()
             .filter(|category| flag(category, "merged"))
             .collect();
+        // The main computer is known, but it hasn't said yet what it has for one of these.
+        let main_silent = main_known
+            && categories
+                .iter()
+                .any(|category| category["mainKnown"] == json!(false));
         let first = if !main_known {
             tr_args(
                 "Your other computers and phones will use {computer}'s settings for what syncs.",
@@ -347,7 +309,7 @@ impl SyncTab {
             )
         } else {
             match count {
-                0 if !merged.is_empty() => String::new(),
+                0 if main_silent || !merged.is_empty() => String::new(),
                 0 => tr("Nothing changes on the computers Ghostex knows about.").into(),
                 1 => tr_args(
                     "1 setting on {computer} changes.",
@@ -402,6 +364,11 @@ impl SyncTab {
                 "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.",
                 &[("computer", &main)],
             ).to_string()));
+        } else if main_silent {
+            body.push(muted(tr_args(
+                "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.",
+                &[("computer", &main)],
+            ).to_string()));
         } else if !unknown.is_empty() {
             body.push(muted(tr_args(
                 "Not known yet for {computers}: an older Ghostex, or not on lately. Update Ghostex there first to see what changes.",
@@ -454,7 +421,7 @@ impl SyncTab {
                         false,
                         None,
                         move |page: &mut Self, next, _window, cx| {
-                            if let Some(pending) = page.turn_on.pending.as_mut() {
+                            if let Some(pending) = page.question().pending.as_mut() {
                                 if next {
                                     pending.chosen.insert(toggled.clone());
                                 } else {
@@ -493,7 +460,7 @@ impl SyncTab {
                         false,
                         None,
                         |page: &mut Self, _window, cx| {
-                            if let Some(pending) = page.turn_on.pending.as_mut() {
+                            if let Some(pending) = page.question().pending.as_mut() {
                                 pending.show_list = !pending.show_list;
                             }
                             cx.notify();
@@ -564,7 +531,6 @@ impl SyncTab {
             |page: &mut Self, _window, cx| page.do_what_was_asked(cx),
             cx,
         );
-        let focus = self.turn_on.focus.clone();
         Some(settings_dialog(
             p,
             SettingsDialogSpec::new("sync-turn-on-dialog", title)
@@ -581,6 +547,97 @@ impl SyncTab {
             window,
             cx,
         ))
+    }
+}
+
+impl AsksFirst for SyncTab {
+    fn store(&self) -> Option<Entity<SettingsStore>> {
+        Some(self.store.clone())
+    }
+
+    fn question(&mut self) -> &mut TurnOnState {
+        &mut self.turn_on
+    }
+
+    fn reading(&mut self, reading: bool) {
+        self.loading = reading;
+    }
+
+    fn failed(&mut self, error: String, _cx: &mut Context<Self>) {
+        self.error = Some(error);
+    }
+
+    fn save(&mut self, path: &'static str, params: Value, cx: &mut Context<Self>) {
+        self.call(path, params, cx);
+    }
+}
+
+impl SyncTab {
+    /// The card that offers Everything else to a main computer whose other computers have settings
+    /// of their own (the "Set things once" card offers it with the rest).
+    pub(super) fn everything_else_offer(
+        &mut self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let status = self.status.clone()?;
+        if !flag(&status, "offerEverythingElse") {
+            return None;
+        }
+        let main = primary_name(Some(&status))?;
+        let disabled = self.loading || !self.rpc_available(cx);
+        let later = settings_button(
+            p,
+            "sync-everything-else-later",
+            "Not now",
+            None,
+            ButtonVariant::Outline,
+            disabled,
+            None,
+            |page: &mut Self, _window, cx| {
+                page.call(
+                    "/api/answerSettingsSyncOffer",
+                    json!({ "accept": false, "offer": "everythingElse" }),
+                    cx,
+                )
+            },
+            cx,
+        );
+        let see = settings_button(
+            p,
+            "sync-everything-else-see",
+            "See what changes",
+            None,
+            ButtonVariant::Default,
+            disabled,
+            None,
+            |page: &mut Self, _window, cx| {
+                page.ask_first(Ask::Switches(vec!["syncEverythingElse"]), cx)
+            },
+            cx,
+        );
+        let row = setting_row(
+            p,
+            "syncOfferEverythingElse",
+            RowSpec::new("Set everything else once too"),
+            None,
+            h_flex()
+                .gap(px(8.0))
+                .child(later)
+                .child(see)
+                .into_any_element(),
+            cx,
+        );
+        settings_section(
+            p,
+            "New: Everything else",
+            Some(tr_args(
+                "How chats look, the sidebar, the terminal, the browser and more were set on each computer by hand. Your other computers can use {computer}'s now.",
+                &[("computer", &main)],
+            ).to_string().into()),
+            None,
+            vec![row],
+        )
     }
 }
 

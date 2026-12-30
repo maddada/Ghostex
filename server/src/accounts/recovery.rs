@@ -557,6 +557,9 @@ pub(crate) fn collect(
                     == Some(true)
             })
         })
+        && !targets
+            .iter()
+            .any(super::login_expired::holds_login_expired)
     {
         return Ok(plans);
     }
@@ -905,6 +908,16 @@ pub(crate) fn plan_session(
             }
             let row = repo.get_session(pid, sid)?.unwrap_or(row);
             save(state, repo, &row, recovery)?;
+        } else if old["lifecycleState"].as_str() == Some("sleeping")
+            && super::login_expired::holds_login_expired(old)
+        {
+            if let Some(provider) = repo
+                .get_project(pid)?
+                .and_then(|project| launch::provider(&project, old))
+            {
+                let _ =
+                    super::login_expired::release_hold_if_proven(state, db, repo, old, provider)?;
+            }
         } else if old["lifecycleState"].as_str() == Some("sleeping") && super::asleep::waits(old) {
             let Some(project) = repo.get_project(pid)? else {
                 return Ok(None);
@@ -928,6 +941,12 @@ pub(crate) fn plan_session(
     }
     // Ahead of the Continue automatically check: a disabled login is marked out of automatic switching whatever this session's policy says.
     if super::disabled::recover(state, db, repo, registry, snapshot, &project, old, provider)? {
+        return Ok(None);
+    }
+    // Free a chat held on an expired login once that login is proven to work again, even if its
+    // card is gone, Continue automatically was turned off since, or the screen has not been read
+    // yet after a restart.
+    if super::login_expired::release_hold_if_proven(state, db, repo, old, provider)? {
         return Ok(None);
     }
     let policy = launch::effective_policy(registry, provider, old);
@@ -2237,7 +2256,10 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             &plan.session,
             prompt,
             &sender,
-            false,
+            crate::session_chat_queue::SessionChatQueueDeliveryOptions {
+                hold_when_composer_missing: false,
+                allow_paused: false,
+            },
         )
         .await
         .and_then(|d| {

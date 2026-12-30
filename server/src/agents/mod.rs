@@ -36,6 +36,7 @@ mod lean_text_job;
 mod marked_handovers;
 mod no_conversation;
 pub(crate) mod opencode_session_id;
+pub(crate) mod own_terminal;
 pub(crate) mod permission_level;
 pub(crate) mod pi_session_id;
 pub(crate) mod picture_rule;

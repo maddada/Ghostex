@@ -22,6 +22,7 @@ mod codex_hooks_review;
 mod decoders;
 mod omp_input_rows;
 pub(crate) mod omp_tool_approval;
+mod pictures;
 mod prompt_state;
 mod question_rows;
 mod readers;

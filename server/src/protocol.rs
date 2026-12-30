@@ -403,6 +403,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/answerSettingsSyncOffer"
         | "/api/previewSettingsSync"
         | "/api/turnOnSettingsSync"
+        | "/api/stopSettingsSync"
         | "/api/restoreSettingsSyncBackup" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
@@ -516,6 +517,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/unpackChatMove"
         | "/api/finishChatMove"
         | "/api/cancelChatMove"
+        | "/api/coordinatorMove"
         | "/api/moveDraftSession"
         // CDXC:AgentBox 2026-10-01 WHY: same reasoning as switchDraftAgent above; where a draft
         // runs is decided by the daemon that owns the row and runs its CLI.
@@ -1257,6 +1259,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/sessionNeedsYou" => full_local(path),
         // What agents changed in Ghostex, with undo, and the things they may change (agent_controls/).
         crate::agent_controls::AGENT_CONTROLS_ENDPOINT => full_local(path),
+        // "Enable leads for this project"; agents/lead_links/project_switch.rs checks the caller.
+        crate::agents::lead_links::PROJECT_LEADS_ENDPOINT => full_local(path),
         "/api/agentReminders" => full_local(path),
         // `ghostex automation-fire` (automations/events.rs): a script, CI step or agent on this
         // computer fires an automation's event trigger.
