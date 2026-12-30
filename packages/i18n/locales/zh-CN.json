@@ -564,6 +564,7 @@
  "Always ask before posting release notes.": "发布版本说明前一定要先问我。",
  "Always protected: Ghostex wire framing (<ghostex-system>, <ghostex-page-answers>, sender headers) and phone compatibility (11.2.1+) stay active in every mode.": "始终受保护：Ghostex 通信标记（<ghostex-system>、<ghostex-page-answers>、发送者标头）和手机兼容性（11.2.1+）在所有模式下都保持有效。",
  "Always show new session on headers": "始终在标题上显示新建会话",
+ "Always use this view": "始终使用此视图",
  "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.": "“始终”、“仅在我离开时”或“从不”，适用于这台电脑和每台已共享智能体的已连接电脑。当你正在使用设为“仅在我离开时”的电脑时，那里只能启动阅读和写作类工作，已在运行的工作会减慢。",
  "Always: docs, artifacts, ai, tmp": "始终包含：docs、artifacts、ai、tmp",
  "Amp CLI": "Amp CLI",

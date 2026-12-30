@@ -26,9 +26,8 @@ const BUILD_HELP: &str = "Usage: ghostex visual build <spec.json> [--out page.ht
 Writes a Live page from a short JSON spec: a working example the reader tries
 (`example`: its html, named screens and script), option cards with Pick buttons,
 a Recommended ribbon, each question right under its cards, report text and cards.
-Then check it and publish it:
+Then publish it (`ghostex show` checks it first and says what to fix):
 
-  ghostex visual check page.html
   ghostex show page.html
 
 --out      Where to write the page (default: the spec's path with .html).
@@ -206,7 +205,7 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
         println!("{note}");
     }
     println!(
-        "Next: ghostex visual check {0}, then ghostex show {0}",
+        "Next: ghostex show {0} (it checks the page before it publishes it)",
         shell_word(&out.display().to_string())
     );
     Ok(())
