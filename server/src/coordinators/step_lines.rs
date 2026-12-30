@@ -109,11 +109,7 @@ fn write_pending(
             .map_err(sql_error)?;
         return Ok(());
     }
-    write_metadata(
-        db,
-        &pending_key(key),
-        &json!({ "projectId": key.0, "sessionId": key.1, "rows": rows }),
-    )
+    write_metadata(db, &pending_key(key), &json!({ "rows": rows }))
 }
 
 fn at_ms(at: &str) -> Option<i64> {
@@ -337,8 +333,16 @@ pub(crate) fn write_due_lines(db: &Connection) {
     let Ok(waiting) = waiting(db) else {
         return;
     };
+    // The old computer lets a coordinator go only while it is as it was packed (coordinator_move/),
+    // so its lines wait and are written where it goes.
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return;
+    };
     let now = now_ms();
     for (key, rows) in waiting {
+        if on_their_way.contains(&key) {
+            continue;
+        }
         if next_line(&rows, &read_shown(db, &key), now).is_none() {
             continue;
         }
@@ -389,22 +393,24 @@ fn without_delivered(db: &Connection, key: &SessionKey, mut rows: Vec<Pending>) 
 
 fn waiting(db: &Connection) -> Result<Vec<(SessionKey, Vec<Pending>)>, DomainStateError> {
     let mut statement = db
-        .prepare_cached("SELECT value FROM metadata WHERE key >= ?1 AND key < ?2")
+        .prepare_cached("SELECT key, value FROM metadata WHERE key >= ?1 AND key < ?2")
         .map_err(sql_error)?;
     let rows = statement
         .query_map(params![PENDING_PREFIX, PENDING_END], |row| {
-            row.get::<_, String>(0)
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(sql_error)?;
     Ok(rows
         .flatten()
-        .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter_map(|value| {
-            let key = (
-                value["projectId"].as_str()?.to_string(),
-                value["sessionId"].as_str()?.to_string(),
-            );
-            Some((key, list(&value, "rows")))
+        .filter_map(|(key, text)| {
+            // Whose they are says the key alone: the row can come from another computer, where the
+            // coordinator had another chat (coordinator_move/records.rs).
+            let (project, session) = key.strip_prefix(PENDING_PREFIX)?.split_once('/')?;
+            let value: Value = serde_json::from_str(&text).ok()?;
+            Some((
+                (project.to_string(), session.to_string()),
+                list(&value, "rows"),
+            ))
         })
         .collect())
 }
@@ -426,23 +432,21 @@ pub(super) fn lines_value(db: &Connection, key: &SessionKey) -> Value {
         .collect()
 }
 
-/// Takes the lines along when a coordinator goes on in another session.
+/// Takes the lines along when a coordinator goes on in another session, those that wait too. What
+/// that session has already stays.
 pub(super) fn move_lines(
     db: &Connection,
     from: &SessionKey,
     to: &SessionKey,
 ) -> Result<(), DomainStateError> {
     in_write_transaction(db, |db| {
-        let shown = read_metadata(db, &shown_key(from))?;
-        if shown.get("lines").is_none() || !read_shown(db, to).is_empty() {
-            return Ok(());
+        for key_of in [shown_key, pending_key] {
+            db.execute(
+                "UPDATE OR IGNORE metadata SET key = ?2 WHERE key = ?1",
+                [key_of(from), key_of(to)],
+            )
+            .map_err(sql_error)?;
         }
-        write_metadata(db, &shown_key(to), &shown)?;
-        db.execute(
-            "DELETE FROM metadata WHERE key IN (?1, ?2)",
-            [shown_key(from), pending_key(from)],
-        )
-        .map_err(sql_error)?;
         Ok(())
     })
 }
@@ -541,5 +545,28 @@ mod tests {
         ] {
             assert_eq!(plain_words(shorthand), "", "{shorthand}");
         }
+    }
+
+    #[test]
+    fn a_line_that_waits_goes_along_into_another_session() {
+        let mut db = Connection::open_in_memory().expect("db");
+        crate::storage::run_gxserver_migrations(&mut db).expect("migrations");
+        let key = |id: &str| -> SessionKey { ("P1".to_string(), id.to_string()) };
+        let (from, to) = (key("G1"), key("G2"));
+        let waits = vec![row(Kind::Result, "W1", "It is green.", 9)];
+        write_pending(&db, &from, &waits).expect("waits");
+
+        move_lines(&db, &from, &to).expect("moved");
+        assert_eq!(
+            waiting(&db).expect("waiting"),
+            [(to.clone(), waits.clone())]
+        );
+
+        // What the other session has already stays.
+        write_pending(&db, &from, &[]).expect("none");
+        let other = vec![row(Kind::Result, "W2", "It is blue.", 10)];
+        write_pending(&db, &from, &other).expect("waits");
+        move_lines(&db, &from, &to).expect("moved");
+        assert!(waiting(&db).expect("waiting").contains(&(to, waits)));
     }
 }
