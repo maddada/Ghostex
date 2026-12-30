@@ -309,22 +309,39 @@ impl InboxPage {
     }
 
     /// Makes the browser on the next turn of the loop, for whatever page is asked for by then.
-    fn make_live_page(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// On cold start (for example when reopening a Live page right after a restart), CEF may still
+    /// be initializing: request the runtime and wait for `context_initialized()` instead of
+    /// permanently latching `failed = true`.
+    fn make_live_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let live = &mut self.run_view.live;
         if live.failed || live.making {
             return;
         }
-        let Ok(parent) = cef_parent_native_view(window) else {
+        if cef_parent_native_view(window).is_err() {
             return;
-        };
+        }
         live.making = true;
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
+            if !crate::cef::context_initialized() && !crate::cef::init_permanently_failed() {
+                crate::cef::request_runtime();
+                while !crate::cef::context_initialized() && !crate::cef::init_permanently_failed() {
+                    if this.upgrade().is_none() {
+                        return;
+                    }
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(50))
+                        .await;
+                }
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
                 let live = &mut this.run_view.live;
                 live.making = false;
                 if live.hidden || live.view.load.is_empty() || live.view.surface.is_some() {
                     return;
                 }
+                let Ok(parent) = cef_parent_native_view(window) else {
+                    return;
+                };
                 let mut view = std::mem::take(&mut live.view);
                 let made = this.make_page_browser(&mut view, parent, cx);
                 this.run_view.live.view = view;

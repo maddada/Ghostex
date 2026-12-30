@@ -1,6 +1,9 @@
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicI64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
 
@@ -67,6 +70,21 @@ struct DeliveryPing {
     tag: String,
 }
 
+/// Strictly increasing wall-clock milliseconds so two Sends made in the same millisecond (or across
+/// a small clock step back) still keep the order they were made in.
+fn next_sent_at_ms() -> i64 {
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut last = LAST.load(Ordering::Relaxed);
+    loop {
+        let next = now.max(last.saturating_add(1));
+        match LAST.compare_exchange_weak(last, next, Ordering::AcqRel, Ordering::Relaxed) {
+            Ok(_) => return next,
+            Err(seen) => last = seen,
+        }
+    }
+}
+
 impl Delivery {
     pub fn new(message: String, as_user: bool) -> Self {
         Self {
@@ -83,7 +101,7 @@ impl Delivery {
             change_id: None,
             request: String::new(),
             words: serde_json::Map::new(),
-            sent_at_ms: chrono::Utc::now().timestamp_millis(),
+            sent_at_ms: next_sent_at_ms(),
             delivered: false,
         }
     }
@@ -1137,7 +1155,7 @@ pub(crate) async fn retry(state: Arc<AppState>, id: String, key: String) -> (Sta
             }
             job.attempts = 0;
             job.next_at = 0;
-            job.sent_at_ms = chrono::Utc::now().timestamp_millis();
+            job.sent_at_ms = next_sent_at_ms();
             job.notice_raised = false;
             ping = job.ping.take();
             true
@@ -1291,5 +1309,13 @@ mod order_tests {
         drop(Active(job.clone()));
         assert!(!holds_up(&job));
         assert!(!line().lock().unwrap().contains_key(&job));
+    }
+
+    /// Two Sends made in the same millisecond still keep their order.
+    #[test]
+    fn two_deliveries_made_together_get_increasing_sent_times() {
+        let first = Delivery::new("a".into(), true);
+        let second = Delivery::new("b".into(), true);
+        assert!(first.sent_at_ms < second.sent_at_ms);
     }
 }
