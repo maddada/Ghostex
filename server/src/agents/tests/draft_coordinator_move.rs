@@ -8,7 +8,7 @@ use crate::coordinators::{
 };
 use crate::domain::DomainRepository;
 use crate::zmx::ZmxServerContext;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 
 fn make_two_projects(
     repository: &DomainRepository<'_>,

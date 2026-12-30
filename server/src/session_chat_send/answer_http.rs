@@ -1875,9 +1875,15 @@ async fn answer_session_chat_prompt(
                     },
                 ]
             } else if approval_send.is_empty() {
-                vec![crate::session_chat_send::SessionChatSendStep::Write(
-                    crate::session_chat_send::SESSION_CHAT_INTERRUPT.to_string(),
-                )]
+                let escape = crate::session_chat_send::SESSION_CHAT_INTERRUPT;
+                (!omp)
+                    .then(|| approval_key_steps(&target, escape, verified.as_ref()))
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        vec![crate::session_chat_send::SessionChatSendStep::Write(
+                            escape.to_string(),
+                        )]
+                    })
             } else if omp {
                 // OMP reads a typed "1" as the start of a "deny and send" message, so a notice's
                 // Allow is the Approve row of the dialog it shows now (`detect_omp_permission_picker`).
@@ -1916,9 +1922,11 @@ async fn answer_session_chat_prompt(
                     Err(error) => return domain_error_response(endpoint_path, request_id, error),
                 }
             } else {
-                vec![crate::session_chat_send::SessionChatSendStep::Write(
-                    approval_send.to_string(),
-                )]
+                approval_key_steps(&target, approval_send, verified.as_ref()).unwrap_or_else(|| {
+                    vec![crate::session_chat_send::SessionChatSendStep::Write(
+                        approval_send.to_string(),
+                    )]
+                })
             }
         }
         "question" => {
@@ -2678,7 +2686,11 @@ async fn answer_session_chat_prompt(
                 }
                 Vec::new()
             } else {
-                crate::session_chat_send::build_terminal_picker_answer_steps(&answer_key)
+                (verified.as_ref())
+                    .and_then(|notice| approval_key_steps(&target, &answer_key, Some(notice)))
+                    .unwrap_or_else(|| {
+                        crate::session_chat_send::build_terminal_picker_answer_steps(&answer_key)
+                    })
             }
         }
         _ => {
