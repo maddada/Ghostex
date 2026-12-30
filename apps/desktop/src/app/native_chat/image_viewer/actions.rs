@@ -120,8 +120,10 @@ impl NativeChatView {
 
     pub(super) fn save_viewer_image(&mut self, cx: &mut Context<Self>) {
         if let Some(image) = self.image_viewer_current() {
+            // The second press cancels, so nothing was saved.
+            let cancels = self.picture_downloading(&image);
             self.download_picture(&image, cx);
-            self.note_image_viewer_action("Downloading", cx);
+            self.note_image_viewer_action(if cancels { "" } else { "Downloading" }, cx);
         }
     }
 }
@@ -164,7 +166,12 @@ impl ImageViewerWindow {
             rows.push(json!({"label":"Open Image Location","iconPath":"titlebar/folder-open.svg","command":command("locateFile")}));
         }
         rows.push(json!({"separator":true}));
-        rows.push(json!({"label":ghostex_i18n::tr("Download"),"iconPath":"titlebar/download.svg","command":command("saveImage")}));
+        let download = {
+            let chat = self.chat.read(cx);
+            let current = chat.image_viewer_current().unwrap_or_default();
+            (chat.picture_download_label(&current))()
+        };
+        rows.push(json!({"label":download,"iconPath":"titlebar/download.svg","command":command("saveImage")}));
         if self.chat.read(cx).picture_markup_available() {
             rows.push(json!({"label":"Mark Up","iconPath":"titlebar/pencil.svg","command":command("markUp")}));
         }

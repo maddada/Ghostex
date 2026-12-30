@@ -67,6 +67,9 @@ Release options:
   --build-only                           start only: build and upload 3-day Actions artifacts, publish
                                          nothing anywhere (no tag, no release, no component uploads,
                                          no Sparkle/store/Homebrew updates); an existing tag is allowed.
+  --hold-publish                         start only: build and sign the real release, publish no stage;
+                                         after the looks, publish <version> --source-run-id <id> sends
+                                         out exactly those files
 
 Planning options (scope flags express intent; the plan decides build/reuse/skip):
   --force-all                            Rebuild every in-scope product, ignoring verified reuse
@@ -87,6 +90,7 @@ function parseArgs(argv) {
   const options = {
     android: !amendDefaults,
     buildOnly: false,
+    holdPublish: false,
     dryRun: false,
     forceAll: false,
     forceProducts: '',
@@ -248,6 +252,7 @@ function parseArgs(argv) {
     else if (arg === '--prerelease') options.prerelease = true;
     else if (arg === '--dry-run') options.dryRun = true;
     else if (arg === '--build-only') options.buildOnly = true;
+    else if (arg === '--hold-publish') options.holdPublish = true;
     else if (arg === '--skip-local-tests') options.skipLocalTests = true;
     else if (arg === '--force-all') options.forceAll = true;
     else if (arg === '--force') {
@@ -271,6 +276,10 @@ function parseArgs(argv) {
   }
   if (options.stage && command !== 'publish') throw new Error('--stage is only valid with publish');
   if (options.buildOnly && command !== 'start') throw new Error('--build-only is only valid with start');
+  if (options.holdPublish && command !== 'start') throw new Error('--hold-publish is only valid with start');
+  if (options.holdPublish && options.buildOnly) {
+    throw new Error('--hold-publish builds a run that is published later; a --build-only run never can be');
+  }
   if (options.stage && !PUBLISH_STAGE_NAMES.includes(options.stage)) {
     throw new Error(`--stage must be one of ${PUBLISH_STAGE_NAMES.join(', ')}`);
   }
@@ -669,6 +678,7 @@ if (command === 'start') {
     {
       android: options.android,
       build_only: options.buildOnly,
+      hold_publish: options.holdPublish,
       force_all: options.forceAll,
       force_products: options.forceProducts,
       reuse_from_run_id: options.reuseFromRunId,

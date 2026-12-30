@@ -1066,6 +1066,60 @@ fn is_quiet_ack_text(text: &str) -> bool {
     matches!(trimmed.as_str(), "ok" | "okay" | "noted" | "got it")
 }
 
+/// Whom the agent's next words answer, as the rows are walked: the user, or only an internal wake
+/// (a thread's report).
+///
+/// CDXC:SessionChat 2026-12-29 WHY: the newest user row alone decided this, so a report delivered while the agent worked on the user's own message took that turn over: on Coordinator v2 the answer then folded as narration of the report (SAF-4), and the user saw "3 reports" under their message and no reply. The user's message is owed a reply until a turn ends with one in view, whatever arrives meanwhile (a real reply is never hidden, the 2026-11-18 decision in `session/appended_notes.rs`); what answers a report alone folds as before.
+#[derive(Default)]
+struct Answering {
+    /// The newest user row is an internal wake.
+    wake: bool,
+    /// The user's newest message has no reply yet.
+    owed: bool,
+}
+
+impl Answering {
+    /// Takes in a row that is not the agent's: a message, or a marker.
+    fn message(&mut self, row: &Value, inputs: &Inputs) {
+        if !inputs.coordinator {
+            return;
+        }
+        let suppressed = &row["suppressed"];
+        // No reply is coming: the user stopped the turn, a command printed its own answer, or a
+        // hook refused the message.
+        if suppressed["divider"] == true
+            || matches!(suppressed["subject"].as_str(), Some("command" | "hook"))
+        {
+            self.owed = false;
+        }
+        if row["role"] == "user" {
+            self.wake = is_internal_coordinator_wake(row, inputs);
+            self.owed |= !self.wake && suppressed.is_null() && awaits_a_reply(row);
+        }
+    }
+
+    /// Takes in a finished turn's end. Words the agent worked on after are not its reply: a report
+    /// cut the turn there, and the reply is still to come.
+    fn turn_ended(&mut self, replied: bool, worked_on: bool) {
+        self.owed &= !replied || worked_on;
+    }
+
+    /// Whether `row`, the agent's, answers a report alone and says nothing the user has to read.
+    fn folds(&self, row: &Value, inputs: &Inputs) -> bool {
+        !self.owed && is_quiet_coordinator_ack(row, inputs, self.wake)
+    }
+}
+
+/// Whether the agent answers `row`, which the chat draws as the user's message: not `/compact` or
+/// a `!` command, which the agent's program runs by itself, nor a reminder the agent set.
+fn awaits_a_reply(row: &Value) -> bool {
+    row["shellCommand"] != true
+        && !row["text"].as_str().is_some_and(|text| {
+            (text.starts_with('/') && super::noise::is_compaction_user_text(text))
+                || super::internal_wake::is_reminder(text)
+        })
+}
+
 /// Whether `row` is an assistant message that carries only a quiet acknowledgement (`ok`/`noted`)
 /// or (on Coordinator v2, SAF-4) plain internal-wake narration with no visible cards, waits,
 /// questions, pages, images, plans, or failed sends.
@@ -1318,17 +1372,16 @@ impl Counts {
         workflows: &[Value],
         sent: &[Value],
         reply: Option<&crate::document::ProjectedMessage>,
+        worked_on: bool,
         inputs: &Inputs,
-        after_internal_wake: &mut bool,
+        answering: &mut Answering,
     ) -> Option<QuietTurnTail> {
         let mut kept = Vec::new();
         for row in artifacts {
             if is_report(row) {
                 self.reports += 1;
             }
-            if row["role"] == "user" {
-                *after_internal_wake = is_internal_coordinator_wake(row, inputs);
-            }
+            answering.message(row, inputs);
             self.sent += sent_count(list(row, "sentMessages"));
             if reads(row, inputs) {
                 if let Some(id) = row["id"].as_str() {
@@ -1341,8 +1394,8 @@ impl Counts {
         if let Some(reply) = reply {
             self.sent += sent_count(list(reply, "sentMessages"));
         }
-        let reply_visible =
-            reply.is_some_and(|row| !is_quiet_coordinator_ack(row, inputs, *after_internal_wake));
+        let reply_visible = reply.is_some_and(|row| !answering.folds(row, inputs));
+        answering.turn_ended(reply.is_some(), worked_on);
         let tail = QuietTurnTail {
             turn,
             artifacts: kept,
@@ -1382,14 +1435,12 @@ fn place(
     item: &TranscriptItem,
     counts: &mut Counts,
     inputs: &Inputs,
-    after_internal_wake: &mut bool,
+    answering: &mut Answering,
 ) -> Place {
     match item {
         TranscriptItem::Message { message } => {
-            if message["role"] == "user" {
-                *after_internal_wake = is_internal_coordinator_wake(message, inputs);
-            }
-            if is_quiet_coordinator_ack(message, inputs, *after_internal_wake) {
+            answering.message(message, inputs);
+            if answering.folds(message, inputs) {
                 counts.row(message);
                 return Place::Folds;
             }
@@ -1420,8 +1471,9 @@ fn place(
                 workflows,
                 sent_messages,
                 final_message.as_ref(),
+                tally.worked_on,
                 inputs,
-                after_internal_wake,
+                answering,
             ) {
                 Some(tail) => Place::Ends(vec![tail]),
                 None => Place::Folds,
@@ -1446,8 +1498,9 @@ fn place(
                         &turn.workflows,
                         &turn.sent_messages,
                         turn.final_message.as_ref(),
+                        turn.worked_on,
                         inputs,
-                        after_internal_wake,
+                        answering,
                     )
                 })
                 .collect();
@@ -1505,7 +1558,7 @@ fn stretches<'a>(
     let mut length = 0usize;
     let mut turn_rows: Vec<TurnRow> = Vec::new();
     let mut all_items: Vec<&'a TranscriptItem> = Vec::new();
-    let mut after_internal_wake = false;
+    let mut answering = Answering::default();
     for (at, item) in items.enumerate() {
         length = at + 1;
         all_items.push(item);
@@ -1519,7 +1572,7 @@ fn stretches<'a>(
             .as_mut()
             .map(|open| std::mem::take(&mut open.counts))
             .unwrap_or_default();
-        let placed = place(item, &mut counts, inputs, &mut after_internal_wake);
+        let placed = place(item, &mut counts, inputs, &mut answering);
         match placed {
             Place::Reads => {
                 if let Some(Open { start, key, .. }) = open.take() {

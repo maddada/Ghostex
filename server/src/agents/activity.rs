@@ -127,7 +127,12 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
         quiet_viewed_turn_end(&current, &mut update, client_presence);
     }
+    // The user's own opening of a working chat is final.
+    if read_text(params, "event").as_deref() != Some("acknowledge") {
+        crate::coordinators::keep_answer_unread(&current, &mut update, client_presence);
+    }
     let mut runtime_settings = object_field(&current, "runtimeSettings");
+    crate::coordinators::follow_unread_answer(&mut runtime_settings, &update);
     if compaction_turn_end {
         super::idle_compaction::forget_compaction_turn(&mut runtime_settings);
     }
@@ -463,6 +468,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
                 quiet_viewed_turn_end(&session, &mut update, client_presence);
             }
+            crate::coordinators::keep_answer_unread(&session, &mut update, client_presence);
             let next_activity_name = update
                 .activity
                 .get("activity")
@@ -473,6 +479,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             let activity_changed = should_persist_activity_update(&session, &update);
             if activity_changed {
                 let mut runtime_settings = object_field(&session, "runtimeSettings");
+                crate::coordinators::follow_unread_answer(&mut runtime_settings, &update);
                 runtime_settings.insert("agentActivity".to_string(), update.activity.clone());
                 if compaction_turn_end {
                     super::idle_compaction::forget_compaction_turn(&mut runtime_settings);

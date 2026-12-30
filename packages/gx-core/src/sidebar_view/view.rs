@@ -308,6 +308,18 @@ impl GroupView {
     pub fn is_folded(&self) -> bool {
         self.core.collapsed || self.nothing_to_unfold
     }
+
+    /// Whether the group folds and unfolds, so Collapse All and Expand Previous can act on it.
+    ///
+    /// CDXC:Sidebar 2026-12-30 WHY:
+    /// Ghostex AI's group is in every list and never folds. Counted, it read as open for ever: with
+    /// every project folded by hand the button still said Collapse All and never opened them, and a
+    /// Space holding only Ghostex AI had a lit button that did nothing. The menu's cache asks this
+    /// too (gx_store/sidebar_snapshot.rs), or it would keep a row with the old icon.
+    pub fn can_fold(&self) -> bool {
+        let is_home = (self.core.project_context.as_ref()).is_some_and(|project| project.is_home);
+        !self.nothing_to_unfold && !is_home
+    }
 }
 
 /// The facts a Space decides a group's visibility from (`space_claims_project`).

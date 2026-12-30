@@ -320,18 +320,17 @@ impl GhostexGpuiApp {
 
     /// CDXC:Sidebar 2026-09-21 DECISION:
     /// User: the sidebar menu drops down from its trigger button rather than opening where the pointer was: its right edge lines up with the button's right edge, and it sits below the button with a gap (4px since 2026-09-25, `HEADER_MENU_TRIGGER_GAP`). Clicking the button again closes it.
-    /// The More menu as it opens now: its Collapse All row says what the next press does to the
-    /// Unified groups, which fold without the menu being rebuilt, and the rows that have another
-    /// place on screen or are switched off are left out.
+    /// The More menu as it opens now: the rows that have another place on screen or are switched off
+    /// are left out.
     ///
     /// CDXC:Sidebar 2026-11-11 DECISION:
-    /// User (main menu page, Q2502): Add Project leaves the menu, since its button sits in the top row beside the menu, and comes back as the menu's first row while the sidebar is too narrow for that button (`add_project_in_row` is the top row's own answer, `top_row_fit`). A row that opens one of the app's panels (Ask Ghostex AI; Extensions, Dev servers and Resources moved to the rail's ⋯ on 2026-12-19) is listed only while that panel is offered (its Settings switch: titlebar/menu_panels.rs), as they were in the three-dots menu; the menu itself is built without those switches, so they are asked here, when it opens.
+    /// User (main menu page, Q2502), of a button in the top row beside the menu: the menu has its row only while the sidebar is too narrow for that button. Since 2026-12-30 the button is Collapse All, no longer Add Project (fold_all.rs; `fold_all_in_row` is the top row's own answer, `top_row_fit`). A row that opens one of the app's panels (Ask Ghostex AI; Extensions, Dev servers and Resources moved to the rail's ⋯ on 2026-12-19) is listed only while that panel is offered (its Settings switch: titlebar/menu_panels.rs), as they were in the three-dots menu; the menu itself is built without those switches, so they are asked here, when it opens.
     /// The Commands row carries its hotkey (`commands_shortcut`, as the settings have it now) as
     /// its hint.
     pub(crate) fn native_sidebar_more_menu_now(
         &self,
         items: &Value,
-        add_project_in_row: bool,
+        fold_all_in_row: bool,
         commands_shortcut: Option<&str>,
         cx: &gpui::App,
     ) -> Value {
@@ -375,12 +374,7 @@ impl GhostexGpuiApp {
                             .as_str()
                             .is_some_and(|panel| self.sidebar_menu_panel_offered(panel)))
             };
-            if add_project_in_row {
-                rows.retain(|row| {
-                    row["command"]["type"] != "sidebarAction"
-                        || row["command"]["action"] != ghostex_gx_core::ADD_PROJECT_ACTION
-                });
-            }
+            self.settle_collapse_all_menu_row(rows, fold_all_in_row);
             for row in rows.iter_mut() {
                 if let Some(children) = row.get_mut("children").and_then(Value::as_array_mut) {
                     let listed = children.len();
@@ -397,22 +391,6 @@ impl GhostexGpuiApp {
                     .is_none_or(|children| !children.is_empty())
             });
             trim_menu_separators(rows);
-        }
-        let all_folded = self.native_sidebar.unified.as_ref().is_some_and(|unified| {
-            let saved = &self.gx_store.unified_sidebar.saved;
-            !unified.groups.is_empty()
-                && unified
-                    .groups
-                    .iter()
-                    .all(|group| saved.folded_groups.contains(&group.repo_key))
-        });
-        if all_folded && let Some(rows) = items.as_array_mut() {
-            for row in rows {
-                if row["command"]["action"] == ghostex_gx_core::UNIFIED_TOGGLE_GROUPS_ACTION {
-                    row["label"] = Value::from("Expand All");
-                    row["icon"] = Value::from(ghostex_gx_core::EXPAND_ALL_ICON);
-                }
-            }
         }
         // CDXC:Sidebar 2026-11-22 DECISION:
         // User: "Don't show links here, only in the 3 dots in the rail." Custom links and Add link…
