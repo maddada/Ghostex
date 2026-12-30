@@ -249,7 +249,7 @@ impl GhostexGpuiApp {
 }
 
 /// The picture format a Files image is drawn as, by its extension.
-fn docs_image_format(path: &str) -> gpui::ImageFormat {
+pub(super) fn docs_image_format(path: &str) -> gpui::ImageFormat {
     match path
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())

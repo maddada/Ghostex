@@ -9,6 +9,8 @@
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
 - **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
 - **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
+- **A click anywhere closes a picture you opened large.** The mouse wheel or a pinch zooms to where you point, up to 20 times the picture's real size, and dragging moves it. In a Live page, X and Escape close the picture or film first, and the page stays open with everything you picked and typed.
+- **Go through pictures without closing them.** With more than one, small pictures stand at the bottom of the large view, and arrows show while you move the mouse. A sideways swipe or drag goes to the next one too. It works the same in chats and Live pages, and in Files with all pictures of the folder.
 
 ### 🌊 Ghostex Flow
 

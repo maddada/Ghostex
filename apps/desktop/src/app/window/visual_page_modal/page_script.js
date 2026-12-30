@@ -2,9 +2,12 @@
 // each document the window loads). Everything runs inside the page; the page tells the app nothing.
 //
 // 1. A picture viewer over the page. Clicking a picture opens it centred over a dark backdrop,
-//    with the chat image viewer's top-right buttons. Clicking it steps the zoom, scrolling zooms
-//    around the pointer, and dragging pans. Arrows near the edges and the Left/Right keys step
-//    through the page's pictures, and Escape, the close button or a click beside the picture closes it.
+//    with the chat image viewer's top-right buttons. A click anywhere closes it, the wheel or a
+//    pinch zooms around the pointer, and dragging moves the picture (CDXC:SessionChat 2026-12-30
+//    in native_chat/image_viewer/pan.rs). With more than one picture there are small ones at the
+//    bottom, arrows while the pointer moves, a sideways swipe or drag and the Left/Right keys
+//    (gallery.rs there), and Escape and the close button close it too. The app closes it
+//    before the page (`__ghostexPreview`, app/page_preview.rs).
 // 2. Scroll memory. The page saves its own scroll position on gxserver (`/visual/<id>/scroll`)
 //    while the reader scrolls and when the page goes away, and goes back to it once it has
 //    loaded again (a reopen, Refresh, or a restart).
@@ -148,12 +151,22 @@
   /** The fitted picture's share of the window, as in the chat's viewer. */
   const FIT_WIDTH = 0.9;
   const FIT_HEIGHT = 0.75;
-  /** Clicks between the fitted size and the picture's own pixels; one more goes back to fitted. */
+  /** Presses of the zoom button between the fitted size and the picture's own pixels; one more goes back to fitted. */
   const ZOOM_STEPS = 3;
-  /** A press that travels further than this is a drag that pans, not a click that zooms. */
+  /** The wheel and a pinch zoom up to this many times the picture's own size. */
+  const MAX_ZOOM = 20;
+  /** A press this soon after the click that opened the viewer is the second half of a double click. By the clicks' own times: a big picture on a busy computer takes longer than this to open. */
+  const DOUBLE_CLICK_MS = 400;
+  /** A press that travels further than this is a drag that pans, not a click that closes. */
   const DRAG_THRESHOLD = 4;
-  /** How close to a side the pointer comes for that side's arrow to show. */
-  const EDGE_REACH = 120;
+  /** The arrows go this long after the pointer stopped. */
+  const ARROWS_MS = 3000;
+  /** What the small pictures at the bottom take of the window's height. */
+  const STRIP_ROOM = 84;
+  /** How far a sideways swipe or drag goes for the next picture. */
+  const SWIPE = 60;
+  /** Wheel events this close together are one gesture: a swipe goes one picture on, however long it rolls out. */
+  const GESTURE_MS = 150;
 
   const sourceOf = (img) => img.currentSrc || img.src || '';
   const viewable = (img) => {
@@ -162,8 +175,16 @@
     const box = img.getBoundingClientRect();
     return box.width >= MIN_SIZE && box.height >= MIN_SIZE && (/^(data:image\/|https:|blob:)/i.test(sourceOf(img)) || isPageAsset(sourceOf(img)));
   };
-  /** A picture gxserver split out of the page as it served it (server/src/visual_pages/assets.rs). */
-  const isPageAsset = (src) => /^https?:\/\/[^/]+(?:\/linked\/S[a-zA-Z0-9]{1,63})?\/visual\/[0-9a-f]{32}\/asset\/[0-9a-f]{32}$/i.test(src);
+  /** A picture gxserver serves: split out of the page (server/src/visual_pages/assets.rs), or one of a gallery (videos/files.rs). */
+  const isPageAsset = (src) => /^https?:\/\/[^/]+(?:\/linked\/S[a-zA-Z0-9]{1,63})?\/visual\/(?:[0-9a-f]{32}\/asset\/[0-9a-f]{32}|video\/[0-9a-f]{32}\/stream)$/i.test(src);
+  /** What the viewer shows of a picture: the larger one the page names for it, if it may load. */
+  const largeSourceOf = (img) => {
+    const full = img.getAttribute('data-gx-full');
+    if (!full) return sourceOf(img);
+    let src = '';
+    try { src = new URL(full, location.href).href; } catch (_) {}
+    return /^(data:image\/|https:|blob:)/i.test(src) || isPageAsset(src) ? src : sourceOf(img);
+  };
   const nameOf = (src) => {
     if (isPageAsset(src)) return 'image';
     if (/^data:/i.test(src)) {
@@ -195,9 +216,9 @@
       font: 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; touch-action: none;
       user-select: none; -webkit-user-select: none; outline: none; }
     .picture { position: absolute; max-width: none; max-height: none; -webkit-user-drag: none; }
-    .group, .close, .arrow button { --surface: rgba(0, 0, 0, 0.5); --edge: rgba(255, 255, 255, 0.14);
+    .group, .close, .count, .arrow button { --surface: rgba(0, 0, 0, 0.5); --edge: rgba(255, 255, 255, 0.14);
       --ink: #fafafa; --hover: rgba(255, 255, 255, 0.12); }
-    .light .group, .light .close, .light .arrow button { --surface: rgba(255, 255, 255, 0.9);
+    .light .group, .light .close, .light .count, .light .arrow button { --surface: rgba(255, 255, 255, 0.9);
       --edge: rgba(0, 0, 0, 0.12); --ink: #171717; --hover: rgba(0, 0, 0, 0.06); }
     button { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
       color: var(--ink); cursor: pointer; }
@@ -221,6 +242,18 @@
     .arrow button { width: 44px; height: 44px; border-radius: 50%; background: var(--surface); }
     .light .arrow button { border: 1px solid var(--edge); }
     .arrow svg { width: 22px; height: 22px; }
+    .strip { position: absolute; left: 0; right: 0; bottom: 14px; box-sizing: border-box; width: fit-content;
+      max-width: calc(100% - 32px); margin: 0 auto; padding: 3px; display: flex; gap: 8px; overflow-x: auto;
+      scrollbar-width: none; }
+    .strip::-webkit-scrollbar { display: none; }
+    .strip button { flex: none; width: 76px; height: 52px; border-radius: 9px; overflow: hidden; opacity: 0.62;
+      background: rgba(127, 127, 127, 0.35); }
+    .strip button:hover, .strip button:focus-visible { opacity: 0.9; }
+    .strip button[aria-current=true] { opacity: 1; box-shadow: 0 0 0 2px #fff; }
+    .count { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 99px;
+      font-size: 12px; color: var(--ink); background: var(--surface); pointer-events: none; }
+    .light .count { border: 1px solid var(--edge); }
+    .strip img { display: block; width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
   `;
 
   // A button's name: the page kit's tooltip (`data-gx-tip`, theme.rs and kit.rs in
@@ -251,12 +284,12 @@
   const canCopy = () => window.isSecureContext && !!navigator.clipboard && !!navigator.clipboard.write && typeof ClipboardItem === 'function';
 
   /** The picture as PNG bytes, read from the page's own copy of it. */
-  const pngOf = (picture) => new Promise((resolve, reject) => {
+  const pngOf = (picture, shown) => new Promise((resolve, reject) => {
     const canvas = document.createElement('canvas');
     canvas.width = picture.width;
     canvas.height = picture.height;
     try {
-      canvas.getContext('2d').drawImage(picture.element, 0, 0, canvas.width, canvas.height);
+      canvas.getContext('2d').drawImage(shown, 0, 0, canvas.width, canvas.height);
       canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('no picture'))), 'image/png');
     } catch (error) {
       reject(error);
@@ -265,7 +298,7 @@
 
   let open = null;
 
-  const openViewer = (pictures, index) => {
+  const openViewer = (pictures, index, openedAt) => {
     if (open) open.close();
     const host = document.createElement('div');
     host.setAttribute('data-gx-picture-viewer', '');
@@ -293,20 +326,44 @@
       side.append(step);
       return side;
     });
-    viewer.append(img, ...(pictures.length > 1 ? arrows : []), group, close);
+    const strip = document.createElement('div');
+    strip.className = 'strip';
+    const several = pictures.length > 1;
+    const counter = document.createElement('div');
+    counter.className = 'count';
+    if (several) {
+      strip.append(...pictures.map((each, at) => {
+        const small = document.createElement('button');
+        small.type = 'button';
+        small.setAttribute('aria-label', `Image ${at + 1} of ${pictures.length}`);
+        const preview = document.createElement('img');
+        preview.alt = '';
+        preview.draggable = false;
+        preview.decoding = 'async';
+        preview.src = sourceOf(each.element);
+        small.append(preview);
+        small.addEventListener('click', () => show(at));
+        return small;
+      }));
+    }
+    viewer.append(img, ...(several ? [...arrows, counter, strip] : []), group, close);
     root.append(viewer);
 
     // The picture's box: `width` across, top-left corner at `x`, `y` in the window.
     let fitted = 0;
     let widths = [];
-    let level = 0;
     let width = 0;
     let x = 0;
     let y = 0;
     let press = null;
+    /** The press just released was a click, not a drag. */
+    let clicked = false;
     const picture = () => pictures[index];
     const heightOf = (w) => (w * picture().height) / picture().width;
     const zoomable = () => widths.length > 0;
+    const zoomed = () => width > fitted + 0.5;
+    /** The zoom button's next size: the next step up, or back to fitted past the last one. */
+    const nextStep = () => widths.find((w) => w > width + 0.5);
 
     const place = () => {
       const vw = innerWidth;
@@ -318,22 +375,23 @@
       img.style.top = y + 'px';
       img.style.width = width + 'px';
       img.style.height = h + 'px';
-      img.style.cursor = press && press.panning ? 'grabbing'
-        : !zoomable() ? 'default' : level >= ZOOM_STEPS ? 'zoom-out' : 'zoom-in';
+      viewer.style.cursor = !zoomed() ? 'default' : press && press.panning ? 'grabbing' : 'grab';
       const zoomButton = group.querySelector('.zoom');
       if (zoomButton) {
-        const out = level >= ZOOM_STEPS;
+        const out = !nextStep();
         zoomButton.innerHTML = out ? ICONS.zoomOut : ICONS.zoomIn;
         label(zoomButton, out ? 'Zoom out' : 'Zoom in');
       }
     };
 
     // The chat viewer's sizes: fitted inside 90% × 75% of the window and never past the picture's
-    // own pixels; the zoom steps grow geometrically from there to 1:1, and a picture already shown
-    // at 1:1 has none.
+    // own pixels; the zoom button's steps grow geometrically from there to 1:1, and a picture
+    // already shown at 1:1 has none.
     const fit = () => {
       const { width: nw, height: nh } = picture();
-      fitted = nw * Math.min((innerWidth * FIT_WIDTH) / nw, (innerHeight * FIT_HEIGHT) / nh, 1);
+      // The picture stays in the middle, so the room for the small ones is kept above it too.
+      const room = several ? Math.max(innerHeight - 2 * STRIP_ROOM, innerHeight / 3) : innerHeight;
+      fitted = nw * Math.min((innerWidth * FIT_WIDTH) / nw, Math.min(innerHeight * FIT_HEIGHT, room) / nh, 1);
       widths = [];
       if (nw > fitted + 1) {
         const ratio = Math.pow(nw / fitted, 1 / ZOOM_STEPS);
@@ -349,13 +407,14 @@
       x = atX - fx * next;
       y = atY - fy * heightOf(next);
       width = next;
+      // Zoomed in the middle of a sideways drag, the picture is moved instead.
+      img.style.transform = '';
+      if (press) press.across = 0;
       place();
     };
 
     const stepZoom = (atX, atY) => {
-      if (!zoomable()) return;
-      level = level >= ZOOM_STEPS ? 0 : level + 1;
-      zoomTo(level === 0 ? fitted : widths[level - 1], atX, atY);
+      if (zoomable()) zoomTo(nextStep() || fitted, atX, atY);
     };
 
     const actions = () => {
@@ -386,22 +445,69 @@
             reset = setTimeout(() => { copy.innerHTML = ICONS.copy; label(copy, 'Copy image'); }, 1600);
           };
           // The bytes are passed as a promise so the click still counts as the reader's gesture.
-          navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(shown) })])
+          navigator.clipboard.write([new ClipboardItem({ 'image/png': pngOf(shown, img) })])
             .then(() => outcome(true), () => outcome(false));
         });
         group.append(copy);
       }
     };
 
+    // A larger one than the page shows (`data-gx-full`) says its own size once it is here.
+    img.addEventListener('load', () => {
+      const shown = picture();
+      if (img.naturalWidth <= shown.width) return;
+      shown.width = img.naturalWidth;
+      shown.height = img.naturalHeight;
+      resized();
+      actions();
+    });
+    // One that does not come leaves the page's own.
+    img.addEventListener('error', () => {
+      const own = sourceOf(picture().element);
+      if (picture().src === own) return;
+      picture().src = own;
+      img.src = own;
+    });
+
+    const has = (delta) => index + delta >= 0 && index + delta < pictures.length;
+
+    let hiding = 0;
+    let pointer = null;
+    const arrowsShown = (shown) => {
+      clearTimeout(hiding);
+      arrows.forEach((side, at) => side.classList.toggle('shown', shown && has(at ? 1 : -1)));
+      // One under the pointer stays: it is about to be clicked.
+      if (shown) hiding = setTimeout(() => arrowsShown(arrows.some((side) => side.querySelector('button:hover'))), ARROWS_MS);
+    };
+
+    /** The next or previous picture after a swipe or a drag; it comes in from that side. */
+    const slideTo = (delta) => {
+      if (!has(delta)) return;
+      show(index + delta);
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      img.animate([{ transform: `translateX(${delta * 80}px)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    };
+
     const show = (next) => {
-      index = ((next % pictures.length) + pictures.length) % pictures.length;
+      const to = Math.min(pictures.length - 1, Math.max(0, next));
+      if (to === index && img.src) return;
+      index = to;
       img.src = picture().src;
       img.setAttribute('aria-label', picture().name);
       fit();
-      level = 0;
+      press = null;
       width = fitted;
+      img.style.transform = '';
       actions();
       place();
+      if (!several) return;
+      counter.textContent = `${index + 1} / ${pictures.length}`;
+      Array.from(strip.children).forEach((small, at) => {
+        if (at !== index) { small.removeAttribute('aria-current'); return; }
+        small.setAttribute('aria-current', 'true');
+        strip.scrollLeft = small.offsetLeft - (strip.clientWidth - small.offsetWidth) / 2;
+      });
+      if (arrows.some((side) => side.classList.contains('shown'))) arrowsShown(true);
     };
 
     const stop = (event) => {
@@ -423,61 +529,86 @@
       }
     };
 
+    let gesture = null;
     viewer.addEventListener('wheel', (event) => {
       event.preventDefault();
-      if (!zoomable()) return;
+      // A wheel that counts in lines instead of pixels.
+      const unit = event.deltaMode === 1 ? 40 : 1;
+      const delta = event.deltaY * unit;
+      const across = event.deltaX * unit;
+      if (event.target.closest('.strip')) { strip.scrollLeft += across || delta; return; }
+      // Sideways or up and down is settled by how the gesture starts, so a swipe never zooms a little.
+      if (!gesture || event.timeStamp - gesture.at > GESTURE_MS) {
+        gesture = { sideways: !event.ctrlKey && Math.abs(across) > Math.abs(delta), gone: 0, done: false };
+      }
+      gesture.at = event.timeStamp;
+      if (gesture.sideways) {
+        gesture.gone += across;
+        if (!gesture.done && !zoomed() && !press && Math.abs(gesture.gone) >= SWIPE) {
+          gesture.done = true;
+          slideTo(Math.sign(gesture.gone));
+        }
+        return;
+      }
       // A pinch arrives as a wheel with Ctrl held, in finer steps than a wheel's.
-      const factor = Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002));
-      const next = Math.min(widths[widths.length - 1], Math.max(fitted, width * factor));
-      level = next >= widths[widths.length - 1] - 0.5 ? ZOOM_STEPS : widths.filter((w) => next >= w - 0.5).length;
-      zoomTo(next, event.clientX, event.clientY);
+      const factor = Math.exp(-Math.max(-250, Math.min(250, delta)) * (event.ctrlKey ? 0.01 : 0.002));
+      zoomTo(Math.min(picture().width * MAX_ZOOM, Math.max(fitted, width * factor)), event.clientX, event.clientY);
+      // Zoomed while it is held: the drag goes on from here, and letting go is no click.
+      if (press) Object.assign(press, { startX: event.clientX, startY: event.clientY, x, y, panning: true });
     }, { passive: false });
 
-    img.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0) return;
+    // A click anywhere but on a button closes the viewer; a drag moves the picture.
+    viewer.addEventListener('pointerdown', (event) => {
+      clicked = false;
+      if (event.button !== 0 || (event.target.closest && event.target.closest('button, .strip'))) return;
       event.preventDefault();
-      img.setPointerCapture(event.pointerId);
+      if (press || event.timeStamp - openedAt < DOUBLE_CLICK_MS) return;
+      viewer.setPointerCapture(event.pointerId);
       press = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x, y, panning: false };
     });
-    img.addEventListener('pointermove', (event) => {
+    viewer.addEventListener('pointermove', (event) => {
       if (!press || press.id !== event.pointerId) return;
       const dx = event.clientX - press.startX;
       const dy = event.clientY - press.startY;
       if (!press.panning && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
       press.panning = true;
+      // A fitted picture goes along sideways, to the next or previous one.
+      if (!zoomed()) {
+        press.across = dx;
+        if (several) img.style.transform = `translateX(${has(-Math.sign(dx)) ? dx : dx / 4}px)`;
+        return;
+      }
       x = press.x + dx;
       y = press.y + dy;
       place();
     });
     const release = (event) => {
       if (!press || press.id !== event.pointerId) return;
-      const clicked = !press.panning && event.type === 'pointerup';
+      clicked = !press.panning && event.type === 'pointerup';
+      const across = event.type === 'pointerup' && !zoomed() ? press.across || 0 : 0;
       press = null;
-      if (clicked) stepZoom(event.clientX, event.clientY);
-      else place();
+      img.style.transform = '';
+      place();
+      if (Math.abs(across) >= SWIPE) slideTo(-Math.sign(across));
     };
-    img.addEventListener('pointerup', release);
-    img.addEventListener('pointercancel', release);
-
-    // A press beside the picture (not on a button) closes the viewer, as in the chat.
-    viewer.addEventListener('pointerdown', (event) => {
-      if (event.target === viewer) open.close();
-    });
+    viewer.addEventListener('pointerup', release);
+    viewer.addEventListener('pointercancel', release);
+    // On the click and not on the release before it, so the click never lands on the page under it.
+    viewer.addEventListener('click', () => { if (clicked) open.close(); });
     viewer.addEventListener('contextmenu', (event) => {
       if (event.target === viewer) { event.preventDefault(); open.close(); }
     });
     viewer.addEventListener('pointermove', (event) => {
-      const edge = event.clientX < EDGE_REACH ? -1 : event.clientX > innerWidth - EDGE_REACH ? 1 : 0;
-      arrows[0].classList.toggle('shown', edge < 0);
-      arrows[1].classList.toggle('shown', edge > 0);
+      // The browser also sends one when something moved under a pointer that stands still.
+      const moved = pointer && (pointer.x !== event.clientX || pointer.y !== event.clientY);
+      pointer = { x: event.clientX, y: event.clientY };
+      if (moved) arrowsShown(true);
     });
     close.addEventListener('click', () => open.close());
     const resized = () => {
+      const whole = !zoomed();
       fit();
-      if (level === 0 || width < fitted) {
-        level = 0;
-        width = fitted;
-      }
+      if (whole || width < fitted) width = fitted;
       place();
     };
 
@@ -488,6 +619,7 @@
       close() {
         removeEventListener('keydown', keys, true);
         removeEventListener('resize', resized);
+        clearTimeout(hiding);
         host.remove();
         open = null;
         if (before && before.focus) before.focus({ preventScroll: true });
@@ -497,6 +629,21 @@
     show(index);
     viewer.focus({ preventScroll: true });
   };
+
+  // Closes what the page shows large and says whether there was something: this viewer, a film (or
+  // another part of the page) in full screen, or the page's own dialog. The app asks on the X and
+  // on an Escape that did not reach the page (app/page_preview.rs).
+  Object.defineProperty(window, '__ghostexPreview', {
+    value: Object.freeze({
+      close() {
+        if (open) { open.close(); return true; }
+        if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
+        const dialog = Array.from(document.querySelectorAll('dialog:modal')).pop();
+        if (dialog) { dialog.close(); return true; }
+        return false;
+      },
+    }),
+  });
 
   document.addEventListener('mouseover', (event) => {
     const img = event.target;
@@ -512,8 +659,8 @@
     for (const img of document.images) {
       if (!viewable(img)) continue;
       if (img === clicked) index = pictures.length;
-      pictures.push({ element: img, src: sourceOf(img), name: nameOf(sourceOf(img)), width: img.naturalWidth, height: img.naturalHeight });
+      pictures.push({ element: img, src: largeSourceOf(img), name: nameOf(largeSourceOf(img)), width: img.naturalWidth, height: img.naturalHeight });
     }
-    if (index >= 0) openViewer(pictures, index);
+    if (index >= 0) openViewer(pictures, index, event.timeStamp);
   });
 })();

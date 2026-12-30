@@ -32,7 +32,7 @@ impl NativeChatView {
             "markUp" => self.mark_up_viewer_picture(cx),
             "resetZoom" => {
                 if let Some(request) = &mut self.image_viewer.request {
-                    request.zoom = 0;
+                    request.reset_zoom = true;
                     cx.notify();
                 }
             }

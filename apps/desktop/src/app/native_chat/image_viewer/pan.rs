@@ -1,181 +1,431 @@
-//! Dragging the previewed picture to move around it, and keeping the spot a zoom step was taken at
-//! where it was.
+//! How a picture opened large is zoomed, moved and closed: the one behaviour of the chat's viewer
+//! and the Files view's (`native_docs/picture_viewer.rs`).
 
-use super::window::ImageViewerWindow;
 use gpui::{
-    Bounds, Context, DispatchPhase, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Size, Styled as _, canvas, point, px,
+    Animation, AnimationExt as _, AnyElement, Context, DispatchPhase, InteractiveElement as _,
+    IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, PinchEvent, Pixels, Point, ScrollDelta, ScrollEvent, Size, Styled as _,
+    canvas, div, point, px, size,
 };
+use std::time::Duration;
+use web_time::Instant;
 
-/// How far a press on the picture travels before it is a drag instead of a zoom click.
+use super::gallery::{STRIP_ROOM, over_strip};
+use super::render::{FIT_HEIGHT, fitted_size};
+
+/// How far a press travels before it is a drag instead of a click.
 const DRAG_THRESHOLD: f32 = 4.0;
+/// The largest zoom, as times the picture's own size.
+const MAX_ZOOM: f32 = 20.0;
+/// Presses of Enter between the fitted size and the picture's own pixels.
+const KEY_STEPS: i32 = 3;
+/// What those presses enlarge a picture by that nothing here can measure.
+const UNMEASURED_STEP: f32 = 1.5;
+/// A press this soon after the viewer opened is the second half of a double click on the picture's
+/// thumbnail.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
-/**
- * A press on the picture that has not been released yet.
- *
- * CDXC:SessionChat 2026-09-27 DECISION:
- * User: dragging the previewed image pans around it. A press that travels less than
- * `DRAG_THRESHOLD` is still the click that steps the zoom, so the zoom now happens on release;
- * one that travels further only moves the picture, under a closed-hand cursor while it does.
- */
-pub(super) struct PicturePress {
+/// How far a sideways swipe or drag goes for the next picture.
+const SWIPE: f32 = 60.0;
+/// Wheel events this close together are one gesture: a swipe goes one picture on, however long it
+/// rolls out.
+const GESTURE: Duration = Duration::from_millis(150);
+/// The next picture comes in from its side.
+const ENTER: Duration = Duration::from_millis(160);
+const ENTER_FROM: f32 = 80.0;
+
+struct Gesture {
+    last: Instant,
+    sideways: bool,
+    gone: f32,
+    done: bool,
+}
+
+struct Press {
     start: Point<Pixels>,
-    /// The scroll offset when the press began: a drag moves the picture by the pointer's travel.
+    /// The picture's offset when the press began: a drag moves it by the pointer's travel.
     offset: Point<Pixels>,
     panning: bool,
 }
 
-/// The spot on the picture a zoom step was asked for, as fractions of its size, and the window
-/// point it stays under once the picture has its new size.
-pub(super) struct ZoomAnchor {
-    fraction: Point<f32>,
-    at: Point<Pixels>,
+/**
+ * The picture on its stage: how far it is zoomed in, where it lies and the press on it.
+ *
+ * CDXC:SessionChat 2026-12-30 DECISION:
+ * User: "please i dont like that when im in image preview i often click outside the image to exit it and it zooms into it instead can we please make clicking anywhere close it and make zooming use scrollbar instead? i think better and make it be able to zoom alot and drag around please". One click anywhere closes the preview, on the picture too, the mouse wheel or a pinch zooms around the pointer up to `MAX_ZOOM` times the picture's own size, and dragging moves the picture without closing it. Supersedes the 2026-09-27 decision that a click steps the zoom.
+ * SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/page_script.js (the same viewer in a Live page), apps/mobile/app/src/chat/native/cards/ImageViewer.tsx.
+ */
+pub(crate) struct PictureStage {
+    /// Times the fitted size; 1 is fitted.
+    zoom: f32,
+    /// From the stage's middle to the picture's.
+    offset: Point<Pixels>,
+    press: Option<Press>,
+    gesture: Option<Gesture>,
+    /// How far a drag has taken the fitted picture sideways.
+    slide: Pixels,
+    /// The side the shown picture came in from (-1 left, 1 right), and which time that was.
+    enter: (isize, u64),
+    /// The picture's place among those the viewer opened on.
+    index: usize,
+    count: usize,
+    opened: Instant,
+    /// As last drawn.
+    stage: Size<Pixels>,
+    fitted: Size<Pixels>,
+    /// The picture's own width, when it is known.
+    natural_width: Option<f32>,
 }
 
-/// Where the stage puts a picture of `painted` size inside the scroll box at offset zero: centred
-/// while it is smaller than the box, at the edge once it is bigger.
-pub(crate) fn stage_inset(scroll: Bounds<Pixels>, painted: Size<Pixels>) -> Point<Pixels> {
-    let inset = |free: Pixels| (free / 2.0).max(px(0.0));
-    point(
-        inset(scroll.size.width - painted.width),
-        inset(scroll.size.height - painted.height),
-    )
+impl Default for PictureStage {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            offset: Point::default(),
+            press: None,
+            gesture: None,
+            slide: px(0.0),
+            enter: (0, 0),
+            index: 0,
+            count: 1,
+            opened: Instant::now(),
+            stage: Size::default(),
+            fitted: Size::default(),
+            natural_width: None,
+        }
+    }
 }
 
-impl ImageViewerWindow {
-    pub(super) fn press_picture(&mut self, position: Point<Pixels>) {
-        self.press = Some(PicturePress {
-            start: position,
-            offset: self.scroll.offset(),
-            panning: false,
-        });
+impl PictureStage {
+    /// Back to the fitted size, in the middle.
+    pub(crate) fn reset(&mut self) {
+        self.zoom = 1.0;
+        self.offset = Point::default();
+        self.press = None;
+        self.slide = px(0.0);
     }
 
-    fn drag_picture(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    /// Which picture of how many this is: with more than one, a sideways swipe or drag goes on to
+    /// the next and the bottom is left to the small ones (gallery.rs).
+    pub(crate) fn among(&mut self, index: usize, count: usize) {
+        self.index = index;
+        self.count = count;
+    }
+
+    /// The picture on that side, when there is one.
+    fn beside(&self, delta: isize) -> Option<usize> {
+        self.index
+            .checked_add_signed(delta)
+            .filter(|to| *to < self.count)
+    }
+
+    fn enters(&mut self, delta: isize) -> Option<usize> {
+        let to = self.beside(delta)?;
+        self.enter = (delta, self.enter.1 + 1);
+        Some(to)
+    }
+
+    /// Takes a sideways gesture: whether the event was one's, and the picture it goes to.
+    /// Sideways or up and down is settled by how it starts, so a swipe never zooms a little.
+    fn swipe(&mut self, across: f32, down: f32) -> (bool, Option<usize>) {
+        let now = Instant::now();
+        let running =
+            (self.gesture.take()).filter(|gesture| now.duration_since(gesture.last) <= GESTURE);
+        let mut gesture = running.unwrap_or(Gesture {
+            last: now,
+            sideways: across.abs() > down.abs(),
+            gone: 0.0,
+            done: false,
+        });
+        gesture.last = now;
+        gesture.gone += across;
+        let sideways = gesture.sideways;
+        let goes = sideways
+            && !gesture.done
+            && !self.zoomed()
+            && self.press.is_none()
+            && gesture.gone.abs() >= SWIPE;
+        gesture.done |= goes;
+        // The fingers push the picture away: to the left brings the next one.
+        let delta = if gesture.gone < 0.0 { 1 } else { -1 };
+        self.gesture = Some(gesture);
+        (sideways, goes.then(|| self.enters(delta)).flatten())
+    }
+
+    pub(crate) fn zoomed(&self) -> bool {
+        self.zoom > 1.001
+    }
+
+    fn max_zoom(&self) -> f32 {
+        match self.natural_width {
+            Some(natural) => (MAX_ZOOM * natural / f32::from(self.fitted.width).max(1.0)).max(1.0),
+            None => MAX_ZOOM,
+        }
+    }
+
+    fn painted(&self) -> Size<Pixels> {
+        size(
+            self.fitted.width * self.zoom,
+            self.fitted.height * self.zoom,
+        )
+    }
+
+    /// Keeps the picture over the stage: an edge never comes further in than the stage's own, and
+    /// a side with room to spare stays in the middle.
+    fn hold(&mut self) {
+        let painted = self.painted();
+        let within = |offset: Pixels, painted: Pixels, stage: Pixels| {
+            let reach = ((painted - stage) / 2.0).max(px(0.0));
+            offset.clamp(-reach, reach)
+        };
+        self.offset = point(
+            within(self.offset.x, painted.width, self.stage.width),
+            within(self.offset.y, painted.height, self.stage.height),
+        );
+    }
+
+    /// Zooms to `zoom`, keeping the spot of the picture under `at` there.
+    fn zoom_to(&mut self, zoom: f32, at: Point<Pixels>) {
+        // Zoomed in the middle of a sideways drag, the picture is moved instead.
+        self.slide = px(0.0);
+        let zoom = zoom.clamp(1.0, self.max_zoom());
+        let painted = self.painted();
+        let axis = |at: Pixels, stage: Pixels, offset: Pixels, painted: Pixels| {
+            let from_middle = at - stage / 2.0;
+            let spot = (from_middle - offset).clamp(-painted / 2.0, painted / 2.0);
+            offset + spot - spot * (zoom / self.zoom)
+        };
+        self.offset = point(
+            axis(at.x, self.stage.width, self.offset.x, painted.width),
+            axis(at.y, self.stage.height, self.offset.y, painted.height),
+        );
+        self.zoom = zoom;
+        self.hold();
+    }
+
+    /// Enter: one step up to the picture's own pixels, then back to fitted.
+    pub(crate) fn step(&mut self) {
+        let step = match self.natural_width {
+            Some(natural) => {
+                (natural / f32::from(self.fitted.width).max(1.0)).powf(1.0 / KEY_STEPS as f32)
+            }
+            None => UNMEASURED_STEP,
+        };
+        let next = (1..=KEY_STEPS)
+            .map(|level| step.powi(level))
+            .find(|zoom| *zoom > self.zoom * 1.001);
+        let middle = point(self.stage.width / 2.0, self.stage.height / 2.0);
+        self.zoom_to(next.unwrap_or(1.0), middle);
+    }
+
+    fn drag(&mut self, event: &MouseMoveEvent) -> bool {
         let Some(press) = &mut self.press else {
-            return;
+            return false;
         };
         if event.pressed_button != Some(MouseButton::Left) {
             // Released somewhere this window never heard about.
             self.press = None;
-            cx.notify();
-            return;
+            self.slide = px(0.0);
+            return true;
         }
         let travel = event.position - press.start;
-        if !press.panning {
-            if f32::from(travel.x).hypot(f32::from(travel.y)) < DRAG_THRESHOLD {
-                return;
-            }
-            press.panning = true;
-            // Repaint for the closed hand even when the picture has nowhere to move.
-            cx.notify();
+        if !press.panning && f32::from(travel.x).hypot(f32::from(travel.y)) < DRAG_THRESHOLD {
+            return false;
         }
-        let max = self.scroll.max_offset();
-        let next = press.offset + travel;
-        let next = point(next.x.clamp(-max.x, px(0.0)), next.y.clamp(-max.y, px(0.0)));
-        if next != self.scroll.offset() {
-            self.scroll.set_offset(next);
-            cx.notify();
-        }
-    }
-
-    fn release_picture(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        match self.press.take() {
-            Some(press) if press.panning => cx.notify(),
-            Some(_) => self.zoom_at(event.position, cx),
-            None => {}
-        }
-    }
-
-    /**
-     * Steps the zoom, keeping the spot of the picture under `at` there.
-     *
-     * CDXC:SessionChat 2026-09-27 WHY:
-     * React's viewer scrolled the enlarged picture to the clicked spot. Without it the stage,
-     * which starts a picture bigger than the viewer at its edge so every part can be panned to,
-     * would open each zoom step at the picture's top-left corner.
-     */
-    pub(super) fn zoom_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.zoom_anchor = self.painted.map(|painted| {
-            let scroll = self.scroll.bounds();
-            let origin = scroll.origin + self.scroll.offset() + stage_inset(scroll, painted);
-            let fraction = |from: Pixels, size: Pixels| {
-                if size > px(0.0) {
-                    (f32::from(from) / f32::from(size)).clamp(0.0, 1.0)
-                } else {
-                    0.5
-                }
+        press.panning = true;
+        if self.zoomed() {
+            let press = self.press.as_ref().map(|press| press.offset);
+            self.offset = press.unwrap_or_default() + travel;
+            self.hold();
+        } else if self.count > 1 {
+            // A fitted picture goes along sideways, to the next or previous one.
+            let delta = if travel.x < px(0.0) { 1 } else { -1 };
+            let gives = if self.beside(delta).is_some() {
+                1.0
+            } else {
+                0.25
             };
-            ZoomAnchor {
-                fraction: point(
-                    fraction(at.x - origin.x, painted.width),
-                    fraction(at.y - origin.y, painted.height),
-                ),
-                at,
-            }
-        });
-        self.chat.update(cx, |chat, cx| chat.zoom_image_viewer(cx));
-    }
-
-    /// Called while rendering the picture at `painted`: scrolls a pending zoom step's spot back
-    /// under the point it was asked for, and remembers the size for the next step.
-    pub(super) fn follow_zoom_anchor(&mut self, painted: Option<Size<Pixels>>) {
-        if let (Some(anchor), Some(painted)) = (self.zoom_anchor.take(), painted) {
-            let scroll = self.scroll.bounds();
-            let inset = stage_inset(scroll, painted);
-            let offset =
-                |at: Pixels, start: Pixels, inset: Pixels, spot: Pixels, overflow: Pixels| {
-                    (at - start - inset - spot).clamp(-overflow.max(px(0.0)), px(0.0))
-                };
-            self.scroll.set_offset(point(
-                offset(
-                    anchor.at.x,
-                    scroll.origin.x,
-                    inset.x,
-                    painted.width * anchor.fraction.x,
-                    painted.width - scroll.size.width,
-                ),
-                offset(
-                    anchor.at.y,
-                    scroll.origin.y,
-                    inset.y,
-                    painted.height * anchor.fraction.y,
-                    painted.height - scroll.size.height,
-                ),
-            ));
+            self.slide = travel.x * gives;
         }
-        self.painted = painted;
+        true
     }
 
-    /**
-     * Window-wide move and release listeners for a press on the picture, and the closed hand while
-     * it pans. The pointer leaves the picture, and often the viewer, mid-drag, where element
-     * listeners and cursors stop applying. A canvas registers no hitbox, so this takes no input
-     * from anything under it.
-     */
-    pub(super) fn pan_listeners(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The picture on a stage of `stage` size, in the whole of which the wheel, a pinch and a drag
+    /// work, a click calls `close` and a sideways swipe or drag `go` with the picture it leads to. What is drawn over it keeps its own presses by stopping them.
+    /// `natural` is the picture's own size, when it is known; `picture` draws it into the size it
+    /// is given.
+    pub(crate) fn draw<T: 'static>(
+        &mut self,
+        stage: Size<Pixels>,
+        natural: Option<Size<Pixels>>,
+        picture: impl FnOnce(Size<Pixels>) -> AnyElement,
+        of: fn(&mut T) -> &mut Self,
+        go: fn(&mut T, usize, &mut Context<T>),
+        close: fn(&mut T, &mut Context<T>),
+        cx: &mut Context<T>,
+    ) -> AnyElement {
+        self.stage = stage;
+        self.natural_width = natural.map(|natural| f32::from(natural.width));
+        // The picture stays in the middle, so the room for the small ones is kept above it too.
+        let mut room = stage;
+        if self.count > 1 {
+            let free = (stage.height - px(2.0 * STRIP_ROOM)).max(stage.height / 3.0);
+            room.height = room.height.min(free / FIT_HEIGHT);
+        }
+        self.fitted = fitted_size(natural, room);
+        self.zoom = self.zoom.clamp(1.0, self.max_zoom());
+        self.hold();
+        let painted = self.painted();
+        let cursor = match (&self.press, self.zoomed()) {
+            (_, false) => gpui::CursorStyle::Arrow,
+            (Some(press), true) if press.panning => gpui::CursorStyle::ClosedHand,
+            (_, true) => gpui::CursorStyle::OpenHand,
+        };
+        let dragging = (cursor == gpui::CursorStyle::ClosedHand).then_some(cursor);
         let view = cx.weak_entity();
-        let panning = self.press.as_ref().is_some_and(|press| press.panning);
-        canvas(
+        let count = self.count;
+        // Heard in the whole window: a drag leaves the picture, and often the window. A canvas
+        // registers no hitbox, so this takes no input from anything drawn over it.
+        let listeners = canvas(
             |_, _, _| (),
             move |_, _, window, _| {
-                if panning {
-                    window.set_window_cursor_style(gpui::CursorStyle::ClosedHand);
+                if let Some(cursor) = dragging {
+                    window.set_window_cursor_style(cursor);
                 }
                 let moved = view.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        let _ = moved.update(cx, |this, cx| this.drag_picture(event, cx));
+                        let _ = moved.update(cx, |this, cx| {
+                            if of(this).drag(event) {
+                                cx.notify();
+                            }
+                        });
                     }
                 });
+                let released = view.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        let _ = view.update(cx, |this, cx| this.release_picture(event, cx));
+                    if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                        return;
+                    }
+                    let _ = released.update(cx, |this, cx| {
+                        let stage = of(this);
+                        let slid = f32::from(std::mem::take(&mut stage.slide));
+                        match stage.press.take() {
+                            Some(press) if press.panning => {
+                                let delta = if slid < 0.0 { 1 } else { -1 };
+                                let to = (slid.abs() >= SWIPE).then(|| stage.enters(delta));
+                                if let Some(to) = to.flatten() {
+                                    go(this, to, cx);
+                                }
+                                cx.notify();
+                            }
+                            Some(_) => close(this, cx),
+                            None => {}
+                        }
+                    });
+                });
+                let swiped = view.clone();
+                let zoom = move |factor: f32, at: Point<Pixels>, cx: &mut gpui::App| {
+                    let _ = view.update(cx, |this, cx| {
+                        let stage = of(this);
+                        stage.zoom_to(stage.zoom * factor, at);
+                        // Zoomed while it is held: the drag goes on from here, and letting go is
+                        // no click.
+                        if let Some(press) = &mut stage.press {
+                            press.start = at;
+                            press.offset = stage.offset;
+                            press.panning = true;
+                        }
+                        cx.notify();
+                    });
+                    cx.stop_propagation();
+                };
+                let wheel = zoom.clone();
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        // Over the small pictures the wheel scrolls their row.
+                        if over_strip(event.position, window.viewport_size(), count) {
+                            return;
+                        }
+                        let (across, down) = match event.delta {
+                            ScrollDelta::Lines(lines) => (lines.x * 40.0, lines.y * 40.0),
+                            ScrollDelta::Pixels(delta) => (delta.x.into(), delta.y.into()),
+                        };
+                        let sideways = swiped.update(cx, |this, cx| {
+                            let (sideways, to) = of(this).swipe(across, down);
+                            if let Some(to) = to {
+                                go(this, to, cx);
+                                cx.notify();
+                            }
+                            sideways
+                        });
+                        if sideways.unwrap_or(false) {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        let factor = match event.delta {
+                            ScrollDelta::Lines(lines) => 1.12_f32.powf(lines.y),
+                            ScrollDelta::Pixels(delta) => (f32::from(delta.y) / 200.0).exp(),
+                        };
+                        wheel(factor.clamp(0.5, 2.0), event.position, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &PinchEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        zoom((1.0 + event.delta).clamp(0.5, 2.0), event.position, cx);
                     }
                 });
             },
         )
         .absolute()
-        .size_full()
+        .size_full();
+        let (from, time) = self.enter;
+        let shown = div().relative().size_full().child(picture(painted));
+        let entered = if time == 0 || cx.reduce_motion() {
+            shown.into_any_element()
+        } else {
+            shown
+                .with_animation(
+                    ("chat-image-enter", time),
+                    Animation::new(ENTER).with_easing(gpui::ease_out_quint()),
+                    move |shown, delta| {
+                        shown
+                            .left(px(from as f32 * ENTER_FROM * (1.0 - delta)))
+                            .opacity(0.3 + 0.7 * delta)
+                    },
+                )
+                .into_any_element()
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .overflow_hidden()
+            .cursor(cursor)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, _| {
+                    let stage = of(this);
+                    if stage.opened.elapsed() >= DOUBLE_CLICK {
+                        stage.press = Some(Press {
+                            start: event.position,
+                            offset: stage.offset,
+                            panning: false,
+                        });
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left((stage.width - painted.width) / 2.0 + self.offset.x + self.slide)
+                    .top((stage.height - painted.height) / 2.0 + self.offset.y)
+                    .w(painted.width)
+                    .h(painted.height)
+                    .child(entered),
+            )
+            .child(listeners)
+            .into_any_element()
     }
 }
