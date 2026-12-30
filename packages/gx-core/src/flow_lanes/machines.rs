@@ -5,12 +5,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
+use crate::settings_sync::gbot_key;
 use crate::sidebar_view::close_successor::close_project_successor_group_order;
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::projects::build_project_meta;
 use crate::sidebar_view::{
     owner_project_group_id, GroupView, SessionRow, SidebarInputs, SidebarView, SpacesState,
-    TileStatus, OTHER_SPACE_ID,
+    TileStatus, HOME_SPACE_ID, OTHER_SPACE_ID,
 };
 use crate::unified_sidebar::{
     came_back_ms, unified_machine_spaces, unified_row_status, unified_shows_machine,
@@ -213,14 +214,16 @@ pub fn flow_input(
             let project = input.projects.len();
             let owner = project_of_group(group);
             let identity = owner.and_then(|owner| identities.get(owner));
-            let homeless = context.is_some_and(|context| {
-                context.is_home || context.is_no_project || context.gbot.is_some()
-            });
+            let homeless = context.is_some_and(|context| context.is_home || context.is_no_project);
+            // A GBot has a lane of its own by who it is, never by the folder it works in.
+            let gbot = context.and_then(|context| context.gbot.as_ref());
+            let keyed = || {
+                let identity = identity.filter(|_| !homeless)?;
+                let of = (identity.server_id.as_str(), identity.project_id.as_str());
+                keys.get(&of).cloned()
+            };
             input.projects.push(FlowProjectInput {
-                key: identity.filter(|_| !homeless).and_then(|identity| {
-                    let of = (identity.server_id.as_str(), identity.project_id.as_str());
-                    keys.get(&of).cloned()
-                }),
+                key: gbot.map(|bot| gbot_key(&bot.id)).or_else(keyed),
                 server_id: machine.server_id.clone(),
                 project_id: owner.unwrap_or_default().to_string(),
                 label: identity.map_or_else(
@@ -379,6 +382,9 @@ fn group_of(group: &GroupView) -> Option<String> {
 
 fn space_of(spaces: &SpacesState, group: &GroupView) -> Option<FlowSpaceRef> {
     let id = crate::unified_sidebar::space_of_group(spaces, group);
+    if id == HOME_SPACE_ID {
+        return Some(FlowSpaceRef::home());
+    }
     let space = spaces.spaces.get(&id).filter(|_| id != OTHER_SPACE_ID)?;
     Some(FlowSpaceRef {
         id: space.space_id.clone(),

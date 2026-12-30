@@ -36,9 +36,6 @@ pub(crate) struct NativeSidebarSnapshot {
     /// The list shows only Autopilot's rows (gx-core `SidebarMode::Autopilot`).
     #[serde(default)]
     pub(crate) autopilot_mode: bool,
-    /// GBots are on, so the rail draws the GBots button.
-    #[serde(default)]
-    pub(crate) gbots_available: bool,
     /// The list shows only the GBots (gx-core `SidebarMode::Gbots`).
     #[serde(default)]
     pub(crate) gbots_mode: bool,

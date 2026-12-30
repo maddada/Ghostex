@@ -8,10 +8,12 @@
 use serde_json::Value;
 
 use crate::core::Core;
+use crate::keys::ProjectKey;
 use crate::project_docs::{
     move_projects_with_worktrees, CollectionsDocument, DropPosition, ProjectOrderItem,
     SpacesDocument,
 };
+use crate::sidebar_view::gbots::{has_place, project_of_place};
 use crate::sidebar_view::{MergedProjectRow, SidebarInputs};
 
 use super::project_move::{plan_project_move, ProjectMovePlan, ProjectWrite};
@@ -42,11 +44,23 @@ pub fn plan_merged_project_move(
             .into_iter()
             .map(|item| item.order_id)
             .collect::<Vec<_>>();
-    let project_ids: Vec<String> = group_ids
-        .iter()
-        .filter_map(|id| row(id))
-        .flat_map(|row| row.project_ids.iter().cloned())
-        .collect();
+    // A bot nobody has put anywhere gets a place only when it is the dropped row or under it, as in
+    // `project_order_write.rs` `names_in_order`.
+    let mut is_under = false;
+    let name = |id: &String, is_under: bool| {
+        let bot = project_of_place(id);
+        let key = ProjectKey::parse_workspace_project_id(bot);
+        let has_place = key.is_some_and(|key| has_place(core.presentation(), &key));
+        match bot == id || is_under || has_place {
+            true => id.clone(),
+            false => bot.to_string(),
+        }
+    };
+    let mut project_ids: Vec<String> = Vec::new();
+    for row in group_ids.iter().filter_map(|id| row(id)) {
+        is_under |= row.group_id == group_id;
+        project_ids.extend(row.project_ids.iter().map(|id| name(id, is_under)));
+    }
     // This computer's folders, when both rows are this computer's (the old plan answers those
     // and refuses any other), without its order: the one list's order replaces it.
     let mut writes: Vec<ProjectWrite> =

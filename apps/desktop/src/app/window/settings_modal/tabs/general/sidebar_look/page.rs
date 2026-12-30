@@ -142,6 +142,18 @@ fn rows(
         ));
     }
     layout_rows(page, g, window, cx, &mut rows);
+    // CDXC:Projects 2026-12-30 DECISION in native_sidebar/header_click.rs.
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "sidebarProjectClickOpens",
+        "Click a project to open it",
+        "The first click brings back its chats as you left them, a second one folds or unfolds it. The arrow folds right away. Off: every click folds or unfolds. GBots always open first.",
+        false,
+        cx,
+    ) {
+        rows.push(("sidebarProjectClickOpens", row));
+    }
     // CDXC:Sidebar 2026-12-07 DECISION in native_sidebar/new_session_row.rs (#1353).
     if let Some(row) = page.toggle(
         g,

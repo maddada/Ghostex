@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use crate::keys::{MachineId, ProjectKey};
 
+use super::gbots::{place_name, project_of_place};
 use super::groups::{GroupKind, GroupPlan};
 use super::inputs::LOCAL_MACHINE_ID;
 
@@ -34,9 +35,45 @@ pub(super) fn plan_order_ids(plan: &GroupPlan, copies: Option<Vec<String>>) -> V
     }
     copies.unwrap_or_else(|| {
         ProjectKey::parse_sidebar_group_id(&plan.group_id)
-            .map(|project| vec![project.to_workspace_project_id()])
+            .map(|project| {
+                vec![place_name(
+                    is_gbot(plan),
+                    &project.to_workspace_project_id(),
+                )]
+            })
             .unwrap_or_default()
     })
+}
+
+fn is_gbot(plan: &GroupPlan) -> bool {
+    let project = plan.project.as_ref();
+    project.is_some_and(|project| project.gbot.is_some())
+}
+
+/// Puts the bots nobody has dropped anywhere before everything else, the pinned ones first: the
+/// top of Home, and of the one list while Spaces are off. `placed` says a bot has its place in the
+/// order of its own computer.
+pub(super) fn lead_with_new_gbots(
+    plans: &mut Vec<GroupPlan>,
+    ids: &mut Vec<Vec<String>>,
+    stored: &[String],
+    placed: impl Fn(&ProjectKey) -> bool,
+) {
+    if plans.len() != ids.len() {
+        return;
+    }
+    let rank = |plan: &GroupPlan, ids: &[String]| {
+        let bot = plan.project.as_ref()?.gbot.as_ref()?;
+        let key = ProjectKey::parse_sidebar_group_id(&plan.group_id)?;
+        let has_place = placed(&key) || ids.iter().any(|id| stored.contains(id));
+        (!has_place).then_some(!bot.pinned)
+    };
+    let mut rows: Vec<(GroupPlan, Vec<String>)> = plans.drain(..).zip(ids.drain(..)).collect();
+    rows.sort_by_key(|(plan, ids)| match rank(plan, ids) {
+        Some(unpinned) => usize::from(unpinned),
+        None => 2,
+    });
+    (*plans, *ids) = rows.into_iter().unzip();
 }
 
 /// The workspace project id of a copy.
@@ -52,7 +89,7 @@ pub(super) fn workspace_id(machine: &MachineId, project_id: &str) -> String {
 /// writes. An order without one is this computer's alone and the list keeps its default order.
 pub fn order_names_another_computer(order: &[String]) -> bool {
     order.iter().any(|id| {
-        ProjectKey::parse_workspace_project_id(id)
+        ProjectKey::parse_workspace_project_id(project_of_place(id))
             .is_some_and(|project| !project.machine.is_local())
     })
 }

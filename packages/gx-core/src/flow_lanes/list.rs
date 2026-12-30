@@ -4,17 +4,19 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::settings_sync::is_gbot_key;
 use crate::sidebar_view::SessionRow;
 use crate::unified_sidebar::UnifiedStatus;
 
 use super::document::FlowSpaceRef;
 use super::edits::{FlowChatMove, FlowEdit, FlowNames};
+use super::keys::founder_of;
 
 /// A project of one computer, in the order Ghostex Classic lists it (this computer's first).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowProjectInput {
     /// [`super::flow_project_key`]; a worktree has its parent's. `None` when its chats belong to no
-    /// project (No project, Ghostex AI, a GBot).
+    /// project (No project, Ghostex AI).
     pub key: Option<String>,
     pub server_id: String,
     pub project_id: String,
@@ -86,8 +88,8 @@ pub struct FlowInput {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowList {
-    /// Every Space in order, also one without lanes; the lanes in no Space last, under an empty id,
-    /// when there are any.
+    /// Home first when a GBot stands there, then every Space in order, also one without lanes; the
+    /// lanes in no Space last, under an empty id, when there are any.
     pub spaces: Vec<FlowSpace>,
     /// Chats without a lane that run or wait for the user, the pinned ones and then the last one
     /// back first, and all the others. One nothing was sent in yet waits for its first message, so
@@ -143,6 +145,19 @@ impl FlowLane {
     pub fn is_own_of(&self, chat: &str) -> bool {
         let lead = self.coordinator.as_ref();
         self.own && lead.is_some_and(|lead| lead.id == chat)
+    }
+
+    /// Whether it is a GBot's, or one of its chats'. It takes no accounts and no sign-ins from the
+    /// Space it stands in.
+    pub fn is_gbots(&self) -> bool {
+        self.gbot().is_some()
+    }
+
+    /// The key of the GBot it is of.
+    fn gbot(&self) -> Option<&str> {
+        let first = self.projects.first().map(|project| project.key.as_str());
+        let of = first.or_else(|| self.coordinator.as_ref()?.project_key.as_deref());
+        of.filter(|key| is_gbot_key(key))
     }
 
     /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.
@@ -353,6 +368,23 @@ impl FlowList {
             }
         }
         Some(edits)
+    }
+
+    /// Whether a chat can be put in a lane, or out of all lanes for `None`. A GBot's chats stay in
+    /// the lanes of that bot and no other chat goes there: where a chat is says which Space's
+    /// accounts it uses, and a bot's uses none.
+    pub fn takes_chat(&self, chat: &str, lane: Option<&str>) -> bool {
+        let all = self.chats();
+        let chat = all.iter().map(|(_, known)| known).find(|it| it.id == chat);
+        if chat.is_some_and(|chat| lane == Some(chat.home.as_str())) {
+            return true;
+        }
+        let of_chat = chat.and_then(|chat| chat.project_key.as_deref());
+        let of_lane = lane.and_then(|lane| match self.lane(lane) {
+            Some(lane) => lane.gbot(),
+            None => founder_of(lane).filter(|key| is_gbot_key(key)),
+        });
+        of_chat.filter(|key| is_gbot_key(key)) == of_lane
     }
 
     /// The edit that puts chats in a lane, or out of all lanes for `None`.
