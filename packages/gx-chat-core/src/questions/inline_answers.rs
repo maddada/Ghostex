@@ -897,11 +897,15 @@ pub(crate) fn project_copies(
 /// collected in the chat box do, `questions/box_answers.rs`) marks the choice the words after the
 /// pill open with, and none when they are the reader's own.
 fn mark_pill_answers(state: &ChatState, projected: &mut std::collections::BTreeMap<String, Value>) {
+    let forms = &state.transcript_view.question_forms;
+    if !forms.iter().any(|form| inline_tag(form).is_some()) {
+        return;
+    }
     let said = pill_messages(state);
     if said.is_empty() {
         return;
     }
-    for form in &state.transcript_view.question_forms {
+    for form in forms {
         let (Some(tag), Some(question)) = (inline_tag(form), form.questions.first()) else {
             continue;
         };
