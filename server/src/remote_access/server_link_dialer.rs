@@ -1372,8 +1372,12 @@ fn this_computer_code(
     state: &AppState,
     peer_key: &str,
 ) -> std::result::Result<ConnectBackCode, String> {
+    let deadline = Instant::now() + DOOR_READY_TIMEOUT;
     crate::tailcat::hold_tailcat_pairing_window_open(&state.paths, &state.tailcat_runtime);
     let _ = state.tailcat_runtime.wait_for_open_door(DOOR_READY_TIMEOUT);
+    state
+        .tailcat_runtime
+        .wait_for_main_addresses(deadline.saturating_duration_since(Instant::now()));
     let status =
         crate::tailcat::read_tailcat_status_payload_for_paths(&state.paths, &state.tailcat_runtime);
     let address = super::easy_connect_addresses::public_pairing_address(&status).ok_or_else(|| {

@@ -138,8 +138,16 @@ pub(crate) async fn handle_remote_access_http(
                 // comes in through the door, whose address the QR then carries; the helpers paired
                 // devices are on are not touched (CDXC:RemotePairing 2026-11-10 in tailcat/door.rs).
                 let door = if show_code {
+                    let deadline = std::time::Instant::now() + DOOR_READY_TIMEOUT;
                     hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
-                    tailcat_runtime.wait_for_open_door(DOOR_READY_TIMEOUT)
+                    let door = tailcat_runtime.wait_for_open_door(DOOR_READY_TIMEOUT);
+                    // When Easy Connect woke from unpaired standby, Public and Relay started
+                    // alongside the door: wait for their addresses too so Copy as text and
+                    // `ghostex computer-code` get them on the first ask.
+                    tailcat_runtime.wait_for_main_addresses(
+                        deadline.saturating_duration_since(std::time::Instant::now()),
+                    );
+                    door
                 } else {
                     None
                 };
