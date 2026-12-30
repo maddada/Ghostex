@@ -193,6 +193,7 @@ impl GpuiSettingsModalWindow {
         // where it was moved to just before for the next Settings window.
         cx.on_release(|shell: &mut Self, cx| {
             shell.save_open_forms(cx);
+            shell.store.update(cx, |store, _| store.window_gone());
             if shell.frame_save.take().is_some() {
                 frame::SETTINGS_WINDOW.save();
             }

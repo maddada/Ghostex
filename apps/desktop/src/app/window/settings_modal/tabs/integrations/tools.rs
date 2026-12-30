@@ -13,6 +13,7 @@ use super::super::super::fields::{
     skeleton, tooltip_text, unread_line, waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
+use super::super::super::saves::{JobEnd, Notice, ask_tools, job_end, job_runs};
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::{IntegrationsTab, PAGE};
 use gpui::prelude::FluentBuilder as _;
@@ -502,48 +503,62 @@ impl IntegrationsTab {
         }
         self.managed.starting = Some((tool.clone(), operation.to_string()));
         cx.notify();
-        let this = cx.weak_entity();
         let machine = self.shown_machine.clone();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            machine.clone().as_deref(),
-            "/api/managedTools",
-            json!({ "action": "start", "tool": tool, "operation": operation }),
-            TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if page.shown_machine != machine {
-                        return;
+        let mut tools = self.managed.tools.iter().flatten();
+        let name = tools
+            .find(|existing| id(existing) == tool)
+            .map(label)
+            .unwrap_or_else(|| tool.clone());
+        let failed = failed_words(tool_action(operation), &name);
+        let notice = Notice::new(&self.store, machine.as_deref(), cx)
+            .titled(failed.clone())
+            .when_the_page_cannot();
+        let store = self.store.clone();
+        cx.spawn(async move |this, cx| {
+            let start = json!({ "action": "start", "tool": tool, "operation": operation });
+            let answer = ask_tools(&store, machine.as_deref(), start, cx).await;
+            let running = answer
+                .as_ref()
+                .ok()
+                .filter(|state| job_runs(state))
+                .cloned();
+            let failure = answer.as_ref().err().cloned();
+            let on_page = this.update(cx, |page, cx| {
+                if page.shown_machine != machine {
+                    return false;
+                }
+                page.managed.starting = None;
+                match answer {
+                    Ok(state) => page.merge_managed_tool(state, cx),
+                    Err(error) => {
+                        let error = match error.as_str() {
+                            "" => "The install could not start.",
+                            error => error,
+                        };
+                        page.managed_toast("error", &failed, error, cx);
+                        cx.notify();
                     }
-                    page.managed.starting = None;
-                    match result {
-                        Ok(state) => page.merge_managed_tool(state, cx),
-                        Err(error) => {
-                            let name = page
-                                .managed
-                                .tools
-                                .iter()
-                                .flatten()
-                                .find(|existing| id(existing) == tool)
-                                .map(label)
-                                .unwrap_or_else(|| tool.clone());
-                            page.managed_toast(
-                                "error",
-                                &failed_words(tool_action(operation), &name),
-                                if error.is_empty() {
-                                    "The install could not start."
-                                } else {
-                                    &error
-                                },
-                                cx,
-                            );
-                            cx.notify();
-                        }
-                    }
-                });
-            },
-            cx,
-        );
+                }
+                true
+            });
+            if let Some(error) = failure {
+                cx.update(|cx| notice.say_unless_seen(on_page.unwrap_or(false), &error, cx));
+                return;
+            }
+            // The page follows it too, while it shows this computer (`sync_managed_poll`).
+            let Some(state) = running else {
+                return;
+            };
+            match job_end(&store, machine.as_deref(), &tool, state, cx).await {
+                JobEnd::Worked => {}
+                JobEnd::Failed(error) => {
+                    let on_page = this.update(cx, |page, _| page.shown_machine == machine);
+                    cx.update(|cx| notice.say_unless_seen(on_page.unwrap_or(false), &error, cx));
+                }
+                JobEnd::Unknown(error) => cx.update(|cx| notice.say_unknown(&name, &error, cx)),
+            }
+        })
+        .detach();
     }
 
     /// `checkAgain(tool)`: a fresh read and its toast.

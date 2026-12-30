@@ -1230,6 +1230,7 @@
  "Couldn't change Dictate": "Impossible de modifier la dictée",
  "Couldn't change the main computer": "Impossible de changer l'ordinateur principal",
  "Couldn't change the setting": "Impossible de modifier le réglage",
+ "Couldn't check if the change to {name} finished": "Impossible de vérifier si la modification de {name} est terminée",
  "Couldn't connect the service": "Impossible de connecter le service",
  "Couldn't create the rules": "Impossible de créer les règles",
  "Couldn't disconnect the app": "Impossible de déconnecter l'app",

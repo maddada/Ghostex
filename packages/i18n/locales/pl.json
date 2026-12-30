@@ -1222,6 +1222,7 @@
  "Couldn't change Dictate": "Nie udało się zmienić Dyktuj",
  "Couldn't change the main computer": "Nie udało się zmienić głównego komputera",
  "Couldn't change the setting": "Nie udało się zmienić ustawienia",
+ "Couldn't check if the change to {name} finished": "Nie udało się sprawdzić, czy zmiana w {name} się zakończyła",
  "Couldn't connect the service": "Nie udało się połączyć usługi",
  "Couldn't create the rules": "Nie udało się utworzyć reguł",
  "Couldn't disconnect the app": "Nie udało się rozłączyć aplikacji",

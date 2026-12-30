@@ -1207,6 +1207,7 @@
  "Couldn't change Dictate": "无法更改听写",
  "Couldn't change the main computer": "无法更改主电脑",
  "Couldn't change the setting": "无法更改设置",
+ "Couldn't check if the change to {name} finished": "无法确认对 {name} 的更改是否已完成",
  "Couldn't connect the service": "无法连接该服务",
  "Couldn't create the rules": "无法创建规则",
  "Couldn't disconnect the app": "无法断开该应用",

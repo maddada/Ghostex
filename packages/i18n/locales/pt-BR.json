@@ -1223,6 +1223,7 @@
  "Couldn't change Dictate": "Não foi possível alterar Ditar",
  "Couldn't change the main computer": "Não foi possível alterar o computador principal",
  "Couldn't change the setting": "Não foi possível alterar a configuração",
+ "Couldn't check if the change to {name} finished": "Não foi possível verificar se a alteração em {name} terminou",
  "Couldn't connect the service": "Não foi possível conectar o serviço",
  "Couldn't create the rules": "Não foi possível criar as regras",
  "Couldn't disconnect the app": "Não foi possível desconectar o app",

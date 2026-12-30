@@ -20,6 +20,7 @@ pub(crate) mod page_listing;
 pub(crate) mod palette;
 pub(crate) mod rail;
 pub(crate) mod restore;
+pub(crate) mod saves;
 pub(crate) mod search;
 pub(crate) mod search_hits;
 pub(crate) mod shell;

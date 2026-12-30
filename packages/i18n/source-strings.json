@@ -2291,6 +2291,7 @@
  "Couldn't check for unpushed work. Open it and push its branch, or delete it.",
  "Couldn't check for {name} updates",
  "Couldn't check for {name} updates: {error} Click to try again.",
+ "Couldn't check if the change to {name} finished",
  "Couldn't check the remote worktree",
  "Couldn't check the worktree",
  "Couldn't check {name} for uncommitted changes, so nothing was deleted. Make sure Git works in its folder, then try again.",

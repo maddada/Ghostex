@@ -1225,6 +1225,7 @@
  "Couldn't change Dictate": "Tidak dapat mengubah Dikte",
  "Couldn't change the main computer": "Tidak dapat mengubah komputer utama",
  "Couldn't change the setting": "Tidak dapat mengubah pengaturan",
+ "Couldn't check if the change to {name} finished": "Tidak dapat memeriksa apakah perubahan pada {name} selesai",
  "Couldn't connect the service": "Tidak dapat menghubungkan layanan",
  "Couldn't create the rules": "Tidak dapat membuat aturan",
  "Couldn't disconnect the app": "Tidak dapat memutuskan aplikasi",

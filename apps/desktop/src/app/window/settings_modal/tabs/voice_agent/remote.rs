@@ -383,29 +383,19 @@ impl VoiceAgentTab {
         if self.remote_busy {
             return;
         }
-        let machine = self.keys_machine.clone();
-        let target = machine.clone();
         self.remote_busy = true;
         self.remote_note = None;
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            target.as_deref(),
+        self.save(
             "/api/setVoiceAgentSettings",
             params,
             READ_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    if page.keys_machine != machine {
-                        return;
-                    }
-                    page.remote_busy = false;
-                    if let Err(error) = result {
-                        page.remote_note = Some(error);
-                    }
-                    page.read_status(cx);
-                    cx.notify();
-                });
+            None,
+            |page, result, cx| {
+                page.remote_busy = false;
+                if let Err(error) = result {
+                    page.remote_note = Some(error);
+                }
+                page.read_status(cx);
             },
             cx,
         );

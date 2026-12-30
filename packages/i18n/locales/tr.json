@@ -1213,6 +1213,7 @@
  "Couldn't change Dictate": "Dikte değiştirilemedi",
  "Couldn't change the main computer": "Ana bilgisayar değiştirilemedi",
  "Couldn't change the setting": "Ayar değiştirilemedi",
+ "Couldn't check if the change to {name} finished": "{name} üzerindeki değişikliğin bitip bitmediği kontrol edilemedi",
  "Couldn't connect the service": "Hizmet bağlanamadı",
  "Couldn't create the rules": "Kurallar oluşturulamadı",
  "Couldn't disconnect the app": "Uygulamanın bağlantısı kesilemedi",

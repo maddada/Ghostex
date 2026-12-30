@@ -23,7 +23,8 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::store::{SettingsStore, store_gxserver_rpc, store_machine_gxserver_rpc};
+use super::super::saves::{Call, Notice, send};
+use super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::customize_coordinator_modal::{
     CoordinatorModeKind, CustomizeCoordinatorState, HasCustomizeCoordinator,
     customize_coordinator_control, ensure_summary_loaded, open_customize_sheet, preview_arm_switch,
@@ -265,58 +266,54 @@ impl CoordinatorsTab {
         } else {
             self.saving += 1;
         }
-        let this = cx.weak_entity();
         let machine = self.machine.clone();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            self.machine.clone().as_deref(),
+        let shown = machine.clone();
+        let same = move |page: &Self| page.machine == shown;
+        let known = machine.clone();
+        let answered =
+            move |page: &mut Self, result: Result<Value, String>, cx: &mut Context<Self>| {
+                if read {
+                    page.reading = false;
+                } else {
+                    page.saving = page.saving.saturating_sub(1);
+                }
+                match result {
+                    Ok(_) if read && page.saving > 0 => {}
+                    Ok(answer) => {
+                        keep_answer(PAGE, known.as_deref(), "setup", answer.clone());
+                        page.remember_rows(&answer, cx);
+                        page.view = Some(answer);
+                        page.own_answer = true;
+                        page.error = None;
+                        page.unread = None;
+                    }
+                    Err(error) if read && !is_service_unreachable(&error) => {
+                        // An earlier visit's setup makes way for skeletons: it may be old.
+                        if !page.own_answer {
+                            page.view = None;
+                        }
+                        page.unread = Some(error);
+                    }
+                    Err(error) => {
+                        if read && !page.own_answer {
+                            page.view = None;
+                        }
+                        page.error = Some(error);
+                        if !read {
+                            page.reload(cx);
+                        }
+                    }
+                }
+            };
+        let call = Call {
+            store: &self.store,
+            machine: machine.as_deref(),
             path,
             params,
-            CALL_TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if !read {
-                        page.saving = page.saving.saturating_sub(1);
-                    }
-                    // An answer from the computer shown before the picker changed.
-                    if page.machine != machine {
-                        return;
-                    }
-                    if read {
-                        page.reading = false;
-                    }
-                    match result {
-                        Ok(_) if read && page.saving > 0 => {}
-                        Ok(answer) => {
-                            keep_answer(PAGE, machine.as_deref(), "setup", answer.clone());
-                            page.remember_rows(&answer, cx);
-                            page.view = Some(answer);
-                            page.own_answer = true;
-                            page.error = None;
-                            page.unread = None;
-                        }
-                        Err(error) if read && !is_service_unreachable(&error) => {
-                            // An earlier visit's setup makes way for skeletons: it may be old.
-                            if !page.own_answer {
-                                page.view = None;
-                            }
-                            page.unread = Some(error);
-                        }
-                        Err(error) => {
-                            if read && !page.own_answer {
-                                page.view = None;
-                            }
-                            page.error = Some(error);
-                            if !read {
-                                page.reload(cx);
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        );
+            timeout: CALL_TIMEOUT,
+            notice: (!read).then(|| Notice::new(&self.store, machine.as_deref(), cx)),
+        };
+        send(cx.weak_entity(), call, same, answered, cx);
     }
 
     /// Writes the How coordinators work page Ghostex ships and opens it in the browser.
@@ -369,6 +366,8 @@ impl CoordinatorsTab {
         self.machine = machine.clone();
         self.view = last_answer(PAGE, machine.as_deref(), "setup");
         self.own_answer = false;
+        // The other one's saves go on, but this one's answers don't wait for them.
+        self.saving = 0;
         self.error = None;
         self.unread = None;
         self.reset_copy();
@@ -1073,5 +1072,31 @@ mod tests {
             page.unread = Some("no answer".to_string());
             assert_eq!(page.view_or_likely(cx), Some((likely, true)));
         });
+    }
+
+    #[gpui::test]
+    fn a_save_on_the_last_computer_does_not_hold_up_this_one(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let page = cx.update(|cx| cx.new(|cx| CoordinatorsTab::new(store.clone(), cx)));
+        cx.run_until_parked();
+        host.borrow_mut().asked.clear();
+        page.update(cx, |page, cx| {
+            page.call("/api/setCoordinatorSettings", json!({}), cx);
+            assert_eq!(page.saving, 1);
+        });
+        let (_, reply) = host.borrow_mut().asked.pop().unwrap();
+        store.update(cx, |store, cx| {
+            store.update_setting("remoteMachines", json!([{ "id": "b", "name": "Beta" }]), cx);
+            store.set_picked_machine(Some("b".to_string()), cx);
+        });
+        page.update(cx, |page, cx| {
+            page.follow_picked_machine(cx);
+            assert_eq!(page.machine.as_deref(), Some("b"));
+            assert_eq!(page.saving, 0);
+        });
+        cx.update(|cx| reply(Err("no answer".to_string()), cx));
+        page.read_with(cx, |page, _| assert!(page.error.is_none()));
+        assert_eq!(host.borrow().told, ["This computer: no answer"]);
     }
 }

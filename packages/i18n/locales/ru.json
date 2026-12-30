@@ -1214,6 +1214,7 @@
  "Couldn't change Dictate": "Не удалось изменить «Диктовку»",
  "Couldn't change the main computer": "Не удалось сменить основной компьютер",
  "Couldn't change the setting": "Не удалось изменить настройку",
+ "Couldn't check if the change to {name} finished": "Не удалось проверить, завершилось ли изменение {name}",
  "Couldn't connect the service": "Не удалось подключить сервис",
  "Couldn't create the rules": "Не удалось создать правила",
  "Couldn't disconnect the app": "Не удалось отключить приложение",

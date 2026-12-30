@@ -12,6 +12,7 @@
 
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
+use super::super::saves::{Call, Notice, send};
 use super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
@@ -513,30 +514,32 @@ impl ModelPickerField {
         } else if let Some(picker) = self.open.as_mut() {
             picker.flyout = None;
         }
-        let this = cx.weak_entity();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            self.machine.as_deref(),
-            self.config.endpoint,
+        let shown = self.machine.clone();
+        let call = Call {
+            store: &self.store,
+            machine: self.machine.as_deref(),
+            path: self.config.endpoint,
             params,
-            CALL_TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    match result {
-                        Ok(answer) => {
-                            if page.open.is_some() {
-                                if answer["menu"].is_object() {
-                                    page.apply_menu(&answer);
-                                } else {
-                                    page.refresh(cx);
-                                }
-                            }
-                            cx.emit(ModelPickerEvent::Picked(answer));
+            timeout: CALL_TIMEOUT,
+            notice: Some(Notice::new(&self.store, self.machine.as_deref(), cx)),
+        };
+        send(
+            cx.weak_entity(),
+            call,
+            // Its answer is the other computer's once the page shows another one.
+            move |page| page.machine == shown,
+            |page, result, cx| match result {
+                Ok(answer) => {
+                    if page.open.is_some() {
+                        if answer["menu"].is_object() {
+                            page.apply_menu(&answer);
+                        } else {
+                            page.refresh(cx);
                         }
-                        Err(error) => cx.emit(ModelPickerEvent::Failed(error)),
                     }
-                    cx.notify();
-                });
+                    cx.emit(ModelPickerEvent::Picked(answer));
+                }
+                Err(error) => cx.emit(ModelPickerEvent::Failed(error)),
             },
             cx,
         );

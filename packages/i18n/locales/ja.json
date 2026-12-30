@@ -1214,6 +1214,7 @@
  "Couldn't change Dictate": "音声入力を変更できませんでした",
  "Couldn't change the main computer": "メインコンピューターを変更できませんでした",
  "Couldn't change the setting": "設定を変更できませんでした",
+ "Couldn't check if the change to {name} finished": "{name} の変更が完了したかどうかを確認できませんでした",
  "Couldn't connect the service": "サービスを接続できませんでした",
  "Couldn't create the rules": "ルールを作成できませんでした",
  "Couldn't disconnect the app": "アプリを切断できませんでした",
