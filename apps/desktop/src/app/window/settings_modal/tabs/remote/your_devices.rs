@@ -103,6 +103,20 @@ pub(crate) struct LetIn {
     pub(crate) legacy: bool,
 }
 
+/// A part of the page with its name.
+type Part = (&'static str, AnyElement);
+
+/// The parts stand as they did when the page opened. One that comes later, such as links this
+/// computer is asked for the first time, stands at the end, or it would push the ones under it down.
+fn keep_places(places: &mut Vec<&'static str>, now: &[&'static str]) {
+    places.retain(|what| now.contains(what));
+    for what in now {
+        if !places.contains(what) {
+            places.push(what);
+        }
+    }
+}
+
 impl RemoteTab {
     pub(crate) fn take_from_app(&mut self, from_app: FromApp, cx: &mut Context<Self>) {
         // One that connected while the page is open: its name and icon can be changed from now on.
@@ -307,7 +321,7 @@ impl RemoteTab {
         t: &RemoteTokens,
         rpc: bool,
         cx: &mut Context<Self>,
-    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
+    ) -> (Vec<AnyElement>, Vec<Part>) {
         let needed = self.waiting_parts(t, rpc, cx);
         let knows = self.knows_its_devices(cx);
         let on_top = self.on_top.get_or_insert_with(|| {
@@ -317,10 +331,7 @@ impl RemoteTab {
         let (above, rest): (Vec<_>, Vec<_>) = needed
             .into_iter()
             .partition(|(what, _)| on_top.contains(what));
-        let parts = |list: Vec<(&'static str, AnyElement)>| -> Vec<AnyElement> {
-            list.into_iter().map(|(_, part)| part).collect()
-        };
-        (parts(above), parts(rest))
+        (above.into_iter().map(|(_, part)| part).collect(), rest)
     }
 
     /// The phones and what follows them. `rest` is what needs the user and isn't on top;
@@ -329,21 +340,29 @@ impl RemoteTab {
         &mut self,
         t: &RemoteTokens,
         rpc: bool,
-        rest: Vec<AnyElement>,
+        rest: Vec<Part>,
         computers: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut parts = Vec::new();
         paired_devices::remember_how_many(self, cx);
-        parts.extend(self.phones_section(t, rpc, cx));
-        if computers {
-            parts.extend(self.computers_let_in_section(t, rpc, cx));
-        }
-        parts.extend(super::server_links::server_links_section(self, t, cx));
-        parts.extend(self.screen_section(t, cx));
-        // What comes while the page is open stands at its end.
-        parts.extend(rest);
-        parts
+        let let_in = computers.then(|| self.computers_let_in_section(t, rpc, cx));
+        let mut parts: Vec<Part> = [
+            ("phones", self.phones_section(t, rpc, cx)),
+            ("let in", let_in.flatten()),
+            (
+                "links",
+                super::server_links::server_links_section(self, t, cx),
+            ),
+            ("screen", self.screen_section(t, cx)),
+        ]
+        .into_iter()
+        .filter_map(|(what, part)| Some((what, part?)))
+        .chain(rest)
+        .collect();
+        let now: Vec<_> = parts.iter().map(|(what, _)| *what).collect();
+        keep_places(&mut self.below, &now);
+        parts.sort_by_key(|(what, _)| self.below.iter().position(|kept| kept == what));
+        parts.into_iter().map(|(_, part)| part).collect()
     }
 
     /// Whether a read failed, so what this page lists may never come.
@@ -426,12 +445,7 @@ impl RemoteTab {
     }
 
     /// The pairings to do again, then every phone or computer that waits, with its code.
-    fn waiting_parts(
-        &mut self,
-        t: &RemoteTokens,
-        rpc: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<(&'static str, AnyElement)> {
+    fn waiting_parts(&mut self, t: &RemoteTokens, rpc: bool, cx: &mut Context<Self>) -> Vec<Part> {
         let mut parts = Vec::new();
         if self.pair_again_waiting > 0 {
             let line = pair_again::pair_again_line(t, self.pair_again_waiting, cx);
