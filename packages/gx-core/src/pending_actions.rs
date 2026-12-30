@@ -74,9 +74,16 @@ pub struct PendingAction {
     /// Why it failed for good, shown in the failed row's tooltip; `None` while it is on its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
+    /// It says it isn't there yet (`failure`) and is still tried ([`pending_action_not_through`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub still_tried: bool,
     /// It waits behind its Undo; `None` once it is on its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<PendingWait>,
+    /// The page's draft as it was on the press, as the page posts it to its `/draft`: put back when
+    /// the page's gxserver refuses the answers and the page comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 impl PendingAction {
@@ -155,6 +162,23 @@ pub fn pending_action_hold(
 /// Tries that fail for a reason that may pass (gxserver unreachable or busy) before the row says
 /// it failed: about half a minute when gxserver is down, a few minutes when it answers too slowly.
 pub const PENDING_ACTION_AUTO_ATTEMPTS: u32 = 6;
+
+/// Notes a try of `action` that did not get through because of `reason`, which may pass. The wait
+/// before the next try, or `None` when only the reader's Retry tries again.
+///
+/// CDXC:PendingActions 2026-12-30 DECISION:
+/// User, on a Live page whose answers never arrived: "whatever I sent, I have to send it again. It didn't send, which sucks. Please, man, fix this fully." What the reader did on a Live page is tried for as long as it takes, also after a restart and after its row says it isn't sent yet: it goes out by itself once the page's computer is back. Before, the tries ended after about half a minute and the answers waited for a press on Retry.
+pub fn pending_action_not_through(action: &mut PendingAction, reason: String) -> Option<u64> {
+    action.attempts = action.attempts.saturating_add(1);
+    if action.attempts >= PENDING_ACTION_AUTO_ATTEMPTS {
+        action.failure = Some(reason);
+        action.still_tried = action.kind.is_page();
+        if !action.still_tried {
+            return None;
+        }
+    }
+    Some(pending_action_retry_delay_ms(action.attempts))
+}
 
 /// How long one try waits for gxserver's answer: a busy gxserver has taken over 15 seconds.
 pub const PENDING_ACTION_TRY_TIMEOUT_MS: u64 = 30_000;
@@ -363,6 +387,9 @@ pub fn pending_action_row(action: &PendingAction) -> PendingActionRow {
 /// that was answered or is gone has no box for.
 fn failure_words(action: &PendingAction, reason: &str) -> String {
     const SHOWN_CHARS: usize = 600;
+    if action.still_tried {
+        return format!("{reason} Ghostex keeps what you sent and goes on trying.");
+    }
     if action.kind != PendingActionKind::PageChange {
         return reason.to_string();
     }

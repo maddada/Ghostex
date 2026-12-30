@@ -2,19 +2,35 @@ use rquickjs::{Context, Promise, Runtime};
 
 use super::*;
 
-/// Runs the plugin's `session.compact` hook the way Claude Code does, on a chat whose newest
-/// messages are `messages`, and says what came back: `None` when it left the compaction to
-/// Claude (`next(e)`), else each message handed back (its handle, or `summary`).
+/// What the plugin's `session.compact` hook did.
+struct Ran {
+    /// `None` when it left the compaction to Claude (`next(e)`), else each message handed back
+    /// (its handle, or `summary`).
+    messages: Option<Vec<String>>,
+    /// What it told the chat, oldest first.
+    said: Vec<String>,
+    /// The programs it waited for.
+    waited_for: Vec<Vec<String>>,
+}
+
 fn compact(ready: Option<Value>, event: Value) -> Option<Vec<String>> {
-    let source = include_str!("claude_quick_compact_plugin/register.js")
-        .replace("export const register", "globalThis.register");
     let files = match ready {
         Some(ready) => json!({ "/hand/ready.json": ready.to_string() }),
         None => json!({}),
     };
+    run(files, json!({}), event).messages
+}
+
+/// Runs the hook the way Claude Code does, on the hand-over folder `files`. `arriving` are the
+/// files that are there once the program it waits for has ended.
+fn run(files: Value, arriving: Value, event: Value) -> Ran {
+    let source = include_str!("claude_quick_compact_plugin/register.js")
+        .replace("export const register", "globalThis.register");
     let script = format!(
         r#"
         const files = {files};
+        const said = [];
+        const waited = [];
         const hooks = {{}};
         register((name, hook) => {{ hooks[name] = hook }});
         const $ = {{
@@ -23,13 +39,27 @@ fn compact(ready: Option<Value>, event: Value) -> Option<Vec<String>> {
             fs: {{
                 exists: async path => path in files,
                 read: async path => files[path],
-                write: async (path, text) => {{ files[path] = text }},
+                write: async (path, text) => {{
+                    files[path] = text;
+                    if (path === '/hand/said') said.push(text);
+                }},
+            }},
+            process: {{
+                run: async argv => {{
+                    waited.push(argv);
+                    Object.assign(files, {arriving});
+                    return {{ exitCode: 0 }};
+                }},
             }},
         }};
         hooks['session.compact']($, {event}, async () => 'usual').then(
-            result => result === 'usual'
-                ? 'usual'
-                : JSON.stringify(result.messages.map(m => m.handle ?? (m.text === 'the summary' ? 'summary' : '?'))),
+            result => JSON.stringify({{
+                messages: result === 'usual'
+                    ? null
+                    : result.messages.map(m => m.handle ?? (m.text === 'the summary' ? 'summary' : '?')),
+                said,
+                waited,
+            }}),
             error => 'failed: ' + error,
         );
         "#
@@ -40,7 +70,12 @@ fn compact(ready: Option<Value>, event: Value) -> Option<Vec<String>> {
         ctx.eval::<(), _>(source).unwrap();
         ctx.eval::<Promise, _>(script).unwrap().finish().unwrap()
     });
-    (answer != "usual").then(|| serde_json::from_str(&answer).expect(&answer))
+    let answer: Value = serde_json::from_str(&answer).expect(&answer);
+    Ran {
+        messages: serde_json::from_value(answer["messages"].clone()).unwrap(),
+        said: serde_json::from_value(answer["said"].clone()).unwrap(),
+        waited_for: serde_json::from_value(answer["waited"].clone()).unwrap(),
+    }
 }
 
 fn ready(cut: &str) -> Value {
@@ -172,13 +207,84 @@ fn the_summary_names_the_chat_and_keeps_the_files_claude_had_read() {
     assert!(summary_text(&compacted_copy(), "s", "copy-id", "chat-id", false).is_none());
 }
 
+/// The hand-over folder while a summary is being written.
+fn under_way() -> Value {
+    json!({ "/hand/preparing": "1", "/hand/wait.json": r#"["gx","wait","/hand"]"# })
+}
+
+#[test]
+fn a_summary_still_being_written_is_waited_for() {
+    let arrived = json!({ "/hand/ready.json": ready("r1").to_string() });
+    let ran = run(under_way(), arrived, event(job()));
+    assert_eq!(ran.waited_for, [["gx", "wait", "/hand"]]);
+    assert_eq!(
+        ran.messages.unwrap(),
+        ["summary", "a2", "r2", "a3", "r3"],
+        "every message since the summary was started is kept"
+    );
+    assert_eq!(ran.said, ["waits", "took"]);
+
+    // It failed, or took too long: Claude writes one after all.
+    let ran = run(under_way(), json!({}), event(job()));
+    assert!(ran.messages.is_none());
+    assert_eq!(ran.said, ["waits", "none"]);
+}
+
+#[test]
+fn the_chat_hears_why_claude_writes_a_summary_itself() {
+    let said = |files: Value, event: Value| {
+        let ran = run(files, json!({}), event);
+        assert!(ran.messages.is_none() && ran.waited_for.is_empty());
+        ran.said.last().and_then(|word| Said::of(word)).unwrap()
+    };
+    let files = |cut: &str| json!({ "/hand/ready.json": ready(cut).to_string() });
+    assert_eq!(said(json!({}), event(job())), Said::NoneReady);
+    assert_eq!(said(files("gone"), event(job())), Said::Moved);
+    let mut words = event(job());
+    words["trigger"] = json!("manual");
+    words["instructions"] = json!("keep the file names");
+    assert_eq!(said(under_way(), words), Said::Words);
+    for why in [Said::Waits, Said::NoneReady, Said::Words, Said::Moved] {
+        assert!(why.label().is_some() && why.why_written().is_some());
+    }
+}
+
+#[test]
+fn a_kept_summary_is_found_by_its_own_chat_only() {
+    let root = tempfile::tempdir().unwrap();
+    let kept = Kept {
+        offer: Offer {
+            session: "chat-1".to_string(),
+            cut: "r1".to_string(),
+            summary: "the summary".to_string(),
+            threshold: 100,
+        },
+        model: Some("opus".to_string()),
+        effort: None,
+        after_tokens: 5,
+        tokens_at_cut: 70,
+    };
+    let in_place = InPlace::create(root.path()).unwrap();
+    in_place.keep(&kept).unwrap();
+    in_place.remove();
+    // The chat's next host.
+    let in_place = InPlace::create(root.path()).unwrap();
+    assert_eq!(in_place.kept("chat-1"), Some(kept));
+    assert_eq!(in_place.kept("chat-2"), None);
+    assert_eq!(in_place.kept("../chat-1"), None);
+    in_place.forget("chat-1");
+    assert_eq!(in_place.kept("chat-1"), None);
+}
+
 #[test]
 fn the_folders_come_and_go() {
     let root = tempfile::tempdir().unwrap();
     // A host that crashed; no process has this id.
     let crashed = root.path().join(format!("quick-compact/host-{}", i32::MAX));
     fs::create_dir_all(&crashed).unwrap();
-    fs::write(crashed.join("ready.json"), "{}").unwrap();
+    for name in HANDED_FILES {
+        fs::write(crashed.join(name), "{}").unwrap();
+    }
     let in_place = InPlace::create(root.path()).unwrap();
     assert!(!crashed.exists());
     for (name, text) in PLUGIN_FILES {
@@ -193,6 +299,8 @@ fn the_folders_come_and_go() {
     in_place.starting();
     assert!(!in_place.loaded(), "a restarted Claude has to say so again");
     let folder = in_place.folder().to_path_buf();
+    in_place.preparing(true);
+    assert!(folder.join("preparing").is_file() && folder.join("wait.json").is_file());
     in_place.remove();
     assert!(!folder.exists());
 }

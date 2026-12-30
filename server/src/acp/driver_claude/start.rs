@@ -67,10 +67,11 @@ pub(super) fn spawn_and_init_claude(
         let rewound = s.resume_session_at.is_some() || s.fresh_session_id.is_some();
         // Background shells and agents end with the Claude that ran them.
         let stale = s.background.starting(rewound);
-        (
-            background::add_plugin(&mut s.background, &prog, &mut argv),
-            stale,
-        )
+        let folder = background::add_plugin(&mut s.background, &prog, &mut argv);
+        if folder.is_some() && !rewound && !fork_session {
+            background::take_kept(&mut s.background, resume_session_id);
+        }
+        (folder, stale)
     };
     if let Some(copy) = stale_copy {
         copy.delete();
@@ -635,7 +636,7 @@ pub(super) fn spawn_and_init_claude(
                                     s.compacting_started_at = None;
                                 }
                             } else if subtype == Some("compact_boundary") {
-                                let (offered, stale_copy) = {
+                                let (how, stale_copy) = {
                                     let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                                     s.compacting = false;
                                     s.compacting_started_at = None;
@@ -648,14 +649,14 @@ pub(super) fn spawn_and_init_claude(
                                         let used = s.usage_used_tokens.take();
                                         s.background.compacted(used)
                                     } else {
-                                        (false, None)
+                                        (background::Compacted::default(), None)
                                     }
                                 };
                                 if let Some(copy) = stale_copy {
                                     copy.delete();
                                 }
                                 background::report_compaction(
-                                    offered,
+                                    how,
                                     &msg["compact_metadata"],
                                     target_out.as_ref(),
                                     msg.get("uuid").and_then(Value::as_str),

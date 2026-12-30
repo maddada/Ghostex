@@ -186,6 +186,20 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// `text` in the band of the Live page's window that is open now.
+    pub(crate) fn say_on_open_page(&mut self, text: &str, cx: &mut Context<Self>) {
+        let page = (self.native_app_modal.as_ref()).and_then(|modal| {
+            modal
+                .view
+                .clone()
+                .downcast::<GpuiVisualPageModalWindow>()
+                .ok()
+        });
+        if let Some(page) = page {
+            page.update(cx, |page, cx| page.show_notice(text.to_string(), cx));
+        }
+    }
+
     fn say_of_opening(&mut self, level: &str, title: &str, text: &str, cx: &mut Context<Self>) {
         let page = self.native_app_modal.as_ref().and_then(|modal| {
             let view = modal.view.clone();

@@ -229,6 +229,12 @@ fn main() {
     {
         std::process::exit(gxserver::run_draw_icon_child());
     }
+    // A compaction waiting for the summary under way (acp/claude_in_place_compaction.rs).
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(gxserver::QUICK_COMPACT_WAIT_COMMAND))
+    {
+        std::process::exit(gxserver::run_quick_compact_wait_child());
+    }
     // One look at a session's console, for which this process leaves its own (server/src/zmx/shell_prompt_windows.rs).
     #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref()

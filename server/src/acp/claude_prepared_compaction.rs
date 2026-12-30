@@ -251,6 +251,16 @@ fn compacted_after(entries: &[Value], uuid: &str) -> bool {
 /// call up to it has its result, so the rows after it never carry a result whose call the summary
 /// replaced. `None` when there is none, or the chat compacted after it.
 ///
+/// CDXC:AgentProviders 2026-12-30 WHY:
+/// User: "why is compacting taking so long? ... I have quick compact enabled." A message's results
+/// were never the cut when it made several calls, and a busy Claude makes several in nearly every
+/// message, so such a chat went on without a summary until Claude had to write one with everybody
+/// waiting: in the slow automatic compactions of 27 to 30 December that had room for a summary, a
+/// median 3% of the steps could be the cut, against 17% in the quick ones. Claude Code 2.1.358 continues the
+/// chain from the last result of such a message, whether it wrote its calls one after another or
+/// side by side (5,658 of 5,701 messages looked at), so that result is a cut too, once the next
+/// message shows that the calls are complete.
+///
 /// Reference in-memory version kept for unit-test parity checks alongside [`copy_rows`],
 /// [`is_unused_compacted_copy_entries`], and [`holds_only_the_copy`]; production Quick Compact
 /// uses the streaming equivalents in `claude_prepared_compaction_stream.rs`.
@@ -267,8 +277,8 @@ pub(crate) fn cut_point(transcript: &str) -> Option<String> {
         .iter()
         .filter_map(|entry| assistant_message_id(entry))
         .collect();
-    // A message's parallel calls sit on sibling rows; only the first one's result continues the
-    // chain, so a parallel call's result is never the cut (the next assistant row is).
+    // A message with several calls can still be adding one while the first has its result, so its
+    // last result is the cut only once the next message is there.
     let mut calls_of: HashMap<&str, HashSet<String>> = HashMap::new();
     for entry in &entries {
         if is_sidechain(entry) {
@@ -290,6 +300,8 @@ pub(crate) fn cut_point(transcript: &str) -> Option<String> {
     let mut open: HashSet<String> = HashSet::new();
     let mut read = 0usize;
     let mut cut: Option<&Value> = None;
+    let mut group_end: Option<(&Value, Option<&str>)> = None;
+    let mut calls_message: Option<&str> = None;
     for entry in &chain {
         let at = *position.get(&(*entry as *const Value))?;
         while read <= at {
@@ -303,13 +315,24 @@ pub(crate) fn cut_point(transcript: &str) -> Option<String> {
                 open.extend(block_ids(seen, false));
             }
         }
+        if let Some(id) = assistant_message_id(entry) {
+            if let Some((end, _)) = group_end.take_if(|(_, message)| *message != Some(id)) {
+                cut = Some(end);
+            }
+            calls_message = Some(id);
+        }
         open.extend(block_ids(entry, false));
         open.retain(|id| !answered.contains(id));
         let parallel_result = block_ids(entry, true)
             .iter()
             .any(|id| parallel_calls.contains(id));
-        if open.is_empty() && is_completed_entry(entry) && !parallel_result {
-            cut = Some(entry);
+        if open.is_empty() && is_completed_entry(entry) {
+            if parallel_result {
+                group_end = Some((entry, calls_message));
+            } else {
+                cut = Some(entry);
+                group_end = None;
+            }
         }
     }
     let cut_uuid = uuid_of(cut?)?;

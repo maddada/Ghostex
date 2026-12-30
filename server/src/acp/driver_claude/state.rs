@@ -168,7 +168,7 @@ impl ClaudeState {
         if self.compacting {
             return json!({
                 "kind": "compacting",
-                "label": "Compacting conversation",
+                "label": self.background.compacting_label(),
                 "detectedAt": self.compacting_started_at.as_deref().unwrap_or_default(),
             });
         }

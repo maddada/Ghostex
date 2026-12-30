@@ -25,10 +25,11 @@ use super::state::NativeChatView;
 use crate::app::element::CefSurface;
 use crate::app::helpers::GpuiRemoteProjectReference;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
-use crate::app::pending_actions::PageSentFrom;
+use crate::app::pending_actions::{PageSentFrom, answer_hand_off, is_hand_off_in_time};
 use crate::app::visual_page_modal_lifecycle::{
     ResolvedVisualPageUrl, resolve_visual_page_url_with_target, visual_page_reader_url,
 };
+use crate::app::window::visual_page_modal::page_shown;
 
 /// The page Catch up shows now, once its browser is made. Reused across cards in a Catch up run
 /// (`load_url`) so stepping between Live pages does not tear down and recreate Chromium each time;
@@ -356,6 +357,7 @@ impl NativeChatView {
                             crate::app::window::visual_page_modal::PAGE_SUBMIT_SCRIPT,
                             cx,
                         ) {
+                            let page_surface = surface.downgrade();
                             let url_cell = this.board.catch_up_page.current_url.clone();
                             let remote_cell = this.board.catch_up_page.remote_project.clone();
                             let chat_machine_id = this.config.machine_id.clone();
@@ -377,20 +379,38 @@ impl NativeChatView {
                                         {
                                             continue;
                                         }
-                                        let current_url = url_cell.borrow().clone();
-                                        let Some(current_id) =
-                                            crate::app::window::visual_page_modal::page_id(
-                                                &current_url,
-                                            )
-                                        else {
+                                        // The page may have moved on to its newer version in
+                                        // here (`page_shown`).
+                                        let opened = url_cell.borrow().clone();
+                                        let shown = page_surface
+                                            .read_with(cx, |surface, _| surface.address())
+                                            .ok()
+                                            .flatten()
+                                            .and_then(|address| page_shown(&opened, &address));
+                                        let from_this_page = shown.as_ref().is_some_and(|(id, _)| {
+                                            message["path"]
+                                                .as_str()
+                                                .and_then(
+                                                    crate::app::window::visual_page_modal::page_id,
+                                                )
+                                                .is_some_and(|path| path == *id)
+                                        });
+                                        let took = from_this_page
+                                            && message["body"].is_string()
+                                            && is_hand_off_in_time(&message);
+                                        if !for_box {
+                                            cx.update(|cx| {
+                                                answer_hand_off(
+                                                    page_surface.upgrade().as_ref(),
+                                                    &message,
+                                                    took,
+                                                    cx,
+                                                )
+                                            });
+                                        }
+                                        let Some((current_id, current_url)) = shown else {
                                             continue;
                                         };
-                                        let from_this_page = message["path"]
-                                            .as_str()
-                                            .and_then(
-                                                crate::app::window::visual_page_modal::page_id,
-                                            )
-                                            .is_some_and(|id| id == current_id);
                                         if for_box {
                                             if from_this_page {
                                                 let _ = chat.update(cx, |chat, cx| {
@@ -405,7 +425,7 @@ impl NativeChatView {
                                             continue;
                                         }
                                         let Some(body) =
-                                            message["body"].as_str().filter(|_| from_this_page)
+                                            message["body"].as_str().filter(|_| took)
                                         else {
                                             continue;
                                         };

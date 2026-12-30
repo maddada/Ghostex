@@ -94,6 +94,10 @@ pub mod no_project;
 pub(crate) mod page_search;
 pub mod project_chat;
 pub(crate) mod search_names;
+/// `gxserver __quick-compact-wait`, which a compaction runs while its summary is still being written.
+pub use acp::claude_in_place_compaction::{
+    run_wait_child as run_quick_compact_wait_child, WAIT_COMMAND as QUICK_COMPACT_WAIT_COMMAND,
+};
 /// `gxserver __draw-ghostex-app-icon`, the child that draws an agent's SVG icon (ghostex_apps/icon.rs).
 pub use ghostex_apps::icon::{run_draw_icon_child, DRAW_ICON_COMMAND};
 #[cfg(windows)]

@@ -17,7 +17,7 @@ use std::rc::Rc;
 use gpui::{Context, Entity, Window};
 use serde_json::{Value, json};
 
-use super::GpuiVisualPageModalWindow;
+use super::{GpuiVisualPageModalWindow, page_shown};
 use crate::app::element::CefSurface;
 use crate::app::page_change_box::{ChangeBoxSlot, ChangeBoxState, ChangePage, PageChangeHost};
 use crate::app::page_dictation::{PAGE_DICTATION_BRIDGE_SCRIPT, PageDictation, PageShown};
@@ -121,6 +121,7 @@ impl GpuiVisualPageModalWindow {
                         _ => {}
                     },
                     Some("htmlReady") => {
+                        this.follow_page(cx);
                         this.expect_send_bar(cx);
                         this.html_arrived(message["path"].as_str(), cx);
                     }
@@ -133,9 +134,46 @@ impl GpuiVisualPageModalWindow {
         }));
     }
 
+    /// Stays with the page the window shows. A page that a newer version replaced takes the reader
+    /// there inside this window ("Open newest", or by itself when the old one is gone), and all the
+    /// window does goes by its page: Send, Refresh, the ⋯ menu, the pill, the kept draft.
+    fn follow_page(&mut self, cx: &mut Context<Self>) {
+        let address = (self.surface.as_ref()).and_then(|surface| surface.read(cx).address());
+        let Some((id, url)) = address.and_then(|address| page_shown(&self.url, &address)) else {
+            return;
+        };
+        if self.page_id.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        if let Some(was) = self.page_id.replace(id.clone()) {
+            self.page_url = self.page_url.replacen(&was, &id, 1);
+        }
+        self.url = url;
+        // What was known of the page before; the new one's comes with the first ask.
+        self.page_answered = None;
+        self.page_answer = Default::default();
+        self.question_counts = None;
+        self.questions_left = false;
+        self.can_ask_for_changes = false;
+        self.can_withdraw = false;
+        self.source_changed = false;
+        self.page_starred = None;
+        let machine = self
+            .remote
+            .as_ref()
+            .map(|remote| remote.machine_id.as_str());
+        self.kept = super::kept_draft::KeptDraft::new(Some(&id), machine);
+        self.watch_pending_draft(cx);
+        self.watch_page_source(cx);
+        self.refresh_more_menu(cx);
+        (self.host)(super::VisualPageModalCommand::TabChanged, cx);
+        cx.notify();
+    }
+
     /// The page's "Ask for changes" (app/page_change_box.rs). A page put aside takes no clicks, so a
     /// message from it is not the reader's.
     fn take_change_box_message(&mut self, message: &Value, cx: &mut Context<Self>) {
+        self.follow_page(cx);
         let Some(id) = self.page_id.clone().filter(|_| !self.hidden) else {
             return;
         };
@@ -178,23 +216,32 @@ impl GpuiVisualPageModalWindow {
         }))
     }
 
-    /// The page's Send or Archive, or its request for a change: queue it for its gxserver and close
-    /// the window now.
+    /// The page's Send or Archive, or its request for a change. The page hears whether the app has
+    /// it, and sends it itself when not (`hand_off_answer`).
     fn hand_off(&mut self, message: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        let took = self.take_hand_off(message, window, cx).is_some();
+        crate::app::pending_actions::answer_hand_off(self.surface.as_ref(), message, took, cx);
+    }
+
+    /// Queues what the page hands over for its gxserver and closes the window now; `None` when the
+    /// app does not take it.
+    fn take_hand_off(
+        &mut self,
+        message: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<()> {
+        self.follow_page(cx);
         // A page put aside takes no clicks, so a message from it is not the reader's.
-        if self.hidden {
-            return;
+        if self.hidden || !crate::app::pending_actions::is_hand_off_in_time(message) {
+            return None;
         }
-        let Some(page_id) = self.page_id.clone() else {
-            return;
-        };
+        let page_id = self.page_id.clone()?;
         let from_this_page = message["path"]
             .as_str()
             .and_then(|path| super::page::page_id(path))
             .is_some_and(|id| id == page_id);
-        let Some(body) = message["body"].as_str().filter(|_| from_this_page) else {
-            return;
-        };
+        let body = message["body"].as_str().filter(|_| from_this_page)?;
         let machine_id = self.remote.as_ref().map(|remote| remote.machine_id.clone());
         let page_title = message["title"].as_str().map(str::trim).unwrap_or_default();
         let subject = if self.title_known || page_title.is_empty() {
@@ -225,5 +272,6 @@ impl GpuiVisualPageModalWindow {
             super::fade_out_and_close(modal, own_window, cx).await;
         })
         .detach();
+        Some(())
     }
 }

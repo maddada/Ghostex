@@ -8,7 +8,10 @@
 //! CDXC:AgentProviders 2026-11-30 WHY:
 //! A send to an agent's terminal app clears whatever sits on its input line first (session_chat_queue_runtime/send.rs), which is right for a message the user sends and wrong for a command nobody asked for: text typed in the terminal and left there would be gone when the user comes back. So a Terminal-based chat is compacted only when its input box reads empty on a styled capture; a box that cannot be read counts as holding text. OpenCode takes sends through its own service and a Native chat through its channel, so neither has an input line to lose.
 //! Each pass also lists the chats it would compact once they are due, which is what an automatic sleep waits for (`idle_compaction::set_waiting`), and a chat is judged again right before its command goes out: a pass reads every chat first and sends afterwards, one at a time, so text typed or a message sent in between must still stop it.
-//! SEE-ALSO: server/src/agents/idle_compaction.rs, server/src/server/session_native_release_sweep.rs and session_auto_sleep_sweep.rs (the stops that wait for this pass).
+//!
+//! CDXC:AgentProviders 2026-12-30 WHY:
+//! Quick Compact starts a chat's summary at 65% of Claude's own compaction point (about 239K tokens), and this pass compacts from 200K, so 53 of 63 idle compactions from 27 to 30 December had no summary ready and kept the chat busy for its whole writing, with anything the user sent meanwhile waiting. A Native Claude chat's host is now asked for the summary first and writes it beside the chat; the command follows at the next pass that finds it ready. It is one summary either way, read from the same warm cache.
+//! SEE-ALSO: server/src/agents/idle_compaction.rs, server/src/acp/driver_claude_background_compaction.rs (`prepare_now`), server/src/server/session_native_release_sweep.rs and session_auto_sleep_sweep.rs (the stops that wait for this pass).
 
 use super::*;
 
@@ -24,6 +27,10 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 const STARTUP_GRACE: Duration = Duration::from_secs(60);
 /// The pacing between two sends.
 const SEND_PACING: Duration = Duration::from_millis(350);
+
+/// How long a summary may take before its command goes out without it. Claude then waits for the
+/// rest of it (acp/claude_in_place_compaction.rs).
+const SUMMARY_WAIT: Duration = Duration::from_secs(4 * 60);
 
 /// A chat the pass would compact.
 struct Candidate {
@@ -92,6 +99,9 @@ async fn run_sweep(state: &Arc<AppState>) {
         else {
             continue;
         };
+        if summary_is_under_way(&target).await {
+            continue;
+        }
         // The marks go on first, so an automatic sleep that looks while the command is on its way
         // leaves the agent running, and the turn the command starts is known as Ghostex's own.
         if !set_marks(state, &target, true) {
@@ -111,6 +121,27 @@ async fn run_sweep(state: &Arc<AppState>) {
         }
         log_send(state, &target, sent.err());
     }
+}
+
+/// Whether a Native Claude chat's summary is being written beside it now, so its command waits for
+/// a later pass. Asks the chat's host, which starts one where none is ready. A host from an earlier
+/// Ghostex, one whose Claude cannot take a summary over, and one that could not write it compact
+/// the usual way.
+async fn summary_is_under_way(target: &Candidate) -> bool {
+    const ASK: &str = "prepare_compaction";
+    let (project, session) = (&target.project_id, &target.session_id);
+    if target.agent != IdleCompactAgent::Claude
+        || crate::acp::channel::live(project, session, ASK).is_none()
+    {
+        return false;
+    }
+    let asked =
+        crate::acp::channel::request(project, session, ASK, json!({}), Duration::from_secs(10));
+    let Ok(answer) = asked.await else {
+        return false;
+    };
+    answer["state"] == "preparing"
+        && u128::from(answer["forMs"].as_u64().unwrap_or(0)) < SUMMARY_WAIT.as_millis()
 }
 
 /// Puts the sent mark and the compaction turn's mark on the session, or takes both off. `false`

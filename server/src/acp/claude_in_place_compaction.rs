@@ -21,12 +21,27 @@
 //! Claude writes what a hook hands back as a plain `user` row with `rowSource: "hook"`, not as a
 //! compaction summary, and writes each kept message again with `copyOf` naming the first one;
 //! [`is_summary_row`] and [`is_repeated_row`] keep both out of the chat.
+//!
+//! CDXC:AgentProviders 2026-12-30 DECISION:
+//! User: "why is compacting taking so long? ... Compacting is taking ages, even though I believe I
+//! have quick compact" and "Please, man, fix this fully". Of the 1,183 compactions from 27 to 30
+//! December 11% were slow. Where a summary was already being written, Claude threw it away and wrote
+//! a second one, so the chat waited its whole time and paid twice; now the hook waits for the one
+//! under way ([`run_wait_child`]). A summary also outlives its host ([`InPlace::keep`]), so a chat
+//! that was closed, restarted or updated has it at its next compaction. When Claude does write one
+//! itself, the plugin says why ([`Said`]) and the chat shows it in place of "Compacting
+//! conversation".
+//! Tried on 2.1.358: a hook may wait for a program it started (`$.process.run`, up to ten minutes)
+//! without that counting towards its own ten seconds; Claude reports `compacting` meanwhile, and
+//! the wait is part of the compaction's `duration_ms`.
 //! SEE-ALSO: server/src/session_chat_decode_claude.rs (the readers), claude_chrome.rs (the version check).
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 /// Names the chat's own hand-over folder to the plugin.
@@ -35,6 +50,16 @@ pub(crate) const FOLDER_ENV: &str = "GHOSTEX_QUICK_COMPACT_DIR";
 /// How Claude Code opens every compaction summary.
 pub(crate) const SUMMARY_LEAD: &str =
     "This session is being continued from a previous conversation";
+
+/// The child process the plugin starts to wait for a summary under way ([`run_wait_child`]).
+pub const WAIT_COMMAND: &str = "__quick-compact-wait";
+/// A summary takes a minute or two. One under way for longer than this is not worth waiting for.
+const WAIT_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// How long a summary is kept for a chat that does not come back.
+const KEPT_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// What a hand-over folder can hold.
+const HANDED_FILES: [&str; 5] = ["loaded", "ready.json", "preparing", "wait.json", "said"];
 
 /// Share of the compaction point the summary and the kept messages may fill. The rest is for the
 /// system prompt and tools, which the plugin cannot measure, and for the job to go on.
@@ -55,8 +80,58 @@ const PLUGIN_FILES: [(&str, &str); 3] = [
     ),
 ];
 
+/// What the plugin says about the compaction Claude is at (the word it writes to `said`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Said {
+    /// It waits for the summary under way.
+    Waits,
+    /// Claude goes on with the prepared summary.
+    Took,
+    /// Claude writes one: none was ready or under way.
+    NoneReady,
+    /// Claude writes one, with what the user typed after `/compact`.
+    Words,
+    /// Claude writes one: the prepared one does not fit the conversation any more.
+    Moved,
+}
+
+impl Said {
+    fn of(word: &str) -> Option<Self> {
+        Some(match word.trim() {
+            "waits" => Self::Waits,
+            "took" => Self::Took,
+            "none" => Self::NoneReady,
+            "words" => Self::Words,
+            "moved" => Self::Moved,
+            _ => return None,
+        })
+    }
+
+    /// What the chat shows while it compacts, in place of "Compacting conversation".
+    pub(crate) fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Waits => Some("Compacting: finishing the summary already started"),
+            Self::Took => None,
+            Self::NoneReady => Some("Compacting: writing a summary, none was ready yet"),
+            Self::Words => Some("Compacting: writing a new summary with your instructions"),
+            Self::Moved => Some("Compacting: writing a new summary, the chat changed"),
+        }
+    }
+
+    /// Why Claude wrote a summary itself, for the host's log.
+    pub(crate) fn why_written(self) -> Option<&'static str> {
+        match self {
+            Self::Took => None,
+            Self::Waits => Some("the prepared one was not finished in time"),
+            Self::NoneReady => Some("none was ready"),
+            Self::Words => Some("/compact came with instructions"),
+            Self::Moved => Some("the prepared one did not fit the conversation"),
+        }
+    }
+}
+
 /// The summary a chat's Claude takes over at its next compaction.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Offer {
     pub(crate) session: String,
     /// `uuid` of the newest row the summary covers.
@@ -66,11 +141,22 @@ pub(crate) struct Offer {
     pub(crate) threshold: u64,
 }
 
+/// A summary as it outlives its host, with what decides whether it still fits the chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Kept {
+    pub(crate) offer: Offer,
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
+    pub(crate) after_tokens: u64,
+    pub(crate) tokens_at_cut: u64,
+}
+
 /// One chat's hand-over folder, and the plugin folder its Claude loads.
 #[derive(Clone, Debug)]
 pub(crate) struct InPlace {
     plugin: PathBuf,
     folder: PathBuf,
+    kept: PathBuf,
 }
 
 impl InPlace {
@@ -90,16 +176,33 @@ impl InPlace {
         }
         remove_left_behind(&root);
         let folder = root.join(format!("host-{}", std::process::id()));
-        fs::create_dir_all(&folder)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+        let kept = root.join("kept");
+        for private in [&folder, &kept] {
+            fs::create_dir_all(private)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                fs::set_permissions(private, fs::Permissions::from_mode(0o700))?;
+            }
         }
-        let in_place = Self { plugin, folder };
-        in_place.starting();
-        in_place.withdraw();
-        Ok(in_place)
+        remove_outdated(&kept);
+        for name in HANDED_FILES {
+            let _ = fs::remove_file(folder.join(name));
+        }
+        // Without it the plugin does not wait: a compaction then takes the summary only if ready.
+        if let Ok(program) = crate::ghostex_cli::launchers::running_program() {
+            let wait = json!([
+                program.to_string_lossy(),
+                WAIT_COMMAND,
+                folder.to_string_lossy()
+            ]);
+            let _ = write_whole(&folder.join("wait.json"), &wait.to_string());
+        }
+        Ok(Self {
+            plugin,
+            folder,
+            kept,
+        })
     }
 
     pub(crate) fn plugin(&self) -> &Path {
@@ -136,24 +239,113 @@ impl InPlace {
         let _ = fs::remove_file(self.folder.join("ready.json"));
     }
 
-    /// The host is ending: its hand-over folder goes with it.
+    /// Whether a summary is being written now, which a compaction that starts meanwhile waits for.
+    /// Turned off once it is offered or given up.
+    pub(crate) fn preparing(&self, on: bool) {
+        let marker = self.folder.join("preparing");
+        let _ = if on {
+            write_whole(&marker, "1")
+        } else {
+            fs::remove_file(marker)
+        };
+    }
+
+    /// What the plugin last said about a compaction ([`InPlace::forget_said`] ends it).
+    pub(crate) fn said(&self) -> Option<Said> {
+        Said::of(&fs::read_to_string(self.folder.join("said")).ok()?)
+    }
+
+    pub(crate) fn forget_said(&self) {
+        let _ = fs::remove_file(self.folder.join("said"));
+    }
+
+    /// Keeps an offered summary for this chat's next host, until [`InPlace::forget`].
+    pub(crate) fn keep(&self, kept: &Kept) -> io::Result<()> {
+        let path = self
+            .kept_file(&kept.offer.session)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        write_whole(&path, &serde_json::to_string(kept)?)
+    }
+
+    /// The summary an earlier host left for `session`.
+    pub(crate) fn kept(&self, session: &str) -> Option<Kept> {
+        let text = fs::read_to_string(self.kept_file(session)?).ok()?;
+        serde_json::from_str::<Kept>(&text)
+            .ok()
+            .filter(|kept| kept.offer.session == session)
+    }
+
+    pub(crate) fn forget(&self, session: &str) {
+        if let Some(path) = self.kept_file(session) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    fn kept_file(&self, session: &str) -> Option<PathBuf> {
+        let is_id = !session.is_empty()
+            && session
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        is_id.then(|| self.kept.join(format!("{session}.json")))
+    }
+
+    /// The host is ending: its hand-over folder goes with it. A kept summary stays.
     pub(crate) fn remove(&self) {
-        self.starting();
-        self.withdraw();
+        for name in HANDED_FILES {
+            let _ = fs::remove_file(self.folder.join(name));
+        }
         let _ = fs::remove_dir(&self.folder);
     }
+}
+
+/// Kept summaries of chats that did not come back.
+fn remove_outdated(kept: &Path) {
+    for entry in fs::read_dir(kept).into_iter().flatten().flatten() {
+        let age = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|written| written.elapsed().ok());
+        if age.is_some_and(|age| age > KEPT_FOR) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The host a hand-over folder belongs to, by the folder's name.
+fn host_of(folder: &Path) -> Option<u32> {
+    let name = folder.file_name()?.to_str()?;
+    name.strip_prefix("host-")?.parse().ok()
+}
+
+/// `<program> __quick-compact-wait <hand-over folder>`: ends when the summary under way is ready or
+/// given up, when its host is gone, or after [`WAIT_LIMIT`]. The plugin has no wait of its own that
+/// does not run into the ten seconds Claude gives a hook.
+pub fn run_wait_child() -> i32 {
+    let Some(folder) = std::env::args_os().nth(2).map(PathBuf::from) else {
+        return 2;
+    };
+    let Some(host) = host_of(&folder) else {
+        return 2;
+    };
+    let started = Instant::now();
+    while folder.join("preparing").exists() {
+        if started.elapsed() > WAIT_LIMIT || !crate::platform::process::process_is_alive(host) {
+            return 1;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    0
 }
 
 /// Hand-over folders of hosts that ended without removing theirs (a crash, a power cut).
 fn remove_left_behind(root: &Path) {
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let pid = name.to_str().and_then(|name| name.strip_prefix("host-"));
-        let Some(pid) = pid.and_then(|pid| pid.parse::<u32>().ok()) else {
+        let Some(pid) = host_of(&entry.path()) else {
             continue;
         };
         if !crate::platform::process::process_is_alive(pid) {
-            for file in ["loaded", "ready.json"] {
+            for file in HANDED_FILES {
                 let _ = fs::remove_file(entry.path().join(file));
             }
             let _ = fs::remove_dir(entry.path());

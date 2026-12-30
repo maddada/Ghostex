@@ -543,7 +543,9 @@ impl ShareLinkPopoverWindow {
                 created_at_ms: chrono::Utc::now().timestamp_millis(),
                 attempts: 0,
                 failure: None,
+                still_tried: false,
                 waits: None,
+                draft: None,
             },
             cx,
         );

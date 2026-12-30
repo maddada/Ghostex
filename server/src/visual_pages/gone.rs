@@ -245,7 +245,7 @@ pub(super) fn respond(
             shell(
                 "Opening the newer version",
                 &format!(
-                    "<p>Opening the newer version of this page.</p><script>location.replace(location.pathname.replace(/[0-9a-f]{{32}}\\/?$/,\"{newest}\")+location.search+location.hash)</script>"
+                    "<p>Opening the newer version of this page.</p><script>location.replace(location.pathname.replace(/[0-9a-f]{{32}}\\/?$/,\"{newest}\")+location.search+location.hash+(/gx-theme=/.test(location.hash)?\"&gx-moved=1\":\"\"))</script>"
                 ),
             ),
         ),

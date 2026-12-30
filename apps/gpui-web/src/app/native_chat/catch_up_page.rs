@@ -244,10 +244,13 @@ impl NativeChatView {
                         .and_then(|v| v.as_string())
                         .unwrap_or_default()
                 };
-                let seen_only = js_sys::Reflect::get(&data, &JsValue::from_str("seenOnly"))
-                    .ok()
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                let get_flag = |key: &str| {
+                    js_sys::Reflect::get(&data, &JsValue::from_str(key))
+                        .ok()
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                };
+                let seen_only = get_flag("seenOnly");
                 let phase = get_str("phase");
                 let page_id = get_str("pageId");
                 let error = get_str("error");
@@ -282,6 +285,7 @@ impl NativeChatView {
                         "type": "pageSubmitSettled",
                         "pageId": page_id,
                         "seenOnly": seen_only,
+                        "leftOpen": get_flag("leftOpen"),
                     }),
                     "failed" => json!({
                         "type": "pageSubmitFailed",

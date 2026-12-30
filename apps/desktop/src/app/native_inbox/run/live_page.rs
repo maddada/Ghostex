@@ -9,7 +9,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 use ghostex_gx_core::SessionKey;
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    ParentElement as _, Styled as _, Task, Window, div,
+    ParentElement as _, Styled as _, Task, WeakEntity, Window, div,
 };
 use gpui_component::v_flex;
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ use crate::app::page_find_bar::{PageFind, PageFindCommand};
 use crate::app::visual_page_modal_lifecycle::{ResolvedVisualPageUrl, visual_page_reader_url};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla};
 use crate::app::window::visual_page_modal::{
-    ItemKind, PAGE_SUBMIT_SCRIPT, SendBar, VISUAL_PAGE_CEF_PROFILE_ID, page_id,
+    ItemKind, PAGE_SUBMIT_SCRIPT, SendBar, VISUAL_PAGE_CEF_PROFILE_ID, page_id, page_shown,
 };
 
 /// Loads the page again without losing what was picked on it.
@@ -430,6 +430,7 @@ impl InboxPage {
             cx,
         ) {
             let (shown, handed) = (view.shown.clone(), view.handed.clone());
+            let page = surface.downgrade();
             view._bridge = Some(cx.spawn(async move |this, cx| {
                 while let Some(said) = bridge.next().await {
                     let Ok(said) = serde_json::from_str::<Value>(&said) else {
@@ -444,7 +445,7 @@ impl InboxPage {
                         }
                     }
                     if this
-                        .update(cx, |this, cx| this.live_page_said(&shown, &said, cx))
+                        .update(cx, |this, cx| this.live_page_said(&shown, &page, &said, cx))
                         .is_err()
                     {
                         return;
@@ -461,7 +462,14 @@ impl InboxPage {
 
     /// The page sent its answers, was put away, or asks for its "Ask for changes" box.
     /// `shown` is that page: one that has just made room for the next can still say something.
-    fn live_page_said(&mut self, shown: &Rc<RefCell<Shown>>, said: &Value, cx: &mut Context<Self>) {
+    /// `page` is the browser it is in.
+    fn live_page_said(
+        &mut self,
+        shown: &Rc<RefCell<Shown>>,
+        page: &WeakEntity<CefSurface>,
+        said: &Value,
+        cx: &mut Context<Self>,
+    ) {
         use crate::app::pending_actions;
         let live = &self.run_view.live;
         let on_screen = Rc::ptr_eq(shown, &live.view.shown) && !live.hidden;
@@ -495,12 +503,22 @@ impl InboxPage {
         if !for_box && !pending_actions::is_page_hand_off(said) {
             return;
         }
-        let url = shown.borrow().url.clone();
-        let id = page_id(&url);
-        if id.is_none() || said["path"].as_str().and_then(page_id) != id {
+        let page = page.upgrade();
+        let not_taken = |cx: &mut Context<Self>| {
+            if !for_box {
+                pending_actions::answer_hand_off(page.as_ref(), said, false, cx);
+            }
+        };
+        // The page may have moved on to its newer version in here (`page_shown`).
+        let opened = shown.borrow().url.clone();
+        let address = (page.as_ref()).and_then(|page| page.read(cx).address());
+        let Some((id, url)) = address
+            .and_then(|address| page_shown(&opened, &address))
+            .filter(|(id, _)| said["path"].as_str().and_then(page_id).as_ref() == Some(id))
+        else {
+            not_taken(cx);
             return;
-        }
-        let id = id.unwrap_or_default();
+        };
         let machine = shown
             .borrow()
             .remote
@@ -530,12 +548,18 @@ impl InboxPage {
         }
         // What the reader sent still counts when they are at the next page before it is packed.
         if !shown.borrow().may_send() {
+            not_taken(cx);
             self.leave_page_out(shown, cx);
             return;
         }
         let Some(body) = said["body"].as_str().map(str::to_string) else {
             return;
         };
+        if !pending_actions::is_hand_off_in_time(said) {
+            not_taken(cx);
+            return;
+        }
+        pending_actions::answer_hand_off(page.as_ref(), said, true, cx);
         let said = said.clone();
         // Sending tells the Inbox at once, which this page may be drawing.
         cx.defer(move |cx| {

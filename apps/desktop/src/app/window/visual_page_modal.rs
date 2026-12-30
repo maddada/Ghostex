@@ -45,8 +45,8 @@ pub(crate) use glass::{
 };
 pub(crate) use more_menu_panel::page_theme_row;
 pub(crate) use page::{
-    NEW_ANSWERS_FRAGMENT, READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme,
-    to_new_answers, with_theme_menu_query,
+    NEW_ANSWERS_FRAGMENT, READ_PAGE_THEME, page_id, page_shown, set_page_theme_script,
+    switchable_theme, to_new_answers, with_theme_menu_query,
 };
 pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 #[cfg(not(ghostex_web))]

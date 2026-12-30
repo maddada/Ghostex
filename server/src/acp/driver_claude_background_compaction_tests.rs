@@ -84,6 +84,7 @@ fn copy(root: &Path, start: &Start) -> PreparedCopy {
         in_place: false,
         in_place_only: false,
         summary,
+        restored: false,
     }
 }
 
@@ -124,9 +125,11 @@ fn a_job_past_the_start_size_gets_a_summary_while_it_works() {
     s.usage_used_tokens = Some(80_000);
     assert!(next_look(&mut s).is_none(), "one is waiting");
 
-    let (took_over, stale) = s.background.compacted(s.usage_used_tokens);
+    s.background.in_place.as_ref().unwrap().preparing(false);
+    say(&s, "took");
+    let (how, stale) = s.background.compacted(s.usage_used_tokens);
     assert!(stale.is_none());
-    assert!(took_over, "it was used");
+    assert!(how.offered && how.said == Some(Said::Took), "it was used");
     assert!(!offered(&s));
     assert!(next_look(&mut s).is_none(), "the old size says nothing now");
     s.usage_used_tokens = Some(68_000);
@@ -159,21 +162,130 @@ fn claude_compacting_first_drops_the_summary_being_written() {
     let root = tempfile::tempdir().unwrap();
     let mut s = job(root.path(), 90_000);
     let start = look(&mut s).unwrap();
-    let (took_over, stale) = s.background.compacted(s.usage_used_tokens);
+    let (how, stale) = s.background.compacted(s.usage_used_tokens);
     assert!(stale.is_none());
-    assert!(!took_over, "none was ready");
+    assert!(!how.offered, "none was ready");
     let done = copy(root.path(), &start);
     let path = done.path.clone();
     assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
     assert!(!offered(&s) && !path.exists() && !s.background.preparing);
 
-    // Ready while Claude is still at it: too late as well.
+    // Ready while a Claude without the plugin is still at it: too late as well.
     s.usage_used_tokens = Some(80_000);
     let start = look(&mut s).unwrap();
     s.compacting = true;
+    s.background.in_place.as_ref().unwrap().starting();
     let done = copy(root.path(), &start);
     assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_none());
     assert!(!offered(&s));
+}
+
+fn say(s: &ClaudeState, word: &str) {
+    let folder = s.background.in_place.as_ref().unwrap().folder();
+    fs::write(folder.join("said"), word).unwrap();
+}
+
+#[test]
+fn a_compaction_that_starts_meanwhile_gets_the_summary_being_written() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 90_000);
+    let folder = s.background.in_place.as_ref().unwrap().folder().to_owned();
+    let start = look(&mut s).unwrap();
+    assert!(folder.join("preparing").is_file(), "the plugin sees it");
+    s.compacting = true;
+    say(&s, "waits");
+    assert!(hear_plugin(&mut s) && !hear_plugin(&mut s), "news once");
+    assert_eq!(
+        s.background.compacting_label(),
+        "Compacting: finishing the summary already started"
+    );
+    let done = copy(root.path(), &start);
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_some());
+    assert!(offered(&s) && !folder.join("preparing").exists());
+
+    // One that fails lets go of the compaction too.
+    s.compacting = false;
+    let _ = s.background.compacted(None);
+    let start = look(&mut s).unwrap();
+    finish(&mut s, &start, Err("no".to_string()), Duration::ZERO);
+    assert!(!offered(&s) && !folder.join("preparing").exists());
+}
+
+#[test]
+fn a_summary_outlives_its_host_until_the_chat_compacts() {
+    let root = tempfile::tempdir().unwrap();
+    let state = Mutex::new(ready(root.path()));
+    shut_down(&state);
+    assert!(lock(&state).background.ready.is_none());
+
+    // The chat comes back: a new host, which does not know the model yet.
+    let mut s = job(root.path(), 70_000);
+    s.working = false;
+    s.current_model = None;
+    s.current_effort = None;
+    take_kept(&mut s.background, Some("another"));
+    assert!(s.background.ready.is_none(), "not this chat's");
+    take_kept(&mut s.background, Some("chat"));
+    assert!(offered(&s));
+    let (waiting, stale) = drop_left_behind(&mut s);
+    assert!(waiting && stale.is_none() && offered(&s));
+    assert!(next_look(&mut s).is_none(), "no second summary is paid for");
+    // It replied on another model: judged now, as in a chat that never closed.
+    s.completed_turns = 1;
+    s.current_model = Some("claude-sonnet-5-6".to_string());
+    let (waiting, _) = drop_left_behind(&mut s);
+    assert!(!waiting && !offered(&s));
+
+    // Used once, never again.
+    let mut s = ready(root.path());
+    let _ = s.background.compacted(None);
+    take_kept(&mut s.background, Some("chat"));
+    assert!(s.background.ready.is_none());
+}
+
+#[test]
+fn an_idle_chat_about_to_be_compacted_gets_its_summary_first() {
+    let root = tempfile::tempdir().unwrap();
+    // Too small for a summary of its own accord.
+    let mut s = job(root.path(), 50_000);
+    assert_eq!(prepare_now(&mut s)["state"], "none", "it is working");
+    s.working = false;
+    assert!(next_look(&mut s).is_none());
+    assert_eq!(prepare_now(&mut s)["state"], "preparing");
+    assert_eq!(next_look(&mut s), Some(Look::Asked));
+    let (start, _) = start_summary(&mut s, Look::Asked, Some(50_000), Some(POINT), None);
+    let start = start.expect("asked for");
+    assert_eq!(prepare_now(&mut s)["state"], "preparing");
+    let done = copy(root.path(), &start);
+    assert!(finish(&mut s, &start, Ok(Some(done)), Duration::ZERO).is_some());
+    assert_eq!(prepare_now(&mut s)["state"], "ready");
+
+    // One that fails is not asked for again and again: the chat compacts the usual way.
+    let _ = s.background.compacted(None);
+    assert_eq!(prepare_now(&mut s)["state"], "preparing");
+    assert_eq!(next_look(&mut s), Some(Look::Asked));
+    let (start, _) = start_summary(&mut s, Look::Asked, Some(50_000), Some(POINT), None);
+    finish(
+        &mut s,
+        &start.unwrap(),
+        Err("no".to_string()),
+        Duration::ZERO,
+    );
+    assert_eq!(prepare_now(&mut s)["state"], "none");
+    assert!(next_look(&mut s).is_none());
+}
+
+#[test]
+fn a_chat_without_a_place_to_cut_is_looked_at_again_soon() {
+    let root = tempfile::tempdir().unwrap();
+    let mut s = job(root.path(), 66_000);
+    let start = look(&mut s).unwrap();
+    let line = finish(&mut s, &start, Ok(None), Duration::ZERO);
+    assert!(line.is_some(), "the log says so");
+    s.usage_used_tokens = Some(67_000);
+    assert!(next_look(&mut s).is_none());
+    s.usage_used_tokens = Some(68_100);
+    assert!(look(&mut s).is_some());
 }
 
 #[test]

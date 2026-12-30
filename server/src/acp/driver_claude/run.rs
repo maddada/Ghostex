@@ -137,6 +137,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         state: state.clone(),
         active_transport: active_transport.clone(),
         shutting_down: shutting_down.clone(),
+        activity: activity.clone(),
     });
 
     // 3. Main `/api/agentChatChannel` long-poll loop.
@@ -154,7 +155,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "state",
         "switch_to_cli",
         "rewind",
-        "dismiss_notice"
+        "dismiss_notice",
+        "prepare_compaction"
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -577,6 +579,12 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     };
                     activity.sync();
                     ep.ack(id, true, snap, None);
+                }
+                "prepare_compaction" => {
+                    let answer = background::prepare_now(
+                        &mut state.lock().unwrap_or_else(|p| p.into_inner()),
+                    );
+                    ep.ack(id, true, answer, None);
                 }
                 "answer_question" => {
                     let selections = params

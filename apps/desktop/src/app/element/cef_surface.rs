@@ -1167,6 +1167,11 @@ impl CefSurface {
         }
     }
 
+    /// The address it shows now, as the browser has it (never what the page says of itself).
+    pub(crate) fn address(&self) -> Option<String> {
+        self.browser.main_frame_address()
+    }
+
     pub(crate) fn typed_in_frame(&self) -> bool {
         self.browser.typed_in_frame()
     }

@@ -109,6 +109,48 @@ fn streaming_full_copy_matches_legacy_copy_rows_and_handles_parallel_calls_and_l
     assert_eq!(streamed_entries, legacy_entries);
 }
 
+/// A job in the middle of its second step, whose first step made two calls. `parents` are the
+/// calls' and results' parents: Claude writes both orders.
+fn several_calls(parents: [&str; 3]) -> Vec<Value> {
+    let [a2, r1, r2] = parents;
+    vec![
+        json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": "src-1", "message": { "role": "user", "content": "start" } }),
+        call_row("a1", Some("u1"), "m-1", "t1", "src-1"),
+        call_row("a2", Some(a2), "m-1", "t2", "src-1"),
+        result_row("r1", r1, "t1", "src-1", "ONE", None),
+        result_row("r2", r2, "t2", "src-1", "TWO", None),
+        call_row("a3", Some("r2"), "m-2", "t3", "src-1"),
+    ]
+}
+
+#[test]
+fn a_job_whose_steps_make_several_calls_has_a_place_to_cut() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("src.jsonl");
+    let dst = root.path().join("copy.jsonl");
+    // One after another, and side by side.
+    for parents in [["a1", "a2", "r1"], ["a1", "a1", "a2"]] {
+        let rows = several_calls(parents);
+        let text = write_rows(&src, &rows);
+        assert_eq!(cut_point(&text).as_deref(), Some("r2"), "{parents:?}");
+        let plan = plan_copy_file(&src, CopyScope::Full).expect("stream finds cut");
+        assert_eq!(plan.cut, "r2", "{parents:?}");
+        write_copy_from_plan(&src, &dst, &plan, "copy-1").unwrap();
+        let copy = fs::read_to_string(&dst).unwrap();
+        assert!(copy.contains("ONE") && copy.contains("TWO"), "{parents:?}");
+
+        // Until the next message is there, more calls of this one can still follow.
+        let text = write_rows(&src, &rows[..5]);
+        assert_eq!(cut_point(&text), None, "{parents:?}");
+        assert!(plan_copy_file(&src, CopyScope::Full).is_none());
+        let mut open = rows[..5].to_vec();
+        open.push(call_row("a2b", Some("r2"), "m-1", "t2b", "src-1"));
+        let text = write_rows(&src, &open);
+        assert_eq!(cut_point(&text), None, "{parents:?}");
+        assert!(plan_copy_file(&src, CopyScope::Full).is_none());
+    }
+}
+
 #[test]
 fn from_last_compaction_omits_pre_compaction_history_and_remaps_copy_of_parents() {
     let root = tempfile::tempdir().unwrap();
