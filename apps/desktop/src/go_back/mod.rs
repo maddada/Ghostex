@@ -26,13 +26,14 @@
 //! to any version below it.
 //! SEE-ALSO: keep.rs, swap.rs, window.rs, app/window/settings_modal/tabs/updates/go_back.rs.
 
+pub(crate) mod downgrade;
 pub(crate) mod keep;
 pub(crate) mod swap;
 pub(crate) mod window;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The version this build is.
@@ -107,6 +108,16 @@ pub(crate) struct GoBackOffer {
 }
 
 static STATE_LOCK: Mutex<()> = Mutex::new(());
+static LAUNCH_STORY: OnceLock<downgrade::LaunchStory> = OnceLock::new();
+
+/// What happened at this launch, stable for the entire process lifetime.
+#[allow(dead_code)] // Wired by What's New and downgrade UI (W1550).
+pub(crate) fn launch_story() -> downgrade::LaunchStory {
+    LAUNCH_STORY
+        .get()
+        .cloned()
+        .unwrap_or(downgrade::LaunchStory::SameVersion)
+}
 
 fn now_ms() -> i64 {
     SystemTime::now()
