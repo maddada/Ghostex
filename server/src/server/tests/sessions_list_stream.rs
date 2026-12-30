@@ -2001,9 +2001,9 @@ async fn the_finished_list_is_the_one_the_stream_sends() {
             .expect("request");
         super::super::http_dispatch::handle_http_request(state.clone(), request)
     };
-    let refused = ask(None).await;
+    let refused = ask(None).await.expect("an answer");
     assert_eq!(refused.status().as_u16(), 401);
-    let answer = ask(Some(&state.auth_token)).await;
+    let answer = ask(Some(&state.auth_token)).await.expect("an answer");
     assert_eq!(answer.status().as_u16(), 200);
     let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX)
         .await
