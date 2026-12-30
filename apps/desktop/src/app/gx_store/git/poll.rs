@@ -21,6 +21,9 @@ use crate::GhostexGpuiApp;
 struct PollProbe {
     target: GitPollTarget,
     key: ProjectKey,
+    /// Where Git is slow, the last answer will do. Not so in the first cycle after the window
+    /// showed again, which reads every header anew.
+    paced: bool,
 }
 
 impl GhostexGpuiApp {
@@ -30,7 +33,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.git.poll_started = true;
-        self.git_schedule_poll_cycle(cx);
+        self.git_schedule_poll_cycle(true, cx);
     }
 
     /// One cycle: every project that renders a header, spread over the cycle, then the next cycle
@@ -41,7 +44,7 @@ impl GhostexGpuiApp {
     /// that repository, so a minimized or covered window kept a Git process a second running for
     /// numbers nobody could see. While the window is not presented no cycle runs; the visibility
     /// watch starts a fresh one the moment it shows again, so every header is re-read on return.
-    fn git_schedule_poll_cycle(&mut self, cx: &mut gpui::Context<Self>) {
+    fn git_schedule_poll_cycle(&mut self, paced: bool, cx: &mut gpui::Context<Self>) {
         self.gx_store.git.poll_generation += 1;
         let generation = self.gx_store.git.poll_generation;
         self.git_watch_window_visibility(cx);
@@ -49,7 +52,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.git.counters.poll_cycles += 1;
-        let probes = self.git_poll_probes();
+        let probes = self.git_poll_probes(paced);
         let cycle = plan_git_poll_cycle(probes.iter().map(|probe| probe.target.clone()).collect());
         for (delay_ms, target) in cycle.probes {
             let Some(probe) = probes
@@ -79,7 +82,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.gx_store.git.poll_generation == generation {
-                    this.git_schedule_poll_cycle(cx);
+                    this.git_schedule_poll_cycle(true, cx);
                 }
             });
         })
@@ -95,7 +98,7 @@ impl GhostexGpuiApp {
         }
         self.gx_store.git.window_hidden = hidden;
         if visible && self.gx_store.git.poll_started {
-            self.git_schedule_poll_cycle(cx);
+            self.git_schedule_poll_cycle(false, cx);
         }
     }
 
@@ -130,7 +133,7 @@ impl GhostexGpuiApp {
     /// The projects whose header the sidebar draws right now: this computer's projects with a
     /// folder, and a remote machine's while its stream is live
     /// (`getVisibleProjectDiffStatsRefreshTargets`).
-    fn git_poll_probes(&self) -> Vec<PollProbe> {
+    fn git_poll_probes(&self, paced: bool) -> Vec<PollProbe> {
         let view = self.gx_store.sidebar_list.view();
         let presentation = self.gx_store.core.presentation();
         view.groups
@@ -161,7 +164,7 @@ impl GhostexGpuiApp {
                     MachineId::Local => GitPollTarget::local(&key.project_id),
                     MachineId::Remote(_) => GitPollTarget::remote(&key.to_workspace_project_id()),
                 };
-                Some(PollProbe { target, key })
+                Some(PollProbe { target, key, paced })
             })
             .collect()
     }
@@ -182,7 +185,7 @@ impl GhostexGpuiApp {
         };
         let is_active_local = !scope.is_remote() && self.git_scope_is_active(&scope);
         if !is_active_local {
-            self.git_refresh_diff_stats(scope.remote.clone(), &probe.key, cx);
+            self.git_refresh_diff_stats(scope.remote.clone(), &probe.key, probe.paced, cx);
         }
         // A remote project whose automatic Git read could not run or failed (its computer was
         // still connecting or asleep) is read again, silently, now that its stream is live
@@ -214,6 +217,7 @@ impl GhostexGpuiApp {
                     defer_git_hub: true,
                     force: true,
                     header_too: true,
+                    paced: probe.paced,
                     ..GitReadOptions::default()
                 },
                 cx,
@@ -238,6 +242,7 @@ impl GhostexGpuiApp {
         &mut self,
         scope: &GitScope,
         stats: Option<GitDiffStatsRead>,
+        paced: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let project_id = scope.project_id();
@@ -246,7 +251,7 @@ impl GhostexGpuiApp {
         });
         match usable {
             Some(stats) => self.git_set_diff_stats(project_id, stats.into_stats(), cx),
-            None => self.git_refresh_diff_stats(None, &ProjectKey::local(project_id), cx),
+            None => self.git_refresh_diff_stats(None, &ProjectKey::local(project_id), paced, cx),
         }
     }
 
@@ -257,6 +262,7 @@ impl GhostexGpuiApp {
         &mut self,
         remote: Remote,
         key: &ProjectKey,
+        paced: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         let pending_key = key.to_workspace_project_id();
@@ -272,7 +278,8 @@ impl GhostexGpuiApp {
         let count_untracked = counts_untracked_when_clean();
         let project_id = key.project_id.clone();
         cx.spawn(async move |this, cx| {
-            let result = calls::read_diff_stats(remote, project_id.clone(), count_untracked).await;
+            let result =
+                calls::read_diff_stats(remote, project_id.clone(), count_untracked, paced).await;
             let _ = this.update(cx, |this, cx| {
                 this.gx_store.git.pending_diff_probes.remove(&pending_key);
                 let Some(stats) = result.ok().and_then(|read| read.diff_stats) else {

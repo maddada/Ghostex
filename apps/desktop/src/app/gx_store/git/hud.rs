@@ -43,6 +43,8 @@ pub(crate) struct GitReadOptions {
     /// The poll's read of the active project: it brings the project header's numbers too, and asks
     /// for them alone only when the answer has none (`git_header_from_full_read`).
     pub(crate) header_too: bool,
+    /// The poll's read: where Git is slow it may get the last answer again.
+    pub(crate) paced: bool,
 }
 
 impl GhostexGpuiApp {
@@ -288,8 +290,13 @@ impl GhostexGpuiApp {
             // attempt it ended on decides whether the failure is shown.
             let mut attempt = 0;
             let result = loop {
-                let result =
-                    calls::read_git_state(remote.clone(), project_id.clone(), git_hub).await;
+                let result = calls::read_git_state(
+                    remote.clone(),
+                    project_id.clone(),
+                    git_hub,
+                    options.paced,
+                )
+                .await;
                 let delay_ms = match &result {
                     Err(error) if is_remote => match plan_remote_git_read_failure(
                         attempt,
@@ -334,7 +341,7 @@ impl GhostexGpuiApp {
                 .as_ref()
                 .ok()
                 .and_then(|read| read.diff_stats.clone());
-            self.git_header_from_full_read(scope, stats, cx);
+            self.git_header_from_full_read(scope, stats, options.paced, cx);
         }
         let read = match result {
             Ok(read) => read,

@@ -22,6 +22,7 @@
 
 pub mod checkout;
 mod diff_stats_cache;
+mod slow_reads;
 
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
@@ -259,17 +260,44 @@ pub async fn read_project_git_state(
         return read_checkout(params, &projects).await;
     }
     let bypass_backoff = flag("gitHub") || flag("force");
+    // A poll of a project whose Git is slow takes its last answer for a while (slow_reads.rs).
+    let paced = flag("paced") && !bypass_backoff;
+    let folder = projects
+        .first()
+        .and_then(|project| project.get("path"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     if flag("diffStatsOnly") {
         let count_untracked = flag("countUntrackedWhenClean");
+        let kind = format!("diffStats {count_untracked}");
+        let pace = match slow_reads::look(&kind, vec![folder], paced).await {
+            slow_reads::Paced::Resting(answer) => return Ok(answer),
+            slow_reads::Paced::Ask(pace) => pace,
+        };
         return match diff_stats_cache::read_diff_stats_cached(
             &projects,
             count_untracked,
             bypass_backoff,
-            || read_diff_stats(&projects, &project_id, count_untracked, !bypass_backoff),
+            || {
+                pace.time(read_diff_stats(
+                    &projects,
+                    &project_id,
+                    count_untracked,
+                    !bypass_backoff,
+                ))
+            },
         )
         .await
         {
             Err(error) if error.is_command_not_found() => Ok(not_a_repo_diff_stats()),
+            Ok(answer) => {
+                // `null`: the numbers couldn't be read now, so the next poll asks again.
+                if !answer["diffStats"].is_null() {
+                    pace.keep(&answer);
+                }
+                Ok(answer)
+            }
             result => result,
         };
     }
@@ -285,20 +313,32 @@ pub async fn read_project_git_state(
                 false => Ok(None),
             }
         };
+        let repos = std::iter::once(folder)
+            .chain(set.repos.iter().map(|repo| repo.path.to_string()))
+            .collect();
+        let pace = match slow_reads::look("state", repos, paced).await {
+            slow_reads::Paced::Resting(answer) => return Ok(answer),
+            slow_reads::Paced::Ask(pace) => pace,
+        };
         let state = diff_stats_cache::read_multi_repo_git_state_cached(
             &project,
             &set,
             bypass_backoff,
-            || read_multi_repo_git_state(&project, &set, bypass_backoff),
+            || pace.time(read_multi_repo_git_state(&project, &set, bypass_backoff)),
         );
         let (mut state, git_hub) = tokio::try_join!(state, git_hub)?;
+        pace.keep(&state);
         if let Some(git_hub) = git_hub {
             state["gitHub"] = git_hub;
         }
         return Ok(state);
     }
+    let pace = match slow_reads::look("state", vec![folder], paced).await {
+        slow_reads::Paced::Resting(answer) => return Ok(answer),
+        slow_reads::Paced::Ask(pace) => pace,
+    };
     let state = match diff_stats_cache::read_git_state_cached(&projects, bypass_backoff, || {
-        read_git_state(&projects, &project_id, false)
+        pace.time(read_git_state(&projects, &project_id, false))
     })
     .await
     {
@@ -308,6 +348,7 @@ pub async fn read_project_git_state(
     let Some(mut state) = state else {
         return Ok(json!({ "isRepo": false }));
     };
+    pace.keep(&state);
     if flag("gitHub") {
         state["gitHub"] = read_git_hub_state(&projects, &project_id).await?;
     }
