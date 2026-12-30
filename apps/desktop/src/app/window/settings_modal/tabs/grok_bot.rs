@@ -1356,6 +1356,7 @@ mod tests {
 
     #[gpui::test]
     fn opened_again_it_stands_and_waits_for_its_own_answer(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
         let (store, host) = settings(cx);
         let first = open(&store, cx);
         first.read_with(cx, |page, cx| {
@@ -1393,6 +1394,7 @@ mod tests {
 
     #[gpui::test]
     fn a_first_read_that_fails_does_not_hide_the_rest(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
         let (store, host) = settings(cx);
         let page = open(&store, cx);
         answer(&host, Err("no answer".to_string()), cx);
