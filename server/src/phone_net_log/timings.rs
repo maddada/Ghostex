@@ -5,12 +5,12 @@
 
 use std::{
     sync::{Mutex, OnceLock},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use serde_json::{json, Value};
 
-use super::store::{keep_timing, word};
+use super::store::{keep_timing, keep_timing_beside, word};
 use crate::paths::GxserverPaths;
 
 pub(crate) struct PhoneLinkTimings {
@@ -96,5 +96,27 @@ impl PhoneLinkTimings {
             }
             _ => {}
         }
+    }
+}
+
+/// A phone that kept this computer's port asked over the link whether it is still right. The answer
+/// takes no time here: when the question arrived is what counts.
+pub(crate) fn endpoint_confirmed(paths: &GxserverPaths, device: &str, link: Option<String>) {
+    let Some(link) = link.and_then(|link| word(&Value::from(link))) else {
+        return;
+    };
+    let (paths, device) = (paths.clone(), device.to_string());
+    let timing = json!({ "link": link, "name": "server.endpointConfirmed", "ms": 0, "attrs": {} });
+    let now_ms = crate::security::now_ms();
+    tokio::task::spawn_blocking(move || keep_timing(&paths, &device, timing, now_ms));
+}
+
+/// `ghostex server endpoint --net-link=<id>` answered a phone's SSH sign-in, which names no paired
+/// phone: the id alone joins it to that phone's records.
+pub(crate) fn endpoint_printed(paths: &GxserverPaths, link: &str, took: Duration) {
+    if let Some(link) = word(&Value::from(link)) {
+        let ms = took.as_millis() as u64;
+        let timing = json!({ "link": link, "name": "server.endpoint", "ms": ms, "attrs": {} });
+        keep_timing_beside(paths, timing, crate::security::now_ms());
     }
 }

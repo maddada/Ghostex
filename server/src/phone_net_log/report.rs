@@ -91,7 +91,8 @@ pub(crate) fn report(entries: &[Value], phone: Option<&str>, since_ms: Option<u6
         let Some(device) = entry["device"].as_str() else {
             continue;
         };
-        if phone.is_some_and(|wanted| !device.starts_with(wanted)) {
+        // An answer over SSH names no phone; its id joins it below.
+        if !device.is_empty() && phone.is_some_and(|wanted| !device.starts_with(wanted)) {
             continue;
         }
         if let Some(link) = entry["server"]["link"].as_str() {
@@ -232,11 +233,8 @@ fn connections(
                 .unwrap_or_default();
             // This computer's clock to the phone's monotonic one.
             let shift = at - (record["at"].as_f64().unwrap_or_default() + offset);
-            for entry in ours
-                .get(&(run.phone.clone(), link.to_string()))
-                .into_iter()
-                .flatten()
-            {
+            let of = |device: &str| ours.get(&(device.to_string(), link.to_string()));
+            for entry in [of(&run.phone), of("")].into_iter().flatten().flatten() {
                 let server = &entry["server"];
                 let ms = server["ms"].as_f64().unwrap_or_default();
                 let mut attrs = server["attrs"].as_object().cloned().unwrap_or_default();
@@ -394,6 +392,7 @@ mod tests {
         let mut records = vec![
             event(1, "app.start", 0.0, json!({})),
             event(2, "net.kind", 5.0, json!({ "kind": "cellular" })),
+            event(19, "link.id", 800.0, json!({ "link": "ssh" })),
             event(20, "link.id", 900.0, json!({ "link": "abc" })),
             event(30, "chat.live", 1_500.0, json!({})),
         ];
@@ -402,8 +401,10 @@ mod tests {
             json!({ "at": 1, "device": "p", "run": { "id": "r" }, "clock": { "offsetMs": 5_000 }, "records": records }),
             // Sent on the computer at the phone's 1,000: 50 ms after the socket was asked for.
             json!({ "at": 7_000, "device": "p", "server": { "link": "abc", "name": "server.signIn", "ms": 50 } }),
+            // Answered over SSH, which names no phone: still this phone's, also when only it is asked for.
+            json!({ "at": 6_900, "device": "", "server": { "link": "ssh", "name": "server.endpoint", "ms": 30 } }),
         ];
-        let report = report(&entries, None, None);
+        let report = report(&entries, Some("p"), None);
         assert_eq!(report.connections.len(), 1);
         let one = &report.connections[0];
         assert_eq!((one.trigger.as_str(), one.at), ("app.start", 6_000));
@@ -415,11 +416,12 @@ mod tests {
             (one.ready_ms, one.ready.as_deref()),
             (Some(1_500.0), Some("chat.live"))
         );
-        let ours = one.steps.iter().find(|step| step.computer).unwrap();
-        assert_eq!(
-            (ours.name.as_str(), ours.start_ms),
-            ("server.signIn", 950.0)
-        );
+        let start = |name: &str| {
+            let step = one.steps.iter().find(|step| step.name == name);
+            step.map(|step| (step.computer, step.start_ms))
+        };
+        assert_eq!(start("server.signIn"), Some((true, 950.0)));
+        assert_eq!(start("server.endpoint"), Some((true, 870.0)));
     }
 
     #[test]

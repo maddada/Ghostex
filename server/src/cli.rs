@@ -207,7 +207,10 @@ pub async fn run(args: Vec<String>) -> Result<()> {
                 args.iter().skip(1).any(|arg| arg == "--json"),
             )?;
         }
-        Some("endpoint") => print_endpoint(args.iter().skip(1).any(|arg| arg == "--no-token"))?,
+        Some("endpoint") => print_endpoint(
+            args.iter().skip(1).any(|arg| arg == "--no-token"),
+            args.iter().find_map(|arg| arg.strip_prefix("--net-link=")),
+        )?,
         // The same program as `ghostex`: a server without the app is often reached as gxserver
         // (CDXC:RemotePairing 2026-11-16 in ghostex_cli/computer_code.rs).
         Some("computer-code") => {
@@ -357,7 +360,9 @@ const ENDPOINT_CAPABILITIES: [&str; 37] = [
 /// CDXC:Mobile 2026-09-27 WHY: a client that reaches this computer over SSH (the phone's chat) opens its own chat socket to gxserver through an SSH port forward, as the desktop's remote chats do, and needs the port and token for it. The desktop reads them with a shell snippet over SSH (`gpui_remote_token_read_command`); this verb answers from the daemon's own paths, so an SSH client needs no copy of that snippet. Anyone who can run it can already read the token file.
 /// `--no-token` leaves the main token out: a paired phone that holds its own token asks this way, so
 /// the main token never reaches it (CDXC:RemotePairing 2026-10-25 in `auth.rs`).
-fn print_endpoint(without_token: bool) -> Result<()> {
+/// `--net-link=<id>` times the answer for `ghostex phone-log` (phone_net_log/timings.rs).
+fn print_endpoint(without_token: bool, net_link: Option<&str>) -> Result<()> {
+    let asked = std::time::Instant::now();
     // Said here, every phone shows it: a failed `endpoint` reaches the phone with its words.
     if let Some(copy) = ghostex_paths::port_conflict::other_copy(read_selected_local_api_port()?) {
         return Err(anyhow!(copy.to_string()));
@@ -372,6 +377,9 @@ fn print_endpoint(without_token: bool) -> Result<()> {
         endpoint["authToken"] = Value::String(auth.token);
     }
     println!("{}", serde_json::to_string(&endpoint)?);
+    if let Some(link) = net_link {
+        crate::phone_net_log::endpoint_printed(&paths, link, asked.elapsed());
+    }
     Ok(())
 }
 

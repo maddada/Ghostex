@@ -133,6 +133,19 @@ pub(super) fn keep_timing(paths: &GxserverPaths, device: &str, timing: Value, no
     );
 }
 
+/// The same from a process beside the server. Only the server moves the files along, or two at once
+/// could push an old one out early; until it does, a full file takes nothing from here.
+pub(super) fn keep_timing_beside(paths: &GxserverPaths, timing: Value, now_ms: u64) {
+    let folder = folder(paths);
+    if fs::metadata(file(&folder, 0)).is_ok_and(|meta| meta.len() >= MAX_FILE_BYTES) {
+        return;
+    }
+    let _ = append(
+        &folder,
+        &json!({ "v": 1, "at": now_ms, "device": "", "server": timing }),
+    );
+}
+
 fn append(folder: &Path, entry: &Value) -> std::io::Result<()> {
     if !folder.exists() {
         fs::create_dir_all(folder)?;

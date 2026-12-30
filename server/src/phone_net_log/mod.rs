@@ -8,7 +8,7 @@ mod timings;
 
 pub(crate) use http::{handle_phone_net_log_http, BODY_LIMIT_BYTES, ENDPOINT};
 pub(crate) use store::read_all;
-pub(crate) use timings::PhoneLinkTimings;
+pub(crate) use timings::{endpoint_confirmed, endpoint_printed, PhoneLinkTimings};
 
 /// Listed by `ghostex server endpoint`: this computer keeps its phones' connection timings, and
 /// times a socket opened with `netLink=<id>` under that id. A phone sends neither to a computer
