@@ -806,13 +806,14 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             vec![effect]
         }
         SendPhase::QueueText => {
+            let start_paused = submission.start_paused;
             let send_request_id = submission.send_request_id.clone();
             let version = version.filter(|_| !submission.draft_unsaved);
             let mut params = json!({ "text": queued_text, "draftVersion": version });
             if !submission.image_paths.is_empty() {
                 params["imagePaths"] = json!(submission.image_paths);
             }
-            if !submission.start_paused && hold_for_gate(state, context) {
+            if !start_paused && hold_for_gate(state, context) {
                 return Vec::new();
             }
             let request_id = state.core.allocate_request_id();
@@ -821,7 +822,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             if let Some(id) = send_request_id {
                 params["sendRequestId"] = json!(id);
                 crate::composer::queue_early::mark(state, Some(&id), &mut params);
-            } else if submission.start_paused {
+            } else if start_paused {
                 params["paused"] = json!(true);
             }
             crate::composer::unsend::name_copy(state, context, &mut params);
