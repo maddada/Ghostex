@@ -12,11 +12,12 @@
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SectionTracker;
-use super::row::{LIST_ITEM_ICON, ROW_GAP, ROW_PADDING_X};
+use super::row::{LIST_ITEM_ICON, ROW_GAP, ROW_PADDING_X, tooltip_text};
+use super::sized_button::{SizedButtonSize, SizedButtonVariant, settings_sized_button};
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Styled as _,
-    Window, div, px,
+    AnyElement, App, Bounds, Context, Div, Element, ElementId, Global, GlobalElementId,
+    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use std::any::Any;
@@ -146,6 +147,73 @@ pub(crate) fn skeleton_row(p: &SettingsPalette, index: usize, row: impl IntoElem
                     .rounded(px(MODAL_RADIUS_CONTROL)),
             ),
     )
+}
+
+/// Why the page being drawn couldn't be read, for its head ([`say_unread`]).
+#[derive(Default)]
+struct UnreadLine(Option<AnyElement>);
+
+impl Global for UnreadLine {}
+
+/// Why something couldn't be read, in one line with Try again beside it; all of it in the tooltip.
+/// It is as high as a line of text, so it can take the place of one.
+pub(crate) fn unread_line<V: 'static>(
+    p: &SettingsPalette,
+    id: &'static str,
+    error: &str,
+    reading_again: impl Into<Off>,
+    try_again: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let error = SharedString::from(crate::app::screenshot_mode::masked_string(
+        error.to_string(),
+    ));
+    let words = div()
+        .id(id)
+        .min_w_0()
+        .truncate()
+        .text_size(px(13.5))
+        .line_height(px(19.0))
+        .text_color(hsla(p.destructive))
+        .tooltip(tooltip_text(error.clone()))
+        .child(tr_text(error));
+    let button = settings_sized_button(
+        p,
+        (id, 1usize),
+        "Try again",
+        Some("modals/settings/refresh.svg"),
+        None,
+        SizedButtonVariant::Outline,
+        SizedButtonSize::Xs,
+        reading_again,
+        None,
+        try_again,
+        cx,
+    );
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(px(8.0))
+        .child(words)
+        // Higher than a line of text, but the line doesn't get higher by it.
+        .child(div().flex_shrink_0().my(px(-4.0)).child(button))
+        .into_any_element()
+}
+
+/// Puts an [`unread_line`] in the room of the grey line under the page's title for this frame, so a
+/// read that fails late moves nothing. Everything the read would have brought stays a [`skeleton`].
+/// Call it while the page is drawn. On a page opened from a row, and on Accounts, which draw their
+/// own title, it stands under that title.
+pub(crate) fn say_unread(line: AnyElement, cx: &mut App) {
+    cx.default_global::<UnreadLine>().0 = Some(line);
+}
+
+/// What [`say_unread`] left for the page that is drawn now.
+pub(crate) fn take_unread(cx: &mut App) -> Option<AnyElement> {
+    cx.has_global::<UnreadLine>()
+        .then(|| cx.global_mut::<UnreadLine>().0.take())
+        .flatten()
 }
 
 /// An empty card with exactly the size of `card`, the real one with likely or last known content.

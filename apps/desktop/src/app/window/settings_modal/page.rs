@@ -3,6 +3,7 @@
 //! 12px above each section and 24px between them, 80px below the last one, and the scroll
 //! anchors the rail and deep links use.
 use super::super::native_modal_kit::*;
+use super::fields::{RoomSide, room_for};
 use super::model::SettingsTabId;
 use super::palette::SettingsPalette;
 use super::shell::BODY_PADDING;
@@ -86,6 +87,15 @@ pub(crate) fn page_header(
     p: &SettingsPalette,
     intro: Option<String>,
 ) -> gpui::Div {
+    page_head(
+        tab,
+        p,
+        intro.map(|intro| intro_line(p, &intro).into_any_element()),
+    )
+}
+
+/// [`page_header`] with the line under the title already drawn ([`head_line`]).
+fn page_head(tab: SettingsTabId, p: &SettingsPalette, line: Option<AnyElement>) -> gpui::Div {
     v_flex()
         .w_full()
         .px(px(2.0))
@@ -107,7 +117,7 @@ pub(crate) fn page_header(
                     line.child(super::fields::title_badge(badge, p))
                 }),
         )
-        .children(intro.map(|intro| intro_line(p, &intro)))
+        .children(line)
 }
 
 pub(crate) fn intro_line(p: &SettingsPalette, intro: &str) -> gpui::Div {
@@ -118,18 +128,34 @@ pub(crate) fn intro_line(p: &SettingsPalette, intro: &str) -> gpui::Div {
         .child(ghostex_i18n::tr(intro).to_string())
 }
 
-/// The page's own header: its title and intro, or the intro alone while the window keeps the
+/// The line under a page's title: its intro, or in the intro's room why the page couldn't be read
+/// (`say_unread` in fields/steady.rs).
+fn head_line(
+    p: &SettingsPalette,
+    intro: Option<String>,
+    unread: Option<AnyElement>,
+) -> Option<AnyElement> {
+    let intro = intro.map(|intro| intro_line(p, &intro).into_any_element());
+    match (unread, intro) {
+        (Some(unread), Some(intro)) => {
+            Some(room_for(RoomSide::Start, Some(unread), vec![intro]).into_any_element())
+        }
+        (unread, intro) => unread.or(intro),
+    }
+}
+
+/// The page's own header: its title and the line under it, or that line alone while the window keeps the
 /// title and its computer above the page (computer_title.rs).
 fn own_header(
     tab: SettingsTabId,
     p: &SettingsPalette,
-    intro: Option<String>,
+    line: Option<AnyElement>,
     titled: bool,
 ) -> Option<gpui::Div> {
     if !titled {
-        return Some(page_header(tab, p, intro));
+        return Some(page_head(tab, p, line));
     }
-    intro.map(|intro| div().w_full().px(px(2.0)).child(intro_line(p, &intro)))
+    line.map(|line| div().w_full().px(px(2.0)).child(line))
 }
 
 /// Space above [`own_header`]: under the window's title row, or under the search field.
@@ -142,11 +168,11 @@ fn header_top(titled: bool) -> f32 {
 fn with_page_header(
     tab: SettingsTabId,
     p: &SettingsPalette,
-    intro: Option<String>,
+    line: Option<AnyElement>,
     titled: bool,
     blocks: Vec<PageBlock>,
 ) -> Vec<PageBlock> {
-    let Some(header) = own_header(tab, p, intro, titled) else {
+    let Some(header) = own_header(tab, p, line, titled) else {
         return blocks;
     };
     let mut blocks = blocks;
@@ -250,6 +276,18 @@ fn settings_page_with(
     if let Some((text, offline)) = super::fields::primary_line::take_followed_banner(cx) {
         blocks.insert(0, PageBlock::plain(followed_banner(p, text, offline)));
     }
+    let mut unread = super::fields::take_unread(cx);
+    let own_title = sub_page
+        || (pinned.is_none()
+            && matches!(
+                tab,
+                SettingsTabId::Accounts | SettingsTabId::MacPermissions | SettingsTabId::Remote
+            ));
+    if own_title && let Some(line) = unread.take() {
+        // The page draws its title itself, so there is no grey line whose room this can take.
+        blocks.insert(blocks.len().min(1), PageBlock::plain(line));
+    }
+    let line = head_line(p, intro, unread);
     let (blocks, header) = if sub_page {
         let mut blocks = blocks;
         if let Some(first) = blocks.first_mut() {
@@ -260,7 +298,7 @@ fn settings_page_with(
         }
         (blocks, None)
     } else if pinned.is_some() {
-        (blocks, own_header(tab, p, intro, titled))
+        (blocks, own_header(tab, p, line, titled))
     } else if tab == SettingsTabId::Remote && store.read(cx).request().preview_state.is_none() {
         // Outside a preview the app draws Your devices and its title, and the title over what a
         // search of Devices found (native_sidebar/device_checks/controls.rs).
@@ -283,7 +321,7 @@ fn settings_page_with(
         };
         (blocks, None)
     } else {
-        (with_page_header(tab, p, intro, titled, blocks), None)
+        (with_page_header(tab, p, line, titled, blocks), None)
     };
     let left = matches!(pinned, Some(PinnedPreview::Left(_)));
     let (handle, tracker, store_epoch) = store.update(cx, |store, _| {
