@@ -340,7 +340,7 @@ impl GhostexGpuiApp {
             let title = self
                 .native_docs
                 .active_document()
-                .map(|doc| doc.name.clone())
+                .map(|doc| doc.name.to_string())
                 .unwrap_or_default();
             return Some(SavedReading::VisualPage {
                 page_id: id,
@@ -469,15 +469,35 @@ impl GhostexGpuiApp {
                 return;
             }
 
-            let status = gx_rpc(
-                remote_target.clone(),
-                "/api/readVisualPageSource",
-                json!({ "pageId": id }),
-            )
-            .await;
-            let Ok(status) = status else {
-                let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
-                return;
+            // Retry `/api/readVisualPageSource` until `deadline` so a freshly restarted local
+            // gxserver (or newly opened remote tunnel) has time to start listening.
+            let status = loop {
+                match gx_rpc(
+                    remote_target.clone(),
+                    "/api/readVisualPageSource",
+                    json!({ "pageId": id }),
+                )
+                .await
+                {
+                    Ok(status) => break status,
+                    Err(_) if Instant::now() < deadline => {
+                        let Ok(still_wanted) = this.read_with(cx, |app, _| {
+                            app.pending_open_reading_restore.is_some()
+                                && app.native_app_modal.is_none()
+                                && app.inbox_run().is_none()
+                        }) else {
+                            return;
+                        };
+                        if !still_wanted {
+                            return;
+                        }
+                        cx.background_executor().timer(RESTORE_POLL_INTERVAL).await;
+                    }
+                    Err(_) => {
+                        let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
+                        return;
+                    }
+                }
             };
             if !visual_page_is_still_open(&status) {
                 let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
