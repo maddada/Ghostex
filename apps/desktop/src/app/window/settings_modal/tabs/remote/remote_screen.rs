@@ -52,9 +52,9 @@ const SHARE_CLIPBOARD: &str = "remoteScreenShareClipboard";
 const REVERSE_MOUSE: &str = "remoteScreenReverseMouseScroll";
 const REVERSE_TRACKPAD: &str = "remoteScreenReverseTrackpadScroll";
 /// The always allowed devices, for their skeletons (`SettingsStore::skeleton_rows`).
-const ALLOWED: &str = "remote screen/allowed";
+pub(super) const ALLOWED: &str = "remote screen/allowed";
 /// How many permissions macOS didn't give, for the lines under Permissions while they are to come.
-const NOT_GIVEN: &str = "remote screen/permissions not given";
+pub(super) const NOT_GIVEN: &str = "remote screen/permissions not given";
 
 /// What opening a window-linked to-do notification shows on the phone (`remoteScreenNotificationTarget`).
 const NOTIFICATION_TARGETS: [(&str, &str); 2] = [
@@ -163,18 +163,6 @@ impl RemoteTab {
                     this.remote_screen.status = Some(status);
                     this.answered(Answer::Screen);
                     this.refresh_remote_screen_mic_if_shown(cx);
-                    // The preview binary's Remote screen states scroll to the row once its rows
-                    // are laid out (mod.rs `apply_preview_state`).
-                    if this
-                        .store
-                        .read(cx)
-                        .request()
-                        .preview_state
-                        .as_deref()
-                        .is_some_and(|state| state.starts_with("remote-screen"))
-                    {
-                        this.scroll_to("remoteScreen", cx);
-                    }
                 }
                 cx.notify();
             },

@@ -404,6 +404,7 @@ fn settings_page_with(
                 let offset = prepaint_handle.offset();
                 let restore =
                     store_for_prepaint.update(cx, |store, _| store.take_scroll_restore(tab));
+                let opens = restore.is_some();
                 if let Some(top) = restore.filter(|top| *top > 0.0) {
                     tracker.borrow_mut().restoring = Some(ScrollRestore::new(top));
                 }
@@ -440,11 +441,17 @@ fn settings_page_with(
                         .position(|anchor| anchor.as_deref() == Some(section.as_str()))
                         .and_then(|index| bounds.get(index))
                 {
-                    // Rail clicks, search results and deep links all `scrollIntoView` smoothly.
+                    // Rail clicks, search results and deep links all `scrollIntoView` smoothly. A
+                    // page that opens at a link stands there at once.
                     let from = -f32::from(offset.y);
                     let to = scroll_top_for_child(&prepaint_handle, *child);
-                    tracker.borrow_mut().smooth = Some(SmoothScroll::new(from, to));
-                    window.request_animation_frame();
+                    if opens {
+                        prepaint_handle.set_offset(point(offset.x, px(-to)));
+                        window.refresh();
+                    } else {
+                        tracker.borrow_mut().smooth = Some(SmoothScroll::new(from, to));
+                        window.request_animation_frame();
+                    }
                 }
                 let smooth = tracker.borrow().smooth;
                 if let Some(mut smooth) = smooth {

@@ -355,6 +355,7 @@ pub(super) async fn route_control_http(
         | "/api/enableSshAccess"
         | "/api/remotePairingCode"
         | "/api/pairedDevices"
+        | "/api/readDevicesShape"
         | "/api/removePairedDevice"
         | "/api/pairDevice"
         | "/api/pairOverSsh"

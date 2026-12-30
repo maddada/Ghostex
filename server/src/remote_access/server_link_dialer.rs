@@ -1584,7 +1584,7 @@ fn this_name() -> String {
 }
 
 /// Every server link here, both ways, by the other computer's server id.
-fn list(state: &AppState) -> Value {
+pub(super) fn list(state: &AppState) -> Value {
     let file = links::read(&state.paths);
     let mut rows: Vec<Value> = Vec::new();
     let mut seen: Vec<String> = Vec::new();

@@ -50,6 +50,7 @@ mod remote_screen;
 mod remote_screen_keys;
 mod remote_screen_mic;
 mod server_links;
+pub(crate) mod shape;
 mod ssh_form;
 mod ssh_row;
 mod style;

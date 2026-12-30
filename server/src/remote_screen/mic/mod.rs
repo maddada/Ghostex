@@ -12,6 +12,11 @@ pub(crate) mod voice_shortcuts;
 #[cfg(windows)]
 mod windows;
 
+/// Whether the driver's folder is on this Mac; its signature isn't checked.
+pub(crate) fn installed_on_this_mac() -> bool {
+    cfg!(target_os = "macos") && std::path::Path::new(signature::MACOS_DRIVER_INSTALL_PATH).exists()
+}
+
 #[cfg(test)]
 pub(crate) use status::SESSION_MUTE_TEST_LOCK;
 pub(crate) use status::{

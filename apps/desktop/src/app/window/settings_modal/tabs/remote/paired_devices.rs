@@ -187,8 +187,8 @@ pub(super) fn waiting_rows(
 }
 
 /// The lists of this page's devices, for their skeletons (`SettingsStore::skeleton_rows`).
-const PHONES: &str = "devices/phones";
-const COMPUTERS: &str = "devices/computers let in";
+pub(super) const PHONES: &str = "devices/phones";
+pub(super) const COMPUTERS: &str = "devices/computers let in";
 const NO_PHONES: &str = "None yet. Press Connect a phone and scan the code with the Ghostex app.";
 
 /// Keeps how many phones and computers this computer has let in, once it said so.

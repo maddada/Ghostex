@@ -5,6 +5,7 @@
 //!
 //! CDXC:RemotePairing 2026-09-03:
 //! Everything the daemon returns passes through a reader here so a malformed reply surfaces as one error line on the page instead of a card rendering nothing. Identifiers still say "tailcat" where they name the gxserver endpoint or its payload; user-facing copy says "Easy Connect".
+pub(super) use ghostex_gx_protocol::pairing::is_phone_platform;
 use serde_json::{Value, json};
 
 /// Easy Connect status + pairing code poll (the code rotates after a device pairs).
@@ -583,12 +584,6 @@ pub(super) fn format_paired_device_detail(device: &PairedDevice, now: i64) -> St
 }
 
 /// `isPhonePlatform`.
-pub(super) fn is_phone_platform(platform: &str) -> bool {
-    matches!(
-        platform.trim().to_lowercase().as_str(),
-        "android" | "ios" | "iphone" | "ipad" | "mobile" | "phone"
-    )
-}
 
 /// One OS's "turn on SSH access by hand" steps (`SSH_ACCESS_INSTRUCTIONS`).
 pub(super) struct SshAccessInstructions {

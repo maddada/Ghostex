@@ -42,6 +42,13 @@ pub(crate) fn forget_device(paths: &crate::paths::GxserverPaths, device_id: &str
     helper::kick_device(device_id);
 }
 
+/// How many of its two permissions GhostexScreen lacked when it was last asked. Never asks it.
+pub(crate) fn permissions_known_missing() -> Option<usize> {
+    let now = permissions::cached()?;
+    let given = [now.screen_recording, now.accessibility];
+    Some(given.iter().filter(|given| !**given).count())
+}
+
 /// Whether somebody uses this computer's screen from another device now (an agent's own screenshots
 /// do not count).
 pub(crate) fn controlled_now() -> bool {

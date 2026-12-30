@@ -19,6 +19,14 @@ use serde::{Deserialize, Serialize};
 /// base64 standard with padding; signature: ASN.1 DER, base64 standard.
 pub const DEVICE_KEY_ALGORITHM: &str = "ecdsaP256Sha256";
 
+/// Whether a paired device with this platform is a phone; the others are computers.
+pub fn is_phone_platform(platform: &str) -> bool {
+    matches!(
+        platform.trim().to_lowercase().as_str(),
+        "android" | "ios" | "iphone" | "ipad" | "mobile" | "phone"
+    )
+}
+
 /// First line of the bytes hashed into the match words (legacy 11.2.1+ phones).
 pub const PAIRING_WORDS_DOMAIN: &str = "ghostex-pairing-words-v1";
 /// First line of the bytes hashed into the match PIN.

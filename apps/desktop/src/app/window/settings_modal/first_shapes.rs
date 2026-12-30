@@ -9,7 +9,8 @@ use super::model::SettingsTabId;
 use super::store::SettingsStore;
 use super::tabs::general::muted;
 use super::tabs::{
-    cloud_boxes, integrations, media_gen, projects, secrets, voice_agent, voice_dictate, workspaces,
+    cloud_boxes, integrations, media_gen, projects, remote, secrets, voice_agent, voice_dictate,
+    workspaces,
 };
 use serde_json::{Value, json};
 
@@ -127,6 +128,14 @@ pub(crate) const FIRST_READS: &[FirstRead] = &[
                 .unwrap_or_default()
         },
     },
+    // For all of the Devices pages.
+    FirstRead {
+        page: SettingsTabId::Remote,
+        lists: remote::shape::LISTS,
+        services: false,
+        next: |answered| in_turn(answered, [(remote::shape::SHAPE, json!({}))]),
+        shape: |store, answered| rows(remote::shape::shape(store, said(answered, 0))),
+    },
     // A project's Cloud box group goes by the services that are set up: after Cloud Boxes.
     FirstRead {
         page: SettingsTabId::Projects,
@@ -239,6 +248,10 @@ mod tests {
             } }),
             (voice_agent::shape::SHAPE, _) => json!({ "keys": {} }),
             ("/api/readDictateShape", _) => json!({ "settings": { "engine": "openai" } }),
+            (remote::shape::SHAPE, _) => json!({
+                "phones": 1, "computersLetIn": 0, "links": 0, "helperMissing": 0, "fallsBack": 0,
+                "screenAllowed": 0, "microphoneInstalled": 0,
+            }),
             (secrets::SHAPE, _) => json!({ "accounts": 0, "onePasswordCliInstalled": true }),
             _ => json!({}),
         };

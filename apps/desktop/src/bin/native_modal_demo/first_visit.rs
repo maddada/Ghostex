@@ -43,6 +43,7 @@ pub(super) fn ask(
         let of_page = |read: &&FirstRead| {
             read.page == page
                 || (page == SettingsTabId::Projects && read.page == SettingsTabId::CloudBoxes)
+                || (page.is_devices_page() && read.page == SettingsTabId::Remote)
         };
         let store = quiet_settings(&settings, cx);
         let store = store.read(cx);
