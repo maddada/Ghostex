@@ -92,7 +92,7 @@ impl Fixture {
     fn set_lifecycle(&self, key: &SessionKey, lifecycle: &str) -> Vec<String> {
         self.sent_by(|repository| {
             repository
-                .update_session(
+                .update_session_for_lifecycle(
                     json!({ "projectId": key.0, "sessionId": key.1, "lifecycleState": lifecycle })
                         .as_object()
                         .expect("params"),
