@@ -10,6 +10,7 @@ use super::CloudBoxesTab;
 use super::cloud_limit::DailyLimit;
 use super::cloud_state::{AGENTBOX_BOXES, AGENTBOX_STATUS, CloudState};
 use super::model::{BoxRow, ProviderKind, provider_rows, status_summary};
+use super::shape::listed_accounts;
 use ghostex_gx_protocol::cloud_box::{
     CloudAgentLogin, CloudBox, CloudBoxSessionRow, CloudBoxSize, CloudPrices, CloudProvider,
     CloudRunBox, CloudSpend, ServiceAbout,
@@ -178,11 +179,6 @@ impl CloudBoxesTab {
                 .filter(|row| row.kind == ProviderKind::RemoteDocker);
             servers.count()
         };
-        let accounts = |logins: &Vec<CloudAgentLogin>| {
-            let listed =
-                |login: &&CloudAgentLogin| matches!(login.agent.as_str(), "claude" | "codex");
-            logins.iter().filter(listed).count()
-        };
         let agentbox = self.status.as_ref().and_then(|status| {
             let summary = status_summary(Some(status));
             if !summary.supported || summary.installed == Some(false) {
@@ -193,7 +189,7 @@ impl CloudBoxesTab {
         let lists = [
             (AWAKE_BOXES, awake),
             (ASLEEP_BOXES, asleep),
-            (ACCOUNTS, cloud.logins.as_ref().map(accounts)),
+            (ACCOUNTS, cloud.logins.as_deref().map(listed_accounts)),
             (AGENTBOX_ROWS, agentbox),
             (SERVERS, self.status.as_ref().map(servers)),
         ];

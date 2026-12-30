@@ -39,7 +39,7 @@ const NONE_YET: &str =
     "No boxes yet. Pick Cloud Box in a new chat; its first message starts the box.";
 
 /// A box that waits for its first message has no machine yet.
-fn chat_box_awake(row: &CloudBox) -> bool {
+pub(super) fn chat_box_awake(row: &CloudBox) -> bool {
     row.state.is_reachable()
         || matches!(row.state, CloudBoxState::Creating | CloudBoxState::Booting)
 }
@@ -364,9 +364,7 @@ impl CloudBoxesTab {
     /// How many boxes are awake and how many asleep, once both kinds are known.
     pub(super) fn box_counts(&self) -> Option<(usize, usize)> {
         let (chats, runs) = (self.cloud.boxes.as_ref()?, self.cloud.run_boxes.as_ref()?);
-        let awake = chats.iter().filter(|row| chat_box_awake(row)).count()
-            + (runs.iter().filter(|row| super::run_boxes::awake(row))).count();
-        Some((awake, chats.len() + runs.len() - awake))
+        Some(super::shape::box_counts(chats, runs))
     }
 
     /// The group while its boxes are still to come: as many rows as there were the last time.
