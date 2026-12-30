@@ -389,7 +389,7 @@ impl GhostexGpuiApp {
                 "This view shows one project. Open a project, then press Open again.",
             )
         };
-        self.dispatch_gpui_app_modal_toast("info", title, text, cx);
+        self.dispatch_gpui_sidebar_toast("info", title, text, cx);
     }
 
     /// A click on item `key`, on the rail or its ⋯ menu.

@@ -233,24 +233,21 @@ impl crate::GhostexGpuiApp {
         self.show_sidebar_undo(id, text, stays, row, cx);
     }
 
-    /// `row` is the sidebar row the notice sits beside.
+    /// Shows the sidebar Undo toast above the bottom of the sidebar (or beside the rail when the
+    /// sidebar is hidden; CDXC:AppModal 2026-12-30 DECISION, Q3862 A).
     fn show_sidebar_undo(
         &mut self,
         id: u64,
         title: String,
         description: Option<String>,
-        row: Option<String>,
+        _row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
         let app = cx.weak_entity();
         let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
             let _ = app.update(cx, |app, cx| app.run_sidebar_undo(Some(id), cx));
         });
-        match row {
-            Some(row) => self.app_toast_rows.insert(TOAST_ID.to_string(), row),
-            None => self.app_toast_rows.remove(TOAST_ID),
-        };
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 id: TOAST_ID.to_string(),
                 level: GpuiAppToastLevel::Success,
