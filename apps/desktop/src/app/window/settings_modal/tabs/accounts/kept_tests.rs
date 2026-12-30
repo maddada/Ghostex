@@ -1,7 +1,7 @@
 //! What an earlier visit read is only drawn: a click, a form and a sign-in asked for elsewhere wait
 //! until this visit has read it (`fields/steady.rs` `keep_answer`).
 
-use super::super::super::fields::keep_answer;
+use super::super::super::fields::{forget_answers, keep_answer};
 use super::super::sync::tests::{Host, settings};
 use super::client::{LIST, PAGE};
 use super::*;
@@ -22,6 +22,10 @@ fn accounts(status: &str) -> Value {
 fn open(kept: &str, cx: &mut TestAppContext) -> (Entity<AccountsTab>, Answers) {
     let (store, host) = settings(cx);
     keep_answer(PAGE, None, LIST, accounts(kept));
+    (open_on(store, cx), host)
+}
+
+fn open_on(store: Entity<SettingsStore>, cx: &mut TestAppContext) -> Entity<AccountsTab> {
     let window = cx.add_empty_window();
     let page = window.update(|window, cx| cx.new(|cx| AccountsTab::new(store, window, cx)));
     page.update(cx, |page, cx| {
@@ -30,7 +34,7 @@ fn open(kept: &str, cx: &mut TestAppContext) -> (Entity<AccountsTab>, Answers) {
             .update(cx, |client, cx| client.set_active(true, cx));
     });
     cx.run_until_parked();
-    (page, host)
+    page
 }
 
 fn answer(host: &Answers, result: Result<Value, String>, cx: &mut TestAppContext) {
@@ -142,5 +146,52 @@ fn the_kept_one_year_answer_is_held_until_this_visit_read_it(cx: &mut TestAppCon
     page.read_with(cx, |page, cx| {
         assert!(!page.year.held(cx).locked());
         assert_eq!(page.year.unread_reason(), None);
+    });
+}
+
+#[gpui::test]
+fn the_first_visit_begins_with_the_sidebars_accounts(cx: &mut TestAppContext) {
+    forget_answers();
+    let (store, host) = settings(cx);
+    let mut shown = accounts("ready")["accounts"][0].clone();
+    shown["titlebarMachine"] = json!("local");
+    shown["providerAccountCount"] = json!(2);
+    store.update(cx, |store, _| {
+        store.request_mut().sidebar_accounts = vec![shown];
+    });
+    let page = open_on(store, cx);
+    let to_come = |page: &AccountsTab, cx: &App| {
+        assert!(page.never_read(cx));
+        let known = page.sidebar_accounts(cx);
+        assert_eq!(known.accounts()[0].id(), "a");
+        page.rows_to_come(&known, cx).of("claude")
+    };
+    assert_eq!(page.read_with(cx, to_come), 1);
+    // A failed read leaves it as it is.
+    answer(&host, Err("no answer".into()), cx);
+    answer(&host, Err("no answer".into()), cx);
+    assert_eq!(page.read_with(cx, to_come), 1);
+
+    page.update(cx, |page, cx| {
+        let drawn = page.sidebar_accounts(cx).accounts();
+        page.settled.drew(&drawn);
+        page.account_request(json!({ "operation": "list" }), None, cx)
+    });
+    // It comes with the hidden account in front, and the shown one asks for a sign-in by now.
+    let mut both = accounts("loginRequired");
+    let mut hidden = accounts("ready")["accounts"][0].clone();
+    hidden["id"] = json!("hidden");
+    hidden["selector"] = json!("0");
+    let list = both["accounts"].as_array_mut().unwrap();
+    list.insert(0, hidden);
+    answer(&host, Ok(both), cx);
+    page.update(cx, |page, cx| {
+        assert!(!page.never_read(cx));
+        page.settle_page(cx);
+        let data = page.client.read(cx).data.clone().unwrap();
+        let listed = page.settled.in_order(data.registered("claude"));
+        assert!(!page.settled.in_needs_you(&listed[0]));
+        let ids: Vec<String> = listed.iter().map(|account| account.id()).collect();
+        assert_eq!(ids, ["a", "hidden"]);
     });
 }

@@ -76,6 +76,26 @@ pub(super) fn fixture_accounts() -> Value {
     })
 }
 
+/// Those of them the sidebar shows, as the app hands them to Settings. None in the first state of
+/// the page, which has no saved account.
+pub(super) fn sidebar_accounts(state: &str) -> Vec<Value> {
+    if !state.starts_with("accounts") || state == "accounts-empty" {
+        return Vec::new();
+    }
+    let data = fixture_accounts();
+    let all = data["accounts"].as_array().cloned().unwrap_or_default();
+    let count = |provider: &Value| all.iter().filter(|a| a["provider"] == *provider).count();
+    all.iter()
+        .filter(|account| account["showInTitlebar"] == true)
+        .map(|account| {
+            let mut shown = account.clone();
+            shown["titlebarMachine"] = json!("local");
+            shown["providerAccountCount"] = json!(count(&account["provider"]));
+            shown
+        })
+        .collect()
+}
+
 /// The fixture writes reset times as `in:<minutes>` so the page always shows "resets in 2h 14m".
 fn relative_resets(data: &mut Value) {
     let Some(accounts) = data["accounts"].as_array_mut() else {

@@ -765,7 +765,9 @@ impl AccountsTab {
         };
         let id = account.id();
         let hide = self.hide_emails(cx);
-        let data = self.client.read(cx).data.as_ref()?;
+        let unread = self.never_read(cx);
+        let sidebar = unread.then(|| self.sidebar_accounts(cx));
+        let data = self.client.read(cx).data.as_ref().or(sidebar.as_ref())?;
         let choice = data.new_session_choice(provider);
         let on = choice["rule"] == "pinned" && choice["id"] == id.as_str();
         if !on && account.status() != "ready" {
@@ -781,10 +783,15 @@ impl AccountsTab {
             let now = self.new_chats_label(data, provider, hide);
             ghostex_i18n::tr_args("Now: {account}", &[("account", &now)])
         };
+        let row = RowSpec::new(label);
+        let row = match unread {
+            true => row.hint_coming(hint).coming(true),
+            false => row.hint(hint),
+        };
         Some(setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-always")),
-            RowSpec::new(label).hint(hint),
+            row,
             None,
             switch_control(
                 p,

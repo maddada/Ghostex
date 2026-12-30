@@ -7,7 +7,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ROW_PADDING_X, SizedButtonSize, SizedButtonVariant, settings_icon, settings_section,
-    settings_sized_button, tooltip_text,
+    settings_sized_button, skeleton, tooltip_text, waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, PROVIDERS, Reset, USAGE_PROVIDERS, UsageWindow};
@@ -121,11 +121,13 @@ pub(super) fn standing_words(account: &Account) -> Option<String> {
 
 impl AccountsTab {
     /// Everything that waits for the user: a first sign-in still open in the browser, then every
-    /// account whose sign-in is missing here. Gone when there is nothing.
+    /// account whose sign-in is missing here, `to_come` of them not known yet. Gone when there is
+    /// nothing.
     pub(super) fn render_needs_you(
         &mut self,
         p: &SettingsPalette,
         data: &AccountsState,
+        to_come: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -144,6 +146,7 @@ impl AccountsTab {
                 .iter()
                 .map(|account| self.needs_you_row(p, account, wide, cx)),
         );
+        rows.extend((0..to_come).map(|index| self.needs_you_to_come(p, index, wide, cx)));
         settings_section(p, "Needs you", None, None, rows).map(IntoElement::into_any_element)
     }
 
@@ -256,34 +259,37 @@ impl AccountsTab {
             }
         }
         buttons.push(self.manage_button(p, account, cx));
-        let state = div()
-            .flex_shrink_0()
-            .text_size(px(13.0))
-            .text_color(hsla(p.foreground))
-            .whitespace_nowrap()
-            .child(words);
-        let who = h_flex()
-            .flex_1()
-            .flex_basis(px(NAME_ROOM))
-            .min_w_0()
-            .gap(px(GAP))
-            .child(mark_box(account_icon(p, account)).opacity(0.6))
-            .child(self.account_identity_lines(p, account, cx));
-        row_frame(format!("account-{id}-needs-you"))
-            // Too narrow for both, the buttons go under the name.
-            .flex_wrap()
-            .child(who)
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .ml_auto()
-                    .gap_x(px(if wide { 24.0 } else { GAP }))
-                    .gap_y(px(8.0))
-                    .child(state)
-                    .child(actions(buttons)),
-            )
-            .into_any_element()
+        let state = asks_state(p, words);
+        let mark = mark_box(account_icon(p, account)).opacity(0.6);
+        let who = self.account_identity_lines(p, account, cx);
+        let id = format!("account-{id}-needs-you");
+        needs_you_layout(id, mark, who, state, buttons, wide)
+    }
+
+    /// A row of Needs you whose account isn't known yet, in the size of a real one.
+    fn needs_you_to_come(
+        &self,
+        p: &SettingsPalette,
+        index: usize,
+        wide: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let likely = likely_account("claude");
+        let buttons = [
+            self.pause_button(p, &likely, cx),
+            self.sign_in_button(p, &likely, SizedButtonVariant::Primary, cx),
+            self.manage_button(p, &likely, cx),
+        ];
+        let buttons = buttons.map(|button| block(p, button)).into();
+        let state = asks_state(p, tr_text("Sign-in needed").to_string());
+        needs_you_layout(
+            format!("accounts-needs-you-to-come-{index}"),
+            mark_to_come(p),
+            lines_to_come(p, index),
+            block(p, state),
+            buttons,
+            wide,
+        )
     }
 
     /// One agent's accounts under its name, or the other agents' together (`provider` `None`).
@@ -292,7 +298,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         provider: Option<&'static str>,
-        accounts: &[Account],
+        Listed { accounts, to_come }: Listed,
         above: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -301,18 +307,23 @@ impl AccountsTab {
             .iter()
             .filter(|account| !self.settled.in_needs_you(account))
             .collect();
-        if accounts.is_empty() && above.is_none() {
+        let empty = accounts.is_empty() && to_come == 0;
+        if empty && above.is_none() {
             return None;
         }
         let wide = columns_fit(window);
         let manage = manage_width(window);
         // Every other agent counts its own windows, so those name themselves.
-        let titles =
-            (wide && provider.is_some() && !accounts.is_empty()).then(|| column_titles(p, manage));
-        let rows: Vec<AnyElement> = accounts
+        let titles = (wide && provider.is_some() && !empty).then(|| column_titles(p, manage));
+        let mut rows: Vec<AnyElement> = accounts
             .iter()
             .map(|account| self.account_row(p, account, wide, manage, cx))
             .collect();
+        let known = rows.len();
+        rows.extend((known..known + to_come).map(|index| {
+            let claude = provider == Some("claude");
+            self.account_to_come(p, index, claude, wide, manage, cx)
+        }));
         let name = provider.map_or("Other agents", provider_label);
         // The titles stand right over the bars, also with something between them and the name.
         let (beside, over) = match above {
@@ -398,73 +409,47 @@ impl AccountsTab {
         } else {
             self.usage_cells(p, account, wide)
         };
-        if !wide {
-            return v_flex()
-                .id(SharedString::from(format!("account-{id}-overview")))
-                .w_full()
-                .px(px(ROW_PADDING_X))
-                .py(px(12.0))
-                .gap(px(10.0))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap(px(GAP))
-                        .items_center()
-                        .child(mark)
-                        .child(who)
-                        .children(state.map(|state| div().flex_shrink_0().child(state)))
-                        .child(actions(action.into_iter().chain([manage]).collect())),
-                )
-                .when(!usage.is_empty(), |row| {
-                    row.child(
-                        h_flex()
-                            .w_full()
-                            .min_h(px(USAGE_HEIGHT))
-                            .pl(px(MARK + GAP))
-                            .gap(px(24.0))
-                            .children(
-                                usage
-                                    .into_iter()
-                                    .flatten()
-                                    .map(|cell| div().flex_1().min_w_0().child(cell)),
-                            ),
-                    )
-                })
-                .into_any_element();
-        }
-        let right = h_flex()
-            .flex_shrink_0()
-            .gap(px(GAP))
-            .items_center()
-            .child(div().w(px(STATE_WIDTH)).flex_shrink_0().children(state));
-        let right = if usage.is_empty() {
-            right.child(
-                h_flex()
-                    .w(px(WINDOW_WIDTH * 2.0 + GAP))
-                    .flex_shrink_0()
-                    .justify_end()
-                    .children(action),
-            )
-        } else {
-            right.children(
-                usage
-                    .into_iter()
-                    .map(|cell| div().w(px(WINDOW_WIDTH)).flex_shrink_0().children(cell)),
-            )
+        let parts = RowParts {
+            id: format!("account-{id}-overview"),
+            mark,
+            who,
+            state,
+            usage,
+            action,
+            manage,
         };
-        row_frame(format!("account-{id}-overview"))
-            .child(mark)
-            .child(who)
-            .child(
-                right.child(
-                    h_flex()
-                        .min_w(px(manage_width))
-                        .flex_shrink_0()
-                        .justify_end()
-                        .child(manage),
-                ),
-            )
-            .into_any_element()
+        parts.lay_out(wide, manage_width)
+    }
+
+    /// An account that isn't known yet: a quiet block or bar in each place of its row.
+    fn account_to_come(
+        &self,
+        p: &SettingsPalette,
+        index: usize,
+        claude: bool,
+        wide: bool,
+        manage_width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let manage = self.manage_button(p, &likely_account("claude"), cx);
+        let usage = || {
+            v_flex()
+                .w_full()
+                .gap(px(5.0))
+                .child(waiting_bar(p, 72.0, 15.0))
+                .child(skeleton(p, div().w_full().h(px(5.0))))
+                .into_any_element()
+        };
+        let parts = RowParts {
+            id: format!("accounts-to-come-{claude}-{index}"),
+            mark: mark_to_come(p),
+            who: lines_to_come(p, index).when(claude, claude_lines),
+            state: Some(waiting_bar(p, 56.0, 17.0).into_any_element()),
+            usage: vec![Some(usage()), Some(usage())],
+            action: None,
+            manage: block(p, manage),
+        };
+        parts.lay_out(wide, manage_width)
     }
 
     /// The account's name, then what tells it apart, then when its sign-in ends.
@@ -522,10 +507,7 @@ impl AccountsTab {
                 .filter(|_| listed)
                 .map(|ends| (ends, account.sign_in_ends_soon())),
         };
-        // A Claude account's row has its third line's room also while that day isn't known.
-        identity(p, title, Some(quiet.join(" · ")), ends).when(claude && listed, |lines| {
-            lines.min_h(px(THREE_LINES)).justify_center()
-        })
+        identity(p, title, Some(quiet.join(" · ")), ends).when(claude && listed, claude_lines)
     }
 
     /// The row's two usage cells, in the order of the columns. Empty when it has nothing to say.
@@ -710,6 +692,105 @@ impl AccountsTab {
     }
 }
 
+/// The accounts of a list, and how many more its answer brings.
+pub(super) struct Listed<'a> {
+    pub(super) accounts: &'a [Account],
+    pub(super) to_come: usize,
+}
+
+/// What stands where in an account's row.
+struct RowParts {
+    id: String,
+    mark: Div,
+    who: Div,
+    state: Option<AnyElement>,
+    /// In the order of the columns; empty when it has none.
+    usage: Vec<Option<AnyElement>>,
+    action: Option<AnyElement>,
+    manage: AnyElement,
+}
+
+impl RowParts {
+    fn lay_out(self, wide: bool, manage_width: f32) -> AnyElement {
+        let Self {
+            id,
+            mark,
+            who,
+            state,
+            usage,
+            action,
+            manage,
+        } = self;
+        if !wide {
+            return v_flex()
+                .id(SharedString::from(id))
+                .w_full()
+                .px(px(ROW_PADDING_X))
+                .py(px(12.0))
+                .gap(px(10.0))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap(px(GAP))
+                        .items_center()
+                        .child(mark)
+                        .child(who)
+                        .children(state.map(|state| div().flex_shrink_0().child(state)))
+                        .child(actions(action.into_iter().chain([manage]).collect())),
+                )
+                .when(!usage.is_empty(), |row| {
+                    row.child(
+                        h_flex()
+                            .w_full()
+                            .min_h(px(USAGE_HEIGHT))
+                            .pl(px(MARK + GAP))
+                            .gap(px(24.0))
+                            .children(
+                                usage
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|cell| div().flex_1().min_w_0().child(cell)),
+                            ),
+                    )
+                })
+                .into_any_element();
+        }
+        let right = h_flex()
+            .flex_shrink_0()
+            .gap(px(GAP))
+            .items_center()
+            .child(div().w(px(STATE_WIDTH)).flex_shrink_0().children(state));
+        let right = if usage.is_empty() {
+            right.child(
+                h_flex()
+                    .w(px(WINDOW_WIDTH * 2.0 + GAP))
+                    .flex_shrink_0()
+                    .justify_end()
+                    .children(action),
+            )
+        } else {
+            right.children(
+                usage
+                    .into_iter()
+                    .map(|cell| div().w(px(WINDOW_WIDTH)).flex_shrink_0().children(cell)),
+            )
+        };
+        row_frame(id)
+            .child(mark)
+            .child(who)
+            .child(
+                right.child(
+                    h_flex()
+                        .min_w(px(manage_width))
+                        .flex_shrink_0()
+                        .justify_end()
+                        .child(manage),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
 /// Usage from an earlier reading. An account on a one-year sign-in can't read its own, and says so
 /// on its page.
 fn shows_old_usage(account: &Account) -> bool {
@@ -750,6 +831,78 @@ fn row_frame(id: String) -> gpui::Stateful<Div> {
         .gap_x(px(GAP))
         .gap_y(px(8.0))
         .items_center()
+}
+
+fn asks_state(p: &SettingsPalette, words: String) -> AnyElement {
+    div()
+        .flex_shrink_0()
+        .text_size(px(13.0))
+        .text_color(hsla(p.foreground))
+        .whitespace_nowrap()
+        .child(words)
+        .into_any_element()
+}
+
+/// A row of Needs you. Too narrow for both, the buttons go under the name.
+fn needs_you_layout(
+    id: String,
+    mark: Div,
+    who: Div,
+    state: AnyElement,
+    buttons: Vec<AnyElement>,
+    wide: bool,
+) -> AnyElement {
+    let who = h_flex()
+        .flex_1()
+        .flex_basis(px(NAME_ROOM))
+        .min_w_0()
+        .gap(px(GAP))
+        .child(mark)
+        .child(who);
+    let end = h_flex()
+        .flex_wrap()
+        .justify_end()
+        .ml_auto()
+        .gap_x(px(if wide { 24.0 } else { GAP }))
+        .gap_y(px(8.0))
+        .child(state)
+        .child(actions(buttons));
+    row_frame(id)
+        .flex_wrap()
+        .child(who)
+        .child(end)
+        .into_any_element()
+}
+
+/// A Claude account's row has its third line's room also while that line isn't known.
+fn claude_lines(lines: Div) -> Div {
+    lines.min_h(px(THREE_LINES)).justify_center()
+}
+
+/// An account for the real buttons a skeleton takes its sizes from.
+fn likely_account(provider: &str) -> Account {
+    Account {
+        raw: json!({ "id": "to-come", "provider": provider }),
+    }
+}
+
+/// The skeleton of a button or a word that keeps its width.
+fn block(p: &SettingsPalette, real: AnyElement) -> AnyElement {
+    skeleton(p, real).flex_shrink_0().into_any_element()
+}
+
+fn mark_to_come(p: &SettingsPalette) -> Div {
+    mark_box(block(p, div().size(px(22.0)).into_any_element()))
+}
+
+/// [`identity`]'s name and quiet line while they are to come.
+fn lines_to_come(p: &SettingsPalette, index: usize) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(1.0))
+        .child(waiting_name(p, index, 19.0))
+        .child(waiting_bar(p, 176.0, 16.0))
 }
 
 fn mark_box(mark: AnyElement) -> Div {

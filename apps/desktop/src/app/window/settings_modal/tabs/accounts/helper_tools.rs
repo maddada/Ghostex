@@ -348,8 +348,9 @@ impl AccountsTab {
             let mut tools = self.helpers.tools.iter();
             return tools.find(|tool| tool.provider() == provider).cloned();
         }
-        let helper = self.client.read(cx).data.as_ref()?.helper(provider)?;
-        let installed = helper["installed"].as_bool()?;
+        // Before the first answer it is likely there: its words are to come (views.rs).
+        let installed = self.never_read(cx)
+            || (self.client.read(cx).data.as_ref())?.helper(provider)?["installed"].as_bool()?;
         let actions = if installed { vec![] } else { vec!["install"] };
         Some(HelperTool {
             raw: json!({ "provider": provider, "installed": installed, "actions": actions }),

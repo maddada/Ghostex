@@ -5,7 +5,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     Off, OpenRow, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row,
-    settings_open_row, settings_section, settings_select, switch_control,
+    settings_open_row, settings_section, settings_select, skeleton, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AccountsTab;
@@ -114,7 +114,8 @@ impl AccountsTab {
                     } else {
                         ""
                     }
-                )),
+                ))
+                .coming(self.never_read(cx)),
             None,
             control,
             cx,
@@ -235,13 +236,15 @@ impl AccountsTab {
             move |page: &mut Self, patch: Vec<(&'static str, Value)>, cx: &mut Context<Self>| {
                 page.save_policy(provider, patch, cx)
             };
+        let unread = self.never_read(cx);
         let mut rows: Vec<AnyElement> = vec![setting_row(
             p,
             SharedString::from(format!("accounts-{provider}-policy-limit-row")),
             RowSpec::new("When an account hits its limit")
                 .description(
                     "Switch accounts moves the chat to an account set to Automatically, and waits when every account is at its limit. Wait for reset picks up on the same account. Do nothing leaves the chat stopped.",
-                ),
+                )
+                .coming(unread),
             None,
             self.limit_select(p, provider, policy, busy, DETAIL_CONTROL_WIDTH, window, cx),
             cx,
@@ -263,6 +266,7 @@ impl AccountsTab {
                 SharedString::from(format!("accounts-{provider}-policy-priority-row")),
                 RowSpec::new("Try first")
                     .description("Which account set to Automatically Ghostex tries first.")
+                    .coming(unread)
                     .dependent(),
                 None,
                 settings_select(
@@ -290,6 +294,7 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("accounts-{provider}-policy-retry")),
                 RowSpec::new("Retry after temporary errors")
+                    .coming(unread)
                     .dependent()
                     .description(
                         "A lost connection or server error retries once the network is back, after 5s, 15s, 1m, 2m and 5m, then after 5, 10, 20, 40, then every 60 minutes. Other temporary errors use the slower schedule. Login and permission requests need your attention. Stop cancels recovery for the current task.",
@@ -377,24 +382,24 @@ impl AccountsTab {
         );
     }
 
-    /// The two rules people change, side by side for each agent with an account, the chat Settings
-    /// was opened from, and the way to every other rule.
+    /// The two rules people change, side by side for each of `agents`, the chat Settings was opened
+    /// from, and the way to every other rule.
     pub(super) fn render_which_account(
         &mut self,
         p: &SettingsPalette,
         data: &AccountsState,
+        agents: &[&'static str],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let agents: Vec<&'static str> = self
-            .sign_in_providers(cx)
-            .iter()
-            .copied()
-            .filter(|provider| !data.registered(provider).is_empty())
-            .collect();
         if agents.is_empty() {
             return None;
         }
+        let unread = self.never_read(cx);
+        let known = |control: AnyElement| match unread {
+            true => skeleton(p, control).into_any_element(),
+            false => control,
+        };
         let busy = self.client.read(cx).off(cx);
         let hide = self.hide_emails(cx);
         let control_width = if columns_fit(window) {
@@ -451,7 +456,7 @@ impl AccountsTab {
         let mut starts = Vec::new();
         let mut limits = Vec::new();
         for provider in agents.iter().copied() {
-            starts.push(self.new_chats_select(
+            starts.push(known(self.new_chats_select(
                 p,
                 provider,
                 data,
@@ -460,8 +465,8 @@ impl AccountsTab {
                 control_width,
                 window,
                 cx,
-            ));
-            limits.push(self.limit_select(
+            )));
+            limits.push(known(self.limit_select(
                 p,
                 provider,
                 &data.defaults(provider),
@@ -469,7 +474,7 @@ impl AccountsTab {
                 control_width,
                 window,
                 cx,
-            ));
+            )));
         }
         let mut rows = vec![
             line("", names),

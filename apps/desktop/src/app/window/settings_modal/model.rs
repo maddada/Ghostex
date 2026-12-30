@@ -734,6 +734,9 @@ pub(crate) struct SettingsOpenRequest {
     /// The chat which opened Settings, and a local destination for Start chatting.
     pub(crate) account_chat: Option<super::tabs::accounts::current_chat::CurrentChat>,
     pub(crate) account_launch_group: Option<String>,
+    /// The accounts the sidebar shows, of every connected computer: Accounts draws them until its own
+    /// answer comes (filled in by the host).
+    pub(crate) sidebar_accounts: Vec<Value>,
     /// The saved account whose sign-in starts as the Accounts page opens.
     pub(crate) initial_accounts_reconnect: Option<String>,
     /// The saved account whose page the Accounts page opens on, with no sign-in started: the
@@ -866,6 +869,7 @@ impl SettingsOpenRequest {
                 .filter(|provider| provider == "claude" || provider == "codex"),
             account_chat: None,
             account_launch_group: None,
+            sidebar_accounts: Vec::new(),
             initial_accounts_reconnect: optional_text(message, "initialAccountsReconnect")
                 .filter(|id| !id.trim().is_empty()),
             initial_accounts_account: optional_text(message, "initialAccountsAccount")

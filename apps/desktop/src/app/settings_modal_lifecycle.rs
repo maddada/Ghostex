@@ -180,6 +180,7 @@ impl GhostexGpuiApp {
             request.initial_tab = Some(page);
         }
         request.account_launch_group = self.local_account_launch_group();
+        request.sidebar_accounts = self.titlebar_accounts.clone();
         if let Some(view) = self.focused_native_chat()
             && let Some(key) = self.gx_store_focused_session()
             && let Some(row) = self

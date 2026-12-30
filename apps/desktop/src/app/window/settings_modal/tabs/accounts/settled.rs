@@ -15,12 +15,26 @@ pub(super) enum Notice {
     Setup(&'static str),
     /// A first sign-in for the agent is still open in the browser.
     Waiting(&'static str),
-    /// The card about one-year sign-ins above the Claude accounts.
-    Year,
+}
+
+/// Where `id` stands in `order`; one that isn't in it comes last.
+fn place(order: &[String], id: &str) -> usize {
+    let at = order.iter().position(|known| known == id);
+    at.unwrap_or(usize::MAX)
 }
 
 #[derive(Default)]
-pub(crate) struct Settled(Option<Places>);
+pub(crate) struct Settled {
+    places: Option<Places>,
+    /// The accounts drawn before the first answer, from the sidebar.
+    before: Vec<String>,
+    /// Those of them in Needs you.
+    needed_before: HashSet<String>,
+    /// What stood above the lists then.
+    notices_before: Option<HashSet<Notice>>,
+    /// Whether the card about one-year sign-ins has a place above the Claude accounts.
+    year: Option<bool>,
+}
 
 struct Places {
     /// The accounts by id, in the order of their lists.
@@ -32,7 +46,37 @@ struct Places {
 impl Settled {
     /// The next drawing settles it again.
     pub(super) fn forget(&mut self) {
-        self.0 = None;
+        *self = Self::default();
+    }
+
+    /// The page is drawn before its first answer, with these above the lists.
+    pub(super) fn begin(&mut self, notices: impl IntoIterator<Item = Notice>) {
+        self.notices_before
+            .get_or_insert_with(|| notices.into_iter().collect());
+    }
+
+    /// The accounts drawn before the first answer: they keep their places, and the ones the answer
+    /// adds come after them.
+    pub(super) fn drew(&mut self, accounts: &[Account]) {
+        for account in accounts {
+            let id = account.id();
+            if !self.before.contains(&id) {
+                if account.asks_for_sign_in() {
+                    self.needed_before.insert(id.clone());
+                }
+                self.before.push(id);
+            }
+        }
+    }
+
+    /// Whether the one-year card has a place: `expected` when the list under it is first drawn. A
+    /// card that comes without one shows the next time.
+    pub(super) fn year_has_place(&mut self, expected: bool) -> bool {
+        *self.year.get_or_insert(expected)
+    }
+
+    pub(super) fn year_placed(&self) -> bool {
+        self.year == Some(true)
     }
 
     /// Keeps where everything stands unless that is settled already.
@@ -41,7 +85,7 @@ impl Settled {
         data: &AccountsState,
         notices: impl IntoIterator<Item = Notice>,
     ) {
-        if self.0.is_some() {
+        if self.places.is_some() {
             return;
         }
         let accounts: Vec<Account> = PROVIDERS
@@ -49,20 +93,29 @@ impl Settled {
             .chain(USAGE_PROVIDERS.iter())
             .flat_map(|provider| data.listed(provider))
             .collect();
-        self.0 = Some(Places {
-            order: accounts.iter().map(Account::id).collect(),
+        let mut order: Vec<String> = accounts.iter().map(Account::id).collect();
+        order.sort_by_key(|id| place(&self.before, id));
+        self.places = Some(Places {
+            order,
             needs_you: accounts
                 .iter()
-                .filter(|account| account.asks_for_sign_in())
+                .filter(|account| {
+                    let id = account.id();
+                    if self.before.contains(&id) {
+                        self.needed_before.contains(&id)
+                    } else {
+                        account.asks_for_sign_in()
+                    }
+                })
                 .map(Account::id)
                 .collect(),
-            on_top: notices.into_iter().collect(),
+            on_top: (self.notices_before.clone()).unwrap_or_else(|| notices.into_iter().collect()),
         });
     }
 
     /// Whether the account stands in Needs you.
     pub(super) fn in_needs_you(&self, account: &Account) -> bool {
-        match &self.0 {
+        match &self.places {
             Some(places) => places.needs_you.contains(&account.id()),
             None => account.asks_for_sign_in(),
         }
@@ -70,23 +123,17 @@ impl Settled {
 
     /// `accounts` in their settled order, those that came since at the end.
     pub(super) fn in_order(&self, mut accounts: Vec<Account>) -> Vec<Account> {
-        if let Some(places) = &self.0 {
-            accounts.sort_by_key(|account| {
-                let id = account.id();
-                places
-                    .order
-                    .iter()
-                    .position(|known| *known == id)
-                    .unwrap_or(usize::MAX)
-            });
+        if let Some(places) = &self.places {
+            accounts.sort_by_key(|account| place(&places.order, &account.id()));
         }
         accounts
     }
 
     /// Whether the notice stands above the lists, or came too late for that.
     pub(super) fn on_top(&self, notice: Notice) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|places| places.on_top.contains(&notice))
+        let on_top = self.places.as_ref().map(|places| &places.on_top);
+        on_top
+            .or(self.notices_before.as_ref())
+            .is_none_or(|on_top| on_top.contains(&notice))
     }
 }

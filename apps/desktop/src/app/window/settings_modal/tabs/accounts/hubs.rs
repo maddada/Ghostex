@@ -11,7 +11,8 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     FieldStates, Off, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row, settings_icon,
-    settings_sized_button, settings_text_input, switch_control,
+    settings_sized_button, settings_text_input, skeleton, switch_control, waiting_bar,
+    waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_copy_to_clipboard, store_host_message};
@@ -228,6 +229,53 @@ fn muted(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyElement {
         .into_any_element()
 }
 
+fn hub_list_heading(p: &SettingsPalette) -> AnyElement {
+    h_flex()
+        .w_full()
+        .px(px(8.0))
+        .pt(px(4.0))
+        .pb(px(4.0))
+        .gap(px(8.0))
+        .items_center()
+        .child(settings_icon("modals/settings/server.svg", 14.0, p.muted))
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(hsla(p.foreground))
+                .child(ghostex_i18n::tr("CLIProxyAPI")),
+        )
+        .into_any_element()
+}
+
+/// The hubs and their accounts before the first answer, `rows` as the last time, each as high as a
+/// [`list_item`].
+pub(super) fn hub_list_to_come(p: &SettingsPalette, rows: usize) -> Vec<AnyElement> {
+    let row = |index: usize| {
+        h_flex()
+            .w_full()
+            .px(px(8.0))
+            .py(px(7.0))
+            .gap(px(10.0))
+            .items_center()
+            .child(skeleton(p, div().size(px(24.0))).flex_shrink_0())
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.0))
+                    .child(waiting_name(p, index, 17.0))
+                    .child(waiting_bar(p, 92.0, 18.0)),
+            )
+            .into_any_element()
+    };
+    std::iter::once(hub_list_heading(p))
+        .chain((0..rows).map(row))
+        .collect()
+}
+
 fn server_mark(p: &SettingsPalette, size: f32) -> AnyElement {
     div()
         .size(px(24.0))
@@ -266,26 +314,7 @@ impl AccountsTab {
         let Some(hubs) = data.hubs() else {
             return Vec::new();
         };
-        let mut children = vec![
-            h_flex()
-                .w_full()
-                .px(px(8.0))
-                .pt(px(4.0))
-                .pb(px(4.0))
-                .gap(px(8.0))
-                .items_center()
-                .child(settings_icon("modals/settings/server.svg", 14.0, p.muted))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(13.0))
-                        .line_height(px(18.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(p.foreground))
-                        .child(ghostex_i18n::tr("CLIProxyAPI")),
-                )
-                .into_any_element(),
-        ];
+        let mut children = vec![hub_list_heading(p)];
         if hubs.is_empty() {
             children.push(list_item(
                 p,

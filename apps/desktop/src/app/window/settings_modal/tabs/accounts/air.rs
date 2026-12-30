@@ -3,8 +3,10 @@
 
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::air::{
-    PillKind, RowText, air_card, air_intro, air_pill, air_row, air_small, air_switch_row,
+    PillKind, RowText, air_card, air_intro, air_pill, air_row, air_row_to_come, air_small,
+    air_switch_row,
 };
+use super::super::super::fields::{settings_switch, skeleton};
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow, day_and_time};
 use super::rows::overview_windows;
@@ -54,12 +56,20 @@ impl AccountsTab {
         if self.sign_ins_denied(cx) {
             return page.child(self.render_access_off_section(&p, cx));
         }
+        // Until the first answer it stands on what the sidebar knows, as Gx Max's page does.
+        let unread = self.never_read(cx);
         let data = self.client.read(cx).data.clone();
+        let data = data.or_else(|| unread.then(|| self.sidebar_accounts(cx)));
+        let to_come = (data.as_ref())
+            .filter(|_| unread)
+            .map(|known| self.rows_to_come(known, cx))
+            .unwrap_or_default();
         let providers = self.sign_in_providers(cx);
         let pane = data
             .as_ref()
             .and_then(|data| self.effective_pane(data, providers))
-            .filter(|pane| !matches!(pane, Pane::Rules(_)));
+            .filter(|pane| !matches!(pane, Pane::Rules(_)))
+            .filter(|pane| !unread || super::to_come::stands_unread(pane));
         if let (Some(pane), Some(data)) = (pane, &data) {
             return page.child(self.render_focused_pane(&p, pane, data, window, cx));
         }
@@ -73,7 +83,7 @@ impl AccountsTab {
         self.settle_page(cx);
         let page = page
             .child(air_intro(&p, intro))
-            // Reading, a failure or a helper to install, as Gx Max says it.
+            // A helper to install, as Gx Max says it.
             .children(self.render_accounts_section(true, cx));
         let Some(data) = data else {
             return page;
@@ -83,13 +93,21 @@ impl AccountsTab {
             .chain(USAGE_PROVIDERS.iter())
             .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();
-        let rows: Vec<_> = accounts
+        if unread {
+            self.settled.drew(&accounts);
+        }
+        let mut rows: Vec<_> = accounts
             .iter()
             .map(|account| self.air_account(&p, account, cx))
             .collect();
+        let known = rows.len();
+        rows.extend(
+            (known..known + to_come.all())
+                .map(|index| air_row_to_come(&p, format!("air-account-to-come-{index}"), index)),
+        );
         let several = PROVIDERS
             .iter()
-            .any(|provider| data.listed(provider).len() > 1);
+            .any(|provider| data.listed(provider).len() + to_come.of(provider) > 1);
         let add = bind_press(cx, |page: &mut Self, _, cx| page.open_add_wizard(cx));
         let kind = if rows.is_empty() {
             PillKind::Main
@@ -117,6 +135,12 @@ impl AccountsTab {
         data: &AccountsState,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        if self.never_read(cx) {
+            let text = RowText::new("Go on with the next account")
+                .line("When one runs out, work does not stop");
+            let switch = skeleton(p, settings_switch(p, false, false)).into_any_element();
+            return air_row(p, "air-next-account", None, text, Some(switch));
+        }
         // It saves each agent's whole rule, so it waits until this visit has read them.
         let waits = self.client.read(cx).unread(cx).dimmed();
         air_switch_row(

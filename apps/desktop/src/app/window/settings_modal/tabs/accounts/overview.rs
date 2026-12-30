@@ -11,12 +11,13 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     RoomSide, SizedButtonSize, SizedButtonVariant, room_for, settings_icon, settings_section,
-    settings_sized_button, settings_square_button,
+    settings_sized_button, settings_square_button, unread_line,
 };
 use super::super::super::page::TITLE_ROW_HEIGHT;
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, provider_label};
-use super::settled::Notice;
+use super::rows::Listed;
+use super::to_come::{NO_CARD, OFFER, STANDS, ToCome, YEAR_CARD};
 use super::widgets::{account_logo, account_text};
 use super::{AccountsTab, Pane};
 use ghostex_i18n::{tr, tr_args};
@@ -92,7 +93,8 @@ impl AccountsTab {
     }
 
     /// The page's title row: its name (unless the window draws it, computer_title.rs), when usage
-    /// was read, Refresh and Add account. A page behind More has Back and its own title.
+    /// was read, Refresh and Add account. A page behind More has Back and its own title. Why
+    /// something couldn't be read stands beside the title, where it moves nothing.
     pub(crate) fn render_toolbar(
         &mut self,
         p: &SettingsPalette,
@@ -112,6 +114,7 @@ impl AccountsTab {
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(p.foreground))
             .child(tr_text(view.title()));
+        let unread = self.unread_line(p, cx);
         if view != AccountsView::Overview {
             let back = settings_sized_button(
                 p,
@@ -131,7 +134,7 @@ impl AccountsTab {
                 .w_full()
                 .gap(px(12.0))
                 .child(h_flex().child(back))
-                .child(title)
+                .child(h_flex().w_full().child(beside_title(Some(title), unread)))
                 .into_any_element();
         }
         let titled = super::super::super::computer_title::draws_title(
@@ -156,7 +159,10 @@ impl AccountsTab {
                 cx,
             ));
         } else if connected {
-            buttons.push(self.render_refresh(p, "accounts-overview-refresh", None, cx));
+            // Its Try again reads usage again too.
+            if unread.is_none() {
+                buttons.push(self.render_refresh(p, "accounts-overview-refresh", None, cx));
+            }
             if !self.sign_ins_denied(cx) {
                 buttons.push(settings_sized_button(
                     p,
@@ -182,9 +188,65 @@ impl AccountsTab {
             .items_center()
             .justify_end()
             .gap(px(8.0))
-            .when(!titled, |bar| bar.child(title))
+            .child(beside_title((!titled).then_some(title), unread))
             .children(buttons)
             .into_any_element()
+    }
+
+    /// Why the accounts, or the one-year sign-ins above them, couldn't be read, with Try again.
+    fn unread_line(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const ID: &str = "accounts-unread";
+        let client = self.client.read(cx);
+        if !client.connected(cx) {
+            return None;
+        }
+        if !client.error.is_empty() {
+            let (why, again) = (why_unread(&client.error), client.refreshing);
+            let read = |page: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                page.account_request(json!({ "operation": "list", "refresh": true }), None, cx)
+            };
+            return Some(unread_line(p, ID, why, again, read, cx));
+        }
+        let why = self.year_unread()?;
+        let read = |page: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            page.ask_year(json!({ "operation": "longTokenWizard" }), cx)
+        };
+        Some(unread_line(p, ID, &why, false, read, cx))
+    }
+
+    /// The card about one-year sign-ins above the Claude accounts, or its skeleton in the size it had
+    /// the last time. A card that comes without a place shows the next time.
+    fn render_year_place(
+        &mut self,
+        p: &SettingsPalette,
+        data: &AccountsState,
+        read: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.client.read(cx).machine().is_some() {
+            return None;
+        }
+        let last = self.last_rows(YEAR_CARD, NO_CARD, cx);
+        let card = self.render_year_card(p, data, cx).filter(|_| read);
+        let waits = !read || self.waits_for_year();
+        let expected = card.is_some() || (waits && last != NO_CARD);
+        if !waits {
+            let now = match &card {
+                None => NO_CARD,
+                Some(_) if self.year_is_offered(data) => OFFER,
+                Some(_) => STANDS,
+            };
+            let store = self.store.clone();
+            store.update(cx, |store, cx| store.remember_rows(YEAR_CARD, now, cx));
+        }
+        if !self.settled.year_has_place(expected) {
+            return None;
+        }
+        let accounts = data.registered("claude").len();
+        if card.is_none() && waits {
+            return self.year_card_to_come(p, last == STANDS, accounts, cx);
+        }
+        card
     }
 
     /// When usage was last read, `of` one account or of any, and the button that reads it again.
@@ -199,9 +261,10 @@ impl AccountsTab {
             let client = self.client.read(cx);
             let updated = client
                 .data
-                .as_ref()
+                .clone()
+                .unwrap_or_else(|| self.sidebar_accounts(cx))
+                .accounts()
                 .into_iter()
-                .flat_map(AccountsState::accounts)
                 .filter(|account| of.is_none_or(|of| of.id() == account.id()))
                 .filter_map(|account| {
                     let at = account.raw["usageUpdatedAt"].as_str()?;
@@ -290,6 +353,10 @@ impl AccountsTab {
             Some((label, pane)) => (label, Some(pane)),
             None => ("Back to accounts", None),
         };
+        // Before the first answer nothing else on the page could say it.
+        let unread = (self.never_read(cx))
+            .then(|| self.unread_line(p, cx))
+            .flatten();
         let back = settings_sized_button(
             p,
             "accounts-focused-back",
@@ -310,7 +377,11 @@ impl AccountsTab {
             .id("accounts-focused")
             .w_full()
             .gap(px(8.0))
-            .child(h_flex().child(back))
+            .child(
+                h_flex()
+                    .w_full()
+                    .child(beside_title(Some(div().child(back)), unread)),
+            )
             .child(
                 div()
                     .w_full()
@@ -476,10 +547,13 @@ impl AccountsTab {
     }
 
     /// Accounts itself: what needs you, each agent's accounts, which account gets used, then More.
-    pub(crate) fn render_overview(
+    /// `to_come`: the page was never read, `data` is what the sidebar knows, and that many rows are
+    /// still to come.
+    pub(super) fn render_overview(
         &mut self,
         p: &SettingsPalette,
         data: &AccountsState,
+        to_come: Option<ToCome>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<(String, AnyElement)> {
@@ -489,12 +563,15 @@ impl AccountsTab {
             .iter()
             .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();
-        let empty = usage.is_empty()
+        let read = to_come.is_none();
+        let to_come = to_come.unwrap_or_default();
+        let empty = to_come.is_empty()
+            && usage.is_empty()
             && chats
                 .iter()
                 .all(|provider| data.listed(provider).is_empty());
         sections.extend(
-            self.render_needs_you(p, data, window, cx)
+            self.render_needs_you(p, data, to_come.needs_you, window, cx)
                 .map(|needs| ("accounts-needs-you".to_string(), needs)),
         );
         // Nothing saved yet: the page lands on Add account's first step (Q1 "Agent first").
@@ -515,26 +592,43 @@ impl AccountsTab {
         }
         for provider in chats.iter().copied() {
             let accounts = self.settled.in_order(data.listed(provider));
-            // An answer that comes once the list stands shows its card the next time.
-            let year = (provider == "claude" && !accounts.is_empty())
-                .then(|| self.render_year_card(p, data, cx))
-                .flatten()
-                .filter(|_| self.settled.on_top(Notice::Year));
+            let list = Listed {
+                accounts: &accounts,
+                to_come: to_come.of(provider),
+            };
+            let year = (provider == "claude" && !(accounts.is_empty() && list.to_come == 0))
+                .then(|| self.render_year_place(p, data, read, cx))
+                .flatten();
             sections.extend(
-                self.render_account_list(p, Some(provider), &accounts, year, window, cx)
+                self.render_account_list(p, Some(provider), list, year, window, cx)
                     .map(|list| (format!("accounts-{provider}"), list)),
             );
+            if !read {
+                self.settled.drew(&accounts);
+            }
         }
+        let list = Listed {
+            accounts: &usage,
+            to_come: to_come.others,
+        };
         sections.extend(
-            self.render_account_list(p, None, &usage, None, window, cx)
+            self.render_account_list(p, None, list, None, window, cx)
                 .map(|list| ("accounts-usage-only".to_string(), list)),
         );
+        if !read {
+            self.settled.drew(&usage);
+        }
+        let agents: Vec<&'static str> = chats
+            .iter()
+            .copied()
+            .filter(|provider| !data.registered(provider).is_empty() || to_come.saved(provider))
+            .collect();
         sections.extend(
-            self.render_which_account(p, data, window, cx)
+            self.render_which_account(p, data, &agents, window, cx)
                 .map(|rules| ("accounts-which".to_string(), rules)),
         );
         sections.extend(
-            self.render_more_section(p, data, cx)
+            self.render_more_section(p, read.then_some(data), cx)
                 .map(|more| ("accounts-more".to_string(), more)),
         );
         sections
@@ -770,6 +864,27 @@ impl AccountsTab {
         }
         window.remove_window();
         self.store.update(cx, |store, cx| store.close(cx));
+    }
+}
+
+/// The page's title and why something couldn't be read, in the room the title leaves.
+fn beside_title(title: Option<gpui::Div>, unread: Option<AnyElement>) -> gpui::Div {
+    let alone = unread.is_none();
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(16.0))
+        .children(title.map(|title| title.when(!alone, |title| title.flex_none())))
+        .children(unread.map(|unread| div().flex_1().min_w_0().child(unread)))
+}
+
+/// Why the accounts couldn't be read, in plain words; the CLI's own text ("cswap list failed: …")
+/// stands only under Details (User, Q2021 on the remote tile audit page).
+pub(super) fn why_unread(error: &str) -> &'static str {
+    if error.to_ascii_lowercase().contains("permission denied") {
+        "Ghostex wasn't allowed to read your saved accounts."
+    } else {
+        "Ghostex couldn't read your saved accounts."
     }
 }
 

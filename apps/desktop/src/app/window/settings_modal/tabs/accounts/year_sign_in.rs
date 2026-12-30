@@ -13,7 +13,7 @@ use super::super::super::fields::{
     ComputerDropdownLook, ComputerOption, ListItemStatus, ROW_PADDING_X, SizedButtonSize,
     SizedButtonVariant, computer_dropdown, settings_checkbox, settings_icon, settings_list_item,
     settings_list_item_wrapped, settings_list_item_wrapped_with_status, settings_section,
-    settings_sized_button, settings_square_button,
+    settings_sized_button, settings_square_button, skeleton, waiting_words,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
@@ -32,7 +32,7 @@ use ghostex_gx_protocol::year_sign_in::{
 use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
@@ -66,6 +66,11 @@ fn shared_day(accounts: &[&YearAccount]) -> Option<String> {
         .max_by(|(a, times), (b, more)| times.cmp(more).then_with(|| b.cmp(a)))
         .map(|(day, _)| day)
 }
+
+/// What the card says while it offers one-year sign-ins on several computers.
+const OFFER_ONE: &str =
+    "Normal sign-ins end after about 30 days. Approve once for a year on all computers.";
+const OFFER_SEVERAL: &str = "Normal sign-ins end after about 30 days. Approve each account once for a year on all computers.";
 
 impl AccountsTab {
     fn year_button(
@@ -193,104 +198,102 @@ impl AccountsTab {
         let ids = |of: &[&YearAccount]| of.iter().map(|one| one.account_id.clone()).collect();
         let mut urgent = false;
         let mut chevron = false;
-        let (title, detail, action, press): (String, String, &'static str, Press) = if answer
-            .current
-            .is_some()
-        {
-            let round = answer.round.len();
-            let left = answer
-                .round
-                .iter()
-                .filter(|id| !is_ready(&self.year.state(id)))
-                .count();
-            (
-                "Sign in to Claude once a year".into(),
-                tr_args(
-                    "{done} of {count} approved. The rest waits for you.",
-                    &[
-                        ("done", &(round - left).to_string()),
-                        ("count", &round.to_string()),
-                    ],
-                ),
-                if answer.running { "Open" } else { "Go on…" },
-                if answer.running {
-                    Self::year_step(Step::Approve)
-                } else {
-                    Self::year_go_on()
-                },
-            )
-        } else if !ended.is_empty() {
-            urgent = true;
-            (
-                if ended.len() == 1 {
+        let (title, detail, action, press): (String, String, &'static str, Press) =
+            if answer.current.is_some() {
+                let round = answer.round.len();
+                let left = answer
+                    .round
+                    .iter()
+                    .filter(|id| !is_ready(&self.year.state(id)))
+                    .count();
+                (
+                    "Sign in to Claude once a year".into(),
                     tr_args(
-                        "{name}'s one-year sign-in ended",
-                        &[("name", &names(&ended))],
-                    )
-                } else {
-                    tr_args(
-                        "{count} one-year sign-ins ended",
-                        &[("count", &ended.len().to_string())],
-                    )
-                },
-                again_detail(ended.len()),
-                "Approve again…",
-                Self::year_approve_again(ids(&ended)),
-            )
-        } else if !soon.is_empty() {
-            urgent = true;
-            let day = shared_day(&soon).unwrap_or_default();
-            (
-                if soon.len() == 1 {
-                    tr_args(
-                        "{name}'s one-year sign-in ends {day}",
-                        &[("name", &names(&soon)), ("day", &day)],
-                    )
-                } else {
-                    tr_args("One-year sign-ins end {day}", &[("day", &day)])
-                },
-                again_detail(soon.len()),
-                "Approve again…",
-                Self::year_approve_again(ids(&soon)),
-            )
-        } else if !ready.is_empty() {
-            chevron = true;
-            let mut detail = vec![ready_words(ready.len(), known.len(), shared_day(&ready))];
-            detail.extend(
-                self.year_computer_notes(false)
-                    .into_iter()
-                    .map(|(name, note)| {
-                        let computer = [("computer", name.as_str())];
-                        if note == AFTER_UPDATE {
-                            tr_args("{computer} gets them after its Ghostex update.", &computer)
-                        } else {
-                            tr_args("{computer} gets them when it's on again.", &computer)
-                        }
-                    }),
-            );
-            (
-                "Signed in for a year".into(),
-                detail.join(" "),
-                "Manage",
-                Self::year_step(Step::Done),
-            )
-        } else if answer.hidden {
-            return None;
-        } else {
-            (
+                        "{done} of {count} approved. The rest waits for you.",
+                        &[
+                            ("done", &(round - left).to_string()),
+                            ("count", &round.to_string()),
+                        ],
+                    ),
+                    if answer.running { "Open" } else { "Go on…" },
+                    if answer.running {
+                        Self::year_step(Step::Approve)
+                    } else {
+                        Self::year_go_on()
+                    },
+                )
+            } else if !ended.is_empty() {
+                urgent = true;
+                (
+                    if ended.len() == 1 {
+                        tr_args(
+                            "{name}'s one-year sign-in ended",
+                            &[("name", &names(&ended))],
+                        )
+                    } else {
+                        tr_args(
+                            "{count} one-year sign-ins ended",
+                            &[("count", &ended.len().to_string())],
+                        )
+                    },
+                    again_detail(ended.len()),
+                    "Approve again…",
+                    Self::year_approve_again(ids(&ended)),
+                )
+            } else if !soon.is_empty() {
+                urgent = true;
+                let day = shared_day(&soon).unwrap_or_default();
+                (
+                    if soon.len() == 1 {
+                        tr_args(
+                            "{name}'s one-year sign-in ends {day}",
+                            &[("name", &names(&soon)), ("day", &day)],
+                        )
+                    } else {
+                        tr_args("One-year sign-ins end {day}", &[("day", &day)])
+                    },
+                    again_detail(soon.len()),
+                    "Approve again…",
+                    Self::year_approve_again(ids(&soon)),
+                )
+            } else if !ready.is_empty() {
+                chevron = true;
+                let mut detail = vec![ready_words(ready.len(), known.len(), shared_day(&ready))];
+                detail.extend(
+                    self.year_computer_notes(false)
+                        .into_iter()
+                        .map(|(name, note)| {
+                            let computer = [("computer", name.as_str())];
+                            if note == AFTER_UPDATE {
+                                tr_args("{computer} gets them after its Ghostex update.", &computer)
+                            } else {
+                                tr_args("{computer} gets them when it's on again.", &computer)
+                            }
+                        }),
+                );
+                (
+                    "Signed in for a year".into(),
+                    detail.join(" "),
+                    "Manage",
+                    Self::year_step(Step::Done),
+                )
+            } else if answer.hidden {
+                return None;
+            } else {
+                (
                     "Sign in to Claude once a year".into(),
                     if known.len() == 1 && answer.computers.len() < 2 {
                         "Normal sign-ins end after about 30 days. Approve once and it lasts a year."
                     } else if known.len() == 1 {
-                        "Normal sign-ins end after about 30 days. Approve once for a year on all computers."
+                        OFFER_ONE
                     } else {
-                        "Normal sign-ins end after about 30 days. Approve each account once for a year on all computers."
+                        OFFER_SEVERAL
                     }
                     .into(),
                     "Set up…",
                     Self::year_step(Step::Choose),
                 )
-        };
+            };
         let detail = self.year.unread_reason().unwrap_or(detail);
         let offered = action == "Set up…";
         let open = settings_sized_button(
@@ -327,52 +330,62 @@ impl AccountsTab {
                 cx,
             )
         });
-        let row = h_flex()
-            .id("accounts-year-row")
-            .w_full()
-            .px(px(ROW_PADDING_X))
-            .py(px(13.0))
-            .gap(px(14.0))
-            .items_center()
-            .child(
-                div()
-                    .size(px(28.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(settings_icon("modals/settings/key.svg", 18.0, p.muted)),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(px(19.0))
-                            .text_color(hsla(p.foreground))
-                            .child(tr_text(title)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .line_height(px(17.0))
-                            .text_color(hsla(p.muted))
-                            .child(tr_text(detail)),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .gap(px(4.0))
-                    .items_center()
-                    .child(open)
-                    .children(hide),
-            )
-            .into_any_element();
+        let row = year_row(
+            p,
+            year_title(p, tr_text(title)),
+            year_detail(p, tr_text(detail)),
+            [Some(open), hide].into_iter().flatten().collect(),
+        );
+        settings_section(p, "", None, None, vec![row]).map(IntoElement::into_any_element)
+    }
+
+    /// The card that stands now offers one-year sign-ins; else it says how they stand.
+    pub(super) fn year_is_offered(&self, data: &AccountsState) -> bool {
+        let running = (self.year.answer.as_ref()).is_none_or(|answer| answer.current.is_some());
+        let new = |account: Account| {
+            let state = self.year.state(&account.id());
+            state != YearAccountState::Ended && !is_ready(&state)
+        };
+        !running && self.year_accounts(data).into_iter().all(new)
+    }
+
+    /// The card above the Claude accounts before its answer, in the size of the one it was the last
+    /// time: `stands`, how the one-year sign-ins stand, else the offer of them.
+    pub(super) fn year_card_to_come(
+        &self,
+        p: &SettingsPalette,
+        stands: bool,
+        accounts: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (detail, action) = match (stands, accounts) {
+            (true, _) => ("", "Manage"),
+            (false, 1) => (OFFER_ONE, "Set up…"),
+            (false, _) => (OFFER_SEVERAL, "Set up…"),
+        };
+        let open = settings_sized_button(
+            p,
+            SharedString::from("accounts-year-to-come"),
+            action,
+            None,
+            stands.then_some("modals/settings/chevron-right.svg"),
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            true,
+            None,
+            |_: &mut Self, _, _| {},
+            cx,
+        );
+        let hide = (!stands).then(|| div().size(px(28.0)).into_any_element());
+        let row = year_row(
+            p,
+            waiting_words(p, year_title(p, "-".into()), 208.0, 19.0),
+            waiting_words(p, year_detail(p, tr_text(detail)), 320.0, 17.0),
+            [skeleton(p, open).flex_shrink_0().into_any_element()]
+                .into_iter()
+                .chain(hide)
+                .collect(),
+        );
         settings_section(p, "", None, None, vec![row]).map(IntoElement::into_any_element)
     }
 
@@ -1955,6 +1968,65 @@ fn again_detail(accounts: usize) -> String {
         "Approve your {count} accounts again and all computers are set for another year.",
         &[("count", &accounts.to_string())],
     )
+}
+
+fn year_title(p: &SettingsPalette, title: SharedString) -> Div {
+    div()
+        .text_size(px(14.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .line_height(px(19.0))
+        .text_color(hsla(p.foreground))
+        .child(title)
+}
+
+fn year_detail(p: &SettingsPalette, detail: SharedString) -> Div {
+    div()
+        .min_h(px(17.0))
+        .text_size(px(12.5))
+        .line_height(px(17.0))
+        .text_color(hsla(p.muted))
+        .child(detail)
+}
+
+/// The card's row: its key, a title over a quiet line, and what can be done.
+fn year_row(
+    p: &SettingsPalette,
+    title: impl IntoElement,
+    detail: impl IntoElement,
+    buttons: Vec<AnyElement>,
+) -> AnyElement {
+    h_flex()
+        .id("accounts-year-row")
+        .w_full()
+        .px(px(ROW_PADDING_X))
+        .py(px(13.0))
+        .gap(px(14.0))
+        .items_center()
+        .child(
+            div()
+                .size(px(28.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(settings_icon("modals/settings/key.svg", 18.0, p.muted)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(title)
+                .child(detail),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(4.0))
+                .items_center()
+                .children(buttons),
+        )
+        .into_any_element()
 }
 
 /// "2 of 3 accounts, until 28 Dec 2027.": how many of the `known` accounts are signed in for a year,

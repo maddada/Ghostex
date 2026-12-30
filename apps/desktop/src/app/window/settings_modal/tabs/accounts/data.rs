@@ -612,6 +612,29 @@ pub(crate) struct AccountsState {
 }
 
 impl AccountsState {
+    /// The accounts of `machine` among those the sidebar shows (`titlebar_entry` in
+    /// titlebar/account_usage.rs), each as gxserver sends it to Accounts too. The ones hidden there
+    /// are missing, like everything beside the accounts.
+    pub(super) fn in_sidebar(entries: &[Value], machine: &str) -> Self {
+        let of = |usage_only: bool| -> Vec<&Value> {
+            entries
+                .iter()
+                .filter(|entry| entry["titlebarMachine"] == machine && entry["hub"] != true)
+                .filter(|entry| (entry["usageOnly"] == true) == usage_only)
+                .collect()
+        };
+        Self {
+            raw: serde_json::json!({ "accounts": of(false), "usageAccounts": of(true) }),
+        }
+    }
+
+    /// How many accounts `provider` has with the hidden ones, where the sidebar knows it.
+    pub(super) fn count_in_sidebar(&self, provider: &str) -> Option<usize> {
+        let account = self.registered(provider).into_iter().next()?;
+        let count = account.raw["providerAccountCount"].as_u64()?;
+        usize::try_from(count).ok()
+    }
+
     /// The Claude and Codex accounts, then the usage-only ones (`usageAccounts`).
     pub(crate) fn accounts(&self) -> Vec<Account> {
         ["accounts", "usageAccounts"]
