@@ -164,6 +164,7 @@ pub(crate) fn effort_slider(
     cx: &App,
 ) -> AnyElement {
     let scale = look.scale;
+    let steps = Rc::new(steps);
     let live = !look.disabled && !steps.is_empty();
     let state = drag.read(cx);
     let shown = state.at.filter(|_| live).or(current);
@@ -175,7 +176,6 @@ pub(crate) fn effort_slider(
         |step| SharedString::from(step.label.clone()),
     );
     let at = stops(&steps);
-    let steps = Rc::new(steps);
 
     // Everything on the track hangs in this box, whose edges are the first and the last stop.
     let mut line = div()
