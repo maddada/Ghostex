@@ -717,11 +717,25 @@ mod platform {
 
         /// Writes one Wayland wire message (little-endian object id, size<<16 | opcode, payload).
         fn write_wl_msg(stream: &mut UnixStream, object: u32, opcode: u16, payload: &[u8]) {
+            stream
+                .write_all(&wl_msg_bytes(object, opcode, payload))
+                .unwrap();
+        }
+
+        fn wl_msg_bytes(object: u32, opcode: u16, payload: &[u8]) -> Vec<u8> {
             let size = (8 + payload.len()) as u16;
             let mut packet = Vec::with_capacity(size as usize);
             packet.extend_from_slice(&object.to_le_bytes());
             packet.extend_from_slice(&((u32::from(size) << 16) | u32::from(opcode)).to_le_bytes());
             packet.extend_from_slice(payload);
+            packet
+        }
+
+        /// Answers `wl_display.sync` with `done` and `delete_id` in one write: the client may hang
+        /// up as soon as it has read `done`, and a second write would then fail with a broken pipe.
+        fn write_sync_done(stream: &mut UnixStream, callback: u32) {
+            let mut packet = wl_msg_bytes(callback, 0, &1u32.to_le_bytes());
+            packet.extend(wl_msg_bytes(1, 1, &callback.to_le_bytes()));
             stream.write_all(&packet).unwrap();
         }
 
@@ -821,8 +835,7 @@ mod platform {
                     } else if obj == 1 && opcode == 0 {
                         // wl_display.sync(callback)
                         let cb = u32::from_le_bytes(payload[0..4].try_into().unwrap());
-                        write_wl_msg(&mut stream, cb, 0, &1u32.to_le_bytes());
-                        write_wl_msg(&mut stream, 1, 1, &cb.to_le_bytes()); // delete_id
+                        write_sync_done(&mut stream, cb);
                         if notification_id != 0 {
                             break;
                         }
@@ -884,12 +897,12 @@ mod platform {
             let listener = UnixListener::bind(&path_none).unwrap();
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
+                // Stays until the client hangs up, as a compositor does: an answer followed by a
+                // hang-up reads as a lost connection (`Unavailable`).
                 while let Some((obj, opcode, payload)) = read_wl_msg(&mut stream) {
                     if obj == 1 && opcode == 0 {
                         let cb = u32::from_le_bytes(payload[0..4].try_into().unwrap());
-                        write_wl_msg(&mut stream, cb, 0, &1u32.to_le_bytes());
-                        write_wl_msg(&mut stream, 1, 1, &cb.to_le_bytes());
-                        break;
+                        write_sync_done(&mut stream, cb);
                     }
                 }
             });
@@ -948,8 +961,7 @@ mod platform {
                         }
                     } else if obj == 1 && opcode == 0 {
                         let cb = u32::from_le_bytes(payload[0..4].try_into().unwrap());
-                        write_wl_msg(&mut stream, cb, 0, &1u32.to_le_bytes());
-                        write_wl_msg(&mut stream, 1, 1, &cb.to_le_bytes());
+                        write_sync_done(&mut stream, cb);
                     } else if obj == registry_id && opcode == 0 {
                         let name = u32::from_le_bytes(payload[0..4].try_into().unwrap());
                         let new_id =
