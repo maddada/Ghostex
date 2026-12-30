@@ -434,6 +434,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 }
             }
         }
+        let own = mode == Mode::Overlap || holds_own_edits(record);
         let before = record.get("draft").cloned().unwrap_or(Value::Null);
         let mut draft = before.as_object().cloned().unwrap_or_default();
         let mut kit = draft
@@ -665,6 +666,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
             "at": edited_at,
             "before": undo_to,
             "notes": carried_notes,
+            "own": own,
         });
         Some(count)
     })
@@ -835,6 +837,94 @@ pub(super) fn newest_replacement(gxserver_state_dir: &Path, id: &str) -> Option<
         from = next;
     }
     target
+}
+
+/// The page that takes the answers sent from `id`: the newest version of it when that one asks
+/// exactly the same and nobody has touched it, else `id` itself.
+///
+/// CDXC:LivePages 2026-12-30 WHY:
+/// An open page learns that a newer version replaced it only when it looks again (up to 30 s, theme.rs `refresh`), and what it sends first waits out its Undo (held.rs). Answers sent in between settled the replaced page alone, so the user was asked the same thing again on the new one. Only the plain case moves along: being asked twice is better than losing something the user did on the new version, or answering a question with one other word for them.
+pub(super) fn page_to_answer(gxserver_state_dir: &Path, id: &str) -> String {
+    newest_replacement(gxserver_state_dir, id)
+        .filter(|newest| takes_answers_of(gxserver_state_dir, id, newest))
+        .unwrap_or_else(|| id.to_string())
+}
+
+fn takes_answers_of(gxserver_state_dir: &Path, id: &str, newest: &str) -> bool {
+    let read = |id| read_record(gxserver_state_dir, id);
+    let (Some(old), Some(new)) = (read(id), read(newest)) else {
+        return false;
+    };
+    let agent = |record: &Value| {
+        let reply_to = super::store::reply_session_ref(record).map(str::to_string);
+        (record["sessionRef"].clone(), reply_to)
+    };
+    if !is_untouched(&old)
+        || !is_untouched(&new)
+        || !new["retiredAt"].is_null()
+        || holds_own_edits(&new)
+        || agent(&old) != agent(&new)
+    {
+        return false;
+    }
+    let asked = asked_words(gxserver_state_dir, id);
+    asked.is_some() && asked == asked_words(gxserver_state_dir, newest)
+}
+
+/// Whether nothing was sent from the page, asked of its agent or taken back, whole or in part.
+fn is_untouched(record: &Value) -> bool {
+    [
+        "answeredAt",
+        "outsideAnswers",
+        "changeRequest",
+        "changeUnsent",
+        "withdrawn",
+        super::cards::RECORD_KEY,
+        super::cards::SEND_IDS,
+        super::card_pages::RECORD_KEY,
+        super::take_back::RECORD_KEY,
+    ]
+    .iter()
+    .all(|field| record[*field].is_null())
+        && !super::cards::has_sent_words(record)
+}
+
+/// Whether the page's draft holds more than what came over from the page it replaced: something
+/// the reader changed or cleared here, also when a late draft of the old page joined it since.
+fn holds_own_edits(record: &Value) -> bool {
+    let carried = &record["draftCarried"];
+    carried["own"] == json!(true)
+        || (!record["draftEditedAt"].is_null() && record["draftEditedAt"] != carried["at"])
+}
+
+/// Everything the page's questions say, as written, without their tags: `tag="auto"` gets another
+/// number with every version. `None` when it asks nothing, or has choices elsewhere on the page.
+fn asked_words(gxserver_state_dir: &Path, id: &str) -> Option<String> {
+    let html = super::store::read_page(gxserver_state_dir, id)?;
+    let html = String::from_utf8_lossy(&html);
+    let markup = super::markup::rendered_markup(&html);
+    let elsewhere = ["<gx-pick", "data-pick", "data-choice"];
+    if elsewhere.iter().any(|choice| markup.contains(choice)) {
+        return None;
+    }
+    let mut words = String::new();
+    let mut rest = super::questions::question_form(&markup);
+    while let Some(at) = rest.find("<gx-question") {
+        words.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = rest.find('>').map_or(rest.len(), |close| close + 1);
+        let head = &rest[..end];
+        match super::publish::find_tag_attr_value(head) {
+            Some((_, from, to)) => {
+                words.push_str(&head[..from]);
+                words.push_str(&head[to..]);
+            }
+            None => words.push_str(head),
+        }
+        rest = &rest[end..];
+    }
+    words.push_str(rest);
+    (!words.trim().is_empty()).then_some(words)
 }
 
 /// What the page is told about a replacement and a carried draft (serve.rs and drafts.rs):

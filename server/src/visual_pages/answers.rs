@@ -151,6 +151,18 @@ async fn submit_inner(
         crate::answer_sender_log::AnswerOrigin::from_page_http(headers, body_meta.as_ref())
     });
     let state_dir = state.paths.root_dir.clone();
+    // The page may have been replaced while the reader was answering it. Autopilot reads the newest
+    // version itself. A Send that leaves cards open stays on its page: that one knows its other
+    // tries (cards.rs `SEND_IDS`).
+    let sent_from = id;
+    let id = if origin.is_autopilot() || !open.is_empty() {
+        sent_from.clone()
+    } else {
+        let (state_dir, id) = (state_dir.clone(), sent_from.clone());
+        tokio::task::spawn_blocking(move || super::draft_carry::page_to_answer(&state_dir, &id))
+            .await
+            .unwrap_or_else(|_| sent_from.clone())
+    };
     // The message the agent will get is built once, from the record as it is when the answers are
     // stored (a card another device sent on its own a moment ago is left out of it, cards.rs), and
     // measured before anything is written. A seen-only acknowledgement on a page with no questions
@@ -247,6 +259,13 @@ async fn submit_inner(
                     message = change.finish(message);
                     change.keep_cards(record);
                 }
+                if sent_from != id {
+                    // As a `<ghostex-system>` block, which no app shows as the user's own words
+                    // (take_back.rs `finish`).
+                    message.push_str(&format!(
+                        "\n\n<ghostex-system>\nThese answers were sent from the version of the page that this one replaced ({sent_from}). Both ask the same, so this page is answered: don't ask again. What else you changed on it may not have been seen.\n</ghostex-system>"
+                    ));
+                }
                 if too_long_for_agent(&message) {
                     return None;
                 }
@@ -254,6 +273,11 @@ async fn submit_inner(
                 job.request = super::take_back::request_of(record);
                 Some((rest.keep, Some(job)))
             });
+            if let (Ok(Some(record)), true) = (&stored, sent_from != id) {
+                // The page they were sent from is still open somewhere: it shows them as sent.
+                let answers = record["answers"].clone();
+                let _ = store_composed_answers(&state_dir, &sent_from, |_| Some((answers, None)));
+            }
             (stored, unchanged)
         })
         .await
