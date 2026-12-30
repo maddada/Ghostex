@@ -253,7 +253,7 @@ pub(super) fn outside_apps_sections(
         tab.outside_apps
             .error
             .clone()
-            .map(|error| card_inset(error_line(t, error))),
+            .map(|error| card_inset(error_line(t, ghostex_i18n::tr_sent(&error)))),
     );
     let way = way_rows(tab, t, &state, none, cx);
     let mut sections = Vec::new();
@@ -390,7 +390,7 @@ fn way_notice(
         ));
     }
     let problem = state["problem"].as_str()?;
-    Some(card_inset(error_line(t, problem.to_string())))
+    Some(card_inset(error_line(t, ghostex_i18n::tr_sent(problem))))
 }
 
 fn glyph(t: &RemoteTokens, app: &Value) -> AnyElement {

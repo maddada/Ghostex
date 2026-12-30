@@ -8,6 +8,7 @@
 //! server/src/outside_apps/http.rs (what every call does and who may make it).
 
 use super::native_modal_kit::*;
+use ghostex_i18n::{tr_args, tr_sent};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
@@ -210,7 +211,7 @@ impl GpuiConnectAppWindow {
             "windowClosed" => Some(Offer::StartAgain),
             _ => None,
         };
-        self.error = Some(refusal.message);
+        self.error = Some(tr_sent(&refusal.message));
     }
 
     fn at(&mut self, stage: Stage) {
@@ -586,19 +587,19 @@ impl GpuiConnectAppWindow {
     }
 
     fn title(&self) -> String {
-        let named = |line: &str, name: &str| ghostex_i18n::tr_args(line, &[("name", name)]);
+        let (kind, app) = (self.app_name(), text(&self.asked["name"]));
         match self.stage {
             Stage::Loading | Stage::Pick => tr_text("Use Ghostex in another app").to_string(),
             Stage::Opening | Stage::Hand if self.kind == "other" => {
                 tr_text("Connect another app").to_string()
             }
-            Stage::Opening | Stage::Hand => named("Connect {name}", &self.app_name()),
-            Stage::Finishing => named("Connect {name}", &text(&self.asked["name"])),
-            Stage::Ask => named(
+            Stage::Opening | Stage::Hand => tr_args("Connect {name}", &[("name", &kind)]),
+            Stage::Finishing => tr_args("Connect {name}", &[("name", &app)]),
+            Stage::Ask => tr_args(
                 "Let {name} use Ghostex on this computer?",
-                &text(&self.asked["name"]),
+                &[("name", &app)],
             ),
-            Stage::Done => named("{name} is connected", &text(&self.asked["name"])),
+            Stage::Done => tr_args("{name} is connected", &[("name", &app)]),
         }
     }
 
@@ -708,13 +709,15 @@ impl GpuiConnectAppWindow {
         let link = handoff["link"].as_str().map(str::to_string);
         let to_copy = handoff["copy"].as_str().map(str::to_string);
         let name = self.app_name();
-        let named = |line: &str| ghostex_i18n::tr_args(line, &[("name", &name)]);
+        let named = [("name", name.as_str())];
         let url = text(&self.state["url"]);
         let mut part = v_flex().w_full().gap(px(10.0));
         let label = match handoff["kind"].as_str() {
-            Some("open") => Some(named("Open {name}")),
-            Some("copyMessage") => Some(named("Copy message and open {name}")),
-            Some("copyAddress") if link.is_some() => Some(named("Copy address and open {name}")),
+            Some("open") => Some(tr_args("Open {name}", &named)),
+            Some("copyMessage") => Some(tr_args("Copy message and open {name}", &named)),
+            Some("copyAddress") if link.is_some() => {
+                Some(tr_args("Copy address and open {name}", &named))
+            }
             _ => None,
         };
         if let Some(commands) = handoff["commands"].as_array() {
@@ -750,7 +753,7 @@ impl GpuiConnectAppWindow {
         // An app without a button of its own needs the steps to see what to do.
         let alone = handoff["kind"] == "copyAddress" && handoff["link"].is_null();
         if let Some(note) = row["note"].as_str() {
-            part = part.child(modal_hint(&p, note.to_string()));
+            part = part.child(modal_hint(&p, tr_sent(note)));
         }
         if self.other_steps || alone {
             let numbered = steps.iter().enumerate().map(|(index, step)| {
@@ -761,7 +764,7 @@ impl GpuiConnectAppWindow {
                     .when(steps.len() > 1, |row| {
                         row.child(modal_hint(&p, format!("{}.", index + 1)))
                     })
-                    .child(modal_hint(&p, step.clone()).flex_1().min_w_0())
+                    .child(modal_hint(&p, tr_sent(step)).flex_1().min_w_0())
             });
             part = part.child(v_flex().w_full().gap(px(4.0)).children(numbered));
         } else if !steps.is_empty() {
@@ -896,7 +899,7 @@ impl GpuiConnectAppWindow {
             )
             .child(modal_hint(
                 &p,
-                ghostex_i18n::tr_args(
+                tr_args(
                     "Your proxy has to send this address to 127.0.0.1:{port} on this computer and keep the Host header.",
                     &[("port", &port)],
                 ),
@@ -923,7 +926,7 @@ impl GpuiConnectAppWindow {
         if !self.lets_in_again.is_empty() {
             body = body.child(modal_hint(
                 &p,
-                ghostex_i18n::tr_args(
+                tr_args(
                     "Apps couldn't reach Ghostex until now. With this window open, these can again: {names}.",
                     &[("names", &self.lets_in_again.join(", "))],
                 ),
@@ -1008,7 +1011,7 @@ impl GpuiConnectAppWindow {
         let mut body = v_flex().w_full().gap(px(14.0));
         body = body.child(modal_hint(
             &p,
-            ghostex_i18n::tr_args(
+            tr_args(
                 "That name is what the app calls itself. It signs in from {host}.",
                 &[("host", &host)],
             ),
@@ -1020,7 +1023,7 @@ impl GpuiConnectAppWindow {
                     "modals/add-project/alert-triangle.svg",
                     "This isn't the app's usual address",
                 )
-                .body(ghostex_i18n::tr_args(
+                .body(tr_args(
                     "{name} normally signs in from its own site, not from {host}. Approve only if you know why.",
                     &[("name", &self.app_name()), ("host", &host)],
                 ))

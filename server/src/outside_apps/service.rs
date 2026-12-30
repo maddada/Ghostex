@@ -18,6 +18,7 @@ use super::oauth;
 use super::store::{token_hash, Closed, Closing, Level, OutsideApp, Projects, Store};
 use crate::audit::{self, Action, Actor, Outcome};
 use crate::constants::GXSERVER_PROTOCOL_VERSION;
+use crate::logging::{GxserverLogInput, LogLevel};
 use crate::server::AppState;
 use crate::sharing::{OpenTunnelProvider, TunnelProvider};
 
@@ -222,7 +223,8 @@ impl Service {
                         format!("https://{name}.{host}")
                     }
                     None => {
-                        let added = self.tunnel.add_route(name.to_string(), address).await?;
+                        let added = self.tunnel.add_route(name.to_string(), address).await;
+                        let added = added.map_err(|reason| self.no_address(reason))?;
                         format!("https://{}.{}", added.route_name, added.hostname)
                     }
                 }
@@ -232,6 +234,24 @@ impl Service {
             door: door::serve(self.runtime.clone(), origin, listener)?,
             route: (*way == Way::Tunnel).then(|| name.to_string()),
         })
+    }
+
+    /// The tunnel's own words are for the log, the user gets a sentence that helps.
+    fn no_address(&self, reason: String) -> String {
+        if let Some(state) = self.runtime.state() {
+            let _ = state.logger.log(GxserverLogInput {
+                level: LogLevel::Warn,
+                event: "outsideApps.noAddress".to_string(),
+                server_id: None,
+                request_id: None,
+                client: None,
+                duration_ms: None,
+                error: Some(reason),
+                details: None,
+            });
+        }
+        "Ghostex couldn't get an address for this computer. Check that it is online, then try again."
+            .to_string()
     }
 
     async fn shut(&self, opened: &mut Option<Opened>) {
