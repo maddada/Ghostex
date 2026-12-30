@@ -15,7 +15,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::host::{now_ms, GxserverEndpoint};
-use super::AcpLaunchProfile;
+use super::spec::AcpLaunchProfile;
 use crate::accounts::model::Provider;
 
 static SENDER: OnceLock<Mutex<mpsc::Sender<Value>>> = OnceLock::new();
@@ -287,7 +287,7 @@ fn codex_reading(params: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::AcpAccountWrapper;
+    use crate::acp::spec::AcpAccountWrapper;
 
     #[test]
     fn hub_and_custom_agent_launches_never_attribute_to_a_saved_account() {

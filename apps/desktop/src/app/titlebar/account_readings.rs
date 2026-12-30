@@ -2,12 +2,27 @@ use serde_json::Value;
 
 /// Copies arrive in display order, so a tie keeps the preferred computer.
 pub(crate) fn newest_reading<'a>(copies: &[&'a Value]) -> Option<&'a Value> {
+    newest_reading_at(copies, chrono::Utc::now().timestamp_millis())
+}
+
+fn newest_reading_at<'a>(copies: &[&'a Value], now: i64) -> Option<&'a Value> {
+    let any_active_full = copies
+        .iter()
+        .any(|copy| readable(copy) && active_full_limit(copy, now));
     copies
         .iter()
         .enumerate()
         .max_by_key(|(at, copy)| {
+            let usable = readable(copy);
+            // A one-year-token copy showing `< 100%` cannot override an active confirmed 100%
+            // limit on another computer (only a newer direct sign-in reading can prove a reset
+            // credit cleared a full window).
+            let beats_full = !any_active_full
+                || active_full_limit(copy, now)
+                || (copy["longToken"].is_null() && fresh(copy));
             (
-                readable(copy),
+                usable,
+                usable && beats_full,
                 read_at(copy),
                 fresh(copy),
                 std::cmp::Reverse(*at),
@@ -226,5 +241,48 @@ mod tests {
         });
         assert!(!overdue(&full, now));
         assert!(overdue(&partial, now));
+    }
+
+    #[test]
+    fn active_full_limit_beats_newer_non_full_long_token_copy_but_yields_to_newer_direct_signin() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-05-01T16:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let direct_full = json!({
+            "provider": "claude",
+            "status": "ready",
+            "longToken": null,
+            "usageStale": false,
+            "usageUpdatedAt": "2026-05-01T15:40:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 100.0, "resetsAt": "2026-05-06T08:00:00Z"}],
+            "titlebarMachine": "direct-pc",
+        });
+        let token_low = json!({
+            "provider": "claude",
+            "status": "ready",
+            "longToken": {"endsAt": "2027-05-01T00:00:00Z"},
+            "usageStale": false,
+            "usageUpdatedAt": "2026-05-01T15:45:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 22.0, "resetsAt": "2026-05-07T08:00:00Z"}],
+            "titlebarMachine": "token-pc",
+        });
+        assert_eq!(
+            newest_reading_at(&[&direct_full, &token_low], now).unwrap()["titlebarMachine"],
+            json!("direct-pc")
+        );
+
+        let direct_reset = json!({
+            "provider": "claude",
+            "status": "ready",
+            "longToken": null,
+            "usageStale": false,
+            "usageUpdatedAt": "2026-05-01T15:50:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 2.0, "resetsAt": "2026-05-06T08:00:00Z"}],
+            "titlebarMachine": "direct-reset-pc",
+        });
+        assert_eq!(
+            newest_reading_at(&[&direct_full, &direct_reset], now).unwrap()["titlebarMachine"],
+            json!("direct-reset-pc")
+        );
     }
 }

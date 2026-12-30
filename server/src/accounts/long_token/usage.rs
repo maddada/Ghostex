@@ -116,8 +116,18 @@ pub(super) fn load(paths: &GxserverPaths, db: Option<&Connection>) {
     if let Some(kept) =
         kept.and_then(|raw| serde_json::from_str::<BTreeMap<String, Limits>>(&raw).ok())
     {
-        let cleaned = drop_unverified_legacy(kept, Utc::now());
-        *KEPT.write().unwrap_or_else(|e| e.into_inner()) = cleaned;
+        let cleaned = drop_unverified_legacy(kept.clone(), Utc::now());
+        let changed = cleaned != kept;
+        *KEPT.write().unwrap_or_else(|e| e.into_inner()) = cleaned.clone();
+        if changed {
+            if let Some(db) = db {
+                let raw = serde_json::to_string(&cleaned).unwrap_or_default();
+                let _ = db.execute(
+                    "INSERT INTO metadata (key,value,updatedAt) VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updatedAt=excluded.updatedAt",
+                    rusqlite::params![KEY, raw, Utc::now().to_rfc3339()],
+                );
+            }
+        }
     }
 }
 
@@ -474,10 +484,39 @@ pub(crate) fn adopt(id: &str, account: &DiscoveredAccount) {
     }
 }
 
+/// Whether any account-wide usage window is confirmed at 100% with a reset still in the future.
+fn has_active_full_window(usage: &[UsageWindow], now: DateTime<Utc>) -> bool {
+    usage.iter().any(|window| {
+        is_shared(&window.id)
+            && window.used_percent >= 100.0
+            && window
+                .resets_at
+                .as_deref()
+                .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| at.with_timezone(&Utc) > now)
+    })
+}
+
 /// Puts the kept limits of a token's account into its row.
 pub(crate) fn apply(id: &str, account: &mut DiscoveredAccount, now: DateTime<Utc>) {
     let limits = kept(id);
     let Some(newest) = newest(&limits) else {
+        // Without a verified kept reading on a one-year-token account, never resurrect a stale
+        // `< 100%` `lastGoodUsage` fossil from Claude Swap (for example from before the token took
+        // over or before legacy poisoned readings were dropped). Keep active 100% limits so a full
+        // account stays blocked.
+        if account.usage_stale && !has_active_full_window(&account.usage, now) {
+            account.usage.clear();
+            account.usage_updated_at = None;
+            account.usage_stale = false;
+            account.usage_error = Some(match super::held::find(id) {
+                Some(held) => format!(
+                    "Usage comes from {}, which hasn't sent any yet.",
+                    held.from_name
+                ),
+                None => "A long-lasting token can't read its own usage.".into(),
+            });
+        }
         return;
     };
     let mut usage: Vec<UsageWindow> = limits
@@ -1535,5 +1574,59 @@ mod tests {
         assert!(keep_peer_reading(id, fresh_usage, true));
         assert_eq!(kept(id)["sevenDay"].used, 2.);
         assert_eq!(kept(id)["fiveHour"].used, 1.);
+    }
+
+    #[test]
+    fn apply_clears_stale_low_swap_fossil_on_token_account_when_no_verified_reading_kept() {
+        let now = Utc::now();
+        let id = "usage-test-clear-stale-fossil";
+        let mut account = DiscoveredAccount {
+            provider: Provider::Claude,
+            selector: "1".into(),
+            identity: "fossil@example.test:org".into(),
+            name: "fossil".into(),
+            email: "fossil@example.test".into(),
+            status: "ready".into(),
+            shared_history: true,
+            usage: vec![UsageWindow {
+                id: "sevenDay".into(),
+                label: "7d".into(),
+                used_percent: 31.0,
+                limit_window_seconds: Some(604_800),
+                resets_at: Some((now + chrono::Duration::days(4)).to_rfc3339()),
+                model: None,
+            }],
+            reset_credits: None,
+            reset_credit_details: None,
+            reset_credits_error: None,
+            usage_updated_at: Some((now - chrono::Duration::days(2)).to_rfc3339()),
+            usage_error: Some("Usage is from 2 days ago.".into()),
+            usage_stale: true,
+            plan: None,
+            login_ends_at: None,
+            long_token: true,
+        };
+        apply(id, &mut account, now);
+        assert!(account.usage.is_empty());
+        assert!(account.usage_updated_at.is_none());
+        assert!(!account.usage_stale);
+        assert!(account
+            .usage_error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("can't read its own usage")));
+
+        // An active 100% limit from Claude Swap stays so a full account remains blocked.
+        account.usage = vec![UsageWindow {
+            id: "sevenDay".into(),
+            label: "7d".into(),
+            used_percent: 100.0,
+            limit_window_seconds: Some(604_800),
+            resets_at: Some((now + chrono::Duration::days(4)).to_rfc3339()),
+            model: None,
+        }];
+        account.usage_stale = true;
+        apply(id, &mut account, now);
+        assert_eq!(account.usage.len(), 1);
+        assert_eq!(account.usage[0].used_percent, 100.0);
     }
 }
