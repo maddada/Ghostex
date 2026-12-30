@@ -53,6 +53,9 @@ impl GhostexGpuiApp {
                     .children(self.render_approvals_waiting_pill(compact, cx))
                     .when(update, |side| {
                         side.child(self.render_titlebar_update_button(cx))
+                    })
+                    .when(crate::whats_new::seen::button_due(), |side| {
+                        side.child(self.render_whats_new_button(!compact, 1.0, cx))
                     }),
             )
             .into_any_element()

@@ -13,7 +13,6 @@
 //! the list is grouped by computer, this one first.
 //! SEE-ALSO: app/window/settings_modal/tabs/updates/ (the page), app/titlebar/updates_menu.rs.
 mod first_shapes;
-mod go_back;
 mod items;
 mod notification;
 mod password;
@@ -547,8 +546,10 @@ impl GhostexGpuiApp {
             "unchecked": unchecked,
             // This computer, then each remote computer, with the line an offline one shows.
             "computers": self.update_computers_payload(),
-            // Settings > Updates > Go back (go_back.rs).
-            "goBack": go_back::offer_payload(),
+            // Settings > Updates > This version, which only this computer's app can do.
+            "thisApp": {
+                "canDowngrade": crate::go_back::downgrade::downgrade_support().can_downgrade,
+            },
         });
         if with_snapshot(|snapshot| snapshot.refreshed_at.is_some()) {
             settings_store::keep_updates(&message);
@@ -690,7 +691,9 @@ impl GhostexGpuiApp {
                 };
                 self.install_updates(ids, cx);
             }
-            Some("goBack") => self.go_back_from_settings(cx),
+            // Both only open their window; what happens is the user's own click there.
+            Some("whatsNew") => self.open_whats_new(cx),
+            Some("downgrade") => self.open_downgrade(false, cx),
             Some("dismiss") => {
                 if let Some(id) = command.get("id").and_then(Value::as_str) {
                     let error = command
