@@ -80,10 +80,10 @@ impl GhostexGpuiApp {
                 page @ (super::place::TakeoverPage::Library | super::place::TakeoverPage::MediaGen),
             ) => {
                 let media = page == super::place::TakeoverPage::MediaGen;
-                let library = self.library_takeover_view(media, window, cx);
+                let library = self.render_library_page(media, window, cx);
                 return self.render_takeover_native_column(
                     "ghostex-gpui-library-takeover",
-                    gpui::AnyView::from(library).into_any_element(),
+                    library,
                     layout,
                     window,
                 );

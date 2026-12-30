@@ -17,11 +17,30 @@ mod render;
 
 pub(crate) use model::LibraryPage;
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div,
+};
 
 use crate::GhostexGpuiApp;
 
 impl GhostexGpuiApp {
+    /// The Library and its right-click / ⋯ menu (`render_native_region_menu`).
+    pub(crate) fn render_library_page(
+        &mut self,
+        media: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = self.library_takeover_view(media, window, cx);
+        div()
+            .relative()
+            .size_full()
+            .child(gpui::AnyView::from(view))
+            .children(self.render_native_region_menu(window, cx))
+            .into_any_element()
+    }
+
     /// The Library in the work area while its takeover is on, made on the first draw. `media` is
     /// whether it opens with Media Gen on.
     pub(crate) fn library_takeover_view(

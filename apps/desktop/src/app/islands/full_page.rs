@@ -127,9 +127,9 @@ impl GhostexGpuiApp {
             }
             TakeoverPage::Usage => self.usage_takeover_view(window, cx).into_any_element(),
             TakeoverPage::Storage => self.render_storage_page(window, cx),
-            page @ (TakeoverPage::Library | TakeoverPage::MediaGen) => self
-                .library_takeover_view(page == TakeoverPage::MediaGen, window, cx)
-                .into_any_element(),
+            page @ (TakeoverPage::Library | TakeoverPage::MediaGen) => {
+                self.render_library_page(page == TakeoverPage::MediaGen, window, cx)
+            }
             TakeoverPage::Achievements => self
                 .achievements_takeover_view(window, cx)
                 .into_any_element(),

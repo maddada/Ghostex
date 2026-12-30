@@ -1,7 +1,7 @@
 //! The page's side of the Library (the desktop's `app/native_library/`, compiled here unchanged):
 //! its two rail buttons, Library and Media Gen, put it in the work area column until pressed again.
 
-use gpui::{AnyElement, Context, IntoElement, Window};
+use gpui::{AnyElement, Context, Window};
 
 use crate::GhostexGpuiApp;
 
@@ -12,10 +12,7 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let media = self.library_open?;
-        Some(
-            self.library_takeover_view(media, window, cx)
-                .into_any_element(),
-        )
+        Some(self.render_library_page(media, window, cx))
     }
 
     /// `media`: the Media Gen button.
