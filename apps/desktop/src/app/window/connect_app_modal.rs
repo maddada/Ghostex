@@ -76,6 +76,9 @@ enum Stage {
     Done,
 }
 
+/// The error, the own address' field, the level and "All projects".
+type Shape = (Option<String>, bool, usize, bool);
+
 /// A refusal that the user can answer with one more button.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Offer {
@@ -118,6 +121,8 @@ pub(crate) struct GpuiConnectAppWindow {
     offer: Option<Offer>,
     polling: Option<Task<()>>,
     fit: ModalScrollFit,
+    /// What `fit` measured: see [`Self::shape`].
+    fitted: Shape,
     focus_handle: FocusHandle,
 }
 
@@ -161,6 +166,7 @@ impl GpuiConnectAppWindow {
             offer: None,
             polling: None,
             fit: ModalScrollFit::new(),
+            fitted: Shape::default(),
             focus_handle,
         };
         this.load(window, cx);
@@ -201,6 +207,18 @@ impl GpuiConnectAppWindow {
     fn at(&mut self, stage: Stage) {
         self.stage = stage;
         self.fit = ModalScrollFit::new();
+    }
+
+    /// What makes the window fit itself to its content again: an error, the field for the own
+    /// address and what the app may do have to be seen whole, not below the edge. The steps for
+    /// doing it by hand scroll instead, as in Remote Setup (`ModalScrollFit`).
+    fn shape(&self) -> Shape {
+        (
+            self.error.clone(),
+            self.own_open,
+            self.level,
+            self.all_projects,
+        )
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -558,7 +576,8 @@ impl GpuiConnectAppWindow {
                 tr_text("Connect another app").to_string()
             }
             Stage::Opening | Stage::Hand => named("Connect {name}", &self.app_name()),
-            Stage::Ask | Stage::Finishing => named(
+            Stage::Finishing => named("Connect {name}", &text(&self.asked["name"])),
+            Stage::Ask => named(
                 "Let {name} use Ghostex on this computer?",
                 &text(&self.asked["name"]),
             ),
@@ -1018,7 +1037,7 @@ impl GpuiConnectAppWindow {
             v_flex()
                 .w_full()
                 .gap(px(8.0))
-                .child(modal_section_title(&p, "In"))
+                .child(modal_section_title(&p, "Where"))
                 .child(modal_segmented_control(
                     &p,
                     "connect-app-projects",
@@ -1188,6 +1207,11 @@ fn strings(value: &Value) -> Vec<String> {
 impl Render for GpuiConnectAppWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
+        let shape = self.shape();
+        if shape != self.fitted {
+            self.fitted = shape;
+            self.fit = ModalScrollFit::new();
+        }
         let header = modal_header(&p, self.title(), None::<SharedString>);
         let body = match self.stage {
             Stage::Loading if self.error.is_some() => div().into_any_element(),
@@ -1252,7 +1276,6 @@ impl GpuiConnectAppWindow {
     ) {
         self.level = level;
         self.projects = projects.iter().map(|id| id.to_string()).collect();
-        self.fit = ModalScrollFit::new();
         cx.notify();
     }
 

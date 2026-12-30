@@ -163,7 +163,7 @@ impl RemoteTab {
                     app: "claude".into(),
                     level: "send",
                     all: false,
-                    projects: ["shop".to_string()].into(),
+                    projects: ["shop".to_string(), "docs".to_string()].into(),
                 });
             }
             "remote-apps-remove" => view.confirming = Some("grok".into()),
@@ -508,7 +508,7 @@ fn remove_part(
     let busy = tab.outside_apps.busy.as_deref() == Some(id);
     let app = id.to_string();
     let line = ghostex_i18n::tr_args(
-        "{name} can't use Ghostex any more, and what it still wanted to send is dropped. To come back, it has to be connected again.",
+        "{name} loses its access, and what it still wanted to send is dropped. To come back, it has to be connected again.",
         &[("name", name)],
     );
     inset(
