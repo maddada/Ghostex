@@ -22,7 +22,9 @@ pub(crate) struct ReleaseNews {
 pub(crate) struct Picture {
     /// Its file name in the release's folder.
     pub(crate) file: String,
-    /// Put in by build.rs, from the file this version is built with.
+    /// Put in by build.rs, from the file this version is built with. Empty for a version this one
+    /// doesn't know yet (coming.rs).
+    #[serde(default)]
     pub(crate) sha256: String,
     pub(crate) title: String,
     #[serde(default)]
@@ -74,6 +76,39 @@ pub(crate) fn news_between(
     News { release, changelog }
 }
 
+/// One version the What's New window can show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Page {
+    pub(crate) version: String,
+    pub(crate) news: News,
+}
+
+/// What the update from `from` to `to` brought, and after it each version before that one, newest
+/// first.
+pub(crate) fn pages_between(
+    from: Option<Version>,
+    to: Version,
+    changelog: &str,
+    releases: &[ReleaseNews],
+) -> Vec<Page> {
+    let page = |from, version: Version| Page {
+        version: named(version),
+        news: news_between(from, version, changelog, releases),
+    };
+    let mut pages = vec![page(from, to)];
+    pages.extend(
+        sections(changelog)
+            .into_iter()
+            .map(|(version, _, _)| version)
+            .filter(|version| match from {
+                Some(from) => *version <= from,
+                None => *version < to,
+            })
+            .map(|version| page(None, version)),
+    );
+    pages
+}
+
 /// `15.1.0` or `v15.1.0`; anything else is no version.
 pub(crate) fn version(text: &str) -> Option<Version> {
     let mut parts = text.trim().trim_start_matches('v').split('.');
@@ -83,6 +118,11 @@ pub(crate) fn version(text: &str) -> Option<Version> {
         parts.next()?.parse().ok()?,
     );
     parts.next().is_none().then_some(version)
+}
+
+/// `15.1.0`, as in a tag, a folder or a title.
+pub(crate) fn named(version: Version) -> String {
+    format!("{}.{}.{}", version.0, version.1, version.2)
 }
 
 /// `## 15.1.0 - 2026-12-31` and what is under it.
@@ -131,5 +171,37 @@ mod tests {
         assert_eq!(one.changelog, "- Repaired.");
         assert_eq!(one.release, None);
         assert_eq!(news_between(None, (15, 2, 1), LOG, &releases), one);
+    }
+
+    #[test]
+    fn the_pages_after_the_update_are_the_versions_before_it_one_by_one() {
+        let releases = [release("15.2.0"), release("15.1.0")];
+        let named = |from| -> Vec<_> {
+            pages_between(from, (15, 2, 1), LOG, &releases)
+                .into_iter()
+                .map(|page| {
+                    (
+                        page.version,
+                        page.news.release.map(|release| release.version),
+                    )
+                })
+                .collect()
+        };
+        let is = |version: &str, release: Option<&str>| {
+            (version.to_string(), release.map(str::to_string))
+        };
+        // The update brought 15.2.0 too, so it has no page of its own.
+        assert_eq!(
+            named(Some((15, 1, 0))),
+            [is("15.2.1", Some("15.2.0")), is("15.1.0", Some("15.1.0"))]
+        );
+        assert_eq!(
+            named(None),
+            [
+                is("15.2.1", None),
+                is("15.2.0", Some("15.2.0")),
+                is("15.1.0", Some("15.1.0"))
+            ]
+        );
     }
 }

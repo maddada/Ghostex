@@ -388,23 +388,23 @@ impl GhostexGpuiApp {
             took its full content height, never clipped and never scrolled, and the session rows
             painted straight over the usage strip and the Commands row below it.
             */
-            .child(if let Some(view) = custom_sidebar_page.as_ref() {
+            .child(
                 v_flex()
                     .relative()
                     .w_full()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_native_sidebar_custom_page(view, &appearance))
-                    .into_any_element()
-            } else {
-                self.wrap_native_sidebar_extension_dock(
-                    dock_panel,
-                    v_flex()
-                        .relative()
-                        .w_full()
-                        .flex_1()
-                        .min_h_0()
-                        .child(crate::app::element::clip_above(
+                    .child(if let Some(view) = custom_sidebar_page.as_ref() {
+                        self.render_native_sidebar_custom_page(view, &appearance)
+                    } else {
+                        self.wrap_native_sidebar_extension_dock(
+                        dock_panel,
+                        v_flex()
+                            .relative()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .child(crate::app::element::clip_above(
                             sticky_clip_top,
                             v_flex()
                                 .on_children_prepainted(move |_, window, cx| {
@@ -694,12 +694,13 @@ impl GhostexGpuiApp {
                                     cx,
                                 ))
                             },
-                        )
-                        // Actions on their way to gxserver, over the bottom of the list
-                        // (pending_actions.rs).
-                        .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
-                )
-            })
+                        ),
+                    )
+                    })
+                    // Sidebar toasts and pending actions floating above the bottom of the sidebar
+                    // (toasts.rs, pending_actions.rs).
+                    .children(self.render_native_sidebar_bottom_overlays(&appearance, cx)),
+            )
             /*
             The bottom (the usage strip) is one footer
             child on purpose, and always there: `on_children_prepainted` above measures the

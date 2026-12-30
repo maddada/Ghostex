@@ -65,6 +65,22 @@ const SENT: &[&str] = &[
     "A picture in this message is gone. Add it again, then send.",
     "A picture in this message is over 64 MB. Use a smaller one.",
     "This coordinator moved to a new chat. Send your message there.",
+    // Why a file of the Library or its folder could not be changed (server/src/library/).
+    "Choose a folder of its own that isn't hidden, not your home folder or a whole disk.",
+    "Ghostex doesn't put files in this folder. Choose another one.",
+    "This folder belongs to a project. Choose one outside your projects.",
+    "There is a project in this folder. Choose one without projects.",
+    "This file belongs to a project, so the Library leaves it alone.",
+    "There is no Recycle Bin for this file, so it was not deleted.",
+    "Give the folder's full path.",
+    "This file isn't in the Library any more.",
+    "This file isn't in your Agents folder, so the Library leaves it alone.",
+    "This file isn't in the Agents folder Settings names now, so the Library leaves it alone.",
+    "This file isn't there any more.",
+    "This file changed since the list was read. Look at it once more.",
+    "Choose a name without special characters and without a dot in front.",
+    "There is a file with this name already.",
+    "A file of the Agents folder stays in the Library as long as it is there.",
     // A removed phone's key that waits for a click (server/src/audit/notify.rs).
     "{phone} can still sign in to {computer} over SSH",
     "It was removed, but its SSH key is still there. Click Delete the key in Settings › Devices on that computer.",
@@ -311,6 +327,15 @@ const SENT: &[&str] = &[
     "last seen {time} ago",
     "last seen just now",
     "just now",
+    // A press on a queued message that came too late, or that its computer can't take now, and
+    // Unsend's own (gx-chat-core/src/composer/queue_early.rs and unsend.rs).
+    "Too late to unsend",
+    "Too late to pause",
+    "Too late to delete",
+    "Too late to edit",
+    "The agent already has this message.",
+    "This message can't be paused. Update Ghostex on the computer this chat runs on.",
+    "{computer} is offline. It stays here until you press Retry, and is paused there then.",
     // Why a signed-in account shows no usage (server/src/accounts/helpers.rs, and
     // SIGN_INS_NOT_ALLOWED in agent_data_access.rs).
     "Usage could not be read yet. Ghostex keeps trying.",
@@ -840,6 +865,12 @@ const SENT: &[&str] = &[
     "from {price} an hour",
     "{size}, cheapest",
     "{size} at Hetzner",
+    // Settings > Updates: Ghostex card note when Auto-update is on (server/src/updates/items.rs,
+    // apps/desktop/src/app/updates/items.rs).
+    "Auto-update waits until you're away; agents keep running.",
+    "Auto-update waits until you're away; idle agents end.",
+    "Downloaded; waits until you're away. Agents keep running.",
+    "Downloaded; waits until you're away. Idle agents end.",
     // Settings > Agents: an agent's hooks (server/src/agent_hooks/api.rs and native_mode.rs).
     "Installed by another Ghostex on this computer in {path}; its hooks serve this copy's sessions too.",
     "Not needed: Ghostex follows {name} without hooks.",

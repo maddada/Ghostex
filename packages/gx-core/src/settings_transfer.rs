@@ -48,6 +48,7 @@ const LEFT_ON_EACH_COMPUTER: &[&str] = &[
     "globalDocsDirectory",
     "globalWorktreesFolder",
     "noProjectChatsFolder",
+    "agentsFolder",
     "windowsWslDistribution",
     "dictateMicrophone",
     "heyGhostexEnabled",

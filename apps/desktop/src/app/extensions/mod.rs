@@ -1,6 +1,6 @@
 mod context;
 mod launch;
-mod open_view;
+pub(crate) mod open_view;
 mod page_look;
 mod permissions;
 mod rpc;
