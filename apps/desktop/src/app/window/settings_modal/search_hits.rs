@@ -403,14 +403,14 @@ impl GpuiSettingsModalWindow {
         let label = format!(
             "{count} {}{}",
             if count == 1 {
-                "match in extensions"
+                ghostex_i18n::tr("match in extensions")
             } else {
-                "matches in extensions"
+                ghostex_i18n::tr("matches in extensions")
             },
             if hidden_actions.len() == count {
-                " · off"
+                format!(" · {}", ghostex_i18n::tr("off"))
             } else {
-                ""
+                String::new()
             }
         );
         let fold = h_flex()
@@ -515,17 +515,21 @@ impl GpuiSettingsModalWindow {
                 let line = if enabled {
                     format!(
                         "{} · {}",
-                        hit.title,
-                        if action == HitAction::InstallCollab {
+                        ghostex_i18n::tr(&hit.title),
+                        ghostex_i18n::tr(if action == HitAction::InstallCollab {
                             "Installed"
                         } else {
                             "On"
-                        }
+                        })
                     )
                 } else if hit.detail.title == hit.title {
                     line
                 } else {
-                    format!("{} · {}", hit.detail.title, line)
+                    format!(
+                        "{} · {}",
+                        ghostex_i18n::tr(&hit.detail.title),
+                        ghostex_i18n::tr(&line)
+                    )
                 };
                 let label = if enabled { "Undo" } else { label };
                 let button = settings_sized_button(
@@ -748,7 +752,7 @@ impl GpuiSettingsModalWindow {
             let text = if show_all {
                 "Show fewer".to_string()
             } else {
-                format!("Show {extra_count} more")
+                ghostex_i18n::tr_args("Show {count} more", &[("count", &extra_count.to_string())])
             };
             settings_sized_button(
                 p,
@@ -872,16 +876,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn descriptions_explain_both_default_agent_matches() {
-        let query = "default agent";
-        for (tab, title) in [
-            (SettingsTabId::CloudBoxes, "Start boxes from your phone"),
-            (SettingsTabId::Collab, "Guest messages"),
+    fn a_match_in_a_description_shows_its_words() {
+        for (query, tab, title) in [
+            (
+                "default accounts",
+                SettingsTabId::CloudBoxes,
+                "Start boxes from your phone",
+            ),
+            ("default agent", SettingsTabId::Collab, "Guest messages"),
         ] {
             let found = extra_tab_search(query, tab.id(), false, &[]);
             let detail = page_detail(query, tab, &found);
             assert_eq!(detail.title, title);
-            for word in ["agent", "default"] {
+            for word in query.split(' ') {
                 assert!(
                     detail.reason.to_lowercase().contains(word),
                     "{}",
@@ -894,7 +901,7 @@ mod tests {
     #[test]
     fn hidden_keys_stay_hidden_and_direct_titles_need_no_excerpt() {
         let keys = [PHONE_START_ENABLED];
-        assert!(keys_match("default agent", &keys, &keys).is_none());
+        assert!(keys_match("default accounts", &keys, &keys).is_none());
         assert!(
             keys_match("start boxes", &keys, &[])
                 .unwrap()

@@ -155,6 +155,13 @@ impl GhostexGpuiApp {
                         {
                             return Err(GPUI_REMOTE_HOOKS_UPDATE_REQUIRED.to_string());
                         }
+                        // It has no such session any more, so there is nothing left to close.
+                        if path == "/api/killSession"
+                            && serde_json::from_str::<serde_json::Value>(&body)
+                                .is_ok_and(|answer| answer["error"] == "notFound")
+                        {
+                            return Ok(serde_json::json!({}));
+                        }
                         return Err(gpui_gxserver_rejection_message(&body).unwrap_or_else(failed));
                     }
                     parse_gpui_gxserver_rpc_result(&body).map_err(|_| failed())

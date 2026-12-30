@@ -70,6 +70,7 @@ fn story(state: &str) -> MacPermissions {
             })
             .collect(),
         macos_major: Some(27),
+        macos_minor: Some(3),
         read_at_ms: 1,
     }
 }

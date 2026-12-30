@@ -61,7 +61,7 @@ pub(crate) fn wake_refusal(session: &Value) -> Option<String> {
 }
 
 /// A chat that left is back as `here`: the closed rows it left on this computer lead to it.
-pub(super) fn came_back(
+pub(crate) fn came_back(
     repository: &crate::domain::DomainRepository<'_>,
     refs: &[String],
     here: &Elsewhere,
@@ -108,6 +108,10 @@ pub(crate) async fn pass_on(
     );
     let to = elsewhere_of(state, &project, &session)?;
     let refused = |why: String| {
+        // One that isn't open there yet still takes messages here; they follow it.
+        if crate::coordinator_move::still_takes_messages(state, &project, &session) {
+            return None;
+        }
         Some(Err(DomainStateError {
             code: "dependencyUnavailable",
             message: format!("This chat moved to {}{why}", to.computer),

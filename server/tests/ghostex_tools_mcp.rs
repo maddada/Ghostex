@@ -3,6 +3,8 @@
 //! command to run, so what comes back is what the tool server itself ran.
 #![cfg(unix)]
 
+ghostex_paths::isolate_test_process!("gxserver-int-ghostex-tools-mcp");
+
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},

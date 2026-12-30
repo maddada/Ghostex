@@ -269,7 +269,7 @@ pub(crate) fn diagnostic_logging_field<V: SettingsPage>(
         div()
             .text_size(px(14.0))
             .text_color(hsla(p.foreground))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     let mut rows: Vec<AnyElement> = vec![
         h_flex()

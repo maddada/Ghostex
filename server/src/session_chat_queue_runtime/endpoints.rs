@@ -1,5 +1,27 @@
 use super::*;
 
+/// Why words that are to come back to this chat's box can't wait here: the chat went, or goes,
+/// somewhere else. Passed on like a message they would be one there, sent half written, so the box
+/// keeps them (gx-chat-core `questions/box_answers.rs`).
+fn not_kept_here(state: &AppState, params: &Map<String, Value>) -> Option<DomainStateError> {
+    let project = params.get("projectId")?.as_str()?;
+    let session = params.get("sessionId")?.as_str()?;
+    let why =
+        if let Some(to) = crate::joined_chat::moved_away::elsewhere_of(state, project, session) {
+            format!("This chat moved to {}.", to.computer)
+        } else if crate::joined_chat::computer::is_moving(project, session) {
+            "This chat is moving to another computer.".to_string()
+        } else if crate::server::draft_move_messages::takes_message(state, project, session) {
+            "This chat's worktree is being made.".to_string()
+        } else {
+            return None;
+        };
+    Some(DomainStateError {
+        code: "dependencyUnavailable",
+        message: why,
+    })
+}
+
 /*
 CDXC:SessionChat 2026-08-21:
 Dispatch-only glue for the Ghostex chat prompt queue. Storage, validation and
@@ -58,22 +80,41 @@ pub(crate) async fn handle_session_chat_queue_http(
     // A message queued to a new coordinator whose first message waits for Start starts it, so the
     // queued message goes behind it (session_chat_first_message.rs).
     if endpoint_path == "/api/queueSessionChatPrompt" {
-        if let Some(passed) =
-            crate::joined_chat::moved_away::pass_on(state, "/api/queueSessionChatPrompt", &params)
-                .await
-        {
-            return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
+        // What the user was writing when a tapped answer took its place is kept, not sent.
+        let kept = params.get("comesBack").and_then(Value::as_bool) == Some(true);
+        if let Some(refused) = kept.then(|| not_kept_here(state, &params)).flatten() {
+            return domain_error_response(endpoint_path, request_id, refused);
         }
-        let on_purpose = params.get("startupSend").and_then(Value::as_bool) != Some(true);
-        if let Some(passed) =
-            crate::server::draft_move_messages::pass_on(state, &params, on_purpose).await
-        {
-            return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
+        if !kept {
+            if let Some(passed) = crate::joined_chat::moved_away::pass_on(
+                state,
+                "/api/queueSessionChatPrompt",
+                &params,
+            )
+            .await
+            {
+                return crate::session_chat_send::passed_on_response(
+                    endpoint_path,
+                    request_id,
+                    passed,
+                );
+            }
+            let on_purpose = params.get("startupSend").and_then(Value::as_bool) != Some(true);
+            if let Some(passed) =
+                crate::server::draft_move_messages::pass_on(state, &params, on_purpose).await
+            {
+                return crate::session_chat_send::passed_on_response(
+                    endpoint_path,
+                    request_id,
+                    passed,
+                );
+            }
         }
         if let Some((project_id, session_id)) = params
             .get("projectId")
             .and_then(Value::as_str)
             .zip(params.get("sessionId").and_then(Value::as_str))
+            .filter(|_| !kept)
         {
             crate::session_chat_first_message::before_send(
                 state,
@@ -139,6 +180,18 @@ pub(crate) async fn handle_session_chat_queue_http(
                 && params.get("retry").and_then(Value::as_bool) == Some(true)
             {
                 if let Some(prompt_id) = params.get("promptId").and_then(Value::as_str) {
+                    let prompt_id = prompt_id.trim();
+                    crate::session_chat_send_wake::forget_held_wake_failures(
+                        &result.project_id,
+                        &result.session_id,
+                    );
+                    crate::session_chat_wake_recovery::forget_auto_recovery_count(prompt_id);
+                    crate::session_chat_send_failure::clear_send_failure_for_prompt(
+                        state,
+                        &result.project_id,
+                        &result.session_id,
+                        prompt_id,
+                    );
                     crate::session_chat_queue_undelivered::forget_delivery_notice_for_retry(
                         state.metadata.server_id.as_str(),
                         &result.project_id,
@@ -149,7 +202,18 @@ pub(crate) async fn handle_session_chat_queue_http(
                         state,
                         &result.project_id,
                         &result.session_id,
-                        prompt_id.trim(),
+                        prompt_id,
+                    );
+                }
+            } else if endpoint_path == "/api/removeSessionChatQueuedPrompt" {
+                if let Some(prompt_id) = params.get("promptId").and_then(Value::as_str) {
+                    let prompt_id = prompt_id.trim();
+                    crate::session_chat_wake_recovery::forget_auto_recovery_count(prompt_id);
+                    crate::session_chat_send_failure::clear_send_failure_for_prompt(
+                        state,
+                        &result.project_id,
+                        &result.session_id,
+                        prompt_id,
                     );
                 }
             }
@@ -220,7 +284,10 @@ pub(crate) async fn handle_send_session_chat_queued_prompt_http(
         &session_id,
         &prompt_id,
         &sender,
-        false,
+        crate::session_chat_queue::SessionChatQueueDeliveryOptions {
+            hold_when_composer_missing: false,
+            allow_paused: true,
+        },
     )
     .await
     {

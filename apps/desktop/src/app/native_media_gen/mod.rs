@@ -5,7 +5,10 @@
 //! keeping the sidebar like Usage and Storage; Escape or the button leave it again.
 //! The web build compiles these same files unchanged via `apps/gpui-web/src/app/native_media_gen`.
 
+mod bar;
 mod file_actions;
+mod layout;
+mod menus;
 mod model;
 mod render;
 mod sound;

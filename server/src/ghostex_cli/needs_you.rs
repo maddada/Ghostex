@@ -468,7 +468,11 @@ fn print_answer(subcommand: &str, answer: &Value) {
                 let how = if field("answer").is_empty() {
                     field("outcome").to_string()
                 } else {
-                    format!("{}: {}", field("outcome"), field("answer"))
+                    let note = match field("answerNote") {
+                        "" => String::new(),
+                        note => format!("; note: {note}"),
+                    };
+                    format!("{}: {}{note}", field("outcome"), field("answer"))
                 };
                 println!("{} {} ({how})", field("tag"), field("title"));
             }

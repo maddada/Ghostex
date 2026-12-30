@@ -33,8 +33,13 @@
 //! User (Q3465), of one Ghostex AI row for all computers: "should show me the ghostex ai of other machines so i swithc in pill above chat box basically that's best way". On a Ghostex AI chat the pill ends in the computer's icon and a chevron while another connected computer has a Ghostex AI, and its details start with those computers: a click opens that one's Ghostex AI, or starts it. The other computers' chats of now are no longer in Earlier Chats. The phone's: apps/mobile/app/src/chat/native/cards/WherePill.tsx.
 
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
+use crate::app::gx_chat::session_directory::GhostexAiComputer;
+use crate::app::native_sidebar::status::{
+    STATUS_DOT_SIZE, elsewhere_words, tile_status_color, tile_status_words,
+};
 use crate::app::native_sidebar::tooltips::CardInk;
 use crate::app::window::native_modal_kit::ComputerGlyph;
+use ghostex_gx_core::TileStatus;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -63,6 +68,8 @@ const HAIRLINE: f32 = 1.0;
 const BORDER: f32 = 1.0;
 /// The chevron after the branch while the branch half opens the branch list.
 const CHEVRON: f32 = 11.0;
+/// The dot of a Ghostex AI on another computer.
+const DOT: f32 = STATUS_DOT_SIZE;
 /// The branch half's own element id, the list's anchor.
 pub(super) const BRANCH_TRIGGER: &str = "chat-pill-where-branch";
 
@@ -118,6 +125,8 @@ struct Measured {
     /// The place half switches between the computers' Ghostex AI, so it ends in the computer's icon
     /// and a chevron.
     switches_computer: bool,
+    /// A dot for the other computers' stands before that chevron.
+    elsewhere: bool,
 }
 
 /// The texts' widths at `tier` for the strip's fit: each measured width (a pixel over) under its
@@ -146,6 +155,9 @@ fn pill_width(measured: &Measured, tier: WhereTier) -> f32 {
     }
     if measured.switches_computer {
         width += GAP + ICON + GAP + CHEVRON;
+    }
+    if measured.elsewhere {
+        width += GAP + DOT;
     }
     if let Some(branch) = branch {
         width += HAIRLINE + PAD + ICON + PAD;
@@ -193,12 +205,31 @@ fn here(pill: &Value) -> bool {
 
 /// The computers a Ghostex AI chat's pill switches between; none on any other chat, nor on one that
 /// can still move, whose header picks its computer.
-fn ghostex_ai_computers(pill: &Value) -> Vec<(String, String)> {
+fn ghostex_ai_computers(pill: &Value) -> Vec<GhostexAiComputer> {
     if pill["mainHub"] == true && pill["movable"] != true {
         crate::app::gx_chat::session_directory::ghostex_ai_computers()
     } else {
         Vec::new()
     }
+}
+
+/// The most urgent of what the Ghostex AIs on the other computers want, for the pill's dot
+/// (CDXC:Chief 2026-12-29 at gx-core `ghostex_ai_status`).
+fn elsewhere_dot(computers: &[GhostexAiComputer], here: &str) -> Option<TileStatus> {
+    computers
+        .iter()
+        .filter(|computer| computer.machine_id != here)
+        .filter_map(|computer| computer.status)
+        .min()
+}
+
+/// A status dot, the sidebar's in size and colour.
+fn status_dot(status: TileStatus, s: f32) -> gpui::Div {
+    div()
+        .size(px(DOT * s))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(tile_status_color(status))
 }
 
 fn branch_icon(pill: &Value) -> String {
@@ -386,11 +417,13 @@ impl NativeChatView {
             super::fonts::label_width(label, &p.font, FontWeight::NORMAL, 13.0 * p.scale, cx)
                 / p.scale
         };
+        let computers = ghostex_ai_computers(pill);
         let measured = Measured {
             project: width(&text(&pill, "project")),
             branch: pill["branch"].as_str().map(width),
             switchable: pill["branchMenu"].is_object(),
-            switches_computer: !ghostex_ai_computers(pill).is_empty(),
+            switches_computer: !computers.is_empty(),
+            elsewhere: elsewhere_dot(&computers, &self.config.machine_id).is_some(),
         };
         Some(WhereTier::ALL.map(|tier| pill_width(&measured, tier)))
     }
@@ -447,6 +480,8 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .text_color(color)
         };
+        let computers = ghostex_ai_computers(&pill);
+        let elsewhere = elsewhere_dot(&computers, &self.config.machine_id);
         // Main Hub's flower stands for the session's place (its card names the computer).
         let main_hub = pill["mainHub"] == Value::Bool(true);
         let place_icon = if main_hub {
@@ -486,13 +521,14 @@ impl NativeChatView {
             .when(project_w > 0.0, |half| {
                 half.child(label(project.clone(), project_w, p.foreground))
             })
-            .when(!ghostex_ai_computers(&pill).is_empty(), |half| {
+            .when(!computers.is_empty(), |half| {
                 half.child(machine_icon(&pill).element_in(
                     ICON * s,
                     s,
                     p.card_muted,
                     super::fonts::CHAT_MONO,
                 ))
+                .children(elsewhere.map(|status| status_dot(status, s)))
                 .child(
                     svg()
                         .path(icon_path("chevron-down"))
@@ -560,7 +596,12 @@ impl NativeChatView {
                 .id(WHERE_TRIGGER)
                 .relative()
                 .role(gpui::Role::Button)
-                .aria_label(text(&pill, "ariaLabel"))
+                .aria_label(match elsewhere {
+                    Some(status) => {
+                        format!("{}, {}", text(&pill, "ariaLabel"), elsewhere_words(status))
+                    }
+                    None => text(&pill, "ariaLabel"),
+                })
                 .aria_expanded(open)
                 .flex()
                 .items_center()
@@ -857,14 +898,25 @@ impl NativeChatView {
         let s = p.scale;
         let wash = p.foreground.opacity(0.06);
         let here = self.config.machine_id.clone();
-        let rows = computers.into_iter().map(|(machine, name)| {
+        let rows = computers.into_iter().map(|computer| {
+            let GhostexAiComputer {
+                machine_id: machine,
+                name,
+                status,
+            } = computer;
             let on = machine == here;
+            let status = status.filter(|_| !on);
             div()
                 .id(gpui::ElementId::Name(
                     format!("where-pill-ghostex-ai-{machine}").into(),
                 ))
                 .role(gpui::Role::Button)
-                .aria_label(format!("Ghostex AI on {name}"))
+                .aria_label(match status {
+                    Some(status) => {
+                        format!("Ghostex AI on {name}, {}", tile_status_words(status))
+                    }
+                    None => format!("Ghostex AI on {name}"),
+                })
                 .h(px(ROW_HEIGHT * s))
                 .flex()
                 .items_center()
@@ -899,6 +951,15 @@ impl NativeChatView {
                             .text_color(ink.secondary),
                     )
                 })
+                .children(status.map(|status| {
+                    // Centred where the check of the open one stands.
+                    div()
+                        .w(px(14.0 * s))
+                        .flex()
+                        .flex_shrink_0()
+                        .justify_center()
+                        .child(status_dot(status, s))
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.close_pill_menu(cx);

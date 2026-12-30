@@ -258,6 +258,10 @@ pub(crate) async fn answer_questions(
             .and_then(|index| question.options.get(*index))
             .map(|option| option.label.clone());
         match (option, other) {
+            // One value: a picked label joins the words, typed as the question's own answer.
+            (Some(label), Some(text)) if question.allow_custom != Some(false) => {
+                answers.push(json!({ "text": crate::session_chat_send::one_value(&label, text) }))
+            }
             (Some(label), _) => answers.push(json!({ "label": label })),
             (None, Some(text)) => answers.push(json!({ "text": text })),
             // An unanswered question ends the agent's question loop, as Esc does.

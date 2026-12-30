@@ -296,7 +296,7 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
                     );
                 } else {
                     println!(
-                        "Saved {id} [{trigger}]{scope} as pending confirmation ({tag}). It activates once the user clicks Confirm rule."
+                        "Saved {id} [{trigger}]{scope} as pending confirmation ({tag}). It activates once the user clicks Confirm rule. If they write a note beside that, it stays off unless the note is a plain yes: add the rule again the way the note says."
                     );
                 }
             } else {

@@ -143,7 +143,7 @@ impl Render for PageWindowMenuDemo {
             lines,
             Some(more),
             None,
-            std::rc::Rc::new(|_, _| {}),
+            std::rc::Rc::new(|_, _, _| {}),
         );
         if self.hover {
             // Copy reference under the pointer, drawn as the row's hover draws it.
@@ -233,7 +233,7 @@ impl Render for PageWindowMenuDemo {
                         sub_lines,
                         None,
                         Some("\u{2303}F".to_string()),
-                        std::rc::Rc::new(|_, _| {}),
+                        std::rc::Rc::new(|_, _, _| {}),
                     )),
             )
     }

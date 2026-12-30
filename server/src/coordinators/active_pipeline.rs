@@ -223,6 +223,51 @@ pub fn read_item_outcome(db: &Connection, coord: &SessionKey, number: i64) -> It
         .unwrap_or_default()
 }
 
+/// Copies per-item outcome metadata (`requestedAt`, `target`, `doneWhen`) for moved work items
+/// using `num_map` (`old_num -> new_num`) while keeping `from` intact until commit.
+/// Returns `(copied_count, skipped_with_targets_count)`.
+pub fn copy_item_outcomes_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    num_map: &HashMap<i64, i64>,
+    carry: bool,
+    dry_run: bool,
+) -> (usize, usize) {
+    let source = read_item_outcomes(db, from);
+    if source.is_empty() || num_map.is_empty() {
+        return (0, 0);
+    }
+    let has_content = |m: &ItemOutcomeMeta| {
+        !m.target.trim().is_empty()
+            || !m.done_when.trim().is_empty()
+            || !m.requested_at.trim().is_empty()
+    };
+    if !carry {
+        let skipped = num_map
+            .keys()
+            .filter(|old| source.get(old).is_some_and(has_content))
+            .count();
+        return (0, skipped);
+    }
+    let mut dest = read_item_outcomes(db, to);
+    let mut copied = 0usize;
+    for (&old_num, &new_num) in num_map {
+        let Some(meta) = source.get(&old_num) else {
+            continue;
+        };
+        if !has_content(meta) {
+            continue;
+        }
+        dest.insert(new_num, meta.clone());
+        copied += 1;
+    }
+    if copied > 0 && !dry_run && from != to {
+        write_item_outcomes(db, to, &dest);
+    }
+    (copied, 0)
+}
+
 /// Moves a coordinator's outcome metadata to `to`, replacing any stale row at `to` and removing
 /// `from`'s row so moving a coordinator back to an earlier key never resurrects old outcomes.
 pub fn carry_item_outcomes(

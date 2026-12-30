@@ -140,6 +140,25 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
             if result["wasMainTransferred"] == true {
                 println!("Main coordinator label moved to {new_ref}.");
             }
+            if let Some(fb) = result.get("modelFallback").filter(|v| v.is_object()) {
+                let model = fb.get("droppedModel").and_then(Value::as_str);
+                let effort = fb.get("droppedEffort").and_then(Value::as_str);
+                match (model, effort) {
+                    (Some(m), Some(e)) => println!(
+                        "Note: model and effort fell back to default ({m} / {e} could not be carried)."
+                    ),
+                    (Some(m), None) => println!(
+                        "Note: model fell back to default ({m} could not be carried)."
+                    ),
+                    (None, Some(e)) => println!(
+                        "Note: effort fell back to default ({e} could not be carried)."
+                    ),
+                    (None, None) => {}
+                }
+            }
+            if let Some(notice) = result.get("approvalNotRaised").and_then(Value::as_str) {
+                println!("Note: {notice}");
+            }
             if result["importWork"] == false {
                 println!(
                     "Open work was not imported (--no-import). Run `ghostex coordinator import {old_ref}` from v2 if needed."
@@ -273,13 +292,22 @@ fn print_import_summary(imp: &Value) {
         );
     }
     let policy = &imp["skippedPolicy"];
-    println!(
-        "Not copied: {} chars standing instructions, {} memory rule(s), {} chars playbook overrides, {} section override(s).",
-        policy["instructionsCharsSkipped"].as_u64().unwrap_or(0),
-        policy["memoryRulesSkipped"].as_u64().unwrap_or(0),
-        policy["playbookOverridesCharsSkipped"].as_u64().unwrap_or(0),
-        policy["sectionOverridesSkipped"].as_u64().unwrap_or(0),
-    );
+    if let Some(lines) = policy["lines"].as_array().filter(|arr| !arr.is_empty()) {
+        println!("Left behind:");
+        for line in lines {
+            if let Some(text) = line.as_str() {
+                println!("  - {text}");
+            }
+        }
+    } else {
+        println!(
+            "Not copied: {} chars standing instructions, {} memory rule(s), {} chars playbook overrides, {} section override(s).",
+            policy["instructionsCharsSkipped"].as_u64().unwrap_or(0),
+            policy["memoryRulesSkipped"].as_u64().unwrap_or(0),
+            policy["playbookOverridesCharsSkipped"].as_u64().unwrap_or(0),
+            policy["sectionOverridesSkipped"].as_u64().unwrap_or(0),
+        );
+    }
     if let Some(page) = imp["summaryPage"].as_object() {
         let title = page
             .get("title")

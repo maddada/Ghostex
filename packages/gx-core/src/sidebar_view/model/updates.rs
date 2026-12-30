@@ -64,8 +64,10 @@ pub(super) fn machine_summaries(
         if machine == *selected || summaries.contains_key(&machine) {
             continue;
         }
-        let touched = changes.machines_reloaded.contains(&machine)
-            || changes.connection_changed.contains(&machine)
+        // Another computer's coming or going moves the coordinators here with threads there
+        // (`machines.rs` `sessions_with_working_crew`).
+        let touched = !changes.machines_reloaded.is_empty()
+            || !changes.connection_changed.is_empty()
             || changes.project_order_changed.contains(&machine)
             || changes
                 .sessions_changed

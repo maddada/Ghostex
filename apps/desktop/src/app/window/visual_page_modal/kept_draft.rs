@@ -118,7 +118,7 @@ fn with_index<R>(f: impl FnOnce(&mut KeptIndex) -> R) -> R {
 }
 
 /// `Some(false)` when the index is loaded and has no copy for `key`; `None` while it is not loaded.
-fn index_has(key: &str) -> Option<bool> {
+pub(crate) fn index_has(key: &str) -> Option<bool> {
     with_index(|index| index.loaded.then(|| index.keys.contains(key)))
 }
 

@@ -34,6 +34,17 @@ pub(crate) fn open_askers(state: &AppState, project_id: &str, session_id: &str) 
         .unwrap_or_default()
 }
 
+/// Refreshes a remote-backed transcript (OpenCode's mirror on disk) without writing to the
+/// database: for read-only callers such as dry-run imports that do not run [`index_only`] ahead
+/// of [`open_forms`]. Blocking.
+pub(crate) fn refresh_live_transcript(session: &Value) {
+    if resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())
+        == Some(SessionChatTranscriptAgent::OpenCode)
+    {
+        let _ = transcript_of(session, true);
+    }
+}
+
 /// Reads the session's transcript once into its resource index, without counting or announcing
 /// anything: the backfill of a thread that is not running. Blocking.
 pub(crate) fn index_only(state: &AppState, project_id: &str, session_id: &str) {
@@ -408,20 +419,6 @@ pub(super) fn refresh_with_session(
                 retry_needed = true;
             }
         }
-        let expired_until = !ended.is_empty();
-        if expired_until {
-            let _guard = lock_later();
-            let mut next_until = read_until(db, project_id, session_id);
-            let now = now_ms();
-            if let Some(map) = next_until.as_object_mut() {
-                map.retain(|id, at| !ended.contains(id) || at.as_i64().is_some_and(|at| at > now));
-            }
-            if write_until(db, project_id, session_id, &next_until).is_ok() {
-                wrote_session = true;
-            } else {
-                retry_needed = true;
-            }
-        }
         let dropped: HashSet<String> = session
             .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
             .and_then(Value::as_array)
@@ -431,11 +428,11 @@ pub(super) fn refresh_with_session(
             .filter(|id| !still.iter().any(|kept| kept == id))
             .map(str::to_string)
             .collect();
-        if !dropped.is_empty() {
-            if forget_later(state, db, project_id, session_id, &dropped, false).is_ok() {
-                wrote_session = true;
-            } else {
-                retry_needed = true;
+        if !ended.is_empty() || !dropped.is_empty() {
+            match prune_later(state, db, project_id, session_id, &ended, &dropped) {
+                Ok(true) => wrote_session = true,
+                Ok(false) => {}
+                Err(_) => retry_needed = true,
             }
         }
     }

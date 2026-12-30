@@ -285,7 +285,7 @@ async fn composio_call(
     call_id: Option<&str>,
     tool: String,
     arguments: Value,
-) -> Value {
+) -> (Value, Option<String>) {
     if composio::call_decision(&tool, &arguments) == ComposioDecision::Ask {
         let keys = composio::rule_tools(&tool, &arguments);
         let inputs = match arguments.get("tools") {
@@ -309,17 +309,17 @@ async fn composio_call(
         )
         .await;
         if let Permission::Refused(text) = permission {
-            return text_result(text, true);
+            return (text_result(text, true), None);
         }
     }
     let (paths, workspace) = (state.paths.clone(), session.workspace.clone());
     match blocking(move || composio::call_tool(&paths, &workspace, &tool, &arguments)).await {
-        Some(Ok(text)) => {
+        Some(Ok((text, remote_main))) => {
             let failed = text.starts_with("Error: ");
-            text_result(text, failed)
+            (text_result(text, failed), remote_main)
         }
-        Some(Err(error)) => text_result(error, true),
-        None => text_result("The call stopped unexpectedly.", true),
+        Some(Err(error)) => (text_result(error, true), None),
+        None => (text_result("The call stopped unexpectedly.", true), None),
     }
 }
 
@@ -512,27 +512,42 @@ pub(crate) async fn call(state: &Arc<AppState>, params: Map<String, Value>) -> V
         let (tool, arguments) = (tool.clone(), arguments.clone());
         blocking(move || super::super::space_apps::reach(&state, &session, &tool, &arguments)).await
     };
-    let reach = match reach {
-        Some(Reach::Answer(text, is_error)) => return text_result(text, is_error),
-        Some(reach) => reach,
+    let (answer, remote_main) = match reach {
+        Some(Reach::Answer(text, is_error)) => (text_result(text, is_error), None),
+        Some(reach) => {
+            if super::server_calls::is_server_tool(&tool) {
+                (
+                    super::server_calls::call(state, &session, call_id.as_deref(), tool, arguments)
+                        .await,
+                    None,
+                )
+            } else {
+                let (answer, remote_main) = match tool.strip_prefix(executor::TOOL_PREFIX) {
+                    Some(name) => (
+                        executor_call(
+                            state,
+                            &session,
+                            call_id.as_deref(),
+                            name.to_string(),
+                            arguments,
+                        )
+                        .await,
+                        None,
+                    ),
+                    None => {
+                        composio_call(state, &session, call_id.as_deref(), tool, arguments).await
+                    }
+                };
+                (reach.of(answer), remote_main)
+            }
+        }
         None => return text_result("The call stopped unexpectedly.", true),
     };
-    if super::server_calls::is_server_tool(&tool) {
-        return super::server_calls::call(state, &session, call_id.as_deref(), tool, arguments)
-            .await;
+    if !super::long_answer::needs_fitting(&answer, remote_main.as_deref()) {
+        return answer;
     }
-    let answer = match tool.strip_prefix(executor::TOOL_PREFIX) {
-        Some(name) => {
-            executor_call(
-                state,
-                &session,
-                call_id.as_deref(),
-                name.to_string(),
-                arguments,
-            )
-            .await
-        }
-        None => composio_call(state, &session, call_id.as_deref(), tool, arguments).await,
-    };
-    reach.of(answer)
+    let paths = state.paths.clone();
+    blocking(move || super::long_answer::fit(&paths, &session, answer, remote_main.as_deref()))
+        .await
+        .unwrap_or_else(|| text_result("The call stopped unexpectedly.", true))
 }

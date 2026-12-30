@@ -6,7 +6,12 @@
 use crate::domain::DomainStateError;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
-use std::{fs, io::Cursor, path::PathBuf, time::Duration};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 /// CDXC:Clipboard 2026-11-01 DECISION: User chose to shrink OpenCode images at send to about 7.5 MB raw, after the shared upload accepts up to 32 MiB.
 pub(crate) const OPENCODE_IMAGE_TARGET_BYTES: usize = 7_500_000;
@@ -84,10 +89,11 @@ pub(crate) fn safe_id(id: &str) -> bool {
 }
 
 pub(crate) fn state_directory() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::resume_lookup::home_dir().join(".local/state"))
-        .join("opencode")
+    state_directory_for(&crate::resume_lookup::home_dir())
+}
+
+pub(crate) fn state_directory_for(home: &Path) -> PathBuf {
+    ghostex_paths::xdg_dir_for_home(home, "XDG_STATE_HOME", ".local/state").join("opencode")
 }
 
 #[derive(Clone)]
@@ -99,7 +105,15 @@ pub(crate) struct Client {
 
 impl Client {
     pub(crate) fn discover() -> Result<Self, DomainStateError> {
-        let registration: Value = fs::read(state_directory().join("service.json"))
+        Self::discover_in(&state_directory())
+    }
+
+    pub(crate) fn discover_for_home(home: &Path) -> Result<Self, DomainStateError> {
+        Self::discover_in(&state_directory_for(home))
+    }
+
+    fn discover_in(state_dir: &Path) -> Result<Self, DomainStateError> {
+        let registration: Value = fs::read(state_dir.join("service.json"))
             .ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .ok_or_else(|| error("OpenCode's background service is unavailable. Start OpenCode and open a session."))?;
         let url = registration["url"]

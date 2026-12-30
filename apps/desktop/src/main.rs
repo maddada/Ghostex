@@ -22,6 +22,7 @@ mod cli_argument_forward;
 mod component_store;
 mod crash_report;
 mod data_url_image;
+mod downgrade_report;
 mod fold_motion;
 #[cfg(all(feature = "freeze-detector", unix))]
 mod freeze_detector;
@@ -65,6 +66,7 @@ mod terminal_osc_title;
 mod terminal_scrollbar_reveal;
 mod terminal_wheel;
 mod ui_fonts;
+mod whats_new;
 #[cfg(target_os = "windows")]
 mod windows_cli_link;
 #[cfg(target_os = "windows")]
@@ -74,6 +76,9 @@ mod windows_terminal_backend;
 mod windows_updater;
 #[cfg(any(target_os = "windows", test))]
 mod windows_url_scheme;
+
+#[cfg(test)]
+ghostex_paths::isolate_test_process!("ghostex-gpui");
 
 /// What every file of the app may use without naming it. The app's own parts are not in here on purpose: see the note on narrow imports in ai/local-start-performance.md.
 #[allow(unused_imports)]
@@ -263,6 +268,9 @@ fn main() {
     // Ghostex asking itself what macOS allows now (app/mac_permissions/read.rs): prints and ends.
     #[cfg(target_os = "macos")]
     crate::app::mac_permissions::answer_permission_probe_instead_of_app();
+    // Ghostex watching the Mac's clipboard for a remote screen (window/remote_screen/local_clipboard/mac.rs).
+    #[cfg(target_os = "macos")]
+    crate::app::window::remote_screen::run_mac_helper_instead_of_app();
     cap_malloc_arenas();
     support_logs::note_launch();
     #[cfg(unix)]

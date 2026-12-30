@@ -13,13 +13,15 @@
 //! tabs/cloud_boxes/cloud_logins.rs (the same token for boxes).
 use super::super::super::super::native_modal_kit::{hsla, tr_text};
 use super::super::super::fields::{
-    ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
-    settings_list_item, settings_open_row, settings_section, settings_sized_button, switch_control,
+    ListItemStatus, OpenRow, RowSpec, SizedButtonSize, SizedButtonVariant, keep_answer,
+    last_answer, setting_row, settings_list_item, settings_open_row, settings_section,
+    settings_sized_button, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::super::cloud_boxes::CLAUDE_TOKENS_URL;
-use super::data::Account;
+use super::client::PAGE;
+use super::data::{Account, date};
 use super::token_paste::{TOKEN_PASTE_TIMEOUT, TokenPaste};
 use super::widgets::account_text;
 use super::{AccountsTab, Pane};
@@ -39,6 +41,7 @@ const DESCRIPTION: &str = "One approval a year. It can stand in when the sign-in
 const NIGHT_COVER_HINT: &str =
     "When no other account can take its chats, they carry on with it until you sign in again.";
 const TITLE: &str = "One-year sign-in";
+const TOKENS: &str = "tokens";
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(30);
 /// While an approval or a computer's answer is awaited.
 const WATCH_EVERY: Duration = Duration::from_secs(2);
@@ -54,6 +57,10 @@ pub(crate) struct LongTokens {
     /// The computer whose accounts these are; `None` is this one.
     machine: Option<String>,
     tokens: Vec<LongToken>,
+    /// The tokens are gxserver's, now or the last time.
+    known: bool,
+    /// It answered since the page opened, or said why it can't.
+    answered: bool,
     read_at: Option<Instant>,
     /// Newest request; an older one's answer is dropped.
     asked: u64,
@@ -79,11 +86,7 @@ type Press = Box<dyn Fn(&mut AccountsTab, &mut Window, &mut Context<AccountsTab>
 
 pub(super) fn day(at: Option<&str>) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(at?).ok()?;
-    Some(
-        at.with_timezone(&chrono::Local)
-            .format("%-d %b %Y")
-            .to_string(),
-    )
+    Some(date(at.with_timezone(&chrono::Local), "%-d %b %Y"))
 }
 
 impl AccountsTab {
@@ -133,10 +136,17 @@ impl AccountsTab {
                         cx.notify();
                         return;
                     }
+                    page.long_tokens.answered = true;
                     match result {
                         Ok(value) => {
                             if let Ok(answer) = serde_json::from_value::<LongTokensResult>(value) {
+                                let mut kept = answer.long_tokens.clone();
+                                for token in &mut kept {
+                                    token.auth_url = None;
+                                }
+                                keep_answer(PAGE, machine.as_deref(), TOKENS, kept);
                                 page.long_tokens.tokens = answer.long_tokens;
+                                page.long_tokens.known = true;
                             }
                         }
                         // The form says it.
@@ -247,6 +257,12 @@ impl AccountsTab {
                 ..LongTokens::default()
             };
         }
+        if !self.long_tokens.known
+            && let Some(tokens) = last_answer(PAGE, self.long_tokens.machine.as_deref(), TOKENS)
+        {
+            self.long_tokens.tokens = tokens;
+            self.long_tokens.known = true;
+        }
         if self
             .long_tokens
             .paste
@@ -300,7 +316,8 @@ impl AccountsTab {
                 SharedString::from(format!("account-{id}-year")),
                 row(
                     detail.into(),
-                    day(year["endsAt"].as_str()).map(|ends| format!("Until {ends}")),
+                    day(year["endsAt"].as_str())
+                        .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)])),
                 ),
                 |page: &mut Self, _window, cx| page.open_year_overview(cx),
                 cx,
@@ -312,8 +329,28 @@ impl AccountsTab {
         {
             return Some(held_token_row(p, held));
         }
-        let token = self.long_token(account, cx)?;
-        let ends = day(token.ends_at.as_deref()).map(|ends| format!("Until {ends}"));
+        let token = self.long_token(account, cx);
+        let (known, drawn) = (self.long_tokens.known, format!("{id}:year"));
+        let reading = !known && !self.long_tokens.answered;
+        if reading {
+            self.sign_in_rows.insert(drawn.clone());
+        }
+        let Some(token) = token else {
+            // Its place while it is read, and for as long as the page is open.
+            let words = if reading {
+                "Reading…"
+            } else if !self.sign_in_rows.contains(&drawn) {
+                return None;
+            } else if known {
+                "Not set up"
+            } else {
+                "Couldn't read it"
+            };
+            let detail = div().child(tr_text(words)).into_any_element();
+            return Some(settings_list_item(p, None, None, TITLE, Some(detail), None));
+        };
+        let ends = day(token.ends_at.as_deref())
+            .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)]));
         let (detail, value) = match &token.state {
             LongTokenState::Ready if token.night_cover => {
                 ("It takes over when the sign-in ends.", ends)
@@ -450,21 +487,19 @@ impl AccountsTab {
                 "Token",
                 match (day(token.made_at.as_deref()), ends) {
                     (Some(made), Some(ends)) if token.boxes => {
-                        format!("Made {made}, ends {ends}. Cloud boxes use it too.")
+                        ghostex_i18n::tr_args("Made {made}, ends {ends}. Cloud boxes use it too.", &[("made", &made), ("ends", &ends)])
                     }
-                    (Some(made), Some(ends)) => format!("Made {made}, ends {ends}."),
+                    (Some(made), Some(ends)) => ghostex_i18n::tr_args("Made {made}, ends {ends}.", &[("made", &made), ("ends", &ends)]),
                     _ => {
                         let added = day(token.added_at.as_deref())
-                            .map(|day| format!("Added {day}. "))
+                            .map(|day| format!("{} ", ghostex_i18n::tr_args("Added {day}.", &[("day", &day)])))
                             .unwrap_or_default();
                         let boxes = if token.boxes {
-                            " Cloud boxes use it too."
+                            format!(" {}", ghostex_i18n::tr("Cloud boxes use it too."))
                         } else {
-                            ""
+                            String::new()
                         };
-                        format!(
-                            "{added}Ghostex doesn't know its end day, so it can't remind you.{boxes}"
-                        )
+                        format!("{added}{}{boxes}", ghostex_i18n::tr("Ghostex doesn't know its end day, so it can't remind you."))
                     }
                 },
             ),
@@ -634,7 +669,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (account, server) = (account.to_string(), computer.server_id.clone());
-        let mut spec = RowSpec::new(computer.name.clone());
+        let mut spec = RowSpec::named(computer.name.clone());
         if let Some(detail) = &computer.detail {
             spec = spec.hint(detail.clone());
         }
@@ -672,11 +707,17 @@ impl AccountsTab {
 fn held_token_row(p: &SettingsPalette, held: &Value) -> AnyElement {
     let from = held["from"].as_str();
     let detail = match (day(held["endsAt"].as_str()), from) {
-        (Some(ends), Some(from)) => {
-            format!("This computer uses the one from {from} until {ends}. Change it there.")
+        (Some(ends), Some(from)) => ghostex_i18n::tr_args(
+            "This computer uses the one from {from} until {ends}. Change it there.",
+            &[("from", &from), ("ends", &ends)],
+        ),
+        (None, Some(from)) => ghostex_i18n::tr_args(
+            "This computer uses the one from {from}. Change it there.",
+            &[("from", &from)],
+        ),
+        (Some(ends), None) => {
+            ghostex_i18n::tr_args("This computer uses it until {ends}.", &[("ends", &ends)])
         }
-        (None, Some(from)) => format!("This computer uses the one from {from}. Change it there."),
-        (Some(ends), None) => format!("This computer uses it until {ends}."),
         (None, None) => "This computer uses it.".to_string(),
     };
     settings_list_item(
@@ -687,7 +728,9 @@ fn held_token_row(p: &SettingsPalette, held: &Value) -> AnyElement {
         Some(
             div()
                 .child(format!(
-                    "{detail} claude.ai connectors and Remote Control don't work with it."
+                    "{} {}",
+                    ghostex_i18n::tr(&detail),
+                    ghostex_i18n::tr("claude.ai connectors and Remote Control don't work with it.")
                 ))
                 .into_any_element(),
         ),

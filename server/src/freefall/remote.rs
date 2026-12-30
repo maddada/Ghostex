@@ -451,13 +451,13 @@ pub(super) async fn handle_command(
     // Before the parameters are looked at, so a device that may not use the screen always gets the
     // same answer.
     if !FreefallCommandOp::action_allowed_without_screen_control(action) {
-        // CDXC:Freefall 2026-12-23 WHY: driving Freefall from a phone is controlling this computer's screen, so Allow remote screen covers it too. Stop, Turn off and the state stay reachable.
+        // CDXC:Freefall 2026-12-23 WHY: driving Freefall from a phone is controlling this computer's screen, so the Remote screen switch covers it too. Stop, Turn off and the state stay reachable.
         if matches!(caller, Principal::Device { .. })
             && !crate::remote_screen::remote_screen_enabled(&state.paths)
         {
             return Err(failure(
                 "remoteScreenOff",
-                "Turn on Allow remote screen on this computer to use Freefall from your phone.",
+                "Turn on “Show this screen on my other devices” in Settings > Devices on this computer to use Freefall from your phone.",
             ));
         }
         let paths = state.paths.clone();

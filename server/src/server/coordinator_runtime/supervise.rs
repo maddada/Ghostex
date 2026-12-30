@@ -50,6 +50,17 @@ pub(super) fn supervise(
     memory: &mut SupervisorMemory,
     threads: Vec<ThreadRecord>,
 ) -> TickOutput {
+    // One on its way to another computer hears nothing here; its threads wait as a closed one's do,
+    // and report there once it is open.
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return TickOutput::default();
+    };
+    let staying: Vec<_> = coordinator_keys
+        .iter()
+        .filter(|coordinator| !on_their_way.contains(&coordinator.key))
+        .cloned()
+        .collect();
+    let coordinator_keys = staying.as_slice();
     repair_empryo_coordinator_roles(state, db, repository, coordinator_keys, sessions, memory);
     probe_antigravity_coordinators(state, coordinator_keys, sessions);
     let unresolved_keys: HashSet<SessionKey> = threads
@@ -165,7 +176,8 @@ pub(super) fn supervise(
         let alive = *coordinator_alive
             .entry(coordinator_key.clone())
             .or_insert_with(|| {
-                !coordinators::is_session_retired_owner(db, &coordinator_key)
+                !on_their_way.contains(&coordinator_key)
+                    && !coordinators::is_session_retired_owner(db, &coordinator_key)
                     && sessions.get(&coordinator_key).is_some_and(|session| {
                         matches!(
                             effective_lifecycle_state(&session).as_str(),

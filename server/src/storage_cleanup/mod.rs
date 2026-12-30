@@ -13,7 +13,7 @@ mod sessions;
 mod worktrees;
 
 pub(crate) use backups::prune_backups;
-pub(crate) use caches::{prune_chat_mirrors, prune_command_actions};
+pub(crate) use caches::{prune_chat_mirrors, prune_command_actions, prune_connector_answers};
 pub use caches::{prune_visual_checks, visual_checks_dir};
 pub(crate) use files::{is_older, prune_tree, remove_file, Since, Tally, DAY};
 pub(crate) use images::prune_images;

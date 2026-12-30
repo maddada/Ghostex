@@ -501,7 +501,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "outcome": "Dismissed",
             "age": crate::transcript::message_time::age_label(now_ms, at),
             "at": at,
-            "readOnly": super::recent_answers::read_only(&[], ""),
+            "readOnly": super::recent_answers::read_only(&[], "", ""),
             "markUnread": super::relayed_approvals::dismiss_command(&card_key, false),
             "asker": asker,
         });
@@ -695,6 +695,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             inbox_undo::mark(row, &key);
         }
     }
+    crate::questions::box_answers::mark_rows(state, &mut rows);
     // Pings marked read keep their row and lose only their unread look (`inbox_pings`).
     super::inbox_pings::mark_read(state, &mut rows);
     // Soonest back first.
@@ -1455,6 +1456,7 @@ pub(in crate::extras) fn answered_ask_row(
         "readOnly": super::recent_answers::read_only(
             &super::recent_answers::labels_of(&ask["answers"]),
             text(ask, "answered"),
+            text(ask, "answerNote"),
         ),
         "tag": text(ask, "tag"),
         "item": text(item, "ref"),

@@ -44,9 +44,33 @@ pub(crate) fn run_zmx_interaction_command(
 }
 
 /// Whether a start may give the session a new token: its terminal is proven gone, and so is a
-/// Native chat's host, which can outlive it and still holds the token it has.
-fn nothing_runs(session_name: &str, alive: &Result<Option<&'static str>, ()>) -> bool {
-    matches!(alive, Ok(None)) && !super::endpoint::native_host_process_found(session_name)
+/// Native chat's host, which can outlive it and still holds the token it has. Processes that can't
+/// be read count as running: a new token would cut off a host that is still there.
+fn nothing_runs(alive: &Result<Option<&'static str>, ()>, host: Result<Option<u32>, ()>) -> bool {
+    matches!((alive, host), (Ok(None), Ok(None)))
+}
+
+/// How long after the first look [`proven_stopped`] looks again. On Linux and a Mac a start is
+/// answered before its terminal can be seen.
+const SECOND_LOOK_AFTER: Duration = Duration::from_secs(2);
+
+/// Whether neither the session's terminal nor its Native host runs: two looks inside its start
+/// gate, so no start is under way between them. A look that can't tell says no.
+///
+/// BLOCKING, for a session whose starts are refused already (`may_start` of
+/// [`run_zmx_start_command`]); without that it proves nothing about the next moment.
+pub(crate) fn proven_stopped(session_name: &str) -> bool {
+    let gate = zmx_start_gate(session_name);
+    let _start_guard = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    super::wait_for_pending_teardown(session_name);
+    let stopped = || {
+        matches!(super::session_daemon_alive_fallback(session_name), Ok(None))
+            && super::endpoint::native_host_runs(session_name) == Some(false)
+    };
+    stopped() && {
+        thread::sleep(SECOND_LOOK_AFTER);
+        stopped()
+    }
 }
 
 /// wmx's start waits up to 20 s for a slow first host (`START_READY_TIMEOUT` in
@@ -58,7 +82,8 @@ const ZMX_START_COMMAND_TIMEOUT_MS: u64 = 25_000;
 pub(crate) fn run_zmx_start_command(
     session_name: &str,
     _zmx_executable_path: &str,
-    script: impl FnOnce(bool) -> String,
+    may_start: impl FnOnce() -> ZmxEndpointResult<()>,
+    script: impl FnOnce(bool) -> ZmxEndpointResult<String>,
 ) -> ZmxEndpointResult<ZmxStartOutcome> {
     let gate = zmx_start_gate(session_name);
     let (_start_guard, _waited) = match gate.try_lock() {
@@ -73,7 +98,11 @@ pub(crate) fn run_zmx_start_command(
     if matches!(alive, Ok(Some(_))) {
         return Ok(zmx_start_observed_success());
     }
-    let script = script(nothing_runs(session_name, &alive));
+    may_start()?;
+    let script = script(nothing_runs(
+        &alive,
+        super::endpoint::native_host_process(session_name),
+    ))?;
     /*
     CDXC:Zmx 2026-09-01:
     Linux's start is a plain detached `zmx run`, so a zero exit means the
@@ -149,7 +178,8 @@ only hashed identity and runtime paths.
 pub(crate) fn run_zmx_start_command(
     session_name: &str,
     zmx_executable_path: &str,
-    script: impl FnOnce(bool) -> String,
+    may_start: impl FnOnce() -> ZmxEndpointResult<()>,
+    script: impl FnOnce(bool) -> ZmxEndpointResult<String>,
 ) -> ZmxEndpointResult<ZmxStartOutcome> {
     let gate = zmx_start_gate(session_name);
     let (_start_guard, waited) = match gate.try_lock() {
@@ -167,7 +197,11 @@ pub(crate) fn run_zmx_start_command(
     if matches!(alive, Ok(Some(_))) {
         return Ok(zmx_start_observed_success());
     }
-    let script = script(nothing_runs(session_name, &alive));
+    may_start()?;
+    let script = script(nothing_runs(
+        &alive,
+        super::endpoint::native_host_process(session_name),
+    ))?;
     let job = MacosZmxLaunchdJob::new(session_name)?;
     let foreground = script.contains(ZMX_DETACHED_RUN_ARGUMENTS)
         && current_zmx_supports_foreground(zmx_executable_path);
@@ -1119,5 +1153,23 @@ fn send_sigterm(child: &mut std::process::Child) {
     #[cfg(not(unix))]
     {
         let _ = child.kill();
+    }
+}
+
+#[cfg(test)]
+mod renewal_tests {
+    use super::nothing_runs;
+
+    /// A new token cuts off whatever still holds the earlier one, a Native host for good.
+    #[test]
+    fn a_session_gets_new_keys_only_when_all_of_it_is_known_to_be_gone() {
+        assert!(nothing_runs(&Ok(None), Ok(None)));
+        assert!(!nothing_runs(&Ok(None), Err(())), "the host can't be told");
+        assert!(
+            !nothing_runs(&Err(()), Ok(None)),
+            "the terminal can't be told"
+        );
+        assert!(!nothing_runs(&Ok(None), Ok(Some(7))));
+        assert!(!nothing_runs(&Ok(Some("process")), Ok(None)));
     }
 }

@@ -48,7 +48,8 @@ pub(crate) fn save(
     let now = chrono::Utc::now().timestamp_millis();
     let before = JoinedChat::of_session(session);
     let rows = history::settle(
-        super::current_part(session).map_err(internal)?,
+        super::current_part_with_pictures(session, crate::session_chat::DecodePictures::Save)
+            .map_err(internal)?,
         before.as_ref().map_or(0, |joined| joined.since),
         now,
     );

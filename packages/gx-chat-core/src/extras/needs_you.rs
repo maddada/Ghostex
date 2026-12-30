@@ -340,6 +340,7 @@ pub fn answered_rows(
                 "readOnly": super::recent_answers::read_only(
                     &super::recent_answers::labels_of(&item["answers"]),
                     text(item, "answer"),
+                    text(item, "answerNote"),
                 ),
             });
             if !text(item, "command").is_empty() {

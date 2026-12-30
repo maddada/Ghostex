@@ -149,6 +149,18 @@ impl SessionAccounts {
                 progress,
             });
         }
+        if select {
+            steps.push(AccountMenuStep::Switching {
+                session: session.clone(),
+                over: false,
+                failed: None,
+            });
+            steps.push(AccountMenuStep::Publish {
+                owner_id: command.session_id.clone(),
+                items: Vec::new(),
+                close: true,
+            });
+        }
         steps.push(AccountMenuStep::Request(AccountsRequest {
             target: match &session.machine {
                 MachineId::Local => AccountsTarget::Local,
@@ -186,18 +198,18 @@ impl SessionAccounts {
                 progress: None,
             });
         }
+        if pending.command.action == "select" {
+            steps.push(AccountMenuStep::Switching {
+                session: pending.session,
+                over: true,
+                failed: result.err(),
+            });
+            return (steps, false);
+        }
         if pending.generation != self.generation {
             return (steps, true);
         }
         let items = match &result {
-            Ok(_) if pending.command.action == "select" => {
-                steps.push(AccountMenuStep::Publish {
-                    owner_id: session_id,
-                    items: Vec::new(),
-                    close: true,
-                });
-                return (steps, false);
-            }
             Ok(data) => session_account_page(&session_id, data, working, hide_account_emails),
             Err(error) => session_error_page(&session_id, error, hide_account_emails),
         };

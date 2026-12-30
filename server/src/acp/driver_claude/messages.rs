@@ -152,20 +152,32 @@ pub(super) fn claude_tool_kind(tool_name: &str) -> &'static str {
 }
 
 /// Whether a read Claude flagged for being outside the project names only files Ghostex itself
-/// gave this chat: its attachment folders, and what the chat's coordinator handed it.
+/// gave this chat: its attachment folders, this chat's own saved connector-answers folder, and
+/// what the chat's coordinator handed it.
 ///
 /// A handed path is compared as gxserver stored it, already resolved when it was handed: a
 /// folder that has since moved, or been replaced by a link to another place, simply stops
 /// matching, because the read is resolved through that link and lands elsewhere. `cache` keeps
 /// gxserver's answer for a few seconds, so a run of reads asks once.
 pub(super) fn handed_read(
+    tool_name: &str,
     input: &Value,
     cwd: &Path,
     endpoint: Option<&GxserverEndpoint>,
     cache: &mut Option<(Instant, Vec<(PathBuf, bool)>)>,
 ) -> bool {
-    let mut folders = super::allowed_acp_image_dirs(&crate::paths::get_gxserver_paths(None));
-    if read_stays_inside(input, cwd, &folders, &[]) {
+    let paths = crate::paths::get_gxserver_paths(None);
+    let mut folders = super::allowed_acp_image_dirs(&paths);
+    if let Some(endpoint) = endpoint {
+        if let Some(dir) = crate::connectors::connector_answers_dir_if_present(
+            &paths,
+            &endpoint.project_id,
+            &endpoint.session_id,
+        ) {
+            folders.push(dir);
+        }
+    }
+    if read_stays_inside(tool_name, input, cwd, &folders, &[]) {
         return true;
     }
     let Some(endpoint) = endpoint else {
@@ -182,7 +194,7 @@ pub(super) fn handed_read(
                 files.push(path.clone());
             }
         }
-        read_stays_inside(input, cwd, &folders, &files)
+        read_stays_inside(tool_name, input, cwd, &folders, &files)
     };
     if let Some((at, grants)) = cache.as_ref() {
         if at.elapsed() < HANDED_READS_CACHE {
@@ -239,26 +251,6 @@ fn sibling_git_worktree_roots(cwd: &Path) -> Vec<PathBuf> {
         }
     }
     roots
-}
-
-/// Whether a Glob pattern tries to escape the base directory via an absolute path, home tilde,
-/// Windows drive prefix, parent-directory `..` segment, or brace-expanded escape.
-fn glob_pattern_escapes_base(pat: &str) -> bool {
-    if pat != pat.trim()
-        || Path::new(pat).is_absolute()
-        || pat.starts_with(['/', '\\', '~'])
-        || pat.as_bytes().get(1) == Some(&b':')
-    {
-        return true;
-    }
-    if pat
-        .split(['{', '}', ','])
-        .any(|branch| branch.starts_with(['/', '\\', '~']) || Path::new(branch).is_absolute())
-    {
-        return true;
-    }
-    pat.split(['/', '\\', '{', '}', ','])
-        .any(|seg| seg == ".." || seg.starts_with('~') || seg.as_bytes().get(1) == Some(&b':'))
 }
 
 /// Whether a read-only tool call on a `--read-only` thread reads only allowed workspace paths:

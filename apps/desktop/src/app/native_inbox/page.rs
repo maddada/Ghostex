@@ -172,6 +172,7 @@ impl InboxPage {
             }
         })
         .detach();
+        crate::app::gx_store::watch_inbox_page(app.clone(), cx);
         Self {
             app,
             focus: cx.focus_handle(),

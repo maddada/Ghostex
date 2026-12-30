@@ -1,15 +1,18 @@
 //! The rows of the page's groups: an icon, a name, a quiet line under it that starts with a status
 //! dot and wraps, and at the right a price and the buttons.
 use super::super::super::fields::{
-    LIST_ITEM_DOT, ListItemStatus, description_info_button, settings_icon,
-    settings_list_item_wrapped_with_icon,
+    LIST_ITEM_DOT, ListItemStatus, Off, RoomSide, description_info_button, locked_cover, room_for,
+    settings_icon, settings_list_item_wrapped_with_icon, skeleton, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::agents::logos::agent_logo;
-use crate::app::window::native_modal_kit::tr_text;
+use super::CloudBoxesTab;
+use crate::app::window::native_modal_kit::ui_focus_ring_inset;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ElementId, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, StyledText, div, px,
+    AnyElement, Context, Div, ElementId, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -20,6 +23,8 @@ pub(super) struct Line {
     pub(super) facts: Vec<String>,
     /// The last fact, in the text's full colour: what it cost.
     pub(super) strong: Option<String>,
+    /// It isn't known yet: a skeleton of this, what will most likely stand here.
+    pub(super) to_come: Option<String>,
 }
 
 impl Line {
@@ -28,12 +33,29 @@ impl Line {
             dot,
             facts: vec![text.into()],
             strong: None,
+            to_come: None,
+        }
+    }
+
+    /// A line that isn't known yet and will most likely be `likely`.
+    pub(super) fn to_come(likely: String) -> Self {
+        Self {
+            dot: ListItemStatus::Neutral,
+            facts: Vec::new(),
+            strong: None,
+            to_come: Some(likely),
         }
     }
 
     fn render(self, p: &SettingsPalette) -> AnyElement {
+        let dot = if self.to_come.is_some() {
+            Hsla::from(p.foreground_alpha(0.07))
+        } else {
+            Hsla::from(self.dot.dot_color(p))
+        };
         let mut text = (self.facts.into_iter())
             .filter(|fact| !fact.is_empty())
+            .map(|fact| ghostex_i18n::tr(&fact).to_string())
             .collect::<Vec<_>>()
             .join(" · ");
         let highlight = self.strong.map(|strong| {
@@ -48,6 +70,10 @@ impl Line {
             };
             (start..text.len(), style)
         });
+        let text = match self.to_come {
+            Some(likely) => words_to_come(p, likely),
+            None => (StyledText::new(text).with_highlights(highlight)).into_any_element(),
+        };
         h_flex()
             .w_full()
             .items_start()
@@ -59,15 +85,9 @@ impl Line {
                     .mt(px(6.0))
                     .size(px(LIST_ITEM_DOT))
                     .rounded_full()
-                    .bg(Hsla::from(self.dot.dot_color(p))),
+                    .bg(dot),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .child(StyledText::new(text).with_highlights(highlight)),
-            )
+            .child(div().flex_1().min_w_0().whitespace_normal().child(text))
             .into_any_element()
     }
 }
@@ -128,23 +148,80 @@ impl Row<'_> {
     }
 }
 
-/// The row that says what could not be read, above what is known.
-pub(super) fn failed_row(
-    p: &SettingsPalette,
-    id: &str,
-    icon: &'static str,
-    title: &'static str,
-    error: String,
-) -> AnyElement {
-    Row {
-        id,
-        icon: RowIcon::Plain(icon),
-        title: tr_text(title).into_any_element(),
-        info: None,
-        line: Line::new(ListItemStatus::Warning, error),
-        controls: Vec::new(),
+/// `text` with the room of `other`, when there is one, also where that takes more lines.
+pub(super) fn in_room_of(text: impl IntoElement, other: Option<String>) -> AnyElement {
+    let line = |text: AnyElement| {
+        div()
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .child(text)
+            .into_any_element()
+    };
+    let text = line(text.into_any_element());
+    match other {
+        Some(other) => {
+            let other = line(other.into_any_element());
+            room_for(RoomSide::Start, Some(text), vec![other]).into_any_element()
+        }
+        None => text,
     }
-    .render(p)
+}
+
+/// Words that are still to come: a quiet block as wide and as high as `likely` is in their place.
+pub(super) fn words_to_come(p: &SettingsPalette, likely: impl Into<SharedString>) -> AnyElement {
+    let words = div().min_w_0().child(likely.into());
+    h_flex()
+        .w_full()
+        .child(skeleton(p, words))
+        .into_any_element()
+}
+
+/// Beside a heading whose rows are from before, because they couldn't be read again.
+pub(super) fn stale_note(p: &SettingsPalette, id: &'static str, why: String) -> AnyElement {
+    div()
+        .id(id)
+        .text_size(px(13.0))
+        .line_height(px(18.85))
+        .text_color(Hsla::from(p.muted))
+        .child(ghostex_i18n::tr("Last check failed"))
+        .tooltip(tooltip_text(why))
+        .into_any_element()
+}
+
+/// Reads everything again after a failed check: words, no higher than the heading they stand in, so
+/// nothing under it moves when they come.
+pub(super) fn try_again_words(
+    p: &SettingsPalette,
+    id: &'static str,
+    cx: &mut Context<CloudBoxesTab>,
+) -> AnyElement {
+    let words = ghostex_i18n::tr("Try Again");
+    let ring = ui_focus_ring_inset(p.ring);
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(words)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |this| this.rounded(px(4.0)).shadow(ring))
+        .text_size(px(13.0))
+        .line_height(px(18.85))
+        .text_color(Hsla::from(p.foreground))
+        .underline()
+        .cursor_pointer()
+        .child(words)
+        .on_click(cx.listener(|page, _, _, cx| page.refresh_all(cx)))
+        .into_any_element()
+}
+
+/// Controls filled from what an earlier visit knew: to look at until this visit has read it.
+pub(super) fn only_shown(controls: Div, off: Off) -> Div {
+    controls
+        .when(off.dimmed(), |controls| controls.opacity(0.5))
+        .when(off.locked(), |controls| {
+            controls.relative().child(locked_cover())
+        })
 }
 
 fn row_group(id: &str) -> SharedString {
@@ -171,7 +248,7 @@ pub(super) fn plain_title(text: impl Into<SharedString>) -> AnyElement {
     div()
         .min_w_0()
         .truncate()
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 

@@ -18,7 +18,7 @@ use crate::app::window::toast::{
 #[derive(Default)]
 pub(crate) struct WebToasts {
     toasts: Vec<GpuiAppToast>,
-    view: Option<Entity<GpuiAppToastWindow>>,
+    pub(super) view: Option<Entity<GpuiAppToastWindow>>,
     id_counter: u64,
     epoch: u64,
 }
@@ -42,9 +42,39 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut Context<Self>,
     ) {
-        let toasts = &mut self.web_host.toasts;
-        toasts.id_counter = toasts.id_counter.wrapping_add(1);
-        let id = format!("gpui-app-toast-{}", toasts.id_counter);
+        self.raise_gpui_workspace_action_toast(None, level, title, description, cx);
+    }
+
+    /// The desktop's twin (modals/modal_messages_and_toasts.rs): it takes the place of the toast
+    /// that says `words` already.
+    pub(crate) fn dispatch_gpui_workspace_action_toast_once(
+        &mut self,
+        words: &str,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut shown = self.web_host.toasts.toasts.iter();
+        let same =
+            shown.find(|toast| toast.title == words || toast.description.as_deref() == Some(words));
+        let id = same.map(|toast| toast.id.clone());
+        self.raise_gpui_workspace_action_toast(id, level, title, description, cx);
+    }
+
+    fn raise_gpui_workspace_action_toast(
+        &mut self,
+        id: Option<String>,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = id.unwrap_or_else(|| {
+            let toasts = &mut self.web_host.toasts;
+            toasts.id_counter = toasts.id_counter.wrapping_add(1);
+            format!("gpui-app-toast-{}", toasts.id_counter)
+        });
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id,
@@ -120,6 +150,14 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+    }
+
+    /// The web build shows no "Closed" notice, so there is none to take back.
+    pub(crate) fn sidebar_undo_drop_close(
+        &mut self,
+        _session: &ghostex_gx_core::SessionKey,
+        _cx: &mut Context<Self>,
+    ) {
     }
 
     /// The web build records no Undo of its own for list actions.
@@ -349,12 +387,13 @@ impl GhostexGpuiApp {
         }
         let state = &mut self.web_host.toasts;
         GpuiAppToastWindow::sync_view(&mut state.view, state.toasts.clone(), cx);
+        self.hand_toasts_to_settings(self.web_host.toasts.view.clone(), cx);
     }
 
     /// The page's toasts above the controls of the chat they came from or the open chat, or at
     /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them).
     pub(crate) fn render_web_toasts(&self) -> Option<AnyElement> {
-        let view = self.web_host.toasts.view.clone()?;
+        let view = self.toasts_for_main_window(&self.web_host.toasts.view)?;
         let mut chats = Vec::new();
         if let Some(open) = self.web_visible_session()
             && let Some((_, chat)) = self.native_chats.get(open)

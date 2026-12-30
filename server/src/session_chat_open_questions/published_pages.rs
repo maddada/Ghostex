@@ -259,8 +259,9 @@ pub(crate) fn read_published_page_ids(
     read_id_list(db, project_id, session_id, PUBLISHED_KEY)
 }
 
-/// A page that came with its chat from another computer (joined_chat/open_asks.rs). Its person was
-/// told about it there, so it is listed here without another notification.
+/// A page that came from another chat of its person: with the chat from another computer
+/// (joined_chat/open_asks.rs), or from the coordinator before this one (coordinators/import.rs).
+/// They were told about it there, so it is listed here without another notification.
 pub(crate) fn note_moved_in_page(
     state: &AppState,
     db: &rusqlite::Connection,

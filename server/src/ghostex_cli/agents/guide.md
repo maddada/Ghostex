@@ -70,10 +70,10 @@ Only if the user says "use ghostex leads command": `ghostex agents guide leads`.
 
 When the user has connected another computer, you can start, message and read
 sessions there, and its agents can do the same here. `ghostex computers` lists
-the connected computers. It needs the computer connected in Settings > Devices >
-Saved computers (on either side) with its Agent access switch on, and Ghostex
-10.44 or later on both computers. A computer with Agent access off refuses with
-a plain error: tell the user, who turns it on in that computer's Edit dialog.
+the connected computers. It needs the computer connected in Settings > Devices
+(on either side) with Agents can use it on, and Ghostex 10.44 or later on both
+computers. A computer with that switch off refuses with a plain error: tell the
+user, who clicks the computer in Settings > Devices and turns it on.
 
 ```bash
 ghostex computers                                   # which computers are connected

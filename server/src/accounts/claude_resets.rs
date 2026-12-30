@@ -27,13 +27,7 @@ pub(crate) struct ClaudeSlot {
 /// as cswap does), `~/.claude-swap-backup` elsewhere.
 pub(crate) fn swap_root(home: &Path) -> PathBuf {
     if cfg!(target_os = "linux") {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .map(|p| match p.strip_prefix("~") {
-                Ok(rest) => home.join(rest),
-                Err(_) => p,
-            })
-            .filter(|p| p.is_absolute())
+        ghostex_paths::env_dir_for_home_expanding_tilde(home, "XDG_DATA_HOME")
             .unwrap_or_else(|| home.join(".local/share"))
             .join("claude-swap")
     } else {
@@ -381,6 +375,38 @@ fn request<B>(
         .config()
         .timeout_global(Some(Duration::from_secs(25)))
         .build()
+}
+
+pub(super) enum Whose {
+    This,
+    Another,
+    /// Claude doesn't take the login any more.
+    Refused,
+    NoAnswer,
+}
+
+/// Asks Claude whether `login` is one of the account `email` of `organization`.
+pub(super) fn whose(login: &str, email: &str, organization: &str) -> Whose {
+    let login: Value = serde_json::from_str(login).unwrap_or_default();
+    let token = login["claudeAiOauth"]["accessToken"]
+        .as_str()
+        .unwrap_or_default();
+    let answer = request(ureq::Agent::get, "/api/oauth/profile", token).call();
+    let profile: Value = match answer {
+        Ok(response) => crate::http_agent::read_json(response).unwrap_or_default(),
+        Err(ureq::Error::StatusCode(401)) => return Whose::Refused,
+        Err(_) => return Whose::NoAnswer,
+    };
+    let Some(told) = profile["account"]["email"].as_str() else {
+        return Whose::NoAnswer;
+    };
+    let same_organization =
+        profile["organization"]["uuid"].as_str().unwrap_or_default() == organization;
+    if told.eq_ignore_ascii_case(email) && same_organization {
+        Whose::This
+    } else {
+        Whose::Another
+    }
 }
 
 /// What the reset panel shows for one Claude account: `None` when Anthropic reports no reset program for the plan.

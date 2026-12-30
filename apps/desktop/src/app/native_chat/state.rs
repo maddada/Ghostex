@@ -354,6 +354,8 @@ pub(crate) struct NativeChatView {
     pub(super) maximized_opening: bool,
     /// True while this session's pane is off screen: its modal windows stay closed, and the state behind them waits for the pane to come back.
     pub(super) pane_hidden: bool,
+    /// It shows as a small picture in Flow's overview: its windows stay closed as in a hidden pane, but what it says is still drawn.
+    pub(crate) pictured: bool,
     /// Its document stands still (`set_document_paused`).
     pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
@@ -874,6 +876,12 @@ impl NativeChatView {
             }
             crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
         }
+        if config.page_box.is_none() {
+            let chat = cx.weak_entity();
+            for action in crate::app::gx_store::inbox_chat_opened(config, chat, cx) {
+                runtime.call("action", vec![action]);
+            }
+        }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
                 wake_pending.store(false, std::sync::atomic::Ordering::Release);
@@ -1095,6 +1103,7 @@ impl NativeChatView {
             maximized_wanted: false,
             maximized_opening: false,
             pane_hidden: false,
+            pictured: false,
             document_paused: false,
             main_window: None,
             drawn_native_view: None,
@@ -1326,7 +1335,7 @@ impl NativeChatView {
     }
 
     /// For who had the chat painted into a picture, which takes no input.
-    #[cfg_attr(any(ghostex_web, not(target_os = "macos")), allow(dead_code))]
+    #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn set_composer_painted_focused(&self, focused: bool) {
         self.composer_painted_focused.set(focused);
     }
@@ -2187,9 +2196,10 @@ impl NativeChatView {
                     || drawn["secretRequests"] != self.snapshot["secretRequests"]));
         if board_changed {
             self.note_work_button(cx);
-            if self.board.docked {
-                gpui::App::notify(cx, self.board_dock_host.entity_id());
-            }
+        }
+        // The docked panel lists the Inbox too.
+        if (board_changed || dock_changed) && self.board.docked {
+            gpui::App::notify(cx, self.board_dock_host.entity_id());
         }
         if saw_drained
             && (dock_changed || self.snapshot["workDock"].is_object())
@@ -2228,6 +2238,9 @@ impl NativeChatView {
     }
 
     fn notify_if_shown_immediate(&mut self, cx: &mut Context<Self>) {
+        if self.pictured {
+            return self.notify_if_shown(cx);
+        }
         if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
             return;
         }
@@ -2247,16 +2260,24 @@ impl NativeChatView {
     /// Elapsed time since a draw cannot tell whether a pane is hidden: an idle visible chat stopped painting model results after one second until a hover redrew it. Use the pane's existing visibility state. Claude's first-run cards on a new Windows install stayed blank the same way.
     fn notify_if_shown(&mut self, cx: &mut Context<Self>) {
         const NOTIFY_MIN_INTERVAL: Duration = Duration::from_millis(50);
-        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+        /// Each one lays the whole chat out again for its picture.
+        const PICTURED_MIN_INTERVAL: Duration = Duration::from_millis(250);
+        let hidden = self.pane_hidden && !self.pictured;
+        if self.option_menu.is_none() && (hidden || self.last_render.is_none()) {
             return;
         }
+        let min_interval = if self.pictured {
+            PICTURED_MIN_INTERVAL
+        } else {
+            NOTIFY_MIN_INTERVAL
+        };
         let now = web_time::Instant::now();
         if let Some(at) = self.last_notified
-            && now.duration_since(at) < NOTIFY_MIN_INTERVAL
+            && now.duration_since(at) < min_interval
         {
             if !self.notify_scheduled {
                 self.notify_scheduled = true;
-                let wait = NOTIFY_MIN_INTERVAL - now.duration_since(at);
+                let wait = min_interval - now.duration_since(at);
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(wait).await;
                     let _ = this.update(cx, |this, cx| {
@@ -2406,6 +2427,16 @@ impl NativeChatView {
                 Some("broker") => cx.emit(NativeChatEvent::Broker(request.clone())),
                 Some("composerClearExpected") => {
                     if request["params"]["text"].as_str() == Some(self.draft.as_str()) { self.replace_draft("",false,false,cx); }
+                }
+                // A tapped answer goes into the chat box, or what stood there comes back
+                // (gx-chat-core `questions/box_answers.rs`).
+                Some("composerSwapExpected") => {
+                    let placed = request["params"]["expected"].as_str() == Some(self.draft.as_str());
+                    if placed {
+                        let content = request["params"]["content"].as_str().unwrap_or_default();
+                        self.replace_draft(content,false,false,cx);
+                    }
+                    self.invoke(json!({"type":"boxAnswersPlaced","placed":placed,"text":self.draft}),cx);
                 }
                 Some("returnedPrompt") => self.invoke(json!({"type":"applyReturned","text":request["params"]["text"],"current":self.draft}),cx),
                 Some("composerInit") => {
@@ -2658,13 +2689,17 @@ impl NativeChatView {
         let diagnostic_session = format!("{}:{}", config.project_id, config.session_id);
         params.insert("projectId".into(), config.project_id.into());
         params.insert("sessionId".into(), config.session_id.into());
+        let before_message = params
+            .remove(crate::app::gx_chat::SAVE_BEFORE_MESSAGE)
+            .is_some();
         let params = Value::Object(params);
         let id = request["id"].clone();
         // A message's own call to gxserver: when it left after Enter and how long it took go in
         // the send log (send_watch.rs).
         let delivery_call = matches!(method, "sendSessionChatMessage" | "queueSessionChatPrompt")
             .then(|| (self.since_last_send_ms(), web_time::Instant::now()));
-        let task = cx.background_executor().spawn(async move {
+        let started_as = endpoint.clone();
+        let call = async move {
             let remote_unconnected = config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
                 && config.remote.is_none();
             if import_attachments {
@@ -2711,7 +2746,8 @@ impl NativeChatView {
                 }
             };
             super::rpc::request(remote, &endpoint, &params).await
-        });
+        };
+        let task = super::rpc::start(&started_as, before_message, cx.background_executor(), call);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

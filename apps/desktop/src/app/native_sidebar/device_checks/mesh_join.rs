@@ -7,7 +7,10 @@
 //! or the card that names it (main_card.rs). gxserver also adds saved computers on its own word
 //! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
 //! never count: they are on the card, or wait in Settings › Devices.
-use super::mesh::{Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, look};
+use super::mesh::{
+    Ask, Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, comes_back,
+    denied_there, look, nobody_approved,
+};
 use super::mesh_easy::is_setting_up;
 use super::mesh_saved::{
     DIFFERENT, Others, TOOK_OUT, came_by_itself, connected_at, known_here, last_clicked,
@@ -16,8 +19,9 @@ use super::*;
 use crate::app::{
     model::GpuiRemoteGxserverRequestTarget,
     owner_security::{
-        mesh_sign::{MeshNote, Wanted, change_mesh_note},
-        re_added,
+        HeldBack, held_back,
+        mesh_sign::{MeshNote, Wanted, change_mesh_note, mesh_note},
+        own_ask_words, re_added, read_own_ask,
     },
     window::EasyPick,
 };
@@ -58,6 +62,14 @@ fn take_approved(key: &str) -> Option<Instant> {
     approved.retain(|(_, at)| at.elapsed() < CONNECTS_WITHIN);
     let found = approved.iter().position(|(known, _)| known == key)?;
     Some(approved.remove(found).1)
+}
+
+/// The pairings with these keys end, and so does an Approve they didn't use yet.
+pub(super) fn forget_approved<'a>(keys: impl Iterator<Item = &'a str>) {
+    let mut approved = APPROVED.lock().unwrap_or_else(|e| e.into_inner());
+    for key in keys {
+        approved.retain(|(known, _)| known != key);
+    }
 }
 
 /// Held while a click on that switch is noted.
@@ -105,7 +117,7 @@ impl GhostexGpuiApp {
         targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
         cx: &mut Context<Self>,
     ) {
-        Self::finish_joins(targets, true, cx);
+        Self::finish_joins(targets, true, vec![], cx);
     }
 
     /// `target`'s computer just let this app in: what waited for that is finished now, not at the
@@ -130,10 +142,12 @@ impl GhostexGpuiApp {
     }
 
     /// Brings in the wanted computers that are connected. Only a click's own round
-    /// (`background` off) may put an ask on that computer.
+    /// (`background` off) may put an ask on that computer, and not on the servers in `unanswered`:
+    /// their ask ended without an answer since that click.
     pub(super) fn finish_joins(
         targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
         background: bool,
+        unanswered: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         static ONE_AT_A_TIME: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
@@ -146,7 +160,13 @@ impl GhostexGpuiApp {
             });
             let note = note.await.unwrap_or_default();
             let mut joined: Vec<Joined> = vec![];
+            // What the page said of one that gave no answer, and that is there now.
+            let mut outdated: Vec<String> = vec![];
+            // What went wrong without a click and stands in the computer's own row.
+            let mut in_its_row: Vec<String> = vec![];
             let mut others: Option<Others> = None;
+            // Over which connections, once one of `targets` was replaced.
+            let mut reached: Option<Vec<(String, GpuiRemoteGxserverRequestTarget)>> = None;
             let mut soon = false;
             // While Connect a computer is open its switch can still be turned back.
             let may_turn = this.update(cx, |app, _| !background || !app.main_card.easy.open);
@@ -174,43 +194,94 @@ impl GhostexGpuiApp {
                 let Some((server, target)) = targets.iter().find(its_own).cloned() else {
                     continue;
                 };
-                let new = Candidate {
+                if unanswered.contains(&want.server) {
+                    joined.push(Joined {
+                        done: Err(nobody_approved(&want.name)),
+                        server: want.server,
+                        machine: target.machine_id,
+                    });
+                    continue;
+                }
+                let port = target.local_port;
+                let mut new = Candidate {
                     server: want.server.clone(),
                     machine: target.machine_id.clone(),
                     name: want.name.clone(),
                     target: Some(target),
                 };
-                let done = async {
-                    if server != want.server {
-                        return Err(DIFFERENT.to_owned());
-                    }
-                    let shown = look(&executor, background).await?;
-                    let change = Change::new(shown.clone(), &executor, background).await?;
-                    if !change.is_wanted(&want).await? {
-                        return Ok(Came::No);
-                    }
-                    if want.on && !want.picked {
-                        if others.is_none() {
-                            others = Some(Others::ask(&executor, &targets).await);
+                let mut again = !background;
+                let done = loop {
+                    let done = async {
+                        if server != want.server {
+                            return Err(DIFFERENT.to_owned());
                         }
-                        let others = others.as_ref().expect("asked above");
-                        // Taken out elsewhere, or since the click.
-                        if others.took_out(&server) {
+                        let shown = look(&executor, background).await?;
+                        let change = Change::new(shown.clone(), &executor, background).await?;
+                        if !change.is_wanted(&want).await? {
+                            return Ok(Came::No);
+                        }
+                        if want.on && !want.picked {
+                            if others.is_none() {
+                                let over = reached.as_ref().unwrap_or(&targets);
+                                others = Some(Others::ask(&executor, over).await);
+                            }
+                            let others = others.as_ref().expect("asked above");
+                            // Taken out elsewhere, or since the click.
+                            if others.took_out(&server) {
+                                change.forget(&want).await?;
+                                return Err(TOOK_OUT.to_owned());
+                            }
+                            want.on = others.starts_on(&shown, &server);
+                        }
+                        let came = change.add(&new, &want).await?;
+                        if matches!(came, Came::Asks(..)) {
                             change.forget(&want).await?;
-                            return Err(TOOK_OUT.to_owned());
                         }
-                        want.on = others.starts_on(&shown, &server);
+                        Ok(came)
                     }
-                    let came = change.add(&new, &want).await?;
-                    if matches!(came, Came::Asks(..)) {
-                        change.forget(&want).await?;
+                    .await;
+                    // One that was just added can connect twice in a row, and the click's question
+                    // then went to the connection that is gone. It is still that click: an ask that
+                    // is there by now is read, not made again.
+                    if !again || !matches!(&done, Err(error) if *error == comes_back(&new.name)) {
+                        break done;
                     }
-                    Ok(came)
+                    again = false;
+                    let now = this.update(cx, |app, _| app.collect_pair_remote_targets());
+                    let now = now.unwrap_or_default();
+                    let moved = now.iter().find(|(id, target)| {
+                        *id == server
+                            && target.machine_id == new.machine
+                            && target.local_port != port
+                    });
+                    let Some((_, target)) = moved else {
+                        break done;
+                    };
+                    new.target = Some(target.clone());
+                    // The new one may be the only one that knows it was taken out, and it had no
+                    // answer over the connection that is gone.
+                    (others, reached) = (None, Some(now));
+                    // As the try that broke off left it.
+                    let note = executor.spawn(async { mesh_note() }).await;
+                    let mut kept = note.into_iter().flat_map(|note| note.wanted);
+                    if let Some(kept) = kept.find(|kept| kept.same(&want)) {
+                        want = kept;
+                    }
+                };
+                let there = |target: &GpuiRemoteGxserverRequestTarget| {
+                    held_back(target) == Some(HeldBack::NotAsked)
+                };
+                if background && new.target.as_ref().is_some_and(there) {
+                    outdated.push(comes_back(&new.name));
                 }
-                .await;
                 // The group it is taken into has to hear of the off right after.
                 soon |= matches!(done, Ok(Came::TheyDo)) && note.easy == Some(false);
                 if let Err(error) = &done {
+                    let waits = |target| held_back(target).is_some();
+                    let away = *error == comes_back(&new.name);
+                    if background && (away || new.target.as_ref().is_some_and(waits)) {
+                        in_its_row.push(error.clone());
+                    }
                     log::warn!("could not finish bringing a computer in: {error}");
                     soon |= is_setting_up(error, &new.name);
                 }
@@ -249,12 +320,17 @@ impl GhostexGpuiApp {
                         off.extend(went_off.iter().cloned());
                     }
                 }
+                if joined.iter().any(|j| matches!(j.done, Ok(Came::In(_)))) {
+                    // "Removed …" may be about the one that is back now.
+                    app.native_sidebar.checks.notice = None;
+                    app.recheck_remote_after_pairing(cx);
+                }
                 if let Ok(answer) = &answer {
                     app.connect_window_easy(answer.easy_pick(), cx);
                 }
                 let panel = &mut app.native_sidebar.checks.mesh;
                 if let Ok(answer) = answer {
-                    panel.shown = Some(answer);
+                    panel.show(answer);
                 }
                 // It stays wanted when it fails, and the page says why.
                 let quiet = crate::app::owner_security::NOT_OWNER_IN_BACKGROUND;
@@ -262,9 +338,15 @@ impl GhostexGpuiApp {
                 match errors.next() {
                     // Not signed in yet, here or there: the next round, or a click, does it.
                     Some(error)
-                        if background && (error == quiet || error.starts_with(NOT_OWNER)) => {}
+                        if background && (error == quiet || error.starts_with(NOT_OWNER)) =>
+                    {
+                        if outdated.contains(&panel.notice) {
+                            panel.notice_is_over();
+                        }
+                    }
+                    Some(error) if in_its_row.contains(error) => {}
                     Some(error) => panel.notice = error.clone(),
-                    None if !joined.is_empty() => panel.notice.clear(),
+                    None if !joined.is_empty() => panel.notice_is_over(),
                     None => {}
                 }
                 app.connect_window_joined(&joined, cx);
@@ -295,6 +377,46 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// Reads the asks that wait on other computers, so a row says when one got a no.
+    pub(super) async fn read_waiting_asks(this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp) {
+        let waits =
+            |target: &GpuiRemoteGxserverRequestTarget| held_back(target) == Some(HeldBack::Waiting);
+        let targets = this.update(cx, |app, _| app.collect_pair_remote_targets());
+        let targets = targets.unwrap_or_default().into_iter();
+        for (_, target) in targets.filter(|(_, target)| waits(target)) {
+            let asked = target.clone();
+            let read = cx
+                .background_executor()
+                .spawn(async move { read_own_ask(&asked) });
+            if !read.await {
+                continue;
+            }
+            let _ = this.update(cx, |app, cx| {
+                let panel = &mut app.native_sidebar.checks.mesh;
+                // It still asks for that Approve.
+                if own_ask_words(&target).is_some_and(|pin| panel.notice.ends_with(&pin)) {
+                    let asked = match &panel.ask {
+                        Some(Ask::Add(new, ..)) if new.machine == target.machine_id => {
+                            Some(new.name.clone())
+                        }
+                        _ => None,
+                    };
+                    match (asked, held_back(&target)) {
+                        // The line is about another computer than the open question, if one is open.
+                        (None, _) => panel.notice.clear(),
+                        (Some(name), Some(HeldBack::Denied)) => panel.notice = denied_there(&name),
+                        (Some(name), Some(HeldBack::Lapsed)) => {
+                            panel.notice = nobody_approved(&name)
+                        }
+                        // Approved: the window closes by itself once the computer is in.
+                        (Some(_), _) => {}
+                    }
+                }
+                cx.notify();
+            });
+        }
     }
 
     /// Easy Connect is being set up on one of them, which takes a moment.
@@ -475,7 +597,7 @@ impl GhostexGpuiApp {
             }
             .await;
             let _ = this.update(cx, |app, cx| match wanted {
-                Ok(_) => Self::finish_joins(vec![(server, target)], false, cx),
+                Ok(_) => Self::finish_joins(vec![(server, target)], false, vec![], cx),
                 // The card lists the computers, so its button answers that question too.
                 Err(error) if error == UNCONFIRMED => app.main_card_due(cx),
                 Err(error) => app.connect_window_joined(
@@ -493,7 +615,12 @@ impl GhostexGpuiApp {
 
     /// Tells the pairing window how it went, or shows it when that window is closed by now.
     fn connect_window_joined(&mut self, joined: &[Joined], cx: &mut Context<Self>) {
+        let quiet_retry = crate::app::owner_security::NOT_OWNER_IN_BACKGROUND;
         for one in joined {
+            // A retry by itself asked nobody. What the click said, and the row, still hold.
+            if matches!(&one.done, Err(error) if error == quiet_retry) {
+                continue;
+            }
             let done = match &one.done {
                 Ok(Came::In(_)) => Ok(true),
                 Ok(Came::TheyDo) => Ok(false),

@@ -38,6 +38,7 @@ pub(crate) fn remove_session_row(
     crate::chat_compactions::forget(db, &project_id, Some(&session_id));
     let _ = crate::agents::standing_role::clear_standing_role(db, &project_id, &session_id);
     crate::coordinators::clear_read_grants(db, &project_id, &session_id);
+    crate::connectors::remove_session_connector_answers(&state.paths, &project_id, &session_id);
     // CDXC:Collab 2026-11-08 DECISION: User (#495): "A share ends when its chat is deleted."
     crate::collab_shim::chat_deleted(&project_id, &session_id);
     crate::session_chat_queue_attachments::sweep(&state.paths, db);
