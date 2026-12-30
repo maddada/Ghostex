@@ -1346,9 +1346,15 @@ pub struct SessionRow {
     /// The one Ghostex AI or Autopilot supervisor row of its computer that reads the computer's
     /// name and draws its icon (chief.rs `name_home_chief_rows`).
     pub named_by_computer: bool,
-    /// A GBot chat Chief of Staff opened (gxserver's `gbotsChat.openedBy`): its row carries a small
-    /// "Chief" tag under the bot (apps/desktop/src/app/native_sidebar/gbots_rows.rs).
+    /// A chat of a GBot (`gbotsChat`): its row wears its agent's logo, not a coordinator's crown
+    /// (apps/desktop/src/app/native_sidebar/icons.rs).
+    pub is_gbots_chat: bool,
+    /// A GBot chat Ghostex AI opened (gxserver's `gbotsChat.openedBy`): its row wears Ghostex AI's
+    /// flower and its tooltip says so.
     pub opened_by_chief: bool,
+    /// A GBot chat the user opened, not Ghostex AI, a routine or another bot: only these can stand
+    /// in for a main chat no computer marked.
+    pub gbots_opened_by_user: bool,
     /// Its GBot's main chat (`gbotsChat.main`), the one the bot's row opens (gbots.rs).
     pub gbots_main: bool,
     /// What its GBot said last in it (`gbotsChat.lastMessage`): the text and, when known, when.
