@@ -308,7 +308,8 @@ impl GpuiOnboardingWindow {
             .position(|(key, _)| *key == self.chats.range())
             .unwrap_or(1);
         let range = div()
-            .w(px(360.0))
+            .flex_none()
+            .min_w(px(360.0))
             .when(self.chats.started.is_some(), |this| this.opacity(0.6))
             .child(modal_segmented_control(
                 &p,
