@@ -638,6 +638,32 @@ impl GhostexGpuiApp {
         removed || in_panes
     }
 
+    /// Releases Classic's own Code view surfaces (its main page and any extra windows) without
+    /// touching Flow panes or other projects' parked pages, so closing or auto-sleeping a Classic
+    /// VS Code tab can keep a ready local `code-server` warm (Q3941) when nothing else holds it.
+    pub(crate) fn remove_classic_code_editor_surfaces(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.code_window_handoff = None;
+        let before = self.project_workarea_runtime_cef_surfaces.len();
+        self.project_workarea_runtime_cef_surfaces
+            .retain(|slot, owned| {
+                if !slot.is_code_editor() {
+                    return true;
+                }
+                owned
+                    .surface
+                    .update(cx, |surface, _| surface.set_visible(false));
+                false
+            });
+        let removed = self.project_workarea_runtime_cef_surfaces.len() != before;
+        if removed {
+            self.update_project_workarea_runtime_cef_surface_visibility(cx);
+        }
+        removed
+    }
+
     /// Runs once a Code page was created: watches for VS Code's first workbench paint (to lift the
     /// loading skeleton cleanly), plus the stand-in `window.open` and extra-window tracker when
     /// Code windows as tabs is active.

@@ -156,8 +156,13 @@ impl GhostexGpuiApp {
         });
         let classics = self.project_workarea_runtime_cef_surfaces.keys();
         let classics = classics.copied().any(|slot| slot.is_code_editor());
-        // In Classic, VS Code on screen may still be starting, without a page.
-        let current_needed = !(self.islands_on() || self.active_mode != TitlebarMode::Source)
+        // In Classic, an awake VS Code view on screen may still be starting, without a page.
+        let classic_source_awake = !self.islands_on()
+            && self.active_mode == TitlebarMode::Source
+            && self
+                .project_editor_shell
+                .is_mode_awake(TitlebarMode::Source);
+        let current_needed = classic_source_awake
             || needs(&self.source_code_server_runtime)
             || classics
             || self.has_parked_code_pages();

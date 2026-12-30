@@ -1527,13 +1527,22 @@ impl SourceCodeServerRuntimeOwner {
                         "waitError": result.is_err(),
                     }),
                 );
+                let was_warm_idle = self.warm_idle_since.take().is_some();
                 self.pending_remote_prompt_editor_request = None;
                 self.child = None;
                 self.waiting_for_shared_launch = false;
                 self.started_at = None;
-                self.warm_idle_since = None;
-                self.state = SourceCodeServerRuntimeLaunchState::Failed;
-                self.failure = Some(SourceCodeServerRuntimeFailure::Launch);
+                if was_warm_idle {
+                    // No VS Code pane was open while the warm-idle server exited; return to Idle
+                    // so the next open starts fresh instead of showing a stale Retry card.
+                    self.state = SourceCodeServerRuntimeLaunchState::Idle;
+                    self.failure = None;
+                    self.target = None;
+                    self.settings = None;
+                } else {
+                    self.state = SourceCodeServerRuntimeLaunchState::Failed;
+                    self.failure = Some(SourceCodeServerRuntimeFailure::Launch);
+                }
                 self.install_progress = None;
                 self.runtime_origin = None;
                 self.runtime_key = None;
