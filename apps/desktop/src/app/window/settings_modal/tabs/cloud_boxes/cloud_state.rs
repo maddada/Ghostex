@@ -79,6 +79,8 @@ pub(super) struct CloudState {
     pub(super) more_menu: Option<OpenMenu>,
     /// Reads in flight, by action.
     pub(super) loading: HashSet<&'static str>,
+    /// Since when the boxes or their costs are being read, for Refresh.
+    pub(super) refreshing: Wait,
     /// Those of them that a change made here has overtaken: their answer can be from before it, so
     /// it isn't used and another read follows.
     pub(super) overtaken: HashSet<&'static str>,
@@ -168,6 +170,16 @@ impl CloudState {
     pub(super) fn off(&self, read: &'static str, cx: &App) -> Off {
         let heard = self.heard.get(read).copied();
         (self.wait).off(heard == Some(true), heard == Some(false), cx)
+    }
+
+    /// What Refresh reads is on its way.
+    fn reads_boxes(&self) -> bool {
+        self.loading.contains("list") || self.loading.contains("spend")
+    }
+
+    /// Whether Refresh is off. The page also reads by itself, so it dims only when that takes long.
+    pub(super) fn refresh_off(&self, cx: &App) -> Off {
+        self.refreshing.off(!self.reads_boxes(), false, cx)
     }
 
     /// A change made here is done: `read`, if it is out, is from before it.
@@ -268,8 +280,12 @@ impl CloudBoxesTab {
         apply: impl FnOnce(&mut CloudState, Result<T, String>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let was_reading = self.cloud.reads_boxes();
         if !self.rpc_available(cx) || !self.cloud.loading.insert(action) {
             return;
+        }
+        if !was_reading && self.cloud.reads_boxes() {
+            self.cloud.refreshing = Wait::begin(cx);
         }
         self.cloud_rpc(
             action,

@@ -264,9 +264,7 @@ impl CloudBoxesTab {
             "Refresh",
             Some(ICON_REFRESH),
             ButtonVariant::Ghost,
-            self.cloud.loading.contains("list")
-                || self.cloud.loading.contains("spend")
-                || !self.rpc_available(cx),
+            self.cloud.refresh_off(cx).or(!self.rpc_available(cx)),
             Some("Reading your boxes…".into()),
             |page: &mut Self, _window, cx| page.refresh_boxes(cx),
             cx,

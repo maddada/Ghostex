@@ -1,5 +1,6 @@
 //! What an earlier visit knew is only drawn (`fields/steady.rs` `keep_answer`), and a change made
 //! here isn't taken back by a read from before it.
+use super::super::super::fields::{LATE_AFTER, Off};
 use super::super::super::model::GxserverRpcReply;
 use super::super::sync::tests::{Host, settings};
 use super::cloud_limit::LimitBox;
@@ -115,6 +116,41 @@ fn a_list_from_before_a_destroy_is_not_used(cx: &mut TestAppContext) {
     requests.answer("agentbox list", list(&["blog"]), cx);
     assert_eq!(page.read_with(cx, |page, _| names(page)), ["blog"]);
     assert_eq!(requests.count("agentbox list"), 0);
+}
+
+#[gpui::test]
+fn refresh_dims_only_when_a_read_takes_long(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let page = open(&store, cx);
+    let off = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            let agentbox = page.boxes_wait.off(!page.boxes_loading, false, cx);
+            (page.cloud.refresh_off(cx), agentbox)
+        })
+    };
+    let answer_all = |requests: &mut Requests, cx: &mut VisualTestContext| {
+        for name in ["agentbox list", "cloudBoxes list", "cloudBoxes spend"] {
+            requests.answer(name, Ok(json!({ "boxes": [] })), cx);
+        }
+    };
+    assert_eq!(off(cx), (Off::Waits, Off::Waits));
+    cx.executor().advance_clock(LATE_AFTER);
+    cx.run_until_parked();
+    assert_eq!(off(cx), (Off::Yes, Off::Yes));
+    answer_all(&mut requests, cx);
+    assert_eq!(off(cx), (Off::No, Off::No));
+
+    // The same when the page reads again by itself.
+    page.update(cx, |page, cx| {
+        page.load_boxes(cx);
+        page.load_cloud_boxes(false, cx);
+        page.load_cloud_spend(false, cx);
+    });
+    assert_eq!(off(cx), (Off::Waits, Off::Waits));
+    answer_all(&mut requests, cx);
+    assert_eq!(off(cx), (Off::No, Off::No));
 }
 
 #[gpui::test]
