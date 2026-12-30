@@ -113,8 +113,7 @@ impl Picture {
     }
 }
 
-/// What changes how chats draw without any of them saying so: Broadcast mode, which hides private
-/// text, and the theme.
+/// How chats look, which can change without any of them saying so.
 #[derive(PartialEq)]
 struct Looks {
     broadcast: bool,
@@ -202,7 +201,7 @@ impl Pictures {
         self.live = std::mem::take(&mut self.live_now);
         let looks = Some(Looks::now());
         if self.looks != looks {
-            // Not shown until there are new ones: they could show what is hidden now.
+            // Not shown any more: the new ones look as the chats do now.
             self.looks = looks;
             self.put_away.extend(self.kept.drain());
             self.live.clear();
