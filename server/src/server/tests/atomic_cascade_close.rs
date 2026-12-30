@@ -438,3 +438,76 @@ async fn closing_coordinator_reports_awake_claude_cloud_thread_in_kept_open_sess
         Some("running")
     );
 }
+
+/// Closing the main coordinator, alone or in a batch, closes its own worker; the one it only
+/// stands in for stays open and is sent to where it goes next, after the removals.
+#[tokio::test]
+async fn closing_the_main_coordinator_leaves_the_worker_it_stands_in_for() {
+    crate::zmx::session_glue::install_test_zmx_stub();
+    for batch in [false, true] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let state = test_app_state(paths.clone());
+        let token = state.auth_token.clone();
+        let project_dir = temp.path().join("proj");
+        std::fs::create_dir_all(&project_dir).expect("project dir");
+        let project =
+            add_project_path_for_server_test(state.clone(), &token, &project_dir, Some("Proj"))
+                .await;
+        let project_id = project["projectId"].as_str().expect("id").to_string();
+
+        let db = open_gxserver_database(&paths).expect("db");
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let new = |title: &str, lifecycle: &str| {
+            create_test_session(&repo, &project_id, title, lifecycle, None)
+        };
+        let (main, own) = (new("Main", "running"), new("Own", "running"));
+        let (closed, left) = (new("Closed", "stopped"), new("Left", "running"));
+        let next = new("Next", "running");
+        for coordinator in [&main, &closed, &next] {
+            insert_coordinator(&db, &project_id, coordinator, "goal", "").expect("coordinator");
+        }
+        let main_key = (project_id.clone(), main.clone());
+        crate::coordinators::set_main_coordinator(&db, &repo, &main_key, None).expect("main");
+        link_thread(&db, &project_id, &own, &project_id, &main, "own").expect("own");
+        link_thread(&db, &project_id, &left, &project_id, &closed, "left").expect("left");
+        crate::server::left_workers_refresh::remember_places(&state, &repo);
+
+        let mut rx = state.event_hub.subscribe();
+        let (path, params) = if batch {
+            let sessions = json!([{ "projectId": project_id, "sessionId": main }]);
+            ("/api/closeSessions", json!({ "sessions": sessions }))
+        } else {
+            let close = json!({ "action": "close", "projectId": project_id, "sessionId": main });
+            ("/api/transitionSession", close)
+        };
+        let response = route_http(
+            state.clone(),
+            rpc_request(path, &token, json!({ "params": params })),
+            "req-close-main".to_string(),
+        )
+        .await;
+        assert_eq!(response.response.status(), StatusCode::OK);
+
+        let lifecycle = |id: &str| {
+            repo.get_session(&project_id, id).unwrap().unwrap()["lifecycleState"].clone()
+        };
+        assert_eq!(lifecycle(&main), json!("stopped"));
+        assert_eq!(lifecycle(&own), json!("stopped"));
+        assert_eq!(lifecycle(&left), json!("running"));
+
+        let deltas = drain_presentation_deltas(&mut rx);
+        let removed: Vec<usize> = (0..deltas.len())
+            .filter(|&at| deltas[at].1["type"] == json!("sessionRemoved"))
+            .collect();
+        assert_eq!(removed.len(), 2, "only the two that closed: {deltas:?}");
+        let sent: Vec<usize> = (0..deltas.len())
+            .filter(|&at| deltas[at].1.pointer("/session/sessionId") == Some(&json!(left)))
+            .collect();
+        assert!(!sent.is_empty(), "the worker is sent again: {deltas:?}");
+        assert!(sent.iter().all(|at| *at > removed[1]), "{deltas:?}");
+        let row = &deltas[*sent.last().expect("sent")].1["session"];
+        assert_eq!(row["coordinatorSessionId"], json!(next));
+        assert_eq!(row["coordinatorStandsIn"], json!(true));
+    }
+}

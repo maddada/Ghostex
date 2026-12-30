@@ -610,7 +610,8 @@ pub(crate) fn session_row(
 /// When a worker is optimistically hidden (closing right now) while its parent coordinator stays
 /// visible, a subworker folded under that worker immediately resolves its parent to the visible
 /// coordinator so it never flashes to the top level of the sidebar during the round trip before
-/// gxserver's atomic `move_subworker` delta arrives.
+/// gxserver's atomic `move_subworker` delta arrives. gxserver moves it only to the worker's own
+/// coordinator, never to one that stands in for it.
 fn resolve_coordinator_parent(
     store: &PresentationStore,
     key: &SessionKey,
@@ -643,6 +644,7 @@ fn resolve_coordinator_parent(
                 if let Some(opener_row) = entry
                     .loaded()
                     .and_then(|loaded| loaded.server_session(&lead.project_id, &lead.session_id))
+                    .filter(|opener| !opener.coordinator_stands_in)
                 {
                     if let (Some(cp), Some(cs)) = (
                         opener_row.coordinator_project_id.as_deref(),

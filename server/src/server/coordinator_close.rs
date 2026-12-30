@@ -9,8 +9,9 @@
 //! zmx teardowns run, while open subworkers of a closing worker under an open coordinator move up
 //! to that coordinator in the same transaction.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::left_workers_refresh::ClosingCoordinator;
 use super::*;
 use crate::agents::subworker_links::{
     coordinator_above, move_subworker, read_subworker_link, read_subworkers_of,
@@ -101,6 +102,47 @@ pub(crate) fn execute_atomic_close(
     respect_root_claude_cloud_sleep: bool,
 ) -> Result<AtomicCloseOutcome, ZmxEndpointError> {
     let plan = plan_atomic_close(db, repository, roots, respect_root_claude_cloud_sleep)?;
+    // Until its workers are closed with it, a closing coordinator's workers go nowhere else.
+    let projects: BTreeSet<&String> = plan.closing_coordinators.iter().map(|c| &c.0).collect();
+    let mut closing: Vec<ClosingCoordinator> = projects
+        .into_iter()
+        .filter_map(|project_id| ClosingCoordinator::start(state, project_id))
+        .collect();
+    let outcome = commit_atomic_close(
+        state,
+        db,
+        repository,
+        endpoint_path,
+        params,
+        plan,
+        primary_root,
+        &mut closing,
+    );
+    finish_closing(state, repository, &mut closing);
+    outcome
+}
+
+/// Sends the workers that stay open to where they are shown now.
+fn finish_closing(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    closing: &mut Vec<ClosingCoordinator>,
+) {
+    for closing in closing.drain(..) {
+        closing.finish(state, repository);
+    }
+}
+
+fn commit_atomic_close(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    endpoint_path: &str,
+    params: &Map<String, Value>,
+    plan: AtomicClosePlan,
+    primary_root: Option<&SessionKey>,
+    closing: &mut Vec<ClosingCoordinator>,
+) -> Result<AtomicCloseOutcome, ZmxEndpointError> {
     let close_actor = crate::session_chat_queue_undelivered::CloseActor::from_params(params);
     let server_id = state.metadata.server_id.clone();
 
@@ -465,6 +507,10 @@ pub(crate) fn execute_atomic_close(
             remote_notices_all.extend(remote_notices);
         }
     }
+
+    // Every close is sent and noted. Before what may wait for another computer, so the workers of
+    // other coordinators don't stand loose meanwhile.
+    finish_closing(state, repository, closing);
 
     for (sender_project, sender_session) in settled_senders_all {
         super::coordinator_runtime::republish_session_chat(state, &sender_project, &sender_session);

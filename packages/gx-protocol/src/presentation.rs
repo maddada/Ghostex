@@ -1481,6 +1481,10 @@ pub struct PresentationSession {
     pub coordinator_project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_session_id: Option<String>,
+    /// The coordinator above stands in for the thread's own one, which is closed: the row goes
+    /// under it, but closing it leaves the thread open (server/src/coordinators/left_workers.rs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub coordinator_stands_in: bool,
     /// `waiting`, `working`, `finished`, `sleeping`, `closed` or `done`; an unknown value reads as
     /// `finished`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1697,6 +1701,10 @@ pub struct PresentationRemoteThread {
     pub is_subworker: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub started_by_coordinator: bool,
+    /// The session listing it only stands in for its own coordinator, which is closed
+    /// (`PresentationSession::coordinator_stands_in`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub coordinator_stands_in: bool,
 }
 
 #[cfg(test)]

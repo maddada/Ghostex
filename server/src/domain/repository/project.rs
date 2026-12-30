@@ -616,7 +616,7 @@ impl<'a> DomainRepository<'a> {
                 .iter()
                 .map(|chat| (chat.project_id.to_string(), chat.session_id.to_string()))
                 .collect();
-            crate::coordinators::own_session_counts(self.db, &sessions)?
+            crate::coordinators::own_session_counts(self, &sessions)?
         };
         recent
             .into_iter()

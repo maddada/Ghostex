@@ -227,11 +227,7 @@ pub fn cascade_close_sessions(core: &Core, root: &SessionKey) -> Vec<SessionKey>
             cursor += 1;
             if parent_row.coordinator_role.as_deref() == Some("coordinator") {
                 for row in loaded.server_sessions() {
-                    let is_child_thread = row.coordinator_project_id.as_deref()
-                        == Some(parent_key.project_id.as_str())
-                        && row.coordinator_session_id.as_deref()
-                            == Some(parent_key.session_id.as_str());
-                    if !is_child_thread {
+                    if !super::bulk::is_thread_of(row, &parent_key) {
                         continue;
                     }
                     let child_key = SessionKey {
@@ -269,7 +265,8 @@ pub fn cascade_close_sessions(core: &Core, root: &SessionKey) -> Vec<SessionKey>
             }
             // Connected remote threads/subworkers listed on this closing node.
             if let Some(remote_threads) = parent_row.coordinator_remote_threads.as_ref() {
-                for remote in remote_threads {
+                // The ones it only stands in for stay open, as `is_thread_of` says of those here.
+                for remote in remote_threads.iter().filter(|r| !r.coordinator_stands_in) {
                     let Some(remote_machine) = core
                         .presentation()
                         .machine_for_server_session(
@@ -312,6 +309,8 @@ pub fn cascade_close_sessions(core: &Core, root: &SessionKey) -> Vec<SessionKey>
         .coordinator_project_id
         .as_deref()
         .zip(root_row.coordinator_session_id.as_deref())
+        // gxserver goes by the worker's own coordinator, which is closed when another stands in.
+        .filter(|_| !root_row.coordinator_stands_in)
         .is_some_and(|(cp, cs)| {
             let coord_key = SessionKey {
                 machine: root.machine.clone(),
@@ -630,12 +629,12 @@ mod tests {
         row
     }
 
-    fn seed(sessions: Vec<Value>) -> Core {
+    fn snapshot(server_id: &str, sessions: Vec<Value>) -> Value {
         let ids: Vec<Value> = sessions.iter().map(|s| s["sessionId"].clone()).collect();
-        let snapshot = json!({
+        json!({
             "type": "presentationSnapshot",
             "protocolVersion": crate::protocol::GXSERVER_PROTOCOL_VERSION,
-            "serverId": "local",
+            "serverId": server_id,
             "revision": 1,
             "snapshot": {
                 "revision": 1,
@@ -659,10 +658,17 @@ mod tests {
                 }],
                 "sessions": sessions,
             }
-        });
+        })
+    }
+
+    fn seed(sessions: Vec<Value>) -> Core {
         let mut core = Core::new();
-        core.handle_raw_frame(MachineId::Local, &snapshot.to_string(), 0)
-            .expect("snapshot parses");
+        core.handle_raw_frame(
+            MachineId::Local,
+            &snapshot("local", sessions).to_string(),
+            0,
+        )
+        .expect("snapshot parses");
         core
     }
 
@@ -771,6 +777,109 @@ mod tests {
         assert!(restored.contains(&"unrelated".to_string()));
         assert!(!restored.contains(&"worker-1".to_string()));
         assert!(!restored.contains(&"grandchild".to_string()));
+    }
+
+    /// `worker` belongs to a closed coordinator; `coord` only stands in for that one.
+    fn stand_in(extra: Value) -> Value {
+        let mut row = json!({
+            "coordinatorRole": "thread",
+            "coordinatorProjectId": "P1",
+            "coordinatorSessionId": "coord",
+            "coordinatorStandsIn": true,
+            "coordinatorThreadState": "finished",
+        });
+        for (key, value) in extra.as_object().expect("object") {
+            row[key] = value.clone();
+        }
+        session("worker", row)
+    }
+
+    #[test]
+    fn closing_a_coordinator_leaves_the_workers_it_only_stands_in_for() {
+        let core = seed(vec![
+            session("coord", json!({ "coordinatorRole": "coordinator" })),
+            session(
+                "own",
+                json!({
+                    "coordinatorRole": "thread",
+                    "coordinatorProjectId": "P1",
+                    "coordinatorSessionId": "coord",
+                }),
+            ),
+            stand_in(json!({ "isLead": true })),
+            session(
+                "subworker",
+                json!({ "isSubworker": true, "leadProjectId": "P1", "leadSessionId": "worker" }),
+            ),
+        ]);
+        assert_eq!(
+            cascade_close_sessions(&core, &SessionKey::local("P1", "coord")),
+            vec![SessionKey::local("P1", "own")]
+        );
+    }
+
+    #[test]
+    fn a_worker_under_a_stand_in_closes_like_one_that_stands_alone() {
+        let mut core = seed(vec![
+            session("coord", json!({ "coordinatorRole": "coordinator" })),
+            stand_in(json!({ "isLead": true })),
+            session(
+                "subworker",
+                json!({
+                    "isSubworker": true,
+                    "leadProjectId": "P1",
+                    "leadSessionId": "worker",
+                    "coordinatorThreadState": "finished",
+                }),
+            ),
+        ]);
+        let worker = SessionKey::local("P1", "worker");
+        assert_eq!(
+            cascade_close_sessions(&core, &worker),
+            vec![SessionKey::local("P1", "subworker")]
+        );
+        // Its subworker is not shown under the coordinator that only stood in.
+        core.handle(
+            Event::Intent(Intent::HideSession { session: worker }),
+            1_000,
+        );
+        assert_eq!(
+            top_level_ids(&core),
+            vec!["coord".to_string(), "subworker".to_string()]
+        );
+    }
+
+    #[test]
+    fn closing_a_coordinator_leaves_the_marked_workers_on_other_computers() {
+        let mut core = seed(vec![session(
+            "coord",
+            json!({
+                "coordinatorRole": "coordinator",
+                "coordinatorRemoteThreads": [
+                    { "serverId": "S2", "projectId": "P1", "sessionId": "own-away" },
+                    { "serverId": "S2", "projectId": "P1", "sessionId": "left-away",
+                      "coordinatorStandsIn": true },
+                ],
+            }),
+        )]);
+        let away = MachineId::Remote("rem1".into());
+        let snapshot = snapshot(
+            "S2",
+            vec![
+                session("own-away", json!({})),
+                session("left-away", json!({})),
+            ],
+        );
+        core.handle_raw_frame(away.clone(), &snapshot.to_string(), 0)
+            .expect("snapshot parses");
+        assert_eq!(
+            cascade_close_sessions(&core, &SessionKey::local("P1", "coord")),
+            vec![SessionKey {
+                machine: away,
+                project_id: "P1".into(),
+                session_id: "own-away".into(),
+            }]
+        );
     }
 
     #[test]
