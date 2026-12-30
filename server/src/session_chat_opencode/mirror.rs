@@ -374,15 +374,16 @@ fn note_unreachable(entry: &Slot) {
         .get_or_insert_with(Instant::now);
 }
 
-/// Lets OpenCode be unreachable for `by` longer.
+/// Lets OpenCode be unreachable for `by` longer. Returns whether it is unreachable at all.
 #[cfg(test)]
-pub(crate) fn age_unreachable_for_test(id: &str, by: Duration) {
+pub(crate) fn age_unreachable_for_test(id: &str, by: Duration) -> bool {
     let entry = slot(id);
     let mut since = entry
         .unreachable_since
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     *since = since.and_then(|since| since.checked_sub(by));
+    since.is_some()
 }
 
 fn note_seen(entry: &Slot, summary: &LeadSummary) {

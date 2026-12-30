@@ -222,6 +222,44 @@ fn create_agent_session(
         .to_string()
 }
 
+/// Runs background passes until `done`. A pass leaves out a chat that another thread reads just
+/// then, so one pass alone proves nothing.
+fn refresh_until(state: &AppState, what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done() {
+        if Instant::now() >= deadline {
+            let reads: Vec<String> =
+                crate::server::coordinator_runtime::collect_followed_opencode_targets(state)
+                    .into_iter()
+                    .map(|target| {
+                        let id = target.conversation_id;
+                        format!(
+                            "{id}: priority {:?}, small read {:?}, full read {:?}, file {:?}",
+                            crate::session_chat_opencode::background_retry_priority(&id),
+                            crate::session_chat_opencode::lead_summary(&id, true)
+                                .map(|summary| (summary.working, summary.info)),
+                            crate::session_chat_opencode::refresh_mirror_background(&id),
+                            std::fs::metadata(crate::session_chat_opencode::mirror_path(&id))
+                                .map(|file| file.len()),
+                        )
+                    })
+                    .collect();
+            panic!("{what} never happened:\n{}", reads.join("\n"));
+        }
+        crate::server::coordinator_runtime::refresh_followed_opencode_mirrors(
+            state,
+            &AtomicBool::new(false),
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether the file of conversation `id` holds `text`.
+fn file_holds(id: &str, text: &str) -> bool {
+    std::fs::read_to_string(crate::session_chat_opencode::mirror_path(id))
+        .is_ok_and(|file| file.contains(text))
+}
+
 #[test]
 fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
     // In a process of its own: `rebuild_log()`, the OpenCode event stream and the mirror cache are
@@ -505,11 +543,9 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                 ]];
             }
             crate::session_chat_opencode::invalidate(oc_sleep);
-            let updated = crate::server::coordinator_runtime::refresh_followed_opencode_mirrors(
-                &state,
-                &AtomicBool::new(false),
-            );
-            assert!(updated >= 1, "background refresh must write the finished mirror");
+            refresh_until(&state, "the finished turn in the file", || {
+                file_holds(oc_sleep, "SLEEPING_OPENCODE_FINISHED_REPORT")
+            });
 
             // Confirm `turn_work` reads the completed turn's tool count from disk.
             let sleeping_session = repository
@@ -567,10 +603,8 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             use crate::session_chat_opencode::age_unreachable_for_test;
             use crate::server::coordinator_runtime::{
                 age_opencode_wait_for_test, delivery_reply_status_for_test, forget_opencode_wait,
-                refresh_followed_opencode_mirrors, take_opencode_settlement, OpenCodeSettlement,
+                take_opencode_settlement, OpenCodeSettlement,
             };
-            let refresh =
-                || refresh_followed_opencode_mirrors(&state, &AtomicBool::new(false));
             let sleep_key = (project_id.clone(), thread_sleep.clone());
             let deliver_sleeping = |reported_ms: i64| {
                 delivery_reply_status_for_test(
@@ -602,7 +636,9 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                 }));
             }
             crate::session_chat_opencode::invalidate(oc_sleep);
-            assert!(refresh() >= 1, "the interim line reaches the file");
+            refresh_until(&state, "the interim line in the file", || {
+                file_holds(oc_sleep, "INTERIM_LINE")
+            });
             assert!(
                 matches!(
                     crate::notification_feed::body::finished_turn_reply_local(
@@ -641,7 +677,9 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                 asked.elapsed() < Duration::from_millis(500),
                 "a waiting report must not hold its coordinator's line on OpenCode"
             );
-            assert!(refresh() >= 1);
+            refresh_until(&state, "a report after the final read", || {
+                deliver_sleeping(reported_ms).is_some()
+            });
             match deliver_sleeping(reported_ms) {
                 Some(FinishedTurnReply::New(text)) => {
                     assert!(text.contains("SLEEPING_OPENCODE_TURN_2_REPORT"), "{text}")
@@ -657,7 +695,9 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             // A read that changed nothing answers a waiting report too.
             let nothing_new_ms = turn2_at + 100;
             assert!(deliver_sleeping(nothing_new_ms).is_none());
-            refresh();
+            refresh_until(&state, "an answer from a read without changes", || {
+                deliver_sleeping(nothing_new_ms).is_some()
+            });
             assert!(matches!(
                 deliver_sleeping(nothing_new_ms),
                 Some(FinishedTurnReply::AlreadyReported)
@@ -683,7 +723,23 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             }
             crate::session_chat_opencode::invalidate(oc_work);
             assert!(deliver_cut_off().is_none());
-            refresh();
+            // Written after the report asked, so the read that brings it began after that.
+            standin
+                .conversations
+                .lock()
+                .unwrap()
+                .get_mut(oc_work)
+                .unwrap()
+                .pages
+                .push(vec![json!({
+                    "id": "msg_work_on",
+                    "type": "user",
+                    "text": "WORK_GOES_ON",
+                    "time": {"created": 3_000}
+                })]);
+            refresh_until(&state, "a read of the working turn", || {
+                file_holds(oc_work, "WORK_GOES_ON")
+            });
             assert!(deliver_cut_off().is_none(), "OpenCode still works on it");
             age_opencode_wait_for_test(&work_key, Duration::from_secs(29 * 60));
             assert!(deliver_cut_off().is_none());
@@ -697,8 +753,9 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                 working.updated_at += 1_000;
             }
             assert!(deliver_cut_off().is_none());
-            refresh();
-            assert!(deliver_cut_off().is_some(), "an open approval is reported at once");
+            refresh_until(&state, "a report of the open approval", || {
+                deliver_cut_off().is_some()
+            });
             forget_opencode_wait(&work_key);
 
             // 7. OpenCode is gone: the coordinator still hears that the turn finished, and what
@@ -708,7 +765,9 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             };
             drop(standin);
             assert!(deliver_working().is_none());
-            refresh();
+            refresh_until(&state, "a failed read of the working chat", || {
+                age_unreachable_for_test(oc_work, Duration::ZERO)
+            });
             age_opencode_wait_for_test(&work_key, Duration::from_secs(120));
             assert!(
                 deliver_working().is_none(),
@@ -724,7 +783,9 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             // The other thread's end had been read before OpenCode went, so its words still go
             // out, and count as reported only up to that turn's end.
             assert!(deliver_sleeping(reported_ms).is_none());
-            refresh();
+            refresh_until(&state, "a failed read of the sleeping chat", || {
+                age_unreachable_for_test(oc_sleep, Duration::ZERO)
+            });
             age_opencode_wait_for_test(&sleep_key, Duration::from_secs(61));
             age_unreachable_for_test(oc_sleep, Duration::from_secs(61));
             assert!(matches!(
