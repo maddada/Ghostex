@@ -39,7 +39,7 @@ use crate::app::screenshot_mode::screenshot_mode_on;
 const FRESH: Duration = Duration::from_millis(250);
 /// How long after a picture could not be drawn it is tried once more.
 const ONCE_MORE: Duration = Duration::from_secs(1);
-/// How long chats may take to draw themselves in a new look. No picture from that time is kept.
+/// How long chats may take to draw what changed: no picture from the time after a new look is kept.
 const NEW_LOOK: Duration = Duration::from_secs(1);
 /// How far out the zoom is when the chats that were not on screen get their pictures.
 const ALL_BUT_OUT: f32 = 0.97;
@@ -110,27 +110,31 @@ impl Drop for Saved {
 }
 
 enum Drawn {
-    Now(GroupPicture),
+    Now {
+        picture: GroupPicture,
+        /// Its chat asked for a secret, so it is not for the disk.
+        private: bool,
+    },
     Before(Saved),
 }
 
 impl Drawn {
     fn is_there(&self) -> bool {
         match self {
-            Self::Now(picture) => picture.is_current(),
+            Self::Now { picture, .. } => picture.is_current(),
             Self::Before(_) => true,
         }
     }
 
     fn sharp_to(&self) -> f32 {
         match self {
-            Self::Now(picture) => picture.sharp_to(),
+            Self::Now { picture, .. } => picture.sharp_to(),
             Self::Before(saved) => saved.sharp_to,
         }
     }
 
     fn reduce_to(&mut self, scale: f32) {
-        if let Self::Now(picture) = self
+        if let Self::Now { picture, .. } = self
             && let Err(error) = picture.reduce_to(scale)
         {
             log::warn!("a picture of an island stays as big as it is: {error:#}");
@@ -146,7 +150,7 @@ impl Drawn {
         window: &mut Window,
     ) {
         let own = match self {
-            Self::Now(picture) => picture.size(),
+            Self::Now { picture, .. } => picture.size(),
             Self::Before(saved) => saved.size,
         };
         let mut origin = place.origin;
@@ -159,7 +163,7 @@ impl Drawn {
             }
         }
         let shown = match self {
-            Self::Now(picture) => window.paint_group_picture(picture, origin, scale),
+            Self::Now { picture, .. } => window.paint_group_picture(picture, origin, scale),
             Self::Before(saved) => {
                 let bounds = Bounds::new(origin, own.map(|side| side * scale));
                 let image = saved.image.clone();
@@ -230,7 +234,7 @@ impl Picture {
         self.stale = true;
         self.trouble.take();
         if let Some(drawn) = self.drawn.borrow_mut().as_mut() {
-            if let Drawn::Now(picture) = drawn {
+            if let Drawn::Now { picture, .. } = drawn {
                 picture.forget_states();
             }
             drawn.reduce_to(scale);
@@ -256,7 +260,7 @@ impl Looks {
     }
 }
 
-/// A picture that is not on the disk yet; without `file` if it could not be read.
+/// A picture that is not on the disk yet; without `file` if it is not for that, or could not be read.
 pub(super) struct Unsaved {
     pub(super) id: ContentId,
     pub(super) file: Option<super::picture_files::Shot>,
@@ -276,6 +280,9 @@ pub(super) struct Pictures {
     /// What was drawn live in the last frame and in this one, and at what size.
     live: HashMap<ContentId, Size<Pixels>>,
     live_now: HashMap<ContentId, Size<Pixels>>,
+    /// The chats that asked for a secret as they were last drawn, and since when they don't. A
+    /// picture may show that a moment longer, as one off the last frame does.
+    asked: HashMap<ContentId, Option<Instant>>,
     /// What was on screen as the overview opened, but not whole, so it has to be laid out for its
     /// picture. That does not wait for the zoom, which it is seen in.
     owed: HashSet<ContentId>,
@@ -337,6 +344,11 @@ fn is_worth_drawing(body: &Body, cx: &App) -> bool {
 /// A terminal is attached before the first it has to show arrives. It says so when that does.
 fn was_blank(body: &Body, cx: &App) -> bool {
     matches!(body, Body::Terminal(pane) if pane.read(cx).was_blank(cx))
+}
+
+/// Its chat asks for a secret, which is not for the disk however well its field hides it.
+fn asks_in_private(body: &Body, cx: &App) -> bool {
+    matches!(body, Body::Chat(chat) if chat.read(cx).secret_request_waits())
 }
 
 /// The card of a terminal that sleeps says so.
@@ -414,14 +426,7 @@ impl Pictures {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let gone = self.gone.take();
-        if !gone.is_empty() {
-            // Once no window is being drawn: the one that is would keep its copy.
-            cx.defer(move |cx| {
-                gone.into_iter()
-                    .for_each(|image| cx.drop_image(image, None))
-            });
-        }
+        self.drop_gone(cx);
         let slid = std::mem::replace(&mut self.slid, sliding);
         if slid || self.opened || !self.is_in_its_look(Instant::now()) {
             return;
@@ -445,12 +450,39 @@ impl Pictures {
             }
             match window.draw_group(&group, workspace_column_background()) {
                 Ok(drawn) => {
+                    let private = self.asked.contains_key(&id) || asks_in_private(body, cx);
                     let picture = self.take(id, size, Stands::of(body, cx));
-                    *picture.drawn.borrow_mut() = Some(Drawn::Now(drawn));
+                    *picture.drawn.borrow_mut() = Some(Drawn::Now {
+                        picture: drawn,
+                        private,
+                    });
                     picture.rest(scale);
                 }
                 Err(error) => log::error!("no picture of an island that leaves: {error:#}"),
             }
+        }
+    }
+
+    /// Whether a picture of it may show that its chat asks for a secret. Asked with every draw.
+    fn is_private(&mut self, id: ContentId, body: &Body, cx: &App) -> bool {
+        if asks_in_private(body, cx) {
+            self.asked.insert(id, None);
+        } else if let Some(since) = self.asked.get_mut(&id)
+            && since.get_or_insert_with(Instant::now).elapsed() > NEW_LOOK
+        {
+            self.asked.remove(&id);
+        }
+        self.asked.contains_key(&id)
+    }
+
+    fn drop_gone(&self, cx: &mut App) {
+        let gone = self.gone.take();
+        if !gone.is_empty() {
+            // Once no window is being drawn: the one that is would keep its copy.
+            cx.defer(move |cx| {
+                gone.into_iter()
+                    .for_each(|image| cx.drop_image(image, None))
+            });
         }
     }
 
@@ -485,14 +517,18 @@ impl Pictures {
     /// Lets go of the pictures of what is no island any more.
     pub(super) fn keep(&mut self, islands: &HashSet<ContentId>) {
         self.kept.retain(|id, _| islands.contains(id));
+        self.put_away.retain(|(id, _)| islands.contains(id));
+        self.asked.retain(|id, _| islands.contains(id));
     }
 
-    /// Classic took the strip's place.
-    pub(super) fn clear(&mut self) {
-        self.kept.clear();
-        self.put_away.clear();
-        self.live.clear();
-        self.saving = None;
+    /// Classic took the strip's place. No frame of the strip comes to let go of the images.
+    pub(super) fn clear(&mut self, cx: &mut App) {
+        let gone = self.gone.clone();
+        *self = Self {
+            gone,
+            ..Self::default()
+        };
+        self.drop_gone(cx);
     }
 
     /// A picture came from the disk. One taken since is better.
@@ -543,7 +579,11 @@ impl Pictures {
         let (id, picture) = unsaved.next()?;
         picture.unsaved = false;
         let drawn = picture.drawn.borrow();
-        let Some(Drawn::Now(drawn)) = drawn.as_ref() else {
+        let Some(Drawn::Now {
+            picture: drawn,
+            private: false,
+        }) = drawn.as_ref()
+        else {
             return Some(Unsaved {
                 id: *id,
                 file: None,
@@ -625,6 +665,7 @@ impl Pictures {
         window: &mut Window,
         cx: &mut Context<IslandsStage>,
     ) -> AnyElement {
+        let private = self.is_private(look.id, look.body, cx);
         if look.scale == 1.0 {
             self.live_now.insert(look.id, look.place.size);
             return live(look.body);
@@ -674,7 +715,8 @@ impl Pictures {
                     }
                     match window.draw_group(&group, workspace_column_background()) {
                         Ok(picture) => {
-                            *drawn.borrow_mut() = Some(Drawn::Now(picture));
+                            let private = private || asks_in_private(&body, cx);
+                            *drawn.borrow_mut() = Some(Drawn::Now { picture, private });
                             trouble.take();
                         }
                         Err(error) => {
@@ -754,11 +796,15 @@ impl Pictures {
             if !part {
                 self.owed.remove(&id);
             }
+            let private = self.asked.contains_key(&id);
             let picture = self.take(id, size, stands);
             picture.stale = part;
             match drawn {
                 Ok(drawn) => {
-                    *picture.drawn.borrow_mut() = Some(Drawn::Now(drawn));
+                    *picture.drawn.borrow_mut() = Some(Drawn::Now {
+                        picture: drawn,
+                        private,
+                    });
                     picture.trouble.take();
                 }
                 Err(error) => {

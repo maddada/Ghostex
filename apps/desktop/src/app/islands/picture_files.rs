@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -16,7 +17,6 @@ use gpui::{App, Context, Hsla, Pixels, RenderImage, Size, px, size};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::body::Body;
 use super::picture::{Looks, Stands, Unsaved};
 use super::saved::{Contents, name_of};
 use super::stage::IslandsStage;
@@ -60,7 +60,14 @@ struct Read {
 
 /// The files there may be. It is held while one is written or they are cleared, so that a picture
 /// that is just being written does not outlive its island.
-static WANTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static WANTED: Mutex<Option<Wanted>> = Mutex::new(None);
+/// Counts what is asked for: the tasks that clear may run in another order than they were made in.
+static TURN: AtomicU64 = AtomicU64::new(0);
+
+struct Wanted {
+    turn: u64,
+    names: HashSet<String>,
+}
 
 fn folder() -> PathBuf {
     let paths = crate::shared_settings::ghostex_storage_paths();
@@ -111,20 +118,29 @@ fn write(folder: &Path, name: &str, shot: Shot) -> anyhow::Result<()> {
     bytes.extend(png.into_inner());
 
     let wanted = WANTED.lock().unwrap_or_else(PoisonError::into_inner);
-    if !wanted.as_ref().is_some_and(|names| names.contains(name)) {
+    let may_be = |wanted: &Wanted| wanted.names.contains(name);
+    if !wanted.as_ref().is_some_and(may_be) {
         return Ok(());
     }
-    std::fs::create_dir_all(folder)?;
-    let new = folder.join(format!("{name}.new"));
+    let mut made = std::fs::DirBuilder::new();
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        made.mode(0o700);
         options.mode(0o600);
     }
-    options.open(&new)?.write_all(&bytes)?;
-    Ok(std::fs::rename(&new, folder.join(name))?)
+    made.recursive(true).create(folder)?;
+    let new = folder.join(format!("{name}.new"));
+    options.write(true).create(true).truncate(true);
+    let written = options
+        .open(&new)
+        .and_then(|mut file| file.write_all(&bytes));
+    let written = written.and_then(|()| std::fs::rename(&new, folder.join(name)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    Ok(written?)
 }
 
 fn read(file: &Path) -> Option<Read> {
@@ -163,9 +179,16 @@ fn read(file: &Path) -> Option<Read> {
     })
 }
 
-/// Deletes every file that is of no island in `names`.
-fn clear_but(folder: &Path, names: HashSet<String>) {
+/// Deletes every file that is of no island in `names`, unless a later `turn` has said which.
+fn clear_but(folder: &Path, turn: u64, names: HashSet<String>) {
     let mut wanted = WANTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let done = |wanted: &Wanted| wanted.turn > turn || wanted.names == names;
+    if wanted.as_ref().is_some_and(done) {
+        if let Some(wanted) = wanted.as_mut() {
+            wanted.turn = wanted.turn.max(turn);
+        }
+        return;
+    }
     for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let kept = file
             .file_name()
@@ -175,7 +198,7 @@ fn clear_but(folder: &Path, names: HashSet<String>) {
             log::warn!("a picture of a closed island stays on the disk: {error:#}");
         }
     }
-    *wanted = Some(names);
+    *wanted = Some(Wanted { turn, names });
 }
 
 enum Next {
@@ -231,15 +254,10 @@ impl IslandsStage {
             pictures.saving = None;
             return Next::Done;
         };
-        // What a chat asks for in private is not for the disk, however well its field hides it.
-        let private = match self.face(id).and_then(|face| face.body.as_ref()) {
-            Some(Body::Chat(chat)) => chat.read(cx).secret_request_waits(),
-            _ => false,
-        };
         let app = self.app.upgrade();
         let name = app.and_then(|app| file_name(id, &app.read(cx).islands.contents));
         match (name, file) {
-            (Some(name), Some(file)) if !private => Next::Write(name, file),
+            (Some(name), Some(file)) => Next::Write(name, file),
             _ => Next::Skip,
         }
     }
@@ -270,15 +288,9 @@ impl GhostexGpuiApp {
         let islands = named.iter().map(|(id, _)| *id).collect();
         stage.read(cx).pictures.borrow_mut().keep(&islands);
         let names = named.into_iter().map(|(_, name)| name).collect();
+        let turn = TURN.fetch_add(1, Ordering::Relaxed);
         cx.background_executor()
-            .spawn(async move {
-                let wanted = WANTED.lock().unwrap_or_else(PoisonError::into_inner);
-                let same = wanted.as_ref() == Some(&names);
-                drop(wanted);
-                if !same {
-                    clear_but(&folder(), names);
-                }
-            })
+            .spawn(async move { clear_but(&folder(), turn, names) })
             .detach();
     }
 
@@ -314,9 +326,9 @@ impl GhostexGpuiApp {
     }
 
     /// Classic took the strip's place: they are read again when it comes back.
-    pub(super) fn forget_island_pictures(&self, cx: &App) {
-        if let Some(stage) = &self.islands.stage {
-            stage.read(cx).pictures.borrow_mut().clear();
+    pub(super) fn forget_island_pictures(&self, cx: &mut Context<Self>) {
+        if let Some(stage) = self.islands.stage.clone() {
+            stage.update(cx, |stage, cx| stage.pictures.borrow_mut().clear(cx));
         }
     }
 }
@@ -341,7 +353,7 @@ mod tests {
                 background: gpui::hsla(0.61, 0.2, 0.123, 1.0),
             },
         };
-        clear_but(folder, HashSet::from(["open".to_string()]));
+        clear_but(folder, 1, HashSet::from(["open".to_string()]));
         write(folder, "open", shot()).expect("written");
         write(folder, "closed", shot()).expect("left out");
         assert!(!folder.join("closed").exists());
@@ -351,7 +363,11 @@ mod tests {
         assert_eq!((back.size, back.sharp_to), (shot().size, 0.25));
         assert!(back.stands == Stands::AtItsTop && back.looks == shot().looks);
 
-        clear_but(folder, HashSet::new());
+        clear_but(folder, 3, HashSet::new());
+        assert_eq!(std::fs::read_dir(folder).expect("there").count(), 0);
+        // An older wish that comes late does not bring its picture back.
+        clear_but(folder, 2, HashSet::from(["open".to_string()]));
+        write(folder, "open", shot()).expect("left out");
         assert_eq!(std::fs::read_dir(folder).expect("there").count(), 0);
         std::fs::remove_dir(folder).expect("removed");
     }
