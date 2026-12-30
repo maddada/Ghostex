@@ -596,6 +596,24 @@ pub(super) async fn route_agents_http(
         | "/api/sleepSession"
         | "/api/wakeSession"
         | "/api/killSession" => {
+            // A chat on Skip permissions starts its own new terminal with a command; everyone else
+            // goes on into the refusal below.
+            if crate::agents::own_terminal::lets_through(
+                &state,
+                &caller,
+                &endpoint.path,
+                &body_json,
+            )
+            .await
+            {
+                return Ok(handle_zmx_lifecycle_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+                .await);
+            }
             if matches!(
                 endpoint.path.as_str(),
                 "/api/startSessionProvider" | "/api/wakeSession" | "/api/attachSessionMetadata"

@@ -17,6 +17,7 @@ pub(in crate::acp) struct GxserverEndpoint {
     /// Whether the turn that just ended ran no model reply (CDXC:Notifications 2026-12-05 in
     /// agents/command_turns.rs).
     pub(in crate::acp) no_model_turn: Arc<AtomicBool>,
+    held_id: super::held_id::HeldId,
 }
 
 impl GxserverEndpoint {
@@ -75,6 +76,7 @@ impl GxserverEndpoint {
             instance,
             saw_working: Arc::new(AtomicBool::new(false)),
             no_model_turn: Arc::new(AtomicBool::new(false)),
+            held_id: Default::default(),
         };
         super::screen_input::install(&endpoint);
         Some(endpoint)
@@ -238,12 +240,14 @@ impl GxserverEndpoint {
             }
             params["sessionChatPrompt"] = prompt;
         }
-        let body = json!({
-            "requestId": format!("acp-act-{}", now_ms()),
-            "params": params,
-        });
-        self.post_json("/api/ingestAgentHookEvent", body, Duration::from_secs(5))
-            .is_ok()
+        self.held_id
+            .report(params, super::signals::told_to_end, |params| {
+                let body = json!({
+                    "requestId": format!("acp-act-{}", now_ms()),
+                    "params": params,
+                });
+                self.post_json("/api/ingestAgentHookEvent", body, Duration::from_secs(5))
+            })
     }
 
     pub(in crate::acp) fn ack(&self, id: &str, ok: bool, result: Value, error: Option<&str>) {

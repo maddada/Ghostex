@@ -304,8 +304,9 @@ read-only profile writing only its folder, Claude's deny rules), never write mem
 
 ## What asks: `SecurityState::skips_approval` (`security/policy.rs`)
 
-The list is `ghostex_gx_protocol::approval::STILL_ASKS` (action, when it asks, and the line Settings >
-Security's "What always asks you" shows): `skips_approval` reads it, so the page and the rule can't drift.
+The list is `ghostex_gx_protocol::approval::STILL_ASKS` (action, when it asks), which `skips_approval`
+reads. Settings > Agent Permissions links to the same list in plain words in the docs
+(`customize/agent-permissions` in the website's repository): change its line there with the rule.
 
 | Action | Asks when | Who can approve |
 | --- | --- | --- |

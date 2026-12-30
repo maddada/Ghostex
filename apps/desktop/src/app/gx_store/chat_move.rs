@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use ghostex_gx_chat_core::extras::chat_move::{ASK_FIRST, MoveQuestion};
 use ghostex_gx_core::handoff_target::branch_difference_line;
-use ghostex_gx_core::{MachineId, RowWork, SessionKey};
+use ghostex_gx_core::{MachineId, ProjectKey, SessionKey};
 use serde_json::{Value, json};
 
 use super::git::calls::{self, Remote};
@@ -267,7 +267,7 @@ async fn carry(go: Move, source: Remote, target: Remote) -> Result<Moved, Stoppe
 }
 
 impl GhostexGpuiApp {
-    fn gx_store_chat_move_remote(&self, machine: &MachineId) -> Option<Remote> {
+    pub(super) fn gx_store_chat_move_remote(&self, machine: &MachineId) -> Option<Remote> {
         match machine.remote_id() {
             None => Some(None),
             Some(machine_id) => self
@@ -307,7 +307,11 @@ impl GhostexGpuiApp {
         );
         let moving = go.session.clone();
         if !go.ask_first {
-            self.gx_store_say_row_work(&moving, Some(RowWork::Moving), cx);
+            let project = ProjectKey {
+                machine: go.target_machine.clone(),
+                project_id: go.target_project.clone(),
+            };
+            self.gx_store_chat_moves(&moving, &project, cx);
         }
         cx.spawn(async move |this, cx| {
             let result = match remotes {
@@ -316,9 +320,6 @@ impl GhostexGpuiApp {
                     "That computer isn't connected.".to_string(),
                 )),
             };
-            let _ = this.update(cx, |this, cx| {
-                this.gx_store_say_row_work(&moving, None, cx);
-            });
             match result {
                 Ok(moved) => {
                     // The chat's row arrives with its gxserver's update; give it a moment so the
@@ -327,6 +328,7 @@ impl GhostexGpuiApp {
                         .timer(Duration::from_millis(400))
                         .await;
                     let _ = this.update(cx, |this, cx| {
+                        this.gx_store_chat_move_over(&moving, cx);
                         answer(this, json!({ "type": "wherePill", "do": "moved" }), cx);
                         this.dispatch_native_sidebar_command(
                             json!({
@@ -342,6 +344,7 @@ impl GhostexGpuiApp {
                 }
                 Err(stopped) => {
                     let _ = this.update(cx, |this, cx| {
+                        this.gx_store_chat_move_over(&moving, cx);
                         answer(
                             this,
                             json!({

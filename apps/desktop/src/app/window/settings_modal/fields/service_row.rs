@@ -23,7 +23,8 @@ const MARK_GAP: f32 = 14.0;
 const TEXT_ROOM: f32 = 220.0;
 /// The same for a row without a price: a switch still fits beside it, a button goes under it.
 const TEXT_ROOM_ALONE: f32 = 150.0;
-/// The last control's place beside a price ("Paste Key…", or a ⋯ at its right end).
+/// The least width of the last control's place beside a price ("Paste Key…", or a ⋯ at its right
+/// end).
 const ACTION_WIDTH: f32 = 104.0;
 const PRICE_WIDTH: f32 = 150.0;
 
@@ -36,6 +37,7 @@ pub(crate) struct ServiceRow {
     line: SharedString,
     price: Option<(SharedString, SharedString)>,
     action: Option<AnyElement>,
+    action_width: f32,
 }
 
 impl ServiceRow {
@@ -54,6 +56,7 @@ impl ServiceRow {
             line: line.into(),
             price: None,
             action: None,
+            action_width: ACTION_WIDTH,
         }
     }
 
@@ -79,8 +82,18 @@ impl ServiceRow {
         self
     }
 
+    /// The last control. Its label is longer in some languages, so it goes under the price when a
+    /// narrow window has no room for both.
     pub(crate) fn action(mut self, action: AnyElement) -> Self {
         self.action = Some(action);
+        self
+    }
+
+    /// The widest last control any of the rows can have, in the app's language. A smaller one (a ⋯)
+    /// takes as much room, so the prices of all rows stand under each other, also in a narrow window
+    /// where the control goes under the price.
+    pub(crate) fn action_width(mut self, width: f32) -> Self {
+        self.action_width = width.max(ACTION_WIDTH);
         self
     }
 
@@ -126,6 +139,7 @@ impl ServiceRow {
                     ),
             );
         let priced = self.price.is_some();
+        let action_width = self.action_width;
         let text_room = if priced { TEXT_ROOM } else { TEXT_ROOM_ALONE };
         let room = text_room + SERVICE_MARK + MARK_GAP;
         let price = self.price.map(|(price, under)| {
@@ -150,13 +164,15 @@ impl ServiceRow {
                 .flex_shrink_0()
                 .max_w_full()
                 .ml_auto()
+                .flex_wrap()
                 .items_center()
                 .justify_end()
-                .gap(px(14.0))
+                .gap_x(px(14.0))
+                .gap_y(px(8.0))
                 .children(price)
                 .children(self.action.map(|action| {
                     h_flex()
-                        .when(priced, |this| this.min_w(px(ACTION_WIDTH)))
+                        .when(priced, |this| this.min_w(px(action_width)))
                         .justify_end()
                         .gap(px(8.0))
                         .child(action)

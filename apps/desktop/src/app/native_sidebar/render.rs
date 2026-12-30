@@ -628,7 +628,10 @@ impl GhostexGpuiApp {
                                                 .id("native-sidebar-ungroup-drop")
                                                 // All of the empty space under a short list.
                                                 .flex_1()
-                                                .min_h(px(24.0 * appearance.scale))
+                                                .min_h(
+                                                    px(24.0 * appearance.scale)
+                                                        .max(self.folder_card_room(&content)),
+                                                )
                                                 .w_full()
                                                 .when(classic, |zone| {
                                                     zone.sidebar_drop_target(

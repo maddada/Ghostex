@@ -12,10 +12,11 @@ use ghostex_gx_chat_core::transcript::turns::{is_settled_reply, passed_over_befo
 use serde_json::{json, Value};
 
 use crate::session_chat::{
-    SessionChatBlock, SessionChatMessage, SessionChatRole, SessionChatTranscriptAgent,
+    DecodePictures, SessionChatBlock, SessionChatMessage, SessionChatRole,
+    SessionChatTranscriptAgent,
 };
 use crate::session_chat_fork_stitch::{
-    decode_stitched_cursor, read_session_chat_tail_page_stitched, row_cursors,
+    decode_stitched_cursor, read_session_chat_tail_page_stitched_with_pictures, row_cursors,
     FORK_BOUNDARY_MESSAGE_ID_PREFIX,
 };
 use crate::session_chat_tail::SessionChatTailPage;
@@ -58,11 +59,41 @@ pub(crate) fn read_history(
     project_id: &str,
     session_id: &str,
 ) -> std::io::Result<Value> {
+    read_history_with_pictures(
+        agent,
+        path,
+        before,
+        limit,
+        detail,
+        preserve_newest,
+        project_id,
+        session_id,
+        DecodePictures::Skip,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn read_history_with_pictures(
+    agent: SessionChatTranscriptAgent,
+    path: &Path,
+    before: u64,
+    limit: usize,
+    detail: bool,
+    preserve_newest: bool,
+    project_id: &str,
+    session_id: &str,
+    pictures: DecodePictures,
+) -> std::io::Result<Value> {
     let archived =
         crate::session_chat_local_command::load_session_chat_local_commands(project_id, session_id);
     if detail {
-        let page =
-            read_session_chat_tail_page_stitched(agent, path, limit.clamp(1, 200), Some(before))?;
+        let page = read_session_chat_tail_page_stitched_with_pictures(
+            agent,
+            path,
+            limit.clamp(1, 200),
+            Some(before),
+            pictures,
+        )?;
         return Ok(match page.page {
             SessionChatTailPage::NotFound => page_value(Vec::new(), false, before),
             SessionChatTailPage::Page {
@@ -94,7 +125,13 @@ pub(crate) fn read_history(
     let mut turn = Turn::default();
     let mut preserve = preserve_newest;
     loop {
-        let page = read_session_chat_tail_page_stitched(agent, path, 200, Some(cursor))?;
+        let page = read_session_chat_tail_page_stitched_with_pictures(
+            agent,
+            path,
+            200,
+            Some(cursor),
+            pictures,
+        )?;
         let SessionChatTailPage::Page {
             messages,
             has_more,
@@ -102,7 +139,9 @@ pub(crate) fn read_history(
             ..
         } = page.page
         else {
-            output.extend(unanchored_work(agent, path, before, turn, &archived)?);
+            output.extend(unanchored_work(
+                agent, path, before, turn, &archived, pictures,
+            )?);
             output.reverse();
             return Ok(page_value(output, false, cursor));
         };
@@ -139,7 +178,9 @@ pub(crate) fn read_history(
         {
             examined += 1;
             if message.id.starts_with("fork-boundary:") {
-                output.extend(unanchored_work(agent, path, before, turn, &archived)?);
+                output.extend(unanchored_work(
+                    agent, path, before, turn, &archived, pictures,
+                )?);
                 output.push(json!(message));
                 turn = Turn::default();
                 continue;
@@ -161,7 +202,9 @@ pub(crate) fn read_history(
             }
         }
         if !has_more || before_offset == cursor {
-            output.extend(unanchored_work(agent, path, before, turn, &archived)?);
+            output.extend(unanchored_work(
+                agent, path, before, turn, &archived, pictures,
+            )?);
             output.reverse();
             return Ok(page_value(output, false, before_offset));
         }
@@ -276,6 +319,7 @@ fn unanchored_work(
     before: u64,
     turn: Turn,
     archived: &[crate::session_chat_local_command::SessionChatLocalCommand],
+    pictures: DecodePictures,
 ) -> std::io::Result<Vec<Value>> {
     if turn.deferred == 0 {
         return Ok(turn.finish(None, before));
@@ -284,7 +328,13 @@ fn unanchored_work(
     let mut found = false;
     let mut messages = Vec::new();
     loop {
-        let page = read_session_chat_tail_page_stitched(agent, path, 200, Some(cursor))?;
+        let page = read_session_chat_tail_page_stitched_with_pictures(
+            agent,
+            path,
+            200,
+            Some(cursor),
+            pictures,
+        )?;
         let SessionChatTailPage::Page {
             messages: chunk,
             before_offset,

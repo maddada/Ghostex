@@ -40,6 +40,8 @@ mod claude_flagged;
 pub(crate) mod claude_in_place_compaction;
 pub(crate) mod claude_last_size;
 pub(crate) mod claude_prepared_compaction;
+pub(crate) mod claude_prepared_compaction_stream;
+pub(crate) mod claude_quick_compact_lease;
 mod claude_removal;
 pub mod claude_session_start_hook;
 mod cli_default;

@@ -1047,7 +1047,7 @@ fn starting(message: &str) -> DomainStateError {
     }
 }
 
-async fn provider_missing(state: &AppState, project_id: &str, session_id: &str) -> bool {
+pub(crate) async fn provider_missing(state: &AppState, project_id: &str, session_id: &str) -> bool {
     #[cfg(test)]
     if let Some(missing) = stand_in::missing(state, session_id) {
         return missing;
@@ -1258,6 +1258,11 @@ pub(crate) fn queue_startup_send(
     queue_startup_send_with_reason(state, endpoint_path, request_id, params, target, text, None)
 }
 
+struct StartupQueueOptions<'a> {
+    reason: Option<&'a str>,
+    rewind_failure_gen_before_send: Option<u64>,
+}
+
 pub(crate) fn queue_startup_send_with_reason(
     state: &AppState,
     endpoint_path: String,
@@ -1267,19 +1272,100 @@ pub(crate) fn queue_startup_send_with_reason(
     text: &str,
     queued_reason: Option<&str>,
 ) -> RoutedResponse {
+    queue_startup_send_inner(
+        state,
+        endpoint_path,
+        request_id,
+        params,
+        target,
+        text,
+        StartupQueueOptions {
+            reason: queued_reason,
+            rewind_failure_gen_before_send: None,
+        },
+    )
+}
+
+/// Same as `queue_startup_send_with_reason` for a composer send held because a rewind was in
+/// flight: if that rewind failed late between the send refusal and this insert, pauses the queued
+/// row BEFORE broadcasting/kicking the scheduler so it can never be sent into the un-rewound chat.
+pub(crate) fn queue_startup_send_for_rewind(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    params: &Map<String, Value>,
+    target: &SessionChatSendTarget,
+    text: &str,
+    rewind_failure_gen_before_send: u64,
+) -> RoutedResponse {
+    queue_startup_send_inner(
+        state,
+        endpoint_path,
+        request_id,
+        params,
+        target,
+        text,
+        StartupQueueOptions {
+            reason: Some("agentBusy"),
+            rewind_failure_gen_before_send: Some(rewind_failure_gen_before_send),
+        },
+    )
+}
+
+fn pause_if_late_rewind_failed(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+    expected_gen: Option<u64>,
+) {
+    let Some(expected_gen) = expected_gen else {
+        return;
+    };
+    if crate::session_chat_rewind::native::late_failure_generation(
+        &target.project_id,
+        &target.session_id,
+    ) == expected_gen
+    {
+        return;
+    }
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        if let Ok(paused) = crate::session_chat_queue::pause_queued_prompts_for_session(
+            &db,
+            &target.project_id,
+            &target.session_id,
+        ) {
+            if paused > 0 {
+                crate::session_chat_rewind::native::note_late_failure_paused(
+                    &target.project_id,
+                    &target.session_id,
+                );
+            }
+        }
+    }
+}
+
+fn queue_startup_send_inner(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    params: &Map<String, Value>,
+    target: &SessionChatSendTarget,
+    text: &str,
+    options: StartupQueueOptions<'_>,
+) -> RoutedResponse {
     // CDXC:SessionChat 2026-11-10 WHY: an agent that resends a message while the first copy still
     // waits for the starting agent (GitHub #531: a coordinator whose send printed no status) gets the
     // held copy back instead of a second one. The chat box (a `draftVersion`) is left alone: a
     // person may mean to send the same words twice.
     if params.get("draftVersion").is_none_or(Value::is_null) {
         if let Some(held) = held_startup_send_with_text(state, target, text) {
+            pause_if_late_rewind_failed(state, target, options.rewind_failure_gen_before_send);
             let mut payload = json!({
                 "queued": true,
                 "textBytes": text.len(),
                 "queuedPromptId": held,
                 "alreadyHeld": true,
             });
-            if let Some(reason) = queued_reason {
+            if let Some(reason) = options.reason {
                 payload["queuedReason"] = json!(reason);
             }
             return routed_json(
@@ -1291,13 +1377,19 @@ pub(crate) fn queue_startup_send_with_reason(
     }
     let mut startup_params = params.clone();
     startup_params.insert("startupSend".to_string(), json!(true));
-    match crate::session_chat_queue::handle_session_chat_queue_endpoint(
-        &state.paths,
-        state.metadata.server_id.as_str(),
-        "/api/queueSessionChatPrompt",
-        &startup_params,
+    match crate::session_chat_queue::with_pause_if_late_rewind_after(
+        options.rewind_failure_gen_before_send,
+        || {
+            crate::session_chat_queue::handle_session_chat_queue_endpoint(
+                &state.paths,
+                state.metadata.server_id.as_str(),
+                "/api/queueSessionChatPrompt",
+                &startup_params,
+            )
+        },
     ) {
         Ok(result) => {
+            pause_if_late_rewind_failed(state, target, options.rewind_failure_gen_before_send);
             crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
                 state,
                 &target.project_id,
@@ -1308,7 +1400,7 @@ pub(crate) fn queue_startup_send_with_reason(
                 "textBytes": text.len(),
                 "queuedPromptId": result.value.pointer("/prompt/id"),
             });
-            if let Some(reason) = queued_reason {
+            if let Some(reason) = options.reason {
                 payload["queuedReason"] = json!(reason);
             }
             routed_json(

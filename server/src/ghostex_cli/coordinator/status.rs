@@ -781,7 +781,7 @@ fn account_of(global_ref: &str, flags: &Flags) -> Option<String> {
 fn last_tool_call(global_ref: &str, flags: &Flags) -> Option<String> {
     let chat = crate::ghostex_cli::actions::send_gxserver_cli_action(
         "readSessionChat",
-        &json!({ "sessionId": global_ref, "limit": 3 }),
+        &json!({ "sessionId": global_ref, "limit": 3, "omitPictures": true }),
         flags,
     )
     .ok()?;
@@ -827,7 +827,7 @@ fn last_tool_call(global_ref: &str, flags: &Flags) -> Option<String> {
 fn full_report(global_ref: &str, stored: &str, flags: &Flags) -> Option<String> {
     let chat = crate::ghostex_cli::actions::send_gxserver_cli_action(
         "readSessionChat",
-        &json!({ "sessionId": global_ref, "limit": 2 }),
+        &json!({ "sessionId": global_ref, "limit": 2, "omitPictures": true }),
         flags,
     )
     .ok()?;

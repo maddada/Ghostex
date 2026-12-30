@@ -158,6 +158,14 @@ pub fn card_went(state: &mut ChatState, pending_id: &str) {
     state.core.request_publish();
 }
 
+/// A waiting bubble whose answer gxserver sends itself, now that its Undo is over: on its way until
+/// gxserver says so ([`settle_card_reply`]), so whatever brings its words first, the queue or the
+/// transcript, takes it over.
+pub(crate) fn card_left(state: &mut ChatState, pending_id: &str) {
+    card_went(state, pending_id);
+    set_card(state, pending_id, Some(CardSend::OnItsWay));
+}
+
 /// The waiting bubble that says `text`, which has now left.
 fn take_leaving_card(state: &mut ChatState, text: &str) -> Option<String> {
     let sends = &state.pending.sends;

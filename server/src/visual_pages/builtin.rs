@@ -15,6 +15,16 @@ use super::{
 /// Where the built-in block starts and ends in a page published since 2026-10-26.
 pub(super) const BUILTIN_START: &str = "<!--gx-builtin-->";
 pub(super) const BUILTIN_END: &str = "<!--/gx-builtin-->";
+/// Revision of the built-in page kit within the current Ghostex release, stamped beside
+/// `GHOSTEX_BUILD_MARKETING_VERSION` inside [`BUILTIN_START`] as `<!--gx-kit:<version>:<rev>-->`.
+/// Used when a computer relays a Live page from an older connected computer (`computer.rs`,
+/// `serve.rs upgrade_relayed_page`): any newer Ghostex release upgrades older peers automatically
+/// without a manual bump, and bumping `KIT_REV` upgrades dev builds within the same version
+/// without ever downgrading a newer peer's block.
+pub(super) const KIT_REV: u32 = 3;
+const KIT_REV_PREFIX: &str = "<!--gx-kit:";
+const KIT_REV_SUFFIX: &str = "-->";
+const MARKETING_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
 
 /// The tags `prepare` adds before the block when the page has none of its own; they never change,
 /// so a stored page keeps the ones it has.
@@ -56,6 +66,11 @@ pub(super) fn block_len_hint(policy: &str) -> usize {
 /// `render`), which takes the marker's place in one pass.
 pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
     out.push_str(BUILTIN_START);
+    out.push_str(KIT_REV_PREFIX);
+    out.push_str(MARKETING_VERSION);
+    out.push(':');
+    out.push_str(&KIT_REV.to_string());
+    out.push_str(KIT_REV_SUFFIX);
     out.push_str(POLICY_META_START);
     out.push_str(policy);
     out.push_str("\">");
@@ -171,6 +186,80 @@ pub(super) fn published_block(html: &str) -> Option<std::ops::Range<usize>> {
     let after_kit_script = element(html, after_kit_style, "<script>", "</script>")
         .filter(|end| html[after_kit_style..*end].contains("gx-questions"))?;
     Some(start..after_kit_script)
+}
+
+/// Where the built-in block lies in a page already served by a peer computer (`serve.rs
+/// upgrade_relayed_page`), skipping any server-injected `<head>` markers (`__gxBroadcast`,
+/// `__gxReadOnly`, charset/viewport) right before `<!--gx-builtin-->`.
+pub(super) fn relayed_block(html: &str) -> Option<std::ops::Range<usize>> {
+    let mut at = read_prologue(html).insert_at;
+    loop {
+        if let Some(next) = [
+            CHARSET_META,
+            VIEWPORT_META,
+            "<script>window.__gxBroadcast=true;</script>",
+        ]
+        .iter()
+        .find_map(|prefix| html[at..].starts_with(prefix).then_some(at + prefix.len()))
+        {
+            at = next;
+            continue;
+        }
+        if let Some(next) = element(html, at, "<script>window.__gxReadOnly=", "</script>") {
+            at = next;
+            continue;
+        }
+        break;
+    }
+    if !html[at..].starts_with(BUILTIN_START) {
+        return None;
+    }
+    let end = html[at..].find(BUILTIN_END)? + at + BUILTIN_END.len();
+    Some(at..end)
+}
+
+/// This binary's `(major, minor, patch, kit_rev)` tuple for comparing relayed built-in blocks.
+pub(super) fn local_kit_version() -> (u32, u32, u32, u32) {
+    parse_version_and_rev(MARKETING_VERSION, KIT_REV)
+}
+
+/// The `(major, minor, patch, kit_rev)` tuple stamped inside a served built-in block
+/// (`<!--gx-kit:<version>:<rev>-->`), or `(0, 0, 0, 0)` for older Ghostex versions (15.0.0 and
+/// earlier) that did not stamp one.
+pub(super) fn block_kit_version(block: &str) -> (u32, u32, u32, u32) {
+    let Some(after) = block
+        .strip_prefix(BUILTIN_START)
+        .and_then(|rest| rest.strip_prefix(KIT_REV_PREFIX))
+    else {
+        return (0, 0, 0, 0);
+    };
+    let Some(end) = after.find(KIT_REV_SUFFIX) else {
+        return (0, 0, 0, 0);
+    };
+    let stamp = &after[..end];
+    if let Some((ver, rev)) = stamp.split_once(':') {
+        parse_version_and_rev(ver, rev.parse::<u32>().unwrap_or(0))
+    } else {
+        (0, 0, 0, stamp.parse::<u32>().unwrap_or(0))
+    }
+}
+
+fn parse_version_and_rev(version: &str, rev: u32) -> (u32, u32, u32, u32) {
+    let core = version.split(['-', '+']).next().unwrap_or("");
+    let mut parts = core.split('.');
+    let major = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    let patch = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
+    (major, minor, patch, rev)
 }
 
 /// The end of the element at `at` that opens with `opening` and closes at the first `closing`.

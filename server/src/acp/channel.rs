@@ -663,6 +663,9 @@ pub(crate) async fn send_while(
     }
     match answer {
         Ok(result) => Ok(result),
+        Err(ChannelError::Unavailable("no longer wanted" | "withdrawn")) => {
+            Err(crate::accounts::continuation::not_ready_error())
+        }
         Err(ChannelError::Unavailable(_)) => Err(DomainStateError {
             code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
             message: "The agent is reconnecting. Your message will be retried automatically."

@@ -1,7 +1,7 @@
 //! What agents did and What always asks you on Settings > Agent Permissions (formerly the Security
 //! page), and Ghostex in permission prompts: the newest changes by agents with this computer's
-//! activity log under them (`/api/securityLog`, server/src/audit/), then how the user approves and
-//! every kind of request that always asks. The log is read when Permissions opens and every
+//! activity log under them (`/api/securityLog`, server/src/audit/), then how the user approves what
+//! always asks, with a link to the list in the docs. The log is read when Permissions opens and every
 //! 10 seconds while it is the open page; it is one row that says how many entries there are and
 //! whether the chain is intact, with Open log for the entries in a dialog. A broken chain is the
 //! first card of the page.
@@ -15,7 +15,7 @@
 use super::super::catalog::SettingOption;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, LogDialogHandle, RowCardTone, SettingsPage,
-    info_button, open_log_dialog, row_card, settings_button, settings_list_item,
+    info_button, open_log_dialog, open_page, row_card, settings_button, settings_list_item,
     settings_list_item_wrapped, settings_log_dialog, settings_log_row, settings_note_row,
     settings_section, settings_segmented,
 };
@@ -37,6 +37,11 @@ mod agent_changes;
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 const REFRESH_EVERY: Duration = Duration::from_secs(10);
 const SHOWN_ENTRIES: u64 = 200;
+/// The docs' list of what always asks: one line there for each entry of `approval::STILL_ASKS`.
+const ALWAYS_ASKS_DOCS_URL: &str =
+    "https://ghostex.dev/docs/customize/agent-permissions#what-always-asks-you";
+const HELPER_NAMES_DOCS_URL: &str =
+    "https://ghostex.dev/docs/customize/agent-permissions#ghostex-in-permission-prompts";
 const LOG_DESCRIPTION: &str = "The important ones also show in the bell and on your paired phones.";
 
 /// The sections Settings > Permissions draws at its bottom (`SecurityTab::blocks`).
@@ -456,36 +461,56 @@ impl SecurityTab {
     }
 
     /*
-    CDXC:Security 2026-11-10 DECISION:
-    User (Q2173): Settings > Security (since Q795 Settings > Permissions) shows a short read-only list of what asks for an Approve under today's rule, one line each in the app's own words. The lines are `ghostex_gx_protocol::approval::STILL_ASKS`, the same list gxserver's rule reads (server/src/security/policy.rs), so the page can't drift from the code. On 2026-12-28 the user kept the whole list on the page (Q4 "on page", over one row that opens it).
+    CDXC:Security 2026-12-29 DECISION:
+    User, on the list of what always asks: "please clean up this area in agent permissions no one will read all of this!!! move this crap to docs and put link here". The section is one line, a link to the list in the docs and Approve with. Supersedes 2026-11-10 (Q2173) and 2026-12-28 (Q4 "on page"), which showed one row per kind of request. The rule itself is `ghostex_gx_protocol::approval::STILL_ASKS`; the docs' list follows it.
     */
-    /// What always asks you: how the user approves, then one row per line of
-    /// `approval::STILL_ASKS`, first what only an agent's request asks for.
+    /// What always asks you: the link to the docs' list, and how the user approves.
     fn always_asks_section(
         &mut self,
         p: &SettingsPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        use ghostex_gx_protocol::approval::{AsksWhen, STILL_ASKS, STILL_ASKS_CLOSING};
-        let mut rows = vec![self.approve_with_row(p, window, cx)];
-        let lines = |asks: AsksWhen| {
-            STILL_ASKS
-                .iter()
-                .filter(move |(_, when, _)| *when == asks)
-                .map(|(_, _, line)| settings_list_item(p, None, None, tr_text(*line), None, None))
-        };
-        rows.extend(lines(AsksWhen::AgentAsks));
-        rows.extend(lines(AsksWhen::Always));
-        rows.push(settings_note_row(p, STILL_ASKS_CLOSING));
+        let rows = vec![self.approve_with_row(p, window, cx)];
+        let list = docs_link(
+            p,
+            "always-asks-docs",
+            "See the full list",
+            ALWAYS_ASKS_DOCS_URL,
+            cx,
+        );
         settings_section(
             p,
             "What always asks you",
-            Some("At every level, also on Skip permissions.".into()),
-            None,
+            Some("A few risky things ask you at every level, also on Skip permissions.".into()),
+            Some(list),
             rows,
         )
     }
+}
+
+/// A quiet button beside a section's heading that opens its part of the docs in the browser.
+fn docs_link<V: SettingsPage>(
+    p: &SettingsPalette,
+    id: &'static str,
+    label: &'static str,
+    url: &'static str,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    settings_button(
+        p,
+        id,
+        label,
+        Some("modals/settings/arrow-up-right.svg"),
+        ButtonVariant::Ghost,
+        false,
+        None,
+        move |page: &mut V, _window, cx| {
+            let store = page.settings_store().clone();
+            open_page(&store, url, cx)
+        },
+        cx,
+    )
 }
 
 /// "2,110": a count with thousands separators.
@@ -509,41 +534,43 @@ section says what each name is, that rows named zmx or gxserver are left over fr
 10.46 (when the helpers became the "Ghostex Server" and "Ghostex Sessions" apps), and that Keep
 Awake and Remote Login ask for the password in a dialog that names Ghostex. macOS and Windows
 only (`helperNames` in packages/settings-catalog/src/availability.rs); Linux asks nothing of them.
+Since 2026-12-29 (CDXC:Security above: what nobody reads goes to the docs) the section has one line
+per name, and the rest is in the docs its Learn more opens.
 SEE-ALSO: apps/desktop/scripts/package-macos-gxserver-bundles.sh, server/build_windows_version.rs.
 */
 /// "Ghostex in permission prompts": what the helper names in system prompts are.
-pub(super) fn helper_names_section(p: &SettingsPalette) -> Option<Div> {
-    let (server, sessions, closing) = if cfg!(target_os = "macos") {
+pub(super) fn helper_names_section<V: SettingsPage>(
+    p: &SettingsPalette,
+    cx: &mut Context<V>,
+) -> Option<Div> {
+    let (server, sessions) = if cfg!(target_os = "macos") {
         (
-            "Ghostex's background service. It opens your project folders and serves your phone and other computers, so macOS may ask whether Ghostex Server can read Documents, Desktop or Downloads, or reach your local network.",
-            "Keeps your terminals and agents running, even while the app is closed. Anything run in a session (an agent, a script, a browser) asks through it, so macOS names Ghostex Sessions when that program wants a folder, the local network or another app.",
-            "Both show the Ghostex icon and are signed by Ghostex's developer. Rows named zmx or gxserver in System Settings > Privacy & Security are left over from Ghostex before 10.46 and can be removed. Keep Awake and Remote Login ask for your password in a dialog that names Ghostex.",
+            "Opens your projects and serves your phone and other computers",
+            "Runs your terminals and agents, and asks for what they need",
         )
     } else if cfg!(target_os = "windows") {
         (
-            "Ghostex's background service (gxserver.exe). Windows Firewall may ask to let it accept connections from your phone and other computers.",
-            "Keeps your terminals and agents running (wmx.exe). Programs you run in a session ask Windows for their own permissions under their own names.",
-            "Both are signed by Ghostex's developer. Older Ghostex versions showed them as gxserver.exe and wmx.exe.",
+            "Serves your phone and other computers (gxserver.exe)",
+            "Runs your terminals and agents (wmx.exe)",
         )
     } else {
         return None;
     };
+    let row = |name: &'static str, line: &'static str| {
+        settings_list_item_wrapped(p, name, div().child(tr_text(line)).into_any_element(), None)
+    };
     let rows = vec![
-        settings_list_item_wrapped(
-            p,
-            "Ghostex Server",
-            div().child(server).into_any_element(),
-            None,
-        ),
-        settings_list_item_wrapped(
-            p,
-            "Ghostex Sessions",
-            div().child(sessions).into_any_element(),
-            None,
-        ),
-        settings_note_row(p, closing),
+        row("Ghostex Server", server),
+        row("Ghostex Sessions", sessions),
     ];
-    settings_section(p, "Ghostex in permission prompts", None, None, rows)
+    let more = docs_link(
+        p,
+        "helper-names-docs",
+        "Learn more",
+        HELPER_NAMES_DOCS_URL,
+        cx,
+    );
+    settings_section(p, "Ghostex in permission prompts", None, Some(more), rows)
 }
 
 impl SecurityTab {

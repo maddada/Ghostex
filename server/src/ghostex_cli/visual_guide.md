@@ -391,9 +391,10 @@ spec), which goes at the end of the page and can use `ghostex.picks` and
 cards sit right under the example. When two or more sections each show a
 competing choice of a question asked further down, give each one
 `"pick": {"question": "layout", "choice": "tabs"}` (that question's `name` and
-the choice's `value`) so each gets its Pick button. Never put `"pick"` on just
-one section for a question about all the pictures ("Merge it?", "Repair it?",
-Yes / No): those need no `"pick"` at all.
+the choice's `value`) so each gets its Pick button. Never put `"pick"` (or
+`data-question` / `data-choice`) on pictures for a yes/change question
+("Merge it?", "Build it?", "Repair it?", "Seen") or on a single choice: leave
+them as plain sections or figures.
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -859,12 +860,12 @@ works.
    A page with no questions (a report, a mockup to look at, a comparison)
    waits for the reader until they mark it seen: Ghostex ends it with a
    "Reply about this page" box and gives it the bar a page with questions has,
-   with Seen in place of Submit (it says Send to agent as soon as they type a
+   with Seen in place of Send (it says Send as soon as they type a
    reply), and its
    block carries `"awaitsSeen": true`, which keeps it in the reader's list of
    things that need them. Pressing Seen with no reply marks it seen and
    clears it from their list without sending a message to your chat; if they
-   write a reply and press Send to agent, you receive the page's answers
+   write a reply and press Send, you receive the page's answers
    message with `{"seen": true}` and `"reply"`:
 
    ```
@@ -883,6 +884,12 @@ works.
    straight to the coordinator's Inbox and chat without pasting a ```visual
    block. In your final report, cite the clickable `[Title](url)` `/visual/<id>`
    link printed on stderr, never a raw local `.html` file path.
+
+   **Workers of a lead:** by default `ghostex show` delivers your page to your
+   lead's chat. Pass `--keep-local` when you are talking directly to the user
+   (for example, as a sub-lead) and want the page to stay in this chat instead
+   (then paste the ```visual block as usual). Coordinator threads cannot use
+   `--keep-local`; their pages always go to their coordinator's Inbox.
 
 Publishing a newer version of the same file with `ghostex show` replaces its
 older cards by itself. To replace an older page from a different file, pass
@@ -1007,16 +1014,15 @@ and `data-choice` (first bullet below), which gives it a Pick button:
     another heading, gets no button, because a wrong Pick is worse than none.
   - When a question sits under mockups and no Pick could be tied,
     `ghostex visual check` fails and `ghostex show` says so, naming the
-    question. Add the attributes and check again. Pictures of finished work
-    above one question about all of them ("Merge it?" / "Change something",
-    Yes / No, "Repair it?" / "Leave it") pass without Pick buttons — never tie
-    one picture to a single choice (Pick buttons only show when at least two
-    choices of a question have tied drawings). For other context pictures
-    (such as a before-and-after pair above a non-yes/no question), put
-    `data-gx-no-pick` on each `<figure>` or on the element around them so the
-    checker leaves them alone — never use `data-gx-no-pick` on designs the
-    reader chooses between. (`ghostex visual build` adds it automatically for
-    a report section's own pictures.)
+    question. Add the attributes and check again. Never put `data-question` /
+    `data-choice` (or `"pick"`) on pictures for a yes/change question
+    ("Merge it?", "Build it?", "Repair it?", "Seen") or on a single choice —
+    leave them as plain sections or figures, and they pass without Pick buttons.
+    For other context pictures (such as a before-and-after pair above a
+    non-yes/no question), put `data-gx-no-pick` on each `<figure>` or on the
+    element around them so the checker leaves them alone — never use
+    `data-gx-no-pick` on designs the reader chooses between. (`ghostex visual build`
+    adds it automatically for a report section's own pictures.)
 - **A list you ask about carries its picks on its rows** (see "Lists you
   ask about" below): never list the items above a question and then again
   as its choices.
@@ -1146,7 +1152,7 @@ The user sent only this card. The other 21 questions on the page are still open:
 - What they send at the end holds only the cards not sent before
   (`already-sent="…"` names the others). A page whose every card was sent on
   its own is finished without another message, unless they wrote in "Anything
-  else?": that comes when they press Submit.
+  else?": that comes when they press Send.
 
 ### Lists you ask about: picks on rows
 
