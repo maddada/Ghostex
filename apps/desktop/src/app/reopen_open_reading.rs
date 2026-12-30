@@ -87,6 +87,10 @@ pub(crate) enum SavedReading {
         run_kind: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine_id: Option<String>,
         #[serde(default)]
         floats: bool,
         #[serde(default)]
@@ -170,11 +174,12 @@ pub(crate) fn visual_page_is_still_open(status: &Value) -> bool {
     if status.get("withdrawnByUser").and_then(Value::as_bool) == Some(true) {
         return false;
     }
-    // Older gxservers omit `exists`; confirm the page record actually returned metadata.
+    // Older gxservers (e.g. 15.0.2/14.3.0) omit `exists` and still emit `"questionsLeft": false`
+    // and `"createdAtMs": null` for missing pages; require actual non-null record metadata.
     if status.get("exists").is_none() {
-        return status.get("questionsLeft").is_some()
-            || status.get("refreshable").and_then(Value::as_bool) == Some(true)
-            || status.get("createdAtMs").is_some();
+        return status.get("createdAtMs").and_then(Value::as_i64).is_some()
+            || status.get("projectId").and_then(Value::as_str).is_some()
+            || status.get("refreshable").and_then(Value::as_bool) == Some(true);
     }
     true
 }
@@ -281,15 +286,47 @@ impl GhostexGpuiApp {
         }
 
         // 3. Open Inbox card / Catch up item (only while Inbox page is currently in front).
-        let active_inbox = self
-            .islands_inbox()
-            .cloned()
-            .or_else(|| self.inbox_takeover.clone());
-        if let Some(inbox) = active_inbox
+        if self.inbox_showing()
+            && let Some(inbox) = self
+                .islands_inbox()
+                .cloned()
+                .or_else(|| self.inbox_takeover.clone())
             && let Some(run) = self.inbox_run()
             && run.phase == ghostex_gx_core::InboxRunPhase::Item
             && let Some(step) = run.step()
         {
+            let step_page_id = step.entry.row["page"]["pageId"]
+                .as_str()
+                .or_else(|| step.entry.row["pageId"].as_str())
+                .filter(|id| !id.is_empty())
+                .map(str::to_string);
+            let step_machine_id = step
+                .entry
+                .project
+                .split_once(':')
+                .map(|(machine, _)| machine)
+                .filter(|machine| !machine.is_empty() && *machine != "local")
+                .map(str::to_string);
+            if step.entry.gone
+                || step.entry.is_leaving()
+                || step
+                    .entry
+                    .mark
+                    .is_some_and(ghostex_gx_core::InboxMark::settles)
+                || self
+                    .gx_store
+                    .inbox
+                    .item_is_settling(&step.id.0, step_page_id.as_deref())
+                || step_page_id.as_deref().is_some_and(|pid| {
+                    crate::app::pending_actions::page_answers_wait(
+                        pid,
+                        step_machine_id.as_deref(),
+                        cx,
+                    )
+                })
+            {
+                return None;
+            }
             let ui = inbox.read(cx).open_run_ui_snapshot(cx);
             let floats = self.inbox_run_floats();
             let for_agents = self.inbox_run_for_agents(&step.id.0);
@@ -297,6 +334,8 @@ impl GhostexGpuiApp {
                 item_key: step.id.0,
                 run_kind: run_kind_to_str(run.kind).to_string(),
                 within: run.within().map(str::to_string),
+                page_id: step_page_id,
+                machine_id: step_machine_id,
                 floats,
                 for_agents,
                 wants_full: ui.wants_full,
@@ -324,8 +363,9 @@ impl GhostexGpuiApp {
             }
         }
 
-        // 5. Published Live page currently open in Files view.
-        if let Some(source) = self.native_docs_active_page()
+        // 5. Published Live page currently open and visible in front in Files view.
+        if self.files_view_is_in_front()
+            && let Some(source) = self.native_docs_active_page()
             && self.native_docs.page_surface.is_some()
             && let Some(id) = page_id(&source.url)
         {
@@ -358,6 +398,18 @@ impl GhostexGpuiApp {
         None
     }
 
+    fn files_view_is_in_front(&self) -> bool {
+        if self.islands_on() {
+            !self.inbox_showing() && self.files_pane_on_screen()
+        } else {
+            self.takeover_page_on().is_none()
+                && self.active_mode == crate::app::model::TitlebarMode::Manage
+                && self
+                    .project_editor_shell
+                    .is_mode_awake(crate::app::model::TitlebarMode::Manage)
+        }
+    }
+
     /// Synchronously persists the currently open & in-front reading surface at app quit (or
     /// clears any previous record if no window has one open in front).
     pub(crate) fn save_open_reading_for_restart(&self, cx: &gpui::App) {
@@ -386,10 +438,47 @@ impl GhostexGpuiApp {
                 });
                 self.spawn_visual_page_restore(reading, deadline, cx);
             }
-            SavedReading::InboxRunItem { .. } => {
-                self.pending_open_reading_restore =
-                    Some(PendingReadingRestore { reading, deadline });
-                self.try_restore_open_inbox_reading(cx);
+            SavedReading::InboxRunItem {
+                ref page_id,
+                ref machine_id,
+                ..
+            } => {
+                if let Some(pid) = page_id.clone() {
+                    // Check persisted pending actions on a background thread before staging the
+                    // Inbox restore, so a Live page submitted during the Unsend window or while
+                    // offline can never reopen and double-send.
+                    let machine = machine_id.clone();
+                    cx.spawn(async move |this, cx| {
+                        let waiting_on_disk = cx
+                            .background_executor()
+                            .spawn(async move {
+                                crate::app::pending_actions::page_answers_wait_on_disk(
+                                    &pid,
+                                    machine.as_deref(),
+                                )
+                            })
+                            .await;
+                        if waiting_on_disk {
+                            return;
+                        }
+                        let _ = this.update(cx, |app, cx| {
+                            if Instant::now() >= deadline
+                                || app.native_app_modal.is_some()
+                                || app.inbox_run().is_some()
+                            {
+                                return;
+                            }
+                            app.pending_open_reading_restore =
+                                Some(PendingReadingRestore { reading, deadline });
+                            app.try_restore_open_inbox_reading(cx);
+                        });
+                    })
+                    .detach();
+                } else {
+                    self.pending_open_reading_restore =
+                        Some(PendingReadingRestore { reading, deadline });
+                    self.try_restore_open_inbox_reading(cx);
+                }
             }
             SavedReading::ChatDockCard { .. } => {
                 self.pending_open_reading_restore =
@@ -421,38 +510,6 @@ impl GhostexGpuiApp {
             return;
         };
         cx.spawn(async move |this, cx| {
-            // Wait until the owning gxserver (local or remote tunnel) is reachable, within limit.
-            let remote_target = loop {
-                if Instant::now() >= deadline {
-                    let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
-                    return;
-                }
-                let Ok(still_wanted) = this.read_with(cx, |app, _| {
-                    app.pending_open_reading_restore.is_some()
-                        && app.native_app_modal.is_none()
-                        && app.inbox_run().is_none()
-                }) else {
-                    return;
-                };
-                if !still_wanted {
-                    return;
-                }
-                if let Some(machine_id) = remote_machine_id.as_deref() {
-                    let target = this
-                        .read_with(cx, |app, _| {
-                            app.gpui_remote_gxserver_request_target(machine_id)
-                        })
-                        .ok()
-                        .flatten();
-                    if let Some(target) = target {
-                        break Some(target);
-                    }
-                    cx.background_executor().timer(RESTORE_POLL_INTERVAL).await;
-                } else {
-                    break None;
-                }
-            };
-
             let disk_check_id = id.clone();
             let disk_check_machine = remote_machine_id.clone();
             let waiting_on_disk = cx
@@ -469,11 +526,40 @@ impl GhostexGpuiApp {
                 return;
             }
 
-            // Retry `/api/readVisualPageSource` until `deadline` so a freshly restarted local
-            // gxserver (or newly opened remote tunnel) has time to start listening.
+            // Wait until the owning gxserver (local or remote tunnel) answers within `deadline`,
+            // refreshing the remote tunnel target on every attempt in case its port changed.
             let status = loop {
+                if Instant::now() >= deadline {
+                    let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
+                    return;
+                }
+                let Ok(still_wanted) = this.read_with(cx, |app, _| {
+                    app.pending_open_reading_restore.is_some()
+                        && app.native_app_modal.is_none()
+                        && app.inbox_run().is_none()
+                }) else {
+                    return;
+                };
+                if !still_wanted {
+                    return;
+                }
+                let remote_target = if let Some(machine_id) = remote_machine_id.as_deref() {
+                    let target = this
+                        .read_with(cx, |app, _| {
+                            app.gpui_remote_gxserver_request_target(machine_id)
+                        })
+                        .ok()
+                        .flatten();
+                    let Some(target) = target else {
+                        cx.background_executor().timer(RESTORE_POLL_INTERVAL).await;
+                        continue;
+                    };
+                    Some(target)
+                } else {
+                    None
+                };
                 match gx_rpc(
-                    remote_target.clone(),
+                    remote_target,
                     "/api/readVisualPageSource",
                     json!({ "pageId": id }),
                 )
@@ -481,16 +567,6 @@ impl GhostexGpuiApp {
                 {
                     Ok(status) => break status,
                     Err(_) if Instant::now() < deadline => {
-                        let Ok(still_wanted) = this.read_with(cx, |app, _| {
-                            app.pending_open_reading_restore.is_some()
-                                && app.native_app_modal.is_none()
-                                && app.inbox_run().is_none()
-                        }) else {
-                            return;
-                        };
-                        if !still_wanted {
-                            return;
-                        }
                         cx.background_executor().timer(RESTORE_POLL_INTERVAL).await;
                     }
                     Err(_) => {
@@ -593,6 +669,8 @@ impl GhostexGpuiApp {
             item_key,
             run_kind,
             within,
+            page_id,
+            machine_id,
             floats,
             for_agents,
             wants_full,
@@ -605,6 +683,17 @@ impl GhostexGpuiApp {
             return;
         };
         if self.native_app_modal.is_some() || self.inbox_run().is_some() {
+            self.pending_open_reading_restore = None;
+            return;
+        }
+        if self
+            .gx_store
+            .inbox
+            .item_is_settling(&item_key, page_id.as_deref())
+            || page_id.as_deref().is_some_and(|pid| {
+                crate::app::pending_actions::page_answers_wait(pid, machine_id.as_deref(), cx)
+            })
+        {
             self.pending_open_reading_restore = None;
             return;
         }
@@ -727,14 +816,28 @@ mod tests {
             "answered": false,
             "withdrawnByUser": true,
         })));
-        // Older gxserver without `exists` field: still open if metadata present and unanswered.
+        // Older gxservers (15.0.2/14.3.0) omit `exists` and emit `questionsLeft: false`,
+        // `createdAtMs: null`, `refreshable: false` when a page is missing.
+        assert!(!visual_page_is_still_open(&json!({
+            "answered": false,
+            "questionsLeft": false,
+            "createdAtMs": null,
+            "refreshable": false,
+        })));
         assert!(visual_page_is_still_open(&json!({
             "answered": false,
             "questionsLeft": true,
+            "createdAtMs": 1_700_000_000_000_i64,
+        })));
+        assert!(visual_page_is_still_open(&json!({
+            "answered": false,
+            "questionsLeft": false,
+            "projectId": "P1",
         })));
         assert!(!visual_page_is_still_open(&json!({
             "answered": true,
             "questionsLeft": false,
+            "createdAtMs": 1_700_000_000_000_i64,
         })));
         assert!(!visual_page_is_still_open(&json!({
             "answered": false,
@@ -760,6 +863,8 @@ mod tests {
                 item_key: "local:P1:G1:Q12".into(),
                 run_kind: "main".into(),
                 within: Some("local:P1".into()),
+                page_id: Some("0123456789abcdef0123456789abcdef".into()),
+                machine_id: None,
                 floats: false,
                 for_agents: true,
                 wants_full: false,
