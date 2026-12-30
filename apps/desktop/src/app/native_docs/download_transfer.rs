@@ -301,7 +301,7 @@ pub(crate) fn copy_here(
     progress.total.store(metadata.len(), Ordering::Relaxed);
     let name = source.file_name().unwrap_or_default().to_string_lossy();
     into_folder(folder, safe_file_name(&name), progress, |file| {
-        keep_rights(file, &metadata)?;
+        keep_rights(file, &metadata);
         // A part at a time, so it can be cancelled.
         loop {
             if progress.cancelled.load(Ordering::Relaxed) {
@@ -334,7 +334,7 @@ pub(crate) fn save_edited(
     remove_leftovers(folder);
     into_folder(folder, safe_file_name(name), progress, |file| {
         if let Some(metadata) = original.and_then(|path| path.metadata().ok()) {
-            keep_rights(file, &metadata)?;
+            keep_rights(file, &metadata);
         }
         file.write_all(text.as_bytes()).map_err(not_saved)
     })
@@ -349,20 +349,21 @@ fn refuse_private(real: &Path) -> Result<(), DownloadError> {
 }
 
 /// Gives the copy no more rights than `original` has: a file only its owner may read stays that
-/// way in Downloads. Before anything is written into it.
-fn keep_rights(copy: &File, original: &std::fs::Metadata) -> Result<(), DownloadError> {
+/// way in Downloads. Before anything is written into it. A drive that keeps no rights of its own
+/// (exFAT, NTFS, some network folders) refuses this and decides them itself, so the copy goes on.
+fn keep_rights(copy: &File, original: &std::fs::Metadata) {
     #[cfg(unix)]
-    {
+    if let Ok(copied) = copy.metadata() {
         use std::os::unix::fs::PermissionsExt as _;
-        let new_file = copy.metadata().map_err(not_saved)?.permissions().mode();
+        let new_file = copied.permissions().mode() & 0o777;
         // A program stays one, for its owner.
         let mode = original.permissions().mode() & (new_file | 0o100) & 0o777;
-        copy.set_permissions(std::fs::Permissions::from_mode(mode))
-            .map_err(not_saved)?;
+        if mode != new_file {
+            let _ = copy.set_permissions(std::fs::Permissions::from_mode(mode));
+        }
     }
     #[cfg(not(unix))]
     let _ = (copy, original);
-    Ok(())
 }
 
 /// Saves `bytes` in `folder` as [`download`] saves a file of another computer.
