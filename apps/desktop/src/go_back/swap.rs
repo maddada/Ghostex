@@ -23,7 +23,22 @@ pub(crate) fn start(offer: &GoBackOffer) -> Result<(), String> {
     }
     let kept = kept_app_path().ok_or("The previous version is no longer on this computer.")?;
     let _ = std::fs::create_dir_all(crate::support_logs::logs_directory());
-    spawn_swap(&kept)?;
+    // CDXC:Release 2026-12-30 WHY:
+    // Sparkle installs an update that is ready, held for later or left in its window, as soon as
+    // Ghostex quits: the newer version would land on the one gone back to while the script swaps.
+    #[cfg(target_os = "macos")]
+    // SAFETY: no arguments; it runs on the main thread itself and does nothing without an updater.
+    unsafe {
+        crate::app::helpers::GhostexGpuiSparkleCancelPendingInstall();
+    }
+    if let Err(error) = spawn_swap(&kept) {
+        #[cfg(target_os = "macos")]
+        // SAFETY: as above.
+        unsafe {
+            crate::app::helpers::GhostexGpuiSparkleResetDowngradeInProgress();
+        }
+        return Err(error);
+    }
     note_going_back(&offer.previous);
     crate::support_logs::append(
         crate::support_logs::GpuiSupportLog::HostLifecycle,
@@ -43,6 +58,12 @@ set -u
 pid=$1 app=$2 kept=$3 keep_dir=$4 log=$5 bundle_id=$6 skip_build=$7
 exec >>"$log" 2>&1
 echo "$(date '+%F %T') going back: $kept -> $app"
+# Sparkle's waiting installer, found by its path: Ghostex cancelled the update, but may quit first.
+ps -axo pid=,args= | while read -r helper args; do
+	case "$args" in
+	"$app/Contents/Frameworks/Sparkle.framework/"*) kill "$helper" && echo "stopped a waiting update ($helper)" ;;
+	esac
+done
 waited=0
 while kill -0 "$pid" 2>/dev/null; do
 	sleep 0.2

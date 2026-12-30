@@ -53,10 +53,16 @@ enum {
 };
 /* SPUUserUpdateChoiceInstall in Sparkle 2's SPUUserUpdateChoice. */
 static const NSInteger GhostexGpuiSparkleChoiceInstall = 1;
+/* SPUUserUpdateChoiceSkip: at ready to install it cancels the update, and later
+ checks still offer that version. */
+static const NSInteger GhostexGpuiSparkleChoiceSkip = 0;
 static BOOL gGhostexGpuiSparkleUnattended = NO;
 static BOOL gGhostexGpuiSparkleAutoHold = NO;
 static void (^gGhostexGpuiSparkleHeldReply)(NSInteger) = nil;
+/* What Sparkle's own "ready to install" window will answer with, while it is open. */
+static void (^gGhostexGpuiSparkleWindowReply)(NSInteger) = nil;
 static BOOL gGhostexGpuiSparkleUnattendedSupported = NO;
+static BOOL gGhostexGpuiDowngradeInProgress = NO;
 static Class gGhostexGpuiSparkleStandardDriverClass = Nil;
 
 @interface NSObject (GhostexGpuiSparkleDynamicMessaging)
@@ -262,8 +268,42 @@ static void GhostexGpuiSparkleShowUpdaterError(id self, SEL _cmd,
       self, _cmd, error, acknowledgement);
 }
 
+/*
+ The reply for Sparkle's own window, which works once: closing that window drops
+ it unanswered, so a downgrade answers it first
+ (GhostexGpuiSparkleCancelPendingInstall).
+*/
+static void (^GhostexGpuiSparkleWindowReply(id reply))(NSInteger) {
+  void (^original)(NSInteger) = [(void (^)(NSInteger))reply copy];
+  __block BOOL answered = NO;
+  void (^once)(NSInteger) = ^(NSInteger choice) {
+    if (answered) {
+      return;
+    }
+    answered = YES;
+    // Clearing the global can free this block.
+    void (^answer)(NSInteger) = original;
+    gGhostexGpuiSparkleWindowReply = nil;
+    answer(choice);
+  };
+  gGhostexGpuiSparkleWindowReply = [once copy];
+  return gGhostexGpuiSparkleWindowReply;
+}
+
 static void GhostexGpuiSparkleShowReadyToInstall(id self, SEL _cmd,
                                                  id reply) {
+  // Left unanswered, or dismissed, Sparkle installs it once Ghostex quits, over the older version.
+  if (gGhostexGpuiDowngradeInProgress) {
+    if (gGhostexGpuiSparkleUnattended) {
+      gGhostexGpuiSparkleUnattended = NO;
+      gGhostexGpuiSparkleAutoHold = NO;
+      gGhostexGpuiSparkleHeldReply = nil;
+      GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedCleared,
+                                       nil);
+    }
+    ((void (^)(NSInteger))reply)(GhostexGpuiSparkleChoiceSkip);
+    return;
+  }
   if (gGhostexGpuiSparkleUnattended && gGhostexGpuiSparkleAutoHold) {
     gGhostexGpuiSparkleHeldReply = [(void (^)(NSInteger))reply copy];
     gGhostexGpuiSparkleAutoHold = NO;
@@ -276,10 +316,12 @@ static void GhostexGpuiSparkleShowReadyToInstall(id self, SEL _cmd,
     ((void (^)(NSInteger))reply)(GhostexGpuiSparkleChoiceInstall);
     return;
   }
-  ((void (*)(id, SEL, id))GhostexGpuiSparkleSuperIMP(_cmd))(self, _cmd, reply);
+  ((void (*)(id, SEL, id))GhostexGpuiSparkleSuperIMP(_cmd))(
+      self, _cmd, GhostexGpuiSparkleWindowReply(reply));
 }
 
 static void GhostexGpuiSparkleDismissInstallation(id self, SEL _cmd) {
+  gGhostexGpuiSparkleWindowReply = nil;
   if (gGhostexGpuiSparkleUnattended) {
     gGhostexGpuiSparkleUnattended = NO;
     gGhostexGpuiSparkleAutoHold = NO;
@@ -459,6 +501,19 @@ static Class GhostexGpuiSparkleUserDriverClass(Class standardUserDriverClass) {
   GhostexGpuiSparkleUpdateAvailableChanged(1);
 }
 
+- (BOOL)updater:(id)updater mayPerformUpdateCheck:(NSInteger)updateCheck
+          error:(NSError **)error {
+  (void)updater;
+  (void)updateCheck;
+  (void)error;
+  return !gGhostexGpuiDowngradeInProgress;
+}
+
+- (BOOL)updaterShouldRelaunchApplication:(id)updater {
+  (void)updater;
+  return !gGhostexGpuiDowngradeInProgress;
+}
+
 /*
  CDXC:Release 2026-11-17 WHY:
  Sparkle replaces this bundle once Ghostex quits; this is the last moment the running version is
@@ -468,6 +523,9 @@ static Class GhostexGpuiSparkleUserDriverClass(Class standardUserDriverClass) {
 - (void)updater:(id)updater willInstallUpdate:(id)item {
   (void)updater;
   (void)item;
+  if (gGhostexGpuiDowngradeInProgress) {
+    return;
+  }
   GhostexGpuiKeepAppBeforeUpdate();
 }
 
@@ -568,8 +626,9 @@ void GhostexGpuiSparkleCheckForUpdates(void) {
         SEL sel = @selector(showReadyToInstallAndRelaunch:);
         IMP superImp = GhostexGpuiSparkleSuperIMP(sel);
         if (superImp != NULL && gGhostexGpuiSparkleUserDriver != nil) {
-          ((void (*)(id, SEL, id))superImp)(gGhostexGpuiSparkleUserDriver, sel,
-                                            held);
+          ((void (*)(id, SEL, id))superImp)(
+              gGhostexGpuiSparkleUserDriver, sel,
+              GhostexGpuiSparkleWindowReply(held));
         } else {
           held(GhostexGpuiSparkleChoiceInstall);
         }
@@ -682,5 +741,62 @@ int32_t GhostexGpuiSparkleInstallUnattended(int32_t holdAtReady) {
       result = 1;
     });
     return result;
+  }
+}
+
+/*
+ Called before Ghostex quits to swap in an older version (go_back/swap.rs):
+ blocks any new Sparkle check/relaunch/willInstallUpdate, cancels
+ an update held at ready-to-install (Sparkle installs one that nobody answered
+ when the app quits) and dismisses any open Sparkle update window so a
+ downloaded Sparkle update cannot race with the downgrade swap on quit. Does
+ NOT mutate Sparkle's persisted `automaticallyChecksForUpdates` /
+ `automaticallyDownloadsUpdates` defaults so a rolled-back or failed downgrade
+ leaves the user's update settings intact.
+*/
+void GhostexGpuiSparkleCancelPendingInstall(void) {
+  @autoreleasepool {
+    GhostexGpuiSparkleRunOnMain(^{
+      gGhostexGpuiDowngradeInProgress = YES;
+      BOOL unattended = gGhostexGpuiSparkleUnattended;
+      gGhostexGpuiSparkleUnattended = NO;
+      gGhostexGpuiSparkleAutoHold = NO;
+      if (gGhostexGpuiSparkleHeldReply != nil) {
+        void (^held)(NSInteger) = gGhostexGpuiSparkleHeldReply;
+        gGhostexGpuiSparkleHeldReply = nil;
+        GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedCleared,
+                                         nil);
+        held(GhostexGpuiSparkleChoiceSkip);
+      } else if (unattended) {
+        // Still checking or downloading: the app would go on waiting for it.
+        GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedEnded,
+                                         nil);
+      }
+      void (^window)(NSInteger) = gGhostexGpuiSparkleWindowReply;
+      if (window != nil) {
+        window(GhostexGpuiSparkleChoiceSkip);
+      }
+      id driver = gGhostexGpuiSparkleUserDriver;
+      if (driver != nil &&
+          [driver respondsToSelector:@selector(dismissUpdateInstallation)]) {
+        @try {
+          [driver performSelector:@selector(dismissUpdateInstallation)];
+        } @catch (NSException *exception) {
+          (void)exception;
+        }
+      }
+    });
+  }
+}
+
+/*
+ Re-enables Sparkle update checks if launching the swap helper fails before
+ Ghostex quits.
+*/
+void GhostexGpuiSparkleResetDowngradeInProgress(void) {
+  @autoreleasepool {
+    GhostexGpuiSparkleRunOnMain(^{
+      gGhostexGpuiDowngradeInProgress = NO;
+    });
   }
 }
