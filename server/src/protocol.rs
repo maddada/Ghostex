@@ -1342,7 +1342,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/deleteOldSpeechModels"
         | "/api/skipDictationPolish" => remote_allowed(path),
         // The desktop asks it by itself, only for its own page's skeletons.
-        "/api/readDictateShape" => full_local(path),
+        "/api/readDictateShape" | "/api/readVoiceAgentShape" => full_local(path),
         /*
         CDXC:Connectors 2026-12-11 WHY:
         The Connectors Hub map is read-only and holds no secret (service names, which way each agent gets them, MCP server names and addresses without their query, headers or keys), and the user chose the map on the phone (Q1103 A), so every client may read it.

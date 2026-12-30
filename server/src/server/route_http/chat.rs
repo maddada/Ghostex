@@ -130,6 +130,14 @@ pub(super) async fn route_chat_http(
             crate::voice_agent::handle_read_voice_agent_http(&state, endpoint.path, request_id)
                 .await
         }
+        "/api/readVoiceAgentShape" => {
+            crate::voice_agent::handle_read_voice_agent_shape_http(
+                &state,
+                endpoint.path,
+                request_id,
+            )
+            .await
+        }
         "/api/voiceAgentClip" => {
             crate::voice_agent::handle_voice_agent_clip_http(
                 &state,
