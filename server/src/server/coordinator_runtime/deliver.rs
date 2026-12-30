@@ -430,9 +430,16 @@ pub(super) async fn deliver(
             })
             .unwrap_or_default();
         let saved_queued_count = saved_queued_replies.len();
+        // Why the thread can't go on, when its turn ended on a refused request.
+        let mut stuck: Option<String> = None;
         let (body, finished_text) = match &report.kind {
             ReportKind::Finished { cut_off } => {
                 use crate::notification_feed::body::{finished_turn_reply, FinishedTurnReply};
+                match turn_failure(&state, &memory, &report.thread).await {
+                    TurnFailure::InHand => continue,
+                    TurnFailure::Stuck(reason) => stuck = Some(reason),
+                    TurnFailure::None => {}
+                }
                 let session = report.session.clone();
                 let reported_ms = report
                     .thread
@@ -533,6 +540,7 @@ pub(super) async fn deliver(
                 // report, so there is nothing to report; the mark that queued it is cleared, only
                 // while no report was recorded meanwhile, so the next tick does not queue it again.
                 if !*cut_off
+                    && stuck.is_none()
                     && saved_queued_replies.is_empty()
                     && matches!(reply, Some(FinishedTurnReply::AlreadyReported))
                 {
@@ -646,6 +654,7 @@ pub(super) async fn deliver(
                 if !*cut_off
                     && !has_real_earlier
                     && slow_retry.is_none()
+                    && stuck.is_none()
                     && heading.is_none()
                     && message.as_deref().is_some_and(|text| {
                         hold_check(text) && !crate::visual_pages::has_page_blocks(text)
@@ -806,7 +815,12 @@ pub(super) async fn deliver(
                     .unwrap_or((message, None))
                 };
                 let body = report_body(
-                    &if *cut_off {
+                    &if let Some(reason) = stuck.as_deref() {
+                        ThreadReport::Stuck {
+                            reason,
+                            message: message.as_deref(),
+                        }
+                    } else if *cut_off {
                         ThreadReport::CutOff {
                             message: message.as_deref(),
                         }
@@ -1025,7 +1039,8 @@ pub(super) async fn deliver(
                             )),
                         )
                     }
-                    ReportKind::Finished { cut_off: false } => {
+                    // A stuck thread always wakes its coordinator, whatever it did before.
+                    ReportKind::Finished { cut_off: false } if stuck.is_none() => {
                         let self_action =
                             coordinators::take_thread_self_actions(&report.thread.key());
                         let had_page_failure = body.contains("could not publish a page");
@@ -1765,4 +1780,50 @@ pub(super) async fn deliver(
         !failed && delivered_any && coordinator_open,
     )
     .await;
+}
+
+/// What the thread's ended turn means when it ended on a refused request
+/// (accounts/refused_request.rs).
+enum TurnFailure {
+    None,
+    /// Recovery takes care of it: nothing to report yet.
+    InHand,
+    /// Nothing more happens by itself, for this reason.
+    Stuck(String),
+}
+
+async fn turn_failure(
+    state: &Arc<AppState>,
+    memory: &Arc<Mutex<SupervisorMemory>>,
+    thread: &ThreadRecord,
+) -> TurnFailure {
+    // Recovery sees a refusal within its 30-second pass. One it has not taken up by then is
+    // reported instead of waited for.
+    let key = (thread.project_id.clone(), thread.session_id.clone());
+    let recovery_may_still_plan = memory
+        .lock()
+        .ok()
+        .and_then(|memory| memory.not_working_since.get(&key).copied())
+        .is_none_or(|since| now_ms() - since < 120_000);
+    let (state, thread) = (state.clone(), thread.clone());
+    tokio::task::spawn_blocking(move || {
+        let Some(session) = fresh_session(&state, &thread) else {
+            return TurnFailure::None;
+        };
+        if crate::accounts::refused_request::recovery_pending(&session) {
+            return TurnFailure::InHand;
+        }
+        let in_hand = recovery_may_still_plan
+            && open_gxserver_database(&state.paths).is_ok_and(|db| {
+                let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+                crate::accounts::refused_request::recovery_will_handle(&repository, &session)
+            });
+        if in_hand {
+            return TurnFailure::InHand;
+        }
+        crate::accounts::refused_request::stuck_reason(&session)
+            .map_or(TurnFailure::None, TurnFailure::Stuck)
+    })
+    .await
+    .unwrap_or(TurnFailure::None)
 }

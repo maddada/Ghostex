@@ -364,6 +364,12 @@ pub enum ThreadReport<'a> {
     CutOff {
         message: Option<&'a str>,
     },
+    /// Its turn failed on something Ghostex can't get past by itself, so its task is not done:
+    /// `message` is the last thing it said (accounts/refused_request.rs, GitHub #3474).
+    Stuck {
+        reason: &'a str,
+        message: Option<&'a str>,
+    },
     Waiting {
         prompt: &'a str,
     },
@@ -489,6 +495,25 @@ fn report_text(report: &ThreadReport<'_>, thread_ref: &str) -> String {
             body.push_str(&format!(
                 "\n\nTell it to carry on (ghostex agents send {thread_ref} \"carry on\"), which wakes it. If you don't, Ghostex nudges it in {} minutes.",
                 super::stall::minutes_of(super::idle_wait::idle_round_ms())
+            ));
+            body
+        }
+        ThreadReport::Stuck { reason, message } => {
+            let mut body = format!(
+                "Ghostex thread report: stuck: {}. Its task is not done, and Ghostex sends it nothing more by itself.",
+                without_foreign_agent_blocks(reason)
+            );
+            let message = message.map(without_foreign_agent_blocks);
+            if let Some(message) = message
+                .as_deref()
+                .map(str::trim)
+                .filter(|message| !message.is_empty())
+            {
+                body.push_str("\n\nThe last thing it said:\n\n");
+                body.extend(message.chars().take(COORDINATOR_REPORT_MAX_CHARS));
+            }
+            body.push_str(&format!(
+                "\n\nIf its chat is full, compact it with: ghostex compact-command {thread_ref}\nThen tell it to carry on. If that doesn't help, give the task to a new thread."
             ));
             body
         }

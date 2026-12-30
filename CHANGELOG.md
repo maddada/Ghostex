@@ -37,6 +37,9 @@
 - **The Mac's local network question says what Ghostex needs it for:** to connect your phone and your other computers, and to open pages on your network.
 - **A Mac that may not use the local network says so.** When Ghostex can't reach another computer at home, it now names the setting to check, System Settings > Privacy & Security > Local Network, instead of Tailscale or a VPN.
 - **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
+- **A full Claude or Codex chat goes on by itself.** Ghostex compacts it once and continues the task, instead of sending the same message every hour. If that doesn't work it stops and says so, on the chat, in your notification and to the coordinator ([#3474](https://github.com/maddada/Ghostex/issues/3474)).
+- **Retries stop when the same request keeps being refused.** After 3 more tries Ghostex stops and says why. A busy service or a lost connection is still retried as before.
+- **`ghostex agents send` no longer sends a lone /compact or /clear as text.** It names the command that does it, and `ghostex compact-command` now works on a full chat too.
 - **Automate fits a narrow pane.** The tabs get a line of their own, so Refresh and + Automation no longer cover Reminders. Where the list and the details don't fit side by side, click a row to open its details and go back with the arrow.
 
 ## 15.0.2 - 2026-12-29
