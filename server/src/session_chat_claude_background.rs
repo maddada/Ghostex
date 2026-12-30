@@ -17,10 +17,14 @@ const MAX_COMMAND_CHARS: usize = 2_000;
 /// A launch without a description is titled by its command's first line, cut to this.
 const MAX_TITLE_CHARS: usize = 160;
 
+/// `shell` or `monitor`. A name of its own, because serde takes a `&str` field for borrowed from
+/// what it reads.
+type Kind = &'static str;
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Launch {
     #[serde(deserialize_with = "kept_kind")]
-    kind: &'static str,
+    kind: Kind,
     title: String,
     command: Option<String>,
     output_file: Option<String>,
@@ -39,7 +43,7 @@ pub(crate) struct ClaudeBackgroundLaunches {
     stops: HashSet<String>,
 }
 
-fn kept_kind<'de, D: serde::Deserializer<'de>>(from: D) -> Result<&'static str, D::Error> {
+fn kept_kind<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Kind, D::Error> {
     let kept = <String as serde::Deserialize>::deserialize(from)?;
     ["shell", "monitor"]
         .into_iter()

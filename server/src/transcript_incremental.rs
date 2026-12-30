@@ -235,10 +235,11 @@ impl<T: Default> PathSlots<T> {
 #[cfg(test)]
 pub(crate) fn assert_kept_format(name: &str, format: u32, kept: &serde_json::Value) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata/kept")
+        .join("../testdata/kept")
         .join(format!("{name}.{format}.json"));
     let Ok(expected) = std::fs::read(&path) else {
         let text = serde_json::to_string_pretty(kept).unwrap() + "\n";
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, text).unwrap();
         panic!(
             "{} is new: read it, run the test again and commit it",
