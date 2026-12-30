@@ -9595,6 +9595,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Chat dan proyek Anda tetap ada. Yang berjalan di chat Anda terus berlanjut.",
  "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "Chat dan proyek Anda tetap ada. Terminal terus berjalan. Chat Native tidur sampai Anda menulis di dalamnya.",
  "Native chats working now: {count}. They stop, and go on when you write in them.": "Chat Native yang sedang bekerja: {count}. Chat itu berhenti dan lanjut saat Anda menulis di dalamnya.",
+ "Older versions don't keep accounts apart. New chats there may be shared between your accounts.": "Versi lama tidak memisahkan akun. Chat baru di sana mungkin dibagikan di antara akun Anda.",
  "Put your running Native chats to sleep before you run it. Otherwise they take no messages in the older version until they slept once.": "Tidurkan chat Native yang berjalan sebelum menjalankannya. Jika tidak, chat itu tidak menerima pesan di versi lama sampai pernah ditidurkan sekali.",
  "Your data couldn't be copied first.": "Data Anda tidak dapat disalin terlebih dahulu.",
  "Your data is copied": "Data Anda sudah disalin",

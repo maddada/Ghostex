@@ -9595,6 +9595,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Sohbetleriniz ve projeleriniz kalır. Sohbetlerinizde çalışanlar devam eder.",
  "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "Sohbetleriniz ve projeleriniz kalır. Terminaller çalışmaya devam eder. Yerel sohbetler siz yazana kadar uyur.",
  "Native chats working now: {count}. They stop, and go on when you write in them.": "Şu anda çalışan yerel sohbetler: {count}. Dururlar ve siz yazınca devam ederler.",
+ "Older versions don't keep accounts apart. New chats there may be shared between your accounts.": "Eski sürümler hesapları ayrı tutmaz. Oradaki yeni sohbetler hesaplarınız arasında paylaşılabilir.",
  "Put your running Native chats to sleep before you run it. Otherwise they take no messages in the older version until they slept once.": "Çalıştırmadan önce açık yerel sohbetlerinizi uyutun. Yoksa eski sürümde bir kez uyutulana kadar mesaj almazlar.",
  "Your data couldn't be copied first.": "Verileriniz önce kopyalanamadı.",
  "Your data is copied": "Verileriniz kopyalandı",

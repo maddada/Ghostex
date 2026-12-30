@@ -51,6 +51,8 @@ pub(crate) struct VersionRow {
     pub(crate) opens_page: bool,
     /// It can't go on with the Native chats that run now, so they go to sleep first.
     pub(crate) native_chats_sleep: bool,
+    /// It doesn't know that an account can keep its chats apart.
+    pub(crate) mixes_accounts: bool,
 }
 
 /// The versions to go back to.
@@ -159,6 +161,8 @@ pub(crate) struct DowngradeModalWindow {
     pub(super) picked: Option<String>,
     /// Native chats in the middle of an answer right now.
     pub(super) working: usize,
+    /// An account here keeps its chats apart.
+    pub(super) account_apart: bool,
     pub(super) fit: ModalFit,
     pub(super) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -242,6 +246,7 @@ impl DowngradeModalWindow {
             versions: Versions::Loading,
             picked: None,
             working: 0,
+            account_apart: false,
             fit: ModalFit::any_blocks(),
             focus_handle,
             _subscriptions: subscriptions,
@@ -311,6 +316,12 @@ impl DowngradeModalWindow {
             self.fit.refit();
             cx.notify();
         }
+    }
+
+    pub(crate) fn set_account_apart(&mut self, cx: &mut Context<Self>) {
+        self.account_apart = true;
+        self.fit.refit();
+        cx.notify();
     }
 
     fn usable(&self, version: &str) -> bool {

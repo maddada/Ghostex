@@ -18,6 +18,7 @@ fn row(version: &str, note: &str) -> VersionRow {
         usable: !note.starts_with("Not") && !note.starts_with("Needs"),
         opens_page: false,
         native_chats_sleep: version.starts_with("15.0") || version.starts_with("14."),
+        mixes_accounts: version.starts_with("15.0") || version.starts_with("14."),
     }
 }
 
