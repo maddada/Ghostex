@@ -245,6 +245,38 @@ impl InboxHost {
         self.joined.clone()
     }
 
+    /// Whether an Inbox step (`item_key` = `"<machine>:<project>:<session>:<id>"`) is already
+    /// leaving the list, held in an Undo window, or its Live page is already sent/in-flight.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn item_is_settling(&self, item_key: &str, page_id: Option<&str>) -> bool {
+        let matches_ref = |r: &InboxItemRef| {
+            let machine = r.session.machine.remote_id().unwrap_or("local");
+            format!(
+                "{machine}:{}:{}:{}",
+                r.session.project_id, r.session.session_id, r.item
+            ) == item_key
+        };
+        if self.leaving.iter().any(matches_ref) {
+            return true;
+        }
+        if self
+            .held
+            .iter()
+            .any(|held| held.answers.iter().any(|(_, r)| matches_ref(r)))
+        {
+            return true;
+        }
+        if let Some(page_id) = page_id
+            && self
+                .asked
+                .iter()
+                .any(|asked| asked.page_id_eq_ignore_ascii_case(page_id))
+        {
+            return true;
+        }
+        false
+    }
+
     /// Whether Catch up shows what was done last, with its Undo.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn run_is_open(&self) -> bool {

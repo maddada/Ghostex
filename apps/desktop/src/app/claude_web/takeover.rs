@@ -458,6 +458,8 @@ impl GhostexGpuiApp {
         {
             return false;
         }
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         if page == TakeoverPage::Achievements
             && self.takeover_page_on() != Some(TakeoverPage::Achievements)
         {

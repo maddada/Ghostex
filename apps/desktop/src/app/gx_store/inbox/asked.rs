@@ -15,6 +15,13 @@ pub(super) struct AskedPage {
     taken: Option<u64>,
 }
 
+impl AskedPage {
+    #[cfg(not(ghostex_web))]
+    pub(super) fn page_id_eq_ignore_ascii_case(&self, page_id: &str) -> bool {
+        self.page_id.eq_ignore_ascii_case(page_id)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageAsk {
     /// Sent from Catch up here, and it can still be taken back.

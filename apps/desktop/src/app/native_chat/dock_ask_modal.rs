@@ -608,6 +608,9 @@ impl NativeChatView {
     /// (Recent history, Being built, Queued prompt, read-only answered cards).
     #[cfg(not(ghostex_web))]
     pub(crate) fn open_dock_modal_snapshot(&self) -> Option<(String, bool, f32)> {
+        if self.pane_hidden || self.board.dock_modal_window.is_none() {
+            return None;
+        }
         let key = self.board.dock_modal.as_ref()?;
         if key == super::recent_panel::RECENT_HISTORY_KEY
             || key.starts_with(super::queued_prompt_panel::QUEUED_PANEL_PREFIX)
