@@ -115,7 +115,7 @@ impl<'a> StandIns<'a> {
     }
 
     /// Adds the unfinished workers that closed coordinators of the project have on other computers
-    /// to the main coordinator's `coordinatorRemoteThreads`.
+    /// to the main coordinator's `coordinatorRemoteThreads`, each marked `coordinatorStandsIn`.
     pub(super) fn add_remote(&mut self, session: &mut Value, main: &SessionKey) {
         let by_coordinator = cached_remote_threads_presentation_by_coordinator(self.db);
         let mut left: Vec<(&SessionKey, Vec<Value>)> = by_coordinator
@@ -136,7 +136,10 @@ impl<'a> StandIns<'a> {
             .entry("coordinatorRemoteThreads")
             .or_insert_with(|| json!([]));
         if let Some(listed) = listed.as_array_mut() {
-            listed.extend(left.into_iter().flat_map(|(_, threads)| threads));
+            for mut thread in left.into_iter().flat_map(|(_, threads)| threads) {
+                thread["coordinatorStandsIn"] = json!(true);
+                listed.push(thread);
+            }
         }
     }
 }

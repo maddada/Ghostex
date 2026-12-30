@@ -940,13 +940,81 @@ type BackgroundTeardownPayload = (
     Option<BackgroundTeardownContext>,
 );
 
-pub(crate) fn kill_and_cache_session_provider(
+pub(crate) struct PendingBackgroundKill {
+    zmx_name: String,
+    zmx_executable_path: String,
+    teardown_guard: PendingTeardownGuard,
+    previous_teardown: Vec<TeardownBarrier>,
+    context: Option<BackgroundTeardownContext>,
+}
+
+impl PendingBackgroundKill {
+    /// Launches the background `zmx kill` teardown after its SQLite transaction commits.
+    pub(crate) fn spawn(self) {
+        spawn_background_teardown_with_barrier(
+            self.zmx_name,
+            self.zmx_executable_path,
+            self.teardown_guard,
+            self.previous_teardown,
+            self.context,
+        );
+    }
+}
+
+fn zmx_for_close(repository: &DomainRepository<'_>) -> ZmxEndpointResult<GxserverResolvedTool> {
+    #[cfg(test)]
+    if let Some(zmx) = close_test_zmx::for_database(repository) {
+        return Ok(zmx);
+    }
+    #[cfg(not(test))]
+    let _ = repository;
+    require_zmx()
+}
+
+/// A `zmx` that does nothing, for tests that close sessions where none is bundled. It counts only
+/// for closes in the test's own folder: a test that shares the process keeps its missing zmx.
+#[cfg(test)]
+pub(crate) mod close_test_zmx {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    use super::{DomainRepository, GxserverResolvedTool};
+
+    static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    fn real(path: &Path) -> PathBuf {
+        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    pub(crate) fn install(folder: &Path) {
+        FOLDERS.lock().expect("folders").push(real(folder));
+    }
+
+    pub(super) fn for_database(repository: &DomainRepository<'_>) -> Option<GxserverResolvedTool> {
+        let database = real(Path::new(repository.connection().path()?));
+        let folders = FOLDERS.lock().expect("folders");
+        folders
+            .iter()
+            .any(|folder| database.starts_with(folder))
+            .then(|| GxserverResolvedTool {
+                executable_path: if cfg!(windows) { "cmd" } else { "/bin/true" }.to_string(),
+                source: "testStub".to_string(),
+                tool: "zmx".to_string(),
+            })
+    }
+}
+
+/// Registers the background teardown barrier, invalidates the zmx identity cache, and commits the
+/// lifecycle update in SQLite (joining the caller's transaction when one is active) without
+/// spawning background teardown threads yet. Callers running multiple closes in one
+/// `presentation_write` transaction call [`PendingBackgroundKill::spawn`] after `tx.commit()`.
+pub(crate) fn prepare_and_write_lifecycle_kill_in_tx(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
     lifecycle_state: &str,
-) -> ZmxEndpointResult<(ProviderKill, Value)> {
+) -> ZmxEndpointResult<(ProviderKill, Value, Option<PendingBackgroundKill>)> {
     let session = require_session(repository, lifecycle)?;
-    let zmx = require_zmx()?;
+    let zmx = zmx_for_close(repository)?;
     let zmx_name = provider_zmx_session_name(&session)?;
     // CDXC:SessionSleep 2026-12-25 WHY:
     // Waiting synchronously on `zmx kill --force` + `stop_orphaned_session_daemons`
@@ -967,10 +1035,6 @@ pub(crate) fn kill_and_cache_session_provider(
         update.insert("lifecycleState".to_string(), json!(lifecycle_state));
         update.insert("providerState".to_string(), Value::Object(provider_state));
         let updated = repository.update_session_for_lifecycle(&update)?;
-        // Every close passes here; closing a box session stops its box (agentbox/lifecycle.rs).
-        if lifecycle_state == "stopped" {
-            crate::agentbox::stop_session_box_in_background(repository, &updated);
-        }
         let kill = ProviderKill {
             error: None,
             exit_code: 0,
@@ -997,16 +1061,35 @@ pub(crate) fn kill_and_cache_session_provider(
             db_path,
             server_id: repository.server_id.clone(),
         });
-        spawn_background_teardown_with_barrier(
+        let pending = PendingBackgroundKill {
             zmx_name,
-            zmx.executable_path,
+            zmx_executable_path: zmx.executable_path,
             teardown_guard,
             previous_teardown,
             context,
-        );
-        return Ok((kill, updated));
+        };
+        return Ok((kill, updated, Some(pending)));
     }
-    kill_and_cache_session_provider_sync(repository, lifecycle, lifecycle_state)
+    let (kill, updated) =
+        kill_and_cache_session_provider_sync(repository, lifecycle, lifecycle_state)?;
+    Ok((kill, updated, None))
+}
+
+pub(crate) fn kill_and_cache_session_provider(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    lifecycle_state: &str,
+) -> ZmxEndpointResult<(ProviderKill, Value)> {
+    let (kill, updated, pending) =
+        prepare_and_write_lifecycle_kill_in_tx(repository, lifecycle, lifecycle_state)?;
+    // Every close passes here; closing a box session stops its box (agentbox/lifecycle.rs).
+    if lifecycle_state == "stopped" {
+        crate::agentbox::stop_session_box_in_background(repository, &updated);
+    }
+    if let Some(pending) = pending {
+        pending.spawn();
+    }
+    Ok((kill, updated))
 }
 
 /// Synchronous kill + cache commit for callers that must observe daemon exit before returning

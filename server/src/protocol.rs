@@ -757,6 +757,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/reloadSessionAgent"
         | "/api/startSessionProvider"
         | "/api/killSession"
+        | "/api/closeSessions"
         | "/api/readResourceSessionOwners"
         | "/api/listSessions"
         | crate::connected_computers::probe::ENDPOINT
