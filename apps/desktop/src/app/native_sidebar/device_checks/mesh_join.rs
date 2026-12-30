@@ -404,11 +404,14 @@ impl GhostexGpuiApp {
                         _ => None,
                     };
                     match (asked, held_back(&target)) {
+                        // The line is about another computer than the open question, if one is open.
+                        (None, _) => panel.notice.clear(),
                         (Some(name), Some(HeldBack::Denied)) => panel.notice = denied_there(&name),
                         (Some(name), Some(HeldBack::Lapsed)) => {
                             panel.notice = nobody_approved(&name)
                         }
-                        _ => panel.notice_is_over(),
+                        // Approved: the window closes by itself once the computer is in.
+                        (Some(_), _) => {}
                     }
                 }
                 cx.notify();
