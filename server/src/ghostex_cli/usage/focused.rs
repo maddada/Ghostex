@@ -863,6 +863,7 @@ check:
   pill over text or a control with the page scrolled to its end, and what
   Ghostex had to fit for the phone (columns stacked, pills kept on one line,
   blocks scrolling sideways), with how to fix the page. It exits with an error while anything overflows or overlaps.
+  You don't need it before `ghostex show`, which runs the same check itself and refuses a broken page; use it when you want to see the page first.
 "
     .to_string()
 }

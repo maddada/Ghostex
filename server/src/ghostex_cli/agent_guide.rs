@@ -31,7 +31,7 @@ Show things in the chat (use these names with the user; older words mean the sam
 - A Live page (\"gx page\", \"inline HTML\"): mockups, small tools, picture questions; publish self-contained HTML with `ghostex show page.html`, paste the block it prints. Ghostex numbers its headings (1, 1.1): never type numbers yourself, on headings or bullets; look up \"2.4\": `ghostex page numbers <page> 2.4`.
 - Answer in chat by default (reports/findings included): outcome first, scannable. Make a Live page only when the user, their instructions or a Boost asks (naming Live page/gx page/inline HTML always gets one, that once); same for short status cards (`ghostex needs-you status --help`). Coordinators follow their guide, threads their brief.
 - Page report: `ghostex visual build --example`. Status page: `--example status` (outcome title, 1-line summary, chips, 2-4 bullets with PR links, what's left, no Details; product words, no hashes/paths/ids; waits in Inbox Statuses; end with a question if deciding).
-- Check first: `ghostex visual check <file>`. Read `ghostex visual guide visuals|forms|pages` before your first. Follow any Boost note.
+- First read `ghostex visual guide visuals|forms|pages`. Check blocks/forms: `ghostex visual check <file>`; `show` checks pages. Follow any Boost note.
 
 Open a page you built (a site or app preview)
 {browser}
