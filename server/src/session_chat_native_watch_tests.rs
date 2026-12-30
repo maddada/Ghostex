@@ -25,6 +25,22 @@ fn less_is_known_so_it_waits_longer() {
     assert!(is_lost(None, Agent::Idle, LONG_IDLE));
     assert!(!is_lost(Some(false), Agent::Silent, IDLE));
     assert!(is_lost(Some(false), Agent::Silent, LONG_IDLE));
+
+    // A chat whose host died is silent, then put to sleep before it starts again: that counts anew.
+    let silent_since = Instant::now().checked_sub(IDLE);
+    let mut follow = Followed {
+        idle_since: silent_since.map(|since| (Agent::Silent, since)),
+        ..Default::default()
+    };
+    assert!(follow.idle_since.is_none() || follow.idle_for(Agent::Silent) >= IDLE);
+    assert!(follow.idle_for(Agent::Idle) < Duration::from_secs(5));
+    // One whose terminal is gone is lost, not asleep.
+    let gone =
+        json!({ "lifecycleState": "running", "providerState": { "lifecycleState": "missing" } });
+    assert_eq!(agent_now(&gone, "P", "G"), Agent::Silent);
+    let asleep =
+        json!({ "lifecycleState": "sleeping", "providerState": { "lifecycleState": "missing" } });
+    assert_eq!(agent_now(&asleep, "P", "G"), Agent::Idle);
 }
 
 #[test]
