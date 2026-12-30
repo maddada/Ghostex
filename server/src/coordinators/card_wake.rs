@@ -47,7 +47,10 @@ pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
     let news = {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         stored_session(state, thread).is_some_and(|session| {
-            show_card(&thread_key, super::peer_thread_card(&session).as_ref())
+            // With its reason, as the pass lists it.
+            let card = super::peer_thread_card(&session)
+                .map(|card| super::relay::with_reason(&session, card));
+            show_card(&thread_key, card.as_ref())
         })
     };
     // Not while the others wait: sending can wait for a pass that holds the panels.
