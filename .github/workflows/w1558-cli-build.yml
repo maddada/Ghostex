@@ -1,0 +1,50 @@
+name: W1558 accounts tests (throwaway)
+# Never merged: runs only the accounts tests of fix/w1558-chats-after-going-back before its next push.
+# One machine, no secrets, reads the registry cache and saves none, publishes nothing. The steps are those of tests.yml's server job.
+on:
+  push:
+    branches: [test/w1558-cli]
+permissions:
+  contents: read
+concurrency:
+  group: w1558-cli
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Accounts tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUSTC_WRAPPER: ""
+      CARGO_BUILD_RUSTC_WRAPPER: ""
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Check out the phone app
+        run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-reg-gxserver-Linux-x64-${{ hashFiles('server/Cargo.lock') }}
+          restore-keys: cargo-reg-gxserver-Linux-x64-
+      - name: Rust
+        working-directory: server
+        run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
+      - name: Accounts tests
+        working-directory: server
+        run: |
+          set -o pipefail
+          "$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p gxserver-core --lib -- accounts:: 2>&1 | tee ~/accounts.log
+          # Green only when these really ran.
+          for name in a_chat_an_older_ghostex_moved_goes_back_to_the_account_that_has_it a_chat_found_in_two_places_or_in_none_keeps_its_account a_chat_made_in_an_older_ghostex_starts_with_the_option_of_its_accounts_switch an_unreadable_account_list_moves_no_chat a_claude_chat_is_looked_for_in_the_accounts_own_folder a_copy_set_aside_never_takes_the_name_of_one_before turning_it_on_and_off_twice_keeps_every_chat; do
+            grep -E "^test accounts::apart::.*::$name \.\.\. ok$" ~/accounts.log || { echo "did not run or failed: $name"; exit 1; }
+          done
