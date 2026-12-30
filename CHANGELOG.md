@@ -9,6 +9,7 @@
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
 - **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
 - **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
+- **Expanded rail icons close right after you leave the rail.** They stay open while your pointer is on the rail or its overflow column, while you drag an icon, or while a rail menu or attached panel is open, and fold away right after instead of lingering for 8 seconds ([#3458](https://github.com/maddada/Ghostex/pull/3458)).
 
 ### 🌊 Ghostex Flow
 
