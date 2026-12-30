@@ -270,6 +270,27 @@ pub fn move_queue_row<T: Clone>(queue: &[T], from_index: isize, to_index: isize)
     next
 }
 
+/// Whether a row is paused, and whether gxserver has not answered for it yet.
+pub type QueueRowKind = (bool, bool);
+
+pub fn queue_row_kind(id: &str, paused: bool) -> QueueRowKind {
+    let arriving = id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX);
+    (paused, arriving)
+}
+
+/// The place a row dragged from `from` to `to` drops into. gxserver keeps paused rows under the
+/// others whatever order a client sends (`reorder_queue`), and rows it has not answered for yet
+/// stay last, so a row stays among its own kind: past that it would only jump back.
+pub fn queue_drop_place(kinds: &[QueueRowKind], from: usize, to: usize) -> usize {
+    let Some(kind) = kinds.get(from) else {
+        return from;
+    };
+    let same = |row: &&QueueRowKind| *row == kind;
+    let above = kinds[..from].iter().rev().take_while(same).count();
+    let below = kinds[from + 1..].iter().take_while(same).count();
+    to.clamp(from - above, from + below)
+}
+
 /// Both capability gates in one place: the daemon must have reported a `queue` array AND this
 /// host's transport must implement the method. Anything false hides that control outright instead
 /// of offering a button that 404s or silently does nothing.

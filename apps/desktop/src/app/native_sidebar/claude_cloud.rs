@@ -163,7 +163,7 @@ impl GhostexGpuiApp {
         session: SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.dispatch_gpui_workspace_action_toast(
+        self.dispatch_gpui_sidebar_toast(
             "info",
             "Bringing the chat to this computer…",
             "It continues in a new copy of the project.",
@@ -189,7 +189,7 @@ impl GhostexGpuiApp {
                         );
                     }
                 }
-                Err(error) => this.dispatch_gpui_workspace_action_toast(
+                Err(error) => this.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Chat not brought here",
                     &error.message,

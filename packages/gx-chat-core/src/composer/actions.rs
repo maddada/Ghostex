@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::composer::links::{classify_link_href, file_position_from_href, LinkTarget};
-use crate::composer::queue::{is_queue_row_busy, move_queue_row};
+use crate::composer::queue::{is_queue_row_busy, move_queue_row, queue_drop_place, queue_row_kind};
 use crate::composer::queue_press::{self, QueueMutation, QueuePress};
 use crate::composer::reference_pills::{composer_references, ReferenceKind};
 use crate::composer::references::{insert_path_references, remove_reference};
@@ -1424,6 +1424,13 @@ fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         return Vec::new();
     };
     if is_queue_row_busy(&prompts[from].state) {
+        return Vec::new();
+    }
+    let kinds: Vec<_> = (prompts.iter())
+        .map(|prompt| queue_row_kind(&prompt.id, prompt.paused.value() == Some(&true)))
+        .collect();
+    let to = queue_drop_place(&kinds, from, to);
+    if to == from {
         return Vec::new();
     }
     let order: Vec<String> = move_queue_row(&prompts, from as isize, to as isize)

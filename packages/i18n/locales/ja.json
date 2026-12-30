@@ -4535,6 +4535,7 @@
   "Hover buttons also in context menu": "ホバーボタンをコンテキストメニューにも表示",
   "How Automatic works": "「自動」のしくみ",
   "How Autopilot answers": "オートパイロットの答え方",
+  "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "ボットモードの見た目と動作：プロジェクトの画像、Live ページを開く場所、動きのないプロジェクトをアーカイブする時期を設定します。",
   "How Ghostex follows each agent": "Ghostex が各エージェントを追跡する方法",
   "How Ghostex reaches GitHub to download language files, Collab, the Easy Connect helper and extensions.": "言語ファイル、Collab、Easy Connect ヘルパー、拡張機能をダウンロードするときの、Ghostex から GitHub への接続方法です。",
   "How Ghostex works": "Ghostex のしくみ",
@@ -13111,5 +13112,8 @@
   "~{words} words": "約{words}語",
   "~{words} words · Inheriting default": "約{words}語 · デフォルトを継承中",
   "~{words} words · {characters} chars": "約{words}語 · {characters}文字",
-  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。"
+  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。",
+  "{chat} opened {view}": "{chat} が {view} を開きました",
+  "An agent opened {view}": "エージェントが {view} を開きました",
+  "{view} opened its view": "{view} が自分のビューを開きました"
 }

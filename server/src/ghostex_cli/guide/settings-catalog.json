@@ -15773,88 +15773,6 @@
       "agentWritable": true
     },
     {
-      "key": "gxAirShowBig",
-      "title": "Bots mode: big picture",
-      "subtitle": "Each project in Bots mode has a ghost and an icon. This picks the big one, for all projects.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "ghost",
-      "options": [
-        {
-          "label": "The ghost",
-          "value": "ghost"
-        },
-        {
-          "label": "The icon",
-          "value": "icon"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "gxAirOpenPages",
-      "title": "Bots mode: open Live pages",
-      "subtitle": "Where a Live page opens in Bots mode: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "popup",
-      "options": [
-        {
-          "label": "Popup",
-          "value": "popup"
-        },
-        {
-          "label": "Beside the chat",
-          "value": "beside"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "gxAirArchiveAfter",
-      "title": "Bots mode: archive quiet projects",
-      "subtitle": "How long after your last message a project goes under Archived in Bots mode. It comes back when you write to it.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "3",
-      "options": [
-        {
-          "label": "After 1 day",
-          "value": "1"
-        },
-        {
-          "label": "After 3 days",
-          "value": "3"
-        },
-        {
-          "label": "After 7 days",
-          "value": "7"
-        },
-        {
-          "label": "After 14 days",
-          "value": "14"
-        },
-        {
-          "label": "After 30 days",
-          "value": "30"
-        },
-        {
-          "label": "Never",
-          "value": "never"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
       "key": "debuggingHidden",
       "title": "Turn off Debugging",
       "subtitle": "Leave the Debugging page out of Settings. On by default.",
@@ -18800,6 +18718,88 @@
       "sectionTitle": "API keys",
       "type": "ui",
       "agentWritable": false
+    },
+    {
+      "key": "gxAirShowBig",
+      "title": "Big picture",
+      "subtitle": "Each project has a ghost and an icon. This picks the big one, for all projects.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "ghost",
+      "options": [
+        {
+          "label": "Ghost",
+          "value": "ghost"
+        },
+        {
+          "label": "Icon",
+          "value": "icon"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirOpenPages",
+      "title": "Open Live pages",
+      "subtitle": "A button at the top of a page moves it from one to the other.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "popup",
+      "options": [
+        {
+          "label": "Popup",
+          "value": "popup"
+        },
+        {
+          "label": "Beside the chat",
+          "value": "beside"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirArchiveAfter",
+      "title": "Archive quiet projects",
+      "subtitle": "How long after your last message a project goes under Archived.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "3",
+      "options": [
+        {
+          "label": "After 1 day",
+          "value": "1"
+        },
+        {
+          "label": "After 3 days",
+          "value": "3"
+        },
+        {
+          "label": "After 7 days",
+          "value": "7"
+        },
+        {
+          "label": "After 14 days",
+          "value": "14"
+        },
+        {
+          "label": "After 30 days",
+          "value": "30"
+        },
+        {
+          "label": "Never",
+          "value": "never"
+        }
+      ],
+      "agentWritable": true
     },
     {
       "key": "storageInstall",

@@ -181,7 +181,7 @@ impl GhostexGpuiApp {
                     title,
                     description,
                 } => {
-                    self.dispatch_gpui_app_modal_toast(level.as_str(), title, description, cx);
+                    self.dispatch_gpui_sidebar_toast(level.as_str(), title, description, cx);
                 }
             }
         }

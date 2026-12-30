@@ -133,6 +133,7 @@ mod question_form;
 pub(crate) mod question_steps;
 mod questions_list;
 pub(crate) mod queue;
+mod queue_drag;
 mod queued_prompt_panel;
 mod quiet_view;
 mod quiet_view_hold;

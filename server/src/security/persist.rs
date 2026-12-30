@@ -126,10 +126,11 @@ pub fn write_file_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
-    write_private(&temp, bytes)?;
-    fs::rename(&temp, path).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    write_private(&temp, bytes)
+        .and_then(|()| fs::rename(&temp, path))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {

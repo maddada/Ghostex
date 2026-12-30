@@ -102,7 +102,7 @@ impl SessionTokens {
         token
     }
 
-    /// Makes `held` the session's only token.
+    /// Makes `held` the session's only token; it may be the one the session has already.
     pub(super) fn replace_session(
         &self,
         project_id: &str,
@@ -110,21 +110,22 @@ impl SessionTokens {
         role: SessionRole,
         held: SessionToken,
     ) {
+        let hash = hash_token(&held.token);
         let mut tokens = self.write();
-        tokens.by_hash.insert(
-            hash_token(&held.token),
-            Principal::Session {
-                project_id: project_id.to_string(),
-                session_id: session_id.to_string(),
-                role: role.stored(),
-            },
-        );
         let earlier = tokens
             .session_token
             .insert(session_key(project_id, session_id), held);
         if let Some(earlier) = earlier {
             tokens.by_hash.remove(&hash_token(&earlier.token));
         }
+        tokens.by_hash.insert(
+            hash,
+            Principal::Session {
+                project_id: project_id.to_string(),
+                session_id: session_id.to_string(),
+                role: role.stored(),
+            },
+        );
     }
 
     /// An owner session for the desktop app on `device_id`, after it proved the owner key.
