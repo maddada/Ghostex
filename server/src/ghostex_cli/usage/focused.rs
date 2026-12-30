@@ -78,8 +78,10 @@ Commands:
                                         first, unless they let agents open pages without
                                         asking; --background adds the tab without showing it
   dev <folder> [--json]                 Run a script extension's folder in place, marked Dev;
-                                        it reloads when you save (from your own terminal)
-  dev --stop <id>                       Stop running that folder
+                                        it reloads when you save (from your own terminal).
+                                        A sidebar extension has to be installed first, and keeps
+                                        what you allowed it
+  dev --stop <id>                       Stop following that folder
   logs <id> [--follow] [--json]         A script extension's console (console.log and errors)
   builtin [<id> [on|off]] [--computer <name>] [--json]
                                         Read or turn on/off a computer's CLIProxyAPI and GBots

@@ -1,3 +1,4 @@
+use ghostex_gx_core::extension_panel::ExtensionModeRow;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -85,7 +86,9 @@ impl GhostexGpuiApp {
         let scale = SidebarAppearance::scale_of(&snapshot.hud);
         let others = 1
             + usize::from(self.titlebar_notification_bell_visible())
-            + self.native_extension_sidebar_view().modes.len();
+            + ghostex_gx_core::extension_panel::extension_mode_buttons_at_most(
+                self.native_extension_sidebar_view().modes.len(),
+            );
         let room = self.sidebar_width
             - self.docked_top_row_leading(scale)
             - self.native_sidebar_side_insets(scale).right
@@ -141,6 +144,12 @@ struct TopRowFit {
 fn top_row_narrowest(buttons: usize, scale: f32) -> f32 {
     let gaps = buttons.saturating_sub(1) as f32 * TOP_ROW_TIGHT_GAP;
     (buttons as f32 * SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH + gaps) * scale
+}
+
+/// How many buttons the top row holds in `room` at their narrowest.
+fn top_row_holds(room: f32, scale: f32) -> usize {
+    let slot = (SIDEBAR_TOP_ROW_BUTTON_MIN_WIDTH + TOP_ROW_TIGHT_GAP) * scale;
+    ((room + TOP_ROW_TIGHT_GAP * scale) / slot).max(0.0) as usize
 }
 
 /// `room` is the row's width less its leading padding and Toggle sidebar, `buttons` how many sit
@@ -446,7 +455,7 @@ impl GhostexGpuiApp {
         #[cfg(ghostex_web)]
         let back_forward_width = 0.0;
         // The top row's buttons: Collapse All, the bell, the menu and the sidebar extensions' modes.
-        let fit = {
+        let (fit, extension_modes) = {
             let width = match f32::from(self.native_sidebar.bounds.size.width) {
                 0.0 => self.sidebar_width,
                 width => width,
@@ -457,13 +466,15 @@ impl GhostexGpuiApp {
             } else {
                 self.native_sidebar_side_insets(scale).right
             };
-            let buttons = 2 + usize::from(bell_visible) + extension_modes.len();
-            top_row_fit(
-                width - leading - back_forward_width,
-                buttons,
-                trailing,
-                scale,
-            )
+            let room = width - leading - back_forward_width;
+            // The menu and the bell. Collapse All gives way before the extensions' buttons do.
+            let others = 1 + usize::from(bell_visible);
+            let extension_modes = ExtensionModeRow::new(
+                extension_modes,
+                top_row_holds(room, scale).saturating_sub(others),
+            );
+            let buttons = 1 + others + extension_modes.buttons();
+            (top_row_fit(room, buttons, trailing, scale), extension_modes)
         };
         let gap = fit.gap * scale;
         let fold_all = fit.fold_all;
@@ -512,9 +523,11 @@ impl GhostexGpuiApp {
             // The negative margin cancels the row gap this zero-width spacer adds, so the buttons
             // right of it keep their even slots.
             .when(toggle_here, |row| row.child(div().flex_1().mr(px(-gap))))
-            .children(extension_modes.iter().map(|button| {
-                self.render_native_sidebar_extension_mode_button(button, appearance, cx)
-            }))
+            .children(self.render_native_sidebar_extension_mode_row(
+                &extension_modes,
+                appearance,
+                cx,
+            ))
             // It folds into the menu while the row is too narrow for it (`top_row_fit`).
             .when(fold_all, |row| {
                 row.child(self.render_native_sidebar_fold_all_button(appearance, cx))

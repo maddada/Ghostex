@@ -12,6 +12,7 @@ pub(crate) mod script;
 pub(crate) mod serve;
 pub(crate) mod server_record;
 pub(crate) mod sidebar;
+pub(crate) mod sidebar_dev;
 pub(crate) mod skills;
 pub(crate) mod store;
 pub(crate) mod tokens;

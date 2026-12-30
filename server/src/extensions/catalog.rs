@@ -15,7 +15,13 @@ use super::{
 ///
 /// CDXC:Extensions 2026-12-09 DECISION:
 /// Coordinator (chat extensions, #1335): every gxserver before this one rejects a whole catalog file over one `kind: "script"` entry, so script extensions are published only in `catalog-v4.json`, which this gxserver reads first, falling back to v3, v2 and `catalog.json` while v4 is missing.
+///
+/// CDXC:Extensions 2026-12-30 DECISION:
+/// Custom sidebar HTML pages (`sidebar.page`, `allowedHosts`, `spaces.read`, `inbox.read`, `usage.read`, `sessions.manage`) add fields to `deny_unknown_fields` manifest structs; older gxservers drop any catalog file containing them, so they publish in `catalog-v5.json`, falling back to v4, v3, v2 and `catalog.json` until v5 is published.
 pub(crate) const DEFAULT_EXTENSIONS_CATALOG_URL: &str =
+    "https://github.com/maddada/Ghostex-extensions/releases/download/store/catalog-v5.json";
+/// The catalog of gxservers with script extensions but without custom sidebar pages (12.14 to 15.0.2).
+const V4_EXTENSIONS_CATALOG_URL: &str =
     "https://github.com/maddada/Ghostex-extensions/releases/download/store/catalog-v4.json";
 /// The catalog of the gxservers before script extensions (11.12 to 12.13): extensions that draw nothing.
 const V3_EXTENSIONS_CATALOG_URL: &str =
@@ -40,6 +46,7 @@ const OFFICIAL_EXTENSIONS_SOURCE_BASE: &str =
 /// User: "for all community extensions we have to have a small github logo on their card that takes you to their folder in the github repo for ghostex-extensions". build-catalog.mjs writes `sourceUrl`; the published catalogs built before it get the same address here, so every Community card links its folder as soon as this Ghostex runs. A catalog from another address (GHOSTEX_EXTENSIONS_CATALOG_URL) gets a link only when it says where its source is.
 fn fill_source_urls(catalog: &mut super::ExtensionCatalog, url: &str) {
     let official = url == DEFAULT_EXTENSIONS_CATALOG_URL
+        || url == V4_EXTENSIONS_CATALOG_URL
         || url == V3_EXTENSIONS_CATALOG_URL
         || url == V2_EXTENSIONS_CATALOG_URL
         || url == PREVIOUS_EXTENSIONS_CATALOG_URL;
@@ -111,6 +118,7 @@ pub(crate) fn fetch_catalog(extensions_dir: &Path) -> ExtensionResult<ExtensionC
     // The official address falls back catalog by catalog, newest first, until one can be read.
     if url == DEFAULT_EXTENSIONS_CATALOG_URL {
         for older in [
+            V4_EXTENSIONS_CATALOG_URL,
             V3_EXTENSIONS_CATALOG_URL,
             V2_EXTENSIONS_CATALOG_URL,
             PREVIOUS_EXTENSIONS_CATALOG_URL,
