@@ -35,3 +35,21 @@ fn set_boolean_preference(context: &RequestContext, name: &str, value: bool) -> 
         Err(format!("{name}: {failure}"))
     }
 }
+
+/// Disables non-proxied UDP WebRTC traffic on sandboxed extension request contexts as
+/// defense-in-depth alongside renderer-side WebRTC constructor lockdown (CDXC:Extensions 2026-12-30).
+pub(crate) fn disable_non_proxied_udp_webrtc(context: &RequestContext) {
+    let name = "webrtc.ip_handling_policy";
+    let name_string = CefString::from(name);
+    if context.has_preference(Some(&name_string)) == 0 {
+        return;
+    }
+    let Some(mut pref_value) = cef::value_create() else {
+        return;
+    };
+    pref_value.set_string(Some(&CefString::from("disable_non_proxied_udp")));
+    let mut error_buf: cef::sys::_cef_string_utf16_t = unsafe { std::mem::zeroed() };
+    let mut error = CefString::from(&mut error_buf as *mut cef::sys::_cef_string_utf16_t);
+    let _ = context.set_preference(Some(&name_string), Some(&mut pref_value), Some(&mut error));
+    unsafe { cef::sys::cef_string_utf16_clear(&mut error_buf) };
+}

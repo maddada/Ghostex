@@ -45,6 +45,9 @@ pub(crate) struct ExtensionRegistry {
     recent_catalog: Arc<Mutex<Option<(Instant, ExtensionCatalogSnapshot)>>>,
     /// Script extensions' engines, slots and dev folders (script/).
     scripts: super::script::ScriptHost,
+    /// Monotonic generation per extension bumped on install, re-enable, or live reload so open
+    /// sidebar web pages reload cleanly without restarting Ghostex.
+    page_generations: Arc<Mutex<HashMap<String, u64>>>,
 }
 
 /*
@@ -88,6 +91,7 @@ impl ExtensionRegistry {
             agent_home: paths.agent_config_home_dir().to_path_buf(),
             taps: Arc::default(),
             scripts: super::script::ScriptHost::new(),
+            page_generations: Arc::new(Mutex::new(HashMap::new())),
         };
         for id in super::RETIRED_OFFICIAL_EXTENSIONS {
             let payload_dir = registry.installed_dir().join(id);
@@ -402,6 +406,8 @@ impl ExtensionRegistry {
         if !state.enabled {
             self.stop_servers(id)?;
             self.runtime.forget_page_token(id);
+        } else if !was_enabled {
+            self.bump_page_generation(id);
         }
         let installed = InstalledExtension {
             runtime: self.runtime_status(id, &manifest, state),
@@ -534,6 +540,7 @@ impl ExtensionRegistry {
         }
         store.insert(id.clone(), state.clone());
         write_store(&self.store_file, &store)?;
+        self.bump_page_generation(&id);
         Ok(InstalledExtension {
             runtime: self.runtime_status(&id, &manifest, &state),
             badge: self.runtime.badge(&id),
@@ -630,6 +637,23 @@ impl ExtensionRegistry {
 
     pub(crate) fn extensions_dir(&self) -> &Path {
         &self.extensions_dir
+    }
+
+    pub(crate) fn page_generation(&self, id: &str) -> u64 {
+        self.page_generations
+            .lock()
+            .ok()
+            .and_then(|generations| generations.get(id).copied())
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn bump_page_generation(&self, id: &str) -> u64 {
+        let Ok(mut generations) = self.page_generations.lock() else {
+            return 0;
+        };
+        let entry = generations.entry(id.to_string()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        *entry
     }
 
     pub(super) fn installed_dir(&self) -> PathBuf {

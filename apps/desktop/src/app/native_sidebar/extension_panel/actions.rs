@@ -65,6 +65,8 @@ fn permission_label(permission: &str) -> &'static str {
     match permission {
         "sessions.open" => "Open projects and sessions",
         "sessions.manage" => "Pin, rename, and park chats",
+        "spaces.read" => "See and switch your Spaces",
+        "inbox.read" => "See your Inbox count",
         "usage.read" => "See your AI usage limits",
         "agents.start" => "Start agents",
         "projects.read" => "See your projects",

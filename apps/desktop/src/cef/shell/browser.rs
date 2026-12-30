@@ -365,16 +365,25 @@ impl CefBrowser {
         let download_handler = page_metadata_handler
             .as_ref()
             .map(|_| GhostexGpuiDownloadHandler::new());
+        let sandboxed_extension = extension_bridge_surface
+            .as_ref()
+            .is_some_and(|surface| surface.sandbox_allowed_hosts.is_some());
         let app_initiated_close = StdRc::new(Cell::new(false));
         let page_sound = page_metadata_handler
             .clone()
             .map(page_sound::PageSound::new);
-        let mut extra_info = page_sound
-            .as_ref()
-            .and_then(|_| cef::dictionary_value_create());
+        let mut extra_info = (page_sound.is_some() || sandboxed_extension)
+            .then(cef::dictionary_value_create)
+            .flatten();
         if let Some(extra_info) = &mut extra_info {
-            let key = crate::cef::page_sound_bridge::PAGE_SOUND_EXTRA_INFO_KEY;
-            extra_info.set_bool(Some(&CefString::from(key)), 1);
+            if page_sound.is_some() {
+                let key = crate::cef::page_sound_bridge::PAGE_SOUND_EXTRA_INFO_KEY;
+                extra_info.set_bool(Some(&CefString::from(key)), 1);
+            }
+            if sandboxed_extension {
+                let key = crate::cef::extension_sandbox_bridge::EXTENSION_SANDBOX_EXTRA_INFO_KEY;
+                extra_info.set_bool(Some(&CefString::from(key)), 1);
+            }
         }
         // A windowless page always has one, for its cursor.
         let display_handler = (windowless || page_metadata_handler.is_some()).then(|| {
@@ -481,6 +490,7 @@ impl CefBrowser {
                 code_window_popup_handler,
                 browser_lifecycle_handler,
                 false,
+                sandboxed_extension,
                 app_initiated_close.clone(),
             )),
             Some(context_menu_handler),
@@ -503,6 +513,9 @@ impl CefBrowser {
         ));
         let mut request_context = cef_request_context_for_profile(profile)
             .map_err(|error| format!("failed to create GPUI CEF request context: {error}"))?;
+        if sandboxed_extension {
+            browser_password_manager::disable_non_proxied_udp_webrtc(&request_context);
+        }
         if let Some(origin) = trusted_clipboard_origin.as_deref() {
             let origin = CefString::from(origin);
             request_context.set_content_setting(

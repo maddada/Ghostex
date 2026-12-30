@@ -210,7 +210,6 @@ impl GhostexGpuiApp {
                     Some(surface) => {
                         if frame.shown.insert(marker_key.clone()) {
                             surface.update(cx, |surface, _| surface.set_visible(true));
-                            frame.resumed_sidebars.push(marker_key.extension_id.clone());
                         }
                     }
                     None => frame
@@ -306,7 +305,6 @@ impl GhostexGpuiApp {
                     Some(surface) => {
                         if frame.shown.insert(marker_key.clone()) {
                             surface.update(cx, |surface, _| surface.set_visible(true));
-                            frame.resumed_sidebars.push(marker_key.extension_id.clone());
                         }
                     }
                     None => frame
@@ -428,16 +426,25 @@ impl GhostexGpuiApp {
             {
                 continue;
             }
+            let Some(extension) = self
+                .extensions_snapshot
+                .installed
+                .get(&key.extension_id)
+                .cloned()
+            else {
+                // Right after `install-local` or Store install, `extensionPanels` can arrive
+                // before `extensions_snapshot` finishes its refresh; fetch immediately instead of
+                // leaving "This page can't be shown." on screen until the 30s stale timer.
+                self.refresh_extensions_in_background(cx);
+                continue;
+            };
             let allowed_hosts = self
                 .native_extension_panels()
                 .and_then(|panels| panels.0.get(&key.extension_id))
                 .map(|entry| entry.allowed_hosts.clone())
                 .unwrap_or_default();
-            let bridge = self
-                .extensions_snapshot
-                .installed
-                .get(&key.extension_id)
-                .and_then(|extension| extension.bridge_surface_spec_for_url(&url))
+            let bridge = extension
+                .bridge_surface_spec_for_url(&url)
                 .map(|spec| spec.with_sandbox_allowed_hosts(allowed_hosts));
             let Some(bridge) = bridge else {
                 self.extension_web_blocks
@@ -527,6 +534,81 @@ impl GhostexGpuiApp {
             }
         }
         cx.notify();
+    }
+
+    /// Whether the docked sidebar currently displays any extension web page (`sidebar.page` or a
+    /// `web` block). When true, `render_docked_native_sidebar` skips `.cached(...)` so chat
+    /// redraws (token streams, focus ticks) never skip the block markers and hide visible pages.
+    pub(crate) fn sidebar_has_extension_web_content(&self) -> bool {
+        if self
+            .extension_web_blocks
+            .pages
+            .keys()
+            .any(|key| key.surface == "sidebar")
+        {
+            return true;
+        }
+        if let Some(ext_id) = self.gx_store_sidebar_mode().extension_id()
+            && self
+                .native_extension_panels()
+                .and_then(|panels| panels.0.get(ext_id))
+                .and_then(|entry| entry.sidebar.as_ref())
+                .is_some_and(|sidebar| {
+                    sidebar.page.is_some()
+                        || sidebar.document.blocks.iter().any(|block| {
+                            matches!(
+                                block.body,
+                                ghostex_gx_protocol::extension_panel::PanelBlockBody::Web { .. }
+                            )
+                        })
+                })
+        {
+            return true;
+        }
+        self.native_extension_panels().is_some_and(|panels| {
+            panels.0.values().any(|entry| {
+                entry.sidebar.as_ref().is_some_and(|sidebar| {
+                    !sidebar.sections.is_empty()
+                        && sidebar.document.blocks.iter().any(|block| {
+                            matches!(
+                                block.body,
+                                ghostex_gx_protocol::extension_panel::PanelBlockBody::Web { .. }
+                            )
+                        })
+                })
+            })
+        })
+    }
+
+    pub(crate) fn clear_failed_extension_web_blocks_for_installed(&mut self) {
+        self.extension_web_blocks.failed.retain(|key, _| {
+            !self
+                .extensions_snapshot
+                .installed
+                .contains_key(&key.extension_id)
+        });
+    }
+
+    pub(crate) fn send_context_to_extension_web_blocks(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.extension_web_blocks.pages.is_empty() {
+            return;
+        }
+        let message = cef::sidebar_bridge_manifest::extension_bridge_context_changed_message(
+            self.extension_context_payload(
+                &self.extension_surface_context(GpuiExtensionPlacement::View),
+            ),
+        );
+        let surfaces: Vec<Entity<CefSurface>> = self
+            .extension_web_blocks
+            .pages
+            .values()
+            .map(|page| page.surface.clone())
+            .collect();
+        for surface in surfaces {
+            surface.update(cx, |surface, _| {
+                surface.dispatch_extension_bridge_message(&message);
+            });
+        }
     }
 
     pub(crate) fn note_custom_sidebar_load_end(&mut self, extension_id: &str) {

@@ -171,6 +171,7 @@ impl GhostexGpuiApp {
                         || this.extension_projects != projects
                         || this.extension_session_details != session_details;
                     this.extensions_snapshot = snapshot;
+                    this.clear_failed_extension_web_blocks_for_installed();
                     this.sidebar_rail_extensions_answered(None, cx);
                     this.forget_stopped_extension_view_runtimes(cx);
                     if seen_before {
@@ -468,7 +469,9 @@ fn copy_details_from_presentation_session(
 ) -> Option<(String, serde_json::Value)> {
     let session = value.as_object()?;
     let session_id = text(session.get("sessionId"))?.to_string();
-    let project = text(session.get("projectId")).and_then(|id| projects.get(id));
+    let project_id = text(session.get("projectId"));
+    let project = project_id.and_then(|id| projects.get(id));
+    let session_ref = project_id.map(|project_id| format!("{project_id}:{session_id}"));
     let title = text(session.get("displayTitle"))
         .or_else(|| text(session.get("primaryTitle")))
         .or_else(|| text(session.get("alias")))
@@ -489,6 +492,7 @@ fn copy_details_from_presentation_session(
     Some((
         session_id.clone(),
         serde_json::json!({
+            "session": session_ref,
             "title": title,
             "alias": alias,
             "sessionId": session_id,

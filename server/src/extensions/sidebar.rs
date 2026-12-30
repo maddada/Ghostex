@@ -222,7 +222,8 @@ impl ExtensionRegistry {
             sidebar,
             side_panel,
             page_base: Some(format!("{}/ext/{id}/", self.runtime.api_url())),
-            allowed_hosts: state.granted_hosts.clone(),
+            allowed_hosts: validated_allowed_hosts(manifest, state),
+            page_generation: self.page_generation(id),
         })
     }
 
@@ -279,16 +280,7 @@ impl ExtensionRegistry {
         if !extension.state.enabled {
             return Vec::new();
         }
-        extension
-            .state
-            .granted_hosts
-            .iter()
-            .filter(|host| {
-                extension.manifest.allowed_hosts.contains(host)
-                    && super::is_valid_allowed_host(host)
-            })
-            .cloned()
-            .collect()
+        validated_allowed_hosts(&extension.manifest, &extension.state)
     }
 
     /// The token a sidebar extension's web pages call `/api/ext/v1` with (ext_api.rs).
@@ -373,6 +365,20 @@ impl ExtensionRegistry {
             }
         });
     }
+}
+
+/// Approved `allowedHosts` origins for an extension, intersected with the manifest and
+/// re-validated so a tampered store file can widen neither CSP nor CEF's request sandbox.
+fn validated_allowed_hosts(
+    manifest: &ExtensionManifest,
+    state: &ExtensionStoreEntry,
+) -> Vec<String> {
+    state
+        .granted_hosts
+        .iter()
+        .filter(|host| manifest.allowed_hosts.contains(host) && super::is_valid_allowed_host(host))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

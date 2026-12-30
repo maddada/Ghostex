@@ -910,12 +910,21 @@ fn projects(snapshot: &Value) -> Vec<Value> {
             projects
                 .iter()
                 .map(|project| {
+                    let is_bot = project
+                        .get("gbotsProject")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                        || project
+                            .get("botProfile")
+                            .and_then(Value::as_str)
+                            .is_some_and(|value| !value.trim().is_empty());
                     json!({
                         "projectId": text(project, "projectId"),
                         "title": text(project, "title"),
                         "path": text(project, "path"),
                         "isPinned": project.get("isPinned").and_then(Value::as_bool).unwrap_or(false),
                         "isFavorite": project.get("isFavorite").and_then(Value::as_bool).unwrap_or(false),
+                        "isBot": is_bot,
                     })
                 })
                 .collect()
@@ -1117,7 +1126,7 @@ pub(crate) fn insert_extension_panels_presentation_payload(snapshot: &mut Value,
     }
 }
 
-/// `GET /api/ext/v1/inbox`: counts only, gated by `sessions.read`.
+/// `GET /api/ext/v1/inbox`: counts only, gated by `inbox.read`.
 async fn inbox(state: Arc<AppState>, caller: Caller, query: Option<String>) -> RoutedResponse {
     let id = match target_extension(&caller, query_param(query.as_deref(), "extension")) {
         Ok(id) => id,
@@ -1383,10 +1392,10 @@ impl EventStream {
                 "sessions": sessions.into_iter().filter(|id| id != "*").collect::<Vec<_>>(),
             })));
         }
-        if spaces_changed && self.grants.contains(&ExtensionPermission::ProjectsRead) {
+        if spaces_changed && self.grants.contains(&ExtensionPermission::SpacesRead) {
             chunk.push_str(&sse(&json!({ "type": "spacesChanged" })));
         }
-        if inbox_changed && self.grants.contains(&ExtensionPermission::SessionsRead) {
+        if inbox_changed && self.grants.contains(&ExtensionPermission::InboxRead) {
             chunk.push_str(&sse(&json!({ "type": "inboxChanged" })));
         }
         if usage_changed && self.grants.contains(&ExtensionPermission::UsageRead) {

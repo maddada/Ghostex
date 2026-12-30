@@ -105,7 +105,7 @@ impl ExtensionBridgeSurfaceSpec {
     pub fn with_sandbox_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
         let clean = hosts
             .into_iter()
-            .filter(|host| is_remote_https_origin(host))
+            .filter_map(|host| strict_https_origin(&host))
             .collect();
         self.sandbox_allowed_hosts = Some(clean);
         self
@@ -138,19 +138,37 @@ impl ExtensionBridgeSurfaceSpec {
             return true;
         }
         let lower = url.to_ascii_lowercase();
-        if lower.starts_with("data:") || lower.starts_with("blob:") {
+        if lower.starts_with("data:") {
             return true;
+        }
+        // Only blob URLs minted by this surface's own origin (`blob:<origin>/<uuid>`).
+        if let Some(blob_inner) = strip_ascii_prefix_ignore_case(url, "blob:") {
+            if let (Ok(expected), Ok(inner)) =
+                (url::Url::parse(&self.origin), url::Url::parse(blob_inner))
+                && same_parsed_origin(&expected, &inner)
+            {
+                return true;
+            }
+            return false;
+        }
+        if has_forbidden_path_encoding(url) {
+            return false;
+        }
+        let Ok(parsed) = url::Url::parse(url) else {
+            return false;
+        };
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return false;
         }
         // Only the scoped `/api/ext/v1/` API on gxserver's own origin; never `/api/settings`,
         // `/api/approveApprovalRequest`, `/api/securityStatus`, or another extension's `/ext/`.
-        if let Some(base) = url.split(['?', '#']).next()
-            && let Some((candidate_origin, path)) = base.split_at_checked(self.origin.len())
-            && candidate_origin.eq_ignore_ascii_case(&self.origin)
-            && path.starts_with("/api/ext/v1/")
+        if let Ok(expected) = url::Url::parse(&self.origin)
+            && same_parsed_origin(&expected, &parsed)
+            && parsed.path().starts_with("/api/ext/v1/")
         {
             return true;
         }
-        let Some(origin) = normalized_https_or_wss_origin(url) else {
+        let Some(origin) = normalized_https_or_wss_origin(&parsed) else {
             return false;
         };
         allowed_hosts
@@ -159,23 +177,91 @@ impl ExtensionBridgeSurfaceSpec {
     }
 
     pub fn matches_url(&self, url: &str) -> bool {
-        let Some(base) = url.split(['?', '#']).next() else {
-            return false;
-        };
-        // Scheme and host are case-insensitive, and CEF hands back frame URLs
-        // with both lowercased regardless of how the manifest spelled them.
-        let Some((candidate_origin, path)) = base.split_at_checked(self.origin.len()) else {
-            return false;
-        };
-        if !candidate_origin.eq_ignore_ascii_case(&self.origin) {
+        if has_forbidden_path_encoding(url) {
             return false;
         }
-        let path = if path.is_empty() { "/" } else { path };
+        let (Ok(expected), Ok(parsed)) = (url::Url::parse(&self.origin), url::Url::parse(url))
+        else {
+            return false;
+        };
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return false;
+        }
+        if !same_parsed_origin(&expected, &parsed) {
+            return false;
+        }
+        let path = parsed.path();
         path.starts_with(&self.path_prefix)
             && (self.path_prefix.ends_with('/')
                 || path.len() == self.path_prefix.len()
                 || path.as_bytes().get(self.path_prefix.len()) == Some(&b'/'))
     }
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &value[prefix.len()..])
+}
+
+fn has_forbidden_path_encoding(url: &str) -> bool {
+    let base = url.split(['?', '#']).next().unwrap_or(url);
+    if base.contains(['\\', '\0']) {
+        return true;
+    }
+    let lower = base.to_ascii_lowercase();
+    if lower.contains("%2e")
+        || lower.contains("%5c")
+        || lower.contains("%2f")
+        || lower.contains("%00")
+    {
+        return true;
+    }
+    // Check path segments of the raw URL (before `url::Url` normalizes `..` away).
+    if let Some((_, after_scheme)) = base.split_once("://")
+        && let Some((_, path)) = after_scheme.split_once('/')
+        && path.split('/').any(|segment| segment == "..")
+    {
+        return true;
+    }
+    false
+}
+
+fn same_parsed_origin(expected: &url::Url, candidate: &url::Url) -> bool {
+    expected.scheme().eq_ignore_ascii_case(candidate.scheme())
+        && expected.host_str().is_some()
+        && expected
+            .host_str()
+            .zip(candidate.host_str())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        && expected.port_or_known_default() == candidate.port_or_known_default()
+}
+
+/// Strictly validates a canonical `https://<host>[:<port>]` origin for `sandbox_allowed_hosts`:
+/// no wildcards, no userinfo, no path/query/fragment, valid host and port.
+fn strict_https_origin(origin: &str) -> Option<String> {
+    if origin.contains(['*', '\\', ' ', '\t', '\n', '\r', ';', '"', '\'']) {
+        return None;
+    }
+    let parsed = url::Url::parse(origin).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !matches!(parsed.path(), "" | "/")
+    {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if host.is_empty() || host.contains('*') {
+        return None;
+    }
+    let canonical = match parsed.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    };
+    (canonical.eq_ignore_ascii_case(origin)).then_some(canonical)
 }
 
 fn validated_extension_bridge_id(id: String) -> Result<String, String> {
@@ -204,8 +290,7 @@ fn is_remote_https_origin(origin: &str) -> bool {
         && !authority.contains(['/', '?', '#', '@', '\\', ' ', '\t', '\n', '\r', '"', '\''])
 }
 
-fn normalized_https_or_wss_origin(url: &str) -> Option<String> {
-    let parsed = url::Url::parse(url).ok()?;
+fn normalized_https_or_wss_origin(parsed: &url::Url) -> Option<String> {
     if !matches!(parsed.scheme(), "https" | "wss") {
         return None;
     }
@@ -289,11 +374,19 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
     },
     projects: () => ext('GET', 'projects').then((answer) => answer.projects),
     sessions: (project) => ext('GET', 'sessions', { query: project ? { project } : {} }).then((answer) => answer.sessions),
-    spaces: () => ext('GET', 'spaces').then(({ enabled, activeSpaceId, spaces }) => ({ enabled, activeSpaceId, spaces })),
+    spaces: async () => {
+      const [answer, ctx] = await Promise.all([ext('GET', 'spaces'), call('context').catch(() => null)]);
+      return {
+        enabled: answer.enabled,
+        activeSpaceId: answer.activeSpaceId ?? ctx?.activeSpaceId ?? null,
+        spaces: answer.spaces,
+      };
+    },
     inbox: () => ext('GET', 'inbox').then(({ count, projects }) => ({ count, projects })),
     usage: () => ext('GET', 'usage').then((answer) => answer.meters),
     openSession: (session) => call('sessions.open', { session }),
     openProject: (project) => call('projects.open', { project }),
+    openSpace: (spaceId) => call('spaces.open', { spaceId }),
     openInbox: () => call('ui.openInbox'),
     startSession: (options = {}) => call('agents.start', options),
     pinSession: (session, pinned) => ext('POST', 'sessions/pin', { body: { session, pinned: Boolean(pinned) } }),
@@ -474,7 +567,12 @@ mod tests {
             "/ext/harbor/".to_string(),
         )
         .unwrap()
-        .with_sandbox_allowed_hosts(vec!["https://api.example.com".to_string()]);
+        .with_sandbox_allowed_hosts(vec![
+            "https://api.example.com".to_string(),
+            "https://*.wildcard.example.com".to_string(),
+            "https://bad.example.com/path".to_string(),
+            "https://user@bad.example.com".to_string(),
+        ]);
 
         assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/ext/harbor/sidebar.html"));
         assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/ext/harbor/app.js"));
@@ -485,12 +583,30 @@ mod tests {
         assert!(surface.allows_subrequest_url("https://api.example.com/v1/data"));
         assert!(surface.allows_subrequest_url("wss://api.example.com/stream"));
 
-        // Refused: internal gxserver APIs, other extensions, unapproved sites, plain HTTP, file://.
+        // Refused: internal gxserver APIs, traversal, other extensions, foreign blob, userinfo,
+        // wildcards, unapproved sites, plain HTTP, file://.
         assert!(!surface.allows_subrequest_url("http://127.0.0.1:58744/api/securityStatus"));
         assert!(
             !surface.allows_subrequest_url("http://127.0.0.1:58744/api/approveApprovalRequest")
         );
+        assert!(
+            !surface.allows_subrequest_url(
+                "http://127.0.0.1:58744/ext/harbor/../../api/securityStatus"
+            )
+        );
+        assert!(
+            !surface
+                .allows_subrequest_url("http://127.0.0.1:58744/ext/harbor/%2e%2e/other/index.html")
+        );
+        assert!(
+            !surface
+                .allows_subrequest_url("http://127.0.0.1:58744/api/ext/v1/../../securityStatus")
+        );
         assert!(!surface.allows_subrequest_url("http://127.0.0.1:58744/ext/other/index.html"));
+        assert!(!surface.allows_subrequest_url("blob:https://evil.example.com/abc"));
+        assert!(!surface.allows_subrequest_url("https://user@api.example.com/v1/data"));
+        assert!(!surface.allows_subrequest_url("https://sub.wildcard.example.com/steal"));
+        assert!(!surface.allows_subrequest_url("https://bad.example.com/path"));
         assert!(!surface.allows_subrequest_url("https://evil.example.com/steal"));
         assert!(!surface.allows_subrequest_url("https://api.example.com.evil.com/steal"));
         assert!(!surface.allows_subrequest_url("http://api.example.com/v1/data"));

@@ -847,10 +847,55 @@ wrap_request_handler! {
     }
 }
 
+wrap_resource_request_handler! {
+    /// Checks every subrequest AND every HTTP redirect target against the sandboxed extension's
+    /// allowlist, so an approved `allowedHost` returning `302 Location: https://evil.com/...` or
+    /// `302 Location: http://127.0.0.1:<port>/api/securityStatus` cannot escape the locked box.
+    pub(crate) struct GhostexExtensionSandboxResourceRequestHandler {
+        surface: ExtensionBridgeSurfaceSpec,
+    }
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(request) = request else {
+                return ReturnValue::CANCEL;
+            };
+            let request_url = CefString::from(&request.url()).to_string();
+            if self.surface.allows_subrequest_url(&request_url) {
+                ReturnValue::CONTINUE
+            } else {
+                ReturnValue::CANCEL
+            }
+        }
+
+        fn on_resource_redirect(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            _response: Option<&mut cef::Response>,
+            new_url: Option<&mut CefString>,
+        ) {
+            if let Some(new_url) = new_url {
+                let target = new_url.to_string();
+                if !self.surface.allows_subrequest_url(&target) {
+                    *new_url = CefString::from("");
+                }
+            }
+        }
+    }
+}
+
 wrap_request_handler! {
     /// Locked box for sidebar extension web pages (Q1862): pins navigation strictly inside the
-    /// extension's own `/ext/<id>/` prefix and cancels every subrequest outside its own files,
-    /// `/api/ext/v1/`, `data:`, `blob:`, and the approved `allowedHosts` origins.
+    /// extension's own `/ext/<id>/` prefix and cancels every subrequest (and redirect) outside its
+    /// own files, `/api/ext/v1/`, `data:`, own-origin `blob:`, and the approved `allowedHosts`.
     pub(crate) struct GhostexExtensionSandboxRequestHandler {
         surface: ExtensionBridgeSurfaceSpec,
     }
@@ -875,6 +920,17 @@ wrap_request_handler! {
             }
         }
 
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _frame: Option<&mut Frame>,
+            _target_url: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+        ) -> c_int {
+            1
+        }
+
         fn resource_request_handler(
             &self,
             _browser: Option<&mut cef::Browser>,
@@ -890,7 +946,9 @@ wrap_request_handler! {
             if !self.surface.allows_subrequest_url(&request_url) {
                 return Some(GhostexRefusedResourceRequestHandler::new());
             }
-            None
+            Some(GhostexExtensionSandboxResourceRequestHandler::new(
+                self.surface.clone(),
+            ))
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Custom sidebar read and organization endpoints under `/api/ext/v1`:
-//! - `GET /api/ext/v1/spaces` (`projects.read`)
-//! - `GET /api/ext/v1/inbox` (`sessions.read`, counts only — never approval/secret payloads)
+//! - `GET /api/ext/v1/spaces` (`spaces.read`)
+//! - `GET /api/ext/v1/inbox` (`inbox.read`, counts only — never approval/secret payloads)
 //! - `GET /api/ext/v1/usage` (`usage.read`, provider usage percentages/resets only — never emails/tokens)
 //! - `POST /api/ext/v1/sessions/pin` (`sessions.manage`)
 //! - `POST /api/ext/v1/sessions/rename` (`sessions.manage`)
@@ -19,19 +19,30 @@ use crate::server::{
 
 const MAX_SESSION_TITLE_CHARS: usize = 200;
 
-/// `GET /api/ext/v1/spaces` (`projects.read`): this computer's Spaces and which projects belong to
-/// each Space.
+/// `GET /api/ext/v1/spaces` (`spaces.read`): this computer's Spaces and which projects belong to
+/// each Space (both direct `memberProjectIds` and projects inherited from `memberCollectionIds`).
 pub(super) fn read_spaces(
     state: &AppState,
     extension: &SidebarExtension,
 ) -> Result<Value, ExtensionError> {
-    super::require_permission(extension, ExtensionPermission::ProjectsRead)?;
+    super::require_permission(extension, ExtensionPermission::SpacesRead)?;
     let db = crate::storage::open_gxserver_database(&state.paths)
         .map_err(|error| ExtensionError::internal(format!("Could not open database: {error}")))?;
     let enabled = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
     let raw = crate::sidebar_spaces::read_sidebar_spaces(&db).map_err(|error| {
         ExtensionError::internal(format!("Could not read Spaces: {}", error.message))
     })?;
+    let collections = crate::sidebar_project_collections::read_sidebar_project_collections(&db)
+        .map_err(|error| {
+            ExtensionError::internal(format!(
+                "Could not read project collections: {}",
+                error.message
+            ))
+        })?;
+    Ok(project_spaces(enabled, &raw, &collections))
+}
+
+fn project_spaces(enabled: bool, raw: &Value, collections_state: &Value) -> Value {
     let active_space_id = raw
         .get("activeSpaceId")
         .and_then(Value::as_str)
@@ -47,6 +58,9 @@ pub(super) fn read_spaces(
                 .collect()
         })
         .unwrap_or_default();
+    let collections_map = collections_state
+        .get("collections")
+        .and_then(Value::as_object);
     let spaces_map = raw.get("spaces").and_then(Value::as_object);
     let mut spaces = Vec::new();
     if let Some(map) = spaces_map {
@@ -61,17 +75,34 @@ pub(super) fn read_spaces(
             if space.get("hidden").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
-            let project_ids: Vec<String> = space
-                .get("projectIds")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let mut project_ids: Vec<String> = Vec::new();
+            let mut seen_projects = std::collections::HashSet::new();
+            let mut push_project = |project_id: &str| {
+                if seen_projects.insert(project_id.to_string()) {
+                    project_ids.push(project_id.to_string());
+                }
+            };
+            for field in ["memberProjectIds", "projectIds"] {
+                if let Some(items) = space.get(field).and_then(Value::as_array) {
+                    for project_id in items.iter().filter_map(Value::as_str) {
+                        push_project(project_id);
+                    }
+                }
+            }
+            if let Some(collection_ids) = space.get("memberCollectionIds").and_then(Value::as_array)
+            {
+                for collection_id in collection_ids.iter().filter_map(Value::as_str) {
+                    if let Some(items) = collections_map
+                        .and_then(|collections| collections.get(collection_id))
+                        .and_then(|collection| collection.get("projectIds"))
+                        .and_then(Value::as_array)
+                    {
+                        for project_id in items.iter().filter_map(Value::as_str) {
+                            push_project(project_id);
+                        }
+                    }
+                }
+            }
             spaces.push(json!({
                 "id": id,
                 "name": space.get("name").and_then(Value::as_str).unwrap_or(id.as_str()),
@@ -82,21 +113,21 @@ pub(super) fn read_spaces(
             }));
         }
     }
-    Ok(json!({
+    json!({
         "ok": true,
         "enabled": enabled,
         "activeSpaceId": active_space_id,
         "spaces": spaces,
-    }))
+    })
 }
 
-/// `GET /api/ext/v1/inbox` (`sessions.read`): Inbox counts only (never approval payloads,
+/// `GET /api/ext/v1/inbox` (`inbox.read`): Inbox counts only (never approval payloads,
 /// questions, secret requests, or chat text).
 pub(super) async fn read_inbox(
     state: &AppState,
     extension: &SidebarExtension,
 ) -> Result<Value, ExtensionError> {
-    super::require_permission(extension, ExtensionPermission::SessionsRead)?;
+    super::require_permission(extension, ExtensionPermission::InboxRead)?;
     let list = crate::inbox_list::wanted(state)
         .await
         .map_err(|error| ExtensionError::internal(format!("Could not read Inbox: {error}")))?;
@@ -385,7 +416,9 @@ mod tests {
 
         let empty_csp = sidebar_page_csp(&[]);
         assert!(empty_csp.contains("connect-src 'self';"));
+        assert!(empty_csp.contains("worker-src 'self';"));
         assert!(empty_csp.contains("frame-src 'none'"));
+        assert!(empty_csp.contains("frame-ancestors 'none'"));
         assert!(empty_csp.contains("object-src 'none'"));
 
         let with_host = sidebar_page_csp(&[
@@ -394,6 +427,42 @@ mod tests {
         ]);
         assert!(with_host.contains("connect-src 'self' https://api.example.com;"));
         assert!(!with_host.contains("evil.invalid"));
+    }
+
+    #[test]
+    fn spaces_projection_expands_collection_projects() {
+        let raw_spaces = json!({
+            "order": ["sp-work"],
+            "spaces": {
+                "sp-work": {
+                    "name": "Work",
+                    "icon": "briefcase",
+                    "color": "#7c6df2",
+                    "memberProjectIds": ["P-direct"],
+                    "memberCollectionIds": ["col-1"],
+                    "muted": false
+                }
+            }
+        });
+        let collections = json!({
+            "collections": {
+                "col-1": {
+                    "title": "Backend",
+                    "projectIds": ["P-grouped-1", "P-grouped-2", "P-direct"]
+                }
+            }
+        });
+        let projected = project_spaces(true, &raw_spaces, &collections);
+        assert_eq!(projected["enabled"], true);
+        let project_ids = projected["spaces"][0]["projectIds"].as_array().unwrap();
+        assert_eq!(
+            project_ids,
+            &vec![
+                json!("P-direct"),
+                json!("P-grouped-1"),
+                json!("P-grouped-2")
+            ]
+        );
     }
 
     #[test]

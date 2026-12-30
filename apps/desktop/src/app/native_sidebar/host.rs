@@ -42,9 +42,23 @@ impl GhostexGpuiApp {
             .host
             .get_or_insert_with(|| cx.new(|cx| NativeSidebarHost::new(&app, cx)))
             .clone();
-        let sidebar = gpui::AnyView::from(host)
-            .cached(gpui::StyleRefinement::default().size_full())
-            .into_any_element();
+        #[cfg(not(ghostex_web))]
+        let skip_cache = self.sidebar_has_extension_web_content();
+        #[cfg(ghostex_web)]
+        let skip_cache = false;
+        let sidebar = if skip_cache {
+            // CDXC:Extensions 2026-12-30 WHY:
+            // `extension_web_blocks_frame_start` clears `painted` on every window frame, so a
+            // cached sidebar whose marker prepaint was skipped on a chat redraw caused
+            // `extension_web_blocks_frame_end` to hide visible sidebar web pages on every streamed
+            // token. Bypassing `.cached(...)` only while sidebar extension web content is active
+            // keeps normal sidebars cached and keeps custom sidebar pages steady.
+            gpui::AnyView::from(host).into_any_element()
+        } else {
+            gpui::AnyView::from(host)
+                .cached(gpui::StyleRefinement::default().size_full())
+                .into_any_element()
+        };
         self.under_native_drop_line(sidebar, cx)
     }
 

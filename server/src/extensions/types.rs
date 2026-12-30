@@ -238,6 +238,12 @@ pub enum ExtensionPermission {
     ProjectsRead,
     #[serde(rename = "sessions.read")]
     SessionsRead,
+    /// Read Spaces (names, icons, colors, and project membership) and switch the active Space.
+    #[serde(rename = "spaces.read")]
+    SpacesRead,
+    /// Read Inbox counts (never approval payloads or secret requests) and open the Inbox view.
+    #[serde(rename = "inbox.read")]
+    InboxRead,
     #[serde(rename = "sessions.open")]
     SessionsOpen,
     /// Pin, rename, and park chats via `/api/ext/v1/sessions/{pin,rename,park}`. Never allows
@@ -297,6 +303,8 @@ impl ExtensionPermission {
             Self::Clipboard => "clipboard",
             Self::ProjectsRead => "projects.read",
             Self::SessionsRead => "sessions.read",
+            Self::SpacesRead => "spaces.read",
+            Self::InboxRead => "inbox.read",
             Self::SessionsOpen => "sessions.open",
             Self::SessionsManage => "sessions.manage",
             Self::UsageRead => "usage.read",

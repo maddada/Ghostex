@@ -32,14 +32,17 @@ impl GhostexGpuiApp {
 
     #[cfg(not(ghostex_web))]
     fn native_sidebar_custom_page_url(&self, extension_id: &str, path: &str) -> Option<String> {
-        let base = self
-            .native_extension_panels()?
-            .0
-            .get(extension_id)?
-            .page_base
-            .clone()?;
+        let entry = self.native_extension_panels()?.0.get(extension_id)?;
+        let base = entry.page_base.clone()?;
+        let page_generation = entry.page_generation;
         let mut url = url::Url::parse(&base).ok()?.join(path).ok()?;
-        url.query_pairs_mut().append_pair("surface", "sidebar");
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("surface", "sidebar");
+            if page_generation > 0 {
+                query.append_pair("v", &page_generation.to_string());
+            }
+        }
         url.path()
             .starts_with(&format!("/ext/{extension_id}/"))
             .then(|| url.to_string())
@@ -84,12 +87,9 @@ impl GhostexGpuiApp {
         path: &str,
         place: &PanelPlace,
     ) -> Option<String> {
-        let base = self
-            .native_extension_panels()?
-            .0
-            .get(&place.extension_id)?
-            .page_base
-            .clone()?;
+        let entry = self.native_extension_panels()?.0.get(&place.extension_id)?;
+        let base = entry.page_base.clone()?;
+        let page_generation = entry.page_generation;
         let mut url = url::Url::parse(&base).ok()?.join(path).ok()?;
         {
             let mut query = url.query_pairs_mut();
@@ -97,6 +97,9 @@ impl GhostexGpuiApp {
             query.append_pair("block", &block.id);
             if let Some(session) = &place.session {
                 query.append_pair("session", session);
+            }
+            if page_generation > 0 {
+                query.append_pair("v", &page_generation.to_string());
             }
         }
         // Never leave the extension's own folder (gxserver checks the path too).

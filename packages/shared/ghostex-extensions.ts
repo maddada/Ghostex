@@ -19,6 +19,8 @@ export const GHOSTEX_EXTENSION_PERMISSIONS = [
   'clipboard',
   'projects.read',
   'sessions.read',
+  'spaces.read',
+  'inbox.read',
   'sessions.open',
   'sessions.manage',
   'usage.read',

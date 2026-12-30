@@ -436,6 +436,14 @@ pub struct ExtensionPanelEntry {
     /// (`allowedHosts` in the manifest; CDXC:Extensions 2026-12-30). Absent on older daemons.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_hosts: Vec<String>,
+    /// Incremented whenever the extension is reinstalled, re-enabled, or reloaded on save so open
+    /// sidebar web pages navigate to a fresh URL instead of staying on a stale document.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub page_generation: u64,
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -113,6 +113,10 @@ fn serve_extension_static_sync(registry: &ExtensionRegistry, request_path: &str)
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
         );
+        response.headers_mut().insert(
+            header::HeaderName::from_static("x-dns-prefetch-control"),
+            HeaderValue::from_static("off"),
+        );
     }
     RoutedResponse {
         endpoint_path: None,
@@ -134,7 +138,7 @@ pub(crate) fn sidebar_page_csp(allowed_hosts: &[String]) -> String {
         format!(" {}", hosts.join(" "))
     };
     format!(
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:{extra}; font-src 'self' data:; connect-src 'self'{extra}; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:{extra}; font-src 'self' data:; connect-src 'self'{extra}; worker-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     )
 }
 

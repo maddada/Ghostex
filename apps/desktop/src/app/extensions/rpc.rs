@@ -101,9 +101,9 @@ impl GhostexGpuiApp {
         let required_permission = match request.method.as_str() {
             "cli" => Some(GpuiExtensionPermission::Cli),
             "exec" => Some(GpuiExtensionPermission::Exec),
-            "sessions.open" | "projects.open" | "ui.openInbox" => {
-                Some(GpuiExtensionPermission::SessionsOpen)
-            }
+            "sessions.open" | "projects.open" => Some(GpuiExtensionPermission::SessionsOpen),
+            "spaces.open" => Some(GpuiExtensionPermission::SpacesRead),
+            "ui.openInbox" => Some(GpuiExtensionPermission::InboxRead),
             "agents.start" => Some(GpuiExtensionPermission::AgentsStart),
             _ => None,
         };
@@ -342,6 +342,37 @@ impl GhostexGpuiApp {
                         "No active window to open the project.",
                     ));
                 }
+            }
+            "spaces.open" => {
+                let Some(space_id) = request_text(&request.params, "spaceId", 256) else {
+                    responder(error_response(
+                        &request.request_id,
+                        "invalidRequest",
+                        "Space id is required.",
+                    ));
+                    return;
+                };
+                let before = self.gx_store_space_switch_before(&serde_json::json!({
+                    "type": "selectSpace",
+                    "spaceId": space_id,
+                }));
+                let section_key = self.gx_store.sidebar_ui.state().section_key();
+                self.gx_store_apply_sidebar_ui_intent(
+                    ghostex_gx_core::SidebarUiIntent::SetSectionSpace {
+                        section_key,
+                        space_id: space_id.to_string(),
+                    },
+                    cx,
+                );
+                if let Some(before) = before {
+                    self.gx_store_restore_space_switch_focus(before, cx);
+                }
+                self.sync_space_tint();
+                self.broadcast_extension_context_changes(cx);
+                responder(success_response(
+                    &request.request_id,
+                    serde_json::Value::Null,
+                ));
             }
             "ui.openInbox" => {
                 self.open_inbox_catch_up(cx);

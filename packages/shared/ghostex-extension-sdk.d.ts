@@ -1,6 +1,8 @@
 export type GhostexExtensionPlacement = 'view' | 'popup' | 'modal';
 
 export interface GhostexSessionDetails {
+  /** Session reference (`<projectId>:<sessionId>`), matching `sessions()`. */
+  session?: string;
   title?: string;
   alias?: string;
   sessionId?: string;
@@ -24,6 +26,7 @@ export interface GhostexSessionDetails {
 
 export interface GhostexExtensionContext {
   activeSession?: GhostexSessionDetails;
+  activeSpaceId?: string | null;
   startSession?: GhostexSessionDetails;
   project: { name: string; path?: string };
   worktree: { isWorktree: boolean; branch?: string };
@@ -58,6 +61,8 @@ export interface GhostexBridgeError extends Error {
     | 'clipboard'
     | 'projects.read'
     | 'sessions.read'
+    | 'spaces.read'
+    | 'inbox.read'
     | 'sessions.open'
     | 'sessions.manage'
     | 'usage.read'
@@ -107,7 +112,14 @@ export interface GhostexExtensionApi {
   };
   /** This computer's projects (needs `projects.read`). */
   projects(): Promise<
-    Array<{ projectId: string; title: string; path: string; isPinned: boolean; isFavorite: boolean }>
+    Array<{
+      projectId: string;
+      title: string;
+      path: string;
+      isPinned: boolean;
+      isFavorite: boolean;
+      isBot: boolean;
+    }>
   >;
   /** This computer's sessions, of one project when given (needs `sessions.read`). */
   sessions(project?: string): Promise<
@@ -136,7 +148,7 @@ export interface GhostexExtensionApi {
       coordinator?: string | null;
     }>
   >;
-  /** This computer's Spaces (needs `projects.read`). */
+  /** This computer's Spaces (needs `spaces.read`). */
   spaces(): Promise<{
     enabled: boolean;
     activeSpaceId: string | null;
@@ -149,7 +161,7 @@ export interface GhostexExtensionApi {
       muted: boolean;
     }>;
   }>;
-  /** Inbox counts per project and total (needs `sessions.read`). */
+  /** Inbox counts per project and total (needs `inbox.read`). */
   inbox(): Promise<{
     count: number;
     projects: Array<{ projectId: string; pings: number; finished: number; snoozed: number }>;
@@ -172,7 +184,9 @@ export interface GhostexExtensionApi {
   openSession(session: string): Promise<void>;
   /** Opens a project in Ghostex (needs `sessions.open`). */
   openProject(project: string): Promise<void>;
-  /** Opens the Inbox view in Ghostex (needs `sessions.open`). */
+  /** Switches the active Space (needs `spaces.read`). */
+  openSpace(spaceId: string): Promise<void>;
+  /** Opens the Inbox view in Ghostex (needs `inbox.read`). */
   openInbox(): Promise<void>;
   /** Starts a new chat in a project (needs `agents.start`). */
   startSession(options: { project: string; agent?: string; draft?: string }): Promise<void>;
