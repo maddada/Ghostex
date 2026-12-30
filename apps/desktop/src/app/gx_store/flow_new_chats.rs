@@ -249,8 +249,9 @@ impl GhostexGpuiApp {
         };
         let scope = self.gx_store_flow_scope();
         let shows = |project: &ProjectKey| self.gx_store_flow_space_shows(project);
+        // A GBot's own chats start from its row.
         let last = || {
-            let lanes = scope.lanes(&list, now_ms()).into_iter();
+            let lanes = scope.lanes(&list, now_ms()).filter(|lane| !lane.is_gbots());
             let lane = lanes.max_by_key(|lane| lane.last_used_ms)?;
             self.gx_store_flow_lane_project(lane)
         };
@@ -262,7 +263,8 @@ impl GhostexGpuiApp {
         let shown = classics.clone().filter(shows).filter(here);
         // The star has only what is in use, and none of it may be this workspace's.
         let unused = || {
-            let lanes = list.lanes().filter(|lane| scope.holds(&list, &lane.id));
+            let holds = |lane: &&FlowLane| !lane.is_gbots() && scope.holds(&list, &lane.id);
+            let lanes = list.lanes().filter(holds);
             self.gx_store_flow_lane_project(lanes.max_by_key(|lane| lane.last_used_ms)?)
         };
         shown

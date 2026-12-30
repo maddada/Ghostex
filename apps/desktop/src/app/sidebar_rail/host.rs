@@ -1,6 +1,7 @@
 //! What each rail icon shows and does in the desktop app. The web build has its own
 //! (apps/gpui-web/src/app/web_host/sidebar_rail.rs) for the items a page can open.
 
+use ghostex_gx_core::sidebar_rail::GBOTS_PLACE;
 use gpui::Window;
 use serde_json::json;
 
@@ -141,11 +142,6 @@ impl GhostexGpuiApp {
             "hermes" => {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
-            }
-            // The GBots space (CDXC:GBots 2026-12-10 in gx-core sidebar_view/gbots.rs).
-            "gbots" => {
-                state.available = snapshot.is_some_and(|snapshot| snapshot.gbots_available);
-                state.showing = snapshot.is_some_and(|snapshot| snapshot.gbots_mode);
             }
             // CDXC:Autopilot 2026-12-05 DECISION in gx-core sidebar_view/chief.rs
             // `split_autopilot_rows`: shown while some computer has an Autopilot row; on while the
@@ -351,6 +347,10 @@ impl GhostexGpuiApp {
             "achievements" => TakeoverPage::Achievements,
             "livePages" => TakeoverPage::LivePages,
             "allAutomations" => TakeoverPage::AllAutomations,
+            GBOTS_PLACE => {
+                self.show_native_sidebar_gbots(true, cx);
+                return;
+            }
             _ => {
                 match ghostex_gx_core::sidebar_rail::rail_item(key) {
                     Some(item) if self.sidebar_rail_item_state(item.key, cx).showing => {}
@@ -443,7 +443,6 @@ impl GhostexGpuiApp {
                 }
             }
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
-            "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
             "freefall" => self.toggle_freefall(cx),

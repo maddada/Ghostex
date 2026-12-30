@@ -5,6 +5,8 @@
 //! User (Q150 A, "Clear glass", on the page "Project icons for the sidebar Classic and Flow share"): a project without a logo shows its first letter on a small tile of clear glass, no colour of its own, in Classic and in Flow. It replaces the flat grey square of CDXC:Icons 2026-09-24. A letter or icon given a colour in Edit Project takes that colour; the glass stays clear.
 //! SEE-ALSO: packages/gx-protocol/src/project_icon.rs (what is stored), apps/mobile/app/src/components/sessions/ProjectTile.tsx (the phone's tile).
 
+use super::gbots_rows::GbotLook;
+use super::gbots_space::gbot_face;
 use crate::app::window::native_modal_kit::modal_icon;
 use crate::app::window::space_editor_modal::project_icon_asset;
 use crate::data_url_image::sharp_picture;
@@ -25,6 +27,8 @@ pub(crate) enum ProjectMark {
     Picture(Arc<gpui::Image>),
     /// Chosen in Edit Project.
     Tile(ProjectIconTile),
+    /// The project of a GBot shows the bot's face (Q4035 B, CDXC:GBots 2026-12-30 in gx-core sidebar_view/gbots.rs).
+    Bot(Arc<GbotLook>),
 }
 
 impl ProjectMark {
@@ -32,6 +36,9 @@ impl ProjectMark {
     /// else the logo found in its folder.
     pub(crate) fn of_context(project: Option<&Value>) -> Option<Self> {
         let project = project?;
+        if let Some(bot) = project.get("gbot").filter(|bot| !bot.is_null()) {
+            return Some(Self::Bot(Arc::new(GbotLook::read(bot))));
+        }
         let tile = project.get("iconTile").and_then(ProjectIconTile::from_icon);
         tile.map(Self::Tile).or_else(|| {
             project
@@ -85,6 +92,7 @@ pub(super) fn project_mark_tile(
     match mark {
         Some(ProjectMark::Picture(image)) => project_picture(image.clone(), light, size),
         Some(ProjectMark::Tile(tile)) => glass_tile(Some(tile), name, light, size),
+        Some(ProjectMark::Bot(look)) => bot_tile(look, light, size),
         None => glass_tile(None, name, light, size),
     }
 }
@@ -116,6 +124,30 @@ pub(crate) fn project_picture(image: Arc<gpui::Image>, light: bool, size: f32) -
                 .size(px(size)),
         )
         .into_any_element()
+}
+
+/// A bot's face on the glass, `size` wide.
+fn bot_tile(look: &GbotLook, light: bool, size: f32) -> AnyElement {
+    let picture = (look.picture.as_deref())
+        .filter(|_| look.face == "picture")
+        .and_then(super::images::sidebar_image);
+    let tile = match (picture, look.face.strip_prefix("emoji:")) {
+        (Some(image), _) => project_picture(image, light, size),
+        (None, Some(emoji)) => glass(light, size)
+            .text_size(px(size * 0.6))
+            .line_height(px(size))
+            .child(emoji.to_string())
+            .into_any_element(),
+        (None, None) => glass(light, size)
+            .child(gbot_face(look, size * 0.84))
+            .into_any_element(),
+    };
+    // A ghost dims itself.
+    let dims = look.paused && (look.face == "picture" || look.face.starts_with("emoji:"));
+    match dims {
+        true => div().opacity(0.55).child(tile).into_any_element(),
+        false => tile,
+    }
 }
 
 /// The glass tile, `size` wide: `tile`'s letter or icon, else the first letter of `name`.

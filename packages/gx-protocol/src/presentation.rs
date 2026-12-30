@@ -250,6 +250,10 @@ pub struct PresentationGbotsBot {
     /// Its soonest routine run, which its row's tooltip names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_run: Option<PresentationGbotsNextRun>,
+    /// When the user took it out of Active projects (ISO). Only what they write to it after that
+    /// brings it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_active_at: Option<String>,
 }
 
 /// A GBot's next routine run (`gbotsBot.nextRun`).

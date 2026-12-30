@@ -8,6 +8,8 @@
 //! it. Supersedes the 2026-11-09 Q2101 A rows under Chief of Staff. Still from 2026-11-09 (Q2102 A, Q2104 A): a bot is marked by its colour, and its settings open "in their own window from its row" (right-click, GBot Settings…).
 //! SEE-ALSO: packages/gx-core/src/sidebar_view/gbots.rs (which groups, in what order), server/src/gbots/ (`/api/gbots`), apps/desktop/src/app/gbot_settings_modal_lifecycle.rs (the settings window), apps/mobile/app/src/components/sessions/GbotsRows.tsx (the phone's same rows).
 
+use std::sync::Arc;
+
 use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::v_flex;
 use serde_json::{Value, json};
@@ -17,7 +19,7 @@ use super::model::{NativeSidebarGroup, NativeSidebarSnapshot};
 use crate::GhostexGpuiApp;
 
 /// A GBot's look as its project row carries it (gx-core `ProjectContextView::gbot`).
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct GbotLook {
     pub(crate) bot_id: String,
     pub(crate) name: String,
@@ -57,7 +59,7 @@ impl GbotLook {
         }
     }
 
-    fn read(gbot: &Value) -> Self {
+    pub(super) fn read(gbot: &Value) -> Self {
         let text = |key: &str| gbot.get(key).and_then(Value::as_str).unwrap_or_default();
         let color = gpui::Rgba::try_from(text("colorHex"))
             .map(gpui::Hsla::from)
@@ -236,6 +238,61 @@ pub(crate) fn gbot_menu(look: &GbotLook, machine_id: &str) -> Value {
     Value::Array(items)
 }
 
+/// The menu of a bot's header among the projects: its own, with where it is in the sidebar
+/// (gx-core's part of it) above Remove.
+pub(super) fn bot_header_menu(
+    look: &GbotLook,
+    group: &NativeSidebarGroup,
+    under_star: bool,
+) -> Arc<Value> {
+    let mut items = match gbot_menu(look, &group.machine_id()) {
+        Value::Array(items) => items,
+        _ => Vec::new(),
+    };
+    let mut places = group.menu.as_array().cloned().unwrap_or_default();
+    if under_star {
+        let target = json!({ "botId": look.bot_id, "machineId": group.machine_id() });
+        let leave = json!({
+            "label": "Remove from Active Projects",
+            "icon": "x",
+            "command": gbots_command("leaveActive", target),
+        });
+        places.insert(0, leave);
+    }
+    let is_line = |item: &Value| item["separator"] == true;
+    let remove = items.iter().rposition(is_line).unwrap_or(items.len());
+    let line = (!places.is_empty()).then(|| json!({ "separator": true }));
+    items.splice(remove..remove, line.into_iter().chain(places));
+    Arc::new(Value::Array(items))
+}
+
+/// The buttons of a bot's header among the projects: the ⋯ of its menu, and New Chat.
+pub(super) fn bot_header_actions(
+    look: &GbotLook,
+    group: &NativeSidebarGroup,
+    menu: &Value,
+) -> Arc<Vec<Value>> {
+    let target =
+        json!({ "botId": look.bot_id, "name": look.name, "machineId": group.machine_id() });
+    let more = json!({ "label": "More", "icon": "dots", "children": menu });
+    let new_chat = json!({
+        "label": "New Chat",
+        "icon": "plus",
+        "startsSession": true,
+        "command": gbots_command("newChat", target),
+    });
+    let mut actions = vec![more];
+    actions.extend((!look.paused).then_some(new_chat));
+    Arc::new(actions)
+}
+
+/// What the row of a bot's main chat says under its header: the last thing it said (Q4034 C).
+pub(super) fn bot_line(session: &super::model::NativeSidebarSession) -> Option<&str> {
+    let is_main = session.details.get("gbotsMain") == Some(&Value::Bool(true));
+    let says = session.details.get("gbotsLastMessage")?.as_str()?.trim();
+    (is_main && !says.is_empty()).then_some(says)
+}
+
 /// Call (a call with the GBot through the Voice agent, voice_agent/gbot_call.rs): shown only while
 /// the Voice agent is on (GBots are, or this row would not be drawn), so never on the web build,
 /// which has no voice panel; greyed for a GBot whose chats run on another computer, which a call
@@ -329,6 +386,7 @@ impl GhostexGpuiApp {
             .unwrap_or_else(|| ghostex_gx_core::LOCAL_MACHINE_ID.to_string());
         let bot_id = text("botId");
         match text("op").as_str() {
+            "all" => self.show_native_sidebar_gbots(true, cx),
             "newGbot" => self.open_gpui_new_gbot_modal(cx),
             // The main computer's card and pill (gbots_main_card.rs).
             op if op.starts_with("main") => self.run_native_gbots_main_command(command, cx),
@@ -375,6 +433,15 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
+            // Takes it out from under the star until the user writes to it again (gx-core
+            // `bot_keeps_active`).
+            "leaveActive" => self.call_native_sidebar_gbots(
+                &machine,
+                json!({ "op": "leaveActive", "bot": bot_id }),
+                "GBot not removed from Active projects",
+                |_, _, _| {},
+                cx,
+            ),
             "clearMain" => {
                 let name = text("name");
                 self.gx_store_confirm_in_app(

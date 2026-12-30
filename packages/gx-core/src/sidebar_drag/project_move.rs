@@ -24,6 +24,7 @@
 //!
 //! SEE-ALSO: packages/gx-core/src/project_docs/, apps/desktop/src/app/gx_store/project_docs.rs.
 
+use ghostex_gx_protocol::presentation::PresentationProject;
 use serde_json::{json, Value};
 
 use crate::core::Core;
@@ -34,7 +35,7 @@ use crate::project_docs::{
     reorder_spaces, toggle_space_member, CollectionsDocument, DropPosition, SpaceMemberKind,
     SpacesDocument,
 };
-use crate::sidebar_view::home_space::stands_at_home;
+use crate::sidebar_view::home_space::{stands_at_home, HOME_SPACE_ID};
 use crate::sidebar_view::machine_spaces::section_spaces_enabled;
 use crate::sidebar_view::spaces::resolve_selected_space;
 use crate::sidebar_view::{SidebarInputs, OTHER_SPACE_ID};
@@ -264,6 +265,20 @@ pub fn plan_project_move(
     if moves_what_home_has(core, &machine, command) {
         return Some(ProjectMovePlan::refused("staysHome"));
     }
+    if command.get("type").and_then(Value::as_str) == Some("moveToSpace") {
+        let space_id = command.get("spaceId").and_then(Value::as_str);
+        let is_gbot = moved_project(core, &machine, command)
+            .is_some_and(|project| project.gbots_bot.is_some());
+        // A bot that no Space names is at Home (gbots.rs), so Other can't have one.
+        let refused = match space_id {
+            Some(OTHER_SPACE_ID) => is_gbot,
+            Some(HOME_SPACE_ID) => !is_gbot,
+            _ => false,
+        };
+        if refused {
+            return Some(ProjectMovePlan::refused("notThere"));
+        }
+    }
     let plan = match command.get("type").and_then(Value::as_str)? {
         "moveGroup" => plan_move_group(&section, collections, spaces, command),
         "moveSpace" => plan_move_space(spaces, command),
@@ -373,6 +388,15 @@ fn collection_writes(
 /// Whether the command drags what Home has (`sidebar_view/home_space.rs`): Ghostex AI and the chats
 /// without a project have one place, in Home and at the top of every list.
 fn moves_what_home_has(core: &Core, machine: &crate::keys::MachineId, command: &Value) -> bool {
+    moved_project(core, machine, command).is_some_and(stands_at_home)
+}
+
+/// The project a command drags.
+fn moved_project<'a>(
+    core: &'a Core,
+    machine: &crate::keys::MachineId,
+    command: &Value,
+) -> Option<&'a PresentationProject> {
     let group = ["groupId", "sourceId"]
         .into_iter()
         .find_map(|key| command.get(key)?.as_str());
@@ -380,7 +404,6 @@ fn moves_what_home_has(core: &Core, machine: &crate::keys::MachineId, command: &
         .and_then(ProjectKey::parse_sidebar_group_id)
         .zip(core.presentation().loaded(machine))
         .and_then(|(key, loaded)| loaded.project(&key.project_id))
-        .is_some_and(stands_at_home)
 }
 
 /// A project or group dropped onto a Space of another workspace than its own, which this row
@@ -450,7 +473,8 @@ fn plan_move_to_space(
     let Some(spaces) = spaces else {
         return Some(ProjectMovePlan::refused("noSpacesDocument"));
     };
-    if space_id != OTHER_SPACE_ID && !spaces.state.spaces.contains_key(space_id) {
+    let is_saved = ![OTHER_SPACE_ID, HOME_SPACE_ID].contains(&space_id);
+    if is_saved && !spaces.state.spaces.contains_key(space_id) {
         return Some(ProjectMovePlan::refused("unknownSpace"));
     }
     let (kind, member_ids) = match from_collection {

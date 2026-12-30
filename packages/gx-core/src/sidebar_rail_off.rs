@@ -43,7 +43,6 @@ pub fn rail_switch(key: &str) -> Option<&'static str> {
     }
     match key {
         "allAutomations" => Some("allAutomations"),
-        "gbots" => Some(built_in_extensions::GBOTS),
         "hermes" => Some("bots"),
         "claude" => Some(built_in_extensions::CLAUDE_WEB),
         "codexWeb" => Some(built_in_extensions::CODEX_WEB),
@@ -78,7 +77,6 @@ pub fn rail_turn_off_hint(key: &str, running: bool) -> &'static str {
     match key {
         "voiceCall" if running => "Click twice to turn it off. This ends your call.",
         "freefall" if running => "Click twice to turn it off. This stops Freefall.",
-        "gbots" => "Click twice to turn it off. Your bots stop until you turn it on again.",
         "hermes" => "Click twice to turn it off. Your Hermes bots keep running.",
         "allAutomations" => "Click twice to turn it off. Your automations keep running.",
         RAIL_FLOW_ITEM => "Click twice to turn it off. Your chats stay, in Classic.",

@@ -60,7 +60,13 @@ pub fn update_workspace_session_groups(
                 "Workspace session groups update requires a state object.",
             )
         })?;
-    let normalized = normalize_workspace_session_groups_state(state);
+    let mut normalized = normalize_workspace_session_groups_state(state);
+    let stored = read_workspace_session_groups(db)?;
+    keep_gbot_places(
+        &mut normalized["projectOrder"],
+        &stored["projectOrder"],
+        MAX_PROJECT_ENTRIES,
+    );
     let serialized = serde_json::to_string(&normalized).map_err(|error| DomainStateError {
         code: "internalError",
         message: format!("Workspace groups serialization error: {error}"),
@@ -78,6 +84,26 @@ pub fn update_workspace_session_groups(
         message: format!("SQLite workspace groups error: {error}"),
     })?;
     Ok(normalized)
+}
+
+/// Puts the bots' places (`gbot:<project id>`) that `order` lacks back where `stored` has them:
+/// after the name they followed there.
+///
+/// CDXC:GBots 2026-12-30 WHY:
+/// A bot's place among the projects is in this order under a name of its own (gx-core sidebar_view/gbots.rs `PLACED_BOT`). A desktop or phone from before that writes the order from the projects it lists, so one drag there would take every bot out of its place. No client takes a bot's name out on purpose.
+fn keep_gbot_places(order: &mut Value, stored: &Value, most: usize) {
+    let (Some(order), Some(stored)) = (order.as_array_mut(), stored.as_array()) else {
+        return;
+    };
+    let is_bot = |name: &Value| name.as_str().is_some_and(|name| name.starts_with("gbot:"));
+    for (at, name) in stored.iter().enumerate() {
+        if !is_bot(name) || order.contains(name) || order.len() >= most {
+            continue;
+        }
+        let after = (stored[..at].iter().rev())
+            .find_map(|before| order.iter().position(|kept| kept == before));
+        order.insert(after.map_or(0, |after| after + 1), name.clone());
+    }
 }
 
 fn normalize_workspace_session_groups_state(state: &Value) -> Value {
@@ -170,4 +196,27 @@ fn trimmed_bounded_text(value: Option<&Value>, max_chars: usize) -> Option<Strin
 
 fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A desktop or phone from before bots stood among the projects writes the order without them.
+    #[test]
+    fn an_order_without_the_bots_leaves_them_in_their_places() {
+        let stored = json!(["shop", "gbot:ada", "site", "gbot:bo"]);
+        let kept = |mut order: Value| {
+            keep_gbot_places(&mut order, &stored, 512);
+            order
+        };
+        assert_eq!(
+            kept(json!(["site", "shop", "new"])),
+            json!(["site", "gbot:bo", "shop", "gbot:ada", "new"])
+        );
+        // One that has them says where they go.
+        let dragged = json!(["gbot:bo", "shop", "site", "gbot:ada"]);
+        assert_eq!(kept(dragged.clone()), dragged);
+        assert_eq!(kept(json!([])), json!(["gbot:ada", "gbot:bo"]));
+    }
 }

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::settings_sync::is_gbot_key;
 use crate::sidebar_view::SessionRow;
 use crate::unified_sidebar::UnifiedStatus;
 
@@ -14,7 +15,7 @@ use super::edits::{FlowChatMove, FlowEdit, FlowNames};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowProjectInput {
     /// [`super::flow_project_key`]; a worktree has its parent's. `None` when its chats belong to no
-    /// project (No project, Ghostex AI, a GBot).
+    /// project (No project, Ghostex AI).
     pub key: Option<String>,
     pub server_id: String,
     pub project_id: String,
@@ -86,8 +87,8 @@ pub struct FlowInput {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FlowList {
-    /// Every Space in order, also one without lanes; the lanes in no Space last, under an empty id,
-    /// when there are any.
+    /// Home first when a GBot stands there, then every Space in order, also one without lanes; the
+    /// lanes in no Space last, under an empty id, when there are any.
     pub spaces: Vec<FlowSpace>,
     /// Chats without a lane that run or wait for the user, the pinned ones and then the last one
     /// back first, and all the others. One nothing was sent in yet waits for its first message, so
@@ -143,6 +144,14 @@ impl FlowLane {
     pub fn is_own_of(&self, chat: &str) -> bool {
         let lead = self.coordinator.as_ref();
         self.own && lead.is_some_and(|lead| lead.id == chat)
+    }
+
+    /// Whether it is a GBot's, or one of its chats'. It takes no accounts and no sign-ins from the
+    /// Space it stands in.
+    pub fn is_gbots(&self) -> bool {
+        let first = self.projects.first().map(|project| project.key.as_str());
+        let of = first.or_else(|| self.coordinator.as_ref()?.project_key.as_deref());
+        of.is_some_and(is_gbot_key)
     }
 
     /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.

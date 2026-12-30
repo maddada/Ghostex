@@ -372,12 +372,7 @@ pub(super) fn merge_machines(
                 })
                 .or_else(|| open.first().copied())
         };
-        for project_id in machine
-            .meta
-            .project_order
-            .iter()
-            .chain(&machine.meta.gbot_order)
-        {
+        for project_id in machine.meta.order_with_gbots.iter() {
             let (Some(project), Some(members)) = (
                 machine.contexts.get(project_id),
                 machine.membership.get(project_id),
@@ -774,6 +769,13 @@ pub(super) fn merge_machines(
         .map(|groups| groups.project_order.as_slice())
         .unwrap_or_default();
     super::merged_order::sort_plans(plans, &mut order_ids, stored_order);
+    super::merged_order::lead_with_new_gbots(plans, &mut order_ids, stored_order, |bot| {
+        let groups = store
+            .machine(&bot.machine)
+            .and_then(|entry| entry.side_state().workspace_groups.as_ref());
+        let name = super::gbots::place_name(true, &bot.project_id);
+        groups.is_some_and(|groups| groups.project_order.contains(&name))
+    });
     outcome.rows = super::merged_order::merged_rows(plans, &order_ids);
     previous.worktree_rows = previous_marked;
     let retired = (!previous.is_empty()).then_some(previous);
@@ -1058,7 +1060,7 @@ fn refresh_guest(
     let mut contexts = BTreeMap::new();
     // Its GBots too, so the GBots space lists every computer's GBots (they all live on the main
     // computer once moved there: CDXC:GBots 2026-12-10 in gxserver gbots/main_computer/mod.rs).
-    for project_id in meta.project_order.iter().chain(&meta.gbot_order) {
+    for project_id in &meta.order_with_gbots {
         let members = previous
             .as_ref()
             .filter(|_| {

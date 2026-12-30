@@ -21,7 +21,7 @@ mod draft_arrivals;
 mod drop_landing;
 pub mod extension_panel;
 pub(crate) mod folder_problem;
-mod gbots;
+pub(crate) mod gbots;
 mod groups;
 #[cfg(test)]
 mod hide_empty_tests;

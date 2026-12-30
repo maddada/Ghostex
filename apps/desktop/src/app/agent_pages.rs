@@ -57,10 +57,7 @@ impl GhostexGpuiApp {
                 window,
                 cx,
             ),
-            "gbots" => self.dispatch_native_sidebar_ui(
-                json!({ "type": "setSidebarMode", "mode": "gbots" }),
-                cx,
-            ),
+            "gbots" => self.show_native_sidebar_gbots(true, cx),
             "control-panel" => {
                 let (project_id, session_id) =
                     coordinator.ok_or("Say which chat's page to open.")?;

@@ -12,6 +12,7 @@ use super::active_projects::{
 };
 use super::collections::{project_sidebar_collections, CollectionItem, CollectionsState};
 use super::daemon_wait::{DaemonWait, TRY_NOW_LABEL};
+use super::gbots::bot_stands_at_home;
 use super::groups::{group_summary, GroupBuild, GroupKind, GroupPlan};
 use super::home_space::{HOME_SPACE_ICON, HOME_SPACE_ID, HOME_SPACE_LABEL};
 use super::inputs::{
@@ -92,11 +93,11 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     // Autopilot's supervisor system projects: never drawn as standalone project groups; their
     // sessions are lifted into Main Hub's Autopilot section while Main Hub is on.
     let mut autopilot_groups: BTreeSet<&str> = BTreeSet::new();
-    // GBots' groups, drawn only in Main Hub's GBots section (gbots.rs), in bot-name order.
+    // GBots' groups, in list order (gbots.rs).
     let mut gbot_groups: Vec<&str> = Vec::new();
     let mut gbot_looks: BTreeMap<&str, &ghostex_gx_protocol::presentation::PresentationGbotsBot> =
         BTreeMap::new();
-    // What Home has (`home_space.rs`): those, and the chats without a project under them.
+    // What leads Home (`home_space.rs`): those, and the chats without a project under them.
     let mut at_home: Vec<&str> = Vec::new();
     for plan in input.plans {
         if let Some(project) = &plan.project {
@@ -161,6 +162,10 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             || owner_project_group_id(group_id)
                 .is_some_and(|owner| at_home.contains(&owner.as_str()))
     };
+    let gbot_at_home = |project_id: &str, collection_id: Option<&str>| {
+        let spaces = input.spaces.as_ref();
+        spaces.is_none_or(|spaces| bot_stands_at_home(spaces, project_id, collection_id))
+    };
     let space_project_of_project = |group_id: &str| -> Option<SpaceProject> {
         let (project_id, parent_project_id) =
             projects_by_group.get(group_id).copied().or_else(|| {
@@ -169,11 +174,15 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                     .get(project.to_sidebar_group_id().as_str())
                     .copied()
             })?;
+        let collection_id = collection_id_by_project.get(project_id).cloned();
+        let owner = owner_project_group_id(group_id);
+        let is_gbot = gbot_groups.contains(&owner.as_deref().unwrap_or(group_id));
         Some(SpaceProject {
             project_id: project_id.to_string(),
             parent_project_id: parent_project_id.map(str::to_string),
-            collection_id: collection_id_by_project.get(project_id).cloned(),
-            at_home: in_home(group_id),
+            at_home: in_home(group_id)
+                || is_gbot && gbot_at_home(project_id, collection_id.as_deref()),
+            collection_id,
             moved_to: None,
         })
     };
@@ -262,6 +271,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             groups.push(ActiveGroup {
                 owner,
                 rows: build.store_rows.iter().map(|it| it.row.as_ref()).collect(),
+                gbot: gbot_looks.get(plan.group_id.as_str()).copied(),
             });
         }
         // A worktree or another computer's copy is listed in its project's group.
@@ -287,9 +297,9 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         let owner = owner.as_deref().unwrap_or(group_id);
         active_owners.contains(owner) || passing.contains(owner)
     };
-    // Bots and Autopilot system projects belong to no Space: a Space only ever shows and counts projects.
+    // Hermes' bots and Autopilot system projects belong to no Space.
     let shows_group = |selection: &SpaceSelection, group_id: &str| -> bool {
-        if is_bot_group(group_id) || is_gbot_group(group_id) || is_autopilot_group(group_id) {
+        if is_bot_group(group_id) || is_autopilot_group(group_id) {
             return false;
         }
         if selection.is_active_projects() {
@@ -312,9 +322,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     });
     let active_space_id = match (&selection, active_group_id) {
         (Some(selection), Some(group_id))
-            if !is_bot_group(group_id)
-                && !is_gbot_group(group_id)
-                && !is_autopilot_group(group_id) =>
+            if !is_bot_group(group_id) && !is_autopilot_group(group_id) =>
         {
             let project = space_project_of_group(group_id);
             Some(space_for_group(&spaces_state, selection, project.as_ref()))
@@ -501,10 +509,9 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
             }
             continue;
         }
-        // A GBot is drawn only in the GBots space, where no Space or hiding of projects without
-        // sessions applies to it (gbots.rs).
-        if is_gbot_group(&plan.group_id) {
-            if gbots_mode && !build.tag_filtered_out {
+        // In All GBots no Space or hiding of projects without sessions applies (gbots.rs).
+        if gbots_mode && is_gbot_group(&plan.group_id) {
+            if !build.tag_filtered_out {
                 groups.push(GroupView {
                     core: build.core.clone(),
                     collection_color: None,
@@ -568,6 +575,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         if hiding_on
             && plan.project.is_some()
             && !home_groups.contains(plan.group_id.as_str())
+            && !is_gbot_group(&plan.group_id)
             && !projects_with_sessions.contains(&plan.group_id)
         {
             let here = build.core.is_active;
@@ -658,7 +666,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     }
     let mut rendered_ids: Vec<String> = rendered_ids
         .into_iter()
-        .filter(|group_id| !in_home(group_id) && !is_gbot_group(group_id))
+        .filter(|group_id| !in_home(group_id) && !(gbots_mode && is_gbot_group(group_id)))
         .collect();
     let own_lines: Vec<(OrderItem, &OwnLine)> = rendered_ids
         .iter()

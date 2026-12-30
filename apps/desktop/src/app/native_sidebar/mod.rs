@@ -38,6 +38,7 @@ pub(crate) mod gbots_rows;
 pub(crate) mod gbots_space;
 pub(crate) mod getting_started;
 pub(crate) mod github_star;
+mod header_click;
 mod hint_rows;
 mod host;
 pub(crate) mod hover_actions;

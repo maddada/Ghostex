@@ -19,7 +19,9 @@ use super::text::{
 use super::wire::{QuickAccessGroup, QuickAccessIcon, QuickAccessRow};
 use crate::app_lifecycle::{AppLifecycleAction, APP_LIFECYCLE_ACTIONS, APP_LIFECYCLE_MESSAGE_TYPE};
 use crate::sidebar_menu::CHECK_OUT_FLOW_LABEL;
-use crate::sidebar_rail::{rail_item, rail_item_ready, EXTENSION_PLACES};
+use crate::sidebar_rail::{
+    rail_item, rail_item_ready, EXTENSION_PLACES, GBOTS_PLACE, GBOTS_PLACE_LABEL,
+};
 use crate::sidebar_view::text::js_trim;
 use ghostex_settings_catalog::{
     agents_in_terminal, built_in_extensions, hotkey_definitions, HotkeyDefinition, J,
@@ -361,11 +363,14 @@ fn page_commands(data: &QuickAccessData) -> Vec<PaletteCommand> {
         .iter()
         .filter(|place| !place.search_words.is_empty() && built_in_on(data, place.owner))
         .filter_map(|place| {
-            let item = rail_item(place.key)?;
+            let title = match place.key {
+                GBOTS_PLACE => GBOTS_PLACE_LABEL,
+                key => rail_item(key)?.label,
+            };
             Some(PaletteCommand::Page {
-                key: item.key,
+                key: place.key,
                 search_text: place.search_words,
-                title: item.label,
+                title,
             })
         })
         .collect()

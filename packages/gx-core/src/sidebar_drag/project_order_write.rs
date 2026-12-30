@@ -24,6 +24,7 @@ use serde_json::Value;
 use crate::core::Core;
 use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey};
 use crate::project_docs::{order_projects_with_worktrees, ProjectOrderItem};
+use crate::sidebar_view::gbots::{place_name, project_of_place};
 use crate::sidebar_view::projects::build_project_meta;
 use crate::sidebar_view::SidebarInputs;
 
@@ -77,10 +78,11 @@ pub fn plan_project_order_write(
     // group) leaves the project order alone rather than emptying it.
     if !project_ids.is_empty() {
         let normalized = normalize_project_order(core, inputs, &project_ids);
+        let normalized = names_in_order(core, &MachineId::Local, &normalized);
         // Another computer's projects placed by a drag in the one list keep their places
         // (`sidebar_view/merged_order.rs`): this order names this computer's projects only.
         let normalized = keep_missing_ids(&document.project_order, &normalized, |id| {
-            ProjectKey::parse_workspace_project_id(id)
+            ProjectKey::parse_workspace_project_id(project_of_place(id))
                 .is_some_and(|project| !project.machine.is_local())
         });
         if let Some(document) = next.sync_project_order(&normalized) {
@@ -228,6 +230,16 @@ fn normalize_project_order(
         .collect()
 }
 
+/// The projects of a computer as its saved order names them (`gbots.rs` `place_name`).
+fn names_in_order(core: &Core, machine: &MachineId, project_ids: &[String]) -> Vec<String> {
+    let loaded = core.presentation().loaded(machine);
+    let name = |id: &String| {
+        let project = loaded.and_then(|loaded| loaded.project(id));
+        place_name(project.is_some_and(|it| it.gbots_bot.is_some()), id)
+    };
+    project_ids.iter().map(name).collect()
+}
+
 /// `parseGpuiRemotePresentationGroupId`: a project group id naming a machine.
 fn is_remote_group_id(group_id: &&str) -> bool {
     remote_project_of(group_id).is_some()
@@ -260,6 +272,7 @@ fn plan_remote_project_order(core: &Core, group_ids: &[&str]) -> OrderWritePlan 
         .flatten()
         .map(|project| project.project_id)
         .collect();
+    let project_order = names_in_order(core, &machine, &project_order);
     let held_projects = core
         .presentation()
         .machine(&machine)

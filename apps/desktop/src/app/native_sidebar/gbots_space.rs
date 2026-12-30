@@ -182,6 +182,18 @@ fn next_run_words(at: &str) -> Option<String> {
     })
 }
 
+/// The tooltip of a bot's heading among the projects, which has no second line: what it said last
+/// first, then the row's.
+pub(super) fn header_tooltip(look: &GbotLook, group: &NativeSidebarGroup) -> String {
+    let more = row_tooltip(look);
+    let Some((said, at)) = last_message(group) else {
+        return more;
+    };
+    let said = crate::app::screenshot_mode::masked_string(&said);
+    let when = at.map(|at| format!(" ({})", time_label(at)));
+    format!("{said}{}\n{more}", when.unwrap_or_default())
+}
+
 /// The row's tooltip: name and role, then what else there is to know.
 pub(crate) fn row_tooltip(look: &GbotLook) -> String {
     let mut lines = vec![if look.title.is_empty() {
@@ -317,16 +329,42 @@ impl GhostexGpuiApp {
             .on_prepaint(super::menus::record_menu_owner(&owner))
             .h(px(36.0 * scale))
             .mb(px(4.0 * scale))
-            .pl(px(6.0 * scale))
+            .pl(px(2.0 * scale))
             .gap(px(8.0 * scale))
             .items_center()
+            // The way back: the Spaces' tiles are not here.
+            .child(
+                div()
+                    .id("native-sidebar-gbots-space-back")
+                    .role(gpui::Role::Button)
+                    .aria_label(ghostex_i18n::tr("Back to projects"))
+                    .size(px(26.0 * scale))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
+                    .hover(|button| button.bg(chrome_ink().opacity(0.08)))
+                    .child(titlebar_svg_icon(
+                        "titlebar/arrow-left.svg",
+                        15.0 * scale,
+                        appearance.muted,
+                    ))
+                    .tooltip(|window, cx| {
+                        let says = ghostex_i18n::tr("Back to projects").to_string();
+                        super::tooltips::sidebar_style_tooltip(says, window, cx)
+                    })
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.show_native_sidebar_gbots(false, cx);
+                    })),
+            )
             .child(
                 div()
                     .flex_1()
                     .text_size(px(15.0 * scale))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(appearance.foreground)
-                    .child(ghostex_i18n::tr("GBots")),
+                    .child(ghostex_i18n::tr("All GBots")),
             )
             .children(self.render_native_gbots_main_pill(main, appearance, cx))
             .child(

@@ -1086,6 +1086,7 @@ fn active_project_groups(
         groups.push(ActiveGroup {
             owner,
             rows: sessions.iter().map(|it| it.row.as_ref()).collect(),
+            gbot: (group.core.project_context.as_ref()).and_then(|project| project.gbot.as_ref()),
         });
     }
     let group_of = |project: &ProjectKey| project.to_sidebar_group_id();

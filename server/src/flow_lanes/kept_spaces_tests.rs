@@ -168,3 +168,30 @@ fn nothing_is_noted_while_no_space_has_a_choice() {
     assert_eq!(here.keep(), (0, 0));
     assert_eq!(here.pages(&shop), FlowBrowser::Shared);
 }
+
+/// A GBot's Space says where the sidebar lists it (the 2026-12-30 decision in gx-core
+/// sidebar_view/gbots.rs). Its chats and pages take no account and no sign-ins from it.
+#[test]
+fn a_bot_in_a_space_with_accounts_uses_none_of_them() {
+    let here = Computer::new();
+    let (shop, ada) = (here.project("shop"), here.project("ada"));
+    let marked = here.db.execute(
+        "UPDATE projects SET launchSettingsJson = ?2 WHERE projectId = ?1",
+        [
+            &ada,
+            &json!({ "isBot": true, "gbotsBotId": "b_ada" }).to_string(),
+        ],
+    );
+    assert_eq!(marked.expect("the bot's mark"), 1);
+    let (own, bots) = (here.chat(&shop), here.chat(&ada));
+    here.spaces([("work", &[&shop, &ada]), ("play", &[]), ("third", &[])]);
+    let document = FlowDocument::from_wire(&json!({ "version": 1, "values": {
+        "accounts/work": { "space": "work", "held": [{ "id": "login", "name": "Me" }] },
+        "browser/work": { "space": "work", "own": true },
+    }}));
+    write_flow_document(&here.db, &document).expect("the lanes");
+
+    assert_eq!(here.now(&shop, &own), Some(("work".to_string(), 1)));
+    assert_eq!(here.now(&ada, &bots), None);
+    assert_eq!(here.pages(&ada), FlowBrowser::Shared);
+}
