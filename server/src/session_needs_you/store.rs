@@ -682,7 +682,7 @@ impl NeedsYouRecord {
 
     /// Whether a merge question stands in for the status, open or, once the user is done with both,
     /// answered (merge_asks.rs).
-    fn is_asked(&self, note: &StatusNote) -> bool {
+    pub(super) fn is_asked(&self, note: &StatusNote) -> bool {
         let open = self.open.iter().filter_map(|item| item.merge.as_ref());
         let settled = (self.settled.iter())
             .filter(|_| !note.seen_at.is_empty())

@@ -511,9 +511,19 @@ pub(super) fn handle(
             // 2026-12-30 in merge_asks.rs).
             let (mut items, mut seen): (Vec<String>, Vec<String>) = Default::default();
             for id in &ids {
+                let waits = (record.statuses.iter())
+                    .find(|note| note.id.eq_ignore_ascii_case(id) && note.awaits_merge);
+                // Left alone, neither a yes nor seen: its question under Pings is where it is
+                // answered, once, also when this app still shows it from before; and right after a
+                // start it is not known yet what a yes would be for.
+                if waits.is_some_and(|note| {
+                    let ready = |link: &String| is_ready(link) == Some(true);
+                    record.is_asked(note) || !note.pull_requests.iter().any(ready)
+                }) {
+                    continue;
+                }
                 if let Some(item) = described(state, &record, &project_id, &session_id, id) {
-                    let merges = (record.statuses.iter())
-                        .any(|note| note.id.eq_ignore_ascii_case(id) && note.awaits_merge);
+                    let merges = waits.is_some();
                     let (list, item) = if merges {
                         (&mut items, item)
                     } else {
