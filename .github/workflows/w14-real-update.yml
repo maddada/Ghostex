@@ -12,15 +12,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: signed, os: macos-26, from: 15.0.1, to: 15.0.2, mode: own, n: 1 }
-          - { part: signed, os: macos-26, from: 15.0.1, to: 15.0.2, mode: own, n: 2 }
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: held, n: 1, build: 52551842653 }
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: held, n: 2, build: 52640137024 }
+          - { part: there, os: macos-26, from: 15.0.2, to: 15.0.2, mode: held, n: 1, build: 52640137024 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with: { submodules: false, persist-credentials: false }
       - uses: actions/download-artifact@v7
-        with: { name: release-macos-arm64, path: '${{ runner.temp }}/signed', run-id: 52640137024, github-token: '${{ github.token }}' }
+        with: { name: release-macos-arm64, path: '${{ runner.temp }}/signed', run-id: '${{ matrix.build }}', github-token: '${{ github.token }}' }
       - run: /bin/bash tooling/w14-real/${{ matrix.part }}.sh
         env: { FROM: '${{ matrix.from }}', TO: '${{ matrix.to }}', MODE: '${{ matrix.mode }}' }
       - if: ${{ always() }}
