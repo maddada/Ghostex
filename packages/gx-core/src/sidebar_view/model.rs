@@ -1751,6 +1751,7 @@ pub(super) fn project_context(
         is_home: project.is_home,
         is_help_home: project.is_help_home,
         is_no_project: project.is_no_project,
+        added_by_agent: project.added_by_agent,
         is_autopilot: project.autopilot_supervisor_project,
         gbot: project.gbots_bot.clone(),
         folder_problem: super::folder_problem::FolderProblemView::new(

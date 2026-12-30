@@ -729,6 +729,14 @@ pub(super) fn merge_machines(
             for copy in entry_copies {
                 outcome.copies.insert(copy.group_id.clone(), listed.clone());
             }
+            // The user's own copy keeps the entry in the list, whoever added the others
+            // (`is_empty_worker_folder` in assemble.rs).
+            if let Some(project) = plans[*entry].project.as_mut().filter(|project| {
+                project.added_by_agent
+                    && entry_copies.iter().any(|copy| !copy.project.added_by_agent)
+            }) {
+                Arc::make_mut(project).added_by_agent = false;
+            }
         }
     }
     // The ids each entry is ordered by: every copy's, so the entry keeps its place whichever copy
