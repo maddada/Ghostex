@@ -515,7 +515,7 @@ impl Engine<'_> {
 
     /// Asks the app to save `to`, again every round until the file says something else than now:
     /// a closed app saves nothing, and nothing else here remembers what was wanted.
-    fn want_back(&mut self, key: &str, to: Value) {
+    pub(super) fn want_back(&mut self, key: &str, to: Value) {
         let was = self
             .settings()
             .and_then(|settings| settings.get(key))

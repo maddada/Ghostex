@@ -1,6 +1,8 @@
 //! Settings > Sync's calls: what syncs and with whom, Undo on a note, removing or adding back a
 //! computer, and deleting a project group everywhere.
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use ghostex_gx_core::settings_sync::{
     followed_settings, group_deleted_edit, is_phone_member, member_key, primary_value, removed_key,
@@ -12,7 +14,8 @@ use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::protocol::{rpc_error, rpc_success};
 use crate::server::{routed_json, AppState, RoutedResponse};
 
-use super::engine::{now_ms, with_engine, Engine};
+use super::engine::{app_has_had_all, now_ms, with_engine, Engine};
+use super::not_seen::Seen;
 use super::store::SyncNote;
 
 pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
@@ -26,8 +29,11 @@ pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
     "/api/restoreSettingsSyncBackup",
     "/api/previewSettingsSync",
     "/api/turnOnSettingsSync",
-    "/api/stopSettingsSync",
+    STOP_ENDPOINT,
 ];
+
+/// Turns every Sync switch off before a reset (follow_main.rs `stop_sharing`).
+pub(crate) const STOP_ENDPOINT: &str = "/api/stopSettingsSync";
 
 /// `caller_is_user`: `Principal::is_users_own_caller`. What only the user does is in for_the_user.rs.
 pub(crate) fn handle_settings_sync_http(
@@ -55,6 +61,8 @@ pub(crate) fn handle_settings_sync_http(
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     };
+    // What the user has said yes to (not_seen.rs).
+    let seen = Seen::of(params.get("seen"));
     let may_write = |engine: &Engine<'_>, key: &str, value: Option<&Value>| {
         if caller_is_user {
             return Ok(());
@@ -113,6 +121,11 @@ pub(crate) fn handle_settings_sync_http(
             let value = (endpoint_path == "/api/removeSettingsSyncComputer")
                 .then(|| json!({ "by": engine.name }));
             may_write(engine, &removed_key(&server_id), value.as_ref())?;
+            if value.is_none() && engine.is_removed_main(&server_id) {
+                if let Some(list) = engine.look_first(&seen, &[], Some(&server_id))? {
+                    return Ok(look_again(list));
+                }
+            }
             engine.edit(&removed_key(&server_id), value);
             Ok(status(engine))
         }
@@ -120,8 +133,10 @@ pub(crate) fn handle_settings_sync_http(
             let server_id = text("serverId");
             let pick = server_id.as_deref().map(|id| primary_value(id, ""));
             may_write(engine, PRIMARY_KEY, pick.as_ref())?;
-            set_primary(engine, server_id)?;
-            Ok(status(engine))
+            Ok(match set_primary(engine, server_id, &seen)? {
+                Some(list) => look_again(list),
+                None => status(engine),
+            })
         }
         "/api/answerSettingsSyncOffer" => {
             let accept = params
@@ -139,6 +154,9 @@ pub(crate) fn handle_settings_sync_http(
                         .map(|category| category.setting_key.to_string())
                         .collect();
                     may_turn_on(engine, &all)?;
+                    if let Some(list) = engine.look_first(&seen, &all, None)? {
+                        return Ok(look_again(list));
+                    }
                 }
                 engine.answer_all_on_offer(accept)?;
             }
@@ -160,10 +178,13 @@ pub(crate) fn handle_settings_sync_http(
         "/api/turnOnSettingsSync" => {
             let switches = switches(&params);
             may_turn_on(engine, &switches)?;
+            if let Some(list) = engine.look_first(&seen, &switches, None)? {
+                return Ok(look_again(list));
+            }
             engine.turn_on(&switches)?;
             Ok(status(engine))
         }
-        "/api/stopSettingsSync" => Ok(json!({ "stopped": engine.stop_sharing()? })),
+        STOP_ENDPOINT => Ok(json!({ "stopped": engine.stop_sharing()? })),
         "/api/deleteSyncedProjectGroup" => {
             let group = text("collectionId")
                 .ok_or_else(|| DomainStateError::bad_request("collectionId is required."))?;
@@ -173,8 +194,17 @@ pub(crate) fn handle_settings_sync_http(
             engine.import()?;
             Ok(json!({ "deleted": true }))
         }
-        _ => Ok(status(engine)),
+        _ => {
+            if text("shown").as_deref() == Some("syncNotSeen") {
+                engine.not_seen_was_told();
+            }
+            Ok(status(engine))
+        }
     });
+    let picked = |answer: &Value| answer.get(LOOK_AGAIN).is_none();
+    if endpoint_path == "/api/setSettingsSyncPrimary" && result.as_ref().is_ok_and(picked) {
+        crate::gbots::main_computer_picked(state);
+    }
     super::nudge_settings_sync();
     match result {
         Ok(result) => routed_json(
@@ -194,6 +224,38 @@ pub(crate) fn handle_settings_sync_http(
     }
 }
 
+/// Why a reset ended before anything was reset, while the switches were off already.
+const RESET_GAVE_UP: &str = "It took too long, so nothing was reset, but Sync is off now. Try again, or turn it back on in Settings > Sync.";
+
+/// The answer to [`STOP_ENDPOINT`], once the app has saved the switches it was handed, the last
+/// time off.
+///
+/// CDXC:SettingsSync 2026-12-30 WHY:
+/// The app saves the defaults of a reset as soon as this answers. A switch that went on a moment before can still be on its way to the app then. Saved after the defaults, it counts as turned on by hand, and on the main computer the next round hands the defaults to every other computer. So the answer waits until that one and the "off" behind it are saved; without an answer in time nothing is reset, and as the switches are off by then, the answer says that too.
+pub(crate) fn once_the_app_has_it(
+    state: Arc<AppState>,
+    request_id: String,
+    answer: RoutedResponse,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = RoutedResponse> + Send>> {
+    Box::pin(async move {
+        if app_has_had_all(&state).await {
+            return answer;
+        }
+        let stopped = crate::server::blocking_section(move || {
+            with_engine(&state, |engine| Ok(!engine.other_computers().is_empty()))
+        });
+        let why = match stopped.await {
+            Ok(false) => "It took too long. Try again.",
+            _ => RESET_GAVE_UP,
+        };
+        routed_json(
+            Some(STOP_ENDPOINT.to_string()),
+            StatusCode::GATEWAY_TIMEOUT,
+            rpc_error("timeout", why, Some(request_id)),
+        )
+    })
+}
+
 /// The Sync switches a call names (`switches`: their settings keys).
 fn switches(params: &Value) -> Vec<String> {
     params
@@ -205,10 +267,27 @@ fn switches(params: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Picks the primary (main) computer, or none for an empty or missing `server_id`.
-fn set_primary(engine: &mut Engine<'_>, server_id: Option<String>) -> Result<(), DomainStateError> {
+const LOOK_AGAIN: &str = "lookAgain";
+
+/// The answer to a yes that was given to another list than this one: nothing was changed.
+pub(crate) fn look_again(list: Value) -> Value {
+    json!({ LOOK_AGAIN: list })
+}
+
+/// Picks the primary (main) computer, or none for an empty or missing `server_id`. Answers with
+/// what it would change, and picks nothing, when that isn't what the user has `seen`.
+fn set_primary(
+    engine: &mut Engine<'_>,
+    server_id: Option<String>,
+    seen: &Seen,
+) -> Result<Option<Value>, DomainStateError> {
     // This computer joins the group first, so it can be picked before its first sync round.
     engine.export()?;
+    if let Some(server_id) = &server_id {
+        if let Some(list) = engine.look_first(seen, &[], Some(server_id))? {
+            return Ok(Some(list));
+        }
+    }
     let value = match server_id {
         None => None,
         Some(server_id) => {
@@ -230,7 +309,8 @@ fn set_primary(engine: &mut Engine<'_>, server_id: Option<String>) -> Result<(),
         }
     };
     engine.edit(PRIMARY_KEY, value);
-    engine.import()
+    engine.import()?;
+    Ok(None)
 }
 
 /// Picks the main computer from GBots (`/api/gbots` `mainPick`): the same pick as Settings >
@@ -238,8 +318,9 @@ fn set_primary(engine: &mut Engine<'_>, server_id: Option<String>) -> Result<(),
 pub(crate) fn set_main_computer(
     state: &AppState,
     server_id: Option<String>,
-) -> Result<(), DomainStateError> {
-    let result = with_engine(state, |engine| set_primary(engine, server_id));
+    seen: &Seen,
+) -> Result<Option<Value>, DomainStateError> {
+    let result = with_engine(state, |engine| set_primary(engine, server_id, seen));
     super::nudge_settings_sync();
     result
 }
@@ -280,6 +361,8 @@ fn status(engine: &Engine<'_>) -> Value {
             "connected": connected.iter().any(|id| id == server_id),
             "lastSyncMs": peer.map(|peer| peer.last_sync_ms).filter(|ms| *ms > 0),
             "removed": engine.removed(server_id),
+            // Added back, the others follow it again: Settings > Sync shows what changes first.
+            "wasMain": engine.is_removed_main(server_id),
             "refusedHere": peer.and_then(|peer| peer.refused.clone()),
         }));
     }

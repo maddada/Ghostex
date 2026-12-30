@@ -117,6 +117,13 @@ pub(crate) fn main_elsewhere(state: &AppState) -> Value {
     }
 }
 
+/// The main computer was picked here, in Settings > Sync or in the sidebar's list.
+pub(crate) fn picked(state: &AppState) {
+    status::forget_group();
+    status::refresh_soon();
+    state::update(&state.paths, |main| main.pick_later = false);
+}
+
 pub(crate) fn run(
     state: &AppState,
     asker: Asker,
@@ -130,10 +137,11 @@ pub(crate) fn run(
     match op {
         "mainPick" => {
             let server_id = text(params, "serverId").map(str::to_string);
-            crate::settings_sync::set_main_computer(state, server_id)?;
-            status::forget_group();
-            status::refresh_soon();
-            state::update(&state.paths, |main| main.pick_later = false);
+            let seen = crate::settings_sync::Seen::of(params.get("seen"));
+            if let Some(list) = crate::settings_sync::set_main_computer(state, server_id, &seen)? {
+                return Ok(crate::settings_sync::look_again(list));
+            }
+            picked(state);
         }
         "mainPickLater" => state::update(&state.paths, |main| main.pick_later = true),
         "mainMove" => {

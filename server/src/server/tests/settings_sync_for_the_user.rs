@@ -2,7 +2,7 @@
 //! in the app, on a paired phone and in a terminal outside Ghostex. An agent, and a terminal inside
 //! Ghostex, get a sentence saying so. Turning off is open to all.
 
-use super::settings_sync_follow_main::{existing, follow, Computer};
+use super::settings_sync_follow_main::{existing, follow, seen, Computer};
 use super::*;
 use crate::remote_access::{RemotePairedDeviceRecord, RemotePairingRepository};
 use crate::security::SessionRole;
@@ -83,13 +83,17 @@ fn pair_phone(state: &AppState) -> String {
     token
 }
 
-/// One call through the whole HTTP entry, which settles who is calling.
+/// One call through the whole HTTP entry, which settles who is calling. It says that what it
+/// changes was seen (`seen`), which makes no agent the user.
 async fn call(
     state: &Arc<AppState>,
     caller: &Caller,
     path: &str,
-    params: Value,
+    mut params: Value,
 ) -> (StatusCode, Value) {
+    if path != SAVE {
+        params["seen"] = seen(state, path, &params).await;
+    }
     let body = json!({ "protocolVersion": 1, "params": params });
     let mut request = rpc_request(path, &caller.token, body);
     if let Some(pane) = caller.pane {

@@ -749,6 +749,9 @@ pub(crate) struct SettingsOpenRequest {
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
     pub(crate) initial_custom_view_id: Option<String>,
+    /// The computer Sync asks about on arrival, as if it was picked in its Main computer row: a
+    /// pick from the GBots list that changes settings elsewhere (native_sidebar/gbots_main_card.rs).
+    pub(crate) initial_main_computer: Option<String>,
     /// The Extensions page tab to open on (`initialExtensionsTab`, a `PageTab` id such as
     /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
     pub(crate) initial_extensions_tab: Option<String>,
@@ -881,6 +884,7 @@ impl SettingsOpenRequest {
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),
+            initial_main_computer: optional_text(message, "initialMainComputer"),
             initial_extensions_tab: optional_text(message, "initialExtensionsTab")
                 .filter(|tab| super::tabs::extensions::page_tabs::PageTab::from_id(tab).is_some()),
             initial_view_scope_key: optional_text(message, "initialViewScopeKey"),

@@ -10,6 +10,9 @@
 use crate::{language, tr, tr_args, Language};
 
 const SENT: &[&str] = &[
+    // Settings > Sync, and About's reset (settings_sync/not_seen.rs and http.rs).
+    "Settings on your computers would change. Settings > Sync shows what changes before anything does.",
+    "It took too long, so nothing was reset, but Sync is off now. Try again, or turn it back on in Settings > Sync.",
     // The card of a chat or terminal that did not start (gx-core/src/start_failure.rs).
     "Couldn't start {agent}",
     "Terminal didn't start",

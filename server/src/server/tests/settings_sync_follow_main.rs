@@ -51,18 +51,25 @@ impl Computer {
         serde_json::from_slice(&fs::read(self.file()).expect("settings file")).expect("settings")
     }
 
-    pub(super) async fn call(&self, path: &str, params: Value) -> Value {
+    /// The user has seen what the call changes, and says yes (settings_sync/not_seen.rs).
+    pub(super) async fn call(&self, path: &str, mut params: Value) -> Value {
+        params["seen"] = seen(&self.state, path, &params).await;
         self.send(path, json!({ "params": params })).await
     }
 
-    async fn refuses(&self, path: &str) -> bool {
+    pub(super) async fn refuses(&self, path: &str, params: Value) -> bool {
+        self.answer(path, params).await.0 != StatusCode::OK
+    }
+
+    async fn answer(&self, path: &str, params: Value) -> (StatusCode, Value) {
         let routed = route_http(
             self.state.clone(),
-            rpc_request(path, &self.state.auth_token, json!({ "params": {} })),
+            rpc_request(path, &self.state.auth_token, json!({ "params": params })),
             "follow-main".to_string(),
         )
         .await;
-        routed.response.status() != StatusCode::OK
+        let status = routed.response.status();
+        (status, response_json(routed.response).await)
     }
 
     fn skill(&self) -> std::path::PathBuf {
@@ -78,15 +85,8 @@ impl Computer {
         fs::write(self.skill(), text).expect("skill");
     }
 
-    async fn send(&self, path: &str, body: Value) -> Value {
-        let routed = route_http(
-            self.state.clone(),
-            rpc_request(path, &self.state.auth_token, body),
-            "follow-main".to_string(),
-        )
-        .await;
-        assert_eq!(routed.response.status(), StatusCode::OK, "{path}");
-        response_json(routed.response).await["result"].clone()
+    pub(super) async fn send(&self, path: &str, body: Value) -> Value {
+        ask(self.state.clone(), path, body).await
     }
 
     /// The desktop app: saves every patch the server hands it, as the real one does.
@@ -129,9 +129,16 @@ impl Computer {
     }
 
     /// About > Reset all settings, as the app does it (tabs/about/reset.rs).
-    async fn reset(&self) {
-        let answer = self.call("/api/stopSettingsSync", json!({})).await;
-        self.save_defaults(answer["stopped"].as_bool().expect("an answer"));
+    async fn reset(&mut self) {
+        let stopped = self.stop_sharing().await;
+        self.save_defaults(stopped);
+    }
+
+    /// The app saves what it is handed while it waits for the answer.
+    async fn stop_sharing(&mut self) -> bool {
+        let answer = stop_sharing(&self.state);
+        let (answer, ()) = tokio::join!(answer, self.app_saves());
+        answer
     }
 
     /// The one save of a reset: every setting's default, and the Sync switches off with `sync_off`.
@@ -161,7 +168,7 @@ impl Computer {
     }
 
     /// gxserver starts again on the same files.
-    async fn restart(&mut self) {
+    pub(super) async fn restart(&mut self) {
         self.state = test_app_state_for(self.state.paths.clone(), self.id);
         let (send, app) = self.state.event_hub.client_channel();
         self.state
@@ -169,6 +176,43 @@ impl Computer {
             .register_renderer_client("renderer-follow-main", send)
             .await;
         self.app = app;
+    }
+}
+
+/// What a yes to call `path` brings with it: the marks of the list of what the call changes.
+pub(super) async fn seen(state: &Arc<AppState>, path: &str, params: &Value) -> Value {
+    let about = match path {
+        "/api/turnOnSettingsSync" => json!({ "switches": params["switches"] }),
+        "/api/setSettingsSyncPrimary" | "/api/restoreSettingsSyncComputer" => {
+            json!({ "mainServerId": params["serverId"] })
+        }
+        "/api/answerSettingsSyncOffer" => {
+            let switches = ghostex_gx_core::settings_sync::SYNC_CATEGORIES.iter();
+            let switches: Vec<&str> = switches.map(|category| category.setting_key).collect();
+            json!({ "switches": switches })
+        }
+        _ => return Value::Null,
+    };
+    let list = json!({ "params": about });
+    let list = ask(state.clone(), "/api/previewSettingsSync", list).await;
+    json!(ghostex_gx_core::settings_sync::preview_marks(&list, |_| {
+        true
+    }))
+}
+
+async fn ask(state: Arc<AppState>, path: &str, body: Value) -> Value {
+    let request = rpc_request(path, &state.auth_token, body);
+    let routed = route_http(state, request, "follow-main".to_string()).await;
+    assert_eq!(routed.response.status(), StatusCode::OK, "{path}");
+    response_json(routed.response).await["result"].clone()
+}
+
+/// Asks gxserver to turn the Sync switches off, and answers whether other computers share.
+fn stop_sharing(state: &Arc<AppState>) -> impl std::future::Future<Output = bool> {
+    let state = state.clone();
+    async move {
+        let answer = ask(state, "/api/stopSettingsSync", json!({ "params": {} })).await;
+        answer["stopped"].as_bool().expect("an answer")
     }
 }
 
@@ -638,7 +682,11 @@ async fn a_refused_go_back_changes_nothing_on_any_computer() {
     let aside = skills.with_file_name("skills-aside");
     fs::rename(&skills, &aside).expect("aside");
     fs::write(&skills, "not a folder").expect("in the way");
-    assert!(laptop.refuses("/api/restoreSettingsSyncBackup").await);
+    assert!(
+        laptop
+            .refuses("/api/restoreSettingsSyncBackup", json!({}))
+            .await
+    );
     fs::remove_file(&skills).expect("out of the way");
     fs::rename(&aside, &skills).expect("back");
     meet(&mut main, &mut laptop).await;
@@ -707,7 +755,7 @@ async fn main_with_settings() -> Computer {
     .await
 }
 
-async fn turn_on_everything_else(main: &Computer) {
+pub(super) async fn turn_on_everything_else(main: &Computer) {
     main.call(
         "/api/turnOnSettingsSync",
         json!({ "switches": ["syncEverythingElse"] }),
@@ -774,8 +822,7 @@ async fn a_reset_just_after_a_switch_went_on_elsewhere_sends_no_defaults() {
     follow(&mut main, &mut laptop).await;
     // The laptop hears that Everything else is on for everyone, but its file doesn't say so yet.
     turn_on_everything_else(&main).await;
-    // An open app saves right away. This test says nothing about an app that takes long to answer:
-    // saved after the laptop's reset, that switch counts as a new edit and turns on again.
+    // An open app saves right away; the next test is about one that takes long.
     main.app_saves().await;
     let from_main = exchange(&main, &laptop, json!([])).await;
     exchange(&laptop, &main, from_main).await;
@@ -786,6 +833,34 @@ async fn a_reset_just_after_a_switch_went_on_elsewhere_sends_no_defaults() {
     meet(&mut main, &mut laptop).await;
     assert_kept(&main, "the main one");
     assert_reset(&laptop, "the laptop");
+    assert_eq!(main.not_off(), Vec::<&str>::new());
+    assert_eq!(laptop.not_off(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn a_switch_on_its_way_to_the_app_is_saved_before_a_reset_saves_the_defaults() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "syncSpaces": true }))).await;
+    follow(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()[EMPTY], changed(EMPTY), "shared before");
+    // Everything else goes on, and the main computer's app is too busy to save that.
+    turn_on_everything_else(&main).await;
+    assert_ne!(main.settings()["syncEverythingElse"], json!(true));
+
+    let mut stopped = Box::pin(stop_sharing(&main.state));
+    let early = timeout(Duration::from_millis(300), &mut stopped).await;
+    assert!(
+        early.is_err(),
+        "the defaults would be saved before the switch"
+    );
+    let (stopped, ()) = tokio::join!(stopped, main.app_saves());
+    assert!(stopped);
+    assert_eq!(main.not_off(), Vec::<&str>::new());
+    main.save_defaults(stopped);
+
+    meet(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()[EMPTY], changed(EMPTY), "the laptop's");
+    assert_reset(&main, "the main one");
     assert_eq!(main.not_off(), Vec::<&str>::new());
     assert_eq!(laptop.not_off(), Vec::<&str>::new());
 }
@@ -830,6 +905,24 @@ async fn a_reset_of_the_main_computer_leaves_the_others_their_settings_also_afte
 }
 
 #[tokio::test]
+async fn a_reset_that_gives_up_says_that_sync_is_off() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({}))).await;
+    follow(&mut main, &mut laptop).await;
+    turn_on_everything_else(&main).await;
+    meet(&mut main, &mut laptop).await;
+
+    // The app is open and doesn't say that it saved the switches.
+    let (status, body) = main.answer("/api/stopSettingsSync", json!({})).await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("Sync is off now"), "{message}");
+    assert_kept(&main, "nothing was reset");
+    main.app_saves().await;
+    assert_eq!(main.not_off(), Vec::<&str>::new());
+}
+
+#[tokio::test]
 async fn a_new_installs_switches_are_written_as_off_also_when_the_defaults_never_come() {
     // Every switch is on without being in the file: a new install.
     let own = json!({ COPY: changed(COPY), EMPTY: changed(EMPTY) });
@@ -839,9 +932,7 @@ async fn a_new_installs_switches_are_written_as_off_also_when_the_defaults_never
     assert_ne!(one.not_off(), Vec::<&str>::new());
 
     // The app gets as far as gxserver's step, and no defaults are saved.
-    let answer = one.call("/api/stopSettingsSync", json!({})).await;
-    assert_eq!(answer, json!({ "stopped": true }));
-    one.app_saves().await;
+    assert!(one.stop_sharing().await);
     assert_eq!(one.not_off(), Vec::<&str>::new());
     assert_kept(&one, "nothing is lost");
     one.restart().await;
@@ -855,8 +946,7 @@ async fn a_computer_alone_keeps_the_default_switches_in_a_reset() {
     let mut one = main_with_settings().await;
     let mut other = Computer::new("S2b", existing(json!({}))).await;
     decided_long_ago(&one);
-    let answer = one.call("/api/stopSettingsSync", json!({})).await;
-    assert_eq!(answer, json!({ "stopped": false }));
+    assert!(!one.stop_sharing().await);
     one.reset().await;
     one.app_saves().await;
     assert_eq!(one.settings()["syncSpaces"], default_of("syncSpaces"));
@@ -864,15 +954,13 @@ async fn a_computer_alone_keeps_the_default_switches_in_a_reset() {
 
     // One that is away counts, one that was removed doesn't.
     meet(&mut one, &mut other).await;
-    let answer = one.call("/api/stopSettingsSync", json!({})).await;
-    assert_eq!(answer, json!({ "stopped": true }));
+    assert!(one.stop_sharing().await);
     one.call(
         "/api/removeSettingsSyncComputer",
         json!({ "serverId": other.id }),
     )
     .await;
-    let answer = one.call("/api/stopSettingsSync", json!({})).await;
-    assert_eq!(answer, json!({ "stopped": false }));
+    assert!(!one.stop_sharing().await);
 }
 
 /// The one way it follows again: the main computer's user chose so meanwhile.

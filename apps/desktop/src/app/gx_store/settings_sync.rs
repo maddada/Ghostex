@@ -86,8 +86,22 @@ impl GhostexGpuiApp {
                 .to_string(),
                 "See what changes",
             )),
+            // A switch turned on in the settings file went back off
+            // (server/src/settings_sync/not_seen.rs).
+            Some("syncNotSeen") => Some((
+                tr("Sync wasn't turned on").to_string(),
+                tr("Settings on your computers would change. Settings > Sync shows what changes before anything does.")
+                    .to_string(),
+                "See what changes",
+            )),
             _ => None,
         };
+        // gxserver tells every app that opens until one says it showed this.
+        if note["kind"] == "syncNotSeen" {
+            let shown = json!({ "shown": "syncNotSeen" });
+            cx.spawn(async move |_, _| gx_rpc(None, "/api/readSettingsSync", shown).await)
+                .detach();
+        }
         if let Some((title, description, button)) = shown {
             self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
             self.upsert_gpui_app_toast(

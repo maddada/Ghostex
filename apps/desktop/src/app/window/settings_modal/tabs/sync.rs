@@ -19,6 +19,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, store_gxserver_rpc};
+use super::follow_main::{not_saved, say_not_saved};
 use ghostex_gx_core::settings_sync::{EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _,
@@ -120,7 +121,15 @@ impl SyncTab {
         )
         .detach();
         cx.spawn(async move |page, cx| {
-            let _ = page.update(cx, |page, cx| page.reload(cx));
+            let _ = page.update(cx, |page, cx| {
+                page.reload(cx);
+                let picked = page.store.update(cx, |store, _| {
+                    store.request_mut().initial_main_computer.take()
+                });
+                if let Some(server_id) = picked {
+                    page.ask_first(turn_on::Ask::Main(server_id), cx);
+                }
+            });
         })
         .detach();
         Self {
@@ -183,54 +192,85 @@ impl SyncTab {
         self.loading = true;
         cx.notify();
         let this = cx.weak_entity();
+        let store = self.store.clone();
+        let changes = (path != READ_PATH).then(|| store.clone());
         store_gxserver_rpc(
-            &self.store.clone(),
+            &store,
             path,
             params,
             READ_TIMEOUT,
             move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if call != page.calls {
-                        // The newest answer says how things are, unless it was given before this
-                        // call saved something.
-                        match result {
-                            _ if path == READ_PATH => {}
-                            Ok(_) => page.reload(cx),
-                            Err(error) => {
-                                page.error = Some(error);
-                                cx.notify();
-                            }
-                        }
-                        return;
-                    }
-                    match result {
-                        Ok(result) if result.get("computers").is_some() => {
-                            remember_followed_settings(&result, cx);
-                            keep_answer(PAGE, None, "status", result.clone());
-                            page.status = Some(result);
-                            page.newest = Newest::Good;
-                            page.loading = false;
-                            page.own_answer = true;
-                            page.error = None;
-                            let waiting = std::mem::take(&mut page.turn_on_once_read);
-                            if !waiting.is_empty() {
-                                page.turn_on_switches(waiting, cx);
-                            }
-                        }
-                        // A change is under way until the read after it.
-                        Ok(_) => page.reload(cx),
-                        Err(error) => {
-                            page.newest = Newest::Failed;
-                            page.loading = false;
-                            page.turn_on_once_read.clear();
-                            page.error = Some(error);
-                        }
-                    }
-                    cx.notify();
-                });
+                let failed = changes.zip(not_saved(&result));
+                let shown = this.update(cx, |page, cx| page.answered(call, path, result, cx));
+                // The page was left, or Settings closed, before the answer.
+                if let Some((store, why)) = failed
+                    && !shown.unwrap_or(false)
+                {
+                    say_not_saved(&store, &why, cx);
+                }
             },
             cx,
         );
+    }
+
+    /// The answer to call number `call`. False when the user doesn't see here what came of it.
+    fn answered(
+        &mut self,
+        call: u64,
+        path: &'static str,
+        result: Result<Value, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let list = result
+            .as_ref()
+            .ok()
+            .filter(|answer| answer.get("lookAgain").is_some());
+        if let Some(list) = list
+            && self.was_active
+            && self.look_again(list, cx)
+        {
+            self.reload(cx);
+            return true;
+        }
+        let shown = self.was_active && list.is_none();
+        if call != self.calls {
+            // The newest answer says how things are, unless it was given before this call saved
+            // something.
+            match result {
+                _ if path == READ_PATH => {}
+                Ok(_) => self.reload(cx),
+                Err(error) => {
+                    self.error = Some(error);
+                    cx.notify();
+                }
+            }
+            return shown;
+        }
+        match result {
+            Ok(result) if result.get("computers").is_some() => {
+                remember_followed_settings(&result, cx);
+                keep_answer(PAGE, None, "status", result.clone());
+                self.status = Some(result);
+                self.newest = Newest::Good;
+                self.loading = false;
+                self.own_answer = true;
+                self.error = None;
+                let waiting = std::mem::take(&mut self.turn_on_once_read);
+                if !waiting.is_empty() {
+                    self.turn_on_switches(waiting, cx);
+                }
+            }
+            // A change is under way until the read after it.
+            Ok(_) => self.reload(cx),
+            Err(error) => {
+                self.newest = Newest::Failed;
+                self.loading = false;
+                self.turn_on_once_read.clear();
+                self.error = Some(error);
+            }
+        }
+        cx.notify();
+        shown
     }
 
     /// Turns `keys` on. With a main computer a switch holds on every computer, so the confirm shows
@@ -495,6 +535,7 @@ impl SyncTab {
                         ("Remove", "/api/removeSettingsSyncComputer")
                     };
                     let id = server_id.clone();
+                    let was_main = removed && flag(&computer, "wasMain");
                     settings_button(
                         p,
                         SharedString::from(format!("sync-computer-{server_id}")),
@@ -504,7 +545,11 @@ impl SyncTab {
                         disabled,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            page.call(path, json!({ "serverId": id }), cx)
+                            if was_main {
+                                page.ask_first(turn_on::Ask::MainBack(id.clone()), cx);
+                            } else {
+                                page.call(path, json!({ "serverId": id }), cx);
+                            }
                         },
                         cx,
                     )
@@ -974,6 +1019,63 @@ pub(crate) mod tests {
         assert_eq!(asked, ["/api/previewSettingsSync"]);
     }
 
+    /// Atlas was said yes to as the main computer, and gxserver hasn't answered yet.
+    fn yes_to_atlas(cx: &mut TestAppContext) -> (Entity<SyncTab>, Rc<RefCell<Host>>) {
+        let (page, host) = open(cx);
+        answer(&host, Ok(json!({ "computers": [], "primary": null })), cx);
+        page.update(cx, |page, cx| {
+            page.ask_first(turn_on::Ask::Main("a".to_string()), cx);
+        });
+        cx.run_until_parked();
+        let (path, reply) = host.borrow_mut().asked.remove(0);
+        assert_eq!(path, "/api/previewSettingsSync");
+        let list = json!({
+            "main": { "serverId": "a", "name": "Atlas", "known": false },
+            "mark": "first",
+            "categories": [],
+        });
+        cx.update(|cx| reply(Ok(list), cx));
+        cx.run_until_parked();
+        page.update(cx, |page, cx| page.do_what_was_asked(cx));
+        cx.run_until_parked();
+        assert_eq!(host.borrow().asked[0].0, "/api/setSettingsSyncPrimary");
+        (page, host)
+    }
+
+    fn another_list() -> Value {
+        json!({ "lookAgain": {
+            "main": { "serverId": "a", "name": "Atlas", "known": false },
+            "mark": "second",
+            "categories": [],
+        } })
+    }
+
+    #[gpui::test]
+    fn a_list_that_changed_before_the_yes_is_asked_again(cx: &mut TestAppContext) {
+        let (page, host) = yes_to_atlas(cx);
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        cx.update(|cx| reply(Ok(another_list()), cx));
+        cx.run_until_parked();
+        assert_eq!(host.borrow().told, Vec::<String>::new());
+        page.update(cx, |page, cx| page.do_what_was_asked(cx));
+        cx.run_until_parked();
+        let sent = host.borrow().sent.last().unwrap().clone();
+        assert_eq!(sent, json!({ "serverId": "a", "seen": ["second"] }));
+    }
+
+    #[gpui::test]
+    fn a_yes_that_was_not_saved_is_said_after_settings_closed(cx: &mut TestAppContext) {
+        for result in [Ok(another_list()), Err("No answer.".to_string())] {
+            let (page, host) = yes_to_atlas(cx);
+            drop(page);
+            cx.run_until_parked();
+            let (_, reply) = host.borrow_mut().asked.remove(0);
+            cx.update(|cx| reply(result, cx));
+            cx.run_until_parked();
+            assert_eq!(host.borrow().told.len(), 1);
+        }
+    }
+
     #[gpui::test]
     fn without_a_main_computer_it_is_saved_once_that_is_known(cx: &mut TestAppContext) {
         let (page, host) = open(cx);
@@ -1124,6 +1226,24 @@ pub(crate) mod tests {
         assert_eq!(sent(&host), Vec::<String>::new());
         press_everything(cx);
         assert_eq!(sent(&host), ["/api/removeSettingsSyncComputer"]);
+    }
+
+    #[gpui::test]
+    fn a_pick_from_the_gbots_list_is_asked_here_once(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        store.update(cx, |store, _| {
+            store.request_mut().initial_main_computer = Some("a".to_string());
+        });
+        let visit = |cx: &mut TestAppContext| {
+            let page = cx.update(|cx| cx.new(|cx| SyncTab::new(store.clone(), cx)));
+            cx.run_until_parked();
+            let asked: Vec<String> = (host.borrow_mut().asked.drain(..))
+                .map(|ask| ask.0)
+                .collect();
+            (page, asked)
+        };
+        assert_eq!(visit(cx).1, [READ_PATH, "/api/previewSettingsSync"]);
+        assert_eq!(visit(cx).1, [READ_PATH]);
     }
 
     #[gpui::test]

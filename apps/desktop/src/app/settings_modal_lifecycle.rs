@@ -394,6 +394,8 @@ impl GhostexGpuiApp {
                 // A Cloud Boxes status read also refreshes the app's own agentbox cache, so a
                 // provider set up there shows in the next launcher and picker (gx_store/agentbox.rs).
                 let agentbox_status = path == "/api/agentbox" && params["action"] == "status";
+                // The GBots list shows the main computer too.
+                let picks_main = path == "/api/setSettingsSyncPrimary";
                 if path == "/api/updateInbox" && params["op"] == "mute" {
                     self.gx_store_mute_follows_settings(&params, cx);
                 }
@@ -406,6 +408,10 @@ impl GhostexGpuiApp {
                         let _ = this.update(cx, |this, cx| {
                             this.note_agentbox_status_answer(status, cx);
                         });
+                    }
+                    if picks_main {
+                        crate::app::native_sidebar::gbots_space::forget_main_computer();
+                        let _ = this.update(cx, |_, cx| cx.notify());
                     }
                     cx.update(|cx| reply(result, cx));
                 })

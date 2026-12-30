@@ -67,6 +67,28 @@ pub(super) fn collab_stand_in(path: &str, params: &Value) -> Option<Value> {
 
 /// Two computers and a phone, for the Main computer row of Gx Air's settings.
 pub(super) fn main_computer_stand_in(path: &str, params: &Value) -> Option<Value> {
+    if path == "/api/previewSettingsSync" {
+        let change =
+            |title: &str, from: &str, to: &str| json!({ "title": title, "from": from, "to": to });
+        return Some(json!({
+            "main": { "serverId": "S2", "name": "Sam's laptop", "known": true },
+            "picking": true,
+            "categories": [{
+                "settingKey": "syncSoundsAndNotifications",
+                "label": "Sounds and notifications",
+                "merged": false,
+                "mainKnown": true,
+                "computers": [{
+                    "serverId": "S1", "name": "Living room PC", "thisComputer": true, "known": true,
+                    "changes": [
+                        change("Agent finished sound", "Off", "Glass"),
+                        change("Sound volume", "100", "40"),
+                        change("Finished-work border", "on", "off"),
+                    ],
+                }],
+            }],
+        }));
+    }
     let main = match path {
         "/api/readSettingsSync" => "S1",
         "/api/setSettingsSyncPrimary" => params["serverId"].as_str()?,

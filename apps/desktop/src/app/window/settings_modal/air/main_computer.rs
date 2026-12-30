@@ -2,24 +2,29 @@
 //!
 //! CDXC:GxAir 2026-12-26 DECISION:
 //! User: "Also switch to set primary pc but make changing it hard and mention in subtitle that this pc should preferably be an always on one with good amount of ram 32gb minimum". Changing it takes Change, a pick and a second yes that says what moves.
+//! That yes also shows which settings change on the other computers, with their list, before
+//! anything does (CDXC:SettingsSync 2026-12-28 DECISION in tabs/sync/turn_on.rs).
 
 use super::super::super::native_modal_kit::*;
 use super::super::fields::primary_line::remember_followed_settings;
 use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
+use super::super::tabs::sync::turn_on::WhatChanges;
 use super::{PillKind, RowText, air_card, air_heading, air_pill, air_row, air_small};
 use crate::app::gx_chat::session_directory::computer_icon;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Stateful, Styled as _, Window, div, px,
+    Render, SharedString, Stateful, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// Every category's values are read for it, on this computer.
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Default, PartialEq)]
 enum Step {
@@ -36,6 +41,11 @@ pub(crate) struct MainComputerView {
     computers: Vec<Named>,
     main: Option<String>,
     step: Step,
+    /// What the picked one changes on the others; none until that is read.
+    changes: Option<WhatChanges>,
+    show_list: bool,
+    /// The newest pick: an answer about an older one shows nothing.
+    picks: u64,
     saving: bool,
     error: Option<String>,
 }
@@ -69,6 +79,9 @@ impl MainComputerView {
             computers: Vec::new(),
             main: None,
             step: Step::Shown,
+            changes: None,
+            show_list: false,
+            picks: 0,
             saving: false,
             error: None,
         };
@@ -85,6 +98,10 @@ impl MainComputerView {
             let _ = view.update(cx, |view, cx| {
                 view.saving = false;
                 match result {
+                    // Something changed since the list was shown: the yes is asked again.
+                    Ok(status) if status.get("lookAgain").is_some() => {
+                        view.changes = Some(WhatChanges::of(&status["lookAgain"], |_| true));
+                    }
                     Ok(status) => {
                         remember_followed_settings(&status, cx);
                         view.read(&status);
@@ -121,7 +138,54 @@ impl MainComputerView {
 
     fn go(&mut self, step: Step, cx: &mut Context<Self>) {
         self.step = step;
+        self.changes = None;
+        self.show_list = false;
+        self.picks += 1;
         self.error = None;
+        cx.notify();
+    }
+
+    /// `id` is picked: reads what that changes, for the second yes.
+    fn pick(&mut self, id: String, cx: &mut Context<Self>) {
+        let params = json!({ "mainServerId": &id });
+        self.go(Step::Sure(id), cx);
+        let picked = self.picks;
+        let view = cx.weak_entity();
+        let reply = move |result: Result<Value, String>, cx: &mut gpui::App| {
+            let _ = view.update(cx, |view, cx| {
+                if view.picks != picked {
+                    return;
+                }
+                match result {
+                    Ok(answer) => view.changes = Some(WhatChanges::of(&answer, |_| true)),
+                    // Without knowing what changes there is no yes: it stays as it is.
+                    Err(error) => {
+                        view.go(Step::Shown, cx);
+                        view.error = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        };
+        store_gxserver_rpc(
+            &self.store.clone(),
+            "/api/previewSettingsSync",
+            params,
+            PREVIEW_TIMEOUT,
+            reply,
+            cx,
+        );
+    }
+
+    /// The second yes: `id` becomes the main computer.
+    fn say_yes(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        let to = json!({ "serverId": id, "seen": changes.marks });
+        self.saving = true;
+        self.error = None;
+        self.ask("/api/setSettingsSyncPrimary", to, cx);
         cx.notify();
     }
 
@@ -190,7 +254,7 @@ impl MainComputerView {
             },
             |view: &mut Self, id, _, cx| {
                 if view.main.as_ref() != Some(&id) {
-                    view.go(Step::Sure(id), cx);
+                    view.pick(id, cx);
                 }
             },
             window,
@@ -223,13 +287,15 @@ impl MainComputerView {
 
     fn sure(&self, p: &SettingsPalette, id: &str, cx: &Context<Self>) -> Stateful<Div> {
         let name = self.name_of(id);
-        let line = |text: &'static str| {
+        let says = |text: SharedString| {
             h_flex()
                 .items_start()
                 .gap(px(9.0))
                 .child(air_small(p, "•"))
-                .child(air_small(p, tr_text(text)).flex_1().min_w_0())
+                .child(air_small(p, text).flex_1().min_w_0())
         };
+        let line = |text: &'static str| says(tr_text(text));
+        let masked = |text: &str| crate::app::screenshot_mode::masked_string(text.to_string());
         let id = id.to_string();
         let buttons = h_flex()
             .pt(px(6.0))
@@ -250,14 +316,12 @@ impl MainComputerView {
                 } else {
                     "Yes, change it"
                 },
-                PillKind::Danger,
-                move |view, cx| {
-                    view.saving = true;
-                    view.error = None;
-                    let to = json!({ "serverId": id });
-                    view.ask("/api/setSettingsSyncPrimary", to, cx);
-                    cx.notify();
+                if self.changes.is_some() {
+                    PillKind::Danger
+                } else {
+                    PillKind::Off
                 },
+                move |view, cx| view.say_yes(&id, cx),
                 cx,
             ));
         v_flex()
@@ -276,10 +340,32 @@ impl MainComputerView {
             )
             .child(line("Your GBots move there and run there"))
             .child(line("Your other computers and phones use its settings"))
+            .children(match &self.changes {
+                None => vec![line("Checking…")],
+                Some(changes) => [Some(&changes.says), changes.unknown.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|text| !text.is_empty())
+                    .map(|text| says(masked(text).into()))
+                    .collect(),
+            })
             .child(line(
                 "Each computer keeps a copy of its own and can go back",
             ))
             .child(line("Work of theirs waits whenever it is off or asleep"))
+            .when_some(
+                self.changes.as_ref().filter(|changes| changes.count > 0),
+                |card, changes| {
+                    let press = bind_press(cx, |view: &mut Self, _, cx| {
+                        view.show_list = !view.show_list;
+                        cx.notify();
+                    });
+                    let label = changes.show_label(self.show_list);
+                    let show = air_pill(p, "air-main-list", label, None, PillKind::Plain, press);
+                    card.child(h_flex().pt(px(4.0)).child(show))
+                        .when(self.show_list, |card| card.child(changes.list(p)))
+                },
+            )
             .child(buttons)
     }
 }
@@ -307,5 +393,82 @@ impl Render for MainComputerView {
                     .clone()
                     .map(|error| air_small(&p, error).text_color(hsla(p.destructive))),
             )
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::super::tabs::sync::tests::settings;
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext};
+
+    fn computers(main: &str) -> Value {
+        json!({
+            "primary": { "serverId": main, "name": "Atlas" },
+            "computers": [
+                { "serverId": "a", "name": "Atlas", "thisComputer": true },
+                { "serverId": "b", "name": "Beta", "connected": true },
+            ],
+        })
+    }
+
+    #[gpui::test]
+    fn the_second_yes_waits_for_what_changes(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let view = cx.update(|cx| cx.new(|cx| MainComputerView::new(store, cx)));
+        cx.run_until_parked();
+        let answer = |result: Result<Value, String>, cx: &mut TestAppContext| {
+            let (path, reply) = host.borrow_mut().asked.remove(0);
+            cx.update(|cx| reply(result, cx));
+            cx.run_until_parked();
+            path
+        };
+        assert_eq!(answer(Ok(computers("a")), cx), "/api/readSettingsSync");
+
+        let pick = |cx: &mut TestAppContext| {
+            view.update(cx, |view, cx| view.pick("b".to_string(), cx));
+            cx.run_until_parked();
+        };
+        pick(cx);
+        view.read_with(cx, |view, _| assert!(view.changes.is_none()));
+        let change = json!({ "title": "Sound volume", "from": "100", "to": "40" });
+        let changes = json!({
+            "main": { "serverId": "b", "name": "Beta", "known": true },
+            "categories": [{
+                "settingKey": "syncSoundsAndNotifications", "mainKnown": true,
+                "computers": [{ "serverId": "a", "name": "Atlas", "known": true, "changes": [change] }],
+            }],
+        });
+        assert_eq!(answer(Ok(changes.clone()), cx), "/api/previewSettingsSync");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.changes.as_ref().map(|changes| changes.count), Some(1));
+        });
+
+        // Something changed before the yes arrived: it is asked again, about what changes now.
+        view.update(cx, |view, cx| view.say_yes("b", cx));
+        let mut now = changes.clone();
+        now["categories"][0]["computers"][0]["changes"] = json!([change, change]);
+        let again = json!({ "lookAgain": now });
+        assert_eq!(answer(Ok(again), cx), "/api/setSettingsSyncPrimary");
+        view.read_with(cx, |view, _| {
+            assert!(view.step == Step::Sure("b".to_string()) && !view.saving);
+            assert_eq!(view.changes.as_ref().map(|changes| changes.count), Some(2));
+        });
+
+        // An answer about a pick that was taken back shows nothing on the next one.
+        view.update(cx, |view, cx| view.go(Step::Picking, cx));
+        pick(cx);
+        view.update(cx, |view, cx| view.go(Step::Picking, cx));
+        pick(cx);
+        answer(Ok(changes), cx);
+        view.read_with(cx, |view, _| assert!(view.changes.is_none()));
+
+        // It can't be read: nothing is picked, and the card says why.
+        answer(Err("no answer".to_string()), cx);
+        view.read_with(cx, |view, _| {
+            assert!(view.step == Step::Shown);
+            assert_eq!(view.error.as_deref(), Some("no answer"));
+        });
+        assert!(host.borrow().asked.is_empty());
     }
 }

@@ -238,7 +238,7 @@ impl Engine<'_> {
                 })
             })
             .collect();
-        json!({
+        let mut preview = json!({
             "main": {
                 "serverId": main_id,
                 "name": self.member_name(&main_id),
@@ -246,7 +246,9 @@ impl Engine<'_> {
             },
             "picking": picking,
             "categories": categories,
-        })
+        });
+        super::not_seen::mark_parts(&mut preview);
+        preview
     }
 }
 
