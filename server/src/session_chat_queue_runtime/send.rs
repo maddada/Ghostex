@@ -1109,6 +1109,7 @@ async fn send_session_chat_message_locked(
     leading_note: Option<&str>,
 ) -> std::result::Result<usize, DomainStateError> {
     let started = chrono::Utc::now().timestamp_millis();
+    note_send_over_unread_answer(state, project_id, session_id, text, source);
     let sent = Box::pin(send_session_chat_message_to_agent(
         state,
         project_id,
@@ -1128,6 +1129,27 @@ async fn send_session_chat_message_locked(
         crate::joined_chat::handed_over::forget(&key, started);
     }
     sent
+}
+
+/// Before the send, because the turn it starts can report itself before the send is answered.
+fn note_send_over_unread_answer(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    source: SessionChatMessageSource,
+) {
+    let users = users_own_words(state, project_id, session_id, text, source);
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let session = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(project_id, session_id);
+    if let Ok(Some(session)) = session {
+        if let Some(seen) = crate::coordinators::note_send(&db, &session, text, users) {
+            crate::notification_feed::producer::read_event_rows(state, &seen);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -416,6 +416,14 @@ pub fn update_enters_turn_complete_attention(update: &ActivityUpdate) -> bool {
     update.entered_attention && is_turn_complete_attention(Some(&update.activity))
 }
 
+/// When the agent started the work a stored `agentActivity` is in, or ended with, in epoch ms.
+pub(crate) fn working_started_ms(activity: Option<&Value>) -> Option<i64> {
+    activity?
+        .get("workingStartedAt")
+        .and_then(Value::as_str)
+        .and_then(parse_iso_ms)
+}
+
 /// Turns a finished turn `update` is entering into the state a user's acknowledgement leaves
 /// (idle, seen), so it enters no attention: no dot, no Notifications row, sound or push. The
 /// turn's end time stays its last change. Used for a coordinator's turn that ends while its threads

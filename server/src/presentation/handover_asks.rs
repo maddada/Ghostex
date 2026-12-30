@@ -44,6 +44,7 @@ fn cache_key(session_id: &str, event_id: &str) -> String {
 
 fn read_session_reply(session: &Value) -> Option<String> {
     crate::claude_cloud::notification_text(session)
+        .or_else(|| crate::notification_feed::body::answer_before_ack(session))
         .or_else(|| crate::notification_feed::body::newest_reply_markdown(session))
 }
 
