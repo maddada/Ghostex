@@ -94,6 +94,23 @@ struct ListAnswers {
     catalog: Option<Result<Value, String>>,
 }
 
+/// Keeps what the app asked at its start (`/api/listExtensions` and the cached
+/// `/api/extensionsCatalog`), so the first visit begins with the real cards too: an installed one
+/// can be higher than the room that waits for it. Without both, or when a visit read them since,
+/// nothing changes.
+pub(crate) fn know_extensions(list: Option<Value>, catalog: Option<Value>) {
+    let (Some(list), Some(catalog)) = (list, catalog) else {
+        return;
+    };
+    if last_answer::<KnownLists>("extensions", None, "lists").is_none() {
+        // Kept as a visit keeps it, so nothing private stays.
+        BrowserState::default().receive(&mut ListAnswers {
+            list: Some(Ok(list)),
+            catalog: Some(Ok(catalog)),
+        });
+    }
+}
+
 impl BrowserState {
     /// What an earlier visit read, until this one's read answers.
     pub(crate) fn last_known() -> Self {
@@ -805,6 +822,27 @@ mod tests {
         assert!(notes.enabled());
         assert!(!notes.raw.to_string().contains("s3cret"));
         assert_eq!(notes.missing_preferences(), ["team"]);
+    }
+
+    #[gpui::test]
+    fn the_first_visit_knows_what_the_app_asked_at_its_start(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        know_extensions(list(true).ok(), None);
+        assert!(BrowserState::last_known().catalog.is_none());
+
+        know_extensions(list(true).ok(), catalog().ok());
+        let known = BrowserState::last_known();
+        let notes = known.installed_extension("notes").expect("it is known");
+        assert!(notes.enabled() && !notes.raw.to_string().contains("s3cret"));
+        assert!(!known.fresh && known.catalog.is_some());
+
+        // What a visit read since is newer.
+        answer(&host, LIST, list(false), cx);
+        answer(&host, CATALOG, catalog(), cx);
+        know_extensions(list(true).ok(), catalog().ok());
+        assert!(!is_on(&page, cx));
+        let known = BrowserState::last_known();
+        assert!(!known.installed_extension("notes").unwrap().enabled());
     }
 
     #[gpui::test]

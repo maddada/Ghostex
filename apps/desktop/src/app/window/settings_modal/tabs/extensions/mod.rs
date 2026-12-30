@@ -45,6 +45,7 @@ use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::should_show_section;
 use super::super::store::{SettingsStore, SettingsStoreEvent, post_store_message};
 use browser::BrowserState;
+pub(crate) use browser::know_extensions;
 use data::{ExtensionFilter, ViewScope, custom_views, official_agent_clis, view_scope};
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,

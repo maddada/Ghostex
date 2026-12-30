@@ -17,7 +17,8 @@
 //! link), `extensions-scope-menu` (its picker open), `extensions-arrange` (Arrange views), `extensions-delete-view` (Delete
 //! confirmation over the Configure view deep link),
 //! `extensions-select` (the type filter open), `extensions-offline` (no gxserver),
-//! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons);
+//! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons),
+//! `extensions-featured-installed` (the Community extension Staff picks shows first is installed);
 //! `accounts`,
 //! `accounts-editor` (an account's pane), `accounts-advanced` (its Advanced open),
 //! `accounts-fable-reset` (an account's pane with a Fable-only reset; `-confirm` asks to use it),
@@ -189,6 +190,29 @@ pub(super) enum Answer {
     /// Never answers (the loading states).
     Never,
     Reply(Result<Value, String>),
+}
+
+/// `extensions-featured-installed`: installs it, and gives the app what it asks at its start
+/// (`read_settings_rail` in app/updates/mod.rs), unless Settings opens before that.
+pub(super) fn prepare(state: &str, known: bool) {
+    if state != "extensions-featured-installed" {
+        return;
+    }
+    let ask = |path: &str, params: Value| match rpc(state, path, &params) {
+        Answer::Reply(answer) => answer.ok(),
+        _ => None,
+    };
+    let featured = extensions()["catalog"]["extensions"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["featured"].is_u64()))
+        .map(|entry| entry["name"].clone());
+    let installed = ask("/api/installExtension", json!({ "id": featured }));
+    if known && installed.is_some() {
+        super::super::settings_modal::tabs::extensions::know_extensions(
+            ask("/api/listExtensions", json!({})),
+            ask("/api/extensionsCatalog", json!({ "cached": true })),
+        );
+    }
 }
 
 pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
