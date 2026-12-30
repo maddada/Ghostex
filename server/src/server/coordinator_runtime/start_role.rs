@@ -50,15 +50,7 @@ pub(crate) fn start_orchestrator_role(
     // launch did (agent_model_follow.rs); the switch is read from the shared settings file.
     let followed = crate::agent_model_follow::follow_saved_pick(params, Some(family), &Map::new());
     let params = followed.as_ref().map_or(params, |(followed, _)| followed);
-    if let Some(Value::Object(mut selection)) =
-        coordinators::coordinator_model_selection(family, params)
-    {
-        selection.insert("projectId".to_string(), json!(project_id));
-        selection.insert("sessionId".to_string(), json!(session_id));
-        crate::session_chat_model_selection::enqueue_for_caller(state, &selection, true)?;
-    } else if let Some(line) = coordinators::coordinator_model_line(family, params) {
-        queue_session_chat_prompt(state, project_id, session_id, &line, true)?;
-    }
+    pick_start_model(state, project_id, session_id, family, params)?;
     let first_request = coordinators::coordinator_create_request(params)?
         .map(|request| request.first_request)
         .unwrap_or_default();
@@ -74,6 +66,26 @@ pub(crate) fn start_orchestrator_role(
         );
     }
     queue_session_chat_prompt(state, project_id, session_id, &first_message, true)
+}
+
+/// Queues the model `params` name for an orchestrator whose agent takes none on its launch line.
+pub(crate) fn pick_start_model(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    family: &str,
+    params: &Map<String, Value>,
+) -> std::result::Result<(), DomainStateError> {
+    if let Some(Value::Object(mut selection)) =
+        coordinators::coordinator_model_selection(family, params)
+    {
+        selection.insert("projectId".to_string(), json!(project_id));
+        selection.insert("sessionId".to_string(), json!(session_id));
+        crate::session_chat_model_selection::enqueue_for_caller(state, &selection, true)?;
+    } else if let Some(line) = coordinators::coordinator_model_line(family, params) {
+        queue_session_chat_prompt(state, project_id, session_id, &line, true)?;
+    }
+    Ok(())
 }
 
 /// Queues a message in a session's chat queue and tells its viewers. A `startup_send` is a new
