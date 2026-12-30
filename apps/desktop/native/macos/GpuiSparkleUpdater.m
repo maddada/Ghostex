@@ -53,6 +53,7 @@ enum {
 static const NSInteger GhostexGpuiSparkleChoiceInstall = 1;
 static BOOL gGhostexGpuiSparkleUnattended = NO;
 static BOOL gGhostexGpuiSparkleUnattendedSupported = NO;
+static BOOL gGhostexGpuiDowngradeInProgress = NO;
 static Class gGhostexGpuiSparkleStandardDriverClass = Nil;
 
 @interface NSObject (GhostexGpuiSparkleDynamicMessaging)
@@ -443,6 +444,19 @@ static Class GhostexGpuiSparkleUserDriverClass(Class standardUserDriverClass) {
   GhostexGpuiSparkleUpdateAvailableChanged(1);
 }
 
+- (BOOL)updater:(id)updater mayPerformUpdateCheck:(NSInteger)updateCheck
+          error:(NSError **)error {
+  (void)updater;
+  (void)updateCheck;
+  (void)error;
+  return !gGhostexGpuiDowngradeInProgress;
+}
+
+- (BOOL)updaterShouldRelaunchApplication:(id)updater {
+  (void)updater;
+  return !gGhostexGpuiDowngradeInProgress;
+}
+
 /*
  CDXC:Release 2026-11-17 WHY:
  Sparkle replaces this bundle once Ghostex quits; this is the last moment the running version is
@@ -452,6 +466,9 @@ static Class GhostexGpuiSparkleUserDriverClass(Class standardUserDriverClass) {
 - (void)updater:(id)updater willInstallUpdate:(id)item {
   (void)updater;
   (void)item;
+  if (gGhostexGpuiDowngradeInProgress) {
+    return;
+  }
   GhostexGpuiKeepAppBeforeUpdate();
 }
 
@@ -627,5 +644,42 @@ int32_t GhostexGpuiSparkleInstallUnattended(void) {
       result = 1;
     });
     return result;
+  }
+}
+
+/*
+ Called at DowngradeStage::PreparingInstall before Ghostex quits to swap in an
+ older version: blocks any new Sparkle check/relaunch, turns off automatic
+ downloads/checks, and dismisses any open Sparkle update window so a downloaded
+ Sparkle update cannot race with the downgrade swap on quit.
+*/
+void GhostexGpuiSparkleCancelPendingInstall(void) {
+  @autoreleasepool {
+    GhostexGpuiSparkleRunOnMain(^{
+      gGhostexGpuiDowngradeInProgress = YES;
+      gGhostexGpuiSparkleUnattended = NO;
+      id updater = gGhostexGpuiSparkleUpdater;
+      if (updater != nil) {
+        @try {
+          if ([updater respondsToSelector:@selector(setAutomaticallyChecksForUpdates:)]) {
+            [updater setValue:@(NO) forKey:@"automaticallyChecksForUpdates"];
+          }
+          if ([updater respondsToSelector:@selector(setAutomaticallyDownloadsUpdates:)]) {
+            [updater setValue:@(NO) forKey:@"automaticallyDownloadsUpdates"];
+          }
+        } @catch (NSException *exception) {
+          (void)exception;
+        }
+      }
+      id driver = gGhostexGpuiSparkleUserDriver;
+      if (driver != nil &&
+          [driver respondsToSelector:@selector(dismissUpdateInstallation)]) {
+        @try {
+          [driver performSelector:@selector(dismissUpdateInstallation)];
+        } @catch (NSException *exception) {
+          (void)exception;
+        }
+      }
+    });
   }
 }

@@ -1,4 +1,5 @@
-//! Going back to the version this computer ran before an update.
+//! Going back to the version this computer ran before an update, or choosing any of the five
+//! released versions before the current one (W1559).
 //!
 //! CDXC:Release 2026-11-17 DECISION:
 //! User, after 11.8.0 and 11.8.1 crashed on every launch for some and nobody could go back: "what
@@ -14,27 +15,35 @@
 //! cleanly. An update keeps the running app before it is replaced (keep.rs: Sparkle's
 //! will-install on macOS, the finished download on Windows, the AppImage swap on Linux). Two
 //! launches of a new version that end without a clean quit in its first day show the message
-//! (window.rs) before any window opens; Settings > Updates offers the same Go back any time.
-//! Going back (swap.rs) swaps the kept app in after Ghostex quits and starts it; the version gone
-//! back from is skipped until a newer one comes. Linux packages (deb, rpm) can't be swapped by
-//! Ghostex, so they get the one command that installs the older package; AUR, tarballs and a
-//! computer with no kept copy get the GitHub release page.
+//! (window.rs) before any window opens; Settings > Updates and What's New offer Downgrade any
+//! time (downgrade.rs). Going back (swap.rs) swaps the kept or newly verified older app in after
+//! Ghostex quits and starts it; the version gone back from is skipped until a newer one comes.
+//! Linux packages (deb, rpm, pacman cache) can't be swapped by Ghostex, so they get the one
+//! command that installs the older package after backing up data; tarballs and installs without a
+//! local package get the GitHub release page.
 //!
 //! A release that changes stored data in a way the version before can't read sets
 //! `noGoBackBelow` in release-go-back.json to its own version (ai/database-rules.md; the release
 //! check tooling/release-gpui/go-back-gate.mjs makes sure it does), and then no Go back is offered
 //! to any version below it.
-//! SEE-ALSO: keep.rs, swap.rs, window.rs, app/window/settings_modal/tabs/updates/go_back.rs.
+//! SEE-ALSO: backup.rs, downgrade.rs, keep.rs, releases.rs, swap.rs, window.rs,
+//! app/window/settings_modal/tabs/updates/go_back.rs.
 
+pub(crate) mod backup;
 pub(crate) mod downgrade;
 pub(crate) mod keep;
+pub(crate) mod releases;
 pub(crate) mod swap;
+pub(crate) mod verify_macos;
+pub(crate) mod verify_windows;
 pub(crate) mod window;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use downgrade::{DowngradeError, LaunchStory};
 
 /// The version this build is.
 pub(crate) const THIS_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
@@ -48,10 +57,15 @@ const FIRST_DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const CRASHES_BEFORE_MESSAGE: u32 = 2;
 
 const STATE_FILE: &str = "go-back.json";
+/// Written by a detached swap script if the swap rolled back after Ghostex quit; consumed once on
+/// the next launch to produce `LaunchStory::GoBackFailed`.
+const FAILED_FILE: &str = "go-back-failed.json";
 /// The kept app and what it is, in the data folder: `previous-version/app` (on macOS
 /// `previous-version/<Name>.app`) and `previous-version/kept.json`.
 const KEPT_DIR: &str = "previous-version";
 const KEPT_FILE: &str = "kept.json";
+/// Separate staging directory for downloaded older versions (never overwrites `previous-version/`).
+const STAGE_DIR: &str = "downgrade-stage";
 
 /// The release's "can't go back" mark (ai/database-rules.md).
 const RELEASE_GO_BACK: &str = include_str!("../../../../release-go-back.json");
@@ -75,6 +89,20 @@ pub(crate) struct GoBackState {
     pub(crate) skipped: Vec<String>,
     /// Set while going back, until the version gone back to starts.
     pub(crate) going_back_to: Option<String>,
+    /// The version being left when `going_back_to` is set (additive field; older versions ignore).
+    #[serde(default)]
+    pub(crate) going_back_from: Option<String>,
+}
+
+/// Written by a swap script when it restores the original version after a failed swap.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SwapFailedMarker {
+    to: String,
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    detail: String,
 }
 
 /// The kept app.
@@ -108,15 +136,15 @@ pub(crate) struct GoBackOffer {
 }
 
 static STATE_LOCK: Mutex<()> = Mutex::new(());
-static LAUNCH_STORY: OnceLock<downgrade::LaunchStory> = OnceLock::new();
+static LAUNCH_STORY: OnceLock<LaunchStory> = OnceLock::new();
 
-/// What happened at this launch, stable for the entire process lifetime.
+/// What happened at this launch, computed once by `note_launch()` and stable for the whole run.
 #[allow(dead_code)] // Wired by What's New and downgrade UI (W1550).
-pub(crate) fn launch_story() -> downgrade::LaunchStory {
+pub(crate) fn launch_story() -> LaunchStory {
     LAUNCH_STORY
         .get()
         .cloned()
-        .unwrap_or(downgrade::LaunchStory::SameVersion)
+        .unwrap_or(LaunchStory::SameVersion)
 }
 
 fn now_ms() -> i64 {
@@ -125,16 +153,34 @@ fn now_ms() -> i64 {
         .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
-fn state_path() -> PathBuf {
+pub(crate) fn state_dir() -> PathBuf {
     crate::shared_settings::ghostex_storage_paths()
         .state_dir
-        .join(STATE_FILE)
+        .clone()
+}
+
+fn state_path() -> PathBuf {
+    state_dir().join(STATE_FILE)
+}
+
+pub(crate) fn failed_marker_path() -> PathBuf {
+    state_dir().join(FAILED_FILE)
+}
+
+pub(crate) fn clear_failed_marker() {
+    let _ = std::fs::remove_file(failed_marker_path());
 }
 
 pub(crate) fn kept_dir() -> PathBuf {
     crate::shared_settings::ghostex_storage_paths()
         .data_dir
         .join(KEPT_DIR)
+}
+
+pub(crate) fn stage_dir() -> PathBuf {
+    crate::shared_settings::ghostex_storage_paths()
+        .data_dir
+        .join(STAGE_DIR)
 }
 
 pub(crate) fn read_state() -> GoBackState {
@@ -174,7 +220,8 @@ pub(crate) fn write_kept(kept: &KeptApp) {
     }
 }
 
-/// `11.8.2` as numbers; `None` for anything else.
+/// `11.8.2` as numbers (accepts optional leading `v` or prerelease suffix for legacy state);
+/// `None` for anything else.
 pub(crate) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     let mut parts = version.trim().trim_start_matches('v').split('.');
     let parsed = (
@@ -185,7 +232,24 @@ pub(crate) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(parsed)
 }
 
-fn older(a: &str, b: &str) -> bool {
+/// Strict plain stable `MAJOR.MINOR.PATCH` (ASCII digits only, no `v` prefix, no prerelease tag,
+/// no whitespace). Used everywhere a version goes into a URL, filename, or shell command.
+pub(crate) fn parse_plain_version(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.split('.');
+    let parse_part = |part: &str| -> Option<u64> {
+        (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let parsed = (
+        parse_part(parts.next()?)?,
+        parse_part(parts.next()?)?,
+        parse_part(parts.next()?)?,
+    );
+    parts.next().is_none().then_some(parsed)
+}
+
+pub(crate) fn older(a: &str, b: &str) -> bool {
     matches!((parse_version(a), parse_version(b)), (Some(a), Some(b)) if a < b)
 }
 
@@ -234,37 +298,115 @@ pub(crate) fn release_install() -> bool {
     }
 }
 
-/// Records this launch, first thing after the single-instance hand-off, and says whether the
-/// "isn't working" message should show before any window opens.
+/// Records this launch, first thing after the single-instance hand-off, caches `LaunchStory` for
+/// the run, and says whether the "isn't working" message should show before any window opens.
 pub(crate) fn note_launch() -> Option<GoBackOffer> {
     if !release_install() {
+        let _ = LAUNCH_STORY.set(LaunchStory::SameVersion);
         return None;
     }
     let now = now_ms();
-    let state = update_state(|state| record_launch(state, THIS_VERSION, now));
+    let failed = consume_failed_marker(&failed_marker_path());
+    let mut story = LaunchStory::SameVersion;
+    let state = update_state(|state| {
+        story = record_launch(state, THIS_VERSION, now, failed);
+    });
+    let _ = LAUNCH_STORY.set(story);
     crash_message_due(&state, now)
         .then(|| offer_from(&state))
         .flatten()
 }
 
-/// The bookkeeping of one launch of `version` at `now`.
-fn record_launch(state: &mut GoBackState, version: &str, now: i64) {
-    if state.version.as_deref() != Some(version) {
+fn consume_failed_marker(path: &Path) -> Option<(String, DowngradeError)> {
+    let bytes = std::fs::read(path).ok()?;
+    let _ = std::fs::remove_file(path);
+    parse_failed_marker(&bytes)
+}
+
+fn parse_failed_marker(bytes: &[u8]) -> Option<(String, DowngradeError)> {
+    let marker: SwapFailedMarker = serde_json::from_slice(bytes).ok()?;
+    if marker.to.trim().is_empty() {
+        return None;
+    }
+    let detail = if marker.detail.trim().is_empty() {
+        "Ghostex could not finish switching versions and restored the previous app.".to_string()
+    } else {
+        marker.detail
+    };
+    let error = match marker.code.as_str() {
+        "permissionDenied" => DowngradeError::PermissionDenied {
+            path: PathBuf::from(detail),
+        },
+        "diskFull" => DowngradeError::DiskFull {
+            required_bytes: 0,
+            available_bytes: 0,
+            path: PathBuf::from(detail),
+        },
+        _ => DowngradeError::SwapRollback { detail },
+    };
+    Some((marker.to, error))
+}
+
+/// The bookkeeping of one launch of `version` at `now`, returning the `LaunchStory` for this run.
+fn record_launch(
+    state: &mut GoBackState,
+    version: &str,
+    now: i64,
+    failed_swap: Option<(String, DowngradeError)>,
+) -> LaunchStory {
+    if let Some((to, error)) = failed_swap {
+        // The swap helper rolled back to this version: undo the skip we wrote before quitting so
+        // updates are left as they were.
+        state.skipped.retain(|skipped| skipped != version);
+        state.going_back_to = None;
+        state.going_back_from = None;
+        state.running = true;
+        return LaunchStory::GoBackFailed { to, error };
+    }
+
+    let story = if state.version.is_none() {
+        state.version = Some(version.to_string());
+        state.since_ms = now;
+        state.crashes = 0;
+        state.going_back_to = None;
+        state.going_back_from = None;
+        LaunchStory::FirstRun
+    } else if state.version.as_deref() != Some(version) {
         let last = state.version.take();
+        let was_going_back_here = state.going_back_to.as_deref() == Some(version);
+        let going_back_from = state.going_back_from.take();
+        let story = match &last {
+            Some(last) if was_going_back_here || older(version, last) => LaunchStory::WentBack {
+                from: going_back_from.unwrap_or_else(|| last.clone()),
+            },
+            Some(last) if older(last, version) => LaunchStory::Updated { from: last.clone() },
+            _ => LaunchStory::SameVersion,
+        };
         // An update: the version before is what going back returns to. Going back itself, or
         // installing an older copy by hand, leaves nothing to go back to.
-        state.previous_version = last
-            .filter(|last| older(last, version) && state.going_back_to.as_deref() != Some(version));
+        state.previous_version = last.filter(|last| older(last, version) && !was_going_back_here);
         state.version = Some(version.to_string());
         state.since_ms = now;
         state.crashes = 0;
         state.going_back_to = None;
         // A skipped version stays skipped only until a newer one runs.
         state.skipped.retain(|skipped| older(version, skipped));
-    } else if state.running && now - state.since_ms < FIRST_DAY_MS {
-        state.crashes = state.crashes.saturating_add(1);
-    }
+        story
+    } else {
+        if state.running && now - state.since_ms < FIRST_DAY_MS {
+            state.crashes = state.crashes.saturating_add(1);
+        }
+        // A normal relaunch of the same version clears any stale going_back_to (for example,
+        // a package-command downgrade the user decided not to run).
+        if state.going_back_to.is_some() {
+            state.skipped.retain(|skipped| skipped != version);
+            state.going_back_to = None;
+            state.going_back_from = None;
+        }
+        LaunchStory::SameVersion
+    };
     state.running = true;
+    story
 }
 
 fn crash_message_due(state: &GoBackState, now: i64) -> bool {
@@ -286,12 +428,23 @@ pub(crate) fn note_try_again() {
 }
 
 /// Going back from this version: skip it as an update and remember where to.
-pub(crate) fn note_going_back(previous: &str) {
+/// Only called at `DowngradeStage::PreparingInstall` (or crash-recovery swap start), never before.
+pub(crate) fn note_going_back(target: &str) {
     update_state(|state| {
         if !state.skipped.iter().any(|skipped| skipped == THIS_VERSION) {
             state.skipped.push(THIS_VERSION.to_string());
         }
-        state.going_back_to = Some(previous.to_string());
+        state.going_back_to = Some(target.to_string());
+        state.going_back_from = Some(THIS_VERSION.to_string());
+    });
+}
+
+/// Undoes `note_going_back` if launching the swap helper itself fails before Ghostex quits.
+pub(crate) fn revert_going_back() {
+    update_state(|state| {
+        state.skipped.retain(|skipped| skipped != THIS_VERSION);
+        state.going_back_to = None;
+        state.going_back_from = None;
     });
 }
 
@@ -358,7 +511,8 @@ fn package_command(version: &str) -> Option<String> {
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn linux_package_command(version: &str, arch: &str, root: &Path) -> Option<String> {
+pub(crate) fn linux_package_command(version: &str, arch: &str, root: &Path) -> Option<String> {
+    parse_plain_version(version)?;
     let download = format!("{RELEASES_URL}/download/v{version}");
     if root.join("var/lib/dpkg/info/ghostex.list").is_file() {
         let arch = match arch {
@@ -382,4 +536,91 @@ fn linux_package_command(version: &str, arch: &str, root: &Path) -> Option<Strin
         return Some(format!("sudo zypper install -y --oldpackage {rpm}"));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_story_tracks_first_run_update_went_back_same_and_failed_rollback() {
+        let mut state = GoBackState::default();
+        assert_eq!(
+            record_launch(&mut state, "15.0.2", 1_000, None),
+            LaunchStory::FirstRun
+        );
+        assert_eq!(state.version.as_deref(), Some("15.0.2"));
+        assert_eq!(state.previous_version, None);
+
+        // Relaunch same version cleanly.
+        state.running = false;
+        assert_eq!(
+            record_launch(&mut state, "15.0.2", 2_000, None),
+            LaunchStory::SameVersion
+        );
+
+        // Update 15.0.2 -> 15.1.0.
+        state.running = false;
+        assert_eq!(
+            record_launch(&mut state, "15.1.0", 3_000, None),
+            LaunchStory::Updated {
+                from: "15.0.2".to_string()
+            }
+        );
+        assert_eq!(state.previous_version.as_deref(), Some("15.0.2"));
+
+        // Failed swap back to 14.3.0 puts 15.1.0 back and un-skips 15.1.0.
+        state.skipped.push("15.1.0".to_string());
+        state.going_back_to = Some("14.3.0".to_string());
+        state.going_back_from = Some("15.1.0".to_string());
+        let failed = Some((
+            "14.3.0".to_string(),
+            DowngradeError::SwapRollback {
+                detail: "mv failed".to_string(),
+            },
+        ));
+        assert_eq!(
+            record_launch(&mut state, "15.1.0", 4_000, failed),
+            LaunchStory::GoBackFailed {
+                to: "14.3.0".to_string(),
+                error: DowngradeError::SwapRollback {
+                    detail: "mv failed".to_string(),
+                },
+            }
+        );
+        assert!(state.skipped.is_empty());
+        assert_eq!(state.going_back_to, None);
+
+        // Successful downgrade 15.1.0 -> 14.3.0 keeps 15.1.0 skipped!
+        state.skipped.push("15.1.0".to_string());
+        state.going_back_to = Some("14.3.0".to_string());
+        state.going_back_from = Some("15.1.0".to_string());
+        assert_eq!(
+            record_launch(&mut state, "14.3.0", 5_000, None),
+            LaunchStory::WentBack {
+                from: "15.1.0".to_string()
+            }
+        );
+        assert_eq!(state.skipped, vec!["15.1.0".to_string()]);
+        assert_eq!(state.previous_version, None);
+
+        // Updating forward to 15.1.1 clears 15.1.0 from skipped.
+        assert_eq!(
+            record_launch(&mut state, "15.1.1", 6_000, None),
+            LaunchStory::Updated {
+                from: "14.3.0".to_string()
+            }
+        );
+        assert!(state.skipped.is_empty());
+    }
+
+    #[test]
+    fn parse_plain_version_rejects_prefixes_suffixes_and_garbage() {
+        assert_eq!(parse_plain_version("15.0.2"), Some((15, 0, 2)));
+        assert_eq!(parse_plain_version("v15.0.2"), None);
+        assert_eq!(parse_plain_version("15.0.2-beta.1"), None);
+        assert_eq!(parse_plain_version("15.0.2 "), None);
+        assert_eq!(parse_plain_version("../15.0.2"), None);
+        assert_eq!(parse_plain_version("15.0"), None);
+    }
 }
