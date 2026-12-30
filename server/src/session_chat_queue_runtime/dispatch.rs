@@ -265,7 +265,10 @@ impl SessionChatQueueRuntime {
             &ready.session_id,
             &ready.prompt_id,
             &sender,
-            may_hold,
+            crate::session_chat_queue::SessionChatQueueDeliveryOptions {
+                hold_when_composer_missing: may_hold,
+                allow_paused: false,
+            },
         )
         .await;
         let mut kick_next = false;
