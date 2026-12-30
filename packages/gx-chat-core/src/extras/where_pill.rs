@@ -38,6 +38,10 @@ const RETRY_MS: f64 = 60_000.0;
 /// How soon the facts are read once more after a branch move: gxserver answers the first read with
 /// the branch at once and the lines changed it still had.
 const CATCH_UP_MS: f64 = 4_000.0;
+/// How often a look is asked again while its lines are still old. In a big repository an agent writes
+/// in, each read takes long and the next one finds the folder changed again, so without an end the
+/// app would start git for as long as the chat is on screen (GitHub #3524).
+const LOOK_REPEATS: u8 = 3;
 
 /// What the pill remembers between frames.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -60,6 +64,10 @@ pub struct WherePillState {
     pub catch_up: bool,
     /// Somebody looks at the card while a read without its counts is in flight.
     pub look: bool,
+    /// The read in flight is for somebody who looks at the card.
+    pub looked: bool,
+    /// How often this look was asked again already ([`LOOK_REPEATS`]).
+    pub look_repeats: u8,
 }
 
 /// The pill applies to this chat: a started chat over a running session, not a draft.
@@ -96,7 +104,10 @@ fn applies(state: &ChatState) -> bool {
 /// every time, as before.
 fn read(state: &mut ChatState, request_id: u64) -> Effect {
     let looked = std::mem::take(&mut state.extras.where_pill.look);
-    let params = if looked || !state.core.counts_on_look {
+    state.extras.where_pill.looked = looked;
+    let params = if looked {
+        json!({ "look": true })
+    } else if !state.core.counts_on_look {
         json!({})
     } else {
         json!({ "counts": false })
@@ -164,6 +175,16 @@ fn with_known_counts(answer: &Value, known: Option<&Value>) -> Value {
     answer
 }
 
+/// Whether the lines in the answer to a look are still the old ones, so it is asked once more: the
+/// read took gxserver too long (`fresh: false`), or it is one from before `look`, which hands out its
+/// kept lines while it reads new ones and doesn't say so (that one is asked again once).
+fn lines_still_old(answer: &Value, repeats: u8) -> bool {
+    match answer["git"]["fresh"].as_bool() {
+        Some(fresh) => !fresh && repeats < LOOK_REPEATS,
+        None => answer["git"].is_object() && repeats == 0,
+    }
+}
+
 /// An answer to the pill's read, or `None` when it was not the pill's.
 pub fn settle_rpc(
     state: &mut ChatState,
@@ -179,7 +200,12 @@ pub fn settle_rpc(
     pill.request = None;
     let delay = match outcome {
         RpcOutcome::Ok { result } => {
-            let result = with_known_counts(result, pill.data.as_ref());
+            let still_old =
+                std::mem::take(&mut pill.looked) && lines_still_old(result, pill.look_repeats);
+            let mut result = with_known_counts(result, pill.data.as_ref());
+            if let Some(git) = result.get_mut("git").and_then(Value::as_object_mut) {
+                git.remove("fresh");
+            }
             if pill.data.as_ref() != Some(&result) {
                 pill.data = Some(result);
                 state.core.request_publish();
@@ -187,6 +213,10 @@ pub fn settle_rpc(
             let catch_up = std::mem::take(&mut pill.catch_up);
             if pill.look {
                 0.0
+            } else if still_old {
+                pill.look = true;
+                pill.look_repeats += 1;
+                CATCH_UP_MS
             } else if catch_up {
                 CATCH_UP_MS
             } else {
@@ -201,7 +231,13 @@ pub fn settle_rpc(
             return Some(Vec::new());
         }
         // A read that failed keeps the facts it had and tries again later.
-        RpcOutcome::Err { .. } => RETRY_MS,
+        RpcOutcome::Err { .. } => {
+            if std::mem::take(&mut pill.looked) && pill.look_repeats < LOOK_REPEATS {
+                pill.look = true;
+                pill.look_repeats += 1;
+            }
+            RETRY_MS
+        }
     };
     state
         .core
@@ -227,6 +263,7 @@ pub fn handle(
     match action.param("do").and_then(Value::as_str) {
         Some("look") => {
             state.extras.where_pill.look = true;
+            state.extras.where_pill.look_repeats = 0;
             // One in flight is followed by one with the counts (`settle_rpc`).
             if state.extras.where_pill.request.is_some() || !applies(state) {
                 return Vec::new();
