@@ -103,10 +103,13 @@ fn run<T: DeserializeOwned>(
     if timed_out {
         let _ = child.kill();
         let _ = child.wait();
-        let _ = reader.join();
+        // Detach the stdout reader on timeout: a descendant that inherited stdout would otherwise
+        // keep the pipe open and block `.join()` past the timeout.
+        drop(reader);
         return Err("The disk scanner timed out without answering.".to_string());
     }
     let finish_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut killed = false;
     loop {
         match child.try_wait() {
             Ok(Some(_)) | Err(_) => break,
@@ -116,11 +119,16 @@ fn run<T: DeserializeOwned>(
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                killed = true;
                 break;
             }
         }
     }
-    let _ = reader.join();
+    if killed {
+        drop(reader);
+    } else {
+        let _ = reader.join();
+    }
     answer.unwrap_or_else(|| Err("The disk scanner stopped without an answer.".to_string()))
 }
 
