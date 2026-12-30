@@ -22,6 +22,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+/// The most rows a list's skeleton has (`skeleton_rows`).
+const MAX_SKELETON_ROWS: usize = 24;
+
 /// `NUMERIC_SETTINGS_DEBOUNCE_MS`.
 const NUMERIC_SETTINGS_DEBOUNCE: Duration = Duration::from_millis(180);
 /// `SETTINGS_MODAL_NAVIGATION_SCROLL_DEBOUNCE_MS`.
@@ -396,6 +399,9 @@ pub(crate) struct SettingsStore {
     /// one (not saved, tabs/cloud_boxes/service_groups.rs).
     cloud_services_on: Option<Vec<String>>,
     cloud_services_open: Option<bool>,
+    /// How many rows each list had when it was drawn last (`listRows` in `settingsModalNavigation`),
+    /// so its skeleton is as long on the first visit after a start (fields/steady.rs).
+    list_rows: std::collections::BTreeMap<String, usize>,
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
     /// `settings_page` knows when cached offscreen section heights must be remeasured.
     content_epoch: u64,
@@ -471,6 +477,7 @@ impl SettingsStore {
             extensions_tab: String::new(),
             cloud_services_on: None,
             cloud_services_open: None,
+            list_rows: Default::default(),
             content_epoch: 0,
             hotkey_category: super::rail::MOST_USED_HOTKEYS.to_string(),
             quiet_switch: false,
@@ -503,6 +510,14 @@ impl SettingsStore {
                 .map(str::to_string)
                 .collect()
         });
+        store.list_rows = store
+            .value("settingsModalNavigation")
+            .get("listRows")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(list, rows)| Some((list.clone(), rows.as_u64()? as usize)))
+            .collect();
         store.extensions_tab = store
             .value("settingsModalNavigation")
             .get("extensionsTab")
@@ -1941,7 +1956,28 @@ impl SettingsStore {
                 "on": self.cloud_services_on,
             });
         }
+        if !self.list_rows.is_empty() {
+            state["listRows"] = json!(self.list_rows);
+        }
         state
+    }
+
+    /// How many rows the skeleton of `list` gets: as many as the list had the last time, else
+    /// `guess`. At most [`MAX_SKELETON_ROWS`]: more than fits is never seen.
+    pub(crate) fn skeleton_rows(&self, list: &str, guess: usize) -> usize {
+        let rows = self.list_rows.get(list).copied().unwrap_or(guess);
+        rows.min(MAX_SKELETON_ROWS)
+    }
+
+    /// `list` has this many rows by this visit's own answer. Only the number is kept. `list` names
+    /// the page and the list, such as `accounts/list`; one of a picked computer isn't kept.
+    pub(crate) fn remember_rows(&mut self, list: &str, rows: usize, cx: &mut Context<Self>) {
+        let rows = rows.min(MAX_SKELETON_ROWS);
+        if self.list_rows.get(list) == Some(&rows) {
+            return;
+        }
+        self.list_rows.insert(list.to_string(), rows);
+        self.schedule_navigation_persist(cx);
     }
 
     /// `persistSettingsModalNavigation`: posts the debounced edit and the page/scroll memory when

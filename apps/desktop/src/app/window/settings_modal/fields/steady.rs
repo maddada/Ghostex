@@ -6,6 +6,9 @@
 //!
 //! CDXC:Settings 2026-12-29 DECISION:
 //! User, on the Agents page: "only thing for this one and other pages pls make sure if loading finishes stuff doesn't shift / i see big shift in the table here due to versions coming later". So nothing a Settings page has drawn moves when an answer arrives: its room is there from the first frame, the last known value stays until the new one replaces it in place, and what can't be measured ahead comes at the end of the page.
+//!
+//! CDXC:Settings 2026-12-30 DECISION:
+//! User, on the first visit after the app's start: "the page is completely empty, and then it jumps. I don't like that. [...] We know half the things on the page. [...] For just the part that needs loading, just show me a skeleton on them. Make sure the skeleton that you show me matches the size of the final." So a page never begins with an empty card, a lone "Reading…" or a part that is missing: headings, labels, hints and everything the app knows by itself stand from the first frame, and only what an answer brings is a [`skeleton`], in the size of the real thing. A list whose length isn't known yet has as many [`skeleton_row`]s as it had the last time (`SettingsStore::skeleton_rows`, `remember_rows`).
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SectionTracker;
@@ -14,7 +17,7 @@ use gpui::{
     InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Styled as _,
     Window, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -81,6 +84,54 @@ pub(crate) fn waiting_bar(p: &SettingsPalette, width: f32, line_height: f32) -> 
                 .rounded(px(3.0))
                 .bg(hsla(p.foreground_alpha(0.07))),
         )
+}
+
+/// A quiet block in place of a control, a value or a picture that is still to come, exactly as large
+/// as `of`, the real one with its likely content: laid out for real and never drawn, so the size is
+/// right in every width and language. Nothing can be pressed.
+pub(crate) fn skeleton(p: &SettingsPalette, of: impl IntoElement) -> Div {
+    div()
+        .relative()
+        .min_w_0()
+        .max_w_full()
+        .child(unseen(of))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .bg(hsla(p.foreground_alpha(0.07))),
+        )
+}
+
+/// A row that is still to come: as high as `row`, the real one with its likely content, with a quiet
+/// block for its icon, bars for its name and what stands under it, and one for its control. The
+/// name's width differs from row to row, so a list of them doesn't look like a table.
+pub(crate) fn skeleton_row(p: &SettingsPalette, index: usize, row: impl IntoElement) -> Div {
+    const NAMES: [f32; 4] = [132.0, 96.0, 154.0, 112.0];
+    let name = NAMES[index % NAMES.len()];
+    let block = || div().flex_shrink_0().bg(hsla(p.foreground_alpha(0.07)));
+    div().relative().w_full().child(unseen(row)).child(
+        h_flex()
+            .absolute()
+            .inset_0()
+            .items_center()
+            .gap(px(12.0))
+            .child(block().size(px(28.0)).rounded(px(MODAL_RADIUS_CONTROL)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(waiting_bar(p, name, 20.0))
+                    .child(waiting_bar(p, name + 72.0, 18.0)),
+            )
+            .child(
+                block()
+                    .w(px(64.0))
+                    .h(px(24.0))
+                    .rounded(px(MODAL_RADIUS_CONTROL)),
+            ),
+    )
 }
 
 /// An empty card with exactly the size of `card`, the real one with likely or last known content.
