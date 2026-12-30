@@ -7,6 +7,7 @@ mod reducers;
 mod settle;
 mod snapshot_out;
 mod store;
+mod waiting_rows;
 
 pub use apply::SnapshotOrigin;
 pub use loaded::LoadedPresentation;
