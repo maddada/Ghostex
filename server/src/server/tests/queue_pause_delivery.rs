@@ -1549,3 +1549,57 @@ async fn a_pause_that_came_too_late_answers_with_the_queue() {
     assert_eq!(answer["queue"][0]["state"], "sending");
     assert_eq!(answer["queue"][0]["paused"], false);
 }
+
+/// Stash (Q3826): `queueSessionChatPrompt` with `paused: true` stores the row paused immediately
+/// (even when the agent is idle), advertises `queuePaused: true` on the snapshot, and never
+/// delivers until resumed or sent explicitly.
+#[tokio::test(flavor = "multi_thread")]
+async fn stashed_message_with_paused_true_never_delivers_and_edit_keeps_images() {
+    let fixture = QueuePauseFixture::new();
+    let src_image = fixture.state.paths.app_data_dir.join("sample-shot.png");
+    std::fs::write(&src_image, b"png-bytes").unwrap();
+
+    let queued = fixture
+        .call(
+            "/api/queueSessionChatPrompt",
+            json!({
+                "text": "check screenshot later",
+                "paused": true,
+                "sendRequestId": "stash-1",
+                "imagePaths": [src_image.to_string_lossy()]
+            }),
+        )
+        .unwrap();
+    assert_eq!(queued["queuePaused"], true);
+    let prompt_id = queued["prompt"]["id"].as_str().unwrap().to_string();
+    assert_eq!(queued["queue"][0]["paused"], true);
+    assert!(fixture.snapshot().deliverable_head().is_none());
+    assert!(!fixture.goes_out(&prompt_id).await);
+
+    // Edit (`edit: true`) keeps a surviving copy of the picture outside `i/queued/<promptId>`.
+    let removed = fixture
+        .call(
+            "/api/removeSessionChatQueuedPrompt",
+            json!({ "promptId": prompt_id, "edit": true }),
+        )
+        .unwrap();
+    let returned = removed["prompt"]["imagePaths"][0]
+        .as_str()
+        .expect("returned image path");
+    assert!(
+        std::path::Path::new(returned).is_file(),
+        "kept image must exist on disk: {returned}"
+    );
+    assert_eq!(std::fs::read(returned).unwrap(), b"png-bytes");
+    assert!(
+        !fixture
+            .state
+            .paths
+            .app_data_dir
+            .join("i")
+            .join("queued")
+            .join(&prompt_id)
+            .exists(),
+        "queued copy cleaned up"
+    );
+}

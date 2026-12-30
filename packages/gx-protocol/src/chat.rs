@@ -419,6 +419,39 @@ pub struct SecretLine {
     pub at_ms: i64,
 }
 
+/// One thing a thread sent to its coordinator's Inbox (server/src/inbox_deliveries.rs), which the
+/// chat draws as a card where it arrived (gx-chat-core `transcript/inbox_deliveries.rs`). A Live
+/// page is not one: the chat has those from `resourceIndex`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InboxDelivery {
+    /// `S12` for a status, `Q61` for a question, `approval:<key>:<when>` for an approval.
+    pub id: String,
+    /// The Inbox section it went to: `pings`, `blocked`, `review`, `finished` or `suggestions`.
+    pub place: String,
+    /// What it is: `question`, `task`, `approval`, `result`, `pullRequest`, `check` or `suggestion`.
+    pub kind: String,
+    pub title: String,
+    /// The thread that sent it, by name, and its `<project>:<session>`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thread: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub thread_ref: String,
+    /// The Live page it links, whose own card stands for both.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub page_id: String,
+    /// How it ended: `picked` (one of a question's own choices), `answered`, `approved`, `merged`, `seen`, `cleared` or `withdrawn`; empty
+    /// while it waits.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outcome: String,
+    /// What the user picked or wrote.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub answer: String,
+    pub at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settled_at_ms: Option<i64>,
+}
+
 /// The Mode menu's "Claude in Chrome" switch of a Claude Code chat
 /// (retired: a current gxserver always sends it not offered;
 /// server/src/acp/claude_chrome.rs).
@@ -496,6 +529,7 @@ pub struct TurnLifecycle {
 /// | `resourceIndex` | UNCHANGED (a daemon before 2026-10-30 never writes it) |
 /// | `agentRestartedAt` | UNCHANGED (a daemon before 2026-11-24 never writes it) |
 /// | `secretLines` | UNCHANGED (a daemon before 2026-12-22 never writes it, so its chats keep the closed secret cards) |
+/// | `inboxDeliveries` | UNCHANGED (a daemon before 2026-12-30 never writes it) |
 /// | `quotePills` | UNCHANGED (a daemon before 2026-11-28 never writes it, so its chats start without) |
 ///
 /// Payload shapes are kept loose (`Value`) until the native chat needs each one typed; every one
@@ -661,6 +695,10 @@ pub struct ChatSideState {
     /// secret cards (`secretRequests`) instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_lines: Option<Vec<SecretLine>>,
+    /// What the chat's threads sent to its Inbox, oldest first. Absent means unchanged; an older
+    /// gxserver never sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_deliveries: Option<Vec<InboxDelivery>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired_async_question_ids: Option<Vec<String>>,
     /// The question forms and pages the user put off "For later" (form or page ids,
@@ -690,6 +728,12 @@ pub struct ChatSideState {
     /// keep plain quotes. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_pills: Option<bool>,
+    /// True when this gxserver honours `paused: true` on `queueSessionChatPrompt` (so Stash can
+    /// queue a message already paused even while the agent is idle) and keeps a queued row's
+    /// pictures when `removeSessionChatQueuedPrompt` runs with `edit: true`. Older gxservers never
+    /// write it. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_paused: Option<bool>,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
