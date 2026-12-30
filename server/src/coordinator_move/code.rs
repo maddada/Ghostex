@@ -76,6 +76,8 @@ pub(super) struct Here {
     pub(super) made: bool,
     /// And its branch.
     pub(super) new_branch: bool,
+    /// Why the folder it left here once doesn't go on, when this is a new one instead.
+    pub(super) instead: String,
 }
 
 impl Here {
@@ -777,7 +779,7 @@ impl Change {
     }
 
     /// Takes back what `write` did, however far it came. A file that holds anything else than what it
-    /// wrote was changed by someone meanwhile, and stays.
+    /// wrote was changed by someone meanwhile, or is half written: it stays, and the error names it.
     fn take_back(&self, folder: &Path) -> std::result::Result<(), String> {
         let index = Index::copy_of(folder)?;
         index.git(folder, &["read-tree", &self.after], b"")?;
@@ -805,7 +807,22 @@ impl Change {
             .collect();
         git(folder, &["read-tree", &self.before])?;
         let args = ["checkout-index", "-f", "-q", "-z", "--stdin"];
-        git_writes_named(folder, &args, &written).map(|_| ())
+        git_writes_named(folder, &args, &written)?;
+
+        let _ = git(folder, &["update-index", "-q", "--refresh"]);
+        let differ = git(folder, &["diff-files", "--name-only", "-z"])?;
+        let was = |name: &&str| self.other.iter().chain(&self.gone).any(|it| it == name);
+        let new = self.added.iter().map(String::as_str);
+        let new = new.filter(|name| std::fs::symlink_metadata(folder.join(name)).is_ok());
+        let other: Vec<&str> = parts(&differ).filter(was).chain(new).collect();
+        match other.is_empty() {
+            true => Ok(()),
+            false => Err(format!(
+                "{} hold something else now, and what they held is in the commit {}",
+                other.join(", "),
+                self.before
+            )),
+        }
     }
 }
 
@@ -824,7 +841,7 @@ pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, 
     let name = name_of(&folder);
     let head = git(&folder, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     if git(&folder, &["symbolic-ref", "-q", "--short", "HEAD"])? != here.branch {
-        return Err(format!("{name} is on another branch there"));
+        return Err(format!("{name} is on another branch here"));
     }
     let tree = tree_now(&folder)?;
     let mut now = Here {
@@ -837,11 +854,11 @@ pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, 
         return Ok(now);
     }
     if head != here.head || tree != here.tree {
-        return Err(format!("{name} was changed there"));
+        return Err(format!("{name} was changed here since"));
     }
     let change = Change::between(&folder, &here.kept, &place.kept)?;
     if let Some(file) = change.in_its_way(&folder)? {
-        return Err(format!("{name} has a {file} of its own there"));
+        return Err(format!("{name} has a {file} of its own here"));
     }
     let brought = change.write(&folder).and_then(|()| {
         // Two names that differ only in capitals are one file on a Mac and on Windows.
@@ -866,13 +883,13 @@ pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, 
             Ok(now)
         }
         Err(error) => {
-            let back = change
-                .take_back(&folder)
-                .and_then(|()| git(&folder, &["update-ref", "HEAD", &head]))
-                .and_then(|_| at_its_commit(&folder));
+            // The branch goes back also when a file didn't.
+            let files = change.take_back(&folder);
+            let branch = git(&folder, &["update-ref", "HEAD", &head]);
+            let back = files.and(branch.map(|_| ())).and(at_its_commit(&folder));
             Err(match back {
                 Ok(()) => error,
-                Err(why) => format!("{error}, and {name} couldn't be put back: {why}"),
+                Err(why) => format!("{error}, and not all of {name} could be put back: {why}"),
             })
         }
     }

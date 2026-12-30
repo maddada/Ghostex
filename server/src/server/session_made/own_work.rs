@@ -423,7 +423,9 @@ impl<'a> Reading<'a> {
         self.committed |= commits;
         let writes = commits
             || (does
-                && (WRITES.iter().any(|mark| line.contains(mark)) || git_does(&text, CHANGES)));
+                && (WRITES.iter().any(|mark| line.contains(mark))
+                    || git_does(&text, CHANGES)
+                    || shell_writes(&text, |file| self.worktrees.any(file))));
         let found = self.worktrees.found(&text);
         let found = found.map(|(_, folder)| folder.to_path_buf());
         match writes {
@@ -547,6 +549,34 @@ fn git_does(text: &str, verbs: &[&str]) -> bool {
         }
     }
     false
+}
+
+/// Whether a command in `text` copies or writes to a file that `is_its` knows, or to one by its name
+/// alone after going into a folder: `cp a /x/shop/b`, `cd /x/shop && echo hi > a`.
+fn shell_writes(text: &str, is_its: impl Fn(&str) -> bool) -> bool {
+    let goes_in = text.contains("cd ");
+    let ends = |c: char| c.is_whitespace() || ";&|\"')".contains(c);
+    let is_target = |file: &str| match file.chars().next() {
+        Some('/' | '~' | '$') => is_its(file),
+        Some(c) if c.is_alphanumeric() || matches!(c, '.' | '_') => goes_in || is_its(file),
+        _ => false,
+    };
+    let into = text.match_indices('>').any(|(at, _)| {
+        // `->`, `=>`, `<br>` and `2>` write nothing of its own.
+        if text[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "-=/<>&".contains(c)) {
+            return false;
+        }
+        let rest = text[at + 1..].trim_start_matches('>');
+        let rest = rest.trim_start_matches([' ', '"', '\'']);
+        is_target(rest.split(ends).next().unwrap_or_default())
+    });
+    let commands = text.split([';', '&', '|', '\n', '(', ')', '"']);
+    into || commands.map(str::split_whitespace).any(|mut words| {
+        words.any(|word| matches!(word, "cp" | "rsync" | "install"))
+            && words
+                .last()
+                .is_some_and(|last| is_target(last.trim_matches(['\'', '"'])))
+    })
 }
 
 #[cfg(test)]

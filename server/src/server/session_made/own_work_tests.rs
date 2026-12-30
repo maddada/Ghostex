@@ -107,6 +107,30 @@ fn a_brief_names_a_folder_and_a_command_writes_in_it() {
 }
 
 #[test]
+fn a_copy_or_a_redirect_into_the_folder_writes_there() {
+    let writes = |text: &str| shell_writes(text, |file| file.contains("shop-door"));
+    for text in [
+        "cp notes.txt /x/shop-door/notes.txt",
+        "cd /x/shop-door && echo hi > new.txt",
+        "cd /x/shop-door && cp ../a.txt b.txt; ls",
+        "echo hi >> '/x/shop-door/new.txt'",
+        "rsync -a src/ /x/shop-door/src",
+    ] {
+        assert!(writes(text), "{text}");
+    }
+    for text in [
+        "cp /x/shop-door/notes.txt /tmp/notes.txt",
+        "cd /x/shop-door && cargo test 2>&1 | tail",
+        "cd /x/shop-door && ls > /tmp/list 2>/dev/null",
+        "git -C /x/shop-door log > list.txt",
+        "cd /x/shop-door shows a -> b and <b>x</b>",
+        "cat /x/shop-door/a.txt",
+    ] {
+        assert!(!writes(text), "{text}");
+    }
+}
+
+#[test]
 fn what_the_agents_program_notes_says_nothing_of_the_worker() {
     // Claude Code writes the folder's git status into every conversation.
     let status = json!({

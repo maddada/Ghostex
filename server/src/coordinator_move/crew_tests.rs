@@ -24,6 +24,7 @@ fn news<'a>(stopped: &'a Stopped, branch: &'a str, left: Vec<String>) -> News<'a
             here: "/new/shop-door",
             branch,
             branch_there: "fix/door",
+            instead: "",
         }],
         left,
         stopped,
@@ -57,9 +58,14 @@ fn a_worker_with_nothing_to_do_is_not_started() {
     let news = news(&idle, "fix/door-from-laptop", Vec::new());
     assert_eq!(news.message(), None);
     // It reads this with its next message.
-    assert!(news
-        .place()
-        .contains("because fix/door was changed here since"));
+    assert!(news.place().contains("fix/door is here already"));
+    let mut news = news;
+    news.folders[0].instead = "shop-door was changed here since";
+    let told = news.place();
+    assert!(
+        told.contains("a new folder: shop-door was changed here since)"),
+        "{told}"
+    );
     assert!(!news.place().contains("didn't come along"));
     // One that waited for its command only is started: no notice of it would come any more.
     assert!(stopped(false, &[("npm run dev", false)]).goes_on());

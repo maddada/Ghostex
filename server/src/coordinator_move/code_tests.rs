@@ -468,3 +468,24 @@ fn commits_that_are_only_here_are_counted() {
     run_git(&two.old, &["push", "-q", "origin", "main"]);
     assert_eq!(count(&[]), 0);
 }
+
+#[test]
+fn a_file_that_could_not_be_put_back_is_named() {
+    let two = Two::new();
+    let folder = two.work();
+    run_git(&folder, &["add", "-A"]);
+    run_git(&folder, &["commit", "-q", "-m", "Before"]);
+    let before = run_git(&folder, &["rev-parse", "HEAD"]);
+    write(&folder, "door.txt", "after\n");
+    write(&folder, "lamp.txt", "after\n");
+    run_git(&folder, &["add", "-A"]);
+    run_git(&folder, &["commit", "-q", "-m", "After"]);
+    let after = run_git(&folder, &["rev-parse", "HEAD"]);
+    let change = Change::between(&folder, &before, &after).expect("compared");
+    // Half written on a full disk.
+    write(&folder, "door.txt", "aft");
+    let why = change.take_back(&folder).expect_err("one is left");
+    assert!(why.contains("door.txt") && why.contains(&before), "{why}");
+    assert!(!why.contains("lamp.txt"), "{why}");
+    assert!(!folder.join("lamp.txt").exists());
+}

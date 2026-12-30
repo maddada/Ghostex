@@ -120,6 +120,8 @@ pub(super) struct Folder<'a> {
     pub(super) here: &'a str,
     pub(super) branch: &'a str,
     pub(super) branch_there: &'a str,
+    /// Why it isn't the folder it left here once (`Here::instead`).
+    pub(super) instead: &'a str,
 }
 
 /// What a worker needs to know where it goes on.
@@ -142,13 +144,12 @@ impl News<'_> {
             self.works_in
         );
         for folder in &self.folders {
-            let branch = match folder.branch == folder.branch_there {
-                true => format!("branch {}", folder.branch),
-                false => format!(
-                    "branch {}, because {} was changed here since",
-                    folder.branch, folder.branch_there
-                ),
-            };
+            let mut branch = format!("branch {}", folder.branch);
+            if !folder.instead.is_empty() {
+                branch.push_str(&format!(", a new folder: {}", folder.instead));
+            } else if folder.branch != folder.branch_there {
+                branch.push_str(&format!(", {} is here already", folder.branch_there));
+            }
             text.push_str(&format!(
                 "\n- {} is {} here ({branch}).",
                 folder.there, folder.here
@@ -468,6 +469,7 @@ pub(super) fn give_up(db: &Connection, coordinator: &Key) -> Result<()> {
                     && row.other.session_id == worker.1
             })
         };
+        let seen_ms = crew.seen_ms;
         let late: Vec<Key> = (crew.coming())
             .map(|it| (it.project_id.clone(), it.session_id.clone()))
             .filter(|worker| !set_off(worker))
@@ -476,7 +478,11 @@ pub(super) fn give_up(db: &Connection, coordinator: &Key) -> Result<()> {
             let why = Became::Stayed("its move broke off and wasn't finished in time");
             settle(step, coordinator, &crew.server_id, &worker, why)?;
         }
-        Ok(())
+        // No app was heard of by this: for one that is still under way, nobody waits longer.
+        match read(step, coordinator)? {
+            Some(crew) => write(step, coordinator, &Crew { seen_ms, ..crew }),
+            None => Ok(()),
+        }
     })
 }
 

@@ -324,7 +324,14 @@ fn make_folders(state: &AppState, db: &Connection, row: &Move, load: &Load) -> R
             Some(was) if Path::new(&was.path).is_dir() => crew_leaving::known(db, &was.path)?.left,
             _ => None,
         };
-        let on = left.and_then(|left| Some((code::bring_to(&left, place).ok()?, left)));
+        let mut instead = String::new();
+        let on = left.and_then(|left| match code::bring_to(&left, place) {
+            Ok(now) => Some((now, left)),
+            Err(why) => {
+                instead = why;
+                None
+            }
+        });
         let (now, before) = match on {
             Some((now, before)) => (now, Some(before)),
             None => {
@@ -335,6 +342,7 @@ fn make_folders(state: &AppState, db: &Connection, row: &Move, load: &Load) -> R
         };
         let now = Here {
             there: place.path.clone(),
+            instead,
             ..now
         };
         all.push(Made {
@@ -428,6 +436,7 @@ fn news<'a>(load: &'a Load, folders: &'a [Here], works_in: &'a str) -> News<'a> 
         here: &here.path,
         branch: &here.branch,
         branch_there: &place.branch,
+        instead: &here.instead,
     });
     News {
         from: &load.chat.from_name,
