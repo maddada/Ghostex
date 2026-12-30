@@ -79,6 +79,8 @@ pub(crate) struct SearchState {
     pub(crate) previewed: BTreeSet<String>,
     /// Losing a chosen result is not the deliberate advance after Cmd+Enter.
     pub(crate) lost_choice: bool,
+    /// An ID match led this list, so "more" counts only its hidden chats, also once the match is gone.
+    ids_led: bool,
     /// The rows the user is moving over, which later answers must not move.
     held: Option<Vec<(String, Vec<String>)>>,
     pub(crate) preview: PreviewState,
@@ -102,6 +104,7 @@ impl SearchState {
         self.lost_choice = false;
         self.exact.clear();
         self.previewed.clear();
+        self.ids_led = false;
         self.held = None;
     }
 
@@ -146,25 +149,18 @@ impl SearchState {
     pub(crate) fn arrange(
         &mut self,
         groups: Vec<(QuickAccessGroup, usize)>,
-        had_ids: bool,
     ) -> Vec<QuickAccessGroup> {
         let chats = groups.iter().find(|(g, _)| g.key == "chats");
         let total = chats.map_or(0, |(g, cap)| g.rows.len().min(*cap) + g.more as usize);
-        if let (Some(held), Some((names, _))) = (&mut self.held, chats) {
-            if had_ids && self.exact.is_empty() {
-                // Reset only the ordering of chats. A promoted title can still match by name.
-                for (group, keys) in held.iter_mut() {
-                    if group.strip_suffix(LATE).unwrap_or(group) == "chats" {
-                        keys.sort_by_cached_key(|key| {
-                            names.rows.iter().position(|row| row.key() == key)
-                        });
-                    }
-                }
-            } else if !self.exact.is_empty() {
+        if let (Some(held), Some(_)) = (&mut self.held, chats) {
+            if !self.exact.is_empty() {
                 for (_, keys) in held.iter_mut() {
                     keys.retain(|key| !self.exact.contains(key));
                 }
-                if let Some((_, keys)) = held.iter_mut().find(|(k, _)| k == "chats") {
+                if let Some((_, keys)) = held
+                    .iter_mut()
+                    .find(|(k, _)| k.strip_suffix(LATE).unwrap_or(k) == "chats")
+                {
                     keys.splice(..0, self.exact.iter().cloned());
                 } else {
                     held.push(("chats".into(), self.exact.clone()));
@@ -191,8 +187,9 @@ impl SearchState {
                 Arc::make_mut(&mut self.id_hits).insert(key.clone());
             }
         }
+        self.ids_led = !self.exact.is_empty() || self.held.is_some() && self.ids_led;
         if let Some(held) = self.held.take() {
-            if !self.exact.is_empty() || !self.previewed.is_empty() {
+            if self.ids_led || !self.previewed.is_empty() {
                 let mut chats = arranged
                     .iter_mut()
                     .filter(|g| g.key.strip_suffix(LATE).unwrap_or(&g.key) == "chats");

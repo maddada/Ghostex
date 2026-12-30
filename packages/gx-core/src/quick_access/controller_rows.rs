@@ -684,7 +684,7 @@ impl QuickAccessController {
             | QuickAccessTab::Inbox
             | QuickAccessTab::Settings => {
                 let found = self.found_groups(context, armed.as_deref());
-                self.search.arrange(found, had_ids)
+                self.search.arrange(found)
             }
         };
         self.search.note_shown(&groups);
