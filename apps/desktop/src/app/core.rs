@@ -340,6 +340,10 @@ pub struct GhostexGpuiApp {
     /// free text; the sidebar page used to keep its own copy (`sidebar-page-frozen/metadata.ts`
     /// `connections`) and the store's list carried it from that publish until M4d part 2 step 3.
     pub(crate) remote_machine_status_messages: HashMap<String, String>,
+    /// The computers whose update waits for its question, the one asked about now first (remote_conn/app_update_question.rs).
+    pub(crate) remote_update_questions: std::collections::VecDeque<
+        crate::app::remote_conn::app_update_question::RemoteUpdateQuestion,
+    >,
     pub(crate) remote_gxserver_connections: HashMap<String, GpuiRemoteGxserverConnection>,
     pub(crate) remote_browser: crate::app::remote_browser::RemoteBrowserRuntime,
     pub(crate) remote_gxserver_connect_generations: HashMap<String, u64>,

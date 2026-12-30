@@ -13,6 +13,7 @@ use crate::app::helpers::remote::ide_open::*;
 use crate::app::helpers::remote::tunnel_and_auth::*;
 use crate::app::helpers::remote::types::*;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::app::window::update_available_modal::EndingSessions;
 use crate::prelude::*;
 use crate::{GhostexGpuiApp, shared_settings};
 
@@ -36,6 +37,17 @@ pub(crate) struct RemoteAppUpdate {
     /// An install is being followed through the restart.
     pub(crate) following: bool,
     refreshed_at: Option<Instant>,
+}
+
+/// What follows a request that was answered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AfterRequest {
+    Nothing,
+    /// The check or the install is followed until it is over.
+    Follow,
+    /// The install, once the user knows what it ends; with what they were already told
+    /// (app_update_question.rs).
+    AskThenInstall(EndingSessions),
 }
 
 /// Every workspace window and the Settings window read the same machines.
@@ -274,7 +286,7 @@ impl GhostexGpuiApp {
             machine_id,
             "/api/appUpdateStatus",
             json!({}),
-            false,
+            AfterRequest::Nothing,
             cx,
         );
     }
@@ -383,30 +395,26 @@ impl GhostexGpuiApp {
                 machine_id,
                 "/api/appUpdateStatus",
                 json!({}),
-                false,
+                AfterRequest::Nothing,
                 cx,
             ),
             Some("check") => self.run_remote_app_update_request(
                 machine_id,
                 "/api/appUpdateCheck",
                 json!({}),
-                true,
+                AfterRequest::Follow,
                 cx,
             ),
-            Some("install") => self.run_remote_app_update_request(
-                machine_id,
-                "/api/appUpdateInstall",
-                json!({}),
-                true,
-                cx,
-            ),
+            Some("install") => {
+                self.start_remote_app_update(machine_id, EndingSessions::None, cx);
+            }
             Some("setAuto") => {
                 let enabled = command.get("enabled").and_then(Value::as_bool) == Some(true);
                 self.run_remote_app_update_request(
                     machine_id,
                     "/api/appUpdateSetAuto",
                     json!({ "enabled": enabled }),
-                    false,
+                    AfterRequest::Nothing,
                     cx,
                 )
             }
@@ -414,12 +422,12 @@ impl GhostexGpuiApp {
         }
     }
 
-    fn run_remote_app_update_request(
+    pub(super) fn run_remote_app_update_request(
         &mut self,
         machine_id: String,
         path: &'static str,
         params: Value,
-        follow: bool,
+        after: AfterRequest,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
@@ -437,7 +445,8 @@ impl GhostexGpuiApp {
             let result = background
                 .spawn(async move { remote_app_update_request(&target, path, &params) })
                 .await;
-            let follow = follow && result.is_ok();
+            let answered = result.is_ok();
+            let follow = answered && after == AfterRequest::Follow;
             with_updates(|updates| {
                 let entry = updates.entry(machine_id.clone()).or_default();
                 entry.busy = false;
@@ -462,6 +471,8 @@ impl GhostexGpuiApp {
                 this.publish_remote_app_update(&machine_id, cx);
                 if follow {
                     this.follow_remote_app_update(machine_id, path == "/api/appUpdateInstall", cx);
+                } else if let (AfterRequest::AskThenInstall(said), true) = (after, answered) {
+                    this.ask_then_install_remote_app_update(machine_id, said, cx);
                 }
             });
         })

@@ -703,6 +703,10 @@ impl GhostexGpuiApp {
             self.put_message_box_after_setup(cx);
         }
         #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::RemoteUpdateConfirm {
+            self.remote_update_question_closed(cx);
+        }
+        #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::MainComputer {
             self.main_card_closed(cx);
         }
@@ -791,6 +795,11 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::MainComputer {
             self.main_card_covered();
+        }
+        // Another dialog in its place is a Cancel for every computer that waits to be asked about.
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::RemoteUpdateConfirm {
+            self.remote_update_questions.clear();
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::Downgrade {

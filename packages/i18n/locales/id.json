@@ -13087,5 +13087,9 @@
  "Auto-update waits until you're away; idle agents end.": "Pembaruan otomatis menunggu hingga Anda pergi; agen yang diam akan berhenti.",
  "Downloaded; waits until you're away. Idle agents end.": "Diunduh; menunggu hingga Anda pergi. Agen yang diam akan berhenti.",
  "Installs Ghostex updates while you're away, nothing is working, and no terminal is open. Idle agents end, your chats stay.": "Memasang pembaruan Ghostex saat Anda pergi, tidak ada yang sedang bekerja, dan tidak ada terminal yang terbuka. Agen yang diam berhenti, obrolan Anda tetap ada.",
- "Installs Ghostex updates on that computer by itself while you're away, nothing is working, and no terminal is open there. Idle agents end, their chats stay.": "Memasang pembaruan Ghostex di komputer itu secara otomatis saat Anda pergi, tidak ada yang sedang bekerja, dan tidak ada terminal yang terbuka di sana. Agen yang diam berhenti, obrolannya tetap ada."
+ "Installs Ghostex updates on that computer by itself while you're away, nothing is working, and no terminal is open there. Idle agents end, their chats stay.": "Memasang pembaruan Ghostex di komputer itu secara otomatis saat Anda pergi, tidak ada yang sedang bekerja, dan tidak ada terminal yang terbuka di sana. Agen yang diam berhenti, obrolannya tetap ada.",
+ "Update {name}?": "Perbarui {name}?",
+ "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "1 terminal atau agen sedang berjalan di sana. Pembaruan menghentikannya. Chat, proyek, dan pengaturan Anda tetap ada.",
+ "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "{count} terminal dan agen sedang berjalan di sana. Pembaruan menghentikan semuanya. Chat, proyek, dan pengaturan Anda tetap ada.",
+ "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "Terminal dan agen yang berjalan di sana berhenti saat pembaruan. Chat, proyek, dan pengaturan Anda tetap ada."
 }
