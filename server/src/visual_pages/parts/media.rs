@@ -46,6 +46,8 @@ pub(super) struct Picture {
     /// A small preview, inside the page.
     pub(super) small: Option<String>,
     pub(super) size: Option<(u32, u32)>,
+    /// `jpg`, for a picture kept beside the page.
+    pub(super) kind: Option<String>,
 }
 
 impl Picture {
@@ -57,9 +59,11 @@ impl Picture {
             .unwrap_or_default();
         // Asked for this way, so the app's picture viewer may copy it (videos/files.rs answers it).
         let own = if is_video_route(&self.src) {
-            " crossorigin=\"anonymous\""
+            // The kind is what the phone names a saved picture by; the address says nothing of it.
+            let kind = self.kind.as_deref().unwrap_or("png");
+            format!(" crossorigin=\"anonymous\" data-gx-kind=\"{}\"", attr(kind))
         } else {
-            ""
+            String::new()
         };
         format!(
             "<img src=\"{}\" alt=\"{}\"{size}{own} loading=\"lazy\" decoding=\"async\">",
@@ -146,8 +150,8 @@ impl<'a> Taking<'a> {
         if bytes.len() <= INSIDE_BYTES || !outside {
             return Ok(Picture {
                 src: data_uri(mime, &bytes),
-                small: None,
                 size,
+                ..Picture::default()
             });
         }
         Ok(Picture {
@@ -156,6 +160,7 @@ impl<'a> Taking<'a> {
                 .as_ref()
                 .and_then(|picture| smaller(picture, SMALL_SIDE)),
             size,
+            kind: Some(mime.trim_start_matches("image/").replace("jpeg", "jpg")),
         })
     }
 }
@@ -235,6 +240,7 @@ impl Media for Taking<'_> {
                     "small": picture.small,
                     "width": picture.size.map(|size| size.0),
                     "height": picture.size.map(|size| size.1),
+                    "kind": picture.kind,
                 }),
             );
             picture
@@ -337,6 +343,7 @@ impl Media for Kept<'_> {
                 .to_string(),
             small: kept["small"].as_str().map(str::to_string),
             size: side("width").zip(side("height")),
+            kind: kept["kind"].as_str().map(str::to_string),
         })
     }
 

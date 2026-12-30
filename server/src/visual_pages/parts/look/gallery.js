@@ -13,5 +13,8 @@ g._draw=draw;pick.onclick=function(){var b=small[at];if("picked" in b.dataset)de
 every.onclick=function(){if("all" in g.dataset){delete g.dataset.all;go(at,"instant")}else g.dataset.all="";show(at)};
 p.onclick=function(){go(at-1)};n.onclick=function(){go(at+1)};t.tabIndex=0;t.setAttribute("role","group");t.setAttribute("aria-label","Pictures, use the arrow keys");t.addEventListener("keydown",function(e){var d=e.key==="ArrowRight"?1:e.key==="ArrowLeft"?-1:0;if(d){e.preventDefault();go(at+d)}});
 var w=0;t.addEventListener("scroll",function(){cancelAnimationFrame(w);w=requestAnimationFrame(function(){if(!t.clientWidth)return;var i=Math.round(t.scrollLeft/t.clientWidth);if(i!==at&&figs[i])show(i)})},{passive:true});show(0)}
+/* Once the reader is near a gallery, its pictures come one after another, so the next swipe finds them there. */
+function fetchAll(g){var left=[].slice.call(g.querySelectorAll("img[loading=lazy]")).filter(function(i){return i.closest(".gx-gallery-track")});(function next(){var i=left.shift();if(!i)return;if(i.complete)return next();i.onload=i.onerror=function(){i.onload=i.onerror=null;next()};i.loading="eager"})()}
+if(window.IntersectionObserver){var near=new IntersectionObserver(function(e){e.forEach(function(x){if(x.isIntersecting){near.unobserve(x.target);fetchAll(x.target)}})},{rootMargin:"300px"});[].slice.call(document.querySelectorAll(".gx-gallery")).forEach(function(g){near.observe(g)})}
 window.gxGallery={start:function(){[].slice.call(document.querySelectorAll(".gx-gallery")).forEach(start)}};window.gxGallery.start();
 })();
