@@ -183,6 +183,12 @@ impl NativeChatView {
             return false;
         }
         self.show_inbox(cx);
+        // The rows its keys go over are the pings.
+        let pings = &self.snapshot["workDock"]["pings"];
+        let open = pings["folded"] != true;
+        if pings.is_object() && !self.effective_dock_section_open("pings", open) {
+            self.press_dock_section("pings", false, cx);
+        }
         let handle = self
             .board
             .inbox_focus_handle

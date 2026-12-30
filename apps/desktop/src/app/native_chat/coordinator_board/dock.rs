@@ -37,6 +37,10 @@ impl NativeChatView {
             && fits
             && (self.board_value().is_some() || self.awaits_first_document())
             && self.maximized_window.is_none();
+        if !docked {
+            // Its edge is not drawn any more, so nothing would hear the end of a drag.
+            self.board.width_drag = None;
+        }
         if self.board.docked != docked {
             self.board.docked = docked;
             // The Inbox goes to the other place, where no pointer holds it yet (inbox_hold.rs).
@@ -169,6 +173,16 @@ impl NativeChatView {
                 (self.board.inbox_focus_handle.as_ref()).filter(|_| self.inbox_in_panel()),
                 |column, handle| column.track_focus(handle),
             )
+            // The column stands beside the chat's own element, whose keys (`composer_key_down`) never
+            // hear the ones pressed in here.
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let on_rows = (this.board.inbox_focus_handle.as_ref())
+                    .is_some_and(|handle| handle.is_focused(window));
+                if on_rows && this.inbox_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
             .when_some(crate::app::helpers::art_reading_wash(), |column, wash| {
                 column.bg(wash)
             })
@@ -487,6 +501,8 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let columns = place == BoardPlace::Columns;
+        // A narrow docked panel's top row has room for the icon alone (width.rs).
+        let worded = place != BoardPlace::Docked || self.board_width() >= 350.0;
         let (switch_label, switch_icon, switch_to) = if columns {
             (
                 "Show as a list beside the chat",
@@ -528,7 +544,9 @@ impl NativeChatView {
                     .size(px(13.0 * s))
                     .text_color(p.muted),
             )
-            .child(if columns { "List" } else { "Columns" })
+            .when(worded, |switch| {
+                switch.child(if columns { "List" } else { "Columns" })
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.switch_board_view(switch_to, window, cx);

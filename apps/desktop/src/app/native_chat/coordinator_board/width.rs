@@ -53,9 +53,14 @@ fn remember(width: f32) {
     }
 }
 
-/// What a pane `pane` wide shows of a panel that wants `wanted` (unscaled, both).
+/// What a pane `pane` wide shows of a panel that wants `wanted` (unscaled, both; `pane` is 0
+/// before its first paint).
 fn shown(wanted: f32, pane: f32) -> f32 {
-    let most = (pane - CHAT_KEEPS).max(MIN_WIDTH);
+    let most = if pane > 0.0 {
+        (pane - CHAT_KEEPS).max(MIN_WIDTH)
+    } else {
+        f32::INFINITY
+    };
     wanted.clamp(MIN_WIDTH, most)
 }
 
@@ -99,20 +104,24 @@ impl NativeChatView {
             }
             None => remembered().unwrap_or(BOARD_WIDTH),
         };
-        let pane = self.session_details_pane_bounds().get().size.width.as_f32() / p.scale;
-        self.board.width = if pane > 0.0 {
-            shown(wanted, pane)
-        } else {
-            wanted
-        };
+        self.board.width = self.width_shown(wanted, p.scale);
     }
 
-    fn end_width_drag(&mut self, cx: &mut Context<Self>) {
+    fn width_shown(&self, wanted: f32, scale: f32) -> f32 {
+        let pane = self.session_details_pane_bounds().get().size.width.as_f32();
+        shown(wanted, pane / scale)
+    }
+
+    /// Saves where the drag got to, which no frame may have drawn yet.
+    fn end_width_drag(&mut self, scale: f32, cx: &mut Context<Self>) {
         let Some(drag) = self.board.width_drag.take() else {
             return;
         };
-        if (self.board_width() - drag.before).abs() >= 1.0 {
-            remember(self.board_width());
+        let width = self.width_shown(drag.width, scale);
+        self.board.width = width;
+        self.board.motion.reset();
+        if (width - drag.before).abs() >= 1.0 {
+            remember(width);
         }
         cx.notify();
     }
@@ -178,7 +187,7 @@ impl NativeChatView {
                             }
                             let _ = chat.update(cx, |chat, cx| {
                                 if !event.dragging() {
-                                    chat.end_width_drag(cx);
+                                    chat.end_width_drag(s, cx);
                                 } else if let Some(drag) = chat.board.width_drag.as_mut() {
                                     let moved = (drag.from - event.position.x).as_f32() / s;
                                     drag.width = drag.before + moved;
@@ -186,9 +195,9 @@ impl NativeChatView {
                                 }
                             });
                         });
-                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                            if phase.capture() {
-                                let _ = done.update(cx, |chat, cx| chat.end_width_drag(cx));
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase.capture() && event.button == MouseButton::Left {
+                                let _ = done.update(cx, |chat, cx| chat.end_width_drag(s, cx));
                             }
                         });
                     },
@@ -211,5 +220,7 @@ mod tests {
         assert_eq!(shown(120.0, 1400.0), MIN_WIDTH);
         // Never wider than the chat can spare, and never a clamp whose ends cross.
         assert_eq!(shown(560.0, 500.0), MIN_WIDTH);
+        // Before the pane's first paint.
+        assert_eq!(shown(560.0, 0.0), 560.0);
     }
 }

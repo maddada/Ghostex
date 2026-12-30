@@ -230,6 +230,7 @@ impl DockLists {
             .filter(|(_, row)| row["needs"] == true && row["opened"] != true)
             .count();
         let any_ping = !live.is_empty();
+        let any_unread = live.iter().any(|(_, row)| row["unread"] == true);
         let live_statuses: Vec<(Place, &Value)> = List::Statuses.all(snapshot).collect();
         let held =
             |keys: fn(&super::inbox_hold::HeldKeys) -> &Vec<String>, live: Vec<_>| match &source
@@ -252,6 +253,9 @@ impl DockLists {
             if any_ping {
                 let count = pings_head["count"].as_u64().unwrap_or(0);
                 pings_head["count"] = json!(count.saturating_sub(left_out as u64));
+                if !any_unread {
+                    pings_head["markAllRead"] = Value::Null;
+                }
             } else {
                 pings_head = Value::Null;
             }

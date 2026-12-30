@@ -245,7 +245,11 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    this.hold_inbox(*hovered, cx);
+                    // Sliding shut while the Work panel takes the Inbox, it never says the pointer
+                    // left.
+                    if !*hovered || !this.inbox_in_panel() {
+                        this.hold_inbox(*hovered, cx);
+                    }
                 }))
                 .child(list)
                 .child(
