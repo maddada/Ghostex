@@ -4532,6 +4532,7 @@
   "Hover buttons also in context menu": "Tombol hover juga di menu konteks",
   "How Automatic works": "Cara kerja Otomatis",
   "How Autopilot answers": "Cara Autopilot menjawab",
+  "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "Tampilan dan cara kerja mode Bot: gambar proyek, tempat halaman Live dibuka, dan kapan proyek yang sepi diarsipkan.",
   "How Ghostex follows each agent": "Cara Ghostex mengikuti setiap agen",
   "How Ghostex reaches GitHub to download language files, Collab, the Easy Connect helper and extensions.": "Cara Ghostex menjangkau GitHub untuk mengunduh file bahasa, Collab, program bantuan Easy Connect, dan ekstensi.",
   "How Ghostex works": "Cara kerja Ghostex",
@@ -13099,5 +13100,8 @@
   "~{words} words": "~{words} kata",
   "~{words} words · Inheriting default": "~{words} kata · Mewarisi default",
   "~{words} words · {characters} chars": "~{words} kata · {characters} karakter",
-  " repo. Reviewed and tested by @maddada.": " (repo). Ditinjau dan diuji oleh @maddada."
+  " repo. Reviewed and tested by @maddada.": " (repo). Ditinjau dan diuji oleh @maddada.",
+  "{chat} opened {view}": "{chat} membuka {view}",
+  "An agent opened {view}": "Sebuah agen membuka {view}",
+  "{view} opened its view": "{view} membuka tampilannya"
 }
