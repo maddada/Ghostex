@@ -329,14 +329,14 @@ impl DocsPictureViewer {
     fn action_button(
         &self,
         id: &'static str,
-        label: impl Into<gpui::SharedString>,
+        // Asked when the tooltip opens: Download says Cancel Download while it runs.
+        label: impl Fn() -> gpui::SharedString + 'static,
         icon: &'static str,
         done: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
-        let label: gpui::SharedString = label.into();
         div()
             .id(id)
             .size(px(28.0))
@@ -347,7 +347,7 @@ impl DocsPictureViewer {
             .cursor_pointer()
             .hover(|style| style.bg(p.input))
             .tooltip(move |window, cx| {
-                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label()).build(window, cx)
             })
             .child(
                 svg()
@@ -431,7 +431,8 @@ impl Render for DocsPictureViewer {
         let surface_hover =
             surface.blend(crate::app::helpers::titlebar_popup_menu_foreground().opacity(0.1));
         let completed = self.completed;
-        let this_computer = self.computer.clone();
+        let copy_path: gpui::SharedString =
+            ghostex_gx_core::copy_path::copy_path_button(self.computer.as_deref()).into();
         // The X takes the top-left corner on macOS and the toolbar the whole right one
         // (CDXC:AppModal 2026-11-10 in window/round_close_button.rs).
         let close_on_left = crate::app::window::round_close_button::close_buttons_on_left();
@@ -449,7 +450,7 @@ impl Render for DocsPictureViewer {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.action_button(
                 "docs-picture-copy-path",
-                ghostex_gx_core::copy_path::copy_path_button(this_computer.as_deref()),
+                move || copy_path.clone(),
                 "titlebar/link.svg",
                 completed == Some("Path copied"),
                 &p,
@@ -465,26 +466,38 @@ impl Render for DocsPictureViewer {
                 },
             ))
             .children(self.download.clone().map(|file| {
+                let running = GhostexGpuiApp::is_downloading(&file);
+                let asked = file.clone();
                 self.action_button(
                     "docs-picture-download",
-                    ghostex_i18n::tr("Download"),
+                    move || {
+                        let running = GhostexGpuiApp::is_downloading(&asked);
+                        let label = if running {
+                            "Cancel Download"
+                        } else {
+                            "Download"
+                        };
+                        ghostex_i18n::tr(label).into()
+                    },
                     "titlebar/download.svg",
-                    completed == Some("Downloading"),
+                    completed == Some("Downloading") && !running,
                     &p,
                     cx,
                     move |this, cx| {
+                        // The second press cancels, so nothing was saved.
+                        let cancels = GhostexGpuiApp::is_downloading(&file);
                         let file = file.clone();
                         let _ = this
                             .app
                             .update(cx, |app, cx| app.native_docs_start_download(file, cx));
-                        this.completed = Some("Downloading");
+                        this.completed = (!cancels).then_some("Downloading");
                         cx.notify();
                     },
                 )
             }))
             .child(self.action_button(
                 "docs-picture-copy",
-                "Copy image",
+                || "Copy image".into(),
                 "titlebar/copy.svg",
                 completed == Some("Image copied"),
                 &p,

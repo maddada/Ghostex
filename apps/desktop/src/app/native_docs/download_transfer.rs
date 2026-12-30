@@ -289,11 +289,7 @@ pub(crate) fn copy_here(
     if !metadata.is_file() {
         return Err(tr("Only files can be downloaded.").into());
     }
-    // Asked of the real path: a link or a `..` may lead to one.
-    let real = source.canonicalize().map_err(not_read)?;
-    if private_secret_file(&real.to_string_lossy()) {
-        return Err(tr("Private files can't be downloaded.").into());
-    }
+    refuse_private(&source.canonicalize().map_err(not_read)?)?;
     let same_folder = source
         .parent()
         .and_then(|parent| Some(parent.canonicalize().ok()? == folder.canonicalize().ok()?));
@@ -305,6 +301,7 @@ pub(crate) fn copy_here(
     progress.total.store(metadata.len(), Ordering::Relaxed);
     let name = source.file_name().unwrap_or_default().to_string_lossy();
     into_folder(folder, safe_file_name(&name), progress, |file| {
+        keep_rights(file, &metadata)?;
         // A part at a time, so it can be cancelled.
         loop {
             if progress.cancelled.load(Ordering::Relaxed) {
@@ -318,6 +315,54 @@ pub(crate) fn copy_here(
             progress.bytes.fetch_add(copied, Ordering::Relaxed);
         }
     })
+}
+
+/// Saves `text`, what Files shows of a file with unsaved edits, in `folder` under the file's
+/// `name`. `original` is the file when it is on this computer.
+pub(crate) fn save_edited(
+    name: &str,
+    original: Option<&Path>,
+    text: &str,
+    folder: &Path,
+    progress: &DownloadProgress,
+) -> Result<PathBuf, DownloadError> {
+    // A file deleted under its edits has no real path any more, and its text is all there is.
+    let original = original.and_then(|path| path.canonicalize().ok());
+    if let Some(original) = &original {
+        refuse_private(original)?;
+    }
+    remove_leftovers(folder);
+    into_folder(folder, safe_file_name(name), progress, |file| {
+        if let Some(metadata) = original.and_then(|path| path.metadata().ok()) {
+            keep_rights(file, &metadata)?;
+        }
+        file.write_all(text.as_bytes()).map_err(not_saved)
+    })
+}
+
+/// `real` is a path without links: one, or a `..`, may lead to a private lock-link file.
+fn refuse_private(real: &Path) -> Result<(), DownloadError> {
+    if private_secret_file(&real.to_string_lossy()) {
+        return Err(tr("Private files can't be downloaded.").into());
+    }
+    Ok(())
+}
+
+/// Gives the copy no more rights than `original` has: a file only its owner may read stays that
+/// way in Downloads. Before anything is written into it.
+fn keep_rights(copy: &File, original: &std::fs::Metadata) -> Result<(), DownloadError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let new_file = copy.metadata().map_err(not_saved)?.permissions().mode();
+        // A program stays one, for its owner.
+        let mode = original.permissions().mode() & (new_file | 0o100) & 0o777;
+        copy.set_permissions(std::fs::Permissions::from_mode(mode))
+            .map_err(not_saved)?;
+    }
+    #[cfg(not(unix))]
+    let _ = (copy, original);
+    Ok(())
 }
 
 /// Saves `bytes` in `folder` as [`download`] saves a file of another computer.
@@ -692,6 +737,8 @@ mod tests {
         }
         for way in ways {
             assert!(copy_here(&way, &out, &DownloadProgress::default()).is_err());
+            let edited = save_edited("notes.txt", Some(&way), "x", &out, &Default::default());
+            assert!(edited.is_err());
         }
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
 
@@ -701,6 +748,70 @@ mod tests {
             let saved = copy_here(&plain, &out, &DownloadProgress::default());
             assert_eq!(saved.ok(), Some(out.join(name)));
         }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Downloading a file with unsaved edits saves them in the copy alone: the file keeps what it
+    /// had, a copy that is there already too, and a file deleted meanwhile still gives its text.
+    #[test]
+    fn unsaved_edits_reach_the_copy_and_never_the_file() {
+        let root = std::env::temp_dir().join(format!("ghostex-edits-{}", uuid::Uuid::new_v4()));
+        let out = root.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let (file, taken) = (root.join("plan.md"), out.join("plan.md"));
+        std::fs::write(&file, "on disk").unwrap();
+        std::fs::write(&taken, "earlier").unwrap();
+        let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+        let save = |text: &str, progress: &DownloadProgress| {
+            save_edited("plan.md", Some(&file), text, &out, progress).ok()
+        };
+
+        let saved = save("edited ä", &DownloadProgress::default()).unwrap();
+        assert_eq!(saved, out.join("plan (1).md"));
+        assert_eq!(read(&saved), "edited ä");
+        assert_eq!(
+            (read(&file), read(&taken)),
+            ("on disk".into(), "earlier".into())
+        );
+
+        let cancelled = DownloadProgress::default();
+        cancelled.cancelled.store(true, Ordering::Relaxed);
+        assert_eq!(save("cancelled", &cancelled), None);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+        assert_eq!(read(&file), "on disk");
+
+        std::fs::remove_file(&file).unwrap();
+        let saved = save("all there is", &DownloadProgress::default()).unwrap();
+        assert_eq!(read(&saved), "all there is");
+        assert!(!file.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What only the owner may read stays so in Downloads, copied as it is or with unsaved edits.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_gets_no_more_rights_than_the_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!("ghostex-rights-{}", uuid::Uuid::new_v4()));
+        let out = root.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let set = |path: &Path, mode| {
+            std::fs::write(path, "x").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let progress = DownloadProgress::default();
+
+        let diary = root.join("diary.txt");
+        set(&diary, 0o600);
+        let copied = copy_here(&diary, &out, &progress).ok().unwrap();
+        let edited = save_edited("diary.txt", Some(&diary), "new", &out, &progress);
+        assert_eq!((mode(&copied), mode(&edited.ok().unwrap())), (0o600, 0o600));
+
+        let tool = root.join("tool.sh");
+        set(&tool, 0o755);
+        let copied = copy_here(&tool, &out, &progress).ok().unwrap();
+        assert_eq!(mode(&copied) & 0o700, 0o700);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
