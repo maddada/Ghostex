@@ -185,6 +185,10 @@ fn sweep_finished_sleeping_threads(
                     continue;
                 }
             }
+            // Its cloud subworkers' news is still to come.
+            if crate::claude_cloud::waits_on_cloud_subworkers(db, repository, &tkey) {
+                continue;
+            }
             let live_state = coordinators::classify_thread_live(
                 session.as_ref(),
                 ThreadProgress::of(&thread),
