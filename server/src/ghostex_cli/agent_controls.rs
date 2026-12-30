@@ -44,7 +44,7 @@ fn take_dry_run(args: &[String]) -> (bool, Vec<String>) {
         if let Some(value) = arg.strip_prefix("--dry-run=") {
             dry_run = !matches!(
                 value.trim().to_ascii_lowercase().as_str(),
-                "" | "false" | "0" | "no"
+                "false" | "0" | "no"
             );
             continue;
         }
@@ -59,7 +59,7 @@ fn flag_is_dry_run(flags: &Flags) -> bool {
         Some(FlagValue::Bool(value)) => *value,
         Some(FlagValue::Text(value)) => !matches!(
             value.trim().to_ascii_lowercase().as_str(),
-            "" | "false" | "0" | "no"
+            "false" | "0" | "no"
         ),
     }
 }
@@ -825,6 +825,10 @@ mod tests {
         assert_eq!(
             take_dry_run(&strings(&["--dry-run=false", "P1"])),
             (false, strings(&["P1"]))
+        );
+        assert_eq!(
+            take_dry_run(&strings(&["--dry-run=", "P1"])),
+            (true, strings(&["P1"]))
         );
         assert_eq!(
             take_dry_run(&strings(&["--", "--dry-run"])),
