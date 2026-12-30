@@ -166,17 +166,37 @@ fn send_settings_patch(
         .chain((!own.is_empty()).then_some((own, false)))
         .chain((!retry.is_empty()).then_some((retry, true)))
         .collect();
-    let _ = app_patch_queue(state).send(patches);
+    let _ = app_patch_queue(state).send(ForTheApp::Patches(patches));
 }
 
 /// How long a hold an open app took waits for the file gxserver reads to say its value.
 const HOLD_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What the queue takes: patches in order, each flagged when it only retries a held value.
+/// Patches in order, each flagged when it only retries a held value.
 type PatchBatch = Vec<(serde_json::Map<String, Value>, bool)>;
 
+/// What the queue takes.
+pub(crate) enum ForTheApp {
+    Patches(PatchBatch),
+    /// Told once the app has had everything before it.
+    Had(tokio::sync::oneshot::Sender<()>),
+}
+
 /// The queue of one gxserver ([`app_patch_queue`]), made with its first patch.
-pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<PatchBatch>>;
+pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<ForTheApp>>;
+
+/// How long a call waits for the app to have every patch: less than the app waits for the call.
+const APP_HAS_ALL: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Waits until the app has had every patch made so far; `false` when that takes too long. Without
+/// an app there is nothing to wait for.
+pub(super) async fn app_has_had_all(state: &AppState) -> bool {
+    let (had, told) = tokio::sync::oneshot::channel();
+    let _ = app_patch_queue(state).send(ForTheApp::Had(had));
+    tokio::time::timeout(APP_HAS_ALL, told)
+        .await
+        .is_ok_and(|told| told.is_ok())
+}
 
 /// One task hands the patches to the app, in the order they were made.
 ///
@@ -187,13 +207,20 @@ pub(crate) type AppPatchQueue = OnceLock<tokio::sync::mpsc::UnboundedSender<Patc
 /// values still held when its turn comes, and is dropped when none is; new values from sync always
 /// go. The queue lives on [`AppState`]: a process-wide one handed every patch to the app of the
 /// first state that sent any, so a second gxserver state in the process (the tests) reached none.
-fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<PatchBatch> {
+fn app_patch_queue(state: &AppState) -> &tokio::sync::mpsc::UnboundedSender<ForTheApp> {
     state.settings_patch_queue.get_or_init(|| {
-        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<PatchBatch>();
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel::<ForTheApp>();
         let hub = state.event_hub.clone();
         let paths = state.paths.clone();
         tokio::spawn(async move {
-            while let Some(patches) = receive.recv().await {
+            while let Some(next) = receive.recv().await {
+                let patches = match next {
+                    ForTheApp::Patches(patches) => patches,
+                    ForTheApp::Had(had) => {
+                        let _ = had.send(());
+                        continue;
+                    }
+                };
                 for (patch, retry) in patches {
                     // A retry hands over only the values still held (`held_part`).
                     let patch = if retry {

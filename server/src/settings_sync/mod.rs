@@ -34,7 +34,10 @@ pub(crate) use for_the_user::{
 pub(crate) use group_view::{
     group_view, main_computer_pick, take_main_computer_pick, GroupComputer, GroupView,
 };
-pub(crate) use http::{handle_settings_sync_http, set_main_computer, SETTINGS_SYNC_ENDPOINTS};
+pub(crate) use http::{
+    handle_settings_sync_http, once_the_app_has_it, set_main_computer, SETTINGS_SYNC_ENDPOINTS,
+    STOP_ENDPOINT,
+};
 pub(crate) use lists_bridge::agents_synced_from_elsewhere;
 pub(crate) use main_computer::insert_main_computer;
 #[cfg(test)]

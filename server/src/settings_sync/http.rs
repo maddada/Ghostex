@@ -1,6 +1,8 @@
 //! Settings > Sync's calls: what syncs and with whom, Undo on a note, removing or adding back a
 //! computer, and deleting a project group everywhere.
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
 use ghostex_gx_core::settings_sync::{
     followed_settings, group_deleted_edit, is_phone_member, member_key, primary_value, removed_key,
@@ -12,7 +14,7 @@ use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::protocol::{rpc_error, rpc_success};
 use crate::server::{routed_json, AppState, RoutedResponse};
 
-use super::engine::{now_ms, with_engine, Engine};
+use super::engine::{app_has_had_all, now_ms, with_engine, Engine};
 use super::store::SyncNote;
 
 pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
@@ -26,8 +28,11 @@ pub(crate) const SETTINGS_SYNC_ENDPOINTS: &[&str] = &[
     "/api/restoreSettingsSyncBackup",
     "/api/previewSettingsSync",
     "/api/turnOnSettingsSync",
-    "/api/stopSettingsSync",
+    STOP_ENDPOINT,
 ];
+
+/// Turns every Sync switch off before a reset (follow_main.rs `stop_sharing`).
+pub(crate) const STOP_ENDPOINT: &str = "/api/stopSettingsSync";
 
 /// `caller_is_user`: `Principal::is_users_own_caller`. What only the user does is in for_the_user.rs.
 pub(crate) fn handle_settings_sync_http(
@@ -163,7 +168,7 @@ pub(crate) fn handle_settings_sync_http(
             engine.turn_on(&switches)?;
             Ok(status(engine))
         }
-        "/api/stopSettingsSync" => Ok(json!({ "stopped": engine.stop_sharing()? })),
+        STOP_ENDPOINT => Ok(json!({ "stopped": engine.stop_sharing()? })),
         "/api/deleteSyncedProjectGroup" => {
             let group = text("collectionId")
                 .ok_or_else(|| DomainStateError::bad_request("collectionId is required."))?;
@@ -195,6 +200,28 @@ pub(crate) fn handle_settings_sync_http(
             rpc_error(error.code, error.message, Some(request_id)),
         ),
     }
+}
+
+/// The answer to [`STOP_ENDPOINT`], once the app has saved the switches it was handed, the last
+/// time off.
+///
+/// CDXC:SettingsSync 2026-12-30 WHY:
+/// The app saves the defaults of a reset as soon as this answers. A switch that went on a moment before can still be on its way to the app then. Saved after the defaults, it counts as turned on by hand, and on the main computer the next round hands the defaults to every other computer. So the answer waits until that one and the "off" behind it are saved; without an answer in time nothing is reset.
+pub(crate) fn once_the_app_has_it(
+    state: Arc<AppState>,
+    request_id: String,
+    answer: RoutedResponse,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = RoutedResponse> + Send>> {
+    Box::pin(async move {
+        if app_has_had_all(&state).await {
+            return answer;
+        }
+        routed_json(
+            Some(STOP_ENDPOINT.to_string()),
+            StatusCode::GATEWAY_TIMEOUT,
+            rpc_error("timeout", "It took too long. Try again.", Some(request_id)),
+        )
+    })
 }
 
 /// The Sync switches a call names (`switches`: their settings keys).

@@ -449,7 +449,9 @@ pub(super) async fn route_control_http(
         }
         path if crate::settings_sync::SETTINGS_SYNC_ENDPOINTS.contains(&path) => {
             let caller_is_user = caller.is_users_own_caller();
-            crate::server::blocking_section(move || {
+            let stops = (path == crate::settings_sync::STOP_ENDPOINT)
+                .then(|| (state.clone(), request_id.clone()));
+            let answer = crate::server::blocking_section(move || {
                 crate::settings_sync::handle_settings_sync_http(
                     &state,
                     caller_is_user,
@@ -458,7 +460,13 @@ pub(super) async fn route_control_http(
                     &body_json,
                 )
             })
-            .await
+            .await;
+            match stops {
+                Some((state, request_id)) => {
+                    crate::settings_sync::once_the_app_has_it(state, request_id, answer).await
+                }
+                None => answer,
+            }
         }
         path if crate::connected_computers::HELD_SEND_ENDPOINTS.contains(&path) => {
             crate::connected_computers::handle_held_sends_http(

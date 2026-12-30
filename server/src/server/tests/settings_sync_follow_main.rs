@@ -79,14 +79,7 @@ impl Computer {
     }
 
     async fn send(&self, path: &str, body: Value) -> Value {
-        let routed = route_http(
-            self.state.clone(),
-            rpc_request(path, &self.state.auth_token, body),
-            "follow-main".to_string(),
-        )
-        .await;
-        assert_eq!(routed.response.status(), StatusCode::OK, "{path}");
-        response_json(routed.response).await["result"].clone()
+        ask(self.state.clone(), path, body).await
     }
 
     /// The desktop app: saves every patch the server hands it, as the real one does.
@@ -129,9 +122,16 @@ impl Computer {
     }
 
     /// About > Reset all settings, as the app does it (tabs/about/reset.rs).
-    async fn reset(&self) {
-        let answer = self.call("/api/stopSettingsSync", json!({})).await;
-        self.save_defaults(answer["stopped"].as_bool().expect("an answer"));
+    async fn reset(&mut self) {
+        let stopped = self.stop_sharing().await;
+        self.save_defaults(stopped);
+    }
+
+    /// The app saves what it is handed while it waits for the answer.
+    async fn stop_sharing(&mut self) -> bool {
+        let answer = stop_sharing(&self.state);
+        let (answer, ()) = tokio::join!(answer, self.app_saves());
+        answer
     }
 
     /// The one save of a reset: every setting's default, and the Sync switches off with `sync_off`.
@@ -169,6 +169,22 @@ impl Computer {
             .register_renderer_client("renderer-follow-main", send)
             .await;
         self.app = app;
+    }
+}
+
+async fn ask(state: Arc<AppState>, path: &str, body: Value) -> Value {
+    let request = rpc_request(path, &state.auth_token, body);
+    let routed = route_http(state, request, "follow-main".to_string()).await;
+    assert_eq!(routed.response.status(), StatusCode::OK, "{path}");
+    response_json(routed.response).await["result"].clone()
+}
+
+/// Asks gxserver to turn the Sync switches off, and answers whether other computers share.
+fn stop_sharing(state: &Arc<AppState>) -> impl std::future::Future<Output = bool> {
+    let state = state.clone();
+    async move {
+        let answer = ask(state, "/api/stopSettingsSync", json!({ "params": {} })).await;
+        answer["stopped"].as_bool().expect("an answer")
     }
 }
 
@@ -774,8 +790,7 @@ async fn a_reset_just_after_a_switch_went_on_elsewhere_sends_no_defaults() {
     follow(&mut main, &mut laptop).await;
     // The laptop hears that Everything else is on for everyone, but its file doesn't say so yet.
     turn_on_everything_else(&main).await;
-    // An open app saves right away. This test says nothing about an app that takes long to answer:
-    // saved after the laptop's reset, that switch counts as a new edit and turns on again.
+    // An open app saves right away; the next test is about one that takes long.
     main.app_saves().await;
     let from_main = exchange(&main, &laptop, json!([])).await;
     exchange(&laptop, &main, from_main).await;
@@ -786,6 +801,34 @@ async fn a_reset_just_after_a_switch_went_on_elsewhere_sends_no_defaults() {
     meet(&mut main, &mut laptop).await;
     assert_kept(&main, "the main one");
     assert_reset(&laptop, "the laptop");
+    assert_eq!(main.not_off(), Vec::<&str>::new());
+    assert_eq!(laptop.not_off(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn a_switch_on_its_way_to_the_app_is_saved_before_a_reset_saves_the_defaults() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "syncSpaces": true }))).await;
+    follow(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()[EMPTY], changed(EMPTY), "shared before");
+    // Everything else goes on, and the main computer's app is too busy to save that.
+    turn_on_everything_else(&main).await;
+    assert_ne!(main.settings()["syncEverythingElse"], json!(true));
+
+    let mut stopped = Box::pin(stop_sharing(&main.state));
+    let early = timeout(Duration::from_millis(300), &mut stopped).await;
+    assert!(
+        early.is_err(),
+        "the defaults would be saved before the switch"
+    );
+    let (stopped, ()) = tokio::join!(stopped, main.app_saves());
+    assert!(stopped);
+    assert_eq!(main.not_off(), Vec::<&str>::new());
+    main.save_defaults(stopped);
+
+    meet(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()[EMPTY], changed(EMPTY), "the laptop's");
+    assert_reset(&main, "the main one");
     assert_eq!(main.not_off(), Vec::<&str>::new());
     assert_eq!(laptop.not_off(), Vec::<&str>::new());
 }
@@ -839,9 +882,7 @@ async fn a_new_installs_switches_are_written_as_off_also_when_the_defaults_never
     assert_ne!(one.not_off(), Vec::<&str>::new());
 
     // The app gets as far as gxserver's step, and no defaults are saved.
-    let answer = one.call("/api/stopSettingsSync", json!({})).await;
-    assert_eq!(answer, json!({ "stopped": true }));
-    one.app_saves().await;
+    assert!(one.stop_sharing().await);
     assert_eq!(one.not_off(), Vec::<&str>::new());
     assert_kept(&one, "nothing is lost");
     one.restart().await;
@@ -855,8 +896,7 @@ async fn a_computer_alone_keeps_the_default_switches_in_a_reset() {
     let mut one = main_with_settings().await;
     let mut other = Computer::new("S2b", existing(json!({}))).await;
     decided_long_ago(&one);
-    let answer = one.call("/api/stopSettingsSync", json!({})).await;
-    assert_eq!(answer, json!({ "stopped": false }));
+    assert!(!one.stop_sharing().await);
     one.reset().await;
     one.app_saves().await;
     assert_eq!(one.settings()["syncSpaces"], default_of("syncSpaces"));
@@ -864,15 +904,13 @@ async fn a_computer_alone_keeps_the_default_switches_in_a_reset() {
 
     // One that is away counts, one that was removed doesn't.
     meet(&mut one, &mut other).await;
-    let answer = one.call("/api/stopSettingsSync", json!({})).await;
-    assert_eq!(answer, json!({ "stopped": true }));
+    assert!(one.stop_sharing().await);
     one.call(
         "/api/removeSettingsSyncComputer",
         json!({ "serverId": other.id }),
     )
     .await;
-    let answer = one.call("/api/stopSettingsSync", json!({})).await;
-    assert_eq!(answer, json!({ "stopped": false }));
+    assert!(!one.stop_sharing().await);
 }
 
 /// The one way it follows again: the main computer's user chose so meanwhile.
