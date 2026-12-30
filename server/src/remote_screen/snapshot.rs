@@ -209,6 +209,7 @@ pub(crate) fn resolve_live_typed_approval(
             reason,
             summary_cut_at,
             summary_omitted_chars,
+            why: _,
         } => Some(build_typed_approval_target(
             project_id,
             session_id,

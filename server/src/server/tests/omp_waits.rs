@@ -941,6 +941,7 @@ async fn an_omp_approval_reads_like_a_claude_one() {
                     // The cut case: its count line starts after the 2,000 characters kept.
                     summary_cut_at: summary.contains(" not shown ").then_some(2001),
                     summary_omitted_chars: summary.contains(" not shown ").then_some(214),
+                    why: None,
                 }),
                 "{agent}: {input}"
             );
