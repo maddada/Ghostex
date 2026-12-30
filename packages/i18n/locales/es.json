@@ -1,5 +1,6 @@
 {
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Mantiene juntos los archivos que crean estos chats. La carpeta se crea si aún no existe. Si no hay ninguna, empiezan en tu carpeta de inicio. Los chats que ya tienes conservan su carpeta.",
+ "Part of your data was already damaged. It is copied as it is.": "Una parte de tus datos ya estaba dañada. Se ha copiado tal como está.",
  "installer": "instalador",
  "it stopped": "se detuvo",
  "its own updater": "su propio actualizador",

@@ -1,5 +1,6 @@
 {
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Хранит вместе файлы, которые создают эти чаты. Папка создаётся, если её ещё нет. Если папка не задана, чаты начинаются в вашей домашней папке. Существующие чаты сохраняют свою папку.",
+ "Part of your data was already damaged. It is copied as it is.": "Часть ваших данных уже была повреждена. Она скопирована как есть.",
  "installer": "установщик",
  "it stopped": "процесс остановился",
  "its own updater": "собственное обновление",

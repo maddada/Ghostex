@@ -1,5 +1,6 @@
 {
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Garde ensemble les fichiers créés par ces chats. Le dossier est créé s'il n'existe pas encore. Sans dossier, ils démarrent dans votre dossier personnel. Les chats que vous avez déjà gardent leur dossier.",
+ "Part of your data was already damaged. It is copied as it is.": "Une partie de vos données était déjà endommagée. Elle a été copiée telle quelle.",
  "installer": "installateur",
  "it stopped": "il s'est arrêté",
  "its own updater": "son propre outil de mise à jour",

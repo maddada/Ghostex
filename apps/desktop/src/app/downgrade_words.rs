@@ -55,8 +55,9 @@ pub(super) fn going(to: &str, stage: &DowngradeStage, kept_here: bool) -> Downgr
     use StepState::{Done, Later, Now};
     let version = [("version", to)];
     let (fetch, copy, restart) = match stage {
-        DowngradeStage::ReadyToQuit => (Done, Done, Now),
-        DowngradeStage::BackingUpData | DowngradeStage::PreparingInstall => (Done, Now, Later),
+        DowngradeStage::PreparingInstall | DowngradeStage::ReadyToQuit => (Done, Done, Now),
+        DowngradeStage::DataCopied { .. } => (Done, Done, Later),
+        DowngradeStage::BackingUpData => (Done, Now, Later),
         _ if kept_here => (Done, Now, Later),
         _ => (Now, Later, Later),
     };
@@ -245,6 +246,14 @@ mod tests {
             [Done, Now, Later]
         );
         assert_eq!(
+            states(DowngradeStage::DataCopied { damaged: true }, false),
+            [Done, Done, Later]
+        );
+        assert_eq!(
+            states(DowngradeStage::PreparingInstall, false),
+            [Done, Done, Now]
+        );
+        assert_eq!(
             states(DowngradeStage::CheckingSpace, true),
             [Done, Now, Later]
         );
@@ -259,6 +268,7 @@ mod tests {
         };
         assert!(can_cancel(DowngradeStage::BackingUpData));
         assert!(can_cancel(DowngradeStage::Verifying));
+        assert!(can_cancel(DowngradeStage::DataCopied { damaged: true }));
         assert!(!can_cancel(DowngradeStage::PreparingInstall));
         assert!(!can_cancel(DowngradeStage::ReadyToQuit));
     }

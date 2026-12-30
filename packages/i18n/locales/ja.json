@@ -1,5 +1,6 @@
 {
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "これらのチャットが作るファイルをまとめておきます。フォルダがまだなければ作られます。未設定の場合はホームフォルダで始まります。既存のチャットは今のフォルダのままです。",
+ "Part of your data was already damaged. It is copied as it is.": "データの一部はすでに壊れていました。そのままの状態でコピーしました。",
  "installer": "インストーラー",
  "it stopped": "途中で止まりました",
  "its own updater": "独自のアップデーター",
