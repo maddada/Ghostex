@@ -48,6 +48,12 @@ struct Seen {
 }
 
 impl Crew {
+    /// Whether the coordinator can move to `machine_id` now (either workers stay, or the recent
+    /// worker check for that computer and day range has finished).
+    pub(super) fn ready_for(&self, machine_id: &str) -> bool {
+        !self.on || (!self.looking && self.days > 0 && self.picked.as_deref() == Some(machine_id))
+    }
+
     /// The recent workers that can go.
     pub(super) fn followers(&self) -> Vec<Follower> {
         let goes = |seen: &&Seen| seen.stays.is_none();
@@ -60,7 +66,12 @@ impl Crew {
     }
 
     fn summary(&self) -> Option<String> {
-        if !self.on || self.looking || self.error.is_some() || self.days == 0 {
+        if !self.on
+            || self.looking
+            || self.error.is_some()
+            || self.days == 0
+            || self.picked.is_none()
+        {
             return None;
         }
         let go = self
@@ -366,8 +377,15 @@ mod tests {
 
     #[test]
     fn recent_workers_that_can_go_follow_and_summarize_counts() {
+        let unpicked = Crew {
+            on: true,
+            ..Crew::default()
+        };
+        assert_eq!(unpicked.drawn().summary, None);
+        assert!(!unpicked.ready_for("M2"));
         let mut crew = Crew {
             on: true,
+            picked: Some("M2".into()),
             workers: vec![
                 seen("Paint", None),
                 seen("Glue", Some("a rebase is open")),
@@ -376,6 +394,8 @@ mod tests {
             ..Crew::default()
         };
         assert_eq!(crew.days, 3);
+        assert!(crew.ready_for("M2"));
+        assert!(!crew.ready_for("M3"));
         let names = |crew: &Crew| -> Vec<String> {
             let followers = crew.followers().into_iter();
             followers.map(|it| it.title).collect()
@@ -387,10 +407,12 @@ mod tests {
         );
         // Empty/invalid day window, looking, or unticked sends no workers.
         crew.days = 0;
+        assert!(!crew.ready_for("M2"));
         assert!(names(&crew).is_empty());
         assert_eq!(crew.drawn().summary, None);
         crew.days = 3;
         crew.looking = true;
+        assert!(!crew.ready_for("M2"));
         assert!(names(&crew).is_empty());
         crew.looking = false;
         crew.workers.clear();
@@ -404,6 +426,7 @@ mod tests {
             Some("No workers ran in the past day.")
         );
         crew.on = false;
+        assert!(crew.ready_for("M2"));
         assert!(names(&crew).is_empty());
     }
 

@@ -439,27 +439,30 @@ pub(super) async fn look(state: &Arc<AppState>, key: Key) -> Result<Value> {
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
+fn parse_iso_ms(value: Option<&Value>) -> Option<i64> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+        .map(|at| at.timestamp_millis())
+}
+
 /// Whether a worker is working now or ran at or after `cutoff_ms`.
 fn ran_since(row: &Value, cutoff_ms: i64) -> bool {
     if row["runtimeSettings"]["agentActivity"]["activity"].as_str() == Some("working") {
         return true;
     }
-    let stamp = row["lastActiveAt"]
-        .as_str()
-        .filter(|text| !text.trim().is_empty())
-        .or_else(|| {
-            row["updatedAt"]
-                .as_str()
-                .filter(|text| !text.trim().is_empty())
-        })
-        .or_else(|| {
-            row["createdAt"]
-                .as_str()
-                .filter(|text| !text.trim().is_empty())
-        });
-    stamp
-        .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
-        .is_some_and(|at| at.timestamp_millis() >= cutoff_ms)
+    let last = [
+        parse_iso_ms(row.get("lastActiveAt")),
+        parse_iso_ms(row.pointer("/runtimeSettings/agentActivity/lastChangedAt")),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .or_else(|| parse_iso_ms(row.get("updatedAt")))
+    .or_else(|| parse_iso_ms(row.get("createdAt")));
+    last.is_some_and(|at| at >= cutoff_ms)
 }
 
 /// The open workers on this computer of the coordinator `coordinator`, for the window.

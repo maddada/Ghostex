@@ -554,6 +554,7 @@ fn crew_look_with_days_only_returns_recent_and_running_workers() {
     };
     let old_worker = add_worker("Old worker");
     let busy_worker = add_worker("Busy worker");
+    let woke_worker = add_worker("Woke worker");
     let recent_at = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
     let ten_days_ago = (chrono::Utc::now() - chrono::Duration::days(10)).to_rfc3339();
     let set_last_active = |key: &Key, at: &str| {
@@ -568,6 +569,7 @@ fn crew_look_with_days_only_returns_recent_and_running_workers() {
     set_last_active(&shop.worker, &recent_at);
     set_last_active(&old_worker, &ten_days_ago);
     set_last_active(&busy_worker, &ten_days_ago);
+    set_last_active(&woke_worker, &ten_days_ago);
     let mut runtime = session(&shop.old, &busy_worker)["runtimeSettings"].clone();
     runtime["agentActivity"] = json!({ "activity": "working", "agentName": "claude" });
     DomainRepository::new(&shop.old.db(), shop.old.id())
@@ -576,6 +578,16 @@ fn crew_look_with_days_only_returns_recent_and_running_workers() {
             "lifecycleState": "running", "runtimeSettings": runtime,
         })))
         .expect("working");
+    let mut woke_runtime = session(&shop.old, &woke_worker)["runtimeSettings"].clone();
+    woke_runtime["agentActivity"] = json!({
+        "activity": "idle", "agentName": "claude", "lastChangedAt": recent_at,
+    });
+    DomainRepository::new(&shop.old.db(), shop.old.id())
+        .update_session(&params(json!({
+            "projectId": woke_worker.0, "sessionId": woke_worker.1,
+            "lifecycleState": "running", "runtimeSettings": woke_runtime,
+        })))
+        .expect("woke");
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let ids = |days: Option<u32>| -> Vec<String> {
         let mut list: Vec<String> = rt
@@ -591,13 +603,18 @@ fn crew_look_with_days_only_returns_recent_and_running_workers() {
         list.sort();
         list
     };
-    let mut expected_recent = vec![shop.worker.1.clone(), busy_worker.1.clone()];
+    let mut expected_recent = vec![
+        shop.worker.1.clone(),
+        busy_worker.1.clone(),
+        woke_worker.1.clone(),
+    ];
     expected_recent.sort();
     assert_eq!(ids(Some(3)), expected_recent);
     let mut expected_all = vec![
         shop.worker.1.clone(),
         old_worker.1.clone(),
         busy_worker.1.clone(),
+        woke_worker.1.clone(),
     ];
     expected_all.sort();
     assert_eq!(ids(Some(14)), expected_all);

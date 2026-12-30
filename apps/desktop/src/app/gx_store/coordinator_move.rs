@@ -383,12 +383,16 @@ impl GhostexGpuiApp {
         stop: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(session) = (self.gx_store.coordinator_move.as_ref())
+        let Some((session, crew_ready)) = (self.gx_store.coordinator_move.as_ref())
             .filter(|about| !about.moving())
-            .map(|about| about.session.clone())
+            .map(|about| (about.session.clone(), about.crew.ready_for(&machine_id)))
         else {
             return;
         };
+        if !crew_ready {
+            self.refresh_move_coordinator(cx);
+            return;
+        }
         let machine = machine_of(&machine_id);
         let remotes = (
             self.gx_store_chat_move_remote(&session.machine),

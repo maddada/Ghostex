@@ -21,11 +21,12 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
+use std::time::Duration;
 
 pub(crate) const MOVE_COORDINATOR_MODAL_WIDTH: f32 = 440.0;
 /// First-frame height only; the window is resized to the measured layout on the first prepaint.
@@ -34,6 +35,7 @@ pub(crate) const MOVE_COORDINATOR_MODAL_INITIAL_HEIGHT: f32 = 340.0;
 pub(crate) const DEFAULT_MOVE_CREW_DAYS: u32 = 3;
 const MAX_MOVE_CREW_DAYS: u32 = 365;
 const DAYS_DIGITS: usize = 3;
+const DAYS_DEBOUNCE: Duration = Duration::from_millis(250);
 /// The list scrolls above about five computers.
 const LIST_MAX_HEIGHT: f32 = 290.0;
 const CHECK_ICON: &str = "modals/settings/check.svg";
@@ -117,6 +119,7 @@ pub(crate) struct GpuiMoveCoordinatorModalWindow {
     state: MoveCoordinatorState,
     picked: Option<String>,
     days_input: Entity<InputState>,
+    days_debounce: Option<Task<()>>,
     fit: ModalFit,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -155,6 +158,7 @@ impl GpuiMoveCoordinatorModalWindow {
             state,
             picked: None,
             days_input,
+            days_debounce: None,
             fit: ModalFit::new(),
             focus_handle,
             _subscriptions: subscriptions,
@@ -177,7 +181,7 @@ impl GpuiMoveCoordinatorModalWindow {
     }
 
     fn go(&mut self, cx: &mut Context<Self>) {
-        if self.state.busy || self.state.start_here.is_some() || self.waits_for_crew() {
+        if self.state.busy || self.state.start_here.is_some() || self.waits_for_crew(cx) {
             return;
         }
         let Some(machine_id) = self.target().map(|row| row.machine_id.clone()) else {
@@ -190,9 +194,11 @@ impl GpuiMoveCoordinatorModalWindow {
         cx.notify();
     }
 
-    /// Its recent workers haven't been checked yet, or the day count isn't valid.
-    fn waits_for_crew(&self) -> bool {
-        (self.state.crew.as_ref()).is_some_and(|crew| crew.on && (crew.looking || crew.days == 0))
+    /// Its recent workers haven't been checked yet for the typed day count, or the count is invalid.
+    fn waits_for_crew(&self, cx: &App) -> bool {
+        (self.state.crew.as_ref()).is_some_and(|crew| {
+            crew.on && (crew.looking || crew.days == 0 || self.parsed_days(cx) != Some(crew.days))
+        })
     }
 
     fn parsed_days(&self, cx: &App) -> Option<u32> {
@@ -219,8 +225,34 @@ impl GpuiMoveCoordinatorModalWindow {
                 input.set_selected_range(end..end, cx);
             });
         }
-        if self.state.crew.as_ref().is_some_and(|crew| crew.on) {
-            self.say_crew(true, cx);
+        self.days_debounce = None;
+        if let Some(crew_days) = self
+            .state
+            .crew
+            .as_ref()
+            .filter(|crew| crew.on)
+            .map(|crew| crew.days)
+        {
+            match self.parsed_days(cx) {
+                None => {
+                    if let Some(crew) = self.state.crew.as_mut() {
+                        crew.days = 0;
+                    }
+                    self.say_crew(true, cx);
+                }
+                Some(days) if days == crew_days => {}
+                Some(_) => {
+                    self.days_debounce = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(DAYS_DEBOUNCE).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.days_debounce = None;
+                            if this.state.crew.as_ref().is_some_and(|crew| crew.on) {
+                                this.say_crew(true, cx);
+                            }
+                        });
+                    }));
+                }
+            }
         }
         cx.notify();
     }
@@ -241,6 +273,7 @@ impl GpuiMoveCoordinatorModalWindow {
     }
 
     fn toggle_crew(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.days_debounce = None;
         if on && self.parsed_days(cx).is_none() {
             let default = DEFAULT_MOVE_CREW_DAYS.to_string();
             let end = default.len();
@@ -253,6 +286,7 @@ impl GpuiMoveCoordinatorModalWindow {
     }
 
     fn pick(&mut self, machine_id: String, cx: &mut Context<Self>) {
+        self.days_debounce = None;
         self.picked = Some(machine_id);
         if let Some(on) = self.state.crew.as_ref().map(|crew| crew.on) {
             self.say_crew(on, cx);
@@ -459,7 +493,7 @@ impl GpuiMoveCoordinatorModalWindow {
         if let Some(error) = crew.error.clone() {
             return whole.child(modal_error(&p, error)).into_any_element();
         }
-        if crew.looking {
+        if crew.looking || (self.days_debounce.is_some() && self.target().is_some()) {
             return whole
                 .child(modal_hint(&p, "Checking recent workers…"))
                 .into_any_element();
@@ -579,7 +613,7 @@ impl Render for GpuiMoveCoordinatorModalWindow {
                 ModalButtonTone::Primary,
                 self.state.busy
                     || self.state.start_here.is_some()
-                    || self.waits_for_crew()
+                    || self.waits_for_crew(cx)
                     || self.target().is_none(),
                 |this: &mut Self, _, cx| this.go(cx),
                 cx,
