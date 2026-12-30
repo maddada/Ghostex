@@ -744,6 +744,15 @@ impl Scene {
             return;
         };
         let columns = &mut lane.columns;
+        let there = match r {
+            Resize::Columns { left, right, .. } => left.max(right) < columns.len(),
+            Resize::Stack { col, above, .. } => columns
+                .get(col)
+                .is_some_and(|column| above + 1 < column.tiles.len()),
+        };
+        if !there {
+            return;
+        }
         // Columns that fill the view exactly share it (`lane_layout`). They keep what they got, or
         // these two would change what the others get.
         if let Resize::Columns { room, fits, .. } = r
@@ -828,6 +837,17 @@ impl Scene {
             self.settle_gap(left, right);
         }
         self.relayout(true);
+    }
+
+    /// Ends a gap drag whose pointer is no longer holding it because something opened: a moved
+    /// gap settles where it is, one that never moved is dropped without blurring, so the opener
+    /// decides where the focus goes.
+    pub(crate) fn resize_drop(&mut self) {
+        if self.resized {
+            self.resize_end();
+        } else {
+            self.resize = None;
+        }
     }
 
     /// The last bit of a gap's way in a lane that scrolls, where it was let go.

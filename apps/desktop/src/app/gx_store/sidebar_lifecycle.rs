@@ -222,7 +222,7 @@ impl GhostexGpuiApp {
                 ghostex_i18n::tr("Try again. If it keeps happening, restart Ghostex.")
             }
         };
-        self.dispatch_gpui_app_modal_toast("error", title, description, cx);
+        self.dispatch_gpui_sidebar_toast("error", title, description, cx);
     }
 
     /// Says that a Close did not happen, once its row is back: which computer did not do it and why.
@@ -304,7 +304,7 @@ impl GhostexGpuiApp {
                 }
             }
         };
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 // One notice per computer, whose count grows.
                 id: format!("close-failed-{:?}", session.machine),
@@ -566,7 +566,7 @@ impl GhostexGpuiApp {
                     let description = result.as_ref().err().cloned().unwrap_or_else(|| {
                         "gxserver did not return the forked session.".to_string()
                     });
-                    self.dispatch_gpui_app_modal_toast(level.as_str(), &title, &description, cx);
+                    self.dispatch_gpui_sidebar_toast(level.as_str(), &title, &description, cx);
                 }
             }
         }

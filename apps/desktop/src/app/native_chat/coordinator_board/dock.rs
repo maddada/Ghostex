@@ -1,6 +1,5 @@
 //! The board as a list beside the chat: its place, header, groups and rows.
 
-use super::work_cards::DOCK_LIST_PAD;
 use super::*;
 use ghostex_gx_chat_core::extras::work_panel::{self, AGENT_FOLD};
 
@@ -135,7 +134,6 @@ impl NativeChatView {
             .overflow_y_scroll()
             .track_scroll(&self.board.scroll)
             .on_scroll(move |_, _, _| opened.scrolled_by_hand())
-            .pt(px(if inbox { DOCK_LIST_PAD * s } else { 0.0 }))
             .pb(px(10.0 * s))
             .opacity(frame.opening_content_opacity() * frame.closing_content_opacity())
             .children(sections)
