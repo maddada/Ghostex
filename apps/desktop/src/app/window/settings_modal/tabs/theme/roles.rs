@@ -435,7 +435,10 @@ impl ThemeTab {
         // The text box: any opacity or colour, saved once it reads as one; empty resets. Empty, it
         // shows the default in grey; the default is in the field's id because a field keeps the
         // placeholder it was made with.
-        let placeholder = default.map_or_else(|| "default".to_string(), format_role_value);
+        let placeholder = default.map_or_else(
+            || ghostex_i18n::tr("default").to_string(),
+            format_role_value,
+        );
         let id = SharedString::from(format!(
             "theme-role-{role}-{}-{placeholder}",
             appearance_key(light)
@@ -596,7 +599,10 @@ impl ThemeTab {
             } else if set_under_more == 1 {
                 SharedString::from("1 of these is set")
             } else {
-                SharedString::from(format!("{set_under_more} of these are set"))
+                SharedString::from(ghostex_i18n::tr_args(
+                    "{count} of these are set",
+                    &[("count", &set_under_more.to_string())],
+                ))
             };
             rows.push(more_options_button(
                 &p,

@@ -1648,7 +1648,7 @@ pub(crate) fn plan_session(
                     .iter()
                     .filter(|a| {
                         a.provider == provider
-                            && a.auto_switchable()
+                            && a.takes_chats()
                             && super::workspace_pool::in_pool(&a.id, workspace_pool.as_deref())
                     })
                     .map(|a| {
@@ -2081,7 +2081,7 @@ pub(super) fn ranked_in_pool<'a>(
         .iter()
         .filter(|a| {
             a.provider == provider
-                && a.auto_switchable()
+                && a.takes_chats()
                 && Some(a.id.as_str()) != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
         })

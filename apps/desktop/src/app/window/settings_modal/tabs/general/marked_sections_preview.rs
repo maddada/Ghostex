@@ -200,7 +200,9 @@ impl GeneralTab {
                             div()
                                 .text_size(px(14.0))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(name.to_string()),
+                                .child(crate::app::window::native_modal_kit::tr_text(
+                                    name.to_string(),
+                                )),
                         )
                         // The heading of the style in use says so.
                         .when(chosen, |row| {

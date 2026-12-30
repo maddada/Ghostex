@@ -2,14 +2,14 @@
 //! own page: the model new chats start on, and what the agent may do without asking.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    fitted_select_width, settings_select, settings_select_described,
+    fitted_select_width, settings_select, settings_select_described, skeleton,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::default_model_picker::DefaultModelRow;
 use super::model::{AgentButton, permission_mode_options, supports_accept_all};
 use ghostex_gx_chat_core::menus::catalog;
-use gpui::{AnyElement, Context, SharedString, Window};
+use gpui::{AnyElement, Context, IntoElement as _, SharedString, Window};
 use serde_json::Value;
 
 /// How wide the two are on a row of the list, and the gap between them.
@@ -104,6 +104,8 @@ impl AgentsTab {
         let inherits = follows_every_agent(agent);
         let mode = permission_mode(agent).to_string();
         let save_agent = agent.clone();
+        let fixed = !supports_accept_all(&agent.agent_id, agent.icon.as_deref());
+        let waits = self.list_waits();
         settings_select_described(
             self,
             p,
@@ -111,8 +113,12 @@ impl AgentsTab {
             &permission_mode_options(&agent.agent_id, agent.icon.as_deref(), &every_agent),
             &mode,
             Some(width),
-            !supports_accept_all(&agent.agent_id, agent.icon.as_deref()),
-            Some("Ghostex can't change this for this agent.".into()),
+            fixed || waits.is_some(),
+            if fixed {
+                Some("Ghostex can't change this for this agent.".into())
+            } else {
+                waits
+            },
             inherits.then(|| SharedString::from(every_agent.clone())),
             move |page: &mut Self, value, _window, cx| page.save_agent_mode(&save_agent, value, cx),
             window,
@@ -167,6 +173,12 @@ impl AgentsTab {
             .get(&family)
             .filter(|value| offered(value))
             .cloned();
+        // Without a pick here it is the one last used, which comes with the list.
+        let unknown = explicit.is_none() && self.roster_unread;
+        let shown = |control: AnyElement| match unknown {
+            true => skeleton(p, control).into_any_element(),
+            false => control,
+        };
         let current = explicit.or(remembered).unwrap_or_else(|| {
             catalog::preferred_default_model(&family, &lineup)
                 .map(|model| model.value.clone())
@@ -198,7 +210,7 @@ impl AgentsTab {
                 cx,
             );
             return Some(ModelControl::Pick {
-                control,
+                control: shown(control),
                 description: "Model and effort new chats and threads of this agent start on. Overrides the last model picked in chat.",
                 error,
             });
@@ -217,7 +229,7 @@ impl AgentsTab {
             cx,
         );
         Some(ModelControl::Pick {
-            control,
+            control: shown(control),
             description: "Model new chats and threads of this agent start on. Overrides the last model picked in chat.",
             error: None,
         })

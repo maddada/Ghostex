@@ -426,3 +426,87 @@ async fn stuck_model_change_from_older_release_frees_on_update() {
     all_taken(&host, &["stuck first message"]).await;
     assert!(chat.waiting().is_empty());
 }
+
+/// W1596: when a session recovers after a wake failure and accepts a new message, a recent
+/// wake-failed thread report is auto-requeued and delivered instead of staying pinned at the
+/// bottom of the chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn recent_wake_failed_thread_report_delivers_when_session_accepts_new_message() {
+    let chat = Chat::new("claude", json!({}));
+    let host = Host::open(&chat, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let recent = (chrono::Utc::now() - chrono::Duration::minutes(25)).to_rfc3339();
+    let report = "Ghostex thread report: finished its turn. Its final message:\n\nBuild green.";
+    open_gxserver_database(&chat.state.paths)
+        .unwrap()
+        .execute(
+            "INSERT INTO session_chat_queued_prompts (promptId, projectId, sessionId, position, text, state, errorMessage, createdAt, updatedAt, startupSend, version, paused) VALUES ('Qwake_recent', ?1, ?2, 0, ?3, 'failed', 'The session could not be started after 5 tries: account ST unavailable', ?4, ?4, 1, 1, 0)",
+            rusqlite::params![chat.project, chat.session, report, recent],
+        )
+        .unwrap();
+
+    let _queue = chat.runs_queue();
+    let answer = chat.write("check status").await;
+    assert_eq!(answer["queued"], true, "{answer}");
+
+    all_taken(&host, &["check status", report]).await;
+    assert!(chat.waiting().is_empty());
+}
+
+/// W1596: a stale (>24h) wake-failed automatic thread report is dropped cleanly once the session
+/// is healthy and accepts a new turn, whereas a stale (>24h) real user message is never dropped
+/// and can still be manually retried with a refreshed wake window.
+#[tokio::test(flavor = "multi_thread")]
+async fn stale_wake_failed_report_drops_while_old_user_message_stays_retryable() {
+    let chat = Chat::new("claude", json!({}));
+    let host = Host::open(&chat, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let old = (chrono::Utc::now() - chrono::Duration::hours(26)).to_rfc3339();
+    let stale_report = "Ghostex thread report: finished its turn. Its final message:\n\nAPI Error.";
+    open_gxserver_database(&chat.state.paths)
+        .unwrap()
+        .execute(
+            "INSERT INTO session_chat_queued_prompts (promptId, projectId, sessionId, position, text, state, errorMessage, createdAt, updatedAt, startupSend, version, paused) VALUES ('Qwake_stale_rep', ?1, ?2, 0, ?3, 'failed', 'The session could not be started after 5 tries: account ST unavailable', ?4, ?4, 1, 1, 0)",
+            rusqlite::params![chat.project, chat.session, stale_report, old],
+        )
+        .unwrap();
+    open_gxserver_database(&chat.state.paths)
+        .unwrap()
+        .execute(
+            "INSERT INTO session_chat_queued_prompts (promptId, projectId, sessionId, position, text, state, errorMessage, createdAt, updatedAt, startupSend, version, paused) VALUES ('Qwake_old_user', ?1, ?2, 1, 'old user ask', 'failed', 'The session could not be started after 5 tries: account ST unavailable', ?3, ?3, 1, 1, 0)",
+            rusqlite::params![chat.project, chat.session, old],
+        )
+        .unwrap();
+
+    let _queue = chat.runs_queue();
+    let answer = chat.write("fresh turn").await;
+    assert_eq!(answer["queued"], true, "{answer}");
+    all_taken(&host, &["fresh turn"]).await;
+
+    // Stale automatic report is gone; old real user message is preserved as failed.
+    let waiting = chat.waiting();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0].id, "Qwake_old_user");
+    assert_eq!(waiting[0].state, "failed");
+
+    // Manual Retry on the >24h user message refreshes its wake window and delivers it.
+    let retry_body = json!({
+        "params": {
+            "projectId": chat.project,
+            "sessionId": chat.session,
+            "promptId": "Qwake_old_user",
+            "retry": true,
+        }
+    });
+    let resp = crate::session_chat_queue_runtime::handle_session_chat_queue_http(
+        &chat.state,
+        "/api/updateSessionChatQueuedPrompt".to_string(),
+        "req-retry-old".to_string(),
+        &retry_body,
+    )
+    .await;
+    assert!(resp.response.status().is_success());
+
+    all_taken(&host, &["fresh turn", "old user ask"]).await;
+    assert!(chat.waiting().is_empty());
+}

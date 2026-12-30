@@ -82,6 +82,13 @@ pub(super) struct ThemeLibrary {
     width: Rc<Cell<f32>>,
 }
 
+impl ThemeLibrary {
+    /// The library in a card `card` wide.
+    pub(super) fn start_at_width(&self, card: f32) {
+        self.width.set(card - 2.0 * INSET);
+    }
+}
+
 /// What a card presses.
 #[derive(Clone)]
 enum CardAction {
@@ -143,8 +150,19 @@ impl Card {
 /// "Saved 3 Dec" from a saved theme's RFC 3339 time.
 fn saved_on(saved_at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(saved_at)
-        .map(|at| format!("Saved {}", at.format("%-d %b")))
-        .unwrap_or_else(|_| "Saved".to_string())
+        .map(|at| {
+            ghostex_i18n::tr_args(
+                "Saved {day}",
+                &[(
+                    "day",
+                    &crate::app::window::settings_modal::fields::dates::date(
+                        at.with_timezone(&chrono::Local),
+                        "%-d %b",
+                    ),
+                )],
+            )
+        })
+        .unwrap_or_else(|_| ghostex_i18n::tr("Saved").to_string())
 }
 
 impl ThemeTab {
@@ -226,7 +244,7 @@ impl ThemeTab {
                 applied: applied.as_deref() == Some(theme.id.as_str()),
                 busy: busy.as_deref() == Some(theme.id.as_str()),
                 author: AUTHOR_BUILT_IN.to_string(),
-                byline: format!("by {AUTHOR_BUILT_IN}"),
+                byline: ghostex_i18n::tr_args("by {author}", &[("author", &AUTHOR_BUILT_IN)]),
                 description: theme.prompt.clone(),
                 credits: None,
                 dark: theme.dark,
@@ -249,7 +267,7 @@ impl ThemeTab {
                 key: format!("community-{}", theme.id),
                 name: theme.name.clone(),
                 author: theme.author.clone(),
-                byline: format!("by {}", theme.author),
+                byline: ghostex_i18n::tr_args("by {author}", &[("author", &theme.author)]),
                 description: theme.description.clone(),
                 credits: theme.credits.clone(),
                 dark: theme.dark,
@@ -389,10 +407,7 @@ impl ThemeTab {
             self.library.query.clone()
         };
         let light = self.store.read(cx).setup_light();
-        let width = match self.library.width.get() {
-            measured if measured > 1.0 => measured,
-            _ => 640.0,
-        };
+        let width = self.library.width.get();
         // Saved themes and the look from before trying are whole looks (both setups), so they are
         // read from the saved settings, not the setup on show.
         let raw = self.store.read(cx).raw_values();
@@ -411,10 +426,7 @@ impl ThemeTab {
             .into_iter()
             .filter(|card| card.matches(&query, light))
             .collect();
-        let community_count = match self.community.catalog {
-            CatalogState::Ready(_) => Some(community.len().to_string().into()),
-            _ => None,
-        };
+        let community_count = late_count(self.community.is_ready().then_some(community.len()));
         let saved_count = saved_themes(&raw).len();
         let tabs = [
             ModalRailItem {
@@ -424,7 +436,7 @@ impl ThemeTab {
             },
             ModalRailItem {
                 label: "Community".into(),
-                trailing: community_count,
+                trailing: Some(community_count.into()),
                 dot: None,
             },
             ModalRailItem {
@@ -459,9 +471,7 @@ impl ThemeTab {
                             "{} {}",
                             ghostex_i18n::tr(&item.label),
                             item.trailing.as_deref().unwrap_or_default()
-                        )
-                        .trim_end()
-                        .to_string(),
+                        ),
                         value: index.to_string(),
                     })
                     .collect();
@@ -574,7 +584,10 @@ impl ThemeTab {
                     );
                     library_note(
                         p,
-                        &format!("Community themes didn\u{2019}t load. {reason}"),
+                        &format!(
+                            "{} {reason}",
+                            ghostex_i18n::tr("Community themes didn’t load.")
+                        ),
                         Some(retry),
                     )
                 }
@@ -763,11 +776,13 @@ impl ThemeTab {
                             .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(hsla(p.muted))
-                            .child(if card.applied {
-                                "Applied"
-                            } else {
-                                "Applying\u{2026}"
-                            }),
+                            .child(crate::app::window::native_modal_kit::tr_text(
+                                if card.applied {
+                                    "Applied"
+                                } else {
+                                    "Applying\u{2026}"
+                                },
+                            )),
                     )
                 })
         });
@@ -853,9 +868,16 @@ impl ThemeTab {
         let action = card.action.clone();
         let label = match &card.action {
             CardAction::SaveLook => "Save this look under Your themes".to_string(),
-            CardAction::Saved(_) => format!("Switch to {}", card.name),
-            _ if card.author.is_empty() => format!("Apply {}", card.name),
-            _ => format!("Apply {} by {}", card.name, card.author),
+            CardAction::Saved(_) => {
+                ghostex_i18n::tr_args("Switch to {name}", &[("name", &card.name)])
+            }
+            _ if card.author.is_empty() => {
+                ghostex_i18n::tr_args("Apply {name}", &[("name", &card.name)])
+            }
+            _ => ghostex_i18n::tr_args(
+                "Apply {name} by {author}",
+                &[("name", &card.name), ("author", &card.author)],
+            ),
         };
         v_flex()
             .id(SharedString::from(format!("theme-card-{}", card.key)))
@@ -914,11 +936,14 @@ impl ThemeTab {
                 .map(|theme| theme.name.clone())
         };
         let title = match &trying {
-            Some(name) => format!("Trying {name}"),
+            Some(name) => ghostex_i18n::tr_args("Trying {name}", &[("name", &name)]),
             None => "Trying a new look".to_string(),
         };
         let detail = match &kept_name {
-            Some(name) => format!("Your look, {name}, is kept until you choose."),
+            Some(name) => ghostex_i18n::tr_args(
+                "Your look, {name}, is kept until you choose.",
+                &[("name", &name)],
+            ),
             None => "Your look is kept until you choose.".to_string(),
         };
         let go_back = settings_sized_button(
@@ -935,7 +960,7 @@ impl ThemeTab {
             cx,
         );
         let keep_label = match &trying {
-            Some(name) => format!("Keep {name}"),
+            Some(name) => ghostex_i18n::tr_args("Keep {name}", &[("name", &name)]),
             None => "Keep this look".to_string(),
         };
         let keep = settings_sized_button(
@@ -974,14 +999,14 @@ impl ThemeTab {
                                 .text_size(px(13.0))
                                 .line_height(px(19.0))
                                 .text_color(hsla(p.foreground))
-                                .child(title),
+                                .child(crate::app::window::native_modal_kit::tr_text(title)),
                         )
                         .child(
                             div()
                                 .text_size(px(12.5))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
-                                .child(detail),
+                                .child(crate::app::window::native_modal_kit::tr_text(detail)),
                         ),
                 )
                 .child(go_back)
@@ -1192,7 +1217,9 @@ fn library_note(p: &SettingsPalette, text: &str, action: Option<AnyElement>) -> 
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
-                .child(text.to_string()),
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                )),
         )
         .children(action)
         .into_any_element()

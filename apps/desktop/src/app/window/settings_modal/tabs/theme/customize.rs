@@ -183,14 +183,15 @@ impl ThemeTab {
                 };
                 let preset = values.string(key);
                 let colour = if preset == "custom" {
-                    "Custom".to_string()
+                    ghostex_i18n::tr("Custom").to_string()
                 } else {
-                    preset_label(dark, &preset)
+                    ghostex_i18n::tr(&preset_label(dark, &preset)).to_string()
                 };
                 let strength = if colourfulness_step_index(values).is_some() {
-                    colourfulness_name(values.f64("themeSidebarContrast")).to_lowercase()
+                    ghostex_i18n::tr(colourfulness_name(values.f64("themeSidebarContrast")))
+                        .to_lowercase()
                 } else {
-                    "set per area".to_string()
+                    ghostex_i18n::tr("set per area").to_string()
                 };
                 format!("{colour}, {strength}")
             }
@@ -226,8 +227,11 @@ impl ThemeTab {
                     });
                 match set {
                     0 => "The theme\u{2019}s own colours".to_string(),
-                    1 => "1 colour set".to_string(),
-                    count => format!("{count} colours set"),
+                    1 => ghostex_i18n::tr("1 colour set").to_string(),
+                    count => ghostex_i18n::tr_args(
+                        "{count} colours set",
+                        &[("count", &count.to_string())],
+                    ),
                 }
             }
         }
@@ -356,7 +360,7 @@ fn fold_header(
     h_flex()
         .id(SharedString::from(format!("theme-fold-{}", fold.anchor())))
         .role(gpui::Role::Button)
-        .aria_label(SharedString::from(fold.title()))
+        .aria_label(crate::app::window::native_modal_kit::tr_text(fold.title()))
         .aria_expanded(open)
         .w_full()
         .px(px(card_inset_x(p)))
@@ -392,7 +396,9 @@ fn fold_header(
                         .text_size(px(13.0))
                         .line_height(px(18.57))
                         .text_color(hsla(p.muted))
-                        .child(summary.to_string()),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            summary.to_string(),
+                        )),
                 ),
         )
         .when(toggles, |this| {

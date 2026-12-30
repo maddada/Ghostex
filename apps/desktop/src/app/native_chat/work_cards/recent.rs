@@ -183,7 +183,7 @@ impl NativeChatView {
                 let own = this.board.done_hovered.as_ref() == Some(&over);
                 if *on != own {
                     this.board.done_hovered = on.then(|| over.clone());
-                    this.notify_composer(cx);
+                    this.notify_inbox(cx);
                 }
             }))
             .when(has_menu, |el| {

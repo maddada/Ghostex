@@ -74,6 +74,18 @@ pub(crate) fn local_read_state(paths: &GxserverPaths) -> Value {
     state
 }
 
+/// What gives Settings > Media Gen its shape, with the names [`local_read_state`] uses: which
+/// services and plans are there, what was chosen, and whether something was made.
+pub(super) fn local_read_shape(paths: &GxserverPaths) -> Value {
+    let config = store::load_config(paths);
+    json!({
+        "providers": keys::saved_list(paths, &config),
+        "config": config,
+        "totalCount": store::total_count(paths),
+        "madeCount": store::made_count(paths),
+    })
+}
+
 /// [`local_read_state`] for `params`: with `checkSignIn` each plan's `signedIn` too, from its own
 /// CLI's login, the one its pictures are made with. That asks the CLI, which takes seconds, so
 /// only the Settings page wants it, after it has drawn the rest. Left out when the CLI can't say.

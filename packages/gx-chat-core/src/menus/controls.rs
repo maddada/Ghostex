@@ -27,7 +27,28 @@ pub struct AccountProviders {
 ///
 /// A session on its own login has neither (CDXC:AgentProviders 2026-10-09 in
 /// server/src/accounts/launch.rs), so the chat shows no Switch Account panel or switch card for it.
+///
+/// A Grok Build chat has them only where Grok Build has several accounts.
 pub fn account_providers(state: &ChatState) -> AccountProviders {
+    let grok = || {
+        crate::menus::options::accounts_state(state).is_some_and(|accounts| {
+            let mut accounts = accounts.accounts.iter();
+            accounts.any(|account| account.provider.as_deref() == Some("grok"))
+        })
+    };
+    let providers = managed_providers(state);
+    if [&providers.switch, &providers.panel]
+        .into_iter()
+        .any(|provider| provider.as_deref() == Some("grok"))
+        && !grok()
+    {
+        return AccountProviders::default();
+    }
+    providers
+}
+
+/// The same before the accounts are known, which is when they have to be read.
+fn managed_providers(state: &ChatState) -> AccountProviders {
     if state.session.uses_own_login {
         return AccountProviders::default();
     }
@@ -35,7 +56,7 @@ pub fn account_providers(state: &ChatState) -> AccountProviders {
     let switch = switch_progress(state)
         .map(|progress| progress.provider)
         .or_else(|| match agent {
-            Some(agent @ ("claude" | "codex")) => Some(agent.to_string()),
+            Some(agent @ ("claude" | "codex" | "grok")) => Some(agent.to_string()),
             _ => None,
         });
     let family = DraftAgent::list(state.session.available_agents.as_ref())
@@ -49,7 +70,7 @@ pub fn account_providers(state: &ChatState) -> AccountProviders {
         })
         .or_else(|| agent.map(str::to_string));
     let panel = match family.as_deref() {
-        Some(family @ ("claude" | "codex")) => Some(family.to_string()),
+        Some(family @ ("claude" | "codex" | "grok")) => Some(family.to_string()),
         _ => None,
     };
     AccountProviders { switch, panel }
@@ -107,7 +128,7 @@ pub fn account_switch_status(state: &ChatState, now_ms: i64) -> AccountSwitchSta
 /// What the periodic read is keyed on, so a provider, agent or switch change re-reads at once
 /// rather than waiting out the poll.
 pub fn accounts_poll_key(state: &ChatState) -> Option<String> {
-    let providers = account_providers(state);
+    let providers = managed_providers(state);
     if providers.switch.is_none() && providers.panel.is_none() {
         return None;
     }

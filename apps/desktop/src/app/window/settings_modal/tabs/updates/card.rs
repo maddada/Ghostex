@@ -113,7 +113,7 @@ pub(crate) fn spinner(p: &SettingsPalette, id: &str, size: f32) -> AnyElement {
 }
 
 /// The pills' height.
-const PILL_HEIGHT: f32 = 28.0;
+pub(super) const PILL_HEIGHT: f32 = 28.0;
 
 /// The version a pill or card shows, and the whole value when that was shortened (its tooltip).
 /// A build id or hash is never shown whole (`long_value.rs`).
@@ -181,7 +181,7 @@ pub(super) fn install_pill(
                 .child(name.clone()),
         );
     if installing {
-        let step = ghostex_i18n::tr(text(item, "progress").unwrap_or("Installing…")).to_string();
+        let step = ghostex_i18n::tr_sent(text(item, "progress").unwrap_or("Installing…"));
         return full_value_tooltip(
             pill.child(spinner(p, &format!("updates-installing-{id}"), 12.0)),
             format!("{name}: {step}"),
@@ -240,7 +240,7 @@ pub(super) fn up_to_date_row(
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
-                        .child(detail),
+                        .child(crate::app::window::native_modal_kit::tr_text(detail)),
                 ),
         )
         .children(control)
@@ -286,7 +286,7 @@ impl LinuxUpdate {
             release_url: plan
                 .get("releaseUrl")
                 .and_then(Value::as_str)
-                .unwrap_or(super::go_back::RELEASES_URL)
+                .unwrap_or(super::this_version::RELEASES_URL)
                 .to_string(),
             appimage: plan.get("kind").and_then(Value::as_str) == Some("appimage"),
             here: item["computer"]
@@ -297,7 +297,7 @@ impl LinuxUpdate {
                 .map(str::to_string),
             computer: text(item, "computerName")
                 .or(text(item, "name"))
-                .unwrap_or("that computer")
+                .unwrap_or(ghostex_i18n::tr("that computer"))
                 .to_string(),
             password: item["passwordUpdate"] == true,
             failed: item["state"] == "failed",
@@ -306,27 +306,43 @@ impl LinuxUpdate {
 
     /// The card's line: what Update does, or what to do instead.
     fn line(&self) -> String {
+        use ghostex_i18n::{tr, tr_args};
         let run_in_terminal = self.run_in_terminal.is_some();
-        let line = match (&self.command, self.appimage, self.here) {
-            _ if self.password && self.here => "It needs your password. Update asks for it first.",
-            _ if self.password => "It needs the password on {computer}. Update asks for it first.",
-            (Some(_), _, true) if run_in_terminal => {
-                "It needs your password. Run in terminal types it in for you, so you only press Enter. Any agent can check it first."
+        let computer: &[(&str, &str)] = &[("computer", &self.computer)];
+        // Each text stands in its own call: extract-strings.mjs finds a `{computer}` only there.
+        match (&self.command, self.appimage, self.here) {
+            _ if self.password && self.here => {
+                tr("It needs your password. Update asks for it first.").to_string()
             }
-            (Some(_), _, false) if run_in_terminal => {
-                "It needs the password on {computer}. Run in terminal types it in, so you only press Enter."
-            }
+            _ if self.password => tr_args(
+                "It needs the password on {computer}. Update asks for it first.",
+                computer,
+            ),
+            (Some(_), _, true) if run_in_terminal => tr(
+                "It needs your password. Run in terminal types it in for you, so you only press Enter. Any agent can check it first.",
+            )
+            .to_string(),
+            (Some(_), _, false) if run_in_terminal => tr_args(
+                "It needs the password on {computer}. Run in terminal types it in, so you only press Enter.",
+                computer,
+            ),
             (Some(_), _, true) => {
-                "It needs your password, so run it in a terminal. Any agent can check it first."
+                tr("It needs your password, so run it in a terminal. Any agent can check it first.")
+                    .to_string()
             }
-            (Some(_), _, false) => {
-                "It needs a password on {computer}, so run it in a terminal there."
+            (Some(_), _, false) => tr_args(
+                "It needs a password on {computer}, so run it in a terminal there.",
+                computer,
+            ),
+            (None, true, true) => {
+                tr("Update downloads the new version and restarts Ghostex.").to_string()
             }
-            (None, true, true) => "Update downloads the new version and restarts Ghostex.",
-            (None, true, false) => "Open Ghostex on {computer} and use its update button.",
-            (None, false, _) => "Download the new version from the release page.",
-        };
-        ghostex_i18n::tr_args(line, &[("computer", &self.computer)])
+            (None, true, false) => tr_args(
+                "Open Ghostex on {computer} and use its update button.",
+                computer,
+            ),
+            (None, false, _) => tr("Download the new version from the release page.").to_string(),
+        }
     }
 
     /// Update runs here only for the AppImage, which downloads and swaps itself.
@@ -448,7 +464,7 @@ impl UpdatesTab {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_color(hsla(p.foreground))
-                            .child(summary.to_string()),
+                            .child(ghostex_i18n::tr_sent(summary)),
                     )
                     .into_any_element(),
             ),
@@ -499,7 +515,7 @@ impl UpdatesTab {
         }
         let line = if updating {
             let step = text(item, "progress").unwrap_or("Updating…");
-            Some(ghostex_i18n::tr(step).to_string())
+            Some(ghostex_i18n::tr_sent(step))
         } else if let Some(linux) = linux
             .as_ref()
             .filter(|linux| !(linux.password && linux.failed))
@@ -508,7 +524,7 @@ impl UpdatesTab {
         } else {
             text(item, "error")
                 .or(text(item, "note"))
-                .map(str::to_string)
+                .map(ghostex_i18n::tr_sent)
         };
 
         let action: Option<AnyElement> = if let Some(linux) = linux.as_ref().filter(|_| !updating) {
@@ -557,7 +573,7 @@ impl UpdatesTab {
                 ButtonVariant::Default,
                 ButtonSize::Xs,
                 !can_update,
-                blocked.map(|reason| SharedString::from(reason.to_string())),
+                blocked.map(|reason| SharedString::from(ghostex_i18n::tr_sent(reason))),
                 move |tab: &mut Self, _window, cx| tab.install(&install, cx),
                 cx,
             );
@@ -667,7 +683,7 @@ impl UpdatesTab {
                     .as_ref()
                     .and_then(|linux| linux.command.clone())
                     .map(|command| {
-                        div()
+                        self.keep_command_lines(div(), cx)
                             .id(SharedString::from(format!("updates-linux-command-{id}")))
                             .min_w_0()
                             .px(px(8.0))
@@ -678,7 +694,7 @@ impl UpdatesTab {
                             .bg(hsla(p.surface))
                             .font_family(MODAL_MONO_FONT)
                             .text_size(px(12.0))
-                            .line_height(px(17.0))
+                            .line_height(px(super::still::COMMAND_LINE))
                             .text_color(hsla(p.foreground))
                             .child(command)
                     }),

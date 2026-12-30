@@ -521,6 +521,9 @@ impl Engine<'_> {
             .then(super::sidebar_tags::tag_list_key);
             if !self.store.value_baselines.contains_key(prefix) {
                 self.start_copy_over(prefix, &current)?;
+            } else if prefix == PRIMARY_CATEGORY {
+                let before = self.store.value_baselines[prefix].clone();
+                self.keep_unseen_switches_off(&before, &mut current);
             }
             match self.store.value_baselines.get(prefix).cloned() {
                 None if self.takes_over(prefix) => {

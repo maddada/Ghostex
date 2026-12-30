@@ -195,6 +195,7 @@ pub(super) fn pack(
             ),
             images: Vec::new(),
             paused: false,
+            comes_back: false,
             unsure: false,
         });
     }

@@ -76,6 +76,14 @@ fn cached_status() -> &'static std::sync::Mutex<Option<(std::time::Instant, SshA
     CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+/// Whether SSH access was on when gxserver last looked. Never looks itself.
+pub(super) fn known_ssh_access() -> Option<bool> {
+    let last = cached_status()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    last.as_ref().map(|(_, status)| status.enabled)
+}
+
 /// The SSH access status for the status reads: the last probe's answer when it is under a minute
 /// old and for the same port, else a new probe.
 pub fn read_ssh_access_status(port: u16) -> SshAccessStatus {
