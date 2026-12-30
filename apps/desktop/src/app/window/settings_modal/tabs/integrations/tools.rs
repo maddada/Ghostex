@@ -14,7 +14,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::saves::{JobEnd, Notice, ask_tools, job_end, job_runs};
-use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
+use super::super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
 use super::{IntegrationsTab, PAGE};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -325,6 +325,30 @@ fn tool_to_come(
         Some(waiting_bar(p, 280.0, 18.2).into_any_element()),
         Some(skeleton(p, install).into_any_element()),
     )
+}
+
+/// The `tools` with a row in the Tools section.
+fn listed<'a>(
+    store: &SettingsStore,
+    tools: impl Iterator<Item = &'a Value>,
+) -> impl Iterator<Item = &'a Value> {
+    let beads_on =
+        store.built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
+    tools.filter(move |tool| {
+        let tool_id = id(tool);
+        tool["supported"] == true
+            && !matches!(tool_id.as_str(), "powershell" | "trycua" | "spaceo")
+            && (beads_on || tool_id != "beads")
+    })
+}
+
+/// What this computer's `/api/managedTools` list says about the Tools section, for
+/// `remember_rows`: nothing when it has no list.
+pub(crate) fn tool_rows_of(store: &SettingsStore, answer: &Value) -> Vec<(&'static str, usize)> {
+    let Some(tools) = answer["tools"].as_array() else {
+        return Vec::new();
+    };
+    super::still::tools_to_remember(listed(store, tools.iter()).count())
 }
 
 impl IntegrationsTab {
@@ -718,20 +742,8 @@ impl IntegrationsTab {
     /// The tools with a row in this section. PowerShell 7 has its own in General > Terminal; a
     /// remote machine's Fast Computer Use and SpaceO have theirs in their own sections.
     fn listed_tools(&self, cx: &gpui::App) -> Vec<Value> {
-        let beads_on = self
-            .store
-            .read(cx)
-            .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
         let tools = self.managed.tools.iter().flatten();
-        tools
-            .filter(|tool| {
-                let tool_id = id(tool);
-                tool["supported"] == true
-                    && !matches!(tool_id.as_str(), "powershell" | "trycua" | "spaceo")
-                    && (beads_on || tool_id != "beads")
-            })
-            .cloned()
-            .collect()
+        listed(self.store.read(cx), tools).cloned().collect()
     }
 
     /// Why the tools couldn't be read.

@@ -70,6 +70,31 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(45);
 const SAVE_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// What [`MediaGenTab::likely`] needs of a `/api/readMediaGen` answer, for `remember_rows`: nothing
+/// when it says too little.
+pub(crate) fn rows_of(answer: &Value) -> Vec<(&'static str, usize)> {
+    serde_json::from_value::<Snapshot>(answer.clone())
+        .map(|media| parts_of(&media))
+        .unwrap_or_default()
+}
+
+fn parts_of(media: &Snapshot) -> Vec<(&'static str, usize)> {
+    // The computer with the keys can't be reached, so only its picker is known.
+    if media.paused {
+        return Vec::new();
+    }
+    let cards = if media.starts_empty() {
+        START_CARDS
+    } else {
+        USUAL_CARDS
+    };
+    vec![
+        (CARDS, cards),
+        (KEYS, media.keys()),
+        (COMPUTER_ROW, usize::from(media.computers().is_some())),
+    ]
+}
+
 pub(crate) fn media_gen_tab_view(
     store: &Entity<SettingsStore>,
     window: &mut Window,
@@ -393,20 +418,10 @@ impl MediaGenTab {
 
     /// Keeps what [`Self::likely`] needs the next time: only how many there are.
     fn remember_parts(&self, media: &Snapshot, cx: &mut Context<Self>) {
-        if media.paused {
-            return;
-        }
-        let cards = if media.starts_empty() {
-            START_CARDS
-        } else {
-            USUAL_CARDS
-        };
-        let computer = usize::from(media.computers().is_some());
-        let keys = media.keys();
         self.store.update(cx, |store, cx| {
-            store.remember_rows(CARDS, cards, cx);
-            store.remember_rows(KEYS, keys, cx);
-            store.remember_rows(COMPUTER_ROW, computer, cx);
+            for (list, rows) in parts_of(media) {
+                store.remember_rows(list, rows, cx);
+            }
         });
     }
 
