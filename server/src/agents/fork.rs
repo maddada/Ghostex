@@ -97,6 +97,7 @@ fn fork_session_with(
         )
         .into());
     }
+    crate::accounts::launch::refuse_under_grok_sandbox(&source_session)?;
     let settings = read_agent_settings(db)?;
     // Non-Claude "Fork from here" (Q5402): start a fresh session of the same agent seeded with
     // the handover export up to `message_id`, linked as a fork of the source session.
