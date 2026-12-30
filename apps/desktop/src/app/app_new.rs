@@ -35,6 +35,7 @@ impl GhostexGpuiApp {
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         use crate::app::workspace_windows::{WorkspaceWindowStart, workspace_window_state_path};
+        crate::app::os_integration::app_update_remote_control::note_app_started();
         let lead = start.lead();
         let workspace_window_slot = start.slot();
         let system_color_scheme_is_light = refresh_gpui_system_appearance(cx);
@@ -256,6 +257,7 @@ impl GhostexGpuiApp {
                 extension_projects: HashMap::new(),
                 extension_session_details: HashMap::new(),
                 extensions_refresh_in_flight: false,
+                extensions_refresh_again: false,
                 extensions_refreshed_at: None,
                 titlebar_accounts: Vec::new(),
                 titlebar_limits_order: None,
@@ -263,6 +265,8 @@ impl GhostexGpuiApp {
                 titlebar_accounts_revision: 0,
                 updater_started: false,
                 update_checking: false,
+                downgrade: Default::default(),
+                whats_new_picture: None,
                 update_available: false,
                 update_downloading: false,
                 update_download_progress: None,
@@ -319,9 +323,13 @@ impl GhostexGpuiApp {
                 usage_takeover: None,
                 inbox_takeover: None,
                 storage_takeover: None,
-                media_gen_takeover: None,
+                library_takeover: None,
                 achievements_takeover: None,
                 live_pages_takeover: None,
+                #[cfg(not(ghostex_web))]
+                pending_open_reading_restore: None,
+                #[cfg(not(ghostex_web))]
+                pending_inbox_run_ui_restore: None,
                 sidebar_rail: crate::app::sidebar_rail::SidebarRailState::restored(
                     shell_layout_state.sidebar_rail_pinned_open,
                 ),
@@ -542,8 +550,8 @@ impl GhostexGpuiApp {
                 main_window_bounds,
                 main_window_display_id,
                 app_toast_view: None,
-                row_toast_view: None,
-                app_toast_rows: HashMap::new(),
+                sidebar_toast_view: None,
+                sidebar_toast_ids: HashSet::new(),
                 hovered_app_toast_id: None,
                 app_toasts: Vec::new(),
                 app_toast_epoch: 0,
@@ -734,6 +742,8 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
+                #[cfg(not(ghostex_web))]
+                this.start_reopen_open_reading(cx);
                 #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
                 crate::app::islands::control::listen(window, cx);
             }

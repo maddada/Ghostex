@@ -472,6 +472,17 @@ impl GxserverEventHub {
             .is_ok_and(|clients| clients.iter().any(|client| !client.sender.is_closed()))
     }
 
+    /// The desktop apps connected now, each by the id of its connection (none while the list is in
+    /// use).
+    pub(crate) fn open_apps(&self) -> std::collections::BTreeSet<String> {
+        let clients = self.inner.renderer_clients.try_lock();
+        let clients = clients.iter().flat_map(|clients| clients.iter());
+        clients
+            .filter(|client| !client.sender.is_closed())
+            .map(|client| client.client_id.clone())
+            .collect()
+    }
+
     pub async fn has_renderer_client(&self) -> bool {
         self.open_renderer_client().await.is_some()
     }

@@ -14,7 +14,7 @@ use super::{
     row_rest::AGE_WIDTH,
     state::NativeChatView,
     transcript::text,
-    work_cards::{self, DOCK_GAP, DOCK_LIST_PAD, DOCK_ROW_PAD_X},
+    work_cards::{self, DOCK_GAP, DOCK_ROW_PAD_X},
 };
 use crate::app::{
     element::RowKinds, native_chat::cursor::ChatCursor as _, screenshot_mode::mask_for_screen,
@@ -208,13 +208,15 @@ impl NativeChatView {
 
     /// The button's click: opens the Inbox when it is folded, and the field with the keyboard in it.
     fn open_inbox_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folded = self.effective_dock_hidden()
+        let in_panel = self.inbox_in_panel();
+        let folded = in_panel
+            || self.effective_dock_hidden()
             || self.board.dock_folded_for_room && !self.board.dock_peeked;
-        if self.effective_dock_hidden() {
-            self.set_optimistic_dock_hidden(false, cx);
-        }
-        if self.board.dock_folded_for_room {
-            self.board.dock_peeked = true;
+        if in_panel {
+            // As a click on the bar does: the Work panel closes and the Inbox opens here.
+            self.bring_inbox_to_chat(cx);
+        } else {
+            self.show_inbox(cx);
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search Inbox"));
         let heard = cx.subscribe_in(&input, window, |chat, _, event: &InputEvent, _, cx| {
@@ -311,7 +313,7 @@ impl NativeChatView {
         let at = at.rem_euclid(found.hits.len() as isize) as usize;
         search.selected = Some(found.item(at).key.clone());
         // Its row in view, wherever it is in the list: only the rows on screen are built.
-        let seen = search.scroll.bounds().size.height.as_f32() - 2.0 * DOCK_LIST_PAD;
+        let seen = search.scroll.bounds().size.height.as_f32();
         let (top, offset) = (at as f32 * step, -search.scroll.offset().y.as_f32());
         let offset = offset.min(top).max(top + step - seen);
         search.scroll.set_offset(gpui::point(px(0.0), px(-offset)));
@@ -355,7 +357,7 @@ impl NativeChatView {
     /// How tall the Inbox's list is while the search is open, at most `most`.
     pub(super) fn inbox_search_height(&self, most: f32, s: f32) -> Option<f32> {
         let search = self.board.inbox_search.as_ref()?;
-        let least = (search.least_rows as f32 * row_height() + 2.0 * DOCK_LIST_PAD) * s;
+        let least = search.least_rows as f32 * row_height() * s;
         Some(search.height.max(least).min(most))
     }
 
@@ -389,7 +391,9 @@ impl NativeChatView {
             .track_scroll(&search.scroll)
             .flex()
             .flex_col()
-            .p(px(DOCK_LIST_PAD * s));
+            // As the list it stands for: a marked row ends at the card's rounded bottom corners.
+            .overflow_x_hidden()
+            .rounded_b(px(12.0 * s - 1.0));
         if found.hits.is_empty() {
             return Some(
                 frame
@@ -516,7 +520,6 @@ impl NativeChatView {
             .min_w_0()
             .h(px(row_height() * s))
             .px(px(DOCK_ROW_PAD_X * s))
-            .rounded(px(8.0 * s))
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))

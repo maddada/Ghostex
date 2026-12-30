@@ -206,7 +206,9 @@
         "defaultPlacement": "popup",
         "description": "Lists the ports your project's dev servers listen on and opens any of them in the Browser view.",
         "icon": "icon.svg",
+        "featured": 1,
         "name": "port-watch",
+        "new": true,
         "permissions": [
           "network",
           "exec"

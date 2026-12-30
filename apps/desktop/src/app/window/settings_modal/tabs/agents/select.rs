@@ -68,7 +68,10 @@ impl AgentsTab {
     ) -> &mut DropdownState {
         if !self.dropdowns.contains_key(id) {
             let (search, subscription) = if searchable {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search..."));
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(crate::app::window::native_modal_kit::tr_text("Search..."))
+                });
                 let key = id.clone();
                 let subscription = cx.subscribe_in(
                     &input,

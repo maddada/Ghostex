@@ -1,6 +1,7 @@
 //! The Projects page: a list of projects (project_list.rs), each opening its own page
 //! (project_page.rs), and the settings they all share in a fold at the bottom
-//! (shared_settings.rs). With a single project the page is that project's.
+//! (shared_settings.rs). With a single project the page is that project's. Its Power User Flags come
+//! last of all (leads.rs).
 //!
 //! CDXC:Projects 2026-06-19-12:11 SEE-ALSO: the page edits project metadata only and never offers project deletion.
 mod cloud_box;
@@ -11,13 +12,16 @@ mod own_values;
 mod preview;
 mod project_list;
 mod project_page;
+pub(crate) mod shape;
 mod shared_settings;
 mod value_row;
 mod views;
 
 use super::super::super::native_modal_kit::*;
 use super::super::fields::notice::settings_notice_colors;
-use super::super::fields::{FieldStates, HasMoreMenu, OpenMenu, SettingsPage};
+use super::super::fields::{
+    FieldStates, HasMoreMenu, OpenMenu, SettingsPage, Wait, push_power_user_flags,
+};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page, settings_sub_page};
 use super::super::palette::SettingsPalette;
@@ -35,6 +39,8 @@ use value_row::TextEdit;
 use views::ViewDraft;
 
 const TAB: SettingsTabId = SettingsTabId::Projects;
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "projects";
 
 /// Creates the Projects page view.
 pub(crate) fn projects_tab_view(
@@ -64,6 +70,8 @@ pub(crate) struct ProjectsTab {
     every_project: bool,
     /// Whether the "For every project" fold is open.
     shared_open: bool,
+    /// Why the folder typed for agents' files can't be it.
+    agents_folder_problem: Option<String>,
     /// The rows open for editing. They stay as they are while another project's page is open.
     text_edits: HashMap<String, TextEdit>,
     view_drafts: HashMap<String, ViewDraft>,
@@ -71,8 +79,16 @@ pub(crate) struct ProjectsTab {
     /// Saved values the project list doesn't show yet.
     on_their_way: HashMap<(String, OwnValue), ValueOnItsWay>,
     save_number: u64,
-    /// The setup file of each project whose page was opened (none until read).
+    /// What the read of each project's setup file said (`None`: it has none), once it answered.
     setup_files: HashMap<String, Option<SetupFile>>,
+    /// The projects whose setup file was asked for since the page opened.
+    setup_files_asked: HashSet<String>,
+    /// The projects whose setup file this visit read itself; Change starts from its command.
+    setup_files_read: HashSet<String>,
+    /// Since when the newest of those is waited for.
+    setup_files_wait: Wait,
+    /// Since when the page waits for its first answers.
+    wait: Wait,
     linear: linear_key::LinearKeys,
     leads: leads::ProjectLeads,
     cloud_box: cloud_box::ProjectCloudBoxState,
@@ -93,14 +109,19 @@ impl ProjectsTab {
             expanded_worktrees: HashSet::new(),
             every_project: false,
             shared_open: false,
+            agents_folder_problem: None,
             text_edits: HashMap::new(),
             view_drafts: HashMap::new(),
             file_drafts: HashMap::new(),
             on_their_way: HashMap::new(),
             save_number: 0,
             setup_files: HashMap::new(),
-            linear: Default::default(),
-            leads: Default::default(),
+            setup_files_asked: HashSet::new(),
+            setup_files_read: HashSet::new(),
+            setup_files_wait: Wait::default(),
+            wait: Wait::begin(cx),
+            linear: linear_key::LinearKeys::last_known(),
+            leads: leads::ProjectLeads::last_known(),
             cloud_box: Default::default(),
             more_menu: None,
             preview_applied: false,
@@ -120,9 +141,15 @@ impl ProjectsTab {
             .iter()
             .map(|project| {
                 !project.ghostex_own
-                    || !self
+                    || self
                         .changes(&projects, project, custom_views, beads_on)
-                        .is_empty()
+                        .iter()
+                        // What was read after the page was drawn doesn't add a row to it.
+                        .any(|change| match change {
+                            project_page::Change::LinearKey => !self.linear.came_late,
+                            project_page::Change::Leads => !self.leads.came_late,
+                            _ => true,
+                        })
             })
             .collect();
         projects
@@ -139,6 +166,9 @@ impl ProjectsTab {
             self.list_offset = scroll.offset();
         }
         scroll.set_offset(point(px(0.0), px(0.0)));
+        self.linear.came_late = self.linear.unread();
+        self.leads.came_late = self.leads.unread();
+        self.cloud_box.drawn_unread = false;
         self.open_project = Some(project_id.to_string());
         self.more_menu = None;
         cx.notify();
@@ -147,6 +177,8 @@ impl ProjectsTab {
     /// Back to the list, where it was left. A search shows a project's page too, so it ends.
     fn show_list(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.open_project = None;
+        self.linear.came_late = self.linear.unread();
+        self.leads.came_late = self.leads.unread();
         self.more_menu = None;
         let offset = self.list_offset;
         self.store.update(cx, |store, cx| {
@@ -285,7 +317,7 @@ impl Render for ProjectsTab {
         if projects.is_empty() && !searching {
             blocks.push(PageBlock::section("noProjects", no_projects(&p, cx)));
         }
-        let mut project_blocks = shown
+        let (mut project_blocks, flags) = shown
             .as_ref()
             .map(|project| {
                 self.project_blocks(
@@ -301,7 +333,7 @@ impl Render for ProjectsTab {
                 )
             })
             .unwrap_or_default();
-        if searching && project_blocks.len() == 1 {
+        if searching && project_blocks.len() == 1 && flags.is_empty() {
             // Its name alone: nothing of this project matches.
             project_blocks.clear();
         }
@@ -321,6 +353,13 @@ impl Render for ProjectsTab {
         // On a project's own page the shared values are in its rows.
         if searching || alone || shown.is_none() {
             blocks.extend(self.shared_blocks(&p, &search, projects.is_empty(), window, cx));
+        }
+        if searching {
+            // A search lists the flags it finds in place; the fold is for browsing.
+            blocks.extend(flags);
+        } else {
+            let store = self.store.clone();
+            push_power_user_flags::<Self>(&store, &p, TAB, &mut blocks, flags, cx);
         }
         let page = if sub_page {
             settings_sub_page(&self.store, TAB, &p, blocks, cx)

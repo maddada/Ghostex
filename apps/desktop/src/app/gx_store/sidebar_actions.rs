@@ -162,7 +162,7 @@ impl GhostexGpuiApp {
                         request["description"] = Value::String(description.clone());
                     }
                     match button {
-                        None => self.receive_gpui_app_toast_bridge_message(&request, cx),
+                        None => self.receive_gpui_sidebar_toast_bridge_message(&request, cx),
                         Some(button) => {
                             // One toast per title: the same refusal raised again replaces it.
                             let id = format!("gpui-app-toast-button-{title}");
@@ -188,7 +188,7 @@ impl GhostexGpuiApp {
                                     },
                                     payload: button.payload.clone(),
                                 });
-                                self.upsert_gpui_app_toast(toast, cx);
+                                self.upsert_gpui_sidebar_toast(toast, cx);
                             }
                         }
                     }

@@ -41,6 +41,7 @@ mod dock_lists;
 mod fold_all;
 mod header;
 mod look;
+mod panel_inbox;
 mod recent;
 mod row;
 mod row_parts;

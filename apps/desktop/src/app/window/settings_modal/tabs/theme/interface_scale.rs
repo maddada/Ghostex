@@ -325,33 +325,44 @@ fn display_scale_field(
         .and_then(|found| found.automatic)
         .unwrap_or(running);
     let found = match detected.map(|found| found.source) {
-        Some(ScaleSource::XSettings) => "from your desktop's display settings",
-        Some(ScaleSource::XResources) => "from your desktop's Xft.dpi",
-        Some(ScaleSource::Hyprland) => "from Hyprland",
-        Some(ScaleSource::Default) => "because your desktop didn't announce a scale",
-        Some(ScaleSource::Environment) | Some(ScaleSource::Gpui) | None => "from your X11 session",
+        Some(ScaleSource::XSettings) => ghostex_i18n::tr("from your desktop's display settings"),
+        Some(ScaleSource::XResources) => ghostex_i18n::tr("from your desktop's Xft.dpi"),
+        Some(ScaleSource::Hyprland) => ghostex_i18n::tr("from Hyprland"),
+        Some(ScaleSource::Default) => {
+            ghostex_i18n::tr("because your desktop didn't announce a scale")
+        }
+        Some(ScaleSource::Environment) | Some(ScaleSource::Gpui) | None => {
+            ghostex_i18n::tr("from your X11 session")
+        }
     };
     let mut description = if detected.is_some_and(|found| found.source == ScaleSource::Environment)
     {
-        format!(
-            "Ghostex is drawn at {}, set by GPUI_X11_SCALE_FACTOR, which wins over this setting.",
-            percent(running)
+        ghostex_i18n::tr_args(
+            "Ghostex is drawn at {percent}, set by GPUI_X11_SCALE_FACTOR, which wins over this setting.",
+            &[("percent", &percent(running))],
         )
     } else {
         format!(
-            "Ghostex is drawn at {}. Automatic uses {} {found}.",
-            percent(running),
-            percent(automatic)
+            "{} {}",
+            ghostex_i18n::tr_args(
+                "Ghostex is drawn at {percent}.",
+                &[("percent", &percent(running))]
+            ),
+            ghostex_i18n::tr_args(
+                "Automatic uses {percent} {found}.",
+                &[("percent", &percent(automatic)), ("found", found)]
+            )
         )
     };
-    description.push_str(
-        " This sizes the whole app, including the header, menus, dialogs and web pages; Scale applies on top. Automatic follows your desktop when its scale changes; a fixed scale takes effect when Ghostex restarts.",
-    );
+    description.push(' ');
+    description.push_str(ghostex_i18n::tr(
+        "This sizes the whole app, including the header, menus, dialogs and web pages; Scale applies on top. Automatic follows your desktop when its scale changes; a fixed scale takes effect when Ghostex restarts.",
+    ));
     let options: Vec<SettingOption> = LINUX_DISPLAY_SCALE_OPTIONS
         .iter()
         .map(|option| SettingOption {
             label: if option.value == "auto" {
-                format!("Automatic ({})", percent(automatic))
+                ghostex_i18n::tr_args("Automatic ({percent})", &[("percent", &percent(automatic))])
             } else {
                 option.label.to_string()
             },

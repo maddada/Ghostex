@@ -116,9 +116,12 @@ pub(crate) fn session_identity_environment_keys() -> Vec<&'static str> {
         "GHOSTEX_NATIVE_SESSION_ID",
         "GHOSTEX_SESSION_ID",
         "GHOSTEX_SESSION_STATE_FILE",
-        // A session's own token (crate::security) and ACP host channel secret: each session's
-        // start sets its own, so none may leak across sessions.
+        // A session's own token (crate::security) and ACP host channel secret, by file and as the
+        // value older sessions have: each session's start names its own files, so none may leak
+        // across sessions.
+        crate::security::SESSION_TOKEN_FILE_ENV,
         crate::security::SESSION_TOKEN_ENV,
+        crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV,
         crate::acp::channel::ACP_CHANNEL_SECRET_ENV,
         "GHOSTEX_WORKSPACE_ID",
         "GHOSTEX_WORKSPACE_ROOT",

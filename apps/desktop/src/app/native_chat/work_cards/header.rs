@@ -25,7 +25,8 @@ impl NativeChatView {
             ASKS_GROUP_NAME, ASKS_GROUP_PLURAL, ASKS_GROUP_SINGULAR, INBOX_FULL_NAME, INBOX_NAME,
         };
         let s = p.scale;
-        let beside_panel = lists.beside_panel;
+        // The docked Work panel has the Inbox, with its counts, buttons and menu (panel_inbox.rs).
+        let in_panel = self.inbox_in_panel();
         let board = &self.snapshot["coordinatorBoard"];
         let counts: Vec<(&'static str, u64)> = if board.is_object() {
             let count_of = |id: &str| {
@@ -65,8 +66,7 @@ impl NativeChatView {
         // then the Inbox word, then In progress; pings and blocked always stay. Catch up came back
         // to the bar as a small ▶ with its count, always kept (Q1146 A, gx-chat-core
         // `inbox_catch_up`), so its room is taken before anything else is fitted.
-        // Beside the docked Work panel its header carries these counts.
-        let counts: Vec<(&'static str, u64)> = if open || beside_panel {
+        let counts: Vec<(&'static str, u64)> = if open || in_panel {
             Vec::new()
         } else {
             counts.into_iter().filter(|(_, count)| *count > 0).collect()
@@ -86,7 +86,7 @@ impl NativeChatView {
             let mut counts = counts;
             let review = self.snapshot["workDock"]["reviewBar"]["count"]
                 .as_u64()
-                .filter(|count| *count > 0 && !open);
+                .filter(|count| *count > 0 && !open && !in_panel);
             if let Some(count) = review {
                 let at = counts
                     .iter()
@@ -103,7 +103,7 @@ impl NativeChatView {
             "review" => "to review",
             _ => "in progress",
         };
-        let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
+        let has_menu = !in_panel && self.snapshot["workDock"]["clearInbox"].is_object();
         let bar_width = match self.board.dock_width.get() {
             width if width > 0.0 => width,
             _ => DOCK_ROW_WIDTH_GUESS,
@@ -117,7 +117,11 @@ impl NativeChatView {
         };
         let fold_all = (open.then(|| self.work_dock_fold_all_button(lists, p, cx))).flatten();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
-        let catch_up = catch_up_button(&self.snapshot["workDock"], beside_panel);
+        let catch_up = if in_panel {
+            Value::Null
+        } else {
+            catch_up_button(&self.snapshot["workDock"])
+        };
         let catch_up_width = if catch_up.is_object() {
             let count = catch_up["count"].as_u64().unwrap_or(0);
             HEAD_CHIP_PAD * 2.0
@@ -455,7 +459,11 @@ impl NativeChatView {
             .when(catch_up.is_object(), |head| {
                 head.child(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx))
             })
-            .children(self.work_dock_header_menu(p, cx))
+            .children(
+                has_menu
+                    .then(|| self.work_dock_header_menu(p, cx))
+                    .flatten(),
+            )
             .children(fold_all);
         if collapsible {
             head = head
@@ -490,6 +498,10 @@ impl NativeChatView {
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if in_panel {
+                        this.bring_inbox_to_chat(cx);
+                        return;
+                    }
                     if open && folded_for_room {
                         // Back to the fold it was opened out of; it opens again by itself.
                         this.board.dock_peeked = false;
@@ -528,7 +540,7 @@ impl NativeChatView {
     /// pages stay in Resources ("please remove this text here"), and per Q3955 ("put an 'i' next to
     /// the mark 'Everything as read' I hover to get the text, okay? I don't want the subtitle
     /// there") the hint sits behind the row's (i) hover card beside the menu instead of a subtitle.
-    fn work_dock_header_menu(
+    pub(super) fn work_dock_header_menu(
         &self,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
@@ -596,16 +608,9 @@ impl NativeChatView {
     }
 }
 
-/// The Inbox's main Catch up; what finished has one of its own on its header. Beside the docked Work
-/// panel it is the `besidePanel` variant, which counts and walks only the asks the Inbox shows there
-/// (gx-chat-core `inbox_catch_up::parts`).
-fn catch_up_button(dock: &Value, beside_panel: bool) -> Value {
-    let button = &dock["catchUpParts"]["main"];
-    if beside_panel && button.get("besidePanel").is_some() {
-        button["besidePanel"].clone()
-    } else {
-        button.clone()
-    }
+/// The Inbox's main Catch up; what finished has one of its own on its header.
+pub(super) fn catch_up_button(dock: &Value) -> Value {
+    dock["catchUpParts"]["main"].clone()
 }
 
 /// The end of an Inbox group header: its `buttons` (Mark all as read, the ⋯), then the chevron in

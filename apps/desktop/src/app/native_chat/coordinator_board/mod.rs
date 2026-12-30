@@ -55,6 +55,7 @@ mod look;
 mod measures;
 mod optimistic;
 mod view;
+mod width;
 
 pub(crate) use card::*;
 pub(crate) use card_menu::*;
@@ -63,3 +64,4 @@ pub(super) use look::*;
 pub(crate) use measures::*;
 pub(super) use optimistic::*;
 pub(crate) use view::*;
+pub(crate) use width::*;

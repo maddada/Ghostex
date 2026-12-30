@@ -285,9 +285,15 @@ pub(in super::super) fn machine_dialog(
         let active = tab.connect_states.get(id).map(String::as_str) == Some("connected");
         let saved = id.clone();
         let line = if active {
-            format!("Let {title} open this computer too. You’ll review the request first.")
+            ghostex_i18n::tr_args(
+                "Let {name} open this computer too. You’ll review the request first.",
+                &[("name", &title)],
+            )
         } else {
-            format!("Reconnect {title} first to set this up.")
+            ghostex_i18n::tr_args(
+                "Reconnect {name} first to set this up.",
+                &[("name", &title)],
+            )
         };
         let action = compact_button(
             &t.p,
@@ -360,7 +366,7 @@ pub(in super::super) fn machine_dialog(
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .child(version_text);
+            .child(crate::app::window::native_modal_kit::tr_text(version_text));
         let line = match version_full {
             Some(full) => full_value_tooltip(line, format!("gxserver {full}")).into_any_element(),
             None => line.into_any_element(),
@@ -618,7 +624,7 @@ pub(in super::super) fn machine_dialog(
             format!("{}@{}", draft.ssh_user.trim(), draft.ssh_host.trim())
         };
         if connected {
-            format!("Connected · {way}")
+            ghostex_i18n::tr_args("Connected · {way}", &[("way", &way)])
         } else {
             way
         }

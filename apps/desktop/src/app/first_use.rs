@@ -151,10 +151,15 @@ pub(crate) fn mark(title: &str, status: &Status) -> Option<PartMark> {
         Phase::Downloading { .. } => (loading(title, status.percent()), false),
         Phase::Installing => (loading(title, None), false),
         Phase::Failed { failure, .. } => (
-            format!(
-                "{} didn't download. {}",
-                capitalized(title),
-                failure.reason.sentence_without_details()
+            ghostex_i18n::tr_args(
+                "{part} didn't download. {reason}",
+                &[
+                    ("part", &capitalized(part_name(title))),
+                    (
+                        "reason",
+                        ghostex_i18n::tr(failure.reason.sentence_without_details()),
+                    ),
+                ],
             ),
             true,
         ),
@@ -164,8 +169,24 @@ pub(crate) fn mark(title: &str, status: &Status) -> Option<PartMark> {
 }
 
 fn loading(title: &str, percent: Option<u8>) -> String {
-    let percent = percent.map_or_else(String::new, |percent| format!(" ({percent}%)"));
-    format!("Loading {title}{percent}. This happens once.")
+    let part = part_name(title);
+    match percent {
+        Some(percent) => ghostex_i18n::tr_args(
+            "Loading {part} ({percent}%). This happens once.",
+            &[("part", part), ("percent", &percent.to_string())],
+        ),
+        None => ghostex_i18n::tr_args("Loading {part}. This happens once.", &[("part", part)]),
+    }
+}
+
+/// A part's title in the app's language.
+fn part_name(title: &str) -> &str {
+    match title {
+        "the diagram tool" => ghostex_i18n::tr("the diagram tool"),
+        "the prompt editor" => ghostex_i18n::tr("the prompt editor"),
+        "the sounds" => ghostex_i18n::tr("the sounds"),
+        other => other,
+    }
 }
 
 fn capitalized(text: &str) -> String {

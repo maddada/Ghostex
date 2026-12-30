@@ -46,13 +46,20 @@ pub(crate) struct FolderInstall {
 fn read_folder_manifest(folder: &Path) -> Result<Value, String> {
     let file = folder.join(MANIFEST_FILE);
     let text = std::fs::read_to_string(&file).map_err(|_| {
-        format!(
-            "{} has no {MANIFEST_FILE}, so it isn't a Ghostex extension.",
-            folder.display()
+        ghostex_i18n::tr_args(
+            "{folder} has no {file}, so it isn't a Ghostex extension.",
+            &[
+                ("folder", &folder.display().to_string()),
+                ("file", &MANIFEST_FILE),
+            ],
         )
     })?;
-    let manifest: Value = serde_json::from_str(&text)
-        .map_err(|error| format!("{MANIFEST_FILE} in that folder can't be read: {error}"))?;
+    let manifest: Value = serde_json::from_str(&text).map_err(|error| {
+        ghostex_i18n::tr_args(
+            "{file} in that folder can't be read: {error}",
+            &[("file", &MANIFEST_FILE), ("error", &error.to_string())],
+        )
+    })?;
     let named = |key: &str| {
         manifest
             .get(key)
@@ -60,8 +67,9 @@ fn read_folder_manifest(folder: &Path) -> Result<Value, String> {
             .is_some_and(|text| !text.trim().is_empty())
     };
     if !named("name") || !named("version") {
-        return Err(format!(
-            "{MANIFEST_FILE} in that folder has no name or version."
+        return Err(ghostex_i18n::tr_args(
+            "{file} in that folder has no name or version.",
+            &[("file", &MANIFEST_FILE)],
         ));
     }
     Ok(manifest)
@@ -186,6 +194,7 @@ impl ExtensionsTab {
                                 .map(super::browser::skill_left_out_message);
                             replace_installed(&mut page.browser.installed, extension);
                             page.browser.folder_install = None;
+                            page.installed_changed(cx);
                         }
                         Ok(_) => {
                             if let Some(install) = page.browser.folder_install.as_mut() {
@@ -305,14 +314,18 @@ impl ExtensionsTab {
                         .text_size(px(14.0))
                         .line_height(px(20.0))
                         .text_color(hsla(m.foreground))
-                        .child(permission_label(&permission)),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            permission_label(&permission),
+                        )),
                 )
                 .child(
                     div()
                         .text_size(px(13.0))
                         .line_height(px(20.0))
                         .text_color(hsla(m.muted))
-                        .child(permission_description(&permission).to_string()),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            permission_description(&permission).to_string(),
+                        )),
                 )
                 .into_any_element();
             let key = permission.clone();
@@ -381,7 +394,10 @@ impl ExtensionsTab {
             items.push(notice(
                 super::super::super::fields::icon::ALERT_TRIANGLE,
                 "Loads a remote website".into(),
-                format!("It opens {url}, which sees whatever you type into it."),
+                ghostex_i18n::tr_args(
+                    "It opens {url}, which sees whatever you type into it.",
+                    &[("url", &url)],
+                ),
             ));
         }
         if let Some(error) = error {
@@ -425,7 +441,7 @@ impl ExtensionsTab {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(modal_header(
                 &m,
-                format!("Install {title} from a folder?"),
+                ghostex_i18n::tr_args("Install {title} from a folder?", &[("title", &title)]),
                 Some("It isn't from the Ghostex store, so nobody has reviewed it. Tick only what you trust it with; it gets nothing you leave unticked."),
             ))
             .child(v_flex().w_full().gap(px(8.0)).children(items))
@@ -466,9 +482,7 @@ pub(super) fn skill_choice(
                 .text_size(px(13.0))
                 .line_height(px(20.0))
                 .text_color(hsla(m.muted))
-                .child(format!(
-                    "Adds the {skill} skill to your coding agents. Uninstalling the extension removes it."
-                )),
+                .child(ghostex_i18n::tr_args("Adds the {skill} skill to your coding agents. Uninstalling the extension removes it.", &[("skill", &skill)])),
         )
         .into_any_element();
     div()
