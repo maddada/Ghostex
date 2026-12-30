@@ -49,24 +49,33 @@ fn repair_one(
     })
 }
 
-/// Whether the mark is about an agent that left: the chat changed its agent, and its conversation
-/// now is not in the folder the mark names, where one found outside Ghostex always is.
+/// Whether the mark is about an agent that left. In doubt it stays: without it a Claude or Codex
+/// chat would resume with the computer's own login and miss its conversation.
 fn is_left_over(session: &Value) -> bool {
     let runtime = &session["runtimeSettings"];
-    // A switch before anybody said anything leaves no record of it, only the time.
+    // A switch before anybody said anything leaves no record of it, only the time. A move to
+    // another project leaves a record too, and keeps the agent.
     let changed = JoinedChat::of_session(session).is_some()
         || runtime[crate::agents::CLAUDE_CONVERSATIONS_SET_ASIDE_AT].is_string();
-    let (true, true, Some(home)) = (runtime[MARK] == true, changed, runtime[HOME].as_str()) else {
+    if runtime[MARK] != true || !changed {
         return false;
-    };
+    }
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session);
-    match (agent.as_deref(), runtime["agentSessionPath"].as_str()) {
+    let path = runtime["agentSessionPath"].as_str().map(Path::new);
+    let home = runtime[HOME].as_str().map(Path::new);
+    match agent.as_deref() {
         // Their conversations are in a database: the path is Ghostex's copy, outside the folder.
-        (Some("hermes" | "hermes-agent" | "opencode" | "zcode"), _) => false,
-        // Starting fresh takes the path of these away in a chat that is still in its folder.
-        (Some("claude" | "codex"), None) => false,
-        (_, None) => true,
-        (_, Some(path)) => !is_in(Path::new(path), Path::new(home)),
+        None | Some("hermes" | "hermes-agent" | "opencode" | "zcode") => false,
+        // The mark may be theirs. A new conversation has no path, or no file, for a moment.
+        Some("claude" | "codex") => match (path, home) {
+            (Some(path), Some(home)) => path.exists() && !is_in(path, home),
+            _ => false,
+        },
+        // No other agent's conversations are found outside Ghostex.
+        Some(_) => match (path, home) {
+            (Some(path), Some(home)) => !is_in(path, home),
+            _ => true,
+        },
     }
 }
 
@@ -141,8 +150,20 @@ mod tests {
         assert!(is_left_over(&chat("antigravity", antigravity, true)));
         assert!(is_left_over(&chat("antigravity", None, true)));
         assert!(!is_left_over(&chat("antigravity", antigravity, false)));
+        // Back at its imported Codex, also while a new conversation has no path or no file yet.
         assert!(!is_left_over(&chat("codex", codex, true)));
-        assert!(!is_left_over(&chat("claude", None, true)));
+        assert!(!is_left_over(&chat("codex", None, true)));
+        assert!(!is_left_over(&chat("codex", Some("/gone/c.jsonl"), true)));
+        let mut moved = chat("codex", None, true);
+        moved["runtimeSettings"]["joinedChat"]["parts"] = json!([]);
+        assert!(!is_left_over(&moved));
+        // Another agent's folder is never where Claude's conversation is.
+        let elsewhere = tempfile::NamedTempFile::new().unwrap();
+        assert!(is_left_over(&chat(
+            "claude",
+            elsewhere.path().to_str(),
+            true
+        )));
         let mirror = Some("/home/.local/state/ghostex/mirror/d.jsonl");
         assert!(!is_left_over(&chat("opencode", mirror, true)));
         let mut unrecorded = chat("antigravity", antigravity, false);

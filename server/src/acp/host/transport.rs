@@ -7,6 +7,8 @@ use super::*;
 pub(super) const ACP_LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 pub(super) const ACP_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
+const TIMED_OUT_LEAD: &str = "Native host request `";
+
 /// How often a wait for an answer looks whether the agent is still there.
 const ENDED_CHECK_EVERY: Duration = Duration::from_millis(50);
 
@@ -101,7 +103,7 @@ impl AcpTransport {
             Ok(answer) => read_answer(answer),
             Err(_) => {
                 self.forget(id);
-                Err(format!("Native host request `{method}` timed out."))
+                Err(timed_out(method))
             }
         }
     }
@@ -147,7 +149,7 @@ impl AcpTransport {
                 }
                 Err(_) if Instant::now() >= until => {
                     self.forget(id);
-                    return Err(format!("Native host request `{method}` timed out."));
+                    return Err(timed_out(method));
                 }
                 Err(_) => {}
             }
@@ -177,6 +179,16 @@ impl AcpTransport {
             spool.append(event);
         }
     }
+}
+
+/// How a wait for an answer ends that ran out of time.
+fn timed_out(method: &str) -> String {
+    format!("{TIMED_OUT_LEAD}{method}` timed out.")
+}
+
+/// Whether `error` is [`timed_out`], not an agent's own words that end alike.
+pub(super) fn is_timed_out(error: &str) -> bool {
+    error.starts_with(TIMED_OUT_LEAD) && error.ends_with(" timed out.")
 }
 
 /// The result in an agent's answer, or its error in words.

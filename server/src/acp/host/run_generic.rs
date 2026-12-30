@@ -856,7 +856,7 @@ pub(super) fn run_generic(
         Ok(res) => res,
         Err(err) => {
             // A refusal is the agent's answer; one that closed or never answered said nothing here.
-            let err = if transport.ended() || err.ends_with("timed out.") {
+            let err = if transport.ended() || super::transport::is_timed_out(&err) {
                 start_failure(&mut child, &err)
             } else {
                 err
