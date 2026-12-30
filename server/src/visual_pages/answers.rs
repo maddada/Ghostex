@@ -179,7 +179,7 @@ async fn submit_inner(
             json!({"ok": false, "error": "The user took their answer back to change it."}),
         );
     }
-    if !open.is_empty() && !taken_back {
+    if !open.is_empty() {
         let sent = super::cards::submit_but(
             &state,
             &id,
