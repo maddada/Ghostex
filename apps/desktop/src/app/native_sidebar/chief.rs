@@ -978,9 +978,13 @@ impl GhostexGpuiApp {
         let mut computers: Vec<(String, String)> =
             crate::app::gx_chat::session_directory::ghostex_ai_computers()
                 .into_iter()
+                .filter(|computer| !computer.offline)
                 .map(|computer| (computer.machine_id, computer.name))
                 .collect();
         // `machine` leads, and is alone while no other computer has a Ghostex AI.
+        if computers.len() < 2 {
+            computers.clear();
+        }
         match computers.iter().position(|(id, _)| id == machine) {
             Some(at) => computers[..=at].rotate_right(1),
             None => computers.insert(0, (machine.to_string(), String::new())),

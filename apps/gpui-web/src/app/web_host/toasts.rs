@@ -281,6 +281,23 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// Undo toast with an optional line under the title (used by sidebar rail and Library).
+    pub(crate) fn show_undo_notice(
+        &mut self,
+        title: String,
+        description: Option<String>,
+        undo: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_sidebar_undo(
+            serde_json::json!({ "railUndo": true }),
+            title,
+            description,
+            undo,
+            cx,
+        );
+    }
+
     fn show_sidebar_undo(
         &mut self,
         command: serde_json::Value,

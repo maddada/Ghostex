@@ -29,7 +29,7 @@ use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::manage_docs::files_bridge::*;
 use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::remote::ide_open::*;
-use crate::app::helpers::remote::types::GpuiRemoteAttachSessionKey;
+use crate::app::helpers::remote::types::{GpuiRemoteAttachSessionKey, GpuiRemoteProjectReference};
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::native_chat::file_actions::chat_file_can_download;
 use crate::app::session_chat_context_menu::{
@@ -245,13 +245,23 @@ impl GhostexGpuiApp {
 
     /// The download of `path` as Files shows it now, when it offers one.
     pub(crate) fn native_docs_download_of(&self, path: &str) -> Option<DocsDownload> {
+        let other = self.native_docs_remote_target();
+        self.native_docs_download_from(path, other.as_ref().map(|(reference, _)| reference))
+    }
+
+    /// `native_docs_download_of` with the other computer already looked up, for a whole folder.
+    pub(super) fn native_docs_download_from(
+        &self,
+        path: &str,
+        other: Option<&GpuiRemoteProjectReference>,
+    ) -> Option<DocsDownload> {
         if !self.native_docs_can_download(path) {
             return None;
         }
-        let place = match self.native_docs_remote_target() {
-            Some((reference, _)) => DocsPlace::There {
-                machine_id: reference.remote_machine_id,
-                project_id: reference.project_id,
+        let place = match other {
+            Some(reference) => DocsPlace::There {
+                machine_id: reference.remote_machine_id.clone(),
+                project_id: reference.project_id.clone(),
             },
             None => {
                 let project = self.native_docs.project.as_ref()?;
@@ -472,7 +482,8 @@ impl GhostexGpuiApp {
         .unwrap_or_else(|| tr("that computer").to_string())
     }
 
-    fn download_chat_file(
+    /// Download of a file a chat of another computer names, or the Library lists there.
+    pub(crate) fn download_chat_file(
         &mut self,
         session: GpuiRemoteAttachSessionKey,
         path: &str,

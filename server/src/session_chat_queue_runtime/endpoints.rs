@@ -114,7 +114,13 @@ pub(crate) async fn handle_session_chat_queue_http(
             .get("projectId")
             .and_then(Value::as_str)
             .zip(params.get("sessionId").and_then(Value::as_str))
-            .filter(|_| !kept)
+            // One queued paused goes nowhere yet, so it starts nothing either.
+            .filter(|(project_id, session_id)| {
+                !kept
+                    && !crate::session_chat_queue_early::will_start_paused(
+                        project_id, session_id, &params,
+                    )
+            })
         {
             crate::session_chat_first_message::before_send(
                 state,
@@ -140,6 +146,9 @@ pub(crate) async fn handle_session_chat_queue_http(
             &params,
         )
         .await;
+    }
+    if endpoint_path == "/api/updateSessionChatQueuedPrompt" {
+        crate::session_chat_queue_early::take_back_for_pause(state, &params).await;
     }
     // The queue and draft rows are SQLite reads and writes (`setSessionChatDraft` alone is several
     // a second while someone types): off the async workers (`blocking_section`). Publish the
@@ -180,6 +189,18 @@ pub(crate) async fn handle_session_chat_queue_http(
                 && params.get("retry").and_then(Value::as_bool) == Some(true)
             {
                 if let Some(prompt_id) = params.get("promptId").and_then(Value::as_str) {
+                    let prompt_id = prompt_id.trim();
+                    crate::session_chat_send_wake::forget_held_wake_failures(
+                        &result.project_id,
+                        &result.session_id,
+                    );
+                    crate::session_chat_wake_recovery::forget_auto_recovery_count(prompt_id);
+                    crate::session_chat_send_failure::clear_send_failure_for_prompt(
+                        state,
+                        &result.project_id,
+                        &result.session_id,
+                        prompt_id,
+                    );
                     crate::session_chat_queue_undelivered::forget_delivery_notice_for_retry(
                         state.metadata.server_id.as_str(),
                         &result.project_id,
@@ -190,7 +211,18 @@ pub(crate) async fn handle_session_chat_queue_http(
                         state,
                         &result.project_id,
                         &result.session_id,
-                        prompt_id.trim(),
+                        prompt_id,
+                    );
+                }
+            } else if endpoint_path == "/api/removeSessionChatQueuedPrompt" {
+                if let Some(prompt_id) = params.get("promptId").and_then(Value::as_str) {
+                    let prompt_id = prompt_id.trim();
+                    crate::session_chat_wake_recovery::forget_auto_recovery_count(prompt_id);
+                    crate::session_chat_send_failure::clear_send_failure_for_prompt(
+                        state,
+                        &result.project_id,
+                        &result.session_id,
+                        prompt_id,
                     );
                 }
             }

@@ -478,6 +478,20 @@ pub(crate) fn release_all_popups_held_for_return(cx: &mut App) {
     }
 }
 
+/// Whether any workspace window has a dialog up. Not from inside an app's own update: it reads all
+/// of them.
+pub(crate) fn any_workspace_window_has_modal(cx: &App) -> bool {
+    let apps = WORKSPACE_WINDOWS.with(|windows| {
+        let windows = windows.borrow();
+        let open = windows.iter().filter(|entry| !entry.closing);
+        open.map(|entry| entry.app.clone()).collect::<Vec<_>>()
+    });
+    apps.iter().any(|app| {
+        app.upgrade()
+            .is_some_and(|app| app.read(cx).has_open_app_modal())
+    })
+}
+
 /// Names the window after its project, so the taskbar, Mission Control, the Dock menu and the Window
 /// menu tell the windows apart. Called while the window draws; costs a comparison when nothing
 /// changed.

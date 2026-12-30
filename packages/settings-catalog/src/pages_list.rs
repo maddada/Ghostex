@@ -55,6 +55,7 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "storage",
     "grokWeb",
     "freefall",
+    "gxAir",
     "osIntegration",
     "debugging",
     "about",

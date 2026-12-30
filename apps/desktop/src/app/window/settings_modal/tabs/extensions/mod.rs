@@ -20,7 +20,6 @@ mod detail;
 mod download_failure;
 mod filter_bar;
 mod folder_install;
-mod gx_air_card;
 mod header_pins_rows;
 mod more_pages;
 mod on_tab;

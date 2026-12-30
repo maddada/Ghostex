@@ -85,6 +85,7 @@ impl InboxPage {
         }
         let going = run.is_some();
         h_flex()
+            .id("inbox-top-bar")
             .flex_shrink_0()
             .w_full()
             .h(self.top_height())
@@ -93,6 +94,9 @@ impl InboxPage {
             .gap(at(9.0))
             .border_b_1()
             .border_color(hsla(p.hairline))
+            .when(self.in_flow.is_some(), |bar| {
+                crate::app::render::window_drag_region::window_drag_region(bar)
+            })
             .child(icon_at("titlebar/inbox.svg", 16.0, p.muted))
             .child(
                 div()
