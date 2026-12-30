@@ -16,7 +16,8 @@
 //! Browser Profiles (settings_browser_profiles.rs).
 //! `agents-advanced` is Settings › Agents scrolled to its open Advanced fold.
 //! `sounds-downloading` and `sounds-failed` are Settings › Notifications after a sound that isn't here was played.
-//! `about-reset-confirm` is Settings › About with the Reset all settings? confirmation open.
+//! `about-reset-confirm` is Settings › About with the Reset all settings? confirmation open;
+//! `-main` and `-shared` while other computers share settings, with a main computer and without.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1` previews the frosted palette.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH=<points>` opens the dialog narrower or wider than its
 //! base 900 (before the app's enlargement), to check a page at another window width.
@@ -328,6 +329,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     return;
                 }
                 let reply = late_answers::reply(&path, &params, reply);
+                if late_answers::fails(&path, &params) {
+                    let error = "The background service didn't answer.".to_string();
+                    cx.defer(move |cx| reply(Err(error), cx));
+                    return;
+                }
                 if path != "/api/cloudBoxes" {
                     eprintln!("gxserver rpc: {path} {params}");
                 }
@@ -408,6 +414,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         });
                     })
                     .detach();
+                    return;
+                }
+                if let Some(answer) = settings_sync::reset_stand_in(&host_state) {
+                    cx.defer(move |cx| reply(Ok(answer), cx));
                     return;
                 }
                 if air()
@@ -565,6 +575,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     return;
                 }
                 let reply = late_answers::reply(&path, &params, reply);
+                if late_answers::fails(&path, &params) {
+                    let error = "The background service didn't answer.".to_string();
+                    cx.defer(move |cx| reply(Err(error), cx));
+                    return;
+                }
                 if path != "/api/cloudBoxes" {
                     eprintln!("remote gxserver rpc ({machine_id}): {path} {params}");
                 }
@@ -717,6 +732,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         }
         // Settings > About with its Reset all settings? confirmation or telemetry preview open.
         "about-reset-confirm"
+        | "about-reset-confirm-main"
+        | "about-reset-confirm-shared"
         | "about-telemetry-preview"
         | "about-telemetry-preview-weekly"
         | "about-telemetry-preview-off" => json!({ "initialTab": "about" }),
@@ -804,7 +821,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     {
         request.open_select = Some("settings-machine-picker".to_string());
     }
-    request.gxserver_rpc_available = if settings_sync::owns(&state) {
+    request.gxserver_rpc_available = if settings_sync::reset_stand_in(&state).is_some() {
+        true
+    } else if settings_sync::owns(&state) {
         settings_sync::gxserver_rpc_available()
     } else if settings_workspaces::owns(&state)
         || settings_machines::owns(&state)

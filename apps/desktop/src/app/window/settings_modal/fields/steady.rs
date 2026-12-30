@@ -8,6 +8,7 @@
 //! User, on the Agents page: "only thing for this one and other pages pls make sure if loading finishes stuff doesn't shift / i see big shift in the table here due to versions coming later". So nothing a Settings page has drawn moves when an answer arrives: its room is there from the first frame, the last known value stays until the new one replaces it in place, and what can't be measured ahead comes at the end of the page.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
+use super::super::store::SectionTracker;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
     InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Styled as _,
@@ -131,6 +132,21 @@ pub(crate) fn last_answer<T: Clone + 'static>(
 ) -> Option<T> {
     let key = (page, computer.map(str::to_string), key.to_string());
     LAST_ANSWERS.with(|answers| answers.borrow().get(&key)?.downcast_ref::<T>().cloned())
+}
+
+/// A link or a search result opened the page at a section it may not draw yet, and the page forgets
+/// a link to one it doesn't draw: `linked` holds it until everything is `known`.
+pub(crate) fn hold_link(
+    tracker: &RefCell<SectionTracker>,
+    linked: &mut Option<String>,
+    known: bool,
+) {
+    let mut tracker = tracker.borrow_mut();
+    if !known {
+        *linked = tracker.pending_scroll.take().or(linked.take());
+    } else if let Some(linked) = linked.take() {
+        tracker.pending_scroll.get_or_insert(linked);
+    }
 }
 
 /// How long a control that waits looks as always.

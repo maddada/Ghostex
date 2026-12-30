@@ -60,7 +60,8 @@ const WIDE_LIST: f32 = 820.0;
 const ROW_AROUND: f32 = 246.0;
 /// The least room for a name ("Antigravity"); its versions then stand on two lines.
 const ROW_NAME_ROOM: f32 = 74.0;
-/// A line of a row's second line, and a row with one of them.
+/// A row's name, a line of its second line, and a row with one of them.
+const NAME_LINE: f32 = 20.0;
 const NOTE_LINE: f32 = 18.5714;
 const ROW_HEIGHT: f32 = 67.0;
 /// About "Version 2.1.267".
@@ -420,6 +421,9 @@ impl AgentsTab {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    // A row is as high with one line as with two.
+                    .min_h(px(NAME_LINE + NOTE_LINE))
+                    .justify_center()
                     .child(
                         h_flex()
                             .min_w_0()
@@ -432,7 +436,7 @@ impl AgentsTab {
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .text_size(px(14.0))
-                                    .line_height(px(20.0))
+                                    .line_height(px(NAME_LINE))
                                     .text_color(hsla(p.foreground))
                                     .child(name.to_string()),
                             )
@@ -653,13 +657,13 @@ impl AgentsTab {
             });
             let room = layout.words(button, has_model, pickers.is_some());
             note = match note.or_else(|| self.note_to_come(agent, &cli_agent, cx)) {
-                Some(note) => self.hold_lines(&agent_id, note, room, window),
                 // An agent without a program Ghostex knows has no second line.
                 None if cli_definition(&cli_agent).is_none() => {
                     self.hold_no_lines(&agent_id);
                     None
                 }
-                None => None,
+                // With nothing to say yet it stays empty: the name is where it will be over words.
+                note => self.hold_lines(&agent_id, note.unwrap_or_default(), room, window),
             };
         }
         let main = self.agent_row_name(

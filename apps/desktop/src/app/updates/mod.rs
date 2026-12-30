@@ -127,31 +127,56 @@ fn without_dismissed_failure(mut item: Value, dismissed: &HashMap<String, String
     item
 }
 
-/// Asks once, as soon as gxserver answers, which pages Settings lists on this computer and which
+/// Asks once an app run, at its start, which pages Settings lists on this computer and which
 /// computer is the main one, so its first window opens with the rail (settings_modal/page_listing.rs)
 /// and the main computer's lines (settings_modal/fields/primary_line.rs) complete. The same for the
 /// cards of Settings > Extensions, with the catalog gxserver read last: nothing is downloaded.
-async fn read_settings_rail(cx: &mut gpui::AsyncApp) {
+fn ask_for_settings_rail(cx: &gpui::AsyncApp, gxserver_answered: bool) {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        // A gxserver that took too long to start is asked once more when it answers.
+        if !read_settings_rail(cx).await && !gxserver_answered {
+            ASKED.store(false, Ordering::Relaxed);
+        }
+    })
+    .detach();
+}
+
+/// Whether the rail's pages came.
+async fn read_settings_rail(cx: &mut gpui::AsyncApp) -> bool {
     let background = cx.background_executor().clone();
-    let (components, pages, sync, installed, catalog) = background
+    let ask = |path, params| gpui_gxserver_rpc_result(path, &params, Duration::from_secs(10)).ok();
+    // What the rail needs is kept first: Settings may open at any moment.
+    let (pages, components) = background
         .spawn(async move {
-            let ask = |path, params| {
-                gpui_gxserver_rpc_result(path, &params, Duration::from_secs(10)).ok()
-            };
+            let pages = gpui_gxserver_rpc_result_waiting_out_restart(
+                "/api/readSettingsPagesInUse",
+                &json!({}),
+                Duration::from_secs(30),
+            );
+            let components = ask("/api/extensionComponents", json!({ "op": "list" }));
+            (pages.ok(), components)
+        })
+        .await;
+    let came = pages.is_some();
+    settings_store::keep_rail_answers(components.as_ref(), pages);
+    let (sync, installed, catalog) = background
+        .spawn(async move {
             (
-                ask("/api/extensionComponents", json!({ "op": "list" })),
-                ask("/api/readSettingsPagesInUse", json!({})),
                 ask("/api/readSettingsSync", json!({})),
                 ask("/api/listExtensions", json!({})),
                 ask("/api/extensionsCatalog", json!({ "cached": true })),
             )
         })
         .await;
-    settings_store::keep_rail_answers(components.as_ref(), pages);
     know_extensions(installed, catalog);
     if let Some(status) = sync {
         cx.update(|cx| primary_line::know_main_computer(&status, cx));
     }
+    came
 }
 
 impl GhostexGpuiApp {
@@ -239,6 +264,7 @@ impl GhostexGpuiApp {
 
     /// Reads the list every few minutes, and every few seconds while an update runs.
     pub(crate) fn start_updates_watch(&mut self, cx: &mut gpui::Context<Self>) {
+        ask_for_settings_rail(&cx.to_async(), false);
         let waker: std::rc::Rc<std::cell::RefCell<Option<futures::channel::oneshot::Sender<()>>>> =
             std::rc::Rc::default();
         let sleep_deadline: std::rc::Rc<std::cell::Cell<Option<Instant>>> =
@@ -373,10 +399,8 @@ impl GhostexGpuiApp {
             let result = background
                 .spawn(async move { gpui_gxserver_rpc_result(ENDPOINT, &params, RPC_TIMEOUT) })
                 .await;
-            static RAIL_ASKED: AtomicBool = AtomicBool::new(false);
-            if result.is_ok() && !RAIL_ASKED.swap(true, Ordering::Relaxed) {
-                cx.spawn(async move |cx| read_settings_rail(cx).await)
-                    .detach();
+            if result.is_ok() {
+                ask_for_settings_rail(cx, true);
             }
             with_snapshot(|snapshot| {
                 snapshot.in_flight = false;

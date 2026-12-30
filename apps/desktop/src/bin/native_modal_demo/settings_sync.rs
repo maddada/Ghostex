@@ -87,6 +87,23 @@ pub(super) fn main_computer_stand_in(path: &str, params: &Value) -> Option<Value
     }))
 }
 
+/// The computers the Reset all settings? confirmation names, for its states with others.
+pub(super) fn reset_stand_in(state: &str) -> Option<Value> {
+    let primary = match state {
+        "about-reset-confirm-main" => json!({ "serverId": "S2", "name": "Sam's laptop" }),
+        "about-reset-confirm-shared" => Value::Null,
+        _ => return None,
+    };
+    Some(json!({
+        "primary": primary,
+        "computers": [
+            { "serverId": "S1", "name": "Living room PC", "thisComputer": true },
+            { "serverId": "S2", "name": "Sam's laptop", "connected": true },
+            { "serverId": "S3", "name": "Office Mac" },
+        ],
+    }))
+}
+
 pub(super) fn gxserver_rpc_available() -> bool {
     !super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_GXSERVER_URL").is_empty()
 }

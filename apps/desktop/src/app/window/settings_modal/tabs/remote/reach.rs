@@ -122,7 +122,7 @@ fn helper_missing_block(
                         28.0,
                         14.0,
                         None,
-                        !rpc || tab.easy_connect.is_none(),
+                        tab.waits_for_easy_connect(cx).or(!rpc),
                         None,
                         |tab: &mut RemoteTab, _window, cx| tab.install_easy_connect_helper(cx),
                         cx,
@@ -300,7 +300,8 @@ fn easy_connect_rows(
         "Easy Connect",
         is_on,
         // A switch left on without the helper can still be turned off.
-        !rpc || tab.easy_connect.is_none() || (!binary_found && !is_on),
+        tab.waits_for_easy_connect(cx)
+            .or(!rpc || (!binary_found && !is_on)),
         None,
         |tab: &mut RemoteTab, checked, _window, cx| {
             tab.set_easy_connect_state(json!({ "enabled": checked, "kind": "setEnabled" }), cx);

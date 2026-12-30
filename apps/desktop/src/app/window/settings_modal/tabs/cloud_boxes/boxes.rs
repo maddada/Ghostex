@@ -163,7 +163,7 @@ impl CloudBoxesTab {
             "Refresh",
             Some(ICON_REFRESH),
             ButtonVariant::Ghost,
-            self.boxes_loading,
+            self.boxes_wait.off(!self.boxes_loading, false, cx),
             Some("Reading your boxes…".into()),
             |page: &mut Self, _window, cx| page.load_boxes(cx),
             cx,

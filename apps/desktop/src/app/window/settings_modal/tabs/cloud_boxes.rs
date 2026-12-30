@@ -103,6 +103,8 @@ pub(crate) struct CloudBoxesTab {
     boxes: Option<Vec<BoxRow>>,
     boxes_error: Option<String>,
     boxes_loading: bool,
+    /// Since when, for its Refresh.
+    boxes_wait: Wait,
     /// A box was stopped or destroyed while the list was being read: that answer can still have it,
     /// so it isn't used and another read follows.
     boxes_overtaken: bool,
@@ -172,6 +174,7 @@ impl CloudBoxesTab {
             boxes: last.as_mut().and_then(|last| last.agentbox_boxes.take()),
             boxes_error: None,
             boxes_loading: false,
+            boxes_wait: Wait::default(),
             boxes_overtaken: false,
             watch: None,
             watch_until: None,
@@ -260,6 +263,7 @@ impl CloudBoxesTab {
             return;
         }
         self.boxes_loading = true;
+        self.boxes_wait = Wait::begin(cx);
         cx.notify();
         let this = cx.weak_entity();
         store_gxserver_rpc(

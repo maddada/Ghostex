@@ -125,6 +125,12 @@ impl RemoteTab {
         self.wait.off(self.is_fresh(answer), failed, cx)
     }
 
+    /// The same for what Easy Connect's own answer allows.
+    pub(super) fn waits_for_easy_connect(&self, cx: &App) -> Off {
+        let failed = self.request_error.is_some();
+        self.wait.off(self.easy_connect.is_some(), failed, cx)
+    }
+
     pub(super) fn answered(&mut self, answer: Answer) {
         self.fresh.insert(answer);
     }
@@ -352,6 +358,11 @@ impl RemoteTab {
         // What comes while the page is open stands at its end.
         parts.extend(late.into_iter().map(|(_, part)| part));
         parts
+    }
+
+    /// Whether a read failed, so what this page lists may never come.
+    pub(crate) fn could_not_ask(&self) -> bool {
+        self.request_error.is_some()
     }
 
     /// Whether this computer said which phones and computers it is linked with.
