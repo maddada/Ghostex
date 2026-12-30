@@ -13263,5 +13263,9 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "Bir GBot'un sohbeti silinemez. Bunun yerine GBot'u kaldırın.",
   "Autopilot's own chat can't be deleted.": "Otomatik pilotun kendi sohbeti silinemez.",
   "Delete a side chat in the Side chats of its chat.": "Yan sohbeti, ait olduğu sohbetin yan sohbetlerinden silin.",
-  "If it disappears, Undo brings it back.": "Kaybolursa Geri al onu geri getirir."
+  "If it disappears, Undo brings it back.": "Kaybolursa Geri al onu geri getirir.",
+  "Update {name}?": "{name} güncellensin mi?",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "Orada 1 terminal veya ajan çalışıyor. Güncelleme onu sonlandırır. Sohbetleriniz, projeleriniz ve ayarlarınız kalır.",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "Orada {count} terminal ve ajan çalışıyor. Güncelleme bunları sonlandırır. Sohbetleriniz, projeleriniz ve ayarlarınız kalır.",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "Orada çalışan terminaller ve ajanlar güncellemeyle sonlanır. Sohbetleriniz, projeleriniz ve ayarlarınız kalır."
 }

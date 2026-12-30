@@ -216,6 +216,7 @@ pub(super) fn compose_status(state: &AppState, answer: &AppAnswer) -> Value {
         "linuxUpdate": linux_update,
         "phase": phase,
         "updateAvailable": available_version.is_some(),
+        "updateEndsSessions": super::ends_sessions::sessions_app_update_ends(state),
         "availableVersion": available_version,
         "progress": report.get("progress").and_then(Value::as_f64),
         "message": message,

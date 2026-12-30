@@ -13268,5 +13268,9 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "无法删除 GBot 的聊天。请改为移除该 GBot。",
   "Autopilot's own chat can't be deleted.": "无法删除自动驾驶自己的聊天。",
   "Delete a side chat in the Side chats of its chat.": "请在所属聊天的侧边聊天中删除侧边聊天。",
-  "If it disappears, Undo brings it back.": "如果它消失了，“撤销”可以恢复。"
+  "If it disappears, Undo brings it back.": "如果它消失了，“撤销”可以恢复。",
+  "Update {name}?": "更新 {name}？",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "那台电脑上有 1 个终端或智能体正在运行。更新会结束它。您的聊天、项目和设置都会保留。",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "那台电脑上有 {count} 个终端和智能体正在运行。更新会结束它们。您的聊天、项目和设置都会保留。",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "那台电脑上正在运行的终端和智能体会随更新结束。您的聊天、项目和设置都会保留。"
 }

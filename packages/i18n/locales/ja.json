@@ -13266,5 +13266,9 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "GBot のチャットは削除できません。代わりに GBot を削除してください。",
   "Autopilot's own chat can't be deleted.": "オートパイロットのチャットは削除できません。",
   "Delete a side chat in the Side chats of its chat.": "サイドチャットは、元のチャットのサイドチャットから削除してください。",
-  "If it disappears, Undo brings it back.": "消えた場合は「元に戻す」で戻せます。"
+  "If it disappears, Undo brings it back.": "消えた場合は「元に戻す」で戻せます。",
+  "Update {name}?": "{name} をアップデートしますか？",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "そのコンピューターでターミナルまたはエージェントが 1 つ実行中です。アップデートすると終了します。チャット、プロジェクト、設定は残ります。",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "そのコンピューターでターミナルとエージェントが {count} 個実行中です。アップデートするとすべて終了します。チャット、プロジェクト、設定は残ります。",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "そのコンピューターで実行中のターミナルとエージェントは、アップデートすると終了します。チャット、プロジェクト、設定は残ります。"
 }

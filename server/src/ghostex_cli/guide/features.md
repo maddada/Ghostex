@@ -744,7 +744,7 @@ Unified updater for Ghostex, remote computers' Ghostex, enabled agent CLIs, Clau
 - **CLI & settings**: `ghostex app-update status|check|install|auto|restart`, `ghostex agent-cli update|switch-install <agent>`. Settings: `updatesCheck*`, `downloadProxy`, `downloadProxyUrl`.
 - **Gotchas**:
   - Disabled agents and Hex are never auto-updated or installed by **Update all**.
-  - In native Windows (not with WSL) an update of Ghostex ends running terminals and agents; chats, projects and settings stay. At that computer the update window says first how many end.
+  - In native Windows (not with WSL) an update of Ghostex ends running terminals and agents; chats, projects and settings stay. The update window on that computer, and Update for it on another computer, say first how many end.
   - On Linux, system-package agents have no Auto-update switch until switched to the home-folder installer.
 
 ### What's New

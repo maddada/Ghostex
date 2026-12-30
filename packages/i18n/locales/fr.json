@@ -13262,5 +13262,9 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "Le chat d'un GBot ne peut pas être supprimé. Retirez plutôt le GBot.",
   "Autopilot's own chat can't be deleted.": "Le chat d'Autopilot ne peut pas être supprimé.",
   "Delete a side chat in the Side chats of its chat.": "Supprimez un chat latéral dans les chats latéraux de son chat.",
-  "If it disappears, Undo brings it back.": "S'il disparaît, Annuler le rétablit."
+  "If it disappears, Undo brings it back.": "S'il disparaît, Annuler le rétablit.",
+  "Update {name}?": "Mettre à jour {name} ?",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "1 terminal ou agent y est en cours d'exécution. La mise à jour l'arrête. Vos chats, projets et réglages sont conservés.",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "{count} terminaux et agents y sont en cours d'exécution. La mise à jour les arrête. Vos chats, projets et réglages sont conservés.",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "Les terminaux et agents qui y sont en cours d'exécution s'arrêtent avec la mise à jour. Vos chats, projets et réglages sont conservés."
 }
