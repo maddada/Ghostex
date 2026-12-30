@@ -77,7 +77,11 @@ const commands: Record<string, (args: any) => unknown> = {
     app.useInventoryStore.subscribe(lookAtList);
     app.useMachinesStore.subscribe(lookAtList);
     say('app.loaded');
-    lookAtList();
+    // The saved list is there before the screen that shows it, and no store changes when that comes.
+    const looking = setInterval(() => {
+      lookAtList();
+      if (seen.has('list.painted')) clearInterval(looking);
+    }, 5);
   },
   /** From now on, what counts as fresh: this title in the list, this answer in the open chat. */
   watch({ title, answer }: { title?: string; answer?: string }) {
