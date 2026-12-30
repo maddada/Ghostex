@@ -571,7 +571,11 @@ async fn a_chat_opened_on_a_waiting_card_keeps_the_cards_reason() {
         Default::default(),
     );
     let mut kinds = Vec::new();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
     while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), events.recv()).await {
+        if std::time::Instant::now() > until {
+            break;
+        }
         let kind = event["type"].as_str().unwrap_or_default().to_string();
         if event["sessionId"] != chat.session.as_str() || !kind.starts_with("sessionChat") {
             continue;
