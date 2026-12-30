@@ -856,7 +856,7 @@ fn cut_index_meta(entries: &[RowMeta], chain: &[usize]) -> Option<usize> {
                 // without its result means that message is not whole at `end`.
                 let own = calls_of.get(id);
                 let left = |call: &&str| {
-                    !answered.contains(call) && !own.is_some_and(|own| own.contains(call))
+                    !answered.contains(call) && own.is_none_or(|own| !own.contains(call))
                 };
                 if !open.iter().any(left) {
                     cut = Some(end);

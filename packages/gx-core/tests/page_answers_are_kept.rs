@@ -6,6 +6,8 @@ use ghostex_gx_core::pending_actions::{
     pending_action_not_through, pending_action_outcome, pending_action_row, PendingAction,
     PendingActionKind, PendingActionOutcome,
 };
+use ghostex_gx_core::{InboxList, InboxProject, InboxRun, MachineId};
+use serde_json::json;
 
 /// The page's gxserver: it takes one answer per page.
 #[derive(Default)]
@@ -98,4 +100,53 @@ fn a_share_link_is_not_tried_for_ever() {
         .find(|_| pending_action_not_through(&mut action, "no".into()).is_none())
         .expect("it ends");
     assert!(tries > 1 && action.failure.is_some() && !action.still_tried);
+}
+
+/// Inbox run over two Live pages: one whose Send left cards open is there to be answered again as
+/// soon as its computer has the answers (`PageAsk::NotSent`), also while the list still names it.
+#[test]
+fn a_page_sent_with_cards_left_open_stays_in_the_inbox_run() {
+    let page = |id: &str| {
+        json!({
+            "id": format!("page:{id}"),
+            "sessionId": "chat",
+            "kind": "page",
+            "title": id,
+            "page": { "pageId": id },
+        })
+    };
+    let list = |pages: &[&str]| InboxList {
+        projects: vec![InboxProject {
+            machine: MachineId::Local,
+            computer: None,
+            project_id: "project".to_string(),
+            name: "Project".to_string(),
+            muted: false,
+            muted_by_space: false,
+            left_out: false,
+            unread: pages.len(),
+            pings: pages.iter().map(|id| page(id)).collect(),
+            review: Vec::new(),
+            finished: Vec::new(),
+            suggestions: Vec::new(),
+            snoozed: Vec::new(),
+            marks_pings_read: true,
+        }],
+        loaded: true,
+        ..InboxList::default()
+    };
+    let mut run = InboxRun::new(&list(&["left-open", "done"]));
+    run.begin(None);
+    assert_eq!(run.left(), 2);
+
+    run.page_sent("left-open", false);
+    run.sync(&list(&["left-open", "done"]));
+    assert_eq!(run.left(), 1, "gone with the press");
+    run.page_not_sent("left-open");
+    run.sync(&list(&["left-open", "done"]));
+    assert_eq!(run.left(), 2, "its other cards still ask");
+
+    run.page_sent("done", false);
+    run.sync(&list(&["left-open"]));
+    assert_eq!(run.left(), 1, "the other one is over");
 }

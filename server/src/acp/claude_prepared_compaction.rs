@@ -319,7 +319,7 @@ pub(crate) fn cut_point(transcript: &str) -> Option<String> {
             if let Some((end, _)) = group_end.take_if(|(_, message)| *message != Some(id)) {
                 let own = calls_of.get(id);
                 let left = |call: &String| {
-                    !answered.contains(call) && !own.is_some_and(|own| own.contains(call))
+                    !answered.contains(call) && own.is_none_or(|own| !own.contains(call))
                 };
                 if !open.iter().any(left) {
                     cut = Some(end);
