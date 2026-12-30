@@ -786,7 +786,7 @@ impl GhostexGpuiApp {
                     continue;
                 }
                 let stale = checks.stale || checks.reports[*i].1.as_ref().is_ok_and(expired_report);
-                let (state, color) = state_label(r, stale);
+                let (state, color) = self.state_of(*i, r, stale);
                 let title = if paired {
                     format!("{} · Paired on {source}", device_name(r))
                 } else {
@@ -1557,10 +1557,37 @@ fn state_label(r: &Value, stale: bool) -> (&str, gpui::Hsla) {
         Some("stale") => ("Needs refresh", quiet),
         Some("legacy") => ("Pair again", quiet),
         _ if r["routeOnly"] == true && r["routeResult"] == "Ghostex answered" => {
-            ("Not checked yet", quiet)
+            (NOT_CHECKED, quiet)
         }
         _ if r["agents"] == "Check unavailable" => ("Update needed", quiet),
-        _ => ("Not checked yet", quiet),
+        _ => (NOT_CHECKED, quiet),
+    }
+}
+const NOT_CHECKED: &str = "Not checked yet";
+
+/// [`state_label`], and for a saved computer nothing is known of yet how this app's own connection
+/// to it stands (`connection`): one that was just added is still connecting.
+fn state_here<'a>(r: &'a Value, stale: bool, connection: Option<&str>) -> (&'a str, gpui::Hsla) {
+    let (known, quiet) = state_label(r, false);
+    let Some(state) = connection.filter(|_| known == NOT_CHECKED) else {
+        return state_label(r, stale);
+    };
+    let color = if state == "connected" {
+        channel_color(true)
+    } else if ghostex_gx_core::machine_state_is_failure(state) {
+        channel_color(false)
+    } else {
+        quiet
+    };
+    (ghostex_gx_core::machine_state_short_word(state), color)
+}
+
+impl GhostexGpuiApp {
+    /// How the computer of row `r` stands, in the report `from`: 0 is this computer's own.
+    fn state_of<'a>(&self, from: usize, r: &'a Value, stale: bool) -> (&'a str, gpui::Hsla) {
+        let machine = r["machineId"].as_str().filter(|_| from == 0);
+        let connection = machine.and_then(|id| self.remote_machine_connect_states.get(id));
+        state_here(r, stale, connection.map(String::as_str))
     }
 }
 
@@ -1630,5 +1657,21 @@ mod tests {
         assert_eq!(still_waits(true, false, false, after(10)), (false, false));
         // After a read that failed there may be nothing to wait for.
         assert_eq!(still_waits(true, false, true, after(4)), (false, false));
+    }
+
+    #[test]
+    fn a_computer_just_added_says_how_its_connection_stands() {
+        let new = json!({ "kind": "computer", "id": "m1", "machineId": "m1", "name": "Mini" });
+        let word = |r, stale, connection| state_here(r, stale, connection).0.to_owned();
+        assert_eq!(word(&new, false, None), "Not checked yet");
+        assert_eq!(word(&new, false, Some("connecting")), "Connecting…");
+        assert_eq!(word(&new, false, Some("connected")), "Connected");
+        assert_eq!(word(&new, false, Some("sshFailed")), "Can't reach");
+        // Nothing known can't be old either.
+        assert_eq!(word(&new, true, Some("connecting")), "Connecting…");
+        assert_eq!(word(&new, true, None), "Needs refresh");
+        // What a check found counts more.
+        let paused = json!({ "kind": "computer", "machineId": "m1", "state": "off" });
+        assert_eq!(word(&paused, false, Some("connecting")), "Paused");
     }
 }

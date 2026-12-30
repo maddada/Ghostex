@@ -1004,7 +1004,7 @@ impl GhostexGpuiApp {
                 wrong.to_owned()
             } else if shown.is_none() || new.is_none() || broken {
                 direct_row(c, &computer.id)
-                    .map_or("Not checked yet", |row| state_label(row, c.stale).0)
+                    .map_or(NOT_CHECKED, |row| self.state_of(0, row, c.stale).0)
                     .to_owned()
             } else if old {
                 super::computer_use::NEEDS_UPDATE.to_owned()
