@@ -2,6 +2,7 @@
 //! the main computer, which has the same two ways to it. Whatever the way, the two ends check each
 //! other's certificate over it before anything is said.
 use super::*;
+use std::sync::mpsc::{channel, Receiver, RecvError};
 
 /// Whom a way leads to: the other computer itself, or the main one that passes bytes on to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,10 @@ pub trait Ways {
     /// Its door worked a moment ago and Tailscale didn't.
     fn door_first(&self, _to: To) -> bool {
         false
+    }
+    /// How long Tailscale is tried alone before the door is tried beside it.
+    fn head_start(&self) -> Duration {
+        CONNECT
     }
     /// Whether that connection got its answer. Returns whether [`Self::door`] has another one to
     /// try right away.
@@ -55,8 +60,25 @@ fn both(ways: &dyn Ways, to: To) -> [bool; 2] {
 
 pub(super) type Tls = StreamOwned<ClientConnection, TcpStream>;
 
+/// Connects on a thread of its own. A connection nobody waits for any more is closed.
+fn connect_aside(address: SocketAddr) -> Receiver<std::io::Result<TcpStream>> {
+    let (tx, rx) = channel();
+    let _ = std::thread::Builder::new()
+        .name("pair-route-connect".into())
+        .spawn(move || {
+            let _ = tx.send(TcpStream::connect_timeout(&address, CONNECT));
+        });
+    rx
+}
+
 /// Opens the first way that works. Nothing but the greeting and the TLS handshake is sent, so
-/// trying the next one repeats nothing.
+/// trying the next one, or two at once, repeats nothing.
+///
+/// CDXC:RemotePairing 2026-12-30 WHY:
+/// A Tailscale that lost its way drops the packets without a word, so the first call to a computer
+/// waited out the whole three seconds before its door was tried. Now the door is tried beside it
+/// after a head start. The main computer still waits for both to fail: it is the backup of a
+/// connection that never opened (ai/computer-mesh.md).
 pub(super) fn open_tls(
     pair: &Pair,
     me: &Identity,
@@ -77,27 +99,41 @@ pub(super) fn open_tls(
     ];
     let mut failed: Option<anyhow::Error> = None;
     for (to, address, hop) in targets.into_iter().take(1 + usize::from(backup)) {
+        let route = |through_door| match (to, through_door) {
+            (To::Hub, _) => Route::Backup,
+            (To::Peer, true) => Route::Easy,
+            (To::Peer, false) => Route::Direct,
+        };
+        let hub_patience = || match to {
+            To::Hub => ways.hub_patience(),
+            To::Peer => HANDSHAKE,
+        };
+        // Somebody is there once it connects, so what goes wrong after that is the answer.
+        let by_tailscale = |connected: Result<std::io::Result<TcpStream>, RecvError>| {
+            let mut socket = connected.map_err(|_| nobody())??;
+            greet(&mut socket, pair, from, hop)?;
+            anyhow::Ok(handshake(
+                &config,
+                socket,
+                peer,
+                route(false),
+                hub_patience(),
+            ))
+        };
+        let mut connecting = None;
         for through_door in both(ways, to) {
-            let route = match (to, through_door) {
-                (To::Hub, _) => Route::Backup,
-                (To::Peer, true) => Route::Easy,
-                (To::Peer, false) => Route::Direct,
-            };
-            let hub_patience = || match to {
-                To::Hub => ways.hub_patience(),
-                To::Peer => HANDSHAKE,
-            };
             if !through_door {
                 let Some(address) = ways.tailscale(to, address) else {
                     continue;
                 };
-                match connect(address, pair, from, hop) {
-                    // Somebody is there, so what goes wrong now is the answer.
-                    Ok(socket) => {
-                        return handshake(&config, socket, peer, route, hub_patience())
-                            .map(|tls| (route, tls))
-                    }
-                    Err(error) => failed = failed.or(Some(error)),
+                let coming = connect_aside(address);
+                match coming.recv_timeout(ways.head_start()) {
+                    Ok(connected) => match by_tailscale(Ok(connected)) {
+                        Ok(opened) => return opened.map(|tls| (route(false), tls)),
+                        Err(error) => failed = failed.or(Some(error)),
+                    },
+                    // Also when it couldn't even be tried, which waiting for it then says.
+                    Err(_) => connecting = Some(coming),
                 }
                 continue;
             }
@@ -107,15 +143,27 @@ pub(super) fn open_tls(
                     break;
                 };
                 let opened = greet(&mut socket, pair, from, hop).and_then(|()| {
-                    handshake(&config, socket, peer, route, patience.max(hub_patience()))
+                    handshake(
+                        &config,
+                        socket,
+                        peer,
+                        route(true),
+                        patience.max(hub_patience()),
+                    )
                 });
                 let another = ways.door_answered(to, opened.is_ok());
                 if let Ok(tls) = opened {
-                    return Ok((route, tls));
+                    return Ok((route(true), tls));
                 }
                 if !another {
                     break;
                 }
+            }
+        }
+        if let Some(coming) = connecting {
+            match by_tailscale(coming.recv()) {
+                Ok(opened) => return opened.map(|tls| (route(false), tls)),
+                Err(error) => failed = failed.or(Some(error)),
             }
         }
     }
