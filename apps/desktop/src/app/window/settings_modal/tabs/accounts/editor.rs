@@ -597,17 +597,29 @@ impl AccountsTab {
         } else {
             "manual"
         };
-        let options = [
+        // A Grok chat never moves by itself, so there is one Manual and nothing to say of moving.
+        let stays = account.provider() == "grok";
+        let value = if stays && value == "rigid" {
+            "manual"
+        } else {
+            value
+        };
+        let options: Vec<_> = [
             ("auto", "Automatically"),
-            ("manual", "Manual (flexible)"),
+            ("manual", if stays { "Manual" } else { "Manual (flexible)" }),
             ("rigid", "Manual (rigid)"),
             ("paused", "Paused"),
         ]
+        .into_iter()
+        .filter(|(value, _)| !stays || *value != "rigid")
         .map(|(value, label)| SettingOption {
             label: label.into(),
             value: value.into(),
-        });
+        })
+        .collect();
         let description = match value {
+            "auto" if stays => "New chats can use it.",
+            "manual" if stays => "Only used when you choose it.",
             "auto" => "New chats and automatic switches can use it.",
             "manual" => {
                 "Only used when you choose it. At a limit, its chats move to an Automatically account."
@@ -917,10 +929,14 @@ impl AccountsTab {
                 ghostex_i18n::tr("Remove from Ghostex"),
                 Some(
                     div()
-                        .child(ghostex_i18n::tr_args(
-                            "The saved login stays in {helper}.",
-                            &[("helper", helper_label(&account.provider()))],
-                        ))
+                        .child(if account.provider() == "grok" && account.selector() != "1" {
+                            ghostex_i18n::tr("Its sign-in is deleted, so a chat still running on it stops answering. The history stays.").to_string()
+                        } else {
+                            ghostex_i18n::tr_args(
+                                "The saved login stays in {helper}.",
+                                &[("helper", helper_label(&account.provider()))],
+                            )
+                        })
                         .into_any_element(),
                 ),
                 Some(remove),
