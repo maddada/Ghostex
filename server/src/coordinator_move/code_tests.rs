@@ -489,3 +489,30 @@ fn a_file_that_could_not_be_put_back_is_named() {
     assert!(!why.contains("lamp.txt"), "{why}");
     assert!(!folder.join("lamp.txt").exists());
 }
+
+#[test]
+fn a_private_file_that_was_added_stays_too() {
+    let two = Two::new();
+    let folder = two.work();
+    write(&folder, ".env.local", "KEY=mine\n");
+    run_git(&folder, &["add", "-f", ".env", ".env.local"]);
+    write(&folder, "door.txt", "staged and nothing else\n");
+    run_git(&folder, &["add", "door.txt"]);
+    let names = changed(&folder).expect("listed");
+    let is = |name: &str, known: bool| names.contains(&(name.to_string(), known));
+    assert!(is(".env", false) && is("staged.txt", false), "{names:?}");
+    assert!(is("door.txt", true) && is("old.txt", true), "{names:?}");
+    assert!(is("new file.txt", false), "{names:?}");
+    let (place, here) = two.moved(&folder);
+    assert_eq!(read(&here.path, ".env"), None);
+    assert_eq!(read(&here.path, ".env.local"), None);
+    let kept = run_git(&two.new, &["ls-tree", "-r", "--name-only", &place.kept]);
+    assert!(!kept.contains(".env"), "{kept}");
+    assert_eq!(
+        read(&here.path, "door.txt").as_deref(),
+        Some("staged and nothing else\n")
+    );
+    // The user's own index is as it was.
+    let staged = run_git(&folder, &["diff", "--cached", "--name-only"]);
+    assert!(staged.contains(".env"), "{staged}");
+}

@@ -230,28 +230,28 @@ fn git_path(folder: &Path, name: &str) -> std::result::Result<PathBuf, String> {
 
 /// The files in `folder` that changed since its last commit, and whether git knows each.
 fn changed(folder: &Path) -> std::result::Result<Vec<(String, bool)>, String> {
-    let status = git(
-        folder,
-        &[
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--no-renames",
-            "--untracked-files=all",
-        ],
-    )?;
-    // The first entry loses its leading space to the trim: two letters, a space, the name.
-    let entries = status.split('\0').filter(|entry| !entry.is_empty());
-    Ok(entries
-        .filter_map(|entry| {
-            let at = entry.find(' ')?;
-            let at = match at {
-                0 => entry[1..].find(' ')? + 1,
-                at => at,
-            };
-            Some((entry[at + 1..].to_string(), !entry.starts_with("??")))
-        })
-        .collect())
+    // Version 2 starts no line with a space, which `run` trims from the first one.
+    let args = [
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+    ];
+    let status = git(folder, &args)?;
+    let entry = |entry: &str| {
+        let fields = match entry.chars().next()? {
+            '1' => 9,
+            'u' => 11,
+            '?' => 2,
+            _ => return None,
+        };
+        let name = entry.splitn(fields, ' ').nth(fields - 1)?;
+        // `1 A.`: new, and only told to git.
+        let known = fields != 2 && !entry.starts_with("1 A");
+        Some((name.to_string(), known))
+    };
+    Ok(parts(&status).filter_map(entry).collect())
 }
 
 /// The work in `folder`; `None` when all of it is on the remote's default branch, or it only looks
