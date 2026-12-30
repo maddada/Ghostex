@@ -787,7 +787,7 @@ impl GpuiAppToastWindow {
                 if key.key != "escape" || key.modifiers.modified() {
                     return;
                 }
-                let here = Some(window.window_handle().window_id());
+                let here = Some(Window::window_handle(window).window_id());
                 let closed = view.update(cx, |this, cx| {
                     let last = (this.drawn_in == here).then(|| this.open.last().cloned());
                     let last = last.flatten();
@@ -1097,7 +1097,7 @@ impl Render for GpuiAppToastWindow {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         // The stack went to another window (Settings opened or closed over it): no leave comes from
         // the old one.
-        let drawn_in = Some(window.window_handle().window_id());
+        let drawn_in = Some(Window::window_handle(window).window_id());
         if self.drawn_in != drawn_in {
             self.drawn_in = drawn_in;
             if self.hovered_toast_id.take().is_some() {
