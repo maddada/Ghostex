@@ -20,7 +20,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use super::backup::{SPACE_MARGIN_BYTES, create_data_backup, estimate_backup_bytes, free_bytes_at};
+use super::backup::{
+    DAMAGED_NOTICE_PAUSE, SPACE_MARGIN_BYTES, create_data_backup, estimate_backup_bytes,
+    free_bytes_at, wait_damaged_notice_cancellable,
+};
 use super::keep::kept_app_path;
 use super::releases::{
     compatibility_for, http_agent, is_no_internet_error, load_release_index,
@@ -174,6 +177,11 @@ impl DowngradeCatalog {
 pub(crate) enum DowngradeStage {
     CheckingSpace,
     BackingUpData,
+    /// Data backup succeeded; `damaged` is true when at least one database could not be opened by
+    /// SQLite and was preserved as a byte-exact raw copy instead.
+    DataCopied {
+        damaged: bool,
+    },
     Downloading {
         received_bytes: u64,
         total_bytes: Option<u64>,
@@ -655,9 +663,16 @@ fn run_kept_swap(
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    create_data_backup(THIS_VERSION, version, cancel)?;
+    let backup = create_data_backup(THIS_VERSION, version, cancel)?;
     if cancel.load(Ordering::Acquire) {
         return Err(DowngradeError::Cancelled);
+    }
+    let damaged = !backup.damaged.is_empty();
+    let _ = events.send(DowngradeEvent::Stage(DowngradeStage::DataCopied {
+        damaged,
+    }));
+    if damaged {
+        wait_damaged_notice_cancellable(cancel, DAMAGED_NOTICE_PAUSE)?;
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));

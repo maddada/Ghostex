@@ -7,11 +7,12 @@
 
 #![allow(dead_code)] // Wired progressively across downgrade modules.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ghostex_paths::GhostexPaths;
 use rusqlite::{Connection, OpenFlags};
@@ -22,10 +23,52 @@ use super::downgrade::DowngradeError;
 
 /// Safety margin kept free beyond the backup, download, and staged copy.
 pub(crate) const SPACE_MARGIN_BYTES: u64 = 128 * 1024 * 1024;
+/// How long an auto-restarting downgrade pauses after `DataCopied { damaged: true }` so the user
+/// can read the notice and still click Cancel before `PreparingInstall` begins.
+pub(crate) const DAMAGED_NOTICE_PAUSE: Duration = Duration::from_secs(8);
+/// Poll cadence while waiting during `DAMAGED_NOTICE_PAUSE`.
+const DAMAGED_NOTICE_POLL: Duration = Duration::from_millis(100);
 /// Subdirectory under `data_dir` where pre-downgrade backups are kept.
 const BACKUPS_DIR: &str = "downgrade-backups";
 /// Cap for individual config/state JSON files copied into the backup.
 const MAX_SINGLE_CONFIG_FILE_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Result of a verified pre-downgrade data backup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DataBackup {
+    pub(crate) path: PathBuf,
+    /// Relative paths of any SQLite databases whose SQLite open/check failed and that were
+    /// therefore preserved as exact byte-for-byte raw copies (`.db`, `-wal`, `-shm`) with the
+    /// server stopped. Empty on a healthy backup.
+    pub(crate) damaged: Vec<String>,
+}
+
+/// Pauses for `duration`, checking `cancel` every 100 ms so the user can read the damaged-database
+/// notice and still cancel before `PreparingInstall`. No-op when `duration` is zero.
+pub(crate) fn wait_damaged_notice_cancellable(
+    cancel: &AtomicBool,
+    duration: Duration,
+) -> Result<(), DowngradeError> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(DowngradeError::Cancelled);
+    }
+    if duration.is_zero() {
+        return Ok(());
+    }
+    let deadline = Instant::now() + duration;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(DowngradeError::Cancelled);
+        }
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Ok(());
+        };
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(remaining.min(DAMAGED_NOTICE_POLL));
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,12 +79,25 @@ struct BackupManifest {
     files: Vec<BackupFileRecord>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     missing_optional_files: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    damaged: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    damaged_details: Vec<DamagedDatabaseRecord>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DamagedDatabaseRecord {
+    relative_path: String,
+    reason: String,
 }
 
 struct SqliteBackupEntry {
     source: PathBuf,
     rel: String,
     required: bool,
+    stop_server_before_raw_copy: bool,
+    count_tables: &'static [&'static str],
 }
 
 #[derive(Serialize)]
@@ -50,6 +106,8 @@ struct BackupFileRecord {
     relative_path: String,
     bytes: u64,
     sha256: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    damaged: bool,
 }
 
 /// Free bytes available to this user on the filesystem holding `path` (or its nearest existing
@@ -146,9 +204,15 @@ pub(crate) fn create_data_backup(
     from_version: &str,
     to_version: &str,
     cancel: &AtomicBool,
-) -> Result<PathBuf, DowngradeError> {
+) -> Result<DataBackup, DowngradeError> {
     let paths = crate::shared_settings::ghostex_storage_paths();
-    create_data_backup_for_paths(paths, from_version, to_version, cancel)
+    create_data_backup_for_paths_with_server_stop(
+        paths,
+        from_version,
+        to_version,
+        cancel,
+        stop_local_gxserver_for_backup,
+    )
 }
 
 pub(crate) fn create_data_backup_for_paths(
@@ -156,7 +220,26 @@ pub(crate) fn create_data_backup_for_paths(
     from_version: &str,
     to_version: &str,
     cancel: &AtomicBool,
-) -> Result<PathBuf, DowngradeError> {
+) -> Result<DataBackup, DowngradeError> {
+    create_data_backup_for_paths_with_server_stop(
+        paths,
+        from_version,
+        to_version,
+        cancel,
+        || Ok(()),
+    )
+}
+
+pub(crate) fn create_data_backup_for_paths_with_server_stop<F>(
+    paths: &GhostexPaths,
+    from_version: &str,
+    to_version: &str,
+    cancel: &AtomicBool,
+    mut stop_server: F,
+) -> Result<DataBackup, DowngradeError>
+where
+    F: FnMut() -> Result<(), String>,
+{
     if cancel.load(Ordering::Acquire) {
         return Err(DowngradeError::Cancelled);
     }
@@ -210,16 +293,20 @@ pub(crate) fn create_data_backup_for_paths(
         to_version,
         now_ms,
         cancel,
+        &mut stop_server,
     );
     match result {
-        Ok(()) => {
+        Ok(damaged) => {
             fs::rename(&partial_dir, &final_dir).map_err(|error| {
                 let _ = fs::remove_dir_all(&partial_dir);
                 DowngradeError::BackupFailed {
                     detail: format!("Could not finalize backup directory: {error}"),
                 }
             })?;
-            Ok(final_dir)
+            Ok(DataBackup {
+                path: final_dir,
+                damaged,
+            })
         }
         Err(error) => {
             let _ = fs::remove_dir_all(&partial_dir);
@@ -228,16 +315,22 @@ pub(crate) fn create_data_backup_for_paths(
     }
 }
 
-fn populate_backup(
+fn populate_backup<F>(
     stage: &Path,
     paths: &GhostexPaths,
     from_version: &str,
     to_version: &str,
     now_ms: i64,
     cancel: &AtomicBool,
-) -> Result<(), DowngradeError> {
+    stop_server: &mut F,
+) -> Result<Vec<String>, DowngradeError>
+where
+    F: FnMut() -> Result<(), String>,
+{
     let mut records = Vec::new();
     let mut missing_optional_files = Vec::new();
+    let mut damaged = Vec::new();
+    let mut damaged_details = Vec::new();
 
     for entry in sqlite_database_entries(paths) {
         if cancel.load(Ordering::Acquire) {
@@ -259,7 +352,15 @@ fn populate_backup(
         if let Some(parent) = dest.parent() {
             create_owner_only_dirs(stage, parent)?;
         }
-        snapshot_sqlite_or_copy(&entry.source, &dest, &entry.rel, &mut records)?;
+        if let Some(reason) =
+            snapshot_sqlite_or_raw_damaged(&entry, &dest, &mut records, stop_server)?
+        {
+            damaged.push(entry.rel.clone());
+            damaged_details.push(DamagedDatabaseRecord {
+                relative_path: entry.rel,
+                reason,
+            });
+        }
     }
 
     for (source, rel) in config_and_state_files(paths) {
@@ -273,7 +374,7 @@ fn populate_backup(
         if let Some(parent) = dest.parent() {
             create_owner_only_dirs(stage, parent)?;
         }
-        copy_with_record(&source, &dest, &rel, &mut records)?;
+        copy_with_record(&source, &dest, &rel, false, &mut records)?;
     }
 
     let manifest = BackupManifest {
@@ -282,6 +383,8 @@ fn populate_backup(
         created_at_ms: now_ms,
         files: records,
         missing_optional_files,
+        damaged: damaged.clone(),
+        damaged_details,
     };
     let manifest_bytes =
         serde_json::to_vec_pretty(&manifest).map_err(|error| DowngradeError::BackupFailed {
@@ -292,71 +395,146 @@ fn populate_backup(
         detail: format!("Could not write backup manifest: {error}"),
     })?;
     restrict_file_owner_only(&manifest_path);
-    Ok(())
+    Ok(damaged)
 }
 
-/// Uses SQLite `VACUUM INTO` for a transactionally consistent snapshot even while `gxserver` has
-/// the database open in WAL mode (and works just as well when `gxserver` is stopped). Falls back
-/// to raw copy of `.db` + `-wal` + `-shm` only if `VACUUM INTO` cannot run, and ALWAYS verifies
-/// that the resulting backup copy opens cleanly in SQLite and passes `PRAGMA quick_check`.
-fn snapshot_sqlite_or_copy(
+/// Backs up a SQLite database in two steps:
+/// 1. Normal copy via SQLite `VACUUM INTO`, verified by opening the copy, running `PRAGMA
+///    quick_check`, and comparing schema tables and row counts against the source.
+/// 2. If the database cannot be opened or its check fails (already damaged), stops local
+///    `gxserver` (for `state.db`), copies the raw `.db`, `-wal`, and `-shm` files as they are,
+///    compares every copied file byte for byte with its original, marks the copy as damaged, and
+///    returns `Ok(Some(reason))` so the downgrade can still proceed. Stops with an error only if
+///    the raw copy fails, differs from the original, or runs out of disk space.
+fn snapshot_sqlite_or_raw_damaged<F>(
+    entry: &SqliteBackupEntry,
+    dest: &Path,
+    records: &mut Vec<BackupFileRecord>,
+    stop_server: &mut F,
+) -> Result<Option<String>, DowngradeError>
+where
+    F: FnMut() -> Result<(), String>,
+{
+    let failure_reason = match vacuum_into_and_verify(&entry.source, dest, entry.count_tables) {
+        Ok(()) => {
+            restrict_file_owner_only(dest);
+            let (bytes, sha256) =
+                hash_file(dest).map_err(|error| DowngradeError::BackupFailed {
+                    detail: format!("Could not verify backed up database {}: {error}", entry.rel),
+                })?;
+            records.push(BackupFileRecord {
+                relative_path: entry.rel.clone(),
+                bytes,
+                sha256,
+                damaged: false,
+            });
+            return Ok(None);
+        }
+        Err(vacuum_err) if is_sqlite_disk_full(&vacuum_err) => {
+            let _ = fs::remove_file(dest);
+            return Err(DowngradeError::DiskFull {
+                required_bytes: sqlite_size_with_wal(&entry.source),
+                available_bytes: free_bytes_at(dest).unwrap_or(0),
+                path: dest.to_path_buf(),
+            });
+        }
+        Err(vacuum_err) => vacuum_err,
+    };
+
+    // Damaged database fallback: never lock the user out of downgrading. Stop the local server
+    // first so the raw files stay still while we copy and verify them byte for byte.
+    let _ = fs::remove_file(dest);
+    if entry.stop_server_before_raw_copy {
+        stop_server().map_err(|detail| DowngradeError::BackupFailed {
+            detail: format!(
+                "Could not stop Ghostex's background server before copying damaged database ({}): {detail}",
+                entry.rel
+            ),
+        })?;
+    }
+
+    raw_copy_and_compare_exact(&entry.source, dest, &entry.rel, records)?;
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = append_suffix(&entry.source, suffix);
+        if is_regular_non_symlink_file(&sidecar) {
+            let sidecar_dest = append_suffix(dest, suffix);
+            let sidecar_rel = format!("{}{suffix}", entry.rel);
+            raw_copy_and_compare_exact(&sidecar, &sidecar_dest, &sidecar_rel, records)?;
+        }
+    }
+    Ok(Some(failure_reason))
+}
+
+fn raw_copy_and_compare_exact(
     source: &Path,
     dest: &Path,
     rel: &str,
     records: &mut Vec<BackupFileRecord>,
 ) -> Result<(), DowngradeError> {
-    match vacuum_into(source, dest) {
-        Ok(()) => {
-            restrict_file_owner_only(dest);
-            let (bytes, sha256) =
-                hash_file(dest).map_err(|error| DowngradeError::BackupFailed {
-                    detail: format!("Could not verify backed up database {rel}: {error}"),
-                })?;
-            records.push(BackupFileRecord {
-                relative_path: rel.to_string(),
-                bytes,
-                sha256,
-            });
-            return Ok(());
-        }
-        Err(vacuum_err) if is_sqlite_disk_full(&vacuum_err) => {
+    copy_with_record(source, dest, rel, true, records)?;
+    match files_equal_byte_for_byte(source, dest) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
             let _ = fs::remove_file(dest);
-            return Err(DowngradeError::DiskFull {
-                required_bytes: sqlite_size_with_wal(source),
-                available_bytes: free_bytes_at(dest).unwrap_or(0),
-                path: dest.to_path_buf(),
-            });
+            Err(DowngradeError::BackupFailed {
+                detail: format!(
+                    "The raw copy of {rel} did not match the original byte for byte; downgrade stopped before changing anything."
+                ),
+            })
         }
-        Err(_) => {}
-    }
-
-    let _ = fs::remove_file(dest);
-    copy_with_record(source, dest, rel, records)?;
-    restrict_file_owner_only(dest);
-    for suffix in ["-wal", "-shm"] {
-        let sidecar = append_suffix(source, suffix);
-        if sidecar.is_file() {
-            let sidecar_dest = append_suffix(dest, suffix);
-            let sidecar_rel = format!("{rel}{suffix}");
-            copy_with_record(&sidecar, &sidecar_dest, &sidecar_rel, records)?;
-            restrict_file_owner_only(&sidecar_dest);
+        Err(error) => {
+            let _ = fs::remove_file(dest);
+            Err(DowngradeError::BackupFailed {
+                detail: format!(
+                    "Could not compare the raw copy of {rel} with the original: {error}"
+                ),
+            })
         }
     }
-    if let Err(verify_err) = verify_sqlite_backup(dest) {
-        let _ = fs::remove_file(dest);
-        for suffix in ["-wal", "-shm"] {
-            let _ = fs::remove_file(append_suffix(dest, suffix));
-        }
-        return Err(DowngradeError::BackupFailed {
-            detail: format!(
-                "Could not open or verify the backed-up database ({rel}); downgrade stopped before changing anything: {verify_err}"
-            ),
-        });
-    }
-    Ok(())
 }
 
-fn vacuum_into(source: &Path, dest: &Path) -> Result<(), String> {
+fn files_equal_byte_for_byte(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let meta_a = fs::metadata(a)?;
+    let meta_b = fs::metadata(b)?;
+    if meta_a.len() != meta_b.len() {
+        return Ok(false);
+    }
+    let mut fa = File::open(a)?;
+    let mut fb = File::open(b)?;
+    let mut buf_a = vec![0u8; 64 * 1024];
+    let mut buf_b = vec![0u8; 64 * 1024];
+    loop {
+        let na = read_full_or_eof(&mut fa, &mut buf_a)?;
+        let nb = read_full_or_eof(&mut fb, &mut buf_b)?;
+        if na != nb || buf_a[..na] != buf_b[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+fn read_full_or_eof(file: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        let read = file.read(&mut buf[filled..])?;
+        if read == 0 {
+            break;
+        }
+        filled += read;
+    }
+    Ok(filled)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SqliteCounts {
+    tables: Vec<String>,
+    rows: BTreeMap<String, i64>,
+}
+
+fn vacuum_into_and_verify(source: &Path, dest: &Path, count_tables: &[&str]) -> Result<(), String> {
+    let before = read_sqlite_counts(source, count_tables)?;
     let dest_str = dest
         .to_str()
         .ok_or_else(|| "Backup path is not valid UTF-8.".to_string())?;
@@ -382,34 +560,127 @@ fn vacuum_into(source: &Path, dest: &Path) -> Result<(), String> {
         )
         .map_err(|rw_err| format!("ro: {ro_err}; rw: {rw_err}"))?;
     }
-    verify_sqlite_backup(dest)
+    let copied = verify_sqlite_backup_and_counts(dest, count_tables)?;
+    let after = read_sqlite_counts(source, count_tables).unwrap_or_else(|_| before.clone());
+
+    if copied.tables != before.tables && copied.tables != after.tables {
+        return Err(format!(
+            "backup table list ({}) did not match source ({})",
+            copied.tables.len(),
+            before.tables.len()
+        ));
+    }
+    for (table, &copied_count) in &copied.rows {
+        let lo = before
+            .rows
+            .get(table)
+            .copied()
+            .unwrap_or(copied_count)
+            .min(after.rows.get(table).copied().unwrap_or(copied_count));
+        let hi = before
+            .rows
+            .get(table)
+            .copied()
+            .unwrap_or(copied_count)
+            .max(after.rows.get(table).copied().unwrap_or(copied_count));
+        if copied_count < lo || copied_count > hi {
+            return Err(format!(
+                "backup count for table '{table}' ({copied_count}) was outside live range [{lo}..={hi}]"
+            ));
+        }
+    }
+    Ok(())
 }
 
-fn verify_sqlite_backup(dest: &Path) -> Result<(), String> {
+fn read_sqlite_counts(path: &Path, count_tables: &[&str]) -> Result<SqliteCounts, String> {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() == 0 {
+        return Err("database file is empty".to_string());
+    }
+    let read_with = |flags: OpenFlags, query_only: bool| -> Result<SqliteCounts, String> {
+        let conn = Connection::open_with_flags(path, flags).map_err(|e| e.to_string())?;
+        conn.busy_timeout(Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
+        if query_only {
+            let _ = conn.execute_batch("PRAGMA query_only = ON;");
+        }
+        collect_sqlite_counts(&conn, count_tables)
+    };
+    if let Ok(counts) = read_with(
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        false,
+    ) {
+        return Ok(counts);
+    }
+    read_with(
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        true,
+    )
+}
+
+fn verify_sqlite_backup_and_counts(
+    dest: &Path,
+    count_tables: &[&str],
+) -> Result<SqliteCounts, String> {
     let meta = fs::metadata(dest).map_err(|e| e.to_string())?;
     if meta.len() == 0 {
         return Err("backup database file is empty".to_string());
     }
-    let check_with = |flags: OpenFlags| -> Result<(), String> {
-        let check = Connection::open_with_flags(dest, flags).map_err(|e| e.to_string())?;
-        let integrity: String = check
-            .query_row("PRAGMA quick_check", [], |row| row.get(0))
-            .map_err(|e| e.to_string())?;
-        if !integrity.eq_ignore_ascii_case("ok") {
-            return Err(format!("backup quick_check failed: {integrity}"));
-        }
-        let _table_count: i64 = check
-            .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    };
-    if let Err(ro_err) =
-        check_with(OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-    {
-        check_with(OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-            .map_err(|rw_err| format!("ro: {ro_err}; rw: {rw_err}"))?;
+    let check = Connection::open_with_flags(
+        dest,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| e.to_string())?;
+    let integrity: String = check
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    if !integrity.eq_ignore_ascii_case("ok") {
+        return Err(format!("backup quick_check failed: {integrity}"));
     }
-    Ok(())
+    collect_sqlite_counts(&check, count_tables)
+}
+
+fn collect_sqlite_counts(conn: &Connection, count_tables: &[&str]) -> Result<SqliteCounts, String> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .map_err(|e| e.to_string())?;
+    let tables: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut rows = BTreeMap::new();
+    for &table in count_tables {
+        if tables.iter().any(|name| name == table) {
+            let count: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |row| {
+                    row.get(0)
+                })
+                .map_err(|e| e.to_string())?;
+            rows.insert(table.to_string(), count);
+        }
+    }
+    Ok(SqliteCounts { tables, rows })
+}
+
+fn stop_local_gxserver_for_backup() -> Result<(), String> {
+    use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::{
+        gpui_gxserver_rpc_result, gpui_local_gxserver_health_pid,
+        gpui_terminate_local_gxserver_process, gpui_wait_for_local_gxserver_process_exit,
+    };
+    let Some(pid) = gpui_local_gxserver_health_pid() else {
+        return Ok(());
+    };
+    let _ = gpui_gxserver_rpc_result(
+        "/api/control/stop",
+        &serde_json::json!({}),
+        Duration::from_secs(5),
+    );
+    if gpui_wait_for_local_gxserver_process_exit(Some(pid), Duration::from_secs(5)).is_ok() {
+        return Ok(());
+    }
+    gpui_terminate_local_gxserver_process(pid)?;
+    gpui_wait_for_local_gxserver_process_exit(Some(pid), Duration::from_secs(5))
 }
 
 fn is_regular_non_symlink_file(path: &Path) -> bool {
@@ -440,6 +711,7 @@ fn copy_with_record(
     source: &Path,
     dest: &Path,
     rel: &str,
+    damaged: bool,
     records: &mut Vec<BackupFileRecord>,
 ) -> Result<(), DowngradeError> {
     fs::copy(source, dest).map_err(|error| {
@@ -463,6 +735,7 @@ fn copy_with_record(
         relative_path: rel.to_string(),
         bytes,
         sha256,
+        damaged,
     });
     Ok(())
 }
@@ -480,11 +753,15 @@ fn sqlite_database_entries(paths: &GhostexPaths) -> Vec<SqliteBackupEntry> {
             source: paths.gxserver_state_dir().join("state.db"),
             rel: "state/gxserver/state.db".to_string(),
             required: true,
+            stop_server_before_raw_copy: true,
+            count_tables: &["projects", "sessions", "session_chat_queued_prompts"],
         },
         SqliteBackupEntry {
             source: paths.state_dir.join("client-storage.sqlite3"),
             rel: "state/client-storage.sqlite3".to_string(),
             required: false,
+            stop_server_before_raw_copy: false,
+            count_tables: &["records"],
         },
     ]
 }
@@ -747,7 +1024,21 @@ mod tests {
         assert!(estimate_backup_bytes_for_paths(&paths) >= expected_db_bytes);
 
         let cancel = AtomicBool::new(false);
-        let backup_dir = create_data_backup_for_paths(&paths, "15.1.0", "15.0.2", &cancel).unwrap();
+        let mut stop_calls = 0usize;
+        let backup = create_data_backup_for_paths_with_server_stop(
+            &paths,
+            "15.1.0",
+            "15.0.2",
+            &cancel,
+            || {
+                stop_calls += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(stop_calls, 0, "healthy backup must not stop gxserver");
+        assert!(backup.damaged.is_empty());
+        let backup_dir = backup.path;
 
         // Original files stay untouched.
         assert!(db_path.is_file());
@@ -791,6 +1082,7 @@ mod tests {
         assert_eq!(manifest["fromVersion"], "15.1.0");
         assert_eq!(manifest["toVersion"], "15.0.2");
         assert!(manifest.get("missingOptionalFiles").is_none());
+        assert!(manifest.get("damaged").is_none());
         assert!(manifest["files"].as_array().unwrap().len() >= 9);
 
         #[cfg(unix)]
@@ -856,27 +1148,92 @@ mod tests {
     }
 
     #[test]
-    fn backup_fails_when_main_state_db_is_corrupt_or_unreadable() {
-        let (root, paths) = explicit_test_paths("corrupt-db");
+    fn backup_keeps_byte_exact_raw_copy_and_marks_damaged_when_sqlite_cannot_open() {
+        let (root, paths) = explicit_test_paths("damaged-db");
         fs::create_dir_all(paths.gxserver_state_dir()).unwrap();
-        fs::write(
-            paths.gxserver_state_dir().join("state.db"),
-            b"definitely not a valid sqlite database file",
+        let state_db = paths.gxserver_state_dir().join("state.db");
+        let state_wal = paths.gxserver_state_dir().join("state.db-wal");
+        let state_shm = paths.gxserver_state_dir().join("state.db-shm");
+        let client_db = paths.state_dir.join("client-storage.sqlite3");
+        let raw_db = b"damaged main sqlite bytes\x00\x01\xff";
+        let raw_wal = b"raw wal frame bytes";
+        let raw_shm = b"raw shm bytes";
+        let raw_client = b"damaged client storage bytes";
+        fs::write(&state_db, raw_db).unwrap();
+        fs::write(&state_wal, raw_wal).unwrap();
+        fs::write(&state_shm, raw_shm).unwrap();
+        fs::write(&client_db, raw_client).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let mut stop_calls = 0usize;
+        let backup = create_data_backup_for_paths_with_server_stop(
+            &paths,
+            "15.1.0",
+            "15.0.2",
+            &cancel,
+            || {
+                stop_calls += 1;
+                Ok(())
+            },
         )
         .unwrap();
-        let cancel = AtomicBool::new(false);
-        let err = create_data_backup_for_paths(&paths, "15.1.0", "15.0.2", &cancel).unwrap_err();
-        match err {
-            DowngradeError::BackupFailed { detail } => {
-                assert!(detail.contains("state.db"), "unexpected detail: {detail}");
-            }
-            other => panic!("expected BackupFailed for corrupt state.db, got {other:?}"),
-        }
-        let entries: Vec<_> = fs::read_dir(paths.data_dir.join(BACKUPS_DIR))
-            .unwrap()
-            .flatten()
-            .collect();
-        assert!(entries.is_empty(), "failed backup must leave no folder");
+
+        // Server was stopped before raw-copying damaged state.db, and downgrade is allowed to proceed.
+        assert_eq!(stop_calls, 1);
+        assert_eq!(
+            backup.damaged,
+            vec![
+                "state/gxserver/state.db".to_string(),
+                "state/client-storage.sqlite3".to_string(),
+            ]
+        );
+        // Raw copies match byte for byte (including -wal and -shm).
+        assert_eq!(
+            fs::read(backup.path.join("state/gxserver/state.db")).unwrap(),
+            raw_db
+        );
+        assert_eq!(
+            fs::read(backup.path.join("state/gxserver/state.db-wal")).unwrap(),
+            raw_wal
+        );
+        assert_eq!(
+            fs::read(backup.path.join("state/gxserver/state.db-shm")).unwrap(),
+            raw_shm
+        );
+        assert_eq!(
+            fs::read(backup.path.join("state/client-storage.sqlite3")).unwrap(),
+            raw_client
+        );
+
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(backup.path.join("backup-manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            manifest["damaged"],
+            serde_json::json!(["state/gxserver/state.db", "state/client-storage.sqlite3"])
+        );
+        assert_eq!(manifest["damagedDetails"].as_array().unwrap().len(), 2);
+
+        // If stopping the server fails for a damaged state.db, backup stops before changing anything.
+        let err = create_data_backup_for_paths_with_server_stop(
+            &paths,
+            "15.1.0",
+            "15.0.2",
+            &cancel,
+            || Err("gxserver refused to stop".to_string()),
+        )
+        .unwrap_err();
+        assert!(matches!(err, DowngradeError::BackupFailed { .. }));
+
+        // Byte-for-byte comparison detects a 1-byte difference.
+        let a = root.join("cmp-a");
+        let b = root.join("cmp-b");
+        fs::write(&a, b"abcdef").unwrap();
+        fs::write(&b, b"abcdeg").unwrap();
+        assert!(!files_equal_byte_for_byte(&a, &b).unwrap());
+        fs::write(&b, b"abcdef").unwrap();
+        assert!(files_equal_byte_for_byte(&a, &b).unwrap());
+
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -890,16 +1247,41 @@ mod tests {
         drop(conn);
 
         let cancel = AtomicBool::new(false);
-        let backup_dir = create_data_backup_for_paths(&paths, "15.1.0", "15.0.2", &cancel).unwrap();
-        assert!(backup_dir.join("state/gxserver/state.db").is_file());
-        assert!(!backup_dir.join("state/client-storage.sqlite3").exists());
+        let backup = create_data_backup_for_paths(&paths, "15.1.0", "15.0.2", &cancel).unwrap();
+        assert!(backup.damaged.is_empty());
+        assert!(backup.path.join("state/gxserver/state.db").is_file());
+        assert!(!backup.path.join("state/client-storage.sqlite3").exists());
         let manifest: serde_json::Value =
-            serde_json::from_slice(&fs::read(backup_dir.join("backup-manifest.json")).unwrap())
+            serde_json::from_slice(&fs::read(backup.path.join("backup-manifest.json")).unwrap())
                 .unwrap();
         assert_eq!(
             manifest["missingOptionalFiles"],
             serde_json::json!(["state/client-storage.sqlite3"])
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn damaged_notice_pause_honors_cancel_promptly() {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        assert_eq!(
+            wait_damaged_notice_cancellable(&cancel, Duration::from_millis(40)),
+            Ok(())
+        );
+
+        let cancel_trigger = cancel.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            cancel_trigger.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let result = wait_damaged_notice_cancellable(&cancel, Duration::from_secs(5));
+        handle.join().unwrap();
+        assert_eq!(result, Err(DowngradeError::Cancelled));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "cancel should stop pause promptly, took {:?}",
+            started.elapsed()
+        );
     }
 }

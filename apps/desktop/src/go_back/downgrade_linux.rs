@@ -10,7 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use super::backup::{SPACE_MARGIN_BYTES, create_data_backup, directory_bytes, free_bytes_at};
+use super::backup::{
+    DAMAGED_NOTICE_PAUSE, SPACE_MARGIN_BYTES, create_data_backup, directory_bytes, free_bytes_at,
+    wait_damaged_notice_cancellable,
+};
 use super::downgrade::{
     DowngradeError, DowngradeEvent, DowngradeInstallMethod, DowngradeStage, InstallKind,
     LinuxPackageManager, UnavailableReason, download_to_file_cancellable,
@@ -508,14 +511,26 @@ fn run_appimage_download(
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    if let Err(error) = create_data_backup(THIS_VERSION, version, cancel) {
-        let _ = fs::remove_file(&finished);
-        return Err(error);
-    }
+    let backup = match create_data_backup(THIS_VERSION, version, cancel) {
+        Ok(backup) => backup,
+        Err(error) => {
+            let _ = fs::remove_file(&finished);
+            return Err(error);
+        }
+    };
 
     if cancel.load(Ordering::Acquire) {
         let _ = fs::remove_file(&finished);
         return Err(DowngradeError::Cancelled);
+    }
+
+    let damaged = !backup.damaged.is_empty();
+    let _ = events.send(DowngradeEvent::Stage(DowngradeStage::DataCopied {
+        damaged,
+    }));
+    if damaged && let Err(error) = wait_damaged_notice_cancellable(cancel, DAMAGED_NOTICE_PAUSE) {
+        let _ = fs::remove_file(&finished);
+        return Err(error);
     }
 
     // Point of no return: sleep incompatible Native chats (if target < 15.1), release lock so
@@ -546,10 +561,13 @@ fn run_package_command(
     };
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::CheckingSpace));
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    let backup_path = create_data_backup(THIS_VERSION, version, cancel)?;
+    let backup = create_data_backup(THIS_VERSION, version, cancel)?;
     if cancel.load(Ordering::Acquire) {
         return Err(DowngradeError::Cancelled);
     }
+    let _ = events.send(DowngradeEvent::Stage(DowngradeStage::DataCopied {
+        damaged: !backup.damaged.is_empty(),
+    }));
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));
     // Note: Do NOT sleep running Native chats here before the user has even seen or run the
     // package command; closing the dialog or copying the command for later must leave active chats
@@ -558,7 +576,7 @@ fn run_package_command(
     note_going_back(version);
     let run_in_terminal_id = gxserver_reachable().then(|| "linuxGoBack".to_string());
     let _ = events.send(DowngradeEvent::ReadyForPackageCommand {
-        backup_path,
+        backup_path: backup.path,
         command,
         run_in_terminal_id,
     });
