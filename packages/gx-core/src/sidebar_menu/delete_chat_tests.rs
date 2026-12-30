@@ -136,14 +136,18 @@ fn offers(core: &Core, row: &SessionRow) -> bool {
 }
 
 #[test]
-fn delete_is_the_row_under_close_and_always_asks_first() {
+fn delete_is_the_last_row_and_always_asks_first() {
     let core = core(true, vec![session("s1", json!({}))]);
     let (menu, _) = menus(&core, &row(), false);
-    let labels: Vec<_> = menu
-        .iter()
-        .filter_map(|item| item.label.as_deref())
-        .collect();
-    assert_eq!(&labels[labels.len() - 2..], ["Close", "Delete"]);
+    // Under Close, which this menu leaves out while the row itself has a button for it.
+    let places = [LayoutNode::Row("close"), LayoutNode::Row("delete")];
+    assert!(session_menu_layout(SessionMenuSpot::Sidebar).ends_with(&places));
+    assert!(session_menu_layout(SessionMenuSpot::ChatBox).ends_with(&places));
+    let [.., line, last] = menu.as_slice() else {
+        panic!("a menu of one row");
+    };
+    assert!(line.separator);
+    assert_eq!(last.label.as_deref(), Some("Delete"));
     let delete = delete_row(&menu).unwrap().to_json();
     assert_eq!(delete["confirm"], true);
     assert_eq!(crate::confirm_in_place::question(&delete), "Are you sure?");
@@ -157,11 +161,17 @@ fn delete_is_the_row_under_close_and_always_asks_first() {
 fn the_question_says_what_else_happens() {
     let thread = session(
         "s2",
-        json!({ "coordinatorSessionId": "s1", "coordinatorProjectId": "P1" }),
+        json!({
+            "coordinatorRole": "thread", "coordinatorSessionId": "s1",
+            "coordinatorProjectId": "P1", "coordinatorThreadState": "sleeping",
+        }),
     );
     let core = core(
         true,
-        vec![session("s1", json!({ "isCoordinator": true })), thread],
+        vec![
+            session("s1", json!({ "coordinatorRole": "coordinator" })),
+            thread,
+        ],
     );
     let asks = |row: SessionRow| {
         let (menu, _) = menus(&core, &row, false);
