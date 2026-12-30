@@ -249,6 +249,10 @@ impl GhostexGpuiApp {
             self.set_shell_focus(ShellFocusTarget::AgentsPane(
                 self.agents_workspace.focused_pane,
             ));
+            #[cfg(not(target_os = "macos"))]
+            if self.islands.stage.is_some() {
+                self.read_island_pictures(cx);
+            }
             let stage = self.islands_stage(cx);
             self.islands.lanes.back = true;
             if stage.read(cx).scene.lanes.all().next().is_none() {
@@ -261,6 +265,8 @@ impl GhostexGpuiApp {
             }
         } else {
             self.islands_rest(cx);
+            #[cfg(not(target_os = "macos"))]
+            self.forget_island_pictures(cx);
             self.islands_reconcile(cx);
             self.islands_follow_project(cx);
             self.return_to_todays_window(cx);
@@ -591,6 +597,8 @@ impl GhostexGpuiApp {
         }
         // The lanes may have changed since the window was saved.
         self.islands_follow_lanes(cx);
+        #[cfg(not(target_os = "macos"))]
+        self.read_island_pictures(cx);
         stage
     }
 

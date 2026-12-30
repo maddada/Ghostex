@@ -73,6 +73,12 @@ impl Body {
         }
     }
 
+    /// It is a web page that does not run yet, so there is a stand-in to see.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn lacks_its_page(&self, cx: &App) -> bool {
+        matches!(self, Self::View(pane) if pane.read(cx).lacks_its_page())
+    }
+
     /// The web page it shows, while that runs.
     pub(super) fn page<'a>(&self, cx: &'a App) -> Option<&'a Entity<CefSurface>> {
         match self {
