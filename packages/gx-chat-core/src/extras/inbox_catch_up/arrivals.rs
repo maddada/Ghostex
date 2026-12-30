@@ -71,10 +71,9 @@ fn note_card(
 
 /// Puts what the run does not have yet first in its lists; the sections keep their order.
 fn join(run: &mut super::CatchUpState, rows: &[Value], statuses: &[Value]) -> bool {
-    let (beside_panel, part) = (run.beside_panel, run.part);
+    let part = run.part;
     let asks: Vec<&Value> = ask_rows(rows)
         .into_iter()
-        .filter(|row| !beside_panel || !super::super::work_panel::lists_inbox_row(row))
         // Only what the open one goes through: what finished has a Catch up of its own.
         .filter(|row| part.takes_ask(row))
         .filter(|row| match super::started_row(run, text(row, "key")) {
