@@ -776,11 +776,13 @@ impl ThemeTab {
                             .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(hsla(p.muted))
-                            .child(if card.applied {
-                                "Applied"
-                            } else {
-                                "Applying\u{2026}"
-                            }),
+                            .child(crate::app::window::native_modal_kit::tr_text(
+                                if card.applied {
+                                    "Applied"
+                                } else {
+                                    "Applying\u{2026}"
+                                },
+                            )),
                     )
                 })
         });

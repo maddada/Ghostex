@@ -153,6 +153,15 @@ pub(crate) enum RailTier {
     About,
 }
 
+/// A group's name in the rail. Other languages say it with another word than the same English
+/// elsewhere (an agent's state "Working", the theme "System"), so it has a text of its own.
+fn group_name(english: &'static str, own: &'static str) -> &'static str {
+    match ghostex_i18n::tr(own) {
+        words if words == own => english,
+        words => words,
+    }
+}
+
 impl RailTier {
     /// The rail's entries in order.
     pub(crate) const ALL: [RailTier; 12] = [
@@ -206,12 +215,12 @@ impl RailTier {
                 self.single_page().map_or("", SettingsTabId::title)
             }
             RailTier::Interface => "Interface",
-            RailTier::Working => "Working",
+            RailTier::Working => group_name("Working", "Working (group of Settings pages)"),
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
             RailTier::Devices => "Devices",
             RailTier::Connections => "Connect",
-            RailTier::System => "System",
+            RailTier::System => group_name("System", "System (group of Settings pages)"),
             RailTier::Extensions => "Extensions",
         }
     }
@@ -223,12 +232,12 @@ impl RailTier {
                 self.short_label()
             }
             RailTier::Interface => "Interface",
-            RailTier::Working => "Working",
+            RailTier::Working => group_name("Working", "Working (group of Settings pages)"),
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
             RailTier::Devices => "Devices",
             RailTier::Connections => "Connections",
-            RailTier::System => "System",
+            RailTier::System => group_name("System", "System (group of Settings pages)"),
             RailTier::Extensions => "Extensions",
         }
     }

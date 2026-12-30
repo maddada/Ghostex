@@ -599,7 +599,7 @@ impl GrokBotTab {
                 .text_size(px(12.5))
                 .text_color(hsla(if *bad { p.destructive } else { p.muted }))
                 .child(crate::app::screenshot_mode::masked_string(
-                    ghostex_i18n::tr(words),
+                    ghostex_i18n::tr_sent(words),
                 ))
                 .into_any_element()
         })
@@ -693,7 +693,7 @@ impl GrokBotTab {
             div()
                 .text_size(px(12.0))
                 .text_color(hsla(p.muted))
-                .child(words)
+                .child(crate::app::window::native_modal_kit::tr_text(words))
         };
         let field = |page: &mut Self,
                      input: Entity<InputState>,

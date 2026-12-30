@@ -588,7 +588,9 @@ impl GpuiSettingsModalWindow {
                                 div()
                                     .id("settings-search-clear")
                                     .role(gpui::Role::Button)
-                                    .aria_label("Clear search")
+                                    .aria_label(crate::app::window::native_modal_kit::tr_text(
+                                        "Clear search",
+                                    ))
                                     .absolute()
                                     .right(px(8.0))
                                     .top(px(3.0))

@@ -961,7 +961,7 @@ impl WorkspacesTab {
         setting_row(
             p,
             format!("workspace-claude-connectors-{workspace_id}"),
-            RowSpec::new("claude.ai connectors")
+            RowSpec::new(ghostex_i18n::tr("claude.ai connectors"))
                 .description(
                     "Slack, Linear and other apps connected at some point on claude.ai per Claude account (read from each account's local Claude profile; disconnecting in claude.ai may not show here until Claude refreshes its profile). No Linear API key or company Slack bot needed.",
                 )

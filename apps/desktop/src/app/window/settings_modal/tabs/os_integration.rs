@@ -475,7 +475,13 @@ fn status_notice(
 ) -> AnyElement {
     let rows = items
         .iter()
-        .map(|item| format!("{}: {}", item_subject(item), item_reason(item)))
+        .map(|item| {
+            format!(
+                "{}: {}",
+                ghostex_i18n::tr(&item_subject(item)),
+                ghostex_i18n::tr(item_reason(item))
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let card = row_card(

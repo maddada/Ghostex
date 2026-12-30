@@ -370,11 +370,14 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
             })
             .children(spec.actions)
     });
-    let tooltip = [spec.description.to_string(), spec.meta.to_string()]
-        .into_iter()
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let tooltip = [
+        ghostex_i18n::tr(&spec.description).to_string(),
+        spec.meta.to_string(),
+    ]
+    .into_iter()
+    .filter(|text| !text.trim().is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
     let line = spec
         .status
         .clone()
@@ -394,7 +397,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
             .text_size(px(12.5))
             .line_height(px(17.0))
             .text_color(hsla(color))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     // One line tall: in a narrow card what doesn't fit beside the name goes to a second line, which
     // is cut off, so the badge gives way and never the name.
@@ -451,7 +454,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                 .text_size(px(11.0))
                 .line_height(px(14.0))
                 .text_color(hsla(p.muted))
-                .child(badge)
+                .child(crate::app::window::native_modal_kit::tr_text(badge))
         }))
         .children(spec.scope_summary.map(|summary| {
             div()
@@ -467,7 +470,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                 .text_size(px(11.5))
                 .line_height(px(15.0))
                 .text_color(hsla(p.foreground_alpha(0.8)))
-                .child(summary)
+                .child(crate::app::window::native_modal_kit::tr_text(summary))
         }))
         .children(spec.source_url.map(|url| {
             github_source_button(p, format!("extension-card-github-{}", spec.id), url, 14.0)
@@ -585,7 +588,7 @@ fn details_button(
     keep_press(div(), true)
         .id(SharedString::from(format!("extension-card-details-{id}")))
         .role(gpui::Role::Button)
-        .aria_label("Details")
+        .aria_label(crate::app::window::native_modal_kit::tr_text("Details"))
         .flex_shrink_0()
         .size(px(24.0))
         .flex()
@@ -627,7 +630,7 @@ pub(crate) fn card_option_row(
         .when_some(control.toggle, |row, press| {
             row.switch_row_press(switch_row_wash(p.foreground), false, press)
         })
-        .child(label)
+        .child(crate::app::window::native_modal_kit::tr_text(label))
         .child(control.element)
         .into_any_element()
 }

@@ -293,7 +293,9 @@ impl ExtensionsTab {
                                 .text_size(px(14.0))
                                 .line_height(px(20.0))
                                 .text_color(hsla(p.muted))
-                                .child(permission_label(permission)),
+                                .child(crate::app::window::native_modal_kit::tr_text(
+                                    permission_label(permission),
+                                )),
                         )
                         .into_any_element()
                 })

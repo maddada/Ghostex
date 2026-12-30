@@ -43,7 +43,7 @@ pub(super) fn ways_to_turn_on(
         }
         Some(attempt) => format!(
             "{} {}",
-            ghostex_i18n::tr(
+            ghostex_i18n::tr_sent(
                 attempt
                     .message
                     .as_deref()

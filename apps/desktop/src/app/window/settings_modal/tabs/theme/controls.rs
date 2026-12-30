@@ -368,7 +368,7 @@ pub(super) fn colourfulness_slider(
             .line_height(px(18.57))
             .text_color(hsla(p.muted))
             .whitespace_nowrap()
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     let slider = step_slider(
         page,

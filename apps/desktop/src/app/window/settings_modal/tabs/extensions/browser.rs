@@ -278,7 +278,7 @@ impl BrowserState {
 pub(crate) fn skill_left_out_message(reason: String) -> String {
     ghostex_i18n::tr_args(
         "Skill not installed. {reason} Ghostex left that one alone.",
-        &[("reason", &reason)],
+        &[("reason", &ghostex_i18n::tr_sent(&reason))],
     )
 }
 

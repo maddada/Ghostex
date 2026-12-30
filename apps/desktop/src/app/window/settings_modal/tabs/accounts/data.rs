@@ -918,7 +918,7 @@ impl HelperTool {
         self.raw["pendingSwitch"]["message"]
             .as_str()
             .filter(|message| !message.is_empty())
-            .map(str::to_string)
+            .map(ghostex_i18n::tr_sent)
     }
 
     pub(crate) fn unavailable_reason(&self) -> Option<String> {

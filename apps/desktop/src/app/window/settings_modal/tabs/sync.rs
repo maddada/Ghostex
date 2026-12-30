@@ -561,7 +561,11 @@ impl SyncTab {
                 None,
                 // A computer without a name falls back to its server id: never shown whole.
                 short_id(&text(&computer, "name")),
-                Some(div().child(detail).into_any_element()),
+                Some(
+                    div()
+                        .child(crate::app::window::native_modal_kit::tr_text(detail))
+                        .into_any_element(),
+                ),
                 control,
             ));
         }

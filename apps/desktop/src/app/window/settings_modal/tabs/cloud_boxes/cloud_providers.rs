@@ -728,7 +728,7 @@ impl CloudBoxesTab {
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(gpui::Hsla::from(p.muted))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         match form {
             ConnectForm::Key => {

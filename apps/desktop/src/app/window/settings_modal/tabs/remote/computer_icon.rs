@@ -603,7 +603,7 @@ fn icon_menu(
             .line_height(px(16.0))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(hsla(muted))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
             .into_any_element()
     };
     let mut children: Vec<AnyElement> = Vec::new();

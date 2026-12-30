@@ -183,12 +183,12 @@ impl FreefallTab {
             .into_iter()
             .map(|vendor| KeyField {
                 input: cx.new(|cx| {
-                    InputState::new(window, cx).masked(true).placeholder(
-                        crate::app::window::native_modal_kit::tr_text(ghostex_i18n::tr_args(
+                    InputState::new(window, cx)
+                        .masked(true)
+                        .placeholder(ghostex_i18n::tr_args(
                             "Paste your {name} API key or an op:// reference",
                             &[("name", vendor.label())],
-                        )),
-                    )
+                        ))
                 }),
                 configured: None,
                 reference: None,
@@ -599,11 +599,15 @@ impl FreefallTab {
                     ghostex_i18n::tr_args("Installed: {version}.", &[("version", &version)])
                 }
                 // The step already says what runs ("Installing Freefall", "Downloading Freefall").
-                "installing" => format!("{}…", install["step"].as_str().unwrap_or("Getting ready")),
-                "failed" => install["message"]
-                    .as_str()
-                    .unwrap_or("The install stopped.")
-                    .to_string(),
+                "installing" => {
+                    let step = install["step"].as_str().unwrap_or("Getting ready");
+                    format!("{}…", ghostex_i18n::tr_sent(step))
+                }
+                "failed" => ghostex_i18n::tr_sent(
+                    install["message"]
+                        .as_str()
+                        .unwrap_or("The install stopped."),
+                ),
                 "missing" => ghostex_i18n::tr_args(
                     "Not installed. Install gets Freefall {version}.",
                     &[("version", &version)],
@@ -643,8 +647,8 @@ impl FreefallTab {
                             .text_size(px(13.0))
                             .text_color(hsla(if failed { p.destructive } else { p.foreground }))
                             .child(match &self.install_error {
-                                Some(error) => error.clone(),
-                                None => status,
+                                Some(error) => ghostex_i18n::tr_sent(error),
+                                None => ghostex_i18n::tr(&status).to_string(),
                             }),
                     )
                     .when(show_button, |this| {

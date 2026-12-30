@@ -1016,7 +1016,10 @@ impl ExtensionsTab {
             }
         };
         let mut meta = vec![entry.author(), format!("v{}", entry.version())];
-        meta.extend(entry.categories().into_iter().take(1));
+        meta.extend(
+            (entry.categories().into_iter().take(1))
+                .map(|category| ghostex_i18n::tr(&category).to_string()),
+        );
         let open_name = name.clone();
         grid_card(
             p,

@@ -81,3 +81,18 @@ fn a_reason_with_a_second_sentence_behind_it_is_said_whole() {
     assert_eq!(tr_sent(&sent), said);
     assert_eq!(tr_sent(second), words[second]);
 }
+
+#[test]
+fn a_sentence_inside_another_one_is_said_in_german_too() {
+    let words = german();
+    let expected = words["{sentence} (heard from {name})"]
+        .replace(
+            "{sentence}",
+            &words["{phone} can use this computer, too"].replace("{phone}", "Pixel"),
+        )
+        .replace("{name}", "Studio");
+    assert_eq!(
+        tr_sent("Pixel can use this computer, too (heard from Studio)"),
+        expected
+    );
+}

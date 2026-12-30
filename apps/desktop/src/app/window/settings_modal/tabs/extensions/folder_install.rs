@@ -314,14 +314,18 @@ impl ExtensionsTab {
                         .text_size(px(14.0))
                         .line_height(px(20.0))
                         .text_color(hsla(m.foreground))
-                        .child(permission_label(&permission)),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            permission_label(&permission),
+                        )),
                 )
                 .child(
                     div()
                         .text_size(px(13.0))
                         .line_height(px(20.0))
                         .text_color(hsla(m.muted))
-                        .child(permission_description(&permission).to_string()),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            permission_description(&permission).to_string(),
+                        )),
                 )
                 .into_any_element();
             let key = permission.clone();

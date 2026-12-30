@@ -464,7 +464,7 @@ impl UpdatesTab {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_color(hsla(p.foreground))
-                            .child(summary.to_string()),
+                            .child(ghostex_i18n::tr_sent(summary)),
                     )
                     .into_any_element(),
             ),

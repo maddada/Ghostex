@@ -63,7 +63,7 @@ const SKIP = ['packages/settings-catalog/src/help'];
 /** Drawn words that look like an identifier: the unit after a number box, and what an empty field shows. */
 const LOWER_CASE_WORDS = ['seconds', 'machine username'];
 /** Names written with a small letter, which a drawn sentence may begin with. */
-const SMALL_LETTER_NAME = /^(?:macOS [a-z]|gxserver [A-Za-z]|agentbox (?:on|reported) )/;
+const SMALL_LETTER_NAME = /^(?:macOS [a-z]|gxserver [A-Za-z]|agentbox (?:on|reported) |xAI API key$)/;
 /** Each language's own name is never translated (the Language row lists them as they are). */
 const NATIVE_NAMES = new Set([
   'English',
@@ -92,7 +92,8 @@ function looksLikeUi(text) {
   // A slash in a sentence ("+/− counts", "on/off") is words; one in a single token is a path.
   if (text.includes('/') && !text.includes(' ')) return false;
   if (/^[A-Z][a-z]+[A-Z][A-Za-z]*$/.test(text)) return false;
-  if (/^[A-Za-z0-9_.:-]+$/.test(text) && /[_.:]/.test(text)) return false;
+  // "Search..." is a word; "settings.json" is not.
+  if (/^[A-Za-z0-9_.:-]+$/.test(text) && /[_.:]/.test(text) && !/^[A-Z][a-z]+\.\.\.$/.test(text)) return false;
   if (/^[0-9a-f]{32,}$/.test(text) || text.endsWith(', monospace')) return false;
   if (NATIVE_NAMES.has(text)) return false;
   return true;

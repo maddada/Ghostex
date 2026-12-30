@@ -182,7 +182,7 @@ impl AccountsTab {
             p,
             None,
             None,
-            "claude.ai website",
+            ghostex_i18n::tr("claude.ai website"),
             Some(
                 div()
                     .child(crate::app::window::native_modal_kit::tr_text(detail))

@@ -483,7 +483,9 @@ impl AgentsTab {
                 None,
             ),
         };
-        let mut text = div().text_size(px(12.5)).child(description);
+        let mut text = div()
+            .text_size(px(12.5))
+            .child(crate::app::window::native_modal_kit::tr_text(description));
         text = match ok {
             Some(true) => text.text_color(p.foreground),
             Some(false) => text.text_color(p.destructive),

@@ -904,7 +904,9 @@ impl VoiceAgentTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let hint_block = if hint.likely {

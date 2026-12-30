@@ -316,7 +316,9 @@ impl ConnectorsTab {
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child(label.to_string()),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            label.to_string(),
+                        )),
                 )
                 .child(input)
                 .into_any_element()

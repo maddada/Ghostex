@@ -172,7 +172,7 @@ pub(super) fn ssh_off_line(
     let failed = tab
         .ssh_attempt
         .as_ref()
-        .and_then(|attempt| attempt.message.clone());
+        .and_then(|attempt| attempt.message.as_deref().map(ghostex_i18n::tr_sent));
     let run_in_terminal = tab
         .ssh_attempt
         .as_ref()

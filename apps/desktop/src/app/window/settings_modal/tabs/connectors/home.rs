@@ -200,7 +200,10 @@ impl ConnectorsTab {
                 ),
                 detail(ghostex_i18n::tr_args(
                     "{reason}. It's in Codex's own settings, so fix it there.",
-                    &[("reason", text(&failure, "reason").trim_end_matches('.'))],
+                    &[(
+                        "reason",
+                        ghostex_i18n::tr_sent(&text(&failure, "reason")).trim_end_matches('.'),
+                    )],
                 )),
                 None,
             ));

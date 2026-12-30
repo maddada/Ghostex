@@ -360,7 +360,7 @@ fn fold_header(
     h_flex()
         .id(SharedString::from(format!("theme-fold-{}", fold.anchor())))
         .role(gpui::Role::Button)
-        .aria_label(SharedString::from(fold.title()))
+        .aria_label(crate::app::window::native_modal_kit::tr_text(fold.title()))
         .aria_expanded(open)
         .w_full()
         .px(px(card_inset_x(p)))
@@ -396,7 +396,9 @@ fn fold_header(
                         .text_size(px(13.0))
                         .line_height(px(18.57))
                         .text_color(hsla(p.muted))
-                        .child(summary.to_string()),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            summary.to_string(),
+                        )),
                 ),
         )
         .when(toggles, |this| {

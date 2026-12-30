@@ -1019,7 +1019,7 @@ impl ModelPickerField {
                 div()
                     .id("model-picker-add-agent")
                     .role(gpui::Role::Button)
-                    .aria_label("Add agents")
+                    .aria_label(crate::app::window::native_modal_kit::tr_text("Add agents"))
                     .size(px(32.0))
                     .rounded(px(ITEM_RADIUS))
                     .flex()
@@ -1118,7 +1118,11 @@ impl ModelPickerField {
                 div()
                     .id(("model-picker-star", index))
                     .role(gpui::Role::Button)
-                    .aria_label(if favorite { "Remove star" } else { "Star" })
+                    .aria_label(crate::app::window::native_modal_kit::tr_text(if favorite {
+                        "Remove star"
+                    } else {
+                        "Star"
+                    }))
                     .flex_shrink_0()
                     .size(px(22.0))
                     .rounded(px(ITEM_RADIUS))

@@ -523,11 +523,15 @@ impl AccountsTab {
                 children.push(
                     v_flex()
                         .gap(px(6.0))
-                        .child(div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
-                            job["note"].as_str().map(str::to_string).unwrap_or_else(|| {
-                                "Paste the code here if your browser shows one.".to_string()
-                            }),
-                        ))
+                        .child(
+                            div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
+                                ghostex_i18n::tr_sent(
+                                    job["note"].as_str().unwrap_or(
+                                        "Paste the code here if your browser shows one.",
+                                    ),
+                                ),
+                            ),
+                        )
                         .child(
                             h_flex()
                                 .gap(px(8.0))

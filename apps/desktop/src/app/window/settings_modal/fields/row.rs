@@ -890,7 +890,7 @@ fn setting_row_bound(
             .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(p.muted))
-            .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()));
+            .child(SharedString::from(ghostex_i18n::tr_sent(&hint)));
         if spec.hint_coming {
             waiting_words(p, line, 260.0, 16.0)
         } else {

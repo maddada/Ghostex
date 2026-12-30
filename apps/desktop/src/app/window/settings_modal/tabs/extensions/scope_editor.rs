@@ -917,7 +917,7 @@ fn rule_row(
                 .line_height(px(18.57))
                 .text_color(hsla(color))
                 .children(glyph.map(|glyph| settings_icon(glyph, 14.0, color)))
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         )
         .child(div().flex_1().min_w_0().flex().child(control))
         .into_any_element()

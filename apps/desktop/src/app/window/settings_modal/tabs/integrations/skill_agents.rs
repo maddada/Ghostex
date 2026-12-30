@@ -156,11 +156,13 @@ impl IntegrationsTab {
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child(if agent.can_see {
-                            "Installed"
-                        } else {
-                            "Can't see it"
-                        }),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            if agent.can_see {
+                                "Installed"
+                            } else {
+                                "Can't see it"
+                            },
+                        )),
                 )
                 .children(fix)
                 .into_any_element()

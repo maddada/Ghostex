@@ -173,7 +173,7 @@ fn text(body: &'static str, size: f32, color: Rgba) -> gpui::Div {
         .text_size(z(size))
         .line_height(z(size * 1.45))
         .text_color(hsla(color))
-        .child(body)
+        .child(crate::app::window::native_modal_kit::tr_text(body))
 }
 
 /// The preview's frame: a window-coloured card with a hairline edge, cut off where its room ends.

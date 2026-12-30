@@ -284,14 +284,14 @@ impl ThemeTab {
                 .text_size(px(12.5))
                 .line_height(px(17.0))
                 .text_color(hsla(p.muted))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         let label = |text: &'static str| {
             div()
                 .text_size(px(12.0))
                 .line_height(px(16.0))
                 .text_color(hsla(p.muted))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         let picture_line: AnyElement = match (&self.submit.picture, current) {
             (Picture::Ready(_, picture), _) => h_flex()
@@ -460,7 +460,7 @@ impl ThemeTab {
                 .text_size(px(12.5))
                 .line_height(px(17.0))
                 .text_color(hsla(p.muted))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         let mut buttons: Vec<AnyElement> = Vec::new();
         if let Some(path) = sent.screenshot_path.clone() {

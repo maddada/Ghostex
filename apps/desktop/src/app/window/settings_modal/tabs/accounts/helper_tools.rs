@@ -682,7 +682,7 @@ impl AccountsTab {
             (
                 account_logo(p, provider, 20.0),
                 missing,
-                needs_it(tr(&reason).to_string()),
+                needs_it(ghostex_i18n::tr_sent(&reason)),
                 Vec::new(),
             )
         } else {

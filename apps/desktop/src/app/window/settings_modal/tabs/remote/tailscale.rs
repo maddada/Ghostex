@@ -404,7 +404,11 @@ fn manual_value_row(
         .items_center()
         .justify_between()
         .gap(px(10.0))
-        .child(div().flex_shrink_0().child(label))
+        .child(
+            div()
+                .flex_shrink_0()
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
+        )
         .child(
             h_flex()
                 .min_w_0()

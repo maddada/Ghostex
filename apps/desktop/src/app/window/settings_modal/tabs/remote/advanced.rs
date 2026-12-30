@@ -346,11 +346,13 @@ pub(super) fn advanced_rows(
             .into_any_element(),
         None => match &status {
             Some(status) => row_value(t, false)
-                .child(if status.enabled {
-                    "Not published yet"
-                } else {
-                    "Turn on Easy Connect"
-                })
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    if status.enabled {
+                        "Not published yet"
+                    } else {
+                        "Turn on Easy Connect"
+                    },
+                ))
                 .into_any_element(),
             None => not_known_yet(t, 110.0),
         },

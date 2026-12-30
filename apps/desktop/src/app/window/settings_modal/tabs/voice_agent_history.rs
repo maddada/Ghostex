@@ -419,7 +419,7 @@ impl DictationHistory {
                     .child(crate::app::screenshot_mode::masked_string(
                         ghostex_i18n::tr_args(
                             "Transcription failed: {reason}",
-                            &[("reason", &reason)],
+                            &[("reason", &ghostex_i18n::tr_sent(reason))],
                         ),
                     ))
                     .into_any_element(),

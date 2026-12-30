@@ -564,7 +564,7 @@ impl AccountsTab {
         }
         for note in result["notes"].as_array().into_iter().flatten() {
             if let Some(note) = note.as_str() {
-                facts.push(note.to_string());
+                facts.push(ghostex_i18n::tr_sent(note));
             }
         }
         let mut card = v_flex()

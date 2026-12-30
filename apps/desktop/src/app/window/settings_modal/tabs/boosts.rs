@@ -526,7 +526,9 @@ impl BoostsTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let mut body: Vec<AnyElement> = Vec::new();
@@ -693,11 +695,11 @@ impl BoostsTab {
             title,
             Some(
                 div()
-                    .child(if builtin {
+                    .child(crate::app::window::native_modal_kit::tr_text(if builtin {
                         "What the agent is told when this Boost is in a message."
                     } else {
                         "Your Boost shows in the Boost menu's Custom tab and in the * picker."
-                    })
+                    }))
                     .into_any_element(),
             ),
             560.0,

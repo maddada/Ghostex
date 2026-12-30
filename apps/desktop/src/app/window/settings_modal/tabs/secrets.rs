@@ -833,9 +833,9 @@ impl SecretsTab {
         let note = match (&self.check_note, self.check_busy) {
             (_, true) => Some((
                 true,
-                "Reading through 1Password; unlock it if it asks…".to_string(),
+                ghostex_i18n::tr("Reading through 1Password; unlock it if it asks…").to_string(),
             )),
-            (Some(note), false) => Some(note.clone()),
+            (Some((ok, note)), false) => Some((*ok, ghostex_i18n::tr_sent(note))),
             (None, false) => None,
         };
         let input = settings_text_input(p, &self.reference, None, true, window, cx);

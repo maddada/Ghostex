@@ -674,7 +674,7 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
         Some("failed") => computer
             .and_then(|computer| computer["line"].as_str())
             .map(|line| {
-                ghostex_i18n::tr_args("Skipped. {line}", &[("line", ghostex_i18n::tr(line))])
+                ghostex_i18n::tr_args("Skipped. {line}", &[("line", &ghostex_i18n::tr_sent(line))])
             }),
         _ => None,
     };
@@ -914,7 +914,7 @@ impl Render for UpdatesTab {
         // A machine that can't be read shows its one line, never items from before.
         let line: Option<String> = match computer {
             _ if shown_id == THIS_COMPUTER || reading => None,
-            Some(computer) => computer["line"].as_str().map(str::to_string),
+            Some(computer) => computer["line"].as_str().map(ghostex_i18n::tr_sent),
             None => picked
                 .as_ref()
                 .and_then(|choice| choice.unavailable.clone())

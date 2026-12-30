@@ -1019,7 +1019,13 @@ impl ExtensionsTab {
                                 .into_any_element(),
                         ),
                         template.name(),
-                        Some(div().child(template.description()).into_any_element()),
+                        Some(
+                            div()
+                                .child(crate::app::window::native_modal_kit::tr_text(
+                                    template.description(),
+                                ))
+                                .into_any_element(),
+                        ),
                         Some(controls),
                     ))
                     .into_any_element()

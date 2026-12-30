@@ -9,7 +9,7 @@ pub(super) fn detail(text: impl Into<String>) -> AnyElement {
     let text: String = text.into();
     div()
         .child(crate::app::screenshot_mode::masked_string(
-            ghostex_i18n::tr(&text),
+            ghostex_i18n::tr_sent(&text),
         ))
         .into_any_element()
 }
@@ -23,6 +23,8 @@ pub(super) fn note_row(p: &SettingsPalette, text: &str) -> AnyElement {
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(p.foreground))
-        .child(crate::app::screenshot_mode::masked_string(text))
+        .child(crate::app::screenshot_mode::masked_string(
+            ghostex_i18n::tr_sent(text),
+        ))
         .into_any_element()
 }

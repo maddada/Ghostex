@@ -130,7 +130,7 @@ impl AutopilotTab {
                     let likely = "note ".repeat((length / 5).min(200) as usize);
                     waiting_words(p, note(&likely), 280.0, 18.2)
                 }
-                None => note(&text(&parked, "note")),
+                None => note(&ghostex_i18n::tr_sent(&text(&parked, "note"))),
             };
             rows.push(settings_list_item(
                 p,
@@ -260,10 +260,12 @@ impl AutopilotTab {
                     .gap(px(2.0))
                     // Broadcast mode masks what Autopilot saw and did (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
                     .child(div().child(crate::app::screenshot_mode::masked_string(
-                        text(entry, "saw").to_string(),
+                        ghostex_i18n::tr_sent(&text(entry, "saw")),
                     )))
                     .child(div().text_color(palette.foreground).child(
-                        crate::app::screenshot_mode::masked_string(text(entry, "did").to_string()),
+                        crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&text(
+                            entry, "did",
+                        ))),
                     ))
                     .child(
                         div().child(crate::app::screenshot_mode::masked_string(format!(

@@ -250,7 +250,9 @@ pub(super) fn view_header(
                 .text_color(muted)
                 .hover(move |style| style.text_color(foreground))
                 .role(gpui::Role::Button)
-                .aria_label("Back to Connectors")
+                .aria_label(crate::app::window::native_modal_kit::tr_text(
+                    "Back to Connectors",
+                ))
                 .on_press(cx, |page: &mut ConnectorsTab, _, cx| {
                     page.set_view(super::view::View::Home, cx)
                 })
@@ -271,14 +273,15 @@ pub(super) fn view_header(
                             .text_size(px(20.0))
                             .line_height(px(26.0))
                             .text_color(foreground)
-                            .child(crate::app::screenshot_mode::masked_string(title.into())),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                ghostex_i18n::tr(&Into::<String>::into(title)),
+                            )),
                     )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(muted)
-                            .child(crate::app::screenshot_mode::masked_string(subtitle.into())),
-                    ),
+                    .child(div().text_size(px(13.0)).text_color(muted).child(
+                        crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(
+                            &Into::<String>::into(subtitle),
+                        )),
+                    )),
             ),
         )
         .into_any_element()

@@ -503,10 +503,10 @@ impl VoiceAgentTab {
             Some(message) => match answer["engine"]["problem"]["code"].as_str() {
                 // The key row right under this one takes it.
                 Some("noKey" | "keyUnreadable") => String::new(),
-                _ => message.to_string(),
+                _ => ghostex_i18n::tr_sent(message),
             },
             None if engine == "superwhisper" => {
-                "Transcribes with Superwhisper, in the language, tone and vocabulary set in Superwhisper.".to_string()
+                ghostex_i18n::tr("Transcribes with Superwhisper, in the language, tone and vocabulary set in Superwhisper.").to_string()
             }
             None => match answer["engine"]["label"].as_str() {
                 Some(label) => ghostex_i18n::tr_args("Transcribes with {label}.", &[("label", &label)]),
@@ -516,7 +516,7 @@ impl VoiceAgentTab {
         let description = if status.is_empty() {
             subtitle
         } else {
-            format!("{subtitle}\n{status}")
+            format!("{}\n{status}", ghostex_i18n::tr(&subtitle))
         };
         setting_row(
             p,

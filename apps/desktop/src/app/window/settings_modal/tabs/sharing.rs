@@ -430,7 +430,7 @@ impl SharingTab {
             let detail = format!(
                 "{passcode_note}{} \u{b7} {}",
                 if share["online"].is_object() {
-                    "Copy online on GitHub Pages"
+                    ghostex_i18n::tr("Copy online on GitHub Pages")
                 } else {
                     "OpenTunnel"
                 },
@@ -441,11 +441,12 @@ impl SharingTab {
             let detail = if let Some(problem) = copy_problem {
                 v_flex()
                     .child(crate::app::screenshot_mode::masked_string(
-                        problem.to_string(),
+                        ghostex_i18n::tr_sent(problem),
                     ))
                     .child(detail)
             } else if offline {
-                let reason = share["offlineReason"].as_str().unwrap_or_default();
+                let reason =
+                    ghostex_i18n::tr_sent(share["offlineReason"].as_str().unwrap_or_default());
                 v_flex()
                     .child(ghostex_i18n::tr_args(
                         "Offline · {reason}",

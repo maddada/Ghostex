@@ -424,7 +424,7 @@ impl CollabTab {
                     "The guest page isn't working",
                 )
                 .body("People you share a chat with can't open it until this is fixed.")
-                .detail(Some(message.to_string()))
+                .detail(Some(ghostex_i18n::tr_sent(message)))
                 .render(&settings_notice_colors(p))
             });
         if shares.is_empty() {

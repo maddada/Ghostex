@@ -271,7 +271,7 @@ fn install_job(
             .filter(|error| !error.is_empty())
             .map(str::to_string)
             .or(progress)
-            .unwrap_or_else(|| "no output".to_string());
+            .unwrap_or_else(|| ghostex_i18n::tr("no output").to_string());
         Some(match operation.as_str() {
             "update" => ghostex_i18n::tr_args(
                 "The last update did not finish: {error}",

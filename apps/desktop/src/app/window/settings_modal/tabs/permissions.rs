@@ -1028,9 +1028,9 @@ impl PermissionsTab {
                     div()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child(bold),
+                        .child(crate::app::window::native_modal_kit::tr_text(bold)),
                 )
-                .child(rest)
+                .child(crate::app::window::native_modal_kit::tr_text(rest))
         };
         let lead = match target {
             SkipFor::Computer => {

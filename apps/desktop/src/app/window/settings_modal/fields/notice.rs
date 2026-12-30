@@ -124,7 +124,7 @@ pub(crate) fn raw_details(
             .text_color(hsla(p.muted))
             .hover(|this| this.text_color(hsla(p.foreground)))
             .child(settings_icon(icon, 14.0, p.muted))
-            .child(label)
+            .child(crate::app::window::native_modal_kit::tr_text(label))
     };
     v_flex()
         .w_full()

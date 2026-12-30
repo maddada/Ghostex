@@ -776,7 +776,9 @@ impl Render for AboutTab {
             let view_sent_link = h_flex()
                 .id("settings-about-view-whats-sent")
                 .role(gpui::Role::Button)
-                .aria_label("View what's sent")
+                .aria_label(crate::app::window::native_modal_kit::tr_text(
+                    "View what's sent",
+                ))
                 .items_center()
                 .gap(px(5.0))
                 .cursor_pointer()

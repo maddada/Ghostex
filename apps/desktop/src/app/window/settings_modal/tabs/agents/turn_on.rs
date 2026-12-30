@@ -152,14 +152,16 @@ impl AgentsTab {
                 .text_size(px(13.5))
                 .line_height(px(18.0))
                 .text_color(hsla(p.foreground))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         let note = |text: &str| {
             div()
                 .text_size(px(12.5))
                 .line_height(px(17.0))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
         };
         let (icon_path, icon_color, border) = match step {
             TurnOnStep::InstallCli => {

@@ -112,7 +112,7 @@ pub(crate) fn outcome_words(outcome: &str) -> (&'static str, ListItemStatus) {
 /// One line under an entry's title: how it ended, who asked, what it was about, when.
 pub(crate) fn entry_detail(entry: &Value) -> String {
     let (outcome, _) = outcome_words(entry["outcome"].as_str().unwrap_or_default());
-    let mut parts = vec![outcome.to_string()];
+    let mut parts = vec![ghostex_i18n::tr(outcome).to_string()];
     // A request's own outcome line (`approval.*`) says how it ended in its reason; who asked is
     // on the request's own line.
     if !entry["action"]
@@ -134,7 +134,7 @@ pub(crate) fn entry_detail(entry: &Value) -> String {
         parts.push(target.to_string());
     }
     if let Some(reason) = entry["reason"].as_str() {
-        parts.push(reason.to_string());
+        parts.push(ghostex_i18n::tr_sent(reason));
     }
     parts.push(when(entry["atMs"].as_i64().unwrap_or_default()));
     parts.join(" \u{b7} ")

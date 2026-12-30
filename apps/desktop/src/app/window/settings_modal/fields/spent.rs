@@ -91,7 +91,7 @@ fn render(
             .text_size(px(13.0))
             .text_color(hsla(p.muted))
             .whitespace_nowrap()
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     // The bar gives up what a wider box takes, so the text beside them keeps its room.
     let (bar_width, limit_width) = if spent.no_limit {

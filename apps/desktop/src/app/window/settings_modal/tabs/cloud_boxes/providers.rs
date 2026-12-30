@@ -98,7 +98,7 @@ fn provider_tooltip(row: &ProviderRow, extra: Option<String>) -> String {
         ),
     };
     match extra {
-        Some(extra) => format!("{base} {extra}"),
+        Some(extra) => format!("{base} {}", ghostex_i18n::tr_sent(&extra)),
         None => base,
     }
 }

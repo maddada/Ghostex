@@ -150,7 +150,7 @@ impl TokenPaste {
                 .text_size(px(12.5))
                 .line_height(px(17.0))
                 .text_color(color)
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         v_flex()
             .w_full()

@@ -96,7 +96,7 @@ impl AccountsTab {
                 (Some(scope), None) => Some(scope.to_string()),
                 (None, detail) => detail,
             };
-            let note = draft.reset_notice.clone().or(detail);
+            let note = draft.reset_notice.as_deref().map(tr_sent).or(detail);
             let mut buttons = h_flex().gap(px(8.));
             let mut title = match count {
                 0 => tr("No resets available").to_string(),

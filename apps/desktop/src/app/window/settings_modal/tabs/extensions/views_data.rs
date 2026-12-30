@@ -294,7 +294,7 @@ pub(crate) fn view_scope_description(
             .iter()
             .find(|project| project.project_id == *project_id)
             .map(|project| project.name.clone())
-            .unwrap_or_else(|| "Unavailable project".to_string());
+            .unwrap_or_else(|| ghostex_i18n::tr("Unavailable project").to_string());
         if *state { &mut shown } else { &mut hidden }.push(name);
     }
     for (space_key, state) in &scope.spaces {
@@ -302,7 +302,7 @@ pub(crate) fn view_scope_description(
             .iter()
             .find(|space| space.key() == *space_key)
             .map(|space| space.name.clone())
-            .unwrap_or_else(|| "Unavailable space".to_string());
+            .unwrap_or_else(|| ghostex_i18n::tr("Unavailable space").to_string());
         if *state { &mut shown } else { &mut hidden }.push(name);
     }
     if scope.default_shown {

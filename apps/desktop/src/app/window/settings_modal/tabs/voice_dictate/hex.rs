@@ -71,7 +71,7 @@ impl VoiceAgentTab {
         };
         if kind == "hexOpenFailed" {
             self.dictate.hex_opening = None;
-            self.dictate.action_error = message["message"].as_str().map(str::to_string);
+            self.dictate.action_error = message["message"].as_str().map(ghostex_i18n::tr_sent);
         } else if message["machineId"].as_str() == self.dictate.machine.as_deref()
             && message["percent"].is_null()
         {
@@ -121,7 +121,9 @@ impl VoiceAgentTab {
         if self.hex_is_going() {
             return says("Removing Hex…", None);
         }
-        let problem = hex["problem"]["message"].as_str().map(str::to_string);
+        let problem = hex["problem"]["message"]
+            .as_str()
+            .map(ghostex_i18n::tr_sent);
         match state {
             "notInstalled" => match hex["olderVersion"].as_str() {
                 Some(version) => says(
@@ -631,7 +633,7 @@ fn hex_body(
             .text_size(px(13.0))
             .line_height(px(18.5))
             .text_color(hsla(p.muted))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     v_flex()
         .w_full()

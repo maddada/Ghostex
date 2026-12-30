@@ -1022,7 +1022,8 @@ impl ThemeTab {
                     .child(if has_video {
                         file_name(video)
                     } else {
-                        "No video chosen yet, so the glass shows the live blur.".to_string()
+                        ghostex_i18n::tr("No video chosen yet, so the glass shows the live blur.")
+                            .to_string()
                     }),
             )
             .child(actions)

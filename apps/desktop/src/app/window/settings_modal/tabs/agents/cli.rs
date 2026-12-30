@@ -1372,7 +1372,7 @@ impl AgentsTab {
                 let mut text = state
                     .version
                     .clone()
-                    .unwrap_or_else(|| "Installed".to_string());
+                    .unwrap_or_else(|| ghostex_i18n::tr("Installed").to_string());
                 if state.update_available
                     && let Some(newer) = state.newer_release()
                 {
@@ -1395,9 +1395,9 @@ impl AgentsTab {
                 }
                 text
             }
-            Some(_) => "Not installed".to_string(),
-            None if loading => "Checking CLI…".to_string(),
-            None => "Not checked".to_string(),
+            Some(_) => ghostex_i18n::tr("Not installed").to_string(),
+            None if loading => ghostex_i18n::tr("Checking CLI…").to_string(),
+            None => ghostex_i18n::tr("Not checked").to_string(),
         };
         let mut status_line = status;
         if connected {
@@ -1430,7 +1430,9 @@ impl AgentsTab {
                 .text_color(hsla(link_color))
                 .hover(|this| this.underline())
                 .role(gpui::Role::Link)
-                .aria_label("Install docs")
+                .aria_label(crate::app::window::native_modal_kit::tr_text(
+                    "Install docs",
+                ))
                 .on_press(cx, move |page, _window, cx| {
                     let url = url.clone();
                     page.store.update(cx, |store, cx| {
@@ -1792,7 +1794,9 @@ impl AgentsTab {
                         .line_height(px(16.0))
                         .text_color(hsla(muted))
                         .role(gpui::Role::Button)
-                        .aria_label("Command output")
+                        .aria_label(crate::app::window::native_modal_kit::tr_text(
+                            "Command output",
+                        ))
                         .aria_expanded(output_open)
                         .on_press(cx, move |page, _window, cx| {
                             let job = page.cli_job(CliSlot::Panel, &toggle_agent);
