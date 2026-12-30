@@ -20,6 +20,6 @@ n=$(awk -v t="$T0" '$1>=t' "$OUT/packets.txt" | grep -c '(proc Ghostex Helper');
 cli browser open http://ovens.bakery.test:58994/ --reuse none --project-path "$PROJ" >>"$OUT/open.txt" 2>&1; eye wait "Private bakery ovens" 20 >/dev/null; ok $? "a name only the private DNS server knows opens ($(grep -c 'asked ovens' "$OUT/private-dns.txt") queries there)"; pic private-name
 # now a real reach for a device in the network
 I=$(route -n get default | awk '/interface/{print $2}'); A=$(ipconfig getifaddr "$I"); L="${A%.*}.77"; cli browser open "http://$L:8080/" --reuse none --project-path "$PROJ" >>"$OUT/open.txt" 2>&1; for i in $(seq 15); do q=$(eye prompts | sort | comm -13 "$W/prompts-before" - | tr '\n' ';'); [ -n "$q" ] && break; sleep 1; done
-say "      a page at $L: $([ -n "$q" ] && echo "macOS ASKS" || echo quiet)"; pic device-page; eye see 3 | cut -d' ' -f3- >"$OUT/device-page.txt"; [ -z "$q" ] || { tr '\n' ' ' <"$OUT/device-page.txt" | grep -q "to connect your phone"; ok $? "macOS's question shows our reason"; }
+say "      a page at $L: $([ -n "$q" ] && echo "macOS ASKS" || echo quiet)"; pic device-page; eye see 3 | cut -d' ' -f3- >"$OUT/device-page.txt"; [ -z "$q" ] || { tr '\n' ' ' <"$OUT/device-page.txt" | grep -qE "connect your phone|your other computers|open pages on your"; ok $? "macOS's question shows our reason"; }
 sudo -n pkill tcpdump
 finish

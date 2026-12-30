@@ -12,9 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: held, n: 1, build: 52551842653 }
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: held, n: 2, build: 52640137024 }
-          - { part: there, os: macos-26, from: 15.0.2, to: 15.0.2, mode: held, n: 1, build: 52640137024 }
+          - { part: there, os: macos-26, from: 15.0.2, to: 15.0.2, mode: held, n: 1, build: 52551842653 }
+          - { part: update, os: macos-26, from: 15.0.1, to: 15.0.2, mode: held, n: 2, build: 52551842653 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
