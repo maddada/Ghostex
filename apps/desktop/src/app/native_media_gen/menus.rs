@@ -546,7 +546,9 @@ impl MediaGenPage {
                     None,
                     self.kind == kind,
                     act(move |this, _, cx| {
-                        this.set_kind(kind, cx);
+                        if this.kind != kind {
+                            this.set_kind(kind, cx);
+                        }
                         if this.filter != GalleryFilter::All {
                             this.set_filter(kind.filter(), cx);
                         }

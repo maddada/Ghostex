@@ -934,16 +934,17 @@ impl Render for LibraryPage {
             .child(filters)
             .child(
                 h_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .items_start()
                     .children(list)
-                    .children(details),
+                    .children(details)
+                    .children(media_fab),
             )
             .children(self.render_notes(&p))
             .children(media_box)
-            .children(media_fab)
             .children(select)
             .children(media_menu)
             .children(dialog)

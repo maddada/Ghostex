@@ -71,8 +71,9 @@ pub(super) struct BarState {
     set_for: Option<GenKind>,
     /// The pictures to start from.
     pub(super) sources: Vec<GalleryItem>,
-    /// Thumbnail for a source picture chosen from the Library (outside Media Gen's own thumbs).
-    pub(super) source_thumb: Option<Arc<RenderImage>>,
+    /// Thumbnail for a source picture chosen from the Library (outside Media Gen's own thumbs),
+    /// keyed by the path it belongs to so typing/pasting another path never shows a stale preview.
+    pub(super) source_thumb: Option<(String, Arc<RenderImage>)>,
 }
 
 impl BarState {
@@ -554,7 +555,11 @@ impl MediaGenPage {
                             .child(
                                 match (
                                     thumb,
-                                    filled.then(|| self.bar.source_thumb.clone()).flatten(),
+                                    self.bar
+                                        .source_thumb
+                                        .as_ref()
+                                        .filter(|(p, _)| filled && p == &path)
+                                        .map(|(_, image)| image.clone()),
                                 ) {
                                     (Some(image), _) => img(image)
                                         .size_full()
@@ -622,7 +627,11 @@ impl MediaGenPage {
         cx: &mut Context<Self>,
     ) {
         let path = path.to_string();
-        self.bar.source_thumb = if path.is_empty() { None } else { thumb };
+        self.bar.source_thumb = if path.is_empty() {
+            None
+        } else {
+            thumb.map(|image| (path.clone(), image))
+        };
         self.ref_image_input
             .update(cx, |input, cx| input.set_value(path, window, cx));
         self.bar.menu = None;

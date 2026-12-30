@@ -79,6 +79,9 @@ impl MediaGenPage {
         if self.kind != super::model::GenKind::Edit {
             self.set_kind(super::model::GenKind::Edit, cx);
         }
+        if self.filter != super::model::GalleryFilter::All {
+            self.set_filter(super::model::GenKind::Edit.filter(), cx);
+        }
         self.set_source_with_thumb(path, thumb, window, cx);
     }
 
