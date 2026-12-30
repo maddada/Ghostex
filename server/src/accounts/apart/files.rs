@@ -428,4 +428,102 @@ mod tests {
         assert!(!f.store.exists() && !is_link(&f.profile.join("projects")));
         assert_eq!(bring_back(&f.store, &f.claude).unwrap(), None);
     }
+
+    /// What a stop at any point leaves behind: the next start finishes it, and no file is missing.
+    #[test]
+    fn stopping_halfway_while_turning_it_on_loses_nothing() {
+        let f = folders();
+        // Stopped after the links came out, before the new ones; the profile then ran by itself.
+        forget_in_manifest(&f.profile).unwrap();
+        remove_link_only(&f.profile.join("projects")).unwrap();
+        write(&f.profile.join("projects/p/between.jsonl"), "between\n");
+        settle(&f.store, &f.profile).unwrap();
+        assert_eq!(read(f.store.join("projects/p/between.jsonl")), "between\n");
+        assert_eq!(read(f.claude.join("projects/p/old.jsonl")), "old\n");
+        assert!(is_settled(&f.store, &f.profile));
+    }
+
+    #[test]
+    fn stopping_halfway_while_sharing_again_loses_nothing() {
+        let f = folders();
+        settle(&f.store, &f.profile).unwrap();
+        for name in ["a", "z"] {
+            write(&f.store.join(format!("projects/{name}/new.jsonl")), "new\n");
+        }
+        // Something in the way of the second folder: it fails after some were added.
+        write(&f.claude.join("projects/z"), "in the way\n");
+        unsettle(&f.store, &f.profile).unwrap();
+        assert!(bring_back(&f.store, &f.claude).is_err());
+        for name in ["a", "z"] {
+            assert_eq!(
+                read(f.store.join(format!("projects/{name}/new.jsonl"))),
+                "new\n"
+            );
+        }
+        // Still kept apart, so the next start links the profile to its own chats again.
+        settle(&f.store, &f.profile).unwrap();
+        assert_eq!(read(f.profile.join("projects/z/new.jsonl")), "new\n");
+        fs::remove_file(f.claude.join("projects/z")).unwrap();
+        unsettle(&f.store, &f.profile).unwrap();
+        let brought = bring_back(&f.store, &f.claude).unwrap().unwrap();
+        assert_eq!(brought.different, 0);
+        for name in ["a", "z"] {
+            assert_eq!(
+                read(f.claude.join(format!("projects/{name}/new.jsonl"))),
+                "new\n"
+            );
+        }
+    }
+
+    #[test]
+    fn two_chats_of_the_same_name_both_stay() {
+        let f = folders();
+        settle(&f.store, &f.profile).unwrap();
+        write(&f.claude.join("projects/p/same.jsonl"), "start\nshared\n");
+        write(&f.store.join("projects/p/same.jsonl"), "start\nown\n");
+        // Opening it on the account never touches either one.
+        let shared = f.claude.join("projects/p/same.jsonl");
+        bring_conversation(
+            &shared,
+            &f.store.join("projects"),
+            Path::new("p/same.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(read(f.store.join("projects/p/same.jsonl")), "start\nown\n");
+        unsettle(&f.store, &f.profile).unwrap();
+        let brought = bring_back(&f.store, &f.claude).unwrap().unwrap();
+        assert_eq!(brought.different, 1);
+        assert_eq!(read(shared), "start\nshared\n");
+        let kept = brought.kept_in.join("projects/p/same.jsonl");
+        assert_eq!(read(kept), "start\nown\n");
+    }
+
+    /// On, off and on again, with a chat on each side every time.
+    #[test]
+    fn turning_it_on_and_off_twice_keeps_every_chat() {
+        let f = folders();
+        for round in ["1", "2"] {
+            settle(&f.store, &f.profile).unwrap();
+            write(
+                &f.profile.join(format!("projects/p/own-{round}.jsonl")),
+                "own\n",
+            );
+            write(
+                &f.claude.join(format!("projects/p/shared-{round}.jsonl")),
+                "shared\n",
+            );
+            assert!(!f
+                .profile
+                .join(format!("projects/p/shared-{round}.jsonl"))
+                .exists());
+            unsettle(&f.store, &f.profile).unwrap();
+            bring_back(&f.store, &f.claude).unwrap().unwrap();
+        }
+        for name in ["old", "own-1", "shared-1", "own-2", "shared-2"] {
+            assert!(
+                f.claude.join(format!("projects/p/{name}.jsonl")).is_file(),
+                "{name}"
+            );
+        }
+    }
 }
