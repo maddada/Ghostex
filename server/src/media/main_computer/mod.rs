@@ -10,5 +10,5 @@ pub(crate) mod link;
 pub(crate) mod peer;
 pub(crate) mod pick;
 
-pub(crate) use peer::{handle_media_remote, MEDIA_REMOTE_ENDPOINT};
+pub(crate) use peer::{handle_media_remote, MEDIA_REMOTE_ENDPOINT, READ_SHAPE_OP};
 pub(crate) use pick::{remember_state, SET_MEDIA_MAIN_COMPUTER_ENDPOINT};

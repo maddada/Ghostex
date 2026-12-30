@@ -392,10 +392,15 @@ fn stand_in_codex() -> WorkerProbe {
     }
 }
 
-pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
-    let home = std::env::var_os("HOME")
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from);
+        .map(PathBuf::from)
+}
+
+/// Where the program of a plan is installed. It isn't started.
+fn worker_binary(provider: MediaProviderId) -> Option<PathBuf> {
+    let home = home_dir();
     match provider {
         MediaProviderId::Antigravity => {
             let mut extra = Vec::new();
@@ -405,7 +410,32 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
             }
             extra.push(PathBuf::from("/usr/local/bin/agy"));
             extra.push(PathBuf::from("/opt/homebrew/bin/agy"));
-            let binary_path = find_binary(&["agy", "agy.exe"], &extra);
+            find_binary(&["agy", "agy.exe"], &extra)
+        }
+        MediaProviderId::Codex => {
+            // Beside a stand-in for the paid APIs, the user's own Codex must not run either.
+            if super::providers::endpoint::stand_in().is_some() {
+                return stand_in_codex().binary_path;
+            }
+            let mut extra = Vec::new();
+            if let Some(h) = &home {
+                extra.push(h.join(".local/bin/codex"));
+                extra.push(h.join(".npm-global/bin/codex"));
+            }
+            extra.push(PathBuf::from("/usr/bin/codex"));
+            extra.push(PathBuf::from("/usr/local/bin/codex"));
+            extra.push(PathBuf::from("/opt/homebrew/bin/codex"));
+            find_binary(&["codex", "codex.exe"], &extra)
+        }
+        _ => None,
+    }
+}
+
+pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
+    let home = home_dir();
+    match provider {
+        MediaProviderId::Antigravity => {
+            let binary_path = worker_binary(provider);
             let version = binary_path.as_ref().and_then(|bin| worker_version(bin));
             let signed_in_hint = home.as_ref().is_some_and(|h| {
                 h.join(".gemini/antigravity-cli").exists() || h.join(".antigravity").exists()
@@ -434,15 +464,7 @@ pub fn probe_worker(provider: MediaProviderId) -> WorkerProbe {
             if super::providers::endpoint::stand_in().is_some() {
                 return stand_in_codex();
             }
-            let mut extra = Vec::new();
-            if let Some(h) = &home {
-                extra.push(h.join(".local/bin/codex"));
-                extra.push(h.join(".npm-global/bin/codex"));
-            }
-            extra.push(PathBuf::from("/usr/bin/codex"));
-            extra.push(PathBuf::from("/usr/local/bin/codex"));
-            extra.push(PathBuf::from("/opt/homebrew/bin/codex"));
-            let binary_path = find_binary(&["codex", "codex.exe"], &extra);
+            let binary_path = worker_binary(provider);
             let version = binary_path.as_ref().and_then(|bin| worker_version(bin));
             let signed_in_hint = home.as_ref().is_some_and(|h| {
                 h.join(".codex/auth.json").is_file() || h.join(".codex/config.toml").is_file()
@@ -486,6 +508,27 @@ pub fn provider_ready(
     } else {
         config.worker_enabled(provider) && probe_worker(provider).binary_path.is_some()
     }
+}
+
+/// Which services have a key saved and which plans are installed, and nothing else about them: no key
+/// is opened, so one that can't be read any more counts as saved, and no program is started.
+pub(super) fn saved_list(paths: &GxserverPaths, config: &MediaConfig) -> Vec<Value> {
+    MediaProviderId::ALL
+        .into_iter()
+        .map(|provider| {
+            let api = provider.is_direct_api();
+            json!({
+                "id": provider.id(),
+                "mode": if api { "api" } else { "worker" },
+                "configured": if api {
+                    has_saved_key(paths, provider)
+                } else {
+                    worker_binary(provider).is_some()
+                },
+                "enabled": api || config.worker_enabled(provider),
+            })
+        })
+        .collect()
 }
 
 /// Summary JSON for Settings & CLI (`providers` array in `/api/readMediaGen`).

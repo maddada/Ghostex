@@ -1233,7 +1233,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::media::READ_MEDIA_FILE_ENDPOINT
         | crate::media::READ_MEDIA_VOICE_SAMPLE_ENDPOINT
         | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
-        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
+        // The shape is only for the app on this computer.
+        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT | crate::media::READ_MEDIA_GEN_SHAPE_ENDPOINT => {
+            full_local(path)
+        }
         // Freefall (freefall/): local install/start/keys/state reporting stay FullLocal; remote
         // command/status (`/api/freefallCommand`) is RemoteAllowed so paired phones can drive and
         // watch Freefall while `owner_only` in server/security_gates.rs refuses agents and peers.
