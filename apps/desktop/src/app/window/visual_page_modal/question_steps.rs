@@ -32,15 +32,21 @@ impl GpuiVisualPageModalWindow {
         true
     }
 
-    /// Tells the loaded page the Pick key, which its Send button's tooltip shows.
+    /// Tells the loaded page the keys of Next and Back, the tooltips of the arrows beside its
+    /// question marks (kit/question_list.js), and the Pick key.
     pub(super) fn send_question_step_keys(&mut self, cx: &mut Context<Self>) {
         let Some(surface) = self.surface.clone() else {
             return;
         };
-        let keys = serde_json::json!({
-            "pick": crate::app::hotkeys::gpui_configured_hotkey_label("questionPick")
+        let key = |action: &str| {
+            crate::app::hotkeys::gpui_configured_hotkey_label(action)
                 .map(|label| page_tip_keys(&label))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+        };
+        let keys = serde_json::json!({
+            "pick": key("questionPick"),
+            "next": key("nextWaitingQuestion"),
+            "back": key("previousWaitingQuestion"),
         });
         surface.update(cx, |surface, _| {
             surface.execute_app_owned_script(&format!(
