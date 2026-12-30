@@ -3,6 +3,9 @@
 //! CDXC:RemoteMachines 2026-12-30 WHY:
 //! In native Windows an update of Ghostex ends what runs there (updates/ends_sessions.rs). The update window on that computer says so with the number, but an update started from another computer began without a word. So every Update button for another computer (Settings > Devices, Settings > Updates, Update all, the sidebar's computer menu, the notice cards) asks here first. That computer is read again right before, since the kept status can be half an hour old, and once more when the user says yes: if more runs by then than the question said, it asks again. A Windows computer with nothing running, and every other system, updates at once.
 //! SEE-ALSO: server/src/app_update/ends_sessions.rs (the count), apps/mobile/app/src/machines/appUpdate.ts (the phone's twin of this question).
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use ghostex_gx_core::CloseConfirmation;
 use serde_json::{Value, json};
 
@@ -18,6 +21,8 @@ use crate::prelude::*;
 
 /// A computer whose update waits for the user's yes, and what it would end.
 pub(crate) struct RemoteUpdateQuestion {
+    /// Tells its dialog from the next computer's.
+    id: u64,
     machine_id: String,
     ends: EndingSessions,
 }
@@ -108,8 +113,13 @@ impl GhostexGpuiApp {
         {
             return;
         }
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         self.remote_update_questions
-            .push_back(RemoteUpdateQuestion { machine_id, ends });
+            .push_back(RemoteUpdateQuestion {
+                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+                machine_id,
+                ends,
+            });
         self.show_remote_update_question(cx);
     }
 
@@ -119,11 +129,22 @@ impl GhostexGpuiApp {
             let Some(question) = self.remote_update_questions.front() else {
                 return;
             };
-            let (machine_id, ends) = (question.machine_id.clone(), question.ends);
+            let (id, machine_id, ends) = (question.id, question.machine_id.clone(), question.ends);
             let words = remote_update_question(&remote_machine_name(&machine_id), ends);
             let palette = self.gpui_native_dialog_palette();
+            let answered = Cell::new(false);
             let host = self.native_app_modal_host(cx, move |app, command, cx| {
-                app.release_native_app_modal_window(GpuiAppModalKind::RemoteUpdateConfirm, cx);
+                // One answer per question, and a late one never takes the next computer's dialog away.
+                if answered.replace(true) {
+                    return;
+                }
+                if app
+                    .remote_update_questions
+                    .front()
+                    .is_some_and(|open| open.id == id)
+                {
+                    app.release_native_app_modal_window(GpuiAppModalKind::RemoteUpdateConfirm, cx);
+                }
                 if matches!(command, CloseSessionsConfirmModalCommand::Close { .. }) {
                     app.start_remote_app_update(machine_id.clone(), ends, cx);
                 }
