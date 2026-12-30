@@ -428,6 +428,15 @@ fn a_chat_a_guest_once_wrote_in_stays_one() {
     let guests = "Ana (a guest in Ghostex Collab) says: hi";
     fs::write(&own.path, whole(&[first, "ok", guests, "ok"])).unwrap();
     assert!(chats::had_outsiders(rig.keeper(), &other, &own));
+    // Or a guest's row was still being written at the last look.
+    let mut fourth = rig.chat();
+    fourth.session_id = "s4".into();
+    let half = transcript("half.jsonl", &["ok"]);
+    let all = whole(&["ok", guests]);
+    fs::write(&half.path, &all[..all.len() - 20]).unwrap();
+    assert!(!chats::had_outsiders(rig.keeper(), &fourth, &half));
+    fs::write(&half.path, &all).unwrap();
+    assert!(chats::had_outsiders(rig.keeper(), &fourth, &half));
     // Or the file is another one now.
     let mut third = rig.chat();
     third.session_id = "s3".into();

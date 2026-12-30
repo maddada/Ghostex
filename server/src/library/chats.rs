@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use ghostex_gx_chat_core::transcript::files_links::{collect_values, FilesLinksItem};
 use serde_json::Value;
 
+use super::index::Looked;
 use super::keep::{Chat, Found, Keeper, Shown};
 use super::place;
 use super::worker::{self, Job};
@@ -213,17 +214,20 @@ fn look_through(chat: &Chat, transcript: &Transcript, before: Looked) -> Option<
     if is_same && before.to == len {
         return Some(before);
     }
-    let from = if is_same && crate::session_links::only_adds(transcript.agent) {
-        before.to
+    let only_adds = crate::session_links::only_adds(transcript.agent);
+    let from = if is_same && only_adds { before.to } else { 0 };
+    // A row still being written says nothing yet: it is looked at once more when it is whole.
+    let to = if only_adds {
+        crate::session_links::rows_end(&file, from, len).ok()?
     } else {
-        0
+        len
     };
     // Most chats never name a guest or the API, and their text says so quickly.
     let found = names_an_outsider(&file, from).ok()? && wrote_in(chat, transcript, from)?;
     Some(Looked {
         found,
-        to: len,
-        seam: seam(len),
+        to,
+        seam: seam(to),
     })
 }
 

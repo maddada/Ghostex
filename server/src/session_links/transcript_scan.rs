@@ -393,7 +393,7 @@ pub(crate) fn seam(file: &File, at: u64) -> Option<u64> {
 
 /// Where the whole rows between `from` and `len` end: a row the agent is still writing is left for
 /// the next look.
-fn rows_end(file: &File, from: u64, len: u64) -> std::io::Result<u64> {
+pub(crate) fn rows_end(file: &File, from: u64, len: u64) -> std::io::Result<u64> {
     let mut look = TAIL_BYTES;
     loop {
         let start = len.saturating_sub(look).max(from);
