@@ -1,8 +1,10 @@
 //! What was made before the folder, and what the minute's pass missed: a slow run over Media Gen's
 //! gallery, the Live pages and the chats, newest first. It works a fifth of the time at most,
-//! keeps its place, and starts nothing twice.
+//! keeps its place, and starts nothing twice. The gallery and the pages are gone over once per
+//! start, and again only after one of them was missed.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -24,6 +26,13 @@ const LOOK_AGAIN: Duration = Duration::from_secs(10 * 60);
 const PAGE_ROWS: usize = 100;
 /// The newest chat the last whole run began with.
 const CHATS_DONE: &str = "chatsReadUpTo";
+
+/// A page or a result did not come in: the line was full, or the disk.
+static MISSED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn note_missed() {
+    MISSED.store(true, Ordering::Relaxed);
+}
 
 /// How far the run is, for the line under the list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,9 +113,10 @@ impl OldFiles {
         since_ms: i64,
     ) {
         let begun = Instant::now();
+        let first = !self.done;
         let run = self
             .run
-            .get_or_insert_with(|| Run::begin(keeper, repository));
+            .get_or_insert_with(|| Run::begin(keeper, repository, first));
         let more = run.step(keeper, repository, since_ms);
         if more {
             let least = if is_busy() {
@@ -126,12 +136,20 @@ impl OldFiles {
 }
 
 impl Run {
-    fn begin(keeper: Keeper<'_>, repository: &DomainRepository<'_>) -> Self {
+    fn begin(keeper: Keeper<'_>, repository: &DomainRepository<'_>, first: bool) -> Self {
+        let all = MISSED.swap(false, Ordering::Relaxed) || first;
+        let not_here = |look: fn(Keeper<'_>) -> Vec<String>| -> VecDeque<String> {
+            if all {
+                look(keeper).into()
+            } else {
+                VecDeque::new()
+            }
+        };
         let done = keeper.index.state(CHATS_DONE).unwrap_or_default();
         let chats = repository.sessions_changed_since(&done).unwrap_or_default();
         Self {
-            media: media::not_copied(keeper).into(),
-            pages: pages::not_taken(keeper).into(),
+            media: not_here(media::not_copied),
+            pages: not_here(pages::not_taken),
             up_to: chats.first().map(|(_, _, at)| at.clone()),
             chats: chats
                 .into_iter()
@@ -187,7 +205,6 @@ impl Reading {
         if from == len {
             return None;
         }
-        chats::look_again(keeper, &transcript);
         Some(Self {
             chat: chats::chat_of(keeper.paths, repository, session)?,
             transcript,

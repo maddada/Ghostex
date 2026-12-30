@@ -156,6 +156,9 @@ fn answer(
         _ => {}
     }
     let asked = Asked::from(params);
+    if asked.for_removed() && !asker.is_user {
+        return Err(refused("Only you can see what you removed from the list."));
+    }
     let failed = |error: rusqlite::Error| DomainStateError {
         code: "internalError",
         message: format!("Couldn't read the Library: {error}"),
@@ -186,6 +189,11 @@ fn answer(
     match endpoint {
         READ => {
             let mut list = listing::read(&index, &asked).map_err(failed)?;
+            if !asker.is_user {
+                if let Some(kinds) = list["kinds"].as_object_mut() {
+                    kinds.remove(listing::REMOVED);
+                }
+            }
             mark_open_pages(&mut list, paths);
             list["visualBase"] = json!(format!(
                 "http://127.0.0.1:{}{}",
@@ -210,7 +218,12 @@ fn answer(
             mark_open_pages(&mut part, paths);
             Ok(part)
         }
-        READ_PICTURES => Ok(json!({ "pictures": small_pictures::read(paths, &index, &ids) })),
+        READ_PICTURES => {
+            let may_see =
+                |id: &i64| asker.is_user || index.item(*id).is_some_and(|item| !item.removed);
+            let ids: Vec<i64> = ids.into_iter().filter(may_see).collect();
+            Ok(json!({ "pictures": small_pictures::read(paths, &index, &ids) }))
+        }
         RENAME => {
             let id = params.get("id").and_then(Value::as_i64).unwrap_or_default();
             let name = params

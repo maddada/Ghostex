@@ -6,7 +6,7 @@
 //! User (Q3779 to Q3783): "i really want everything agents do in ghostex here as much as possible to avoid losing files", with test pictures and pasted pictures too "in a folder of their own"; "bring in what agents showed" from before, "old links keep working"; a Library in the app, which Media Gen becomes part of. Promised with it: code and documents of a project stay in the project, nothing is overwritten, Ghostex never deletes from the folder by itself, lock links and sign-ins never go there, each computer has its own folder.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -20,12 +20,14 @@ use super::{folders, media, pages, place};
 use crate::domain::DomainRepository;
 use crate::server::AppState;
 
-/// Jobs waiting for the thread. More are dropped, and `old_files.rs` finds what they named.
+/// Jobs waiting for the thread. More are dropped, and the slow run finds what they named
+/// (old_files.rs).
 const JOBS_WAITING: usize = 64;
 /// How long a page stays as published before its file is made.
 const PAGE_SETTLES: Duration = Duration::from_secs(5 * 60);
 /// How long after the start the files from before the folder begin.
-const OLD_FILES_WAIT: Duration = Duration::from_secs(3 * 60);
+/// The server has the most to do in its first minutes.
+const OLD_FILES_WAIT: Duration = Duration::from_secs(5 * 60);
 /// How often a file that waits for room tries again.
 const WAITING_EVERY: Duration = Duration::from_secs(10 * 60);
 /// The least time between two looks at the folder, and between two news to the apps.
@@ -54,7 +56,9 @@ static JOBS: OnceLock<SyncSender<Job>> = OnceLock::new();
 /// Hands a job to the thread. Never waits; nothing happens before [`start`].
 pub(super) fn send(job: Job) {
     if let Some(jobs) = JOBS.get() {
-        let _ = jobs.try_send(job);
+        if let Err(TrySendError::Full(Job::Page(_) | Job::Media(_))) = jobs.try_send(job) {
+            super::old_files::note_missed();
+        }
     }
 }
 
@@ -239,9 +243,12 @@ impl Worker {
                         agent,
                         path: rows.transcript.clone(),
                     };
-                    chats::take_in(keeper, chat, &transcript, rows.rows, since_ms);
-                    if rows.all_read && rows.from <= known && rows.to >= known {
-                        let _ = index.set_read_to(&rows.transcript, rows.to);
+                    // Left as unread, so the slow run comes to it.
+                    if !chats::waits_for_the_slow_run(keeper, &transcript) {
+                        chats::take_in(keeper, chat, &transcript, rows.rows, since_ms);
+                        if rows.all_read && rows.from <= known && rows.to >= known {
+                            let _ = index.set_read_to(&rows.transcript, rows.to);
+                        }
                     }
                 }
             }

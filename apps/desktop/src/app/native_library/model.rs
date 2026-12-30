@@ -124,6 +124,8 @@ pub(super) struct Computer {
     pub(super) answer: Value,
     /// Why there is no answer: `offline`, `old`, `failed`.
     pub(super) error: Option<&'static str>,
+    /// Not connected any more. It keeps its place, by which its files know it.
+    away: bool,
 }
 
 /// A line of the list.
@@ -372,6 +374,9 @@ impl LibraryPage {
             let answers = computers.into_iter().map(|mut computer| {
                 let (params, this, mut cx) = (params.clone(), &this, cx.clone());
                 async move {
+                    if computer.away {
+                        return computer;
+                    }
                     match call(this, &computer.id, "/api/readLibrary", params, &mut cx).await {
                         Ok(answer) => computer.answer = answer,
                         Err(error) => computer.error = Some(error),
@@ -390,28 +395,40 @@ impl LibraryPage {
         cx.notify();
     }
 
-    /// This computer and the connected ones.
+    /// This computer and the connected ones. One seen before stays where it was and no other ever
+    /// takes its place: an open question deletes on the computer it was asked for.
     fn reachable(&self, cx: &gpui::App) -> Option<Vec<Computer>> {
         let others = self.app.upgrade()?.read(cx).quick_access_machines();
-        let here = Computer::default();
-        let others = (others.into_iter())
-            .filter(|machine| machine.online)
-            .map(|machine| Computer {
-                id: machine.id,
-                name: machine.name,
+        let mut computers: Vec<Computer> = (self.computers.iter())
+            .map(|known| Computer {
+                id: known.id.clone(),
+                name: known.name.clone(),
+                away: !known.id.is_empty(),
                 ..Computer::default()
-            });
-        Some(std::iter::once(here).chain(others).collect())
+            })
+            .collect();
+        if computers.is_empty() {
+            computers.push(Computer::default());
+        }
+        for machine in others.into_iter().filter(|machine| machine.online) {
+            match computers.iter_mut().find(|known| known.id == machine.id) {
+                Some(known) => {
+                    known.name = machine.name;
+                    known.away = false;
+                }
+                None => computers.push(Computer {
+                    id: machine.id,
+                    name: machine.name,
+                    ..Computer::default()
+                }),
+            }
+        }
+        Some(computers)
     }
 
     fn take(&mut self, mut computers: Vec<Computer>, other: bool) {
-        // A computer that does not answer once keeps what it said before.
-        let same_places = computers.len() == self.computers.len()
-            && computers
-                .iter()
-                .zip(&self.computers)
-                .all(|(a, b)| a.id == b.id);
-        if !other && same_places {
+        if !other {
+            // A computer that does not answer once keeps what it said before.
             for (now, before) in computers.iter_mut().zip(&self.computers) {
                 if now.error.is_some_and(|error| error != "old") && before.answer.is_object() {
                     now.answer = before.answer.clone();
@@ -422,14 +439,12 @@ impl LibraryPage {
         let answers: Vec<(usize, &Value)> = (self.computers.iter().enumerate())
             .map(|(on, computer)| (on, &computer.answer))
             .collect();
-        let old = std::mem::take(&mut self.groups);
-        let (old, anew) = if other || !same_places {
-            (Vec::new(), true)
-        } else {
-            (old, false)
-        };
+        let mut old = std::mem::take(&mut self.groups);
+        if other {
+            old.clear();
+        }
         let picks = self.picks;
-        self.groups = groups::gather(&answers, old, picks.by, picks.sort, picks.reverse, anew);
+        self.groups = groups::gather(&answers, old, picks.by, picks.sort, picks.reverse, other);
         self.projects = projects(&answers);
         self.lay_out();
         if other {
@@ -546,7 +561,7 @@ impl LibraryPage {
 
     /// Whether files of more than one computer can be in the list.
     pub(super) fn several_computers(&self) -> bool {
-        self.computers.len() > 1
+        (self.computers.iter().filter(|computer| !computer.away)).count() > 1
     }
 
     /// Why some files are not in the list or not in the folder.

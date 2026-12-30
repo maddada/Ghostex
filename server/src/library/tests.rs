@@ -420,15 +420,46 @@ fn a_chat_a_guest_once_wrote_in_stays_one() {
     other.session_id = "s2".into();
     assert!(chats::had_outsiders(rig.keeper(), &rig.chat(), &guest));
     assert!(!chats::had_outsiders(rig.keeper(), &other, &own));
-    // A guest wrote in rows no pass read.
-    let own = transcript(
-        "own.jsonl",
-        &["ok", "Ana (a guest in Ghostex Collab) says: hi"],
-    );
-    chats::look_again(rig.keeper(), &own);
+    // The file goes on, and a guest writes in rows no pass read.
+    let whole = |texts: &[&str]| fs::read(transcript("next.jsonl", texts).path).unwrap();
+    let first = "What does a guest in Ghostex Collab see?";
+    fs::write(&own.path, whole(&[first, "ok"])).unwrap();
+    assert!(!chats::had_outsiders(rig.keeper(), &other, &own));
+    let guests = "Ana (a guest in Ghostex Collab) says: hi";
+    fs::write(&own.path, whole(&[first, "ok", guests, "ok"])).unwrap();
     assert!(chats::had_outsiders(rig.keeper(), &other, &own));
+    // Or the file is another one now.
+    let mut third = rig.chat();
+    third.session_id = "s3".into();
+    let anew = transcript("anew.jsonl", &["ok"]);
+    assert!(!chats::had_outsiders(rig.keeper(), &third, &anew));
+    fs::write(&anew.path, whole(&[guests, "ok", "ok"])).unwrap();
+    assert!(chats::had_outsiders(rig.keeper(), &third, &anew));
     // Also in the file the chat goes on in.
     assert!(chats::had_outsiders(rig.keeper(), &rig.chat(), &own));
+}
+
+/// An index from an earlier build gets the columns it doesn't have, and keeps its rows.
+#[test]
+fn an_older_index_is_brought_up_to_date() {
+    let index = Index::in_memory();
+    index
+        .db
+        .execute_batch(
+            "ALTER TABLE items DROP COLUMN removed;
+             ALTER TABLE outsiders DROP COLUMN lookedTo;
+             ALTER TABLE outsiders DROP COLUMN seam;
+             INSERT INTO outsiders (chat, found) VALUES ('chat:p1/s1', 1);
+             INSERT INTO items (path, place, kind, name, project, bytes, createdMs, modifiedMs, source)
+                VALUES ('/a.pdf', 'project', 'documents', 'a.pdf', 'Shop', 1, 1, 1, 'chat');
+             PRAGMA user_version = 0;",
+        )
+        .unwrap();
+    index.prepare().unwrap();
+    assert!(index.had_outsiders("chat:p1/s1"));
+    let id = index.item_at(Path::new("/a.pdf")).unwrap().id;
+    actions::take_out(&index, id).unwrap();
+    assert!(index.item(id).unwrap().removed);
 }
 
 /// The one-file link for a listed file hands out that file and nothing a link leads to.

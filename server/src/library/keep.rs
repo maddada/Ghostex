@@ -344,7 +344,7 @@ impl Keeper<'_> {
             .unwrap_or_else(|| self.root.join(&name))
     }
 
-    fn has_room(&self, bytes: u64) -> bool {
+    pub(super) fn has_room(&self, bytes: u64) -> bool {
         let kept = if self.old {
             ROOM_KEPT_FROM_OLD_FILES
         } else {

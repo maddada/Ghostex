@@ -18,9 +18,13 @@ use crate::paths::GxserverPaths;
 use crate::session_chat::SessionChatTranscriptAgent;
 use crate::session_files_links::{absolute_in, tool_read_images};
 
+/// The most of a chat that is looked through for outsiders as soon as new rows come.
+const LOOKED_THROUGH_AT_ONCE: u64 = 8 * 1024 * 1024;
+
 /// The rows a chat gained between two places of its file.
 pub(crate) struct NewRows {
     pub(crate) transcript: PathBuf,
+    /// Where they begin: of a very long chat the pass reads only the end.
     pub(crate) from: u64,
     pub(crate) to: u64,
     /// Whether `rows` is everything between the two.
@@ -130,7 +134,7 @@ pub(super) fn take_in(
     let rows = readable_rows(rows, &mut chat);
     if chat.has_outsiders && !known {
         let id = format!("chat:{}/{}", chat.project_id, chat.session_id);
-        let _ = keeper.index.note_outsiders(&id, true);
+        let _ = keeper.index.note_outsiders(&id);
     }
     for found in found_in(&rows, &chat, &keeper.paths.home_dir) {
         let old = found.at_ms.is_some_and(|at| at < since_ms);
@@ -157,45 +161,81 @@ pub(super) fn began(transcript: &Path) -> Option<SystemTime> {
 }
 
 /// Whether someone else than the user ever wrote in this chat, by its whole transcript: a share may
-/// be over, and what the agent answered a guest is still an answer to a guest. Looked for once per
-/// chat; new rows say it themselves, and [`look_again`] covers those nobody handed over.
+/// be over, and what the agent answered a guest is still an answer to a guest. Each part of the file
+/// is looked through once, before anything of it is taken in.
 pub(super) fn had_outsiders(keeper: Keeper<'_>, chat: &Chat, transcript: &Transcript) -> bool {
     let index = keeper.index;
     // A chat goes on in another file after a restart or a move, and an old mark goes with it.
     let id = format!("chat:{}/{}", chat.project_id, chat.session_id);
-    let file = format!("file:{}", transcript.path.display());
-    if index.had_outsiders(&id) == Some(true) {
+    if index.had_outsiders(&id) {
         return true;
     }
-    if let Some(found) = index.had_outsiders(&file) {
-        return found;
+    let file = file_key(transcript);
+    let before = index.looked_through(&file);
+    let looked = if before.found {
+        before
+    } else {
+        // Nobody can say it now: asked again with the next rows.
+        let Some(looked) = look_through(chat, transcript, before) else {
+            return true;
+        };
+        looked
+    };
+    if looked != before {
+        let _ = index.note_looked_through(&file, looked);
     }
+    if looked.found {
+        let _ = index.note_outsiders(&id);
+    }
+    looked.found
+}
+
+fn file_key(transcript: &Transcript) -> String {
+    format!("file:{}", transcript.path.display())
+}
+
+/// Whether more of the chat than [`LOOKED_THROUGH_AT_ONCE`] was never looked through. Right after an
+/// update that is every long chat that runs, gigabytes together, so the slow run does it.
+pub(super) fn waits_for_the_slow_run(keeper: Keeper<'_>, transcript: &Transcript) -> bool {
+    let looked = keeper.index.looked_through(&file_key(transcript));
+    !looked.found
+        && std::fs::metadata(&transcript.path)
+            .is_ok_and(|metadata| metadata.len().saturating_sub(looked.to) > LOOKED_THROUGH_AT_ONCE)
+}
+
+/// Looks through what the chat's file gained since `before`, or all of it when the text before that
+/// is another one now.
+fn look_through(chat: &Chat, transcript: &Transcript, before: Looked) -> Option<Looked> {
+    let file = std::fs::File::open(&transcript.path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let seam = |at: u64| crate::session_links::seam(&file, at).map(|seam| seam as i64);
+    let is_same = before.to > 0 && before.to <= len && seam(before.to) == before.seam;
+    if is_same && before.to == len {
+        return Some(before);
+    }
+    let from = if is_same && crate::session_links::only_adds(transcript.agent) {
+        before.to
+    } else {
+        0
+    };
     // Most chats never name a guest or the API, and their text says so quickly.
-    let found = !names_an_outsider(&transcript.path).is_ok_and(|named| !named)
-        && wrote_in(chat, transcript);
-    let _ = index.note_outsiders(&file, found);
-    if found {
-        let _ = index.note_outsiders(&id, true);
-    }
-    found
+    let found = names_an_outsider(&file, from).ok()? && wrote_in(chat, transcript, from)?;
+    Some(Looked {
+        found,
+        to: len,
+        seam: seam(len),
+    })
 }
 
-/// Rows came that no pass read: they are read from the end, so a guest's message is seen after the
-/// answer to it unless the whole chat is looked through first.
-pub(super) fn look_again(keeper: Keeper<'_>, transcript: &Transcript) {
-    let _ = keeper
-        .index
-        .forget_no_outsiders(&format!("file:{}", transcript.path.display()));
-}
-
-/// Whether the raw text of `file` has the words that stand before an outsider's message.
-fn names_an_outsider(file: &Path) -> std::io::Result<bool> {
-    use std::io::Read as _;
+/// Whether the raw text of `file` has the words that stand before an outsider's message, at `from`
+/// or later.
+fn names_an_outsider(mut file: &std::fs::File, from: u64) -> std::io::Result<bool> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
     static WORDS: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
         regex::bytes::Regex::new("a guest in Ghostex Collab|through the GBot API").expect("fixed")
     });
     const OVERLAP: usize = 64;
-    let mut file = std::fs::File::open(file)?;
+    file.seek(SeekFrom::Start(from.saturating_sub(OVERLAP as u64)))?;
     let mut buffer = vec![0; 1024 * 1024];
     let mut kept = 0;
     loop {
@@ -216,14 +256,12 @@ fn names_an_outsider(file: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Whether one of the chat's messages is an outsider's. A chat that can't be read counts as one.
-fn wrote_in(chat: &Chat, transcript: &Transcript) -> bool {
-    let mut before = match std::fs::metadata(&transcript.path) {
-        Ok(metadata) => metadata.len(),
-        Err(_) => return true,
-    };
+/// Whether one of the chat's messages at `from` or later is an outsider's. `None` when it can't be
+/// read.
+fn wrote_in(chat: &Chat, transcript: &Transcript, from: u64) -> Option<bool> {
+    let mut before = std::fs::metadata(&transcript.path).ok()?.len();
     loop {
-        let Ok(mut page) = crate::session_chat_history::read_history(
+        let mut page = crate::session_chat_history::read_history(
             transcript.agent,
             &transcript.path,
             before,
@@ -232,22 +270,18 @@ fn wrote_in(chat: &Chat, transcript: &Transcript) -> bool {
             false,
             &chat.project_id,
             &chat.session_id,
-        ) else {
-            return true;
-        };
+        )
+        .ok()?;
         if let Some(Value::Array(rows)) = page.get_mut("messages").map(Value::take) {
             if rows.iter().any(is_an_outsiders) {
-                return true;
+                return Some(true);
             }
         }
         let next = page.get("beforeOffset").and_then(Value::as_u64);
-        match next {
-            Some(next)
-                if next < before && page.get("hasMore").and_then(Value::as_bool) == Some(true) =>
-            {
-                before = next;
-            }
-            _ => return false,
+        let more = page.get("hasMore").and_then(Value::as_bool) == Some(true);
+        match next.filter(|next| more && *next > from && *next < before) {
+            Some(next) => before = next,
+            None => return Some(false),
         }
     }
 }

@@ -13,7 +13,7 @@ use super::index::{Answer, Index, Item};
 const FIRST_ITEMS: usize = 120;
 const MOST_ITEMS: usize = 400;
 /// Stands among the kinds for what the user took out of the list.
-const REMOVED: &str = "removed";
+pub(super) const REMOVED: &str = "removed";
 
 /// What the reader wants to see.
 #[derive(Clone, Debug, Default)]
@@ -83,6 +83,13 @@ impl Asked {
             },
             reverse: params.get("reverse").and_then(Value::as_bool) == Some(true),
         }
+    }
+}
+
+impl Asked {
+    /// Whether it asks for what the user took out of the list.
+    pub(super) fn for_removed(&self) -> bool {
+        self.removed
     }
 }
 

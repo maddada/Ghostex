@@ -37,6 +37,11 @@ pub(super) fn keep(keeper: Keeper<'_>, repository: &DomainRepository<'_>, id: &s
     if record.linked_from.is_some() {
         return None;
     }
+    // A page that finds no room is made again later, so not for nothing.
+    if !keeper.has_room(FILM_BYTES) {
+        super::old_files::note_missed();
+        return None;
+    }
     let page = crate::visual_pages::exported_page(state_dir, id, FILM_BYTES)?;
     let chat = match crate::agent_hooks::probing::parse_global_session_ref(&record.session_ref) {
         (Some(project_id), Some(session_id)) => repository
@@ -79,7 +84,11 @@ pub(super) fn keep(keeper: Keeper<'_>, repository: &DomainRepository<'_>, id: &s
         gone: false,
         removed: false,
     };
-    keeper.write_in(page.html.as_bytes(), item, &key)
+    let kept = keeper.write_in(page.html.as_bytes(), item, &key);
+    if kept.is_none() {
+        super::old_files::note_missed();
+    }
+    kept
 }
 
 /// The pages stored now that never came in, newest first.

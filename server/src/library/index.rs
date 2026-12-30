@@ -5,10 +5,23 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rusqlite::{params, Connection, OptionalExtension as _, Row};
+use rusqlite::{params, Connection, OptionalExtension as _, Row, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 
 use crate::paths::GxserverPaths;
+
+/// Raised with every new table or column. It has nothing to do with Ghostex's version: an update
+/// reads no chat again.
+const FORMAT: i64 = 2;
+
+/// How far a chat's file was looked through for messages of someone else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Looked {
+    pub(super) found: bool,
+    pub(super) to: u64,
+    /// A number for the text before `to`.
+    pub(super) seam: Option<i64>,
+}
 
 /// Where a file of the list lies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,12 +195,24 @@ impl Index {
         index
     }
 
-    fn prepare(&self) -> Answer<()> {
+    pub(super) fn prepare(&self) -> Answer<()> {
         self.db.busy_timeout(Duration::from_secs(5))?;
-        self.db.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             CREATE TABLE IF NOT EXISTS items (
+        self.db.pragma_update(None, "synchronous", "NORMAL")?;
+        let format = || {
+            self.db
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+        };
+        if format()? >= FORMAT {
+            return Ok(());
+        }
+        self.db.execute_batch("PRAGMA journal_mode = WAL;")?;
+        let change = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        // Another call was quicker.
+        if format()? >= FORMAT {
+            return Ok(());
+        }
+        change.execute_batch(
+            "CREATE TABLE IF NOT EXISTS items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 path TEXT NOT NULL UNIQUE,
                 place TEXT NOT NULL,
@@ -224,9 +249,28 @@ impl Index {
              -- How far each chat's file was read.
              CREATE TABLE IF NOT EXISTS chats (path TEXT PRIMARY KEY, readTo INTEGER NOT NULL) WITHOUT ROWID;
              -- The chats someone else wrote in, a guest or an app, also long after a share ended.
-             CREATE TABLE IF NOT EXISTS outsiders (chat TEXT PRIMARY KEY, found INTEGER NOT NULL) WITHOUT ROWID;
+             -- Of a chat's file also how far it was looked through, and a number for the text before that.
+             CREATE TABLE IF NOT EXISTS outsiders (
+                chat TEXT PRIMARY KEY, found INTEGER NOT NULL, lookedTo INTEGER NOT NULL DEFAULT 0, seam INTEGER
+             ) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;",
-        )
+        )?;
+        for (table, column, is) in [
+            ("items", "removed", "INTEGER NOT NULL DEFAULT 0"),
+            ("outsiders", "lookedTo", "INTEGER NOT NULL DEFAULT 0"),
+            ("outsiders", "seam", "INTEGER"),
+        ] {
+            let is_there: bool = change.query_row(
+                "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                [table, column],
+                |row| row.get(0),
+            )?;
+            if !is_there {
+                change.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {is}"))?;
+            }
+        }
+        change.pragma_update(None, "user_version", FORMAT)?;
+        change.commit()
     }
 
     fn changed(&self) {
@@ -370,34 +414,45 @@ impl Index {
         Ok(())
     }
 
-    /// Whether someone else than the user wrote in the chat `chat`; `None` when nobody looked yet.
-    pub(super) fn had_outsiders(&self, chat: &str) -> Option<bool> {
-        self.db
-            .prepare_cached("SELECT found FROM outsiders WHERE chat = ?1")
-            .ok()?
-            .query_row([chat], |row| row.get(0))
-            .optional()
-            .ok()
-            .flatten()
+    /// Whether someone else than the user is known to have written in the chat `chat`.
+    pub(super) fn had_outsiders(&self, chat: &str) -> bool {
+        self.looked_through(chat).found
     }
 
-    /// Remembers it. Once found, it stays.
-    pub(super) fn note_outsiders(&self, chat: &str, found: bool) -> Answer<()> {
+    /// Remembers it for good.
+    pub(super) fn note_outsiders(&self, chat: &str) -> Answer<()> {
         self.db
             .prepare_cached(
-                "INSERT INTO outsiders (chat, found) VALUES (?1, ?2)
-                 ON CONFLICT(chat) DO UPDATE SET found = MAX(found, excluded.found)",
+                "INSERT INTO outsiders (chat, found) VALUES (?1, 1)
+                 ON CONFLICT(chat) DO UPDATE SET found = 1",
             )?
-            .execute(params![chat, found])?;
+            .execute([chat])?;
         Ok(())
     }
 
-    /// "Nobody else wrote in `chat`" has to be found out again.
-    pub(super) fn forget_no_outsiders(&self, chat: &str) -> Answer<()> {
-        self.db.execute(
-            "DELETE FROM outsiders WHERE chat = ?1 AND found = 0",
-            [chat],
-        )?;
+    pub(super) fn looked_through(&self, file: &str) -> Looked {
+        self.db
+            .prepare_cached("SELECT found, lookedTo, seam FROM outsiders WHERE chat = ?1")
+            .and_then(|mut select| {
+                select.query_row([file], |row| {
+                    Ok(Looked {
+                        found: row.get(0)?,
+                        to: row.get::<_, i64>(1)?.max(0) as u64,
+                        seam: row.get(2)?,
+                    })
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn note_looked_through(&self, file: &str, looked: Looked) -> Answer<()> {
+        self.db
+            .prepare_cached(
+                "INSERT INTO outsiders (chat, found, lookedTo, seam) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(chat) DO UPDATE SET found = MAX(found, excluded.found),
+                    lookedTo = excluded.lookedTo, seam = excluded.seam",
+            )?
+            .execute(params![file, looked.found, looked.to as i64, looked.seam])?;
         Ok(())
     }
 

@@ -288,6 +288,8 @@ impl LibraryPage {
                             dialog.busy = false;
                             dialog.error = Some(error);
                         }
+                        // The file isn't what the list says.
+                        page.look_anew(cx);
                     }
                     None => {
                         if page.dialog.as_mut().filter(waits).is_some() {
@@ -326,6 +328,7 @@ impl LibraryPage {
                             cx,
                         );
                     });
+                    page.look_anew(cx);
                 }
                 None => {
                     page.changed(&item, cx);
