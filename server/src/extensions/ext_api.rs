@@ -1033,16 +1033,30 @@ fn sessions(
 /// Tells every client the whole `extensionPanels` map after a panel or a sidebar extension
 /// changed. Inside the presentation sequencer, so it is ordered with the snapshots clients get.
 pub(crate) fn publish_extension_panels(state: &AppState) {
+    publish_extensions(state, false);
+}
+
+/// The same after an extension was installed, updated, removed or switched on or off, which
+/// clients that show one of its pages have to know of.
+pub(super) fn publish_extensions_changed(state: &AppState) {
+    publish_extensions(state, true);
+}
+
+fn publish_extensions(state: &AppState, extensions_changed: bool) {
     let Ok(_sequence) = crate::server::presentation_delta::lock_presentation_event_sequence(state)
     else {
         return;
     };
-    state.event_hub.broadcast(json!({
+    let mut event = json!({
         "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
         "serverId": state.metadata.server_id.clone(),
         "type": ghostex_gx_protocol::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE,
         "extensionPanels": state.extension_registry.extension_panels(),
-    }));
+    });
+    if extensions_changed {
+        event["extensionsChanged"] = Value::Bool(true);
+    }
+    state.event_hub.broadcast(event);
 }
 
 /// Tells clients again when an extension's server stops or crashes on its own, so its badge goes.

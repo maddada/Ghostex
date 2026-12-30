@@ -40,6 +40,10 @@ pub struct SideStateChanges {
     pub custom_session_tags: bool,
     #[serde(default)]
     pub extension_panels: bool,
+    /// The daemon said its installed extensions changed. The store holds none of them; the host
+    /// reads them again.
+    #[serde(default)]
+    pub installed_extensions: bool,
     #[serde(default)]
     pub chat_extensions: bool,
 }
@@ -51,6 +55,7 @@ impl SideStateChanges {
             || self.spaces
             || self.custom_session_tags
             || self.extension_panels
+            || self.installed_extensions
             || self.chat_extensions
     }
 }
@@ -257,6 +262,7 @@ impl ChangeSummary {
         self.side_state.spaces |= other.side_state.spaces;
         self.side_state.custom_session_tags |= other.side_state.custom_session_tags;
         self.side_state.extension_panels |= other.side_state.extension_panels;
+        self.side_state.installed_extensions |= other.side_state.installed_extensions;
         self.side_state.chat_extensions |= other.side_state.chat_extensions;
         self.focus_changed |= other.focus_changed;
         self.displayed_changed |= other.displayed_changed;

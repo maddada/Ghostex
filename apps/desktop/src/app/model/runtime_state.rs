@@ -725,6 +725,15 @@ impl ProjectWorkareaRuntimeCefSurface {
         self.page_loaded.load(std::sync::atomic::Ordering::Relaxed)
             || self.created_at.elapsed() >= PROJECT_WORKAREA_PAGE_SKELETON_MAX
     }
+
+    /// Whether an extension's page lost its server a moment ago.
+    ///
+    /// CDXC:Extensions 2026-12-30 WHY:
+    /// An update of the extension ends its server, and a page that loads itself again then showed Chromium's "This site can't be reached" until the page of the new server took its place. The view's skeleton stands there instead. A server that is still away after that ended for another reason, so the error page may say so.
+    pub(crate) fn server_just_gone(&self, cx: &gpui::App) -> bool {
+        let gone = self.surface.read(cx).browser().extension_server_gone_for();
+        gone.is_some_and(|gone| gone < PROJECT_WORKAREA_PAGE_SKELETON_MAX)
+    }
 }
 
 impl ProjectWorkareaRuntimeCefSurface {
