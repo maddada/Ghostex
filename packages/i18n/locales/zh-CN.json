@@ -11194,5 +11194,19 @@
  "Saved in your pictures, videos and sounds.": "已保存到你的图片、视频和声音中。",
  "{price} / 1,000 letters": "{price} / 1,000 字符",
  "This goes past today's limit of {limit}.": "这会超过今日上限 {limit}。",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "无法连接到这台电脑。请检查它是否已开机。如果已开机，请在系统设置 > 隐私与安全性 > 本地网络中打开 Ghostex。"
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "无法连接到这台电脑。请检查它是否已开机。如果已开机，请在系统设置 > 隐私与安全性 > 本地网络中打开 Ghostex。",
+ "Ends: {jobs}": "将结束：{jobs}",
+ "Keep on This Computer": "保留在这台电脑上",
+ "Let It Move with Its Coordinator": "允许随协调器一起移动",
+ "Checking which workers can go…": "正在查看哪些工作智能体可以移动…",
+ "Move all workers to the other computer": "将所有工作智能体移到另一台电脑",
+ "Move all workers to {computer}": "将所有工作智能体移到 {computer}",
+ "Running workers stop, go on there and are told. Their background commands end.": "正在运行的工作智能体会停止，在那边继续并收到通知。它们的后台命令会结束。",
+ "Stays here: {why}.": "留在这里：{why}。",
+ "That couldn't be saved": "无法保存",
+ "The connection was lost. The others follow by themselves once both computers are connected.": "连接已断开。两台电脑都连接后，其余的会自动跟上。",
+ "its project isn't there": "那边没有它的项目",
+ "{name} and {count} workers are on {computer} now": "{name} 和 {count} 个工作智能体现在位于 {computer}",
+ "{name} and {worker} are on {computer} now": "{name} 和 {worker} 现在位于 {computer}",
+ "{worker} stayed: {why}.": "{worker} 留下了：{why}。"
 }

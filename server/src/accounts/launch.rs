@@ -253,6 +253,52 @@ pub(crate) fn requested_account(
         super::cli::resolve_ready_account(&registry, &snapshot, provider, wanted, user_named)?;
     Ok(account.id.clone())
 }
+/// The account a session is bound to: one set to Manual (rigid), whose sessions never leave it.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct BoundAccount {
+    /// The same on every computer the account is signed in on (endpoint.rs `id_of`).
+    pub(crate) id: String,
+    /// What this computer calls it.
+    pub(crate) name: String,
+}
+
+pub(crate) fn bound_account(
+    db: &Connection,
+    project: &Value,
+    session: &Value,
+) -> Result<Option<BoundAccount>, DomainStateError> {
+    let Some(id) = session
+        .pointer("/runtimeSettings/accountId")
+        .and_then(Value::as_str)
+        .filter(|_| provider(project, session).is_some())
+    else {
+        return Ok(None);
+    };
+    let registry = store::read(db)?;
+    let its = registry.accounts.iter().find(|account| account.id == id);
+    let bound = its.filter(|account| account.keeps_its_sessions());
+    Ok(bound.map(|account| BoundAccount {
+        id: account.id.clone(),
+        name: account.display_name(),
+    }))
+}
+
+impl BoundAccount {
+    /// Whether a session can start on it on this computer.
+    pub(crate) fn is_ready(&self, db: &Connection) -> bool {
+        let Ok(registry) = store::read(db) else {
+            return false;
+        };
+        let Some(account) = registry.accounts.iter().find(|it| it.id == self.id) else {
+            return false;
+        };
+        let snapshot = super::runtime::current_snapshot();
+        let provider = account.provider;
+        super::cli::resolve_ready_account(&registry, &snapshot, provider, &self.id, true).is_ok()
+    }
+}
+
 /// The account provider of a launcher agent, read the way `apply_new_session` reads it: the icon family, else the agent id.
 pub(crate) fn agent_provider(agent_id: &str, icon: Option<&str>) -> Option<Provider> {
     match icon.unwrap_or(agent_id) {

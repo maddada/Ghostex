@@ -11189,5 +11189,19 @@
  "Saved in your pictures, videos and sounds.": "Guardado en tus imágenes, vídeos y sonidos.",
  "{price} / 1,000 letters": "{price} / 1000 letras",
  "This goes past today's limit of {limit}.": "Esto supera el límite de hoy de {limit}.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "No se puede acceder al ordenador. Comprueba que esté encendido. Si lo está, activa Ghostex en Ajustes del Sistema > Privacidad y seguridad > Red local."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "No se puede acceder al ordenador. Comprueba que esté encendido. Si lo está, activa Ghostex en Ajustes del Sistema > Privacidad y seguridad > Red local.",
+ "Ends: {jobs}": "Termina: {jobs}",
+ "Keep on This Computer": "Mantener en este equipo",
+ "Let It Move with Its Coordinator": "Dejar que se mueva con su coordinador",
+ "Checking which workers can go…": "Comprobando qué trabajadores pueden ir…",
+ "Move all workers to the other computer": "Mover todos los trabajadores al otro equipo",
+ "Move all workers to {computer}": "Mover todos los trabajadores a {computer}",
+ "Running workers stop, go on there and are told. Their background commands end.": "Los trabajadores en marcha se detienen, continúan allí y se les avisa. Sus comandos en segundo plano terminan.",
+ "Stays here: {why}.": "Se queda aquí: {why}.",
+ "That couldn't be saved": "No se pudo guardar",
+ "The connection was lost. The others follow by themselves once both computers are connected.": "Se perdió la conexión. Los demás seguirán por sí solos cuando ambos equipos estén conectados.",
+ "its project isn't there": "su proyecto no está allí",
+ "{name} and {count} workers are on {computer} now": "{name} y {count} trabajadores están ahora en {computer}",
+ "{name} and {worker} are on {computer} now": "{name} y {worker} están ahora en {computer}",
+ "{worker} stayed: {why}.": "{worker} se quedó: {why}."
 }

@@ -163,6 +163,37 @@ pub(crate) fn antigravity_children(conversation_id: &str) -> anyhow::Result<Vec<
     Ok(children)
 }
 
+/// The step logs of every conversation `root_id` started, however far down. One that is named and
+/// has no log is an error.
+pub(crate) fn antigravity_helpers(root_id: &str) -> anyhow::Result<Vec<PathBuf>> {
+    let mut found = vec![root_id.to_string()];
+    let mut logs = Vec::new();
+    let mut at = 0;
+    while let Some(parent) = found.get(at).cloned() {
+        at += 1;
+        let mut ids: Vec<String> = match fs::read_dir(subagents_dir(&parent)) {
+            Ok(entries) => entries
+                .map(|entry| entry.map(|entry| entry.file_name()))
+                .collect::<std::io::Result<Vec<_>>>()?
+                .iter()
+                .filter_map(|name| name.to_str()?.strip_suffix(".json").map(str::to_string))
+                .collect(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error.into()),
+        };
+        let members = crate::session_chat_antigravity_swarm::swarm_members(&records_dir(&parent));
+        ids.extend(members.into_keys().filter(|id| records_dir(id).is_dir()));
+        for id in ids {
+            if !found.contains(&id) {
+                let log = find_antigravity_transcript(&id);
+                logs.push(log.ok_or_else(|| anyhow::anyhow!("a helper agent has no log"))?);
+                found.push(id);
+            }
+        }
+    }
+    Ok(logs)
+}
+
 /// `selector` when it is `root_id`'s child or a child's child (the viewer's Back stack opens
 /// nested ones from inside their parent), refusing any other conversation.
 pub(crate) fn antigravity_descendant(

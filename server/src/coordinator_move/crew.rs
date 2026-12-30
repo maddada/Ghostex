@@ -26,6 +26,9 @@ use crate::coordinators;
 /// Set in a worker's `runtimeSettings`: it isn't among the ones that follow. Only for that; the
 /// worker itself is as any other.
 pub(crate) const STAYS_KEY: &str = "staysOnThisComputer";
+/// In a worker's row: the folders it brought from another computer. Its history there doesn't come
+/// along, so nothing else says they are its own.
+pub(super) const CAME_WITH_KEY: &str = "cameWithFolders";
 const FOLLOW: &str = "coordinatorCrew:";
 /// How long the workers that haven't come are waited for after the last word of the app that brings
 /// them. Then they count as where they are.
@@ -432,6 +435,49 @@ pub(super) fn settle(
 pub(super) fn put_last(db: &Connection, key: &Key, text: &str) -> Result<()> {
     use crate::session_chat_queue as queue;
     queue::append_prompt(None, db, &key.0, &key.1, text, false, &[], None, None).map(|_| ())
+}
+
+/// Whether the worker `worker` of `server_id` is still waited for.
+pub(super) fn follows(
+    db: &Connection,
+    coordinator: &Key,
+    server_id: &str,
+    worker: &Key,
+) -> Result<bool> {
+    let crew = read(db, coordinator)?.filter(|crew| crew.server_id == server_id);
+    let its = |it: &Follower| it.project_id == worker.0 && it.session_id == worker.1;
+    Ok(crew.is_some_and(|crew| crew.coming().any(its)))
+}
+
+/// The coordinator starts another worker, and no app is at the move any more: who hasn't set off
+/// stays for good, or its task would be done twice.
+pub(super) fn give_up(db: &Connection, coordinator: &Key) -> Result<()> {
+    if read(db, coordinator)?.is_none() {
+        return Ok(());
+    }
+    durable::write(db, |step| {
+        let Some(crew) = read(step, coordinator)?.filter(|crew| !on_the_way(crew)) else {
+            return Ok(());
+        };
+        let moves = ledger::open_moves(step)?;
+        let set_off = |worker: &Key| {
+            let mut coming = moves.iter().filter(|row| row.side == "new");
+            coming.any(|row| {
+                row.other.server_id == crew.server_id
+                    && row.other.project_id == worker.0
+                    && row.other.session_id == worker.1
+            })
+        };
+        let late: Vec<Key> = (crew.coming())
+            .map(|it| (it.project_id.clone(), it.session_id.clone()))
+            .filter(|worker| !set_off(worker))
+            .collect();
+        for worker in late {
+            let why = Became::Stayed("its move broke off and wasn't finished in time");
+            settle(step, coordinator, &crew.server_id, &worker, why)?;
+        }
+        Ok(())
+    })
 }
 
 /// The app's word that a follower stays.

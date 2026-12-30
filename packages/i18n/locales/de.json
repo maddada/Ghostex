@@ -11186,5 +11186,19 @@
  "Saved in your pictures, videos and sounds.": "Bei Ihren Bildern, Videos und Tönen gespeichert.",
  "{price} / 1,000 letters": "{price} / 1.000 Zeichen",
  "This goes past today's limit of {limit}.": "Damit überschreiten Sie das heutige Limit von {limit}.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Der Computer ist nicht erreichbar. Prüfen Sie, ob er eingeschaltet ist. Wenn ja, schalten Sie Ghostex unter Systemeinstellungen > Datenschutz & Sicherheit > Lokales Netzwerk ein."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Der Computer ist nicht erreichbar. Prüfen Sie, ob er eingeschaltet ist. Wenn ja, schalten Sie Ghostex unter Systemeinstellungen > Datenschutz & Sicherheit > Lokales Netzwerk ein.",
+ "Ends: {jobs}": "Endet: {jobs}",
+ "Keep on This Computer": "Auf diesem Computer behalten",
+ "Let It Move with Its Coordinator": "Mit dem Koordinator mitziehen lassen",
+ "Checking which workers can go…": "Es wird geprüft, welche Worker mitkönnen…",
+ "Move all workers to the other computer": "Alle Worker auf den anderen Computer verschieben",
+ "Move all workers to {computer}": "Alle Worker auf {computer} verschieben",
+ "Running workers stop, go on there and are told. Their background commands end.": "Laufende Worker halten an, machen dort weiter und erfahren davon. Ihre Hintergrundbefehle enden.",
+ "Stays here: {why}.": "Bleibt hier: {why}.",
+ "That couldn't be saved": "Das konnte nicht gespeichert werden",
+ "The connection was lost. The others follow by themselves once both computers are connected.": "Die Verbindung ist abgebrochen. Die anderen folgen von selbst, sobald beide Computer verbunden sind.",
+ "its project isn't there": "sein Projekt gibt es dort nicht",
+ "{name} and {count} workers are on {computer} now": "{name} und {count} Worker sind jetzt auf {computer}",
+ "{name} and {worker} are on {computer} now": "{name} und {worker} sind jetzt auf {computer}",
+ "{worker} stayed: {why}.": "{worker} ist geblieben: {why}."
 }

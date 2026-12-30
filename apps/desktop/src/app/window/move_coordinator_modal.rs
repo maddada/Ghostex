@@ -416,7 +416,7 @@ impl GpuiMoveCoordinatorModalWindow {
         }
         if crew.looking {
             return whole
-                .child(modal_hint(&p, "Looking which workers can go…"))
+                .child(modal_hint(&p, "Checking which workers can go…"))
                 .into_any_element();
         }
         let workers: Vec<AnyElement> = (crew.workers.iter().enumerate())

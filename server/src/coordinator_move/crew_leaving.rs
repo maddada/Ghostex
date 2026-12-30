@@ -14,17 +14,18 @@ use serde_json::{json, Map, Value};
 use sha2::Digest as _;
 
 use super::code::{self, Here, Was};
-use super::crew::{Job, Stopped, STAYS_KEY};
+use super::crew::{Job, Stopped, CAME_WITH_KEY, STAYS_KEY};
 use super::ledger::{self, Move, Place};
 use super::parcel::{self, Parcel};
 use super::{durable, internal, leaving, now_ms, refuse, Key, Result};
+use crate::accounts::launch::{bound_account, BoundAccount};
 use crate::agents::object_field;
 use crate::coordinators::{self, Allowed};
 use crate::domain::DomainRepository;
 use crate::joined_chat::computer::{self, Pack};
 use crate::joined_chat::handed_over::Before;
 use crate::joined_chat::{open_asks, switch};
-use crate::server::{read_session_text, AppState};
+use crate::server::{read_session_text, AppState, AskedWork, OwnWork};
 use crate::session_chat_open_questions::KEPT_WITH_THE_CHAT;
 
 /// What a worker's row says about how it works, which holds there too.
@@ -35,6 +36,8 @@ const MARKS: [&str; 3] = [
 ];
 /// How long the commands of a stopped agent get to end.
 const ENDS_WITHIN: Duration = Duration::from_secs(8);
+/// How many workers are looked at together.
+const LOOKS_AT_ONCE: usize = 4;
 /// The folders a worker left or came with, by their path.
 const FOLDERS: &str = "coordinatorCrewFolder:";
 
@@ -49,8 +52,12 @@ pub(super) struct Load {
     pub(super) standing_role: Option<String>,
     /// What its agent may do without asking.
     pub(super) approval: Allowed,
+    /// The account it is bound to, by its id, which is the same on every computer.
+    pub(super) account: Option<BoundAccount>,
     /// The folder it works in: one of `places`, or the project's own when empty.
     pub(super) works_in: String,
+    /// And the folder in that, such as `apps/web`.
+    pub(super) below: String,
     /// Its worktree is its row's, made with the chat.
     pub(super) own_worktree: bool,
     pub(super) places: Vec<code::Place>,
@@ -68,6 +75,7 @@ pub(super) struct Load {
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct Code {
     pub(super) works_in: String,
+    pub(super) below: String,
     pub(super) own_worktree: bool,
     pub(super) places: Vec<code::Place>,
     pub(super) left: Vec<String>,
@@ -179,49 +187,70 @@ fn code_of(
     key: &Key,
 ) -> Result<std::result::Result<Code, String>> {
     let folder = project["path"].as_str().unwrap_or_default().to_string();
-    let main = main_folder(project);
-    let Some(main) = main.filter(|main| Path::new(main).join(".git").exists()) else {
+    let is_checkout = |path: &str| Path::new(path).join(".git").exists();
+    let main = main_folder(project).filter(|main| is_checkout(main) && is_checkout(&folder));
+    let Some(main) = main else {
         // No repository: nothing says what of the folder is its own.
         return Ok(Err("its project has no git repository".to_string()));
     };
-    if crate::multi_repo::multi_repo_set(&main).is_some() {
-        return Ok(Err("its project is several repositories".to_string()));
-    }
-    let made = match crate::server::own_work(session, Some(&folder), Some(&main)) {
+    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+    let (folder, main) = (real(&folder), real(&main));
+    let cwd = read_session_text(session, "cwd").map_or_else(|| folder.clone(), |cwd| real(&cwd));
+    let Some(own) = code::root(&cwd) else {
+        return Ok(Err("the folder it works in is gone".to_string()));
+    };
+    let runtime = object_field(session, "runtimeSettings");
+    let came_with = runtime.get(CAME_WITH_KEY).cloned().unwrap_or_default();
+    let came_with: Vec<PathBuf> = serde_json::from_value(came_with).unwrap_or_default();
+    let repositories = repositories_in(&main);
+    let asked = AskedWork {
+        session,
+        folder: &folder,
+        main: &main,
+        repositories: &repositories,
+        came_with: &came_with,
+    };
+    let made = match crate::server::own_work(&asked) {
         Ok(made) => made,
         Err(why) => return Ok(Err(why)),
     };
-    if let Some(file) = made.edited {
+    if let Some((root, file)) = made.open.first() {
         return Ok(Err(format!(
-            "it changed {file} in the project's own folder, which others use too"
+            "{file} in {} isn't committed and may be its work, and others use that folder too",
+            code::name_of(root)
         )));
     }
-    let marker = crate::worktree_sessions::read_worktree_session_marker(session);
-    let cwd = read_session_text(session, "cwd").unwrap_or_else(|| folder.clone());
-    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-    let (own, shared) = (real(&cwd), [real(&folder), real(&main)]);
-    let mut folders: Vec<PathBuf> = made.folders.into_iter().collect();
-    let in_shared = own == shared[1] || (own == shared[0] && project["worktree"].is_null());
-    if !in_shared && !folders.contains(&own) {
+
+    // A worktree that is a project of its own is the worker's own place.
+    let is_shared = |root: &Path| {
+        root == main
+            || repositories.iter().any(|it| it == root)
+            || (root == folder && project["worktree"].is_null())
+    };
+    let mut folders: Vec<PathBuf> = made.folders.iter().cloned().collect();
+    folders.retain(|root| !is_shared(root) && (*root != folder || own == folder));
+    if !is_shared(&own) && !folders.contains(&own) {
         folders.insert(0, own.clone());
     }
+    let marker = crate::worktree_sessions::read_worktree_session_marker(session);
     let mut code = Code {
         own_worktree: marker.is_some(),
         ..Code::default()
     };
-    for folder in folders {
-        if shared.contains(&folder) && folder != own || !folder.is_dir() {
+    for root in folders {
+        if !root.is_dir() {
             continue;
         }
-        if !code::is_of(&folder, Path::new(&main)) {
-            if let Err(why) = code::holds_more(&folder) {
+        let path = root.to_string_lossy().into_owned();
+        if !code::is_of(&root, &main) {
+            if let Err(why) = code::holds_more(&root) {
                 return Ok(Err(why));
             }
+            code.left.push(format!("{path}, of another repository"));
             continue;
         }
-        let path = folder.to_string_lossy().into_owned();
-        let works_in = folder == own;
-        let place = match code::look(&folder, works_in) {
+        let works_in = root == own;
+        let place = match code::look(&root, works_in) {
             Ok(Some(place)) => place,
             Ok(None) => continue,
             Err(why) => return Ok(Err(why)),
@@ -231,28 +260,90 @@ fn code_of(
         }
         if works_in {
             code.works_in = path.clone();
+            // Inside a worktree of its own it goes on in the same folder of that.
+            let below = cwd.strip_prefix(&own).unwrap_or(Path::new(""));
+            code.below = below.to_string_lossy().replace('\\', "/");
         }
         code.places.push(code::Place {
             was: known(db, &path)?.was,
             ..place
         });
     }
-    if !in_shared && code.works_in.is_empty() {
-        return Ok(Err("the folder it works in is gone".to_string()));
-    }
-    for place in &code.places {
-        code.left.extend(place.left_out.iter().cloned());
-        match code::stashes(place) {
-            0 => {}
-            count => code
-                .left
-                .push(format!("{count} git stash(es) made on {}", place.branch)),
+
+    // Commits in a folder that others use: nobody can tell whose they are.
+    let shared = [&folder, &main].into_iter().chain(&repositories);
+    let mut shared: Vec<&PathBuf> = shared.chain(&made.visited).collect();
+    shared.retain(|root| {
+        !code
+            .places
+            .iter()
+            .any(|place| Path::new(&place.path) == **root)
+    });
+    shared.sort();
+    shared.dedup();
+    let began = crate::server::chat_began(session);
+    for root in shared {
+        let its_branch = code::branch_of(root).is_some_and(|it| made.branches.contains(&it));
+        if !made.committed && !its_branch {
+            continue;
+        }
+        match code::only_here(root, began, &code.places) {
+            Ok(0) => {}
+            Ok(_) => {
+                return Ok(Err(format!(
+                    "{} has new commits that aren't pushed and may be its work",
+                    code::name_of(root)
+                )))
+            }
+            Err(why) => return Ok(Err(why)),
         }
     }
-    let branches = code::other_branches(Path::new(&main), made.branches.iter(), &code.places);
-    let branches = branches.iter().map(|branch| format!("the branch {branch}"));
-    code.left.extend(branches);
+    code.left.extend(left_behind(&code, &made, &main));
     Ok(Ok(code))
+}
+
+/// The repositories inside the project at `main` besides its own.
+fn repositories_in(main: &Path) -> Vec<PathBuf> {
+    let set = crate::multi_repo::multi_repo_set(&main.to_string_lossy());
+    let all = set.iter().flat_map(|set| &set.repos);
+    all.filter_map(|repository| std::fs::canonicalize(&repository.path).ok())
+        .filter(|path| path != main)
+        .collect()
+}
+
+/// What of the worker's work doesn't go along, in words for it.
+fn left_behind(code: &Code, made: &OwnWork, main: &Path) -> Vec<String> {
+    let mut left = Vec::new();
+    for place in &code.places {
+        left.extend(place.left_out.iter().cloned());
+        match code::stashes(place) {
+            0 => {}
+            count => left.push(format!("{count} git stash(es) made on {}", place.branch)),
+        }
+    }
+    let branches = code::other_branches(main, made.branches.iter(), &code.places);
+    left.extend(branches.iter().map(|branch| format!("the branch {branch}")));
+    for root in &made.named {
+        // One with nothing in it that isn't merged has nothing to miss.
+        if !matches!(code::look(root, false), Ok(None)) {
+            left.push(format!("{}, which you only named", root.display()));
+        }
+    }
+    let visited = made.visited.iter();
+    left.extend(visited.map(|root| format!("{}, where you worked too", root.display())));
+    if !made.uncommitted.is_empty() {
+        let mut files: Vec<String> = made.uncommitted.clone();
+        let more = files.len().saturating_sub(code::NAMED_AT_MOST);
+        files.truncate(code::NAMED_AT_MOST);
+        if more > 0 {
+            files.push(format!("{more} more"));
+        }
+        left.push(format!(
+            "in the project's own folder, not committed: {}",
+            files.join(", ")
+        ));
+    }
+    left
 }
 
 /// The commands it has running in the background.
@@ -316,6 +407,7 @@ pub(super) async fn look(state: &Arc<AppState>, key: Key) -> Result<Value> {
             "stays": stays.or_else(|| chat.as_ref().err().map(|error| plain(&error.message))),
             "chat": chat.ok(),
             "approval": Allowed::of_chat(&db, &project, &session)?,
+            "account": bound_account(&db, &project, &session)?,
             "code": code,
         });
         Ok((look, session))
@@ -347,12 +439,13 @@ pub(super) async fn look_at_all(state: &Arc<AppState>, coordinator: Key) -> Resu
         Ok(keys)
     })
     .await?;
+    // A worker's history can be hundreds of megabytes, so a few at a time.
+    use futures_util::{StreamExt as _, TryStreamExt as _};
     let looks = open.into_iter().map(|key| look(state, key));
-    let mut all = Vec::new();
-    for look in futures_util::future::join_all(looks).await {
-        all.push(look?);
-    }
-    Ok(all)
+    futures_util::stream::iter(looks)
+        .buffered(LOOKS_AT_ONCE)
+        .try_collect()
+        .await
 }
 
 /// Its commits as they are now, while it still works: the other computer has most of it when the
@@ -500,7 +593,9 @@ pub(super) fn wrap(
         marks: only(&MARKS),
         standing_role: role.map(|record| record.role),
         approval: Allowed::of_chat(db, &project, &session)?,
+        account: bound_account(db, &project, &session)?,
         works_in: code.works_in,
+        below: code.below,
         own_worktree: code.own_worktree,
         left: code.left,
         places: code.places,

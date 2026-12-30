@@ -312,3 +312,159 @@ fn a_command_in_the_folder_is_named_and_a_shell_is_not() {
     let _ = runs.wait();
     assert_eq!(found.as_deref(), Some("sleep"));
 }
+
+/// The worker goes on in `there` and comes back: its state, unpacked on the old computer.
+fn comes_back(two: &Two, there: &str) -> Place {
+    let mut back = look(Path::new(there), true)
+        .expect("can go")
+        .expect("something");
+    take(&mut back).expect("read");
+    let bundle = bundle(&back, &has(&two.old, &back.known)).expect("bundled");
+    unpack(&two.old, &back, &bundle).expect("arrived");
+    back
+}
+
+/// Everything in a folder and what git says of it.
+fn state_of(folder: &Path) -> Vec<String> {
+    let mut all = vec![
+        run_git(folder, &["log", "-1", "--format=%H %D"]),
+        run_git(folder, &["status", "--porcelain", "--ignored"]),
+    ];
+    let files = run_git(folder, &["ls-files", "-co"]);
+    for name in files.lines() {
+        let text = std::fs::read_to_string(folder.join(name)).ok();
+        all.push(format!("{name}: {text:?}"));
+    }
+    all
+}
+
+#[test]
+fn a_file_git_ignores_is_never_overwritten() {
+    let two = Two::new();
+    let folder = two.work();
+    let (place, here) = two.moved(&folder);
+    let left = Here::left_behind(&place);
+    write(&folder, "notes.local", "only here\n");
+    let there = Path::new(&here.path);
+    write(there, "notes.local", "from the new one\n");
+    run_git(there, &["add", "-f", "notes.local"]);
+    run_git(there, &["commit", "-q", "-m", "Notes"]);
+    let back = comes_back(&two, &here.path);
+    let before = state_of(&folder);
+    let why = bring_to(&left, &back).expect_err("left alone");
+    assert!(why.contains("notes.local"), "{why}");
+    assert_eq!(state_of(&folder), before);
+    let beside = make(&two.old, &back, "Studio PC", true).expect("beside it");
+    assert_eq!(
+        read(&beside.path, "notes.local").as_deref(),
+        Some("from the new one\n")
+    );
+
+    // A file where a folder goes is in the way too.
+    let folder = two.old.parent().expect("parent").join("shop-notes");
+    let path = folder.to_string_lossy().into_owned();
+    run_git(
+        &two.old,
+        &["worktree", "add", "-q", "-b", "fix/notes", &path],
+    );
+    write(&folder, "door.txt", "changed\n");
+    let (place, here) = two.moved(&folder);
+    write(&folder, "target", "a file of the user's\n");
+    let there = Path::new(&here.path);
+    write(there, "target/list.txt", "kept in git\n");
+    run_git(there, &["add", "-f", "target/list.txt"]);
+    run_git(there, &["commit", "-q", "-m", "List"]);
+    let back = comes_back(&two, &here.path);
+    // `target/` ignores only a folder, so this one is seen as a change.
+    assert!(bring_to(&Here::left_behind(&place), &back).is_err());
+    assert_eq!(
+        read(&path, "target").as_deref(),
+        Some("a file of the user's\n")
+    );
+}
+
+#[test]
+fn a_private_file_changed_since_stays_as_it_is() {
+    let two = Two::new();
+    let folder = two.work();
+    run_git(&folder, &["add", "-f", ".env"]);
+    run_git(&folder, &["commit", "-q", "-m", "Settings", ".env"]);
+    let (place, here) = two.moved(&folder);
+    let left = Here::left_behind(&place);
+    write(&folder, ".env", "KEY=mine\n");
+    let there = Path::new(&here.path);
+    write(there, "door.txt", "On the new one\n");
+    let back = comes_back(&two, &here.path);
+    let now = bring_to(&left, &back).expect("goes on");
+    assert_eq!(read(&now.path, ".env").as_deref(), Some("KEY=mine\n"));
+    assert_eq!(
+        read(&now.path, "door.txt").as_deref(),
+        Some("On the new one\n")
+    );
+
+    // Changed on both: this computer's stays, and nothing else moves either.
+    let left = Here::left_behind(&{
+        let mut again = look(&folder, true).expect("can go").expect("something");
+        take(&mut again).expect("read");
+        again
+    });
+    write(there, ".env", "KEY=other\n");
+    run_git(there, &["commit", "-q", "-am", "Other settings"]);
+    let back = comes_back(&two, &here.path);
+    let before = state_of(&folder);
+    let why = bring_to(&left, &back).expect_err("left alone");
+    assert!(why.contains(".env"), "{why}");
+    assert_eq!(state_of(&folder), before);
+}
+
+#[test]
+fn a_folder_that_could_not_be_filled_is_as_before() {
+    let two = Two::new();
+    let folder = two.work();
+    let (place, here) = two.moved(&folder);
+    let left = Here::left_behind(&place);
+    let there = Path::new(&here.path);
+    write(there, "deep/er/new.txt", "added\n");
+    write(there, "door.txt", "other\n");
+    run_git(there, &["rm", "-q", "-f", "staged.txt"]);
+    run_git(there, &["add", "-A"]);
+    run_git(there, &["commit", "-q", "-m", "On the new one"]);
+    let mut back = comes_back(&two, &here.path);
+    // As on a disk where two names are one file: what git reads back is something else.
+    back.tree = place.tree.clone();
+    let before = state_of(&folder);
+    let why = bring_to(&left, &back).expect_err("doesn't fit");
+    assert!(why.contains("don't fit"), "{why}");
+    assert_eq!(state_of(&folder), before);
+    assert!(!folder.join("deep").exists());
+
+    // A new one goes again, with its branch.
+    let beside = |two: &Two| {
+        std::fs::read_dir(two.old.parent().expect("parent"))
+            .expect("folder")
+            .count()
+    };
+    let (folders, branches) = (beside(&two), run_git(&two.old, &["branch", "--list"]));
+    make(&two.old, &back, "Studio PC", true).expect_err("doesn't fit");
+    assert_eq!(beside(&two), folders);
+    assert_eq!(run_git(&two.old, &["branch", "--list"]), branches);
+}
+
+#[test]
+fn commits_that_are_only_here_are_counted() {
+    let two = Two::new();
+    let long_ago = std::time::UNIX_EPOCH;
+    let count = |places: &[Place]| only_here(&two.old, long_ago, places).expect("counted");
+    assert_eq!(count(&[]), 0);
+    write(&two.old, "door.txt", "on main\n");
+    run_git(&two.old, &["commit", "-qam", "On main"]);
+    assert_eq!(count(&[]), 1);
+    // A worktree made from there brings it along.
+    let folder = two.work();
+    let place = look(&folder, true).expect("can go").expect("something");
+    assert_eq!(count(&[place]), 0);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    assert_eq!(only_here(&two.old, later, &[]), Ok(0));
+    run_git(&two.old, &["push", "-q", "origin", "main"]);
+    assert_eq!(count(&[]), 0);
+}

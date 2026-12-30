@@ -11188,5 +11188,19 @@
  "Saved in your pictures, videos and sounds.": "Salvo nas suas imagens, vídeos e sons.",
  "{price} / 1,000 letters": "{price} / 1.000 letras",
  "This goes past today's limit of {limit}.": "Isso ultrapassa o limite de hoje de {limit}.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Não é possível alcançar o computador. Verifique se ele está ligado. Se estiver, ative o Ghostex em Ajustes do Sistema > Privacidade e Segurança > Rede Local."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Não é possível alcançar o computador. Verifique se ele está ligado. Se estiver, ative o Ghostex em Ajustes do Sistema > Privacidade e Segurança > Rede Local.",
+ "Ends: {jobs}": "Termina: {jobs}",
+ "Keep on This Computer": "Manter neste computador",
+ "Let It Move with Its Coordinator": "Deixar mover com o coordenador",
+ "Checking which workers can go…": "Verificando quais workers podem ir…",
+ "Move all workers to the other computer": "Mover todos os workers para o outro computador",
+ "Move all workers to {computer}": "Mover todos os workers para {computer}",
+ "Running workers stop, go on there and are told. Their background commands end.": "Os workers em execução param, continuam lá e são avisados. Os comandos deles em segundo plano terminam.",
+ "Stays here: {why}.": "Fica aqui: {why}.",
+ "That couldn't be saved": "Não foi possível salvar",
+ "The connection was lost. The others follow by themselves once both computers are connected.": "A conexão caiu. Os outros seguem sozinhos assim que os dois computadores estiverem conectados.",
+ "its project isn't there": "o projeto dele não existe lá",
+ "{name} and {count} workers are on {computer} now": "{name} e {count} workers estão em {computer} agora",
+ "{name} and {worker} are on {computer} now": "{name} e {worker} estão em {computer} agora",
+ "{worker} stayed: {why}.": "{worker} ficou: {why}."
 }

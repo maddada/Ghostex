@@ -24,6 +24,8 @@ struct Shop {
     lead: Key,
     worker: Key,
     folder: PathBuf,
+    /// Its history on the old computer.
+    said: PathBuf,
     _hub: tempfile::TempDir,
 }
 
@@ -73,13 +75,18 @@ impl Shop {
             "Painter",
             "2026-12-30T08:00:00.000Z",
         );
+        let said = code.join("painter.jsonl");
+        std::fs::write(&said, "").expect("history");
         DomainRepository::new(&old.db(), old.id())
             .update_session(&params(json!({
                 "projectId": worker.0, "sessionId": worker.1, "cwd": path,
-                "runtimeSettings": { "agentName": "claude", "worktreeSession": marker },
+                "runtimeSettings": {
+                    "agentName": "claude", "worktreeSession": marker, "agentSessionPath": said,
+                },
             })))
             .expect("worktree");
         Self {
+            said,
             old,
             new,
             lead,
@@ -88,6 +95,73 @@ impl Shop {
             _hub: hub,
         }
     }
+
+    /// The project's own folder on the old computer.
+    fn project(&self) -> PathBuf {
+        self.folder.with_file_name("shop")
+    }
+
+    /// The worker works in `cwd`, and Ghostex made no worktree for it.
+    fn works_in(&self, cwd: &Path) {
+        DomainRepository::new(&self.old.db(), self.old.id())
+            .update_session(&params(json!({
+                "projectId": self.worker.0, "sessionId": self.worker.1, "cwd": cwd,
+                "runtimeSettings": { "agentName": "claude", "agentSessionPath": self.said },
+            })))
+            .expect("moved");
+    }
+
+    fn runs(&self, history: &Path, command: &str) {
+        let input = json!({ "command": command });
+        let call = json!([{ "type": "tool_use", "name": "Bash", "input": input }]);
+        self.adds(
+            history,
+            json!({ "type": "assistant", "message": { "content": call } }),
+        );
+    }
+
+    fn adds(&self, history: &Path, line: Value) {
+        use std::io::Write as _;
+        std::fs::create_dir_all(history.parent().expect("parent")).expect("folder");
+        let file = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(history);
+        writeln!(file.expect("history"), "{line}").expect("written");
+    }
+
+    fn look(&self) -> Value {
+        let run = tokio::runtime::Runtime::new().expect("runtime");
+        run.block_on(crew_leaving::look(&self.old.state, self.worker.clone()))
+            .expect("looked")
+    }
+
+    fn stays(&self) -> String {
+        self.look()["stays"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// The folders that go along.
+    fn brings(&self) -> Vec<String> {
+        let look = self.look();
+        assert_eq!(look["stays"], Value::Null);
+        let places = look["code"]["places"].as_array().expect("places");
+        let paths = places.iter().filter_map(|place| place["path"].as_str());
+        paths.map(str::to_string).collect()
+    }
+}
+
+/// The coordinator goes and its worker follows. Answers both there.
+fn both_go(from: &Computer, to: &Computer, lead: &Key, worker: &Key) -> (Key, Key) {
+    let lead = lead_goes(from, to, lead, worker);
+    let parcel = pack_worker(from, to, worker).expect("packed");
+    let there = place(&to.receive(&parcel).expect("received"));
+    let secret = from.let_go(&parcel, &there).expect("key");
+    to.open(&parcel, &secret).expect("open");
+    from.close(&parcel, &there, &[]).expect("closed");
+    (lead, key(&there))
 }
 
 /// The coordinator goes, and `worker` is to follow. Answers its chat there.
@@ -209,19 +283,10 @@ fn a_worker_follows_with_its_worktree_and_is_told() {
 fn it_comes_back_into_the_folder_it_left() {
     let shop = Shop::new();
     let (old, new) = (&shop.old, &shop.new);
-    let go = |from: &Computer, to: &Computer, lead: &Key, worker: &Key| -> (Key, Key) {
-        let lead = lead_goes(from, to, lead, worker);
-        let parcel = pack_worker(from, to, worker).expect("packed");
-        let there = place(&to.receive(&parcel).expect("received"));
-        let secret = from.let_go(&parcel, &there).expect("key");
-        to.open(&parcel, &secret).expect("open");
-        from.close(&parcel, &there, &[]).expect("closed");
-        (lead, key(&there))
-    };
-    let (lead, worker) = go(old, new, &shop.lead, &shop.worker);
+    let (lead, worker) = both_go(old, new, &shop.lead, &shop.worker);
     let folder = PathBuf::from(session(new, &worker)["cwd"].as_str().expect("folder"));
     git(&folder, &["commit", "-qam", "On the new one"]);
-    let (_, back) = go(new, old, &lead, &worker);
+    let (_, back) = both_go(new, old, &lead, &worker);
     assert_ne!(back, shop.worker);
     assert_eq!(session(old, &back)["cwd"], json!(shop.folder));
     assert_eq!(
@@ -284,17 +349,11 @@ fn a_file_changed_after_it_was_packed_keeps_the_key_here() {
 }
 
 #[test]
-fn a_worker_that_changed_the_shared_folder_or_is_marked_stays() {
+fn a_worker_marked_to_stay_stays() {
     let shop = Shop::new();
     let old = &shop.old;
-    let look = |worker: &Key| -> Value {
-        let run = tokio::runtime::Runtime::new().expect("runtime");
-        run.block_on(crew_leaving::look(&old.state, worker.clone()))
-            .expect("looked")
-    };
-    assert_eq!(look(&shop.worker)["stays"], Value::Null);
-    let own = shop.folder.to_string_lossy().into_owned();
-    assert_eq!(look(&shop.worker)["code"]["worksIn"], json!(own));
+    assert_eq!(shop.look()["stays"], Value::Null);
+    assert_eq!(shop.look()["code"]["worksIn"], json!(shop.folder));
     let mut runtime = session(old, &shop.worker)["runtimeSettings"].clone();
     runtime[STAYS_KEY] = json!(true);
     DomainRepository::new(&old.db(), old.id())
@@ -302,9 +361,141 @@ fn a_worker_that_changed_the_shared_folder_or_is_marked_stays() {
             "projectId": shop.worker.0, "sessionId": shop.worker.1, "runtimeSettings": runtime,
         })))
         .expect("marked");
-    let why = look(&shop.worker)["stays"]
-        .as_str()
-        .expect("stays")
-        .to_string();
+    let why = shop.stays();
     assert!(why.contains("marked to stay"), "{why}");
+}
+
+#[test]
+fn a_worktree_only_its_brief_names_goes_along_there_and_back() {
+    let shop = Shop::new();
+    let (old, new) = (&shop.old, &shop.new);
+    shop.works_in(&shop.project());
+    let folder = shop.folder.to_string_lossy().into_owned();
+    let brief = format!("Paint the door in {folder}, and git commit it there");
+    shop.adds(
+        &shop.said,
+        json!({ "type": "user", "message": { "content": brief } }),
+    );
+    // Named and not used: somebody else's, for all anyone knows. The worker hears of it.
+    assert!(shop.brings().is_empty());
+    let left = shop.look()["code"]["left"].to_string();
+    assert!(left.contains("which you only named"), "{left}");
+
+    shop.runs(&shop.said, &format!("cd {folder} && git commit -qam x"));
+    assert_eq!(shop.brings(), [folder.clone()]);
+    let (lead, worker) = both_go(old, new, &shop.lead, &shop.worker);
+    let row = session(new, &worker);
+    let there = row["runtimeSettings"][crew::CAME_WITH_KEY][0].as_str();
+    let there = PathBuf::from(there.expect("its folder"));
+    assert_eq!(git(&there, &["log", "-1", "--format=%s"]), "Not pushed");
+    // Nothing it did there says that this folder is its own.
+    git(&there, &["commit", "-qam", "On the new one"]);
+    let (_, back) = both_go(new, old, &lead, &worker);
+    let row = session(old, &back);
+    assert_eq!(
+        row["runtimeSettings"][crew::CAME_WITH_KEY][0],
+        json!(folder)
+    );
+    let last = git(&shop.folder, &["log", "-1", "--format=%s"]);
+    assert_eq!(last, "On the new one");
+}
+
+#[test]
+fn what_a_helper_agent_changed_goes_along() {
+    let shop = Shop::new();
+    shop.works_in(&shop.project());
+    shop.runs(&shop.said, "ls");
+    assert!(shop.brings().is_empty());
+    let helper = shop
+        .said
+        .with_extension("")
+        .join("subagents/agent-a1.jsonl");
+    let edit = json!([{
+        "type": "tool_use", "name": "Edit",
+        "input": { "file_path": shop.folder.join("door.txt"), "new_string": "x" },
+    }]);
+    shop.adds(
+        &helper,
+        json!({ "type": "assistant", "message": { "content": edit } }),
+    );
+    assert_eq!(shop.brings(), [shop.folder.to_string_lossy()]);
+    // Without its history nobody can tell what is its own.
+    std::fs::remove_file(&shop.said).expect("removed");
+    let why = shop.stays();
+    assert!(why.contains("history"), "{why}");
+}
+
+#[test]
+fn its_work_in_the_folder_others_use_keeps_a_worker_here() {
+    let shop = Shop::new();
+    let project = shop.project();
+    shop.works_in(&project);
+    std::fs::create_dir_all(project.join("src")).expect("folder");
+    std::fs::write(project.join("src/lamp.txt"), "someone's\n").expect("file");
+    assert!(shop.brings().is_empty());
+    let left = shop.look()["code"]["left"].to_string();
+    assert!(left.contains("src/lamp.txt"), "{left}");
+    shop.runs(&shop.said, "cd src && echo x > lamp.txt");
+    let why = shop.stays();
+    assert!(why.contains("src/lamp.txt"), "{why}");
+
+    // A commit there that nobody else has.
+    git(&project, &["add", "-A"]);
+    git(&project, &["commit", "-q", "-m", "Lamp"]);
+    assert!(shop.brings().is_empty());
+    shop.runs(&shop.said, "git add -A && git commit -qm Lamp");
+    let why = shop.stays();
+    assert!(why.contains("aren't pushed"), "{why}");
+    git(&project, &["push", "-q", "origin", "main"]);
+    assert!(shop.brings().is_empty());
+}
+
+#[test]
+fn a_worker_in_a_subfolder_goes_on_in_it() {
+    let shop = Shop::new();
+    // In the project's own folder that is still the folder others use.
+    let apps = shop.project().join("apps");
+    std::fs::create_dir_all(&apps).expect("folder");
+    shop.works_in(&apps);
+    assert!(shop.brings().is_empty());
+
+    let apps = shop.folder.join("apps");
+    std::fs::create_dir_all(&apps).expect("folder");
+    std::fs::write(apps.join("web.txt"), "web\n").expect("file");
+    shop.works_in(&apps);
+    assert_eq!(shop.brings(), [shop.folder.to_string_lossy()]);
+    let (_, worker) = both_go(&shop.old, &shop.new, &shop.lead, &shop.worker);
+    let row = session(&shop.new, &worker);
+    let cwd = PathBuf::from(row["cwd"].as_str().expect("its folder"));
+    assert!(cwd.ends_with("apps"), "{cwd:?}");
+    assert_eq!(
+        std::fs::read_to_string(cwd.join("web.txt")).expect("file"),
+        "web\n"
+    );
+}
+
+#[test]
+fn a_worker_nobody_brought_in_time_does_not_come_later() {
+    let shop = Shop::new();
+    let (old, new) = (&shop.old, &shop.new);
+    let lead = lead_goes(old, new, &shop.lead, &shop.worker);
+    let parcel = pack_worker(old, new, &shop.worker).expect("packed");
+    // While its app is at it, nothing is given up.
+    crew::give_up(&new.db(), &lead).expect("asked");
+    let follows = || crew::follows(&new.db(), &lead, "S1a", &shop.worker).expect("read");
+    assert!(follows());
+    new.db()
+        .execute(
+            "UPDATE metadata SET value = json_set(value, '$.seenMs', 0) \
+             WHERE key LIKE 'coordinatorCrew:%'",
+            [],
+        )
+        .expect("long ago");
+    crew::give_up(&new.db(), &lead).expect("given up");
+    assert!(!follows());
+    let error = new.receive(&parcel).expect_err("too late");
+    assert!(error.message.contains("doesn't wait"), "{error:?}");
+    let heard = new.queued(&lead);
+    let last = heard.last().expect("told");
+    assert!(last.contains("Stayed on S1a"), "{last}");
 }

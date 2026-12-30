@@ -29,7 +29,7 @@ const ASKED_ABOUT: &str = "--max-count=500";
 /// How deep a separate repository inside a folder is looked for.
 const NESTED_DEPTH: usize = 4;
 /// The most names of files the worker is told.
-const NAMED_AT_MOST: usize = 12;
+pub(super) const NAMED_AT_MOST: usize = 12;
 
 /// One folder with work of a worker, as it was at one moment.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,12 +100,21 @@ fn git(folder: &Path, args: &[&str]) -> std::result::Result<String, String> {
 
 /// The same for a command that writes the user's files: with the project's own filters.
 fn git_writes(folder: &Path, args: &[&str]) -> std::result::Result<String, String> {
+    git_writes_named(folder, args, &[])
+}
+
+/// And one that reads which files it is about.
+fn git_writes_named(
+    folder: &Path,
+    args: &[&str],
+    names: &[&str],
+) -> std::result::Result<String, String> {
     let mut all = Vec::new();
     if cfg!(windows) {
         all.extend(["-c", "core.longpaths=true"]);
     }
     all.extend_from_slice(args);
-    run(git_command(folder, &all), args, b"")
+    run(git_command(folder, &all), args, names.join("\0").as_bytes())
 }
 
 fn run(
@@ -145,6 +154,12 @@ fn parts(answer: &str) -> impl Iterator<Item = &str> {
     answer.split('\0').filter(|part| !part.is_empty())
 }
 
+/// The letters and names of a `--name-status -z` answer.
+fn pairs(answer: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut parts = parts(answer);
+    std::iter::from_fn(move || Some((parts.next()?, parts.next()?)))
+}
+
 /// A temporary index beside the real one, gone with this.
 struct Index(PathBuf);
 
@@ -172,6 +187,28 @@ impl Index {
         let mut command = own_git_command(folder, args);
         command.env("GIT_INDEX_FILE", &self.0);
         run(command, args, input)
+    }
+
+    /// Takes the files `names` out: each as `commit` has it, or not at all.
+    fn without(
+        &self,
+        folder: &Path,
+        names: &[&str],
+        commit: &str,
+    ) -> std::result::Result<(), String> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let args = [
+            "--literal-pathspecs",
+            "reset",
+            "-q",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+            commit,
+        ];
+        self.git(folder, &args, names.join("\0").as_bytes())
+            .map(|_| ())
     }
 }
 
@@ -423,19 +460,26 @@ fn tree_now(folder: &Path) -> std::result::Result<String, String> {
     let changed = changed(folder)?;
     let index = Index::copy_of(folder)?;
     index.git(folder, &["add", "-A", "--", ":/"], b"")?;
-    let private = private(&changed);
-    if !private.is_empty() {
-        // Each as the last commit has it, or not at all.
-        let names = private.join("\0");
-        let args = [
-            "--literal-pathspecs",
-            "reset",
-            "-q",
-            "--pathspec-from-file=-",
-            "--pathspec-file-nul",
-        ];
-        index.git(folder, &args, names.as_bytes())?;
-    }
+    index.without(folder, &private(&changed), "HEAD")?;
+    index.git(folder, &["write-tree"], b"")
+}
+
+/// The same for a folder whose index is at `commit` already, compared with that.
+fn tree_since(folder: &Path, commit: &str) -> std::result::Result<String, String> {
+    let index = Index::copy_of(folder)?;
+    index.git(folder, &["add", "-A", "--", ":/"], b"")?;
+    let args = [
+        "diff-index",
+        "--cached",
+        "--no-renames",
+        "--name-status",
+        "-z",
+        commit,
+    ];
+    let changed = index.git(folder, &args, b"")?;
+    let changed = pairs(&changed).map(|(how, name)| (name.to_string(), how != "A"));
+    let changed: Vec<(String, bool)> = changed.collect();
+    index.without(folder, &private(&changed), commit)?;
     index.git(folder, &["write-tree"], b"")
 }
 
@@ -631,36 +675,156 @@ pub(super) fn make(
         // Only where that remote has it already.
         let _ = git(&folder, &["branch", "-q", "--set-upstream-to", upstream]);
     }
-    let head = git(&folder, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-    let mut here = Here {
+    let made = Here {
         path,
         branch,
-        kept: head.clone(),
-        head,
-        tree: tree_now(&folder)?,
+        head: match exists {
+            true => git(project, &["rev-parse", &local])?,
+            false => place.head.clone(),
+        },
         made: true,
         new_branch: !exists,
         ..Here::default()
     };
-    match bring_to(&here, place) {
-        Ok(now) => {
-            here = now;
-            Ok(here)
+    let filled = tree_now(&folder).and_then(|tree| {
+        let kept = made.head.clone();
+        bring_to(
+            &Here {
+                kept,
+                tree,
+                ..made.clone()
+            },
+            place,
+        )
+    });
+    // Or the next try finds its branch open in another folder.
+    filled.inspect_err(|_| take_away(project, &made))
+}
+
+/// What changes in a folder from one commit to another.
+struct Change {
+    before: String,
+    after: String,
+    /// Files only `after` has.
+    added: Vec<String>,
+    /// Files both have, and not the same.
+    other: Vec<String>,
+    /// Files only `before` has.
+    gone: Vec<String>,
+}
+
+impl Change {
+    fn between(folder: &Path, before: &str, after: &str) -> std::result::Result<Self, String> {
+        let mut change = Self {
+            before: before.to_string(),
+            after: after.to_string(),
+            added: Vec::new(),
+            other: Vec::new(),
+            gone: Vec::new(),
+        };
+        let args = [
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--name-status",
+            "-z",
+            before,
+            after,
+        ];
+        for (how, name) in pairs(&git(folder, &args)?) {
+            let names = match how {
+                "A" => &mut change.added,
+                "D" => &mut change.gone,
+                _ => &mut change.other,
+            };
+            names.push(name.to_string());
         }
-        Err(error) => {
-            remove(project, &here);
-            Err(error)
+        Ok(change)
+    }
+
+    /// A file of the user's that this would overwrite.
+    ///
+    /// CDXC:Coordinators 2026-12-30 WHY:
+    /// git refuses to overwrite a file it doesn't know, but not one it ignores: that one was
+    /// replaced without a word (tried with git 2.56.1). A private file isn't compared before.
+    fn in_its_way(&self, folder: &Path) -> std::result::Result<Option<String>, String> {
+        for name in &self.added {
+            // The name itself, and a file where one of its folders goes.
+            for part in Path::new(name).ancestors() {
+                let part = part.to_string_lossy();
+                let there = std::fs::symlink_metadata(folder.join(&*part));
+                let is_its_folder = there.as_ref().is_ok_and(|it| it.is_dir()) && part != *name;
+                let goes = self.gone.iter().any(|gone| **gone == *part);
+                if there.is_ok() && !is_its_folder && !goes {
+                    return Ok(Some(part.into_owned()));
+                }
+            }
         }
+        let changed = changed(folder)?;
+        let is_replaced = |name: &&str| self.other.iter().chain(&self.gone).any(|it| it == name);
+        let private = private(&changed).into_iter().find(is_replaced);
+        Ok(private.map(str::to_string))
+    }
+
+    /// Makes the files of `folder`, which are those of `before`, the ones of `after`.
+    fn write(&self, folder: &Path) -> std::result::Result<(), String> {
+        // The index says what the files are, so git changes only what differs and removes what is
+        // gone.
+        git(folder, &["read-tree", &self.before])?;
+        let _ = git(folder, &["update-index", "-q", "--refresh"]);
+        let args = ["read-tree", "-m", "-u", &self.before, &self.after];
+        git_writes(folder, &args).map(|_| ())
+    }
+
+    /// Takes back what `write` did, however far it came. A file that holds anything else than what it
+    /// wrote was changed by someone meanwhile, and stays.
+    fn take_back(&self, folder: &Path) -> std::result::Result<(), String> {
+        let index = Index::copy_of(folder)?;
+        index.git(folder, &["read-tree", &self.after], b"")?;
+        let _ = index.git(folder, &["update-index", "-q", "--refresh"], b"");
+        let differ = index.git(folder, &["diff-files", "--name-only", "-z"], b"")?;
+        let differ: std::collections::HashSet<&str> = parts(&differ).collect();
+        for name in self
+            .added
+            .iter()
+            .filter(|name| !differ.contains(name.as_str()))
+        {
+            let file = folder.join(name);
+            let gone = std::fs::remove_file(&file);
+            // The folders it was alone in. One with anything else in it stays.
+            let mut above = file.parent().filter(|_| gone.is_ok());
+            while let Some(at) = above.filter(|at| *at != folder && at.starts_with(folder)) {
+                above = std::fs::remove_dir(at).ok().and_then(|()| at.parent());
+            }
+        }
+        let other = self.other.iter().map(String::as_str);
+        let gone = self.gone.iter().map(String::as_str);
+        let written: Vec<&str> = other
+            .filter(|name| !differ.contains(name))
+            .chain(gone.filter(|name| std::fs::symlink_metadata(folder.join(name)).is_err()))
+            .collect();
+        git(folder, &["read-tree", &self.before])?;
+        let args = ["checkout-index", "-f", "-q", "-z", "--stdin"];
+        git_writes_named(folder, &args, &written).map(|_| ())
     }
 }
 
+/// The index of `folder` as its last commit is: what wasn't committed isn't committed.
+fn at_its_commit(folder: &Path) -> std::result::Result<(), String> {
+    git(folder, &["read-tree", "HEAD"])?;
+    let _ = git(folder, &["update-index", "-q", "--refresh"]);
+    Ok(())
+}
+
 /// Brings the folder `here` to the state of `place`, when it is still as `here` says, and answers
-/// what it is then. Nothing else in it is overwritten: git refuses that.
+/// what it is then. A file of its own that would be overwritten, or anything that goes wrong, is an
+/// error, and the folder is as it was.
 pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, String> {
     let folder = PathBuf::from(&here.path);
+    let name = name_of(&folder);
     let head = git(&folder, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     if git(&folder, &["symbolic-ref", "-q", "--short", "HEAD"])? != here.branch {
-        return Err(format!("{} is on another branch there", name_of(&folder)));
+        return Err(format!("{name} is on another branch there"));
     }
     let tree = tree_now(&folder)?;
     let mut now = Here {
@@ -673,34 +837,45 @@ pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, 
         return Ok(now);
     }
     if head != here.head || tree != here.tree {
-        return Err(format!("{} was changed there", name_of(&folder)));
+        return Err(format!("{name} was changed there"));
     }
-    let [before, after] = [&here.kept, &place.kept].map(|kept| format!("{kept}^{{tree}}"));
-    // The index says what the files are, so git changes only what differs and removes what is gone.
-    git(&folder, &["read-tree", &before])?;
-    let _ = git(&folder, &["update-index", "-q", "--refresh"]);
-    let written = git_writes(&folder, &["read-tree", "-m", "-u", &before, &after])
-        .and_then(|_| git(&folder, &["add", "-A", "--", ":/"]))
-        .and_then(|_| git(&folder, &["write-tree"]));
-    match written {
+    let change = Change::between(&folder, &here.kept, &place.kept)?;
+    if let Some(file) = change.in_its_way(&folder)? {
+        return Err(format!("{name} has a {file} of its own there"));
+    }
+    let brought = change.write(&folder).and_then(|()| {
         // Two names that differ only in capitals are one file on a Mac and on Windows.
-        Ok(tree) if tree != place.tree => {
-            Err("its files don't fit this computer's disk".to_string())
+        if tree_since(&folder, &place.kept)? != place.tree {
+            return Err("its files don't fit this computer's disk".to_string());
         }
-        Ok(_) => git(
-            &folder,
-            &["update-ref", "-m", "Moved by Ghostex", "HEAD", &place.head],
-        ),
-        Err(error) => Err(error),
+        let args = [
+            "update-ref",
+            "-m",
+            "Moved by Ghostex",
+            "HEAD",
+            &place.head,
+            &head,
+        ];
+        git(&folder, &args)?;
+        at_its_commit(&folder)?;
+        tree_now(&folder)
+    });
+    match brought {
+        Ok(tree) => {
+            now.tree = tree;
+            Ok(now)
+        }
+        Err(error) => {
+            let back = change
+                .take_back(&folder)
+                .and_then(|()| git(&folder, &["update-ref", "HEAD", &head]))
+                .and_then(|_| at_its_commit(&folder));
+            Err(match back {
+                Ok(()) => error,
+                Err(why) => format!("{error}, and {name} couldn't be put back: {why}"),
+            })
+        }
     }
-    .inspect_err(|_| {
-        let _ = git(&folder, &["read-tree", "HEAD"]);
-    })?;
-    // What wasn't committed isn't committed here either.
-    git(&folder, &["read-tree", "HEAD"])?;
-    let _ = git(&folder, &["update-index", "-q", "--refresh"]);
-    now.tree = tree_now(&folder)?;
-    Ok(now)
 }
 
 /// Programs that only stand in a folder and do nothing to it.
@@ -779,9 +954,13 @@ pub(super) fn remove(repository: &Path, here: &Here) {
     let untouched = here.made
         && git(folder, &["rev-parse", "HEAD"]).as_deref() == Ok(here.head.as_str())
         && tree_now(folder).as_deref() == Ok(here.tree.as_str());
-    if !untouched {
-        return;
+    if untouched {
+        take_away(repository, here);
     }
+}
+
+/// Removes the worktree `here` and the branch made for it.
+fn take_away(repository: &Path, here: &Here) {
     let removed = git_writes(
         repository,
         &["worktree", "remove", "--force", "--", &here.path],
@@ -824,6 +1003,33 @@ pub(super) fn other_branches<'a>(
         .take(NAMED_AT_MOST)
         .cloned()
         .collect()
+}
+
+/// The checkout `folder` is in, by its real path.
+pub(super) fn root(folder: &Path) -> Option<PathBuf> {
+    let root = git(folder, &["rev-parse", "--show-toplevel"]).ok()?;
+    std::fs::canonicalize(root).ok()
+}
+
+pub(super) fn branch_of(folder: &Path) -> Option<String> {
+    git(folder, &["symbolic-ref", "-q", "--short", "HEAD"]).ok()
+}
+
+/// How many commits were made on what is checked out in `folder` since `began` that no remote has
+/// and none of `places` brings along.
+pub(super) fn only_here(
+    folder: &Path,
+    began: std::time::SystemTime,
+    places: &[Place],
+) -> std::result::Result<usize, String> {
+    let began = began.duration_since(std::time::UNIX_EPOCH);
+    let since = format!("--max-age={}", began.map_or(0, |at| at.as_secs()));
+    let along: Vec<String> = places.iter().map(|place| place.head.clone()).collect();
+    let along = has(folder, &along);
+    let mut args = vec!["rev-list", "--count", &since, "HEAD", "--not", "--remotes"];
+    args.extend(along.iter().map(String::as_str));
+    let count = git(folder, &args)?;
+    count.parse().map_err(|_| format!("git answered {count}"))
 }
 
 /// Whether `folder` is a checkout of the same repository as the project at `project`.

@@ -11189,5 +11189,19 @@
  "Saved in your pictures, videos and sounds.": "Zapisano w Twoich obrazach, wideo i dźwiękach.",
  "{price} / 1,000 letters": "{price} / 1000 znaków",
  "This goes past today's limit of {limit}.": "To przekroczy dzisiejszy limit {limit}.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Nie można połączyć się z komputerem. Sprawdź, czy jest włączony. Jeśli tak, włącz Ghostex w Ustawieniach systemowych > Prywatność i ochrona > Sieć lokalna."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Nie można połączyć się z komputerem. Sprawdź, czy jest włączony. Jeśli tak, włącz Ghostex w Ustawieniach systemowych > Prywatność i ochrona > Sieć lokalna.",
+ "Ends: {jobs}": "Zakończy się: {jobs}",
+ "Keep on This Computer": "Zostaw na tym komputerze",
+ "Let It Move with Its Coordinator": "Pozwól przenieść się z koordynatorem",
+ "Checking which workers can go…": "Sprawdzanie, którzy pracownicy mogą się przenieść…",
+ "Move all workers to the other computer": "Przenieś wszystkich pracowników na drugi komputer",
+ "Move all workers to {computer}": "Przenieś wszystkich pracowników na komputer {computer}",
+ "Running workers stop, go on there and are told. Their background commands end.": "Działający pracownicy zatrzymują się, kontynuują tam pracę i są o tym informowani. Ich polecenia w tle się kończą.",
+ "Stays here: {why}.": "Zostaje tutaj: {why}.",
+ "That couldn't be saved": "Nie udało się tego zapisać",
+ "The connection was lost. The others follow by themselves once both computers are connected.": "Połączenie zostało przerwane. Pozostali dołączą sami, gdy oba komputery będą połączone.",
+ "its project isn't there": "nie ma tam jego projektu",
+ "{name} and {count} workers are on {computer} now": "{name} i pracownicy ({count}) działają teraz na komputerze {computer}",
+ "{name} and {worker} are on {computer} now": "{name} i {worker} działają teraz na komputerze {computer}",
+ "{worker} stayed: {why}.": "{worker} zostaje: {why}."
 }

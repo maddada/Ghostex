@@ -146,6 +146,7 @@ fn why_not(db: &Connection, path: &str, named: Vec<Key>) -> Result<Option<Domain
             if let Some(reason) = super::crew::waits_for_them(db, key)? {
                 return Ok(Some(refuse(reason)));
             }
+            super::crew::give_up(db, key)?;
         }
     }
     // Almost always there is none.

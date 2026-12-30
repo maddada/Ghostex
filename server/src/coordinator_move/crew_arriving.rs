@@ -123,8 +123,19 @@ fn comes_as(load: &Load, folders: &[Here], coordinator: &Key) -> As {
             asked.insert(param.to_string(), json!(true));
         }
     }
+    if let Some(account) = &load.account {
+        asked.insert("account".into(), json!(account.id));
+        asked.insert("accountUserNamed".into(), json!(true));
+    }
+    if !folders.is_empty() {
+        let folders: Vec<&str> = folders.iter().map(|here| here.path.as_str()).collect();
+        runtime.insert(crew::CAME_WITH_KEY.to_string(), json!(folders));
+    }
     if let Some(here) = folders.iter().find(|here| here.there == load.works_in) {
-        asked.insert("cwd".into(), json!(here.path));
+        let below = Path::new(&here.path).join(&load.below);
+        let cwd = Some(below).filter(|below| !load.below.is_empty() && below.is_dir());
+        let cwd = cwd.unwrap_or_else(|| PathBuf::from(&here.path));
+        asked.insert("cwd".into(), json!(cwd));
         if load.own_worktree {
             runtime.insert(
                 crate::worktree_sessions::WORKTREE_SESSION_RUNTIME_KEY.to_string(),
@@ -166,8 +177,19 @@ pub(super) fn there(
     let allowed: Allowed = serde_json::from_value(look["approval"].clone()).unwrap_or_default();
     let load = Load {
         chat,
+        account: serde_json::from_value(look["account"].clone()).map_err(internal)?,
         ..Load::default()
     };
+    if let Some(account) = load
+        .account
+        .as_ref()
+        .filter(|account| !account.is_ready(db))
+    {
+        return refused(format!(
+            "it is bound to the account {}, which isn't signed in on {called}",
+            account.name
+        ));
+    }
     let as_it_is = comes_as(&load, &[], &Key::default());
     if let Err(error) = arriving::plan(db, server_id, project_id, &load.chat, &as_it_is, allowed) {
         return refused(error.message);
@@ -246,7 +268,15 @@ pub(super) fn receive(
         line: &parcel.line,
         from: &from,
     };
+    let worker = (from.project_id.clone(), from.session_id.clone());
     let row = durable::write(&db, |step| {
+        if ledger::find(step, &parcel.move_id)?.is_none() {
+            let coordinator = coordinator_of(&led_here(step, &from)?);
+            // Its coordinator went on without it (crew.rs `give_up`).
+            if !crew::follows(step, &coordinator, &from.server_id, &worker)? {
+                return Err(refuse("its coordinator doesn't wait for it any more"));
+            }
+        }
         ledger::receive(step, &incoming, |db| {
             let id = DomainRepository::new(db, server_id).keep_session_id(project_id, chat)?;
             Ok((project_id.to_string(), id))

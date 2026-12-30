@@ -11189,5 +11189,19 @@
  "Saved in your pictures, videos and sounds.": "Resimlerinize, videolarınıza ve seslerinize kaydedildi.",
  "{price} / 1,000 letters": "{price} / 1.000 harf",
  "This goes past today's limit of {limit}.": "Bu, bugünün {limit} sınırını aşar.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Bilgisayara ulaşılamıyor. Açık olduğunu kontrol edin. Açıksa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ içinde Ghostex'i açın."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Bilgisayara ulaşılamıyor. Açık olduğunu kontrol edin. Açıksa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ içinde Ghostex'i açın.",
+ "Ends: {jobs}": "Sona erecek: {jobs}",
+ "Keep on This Computer": "Bu Bilgisayarda Tut",
+ "Let It Move with Its Coordinator": "Koordinatörüyle Taşınmasına İzin Ver",
+ "Checking which workers can go…": "Hangi çalışanların gidebileceğine bakılıyor…",
+ "Move all workers to the other computer": "Tüm çalışanları diğer bilgisayara taşı",
+ "Move all workers to {computer}": "Tüm çalışanları {computer} bilgisayarına taşı",
+ "Running workers stop, go on there and are told. Their background commands end.": "Çalışmakta olanlar durur, orada devam eder ve bundan haberdar edilir. Arka plan komutları sona erer.",
+ "Stays here: {why}.": "Burada kalıyor: {why}.",
+ "That couldn't be saved": "Bu kaydedilemedi",
+ "The connection was lost. The others follow by themselves once both computers are connected.": "Bağlantı koptu. İki bilgisayar da bağlandığında diğerleri kendiliğinden gelir.",
+ "its project isn't there": "projesi orada yok",
+ "{name} and {count} workers are on {computer} now": "{name} ve {count} çalışan artık {computer} üzerinde",
+ "{name} and {worker} are on {computer} now": "{name} ve {worker} artık {computer} üzerinde",
+ "{worker} stayed: {why}.": "{worker} kaldı: {why}."
 }

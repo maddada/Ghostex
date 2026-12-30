@@ -11187,5 +11187,19 @@
  "Saved in your pictures, videos and sounds.": "Disimpan di gambar, video, dan suara Anda.",
  "{price} / 1,000 letters": "{price} / 1.000 huruf",
  "This goes past today's limit of {limit}.": "Ini melewati batas hari ini sebesar {limit}.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Komputer tidak terjangkau. Pastikan komputer itu menyala. Jika sudah, aktifkan Ghostex di Pengaturan Sistem > Privasi & Keamanan > Jaringan Lokal."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Komputer tidak terjangkau. Pastikan komputer itu menyala. Jika sudah, aktifkan Ghostex di Pengaturan Sistem > Privasi & Keamanan > Jaringan Lokal.",
+ "Ends: {jobs}": "Berakhir: {jobs}",
+ "Keep on This Computer": "Tetap di Komputer Ini",
+ "Let It Move with Its Coordinator": "Biarkan Pindah Bersama Koordinatornya",
+ "Checking which workers can go…": "Memeriksa worker mana yang bisa ikut…",
+ "Move all workers to the other computer": "Pindahkan semua worker ke komputer lain",
+ "Move all workers to {computer}": "Pindahkan semua worker ke {computer}",
+ "Running workers stop, go on there and are told. Their background commands end.": "Worker yang berjalan berhenti, lanjut di sana, dan diberi tahu. Perintah latar belakangnya berakhir.",
+ "Stays here: {why}.": "Tetap di sini: {why}.",
+ "That couldn't be saved": "Itu tidak dapat disimpan",
+ "The connection was lost. The others follow by themselves once both computers are connected.": "Koneksi terputus. Yang lain menyusul sendiri setelah kedua komputer terhubung.",
+ "its project isn't there": "proyeknya tidak ada di sana",
+ "{name} and {count} workers are on {computer} now": "{name} dan {count} worker sekarang ada di {computer}",
+ "{name} and {worker} are on {computer} now": "{name} dan {worker} sekarang ada di {computer}",
+ "{worker} stayed: {why}.": "{worker} tetap di tempat: {why}."
 }
