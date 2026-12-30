@@ -288,13 +288,16 @@ pub(super) fn remote_screen_sections(
     let enabled = tab.remote_screen_switch(ENABLED, cx);
     // Always there, also when a search finds a row that hides while this is off.
     let mut main = RowSpec::new(SCREEN_SWITCH).description(SCREEN_SWITCH_INFO);
+    // Beside the title: somebody can start or stop at any time, and a line of its own would push
+    // the page each time.
     if let Some(line) = in_use_line(tab).filter(|_| enabled) {
-        main = main.hint(on_screen(line));
+        main = main.readout(on_screen(line));
     }
     let mut main_rows = vec![switch_row(tab, t, ENABLED, main, cx)];
     // Which rows there are and how high they get comes with the answer, and what stood under them
     // would move.
     let known = tab.remote_screen.status.is_some() || tab.remote_screen.answered;
+    let known = known && tab.remote_screen_mic.stands();
     if tab.rpc_available(cx) && !tab.stands("screen", known) {
         return devices_section(t, "", None, None, main_rows)
             .into_iter()
