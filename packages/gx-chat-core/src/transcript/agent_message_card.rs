@@ -765,6 +765,7 @@ mod pill_logo_tests {
 #[cfg(test)]
 mod wait_reason_tests {
     use super::dress_received;
+    use super::MAYBE_NOT_RECEIVED;
     use serde_json::json;
 
     #[test]
