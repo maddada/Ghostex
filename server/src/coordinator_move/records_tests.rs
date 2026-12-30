@@ -96,6 +96,14 @@ fn a_whole_one(db: &Connection, key: &Key) {
             json!({ "changes": [] }),
         ),
         (
+            format!("coordinatorStepLines/pending/v1/{}/{}", key.0, key.1),
+            json!({ "rows": [{ "kind": "result", "of": "W1", "title": "The door", "text": "It is green.", "at": 9 }] }),
+        ),
+        (
+            format!("coordinatorStepLines/shown/v1/{}/{}", key.0, key.1),
+            json!({ "lines": [{ "at": 5, "text": "**The wall:** done.", "of": [["W2", 4]] }] }),
+        ),
+        (
             format!("coordinatorUnlinkedPages:{}:{}", key.0, key.1),
             json!([]),
         ),
@@ -193,6 +201,46 @@ fn a_coordinator_is_the_same_on_the_other_computer() {
     sent.write(&new, &key).expect("written again");
     assert_eq!(Records::read(&new, &key).expect("read"), records);
     assert_eq!(Records::read(&old, &chat("G1")).expect("read"), records);
+}
+
+#[test]
+fn a_line_that_waits_is_written_where_its_coordinator_went() {
+    let (old, new) = (database(), database());
+    let (here, there) = (chat("G1"), ("P9".to_string(), "G9".to_string()));
+    let has_it = |db: &Connection, key: &Key| {
+        let lines = own("coordinatorStepLines/shown/v1/", '/').key(key);
+        let lines = metadata(db, &lines).expect("lines").unwrap_or_default();
+        lines.contains("**The door:** It is green.")
+    };
+    a_whole_one(&old, &here);
+    old.execute(
+        "INSERT INTO coordinator_moves (moveId, side, state, projectId, sessionId, createdAt, \
+         updatedAt) VALUES ('M1', 'old', 'packed', ?1, ?2, '', '')",
+        params![here.0, here.1],
+    )
+    .expect("a move");
+
+    // On its way it stays as it was packed, or the old computer wouldn't let it go.
+    let packed = Records::read(&old, &here).expect("read");
+    coordinators::write_due_lines(&old);
+    assert_eq!(Records::read(&old, &here).expect("read"), packed);
+
+    coordinators::insert_coordinator(&new, &there.0, &there.1, "", "").expect("row");
+    packed.write(&new, &there).expect("written");
+    coordinators::write_due_lines(&new);
+    assert!(
+        has_it(&new, &there),
+        "it waited for a chat that isn't there"
+    );
+    let waiting = own("coordinatorStepLines/pending/v1/", '/').key(&there);
+    assert_eq!(metadata(&new, &waiting).expect("waiting"), None);
+
+    // Taken back, it goes on here.
+    assert!(!has_it(&old, &here));
+    old.execute("UPDATE coordinator_moves SET state = 'takenBack'", [])
+        .expect("taken back");
+    coordinators::write_due_lines(&old);
+    assert!(has_it(&old, &here));
 }
 
 #[test]

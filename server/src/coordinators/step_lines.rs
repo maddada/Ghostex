@@ -109,11 +109,7 @@ fn write_pending(
             .map_err(sql_error)?;
         return Ok(());
     }
-    write_metadata(
-        db,
-        &pending_key(key),
-        &json!({ "projectId": key.0, "sessionId": key.1, "rows": rows }),
-    )
+    write_metadata(db, &pending_key(key), &json!({ "rows": rows }))
 }
 
 fn at_ms(at: &str) -> Option<i64> {
@@ -337,8 +333,16 @@ pub(crate) fn write_due_lines(db: &Connection) {
     let Ok(waiting) = waiting(db) else {
         return;
     };
+    // The old computer lets a coordinator go only while it is as it was packed (coordinator_move/),
+    // so its lines wait and are written where it goes.
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return;
+    };
     let now = now_ms();
     for (key, rows) in waiting {
+        if on_their_way.contains(&key) {
+            continue;
+        }
         if next_line(&rows, &read_shown(db, &key), now).is_none() {
             continue;
         }
@@ -389,22 +393,24 @@ fn without_delivered(db: &Connection, key: &SessionKey, mut rows: Vec<Pending>) 
 
 fn waiting(db: &Connection) -> Result<Vec<(SessionKey, Vec<Pending>)>, DomainStateError> {
     let mut statement = db
-        .prepare_cached("SELECT value FROM metadata WHERE key >= ?1 AND key < ?2")
+        .prepare_cached("SELECT key, value FROM metadata WHERE key >= ?1 AND key < ?2")
         .map_err(sql_error)?;
     let rows = statement
         .query_map(params![PENDING_PREFIX, PENDING_END], |row| {
-            row.get::<_, String>(0)
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(sql_error)?;
     Ok(rows
         .flatten()
-        .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter_map(|value| {
-            let key = (
-                value["projectId"].as_str()?.to_string(),
-                value["sessionId"].as_str()?.to_string(),
-            );
-            Some((key, list(&value, "rows")))
+        .filter_map(|(key, text)| {
+            // Whose they are says the key alone: the row can come from another computer, where the
+            // coordinator had another chat (coordinator_move/records.rs).
+            let (project, session) = key.strip_prefix(PENDING_PREFIX)?.split_once('/')?;
+            let value: Value = serde_json::from_str(&text).ok()?;
+            Some((
+                (project.to_string(), session.to_string()),
+                list(&value, "rows"),
+            ))
         })
         .collect())
 }
