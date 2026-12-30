@@ -57,28 +57,66 @@ fn start(work: impl FnOnce(PathBuf, u64) + Send + 'static) {
 /// Gives the card the keyboard. With `once` it is asked for one time: where the focus follows the
 /// mouse, the app under it has it back at once, and would lose it again and again.
 pub(crate) fn take(once: bool) {
-    take_for(CARD_TITLE.to_string(), once);
+    start(move |directory, request| {
+        take_for(
+            &directory,
+            request,
+            CARD_TITLE,
+            if once { 1 } else { TRIES },
+        );
+    });
 }
 
-/// `take` for the window with this title.
-pub(crate) fn take_for(title: String, once: bool) {
+/// Gives the window of an area picture the keyboard, and the mouse that rests over it.
+pub(crate) fn take_for_area(title: String) {
     start(move |directory, request| {
-        for _ in 0..if once { 1 } else { TRIES } {
-            let front = active(&directory);
-            if !is_last(request) || matches!(&front, Some((front, _)) if *front == title) {
-                return;
-            }
-            // A click on one of the pen's pictures of the screens gave it to that.
-            if let Some((_, address)) = front.filter(|(title, _)| {
-                !TITLES.contains(&title.as_str()) && !title.starts_with(AREA_TITLE)
-            }) && let Ok(mut before) = BEFORE.lock()
-            {
-                *before = Some(address);
-            }
-            focus(&directory, &format!("title:^({title})$"));
-            std::thread::sleep(BETWEEN);
-        }
+        take_for(&directory, request, &title, TRIES);
+        look_under_mouse(&directory, request);
     });
+}
+
+fn take_for(directory: &PathBuf, request: u64, title: &str, tries: u32) {
+    for _ in 0..tries {
+        let front = active(directory);
+        if !is_last(request) || matches!(&front, Some((front, _)) if front == title) {
+            return;
+        }
+        // A click on one of the pen's pictures of the screens gave it to that.
+        if let Some((_, address)) = front.filter(|(title, _)| {
+            !TITLES.contains(&title.as_str()) && !title.starts_with(AREA_TITLE)
+        }) && let Ok(mut before) = BEFORE.lock()
+        {
+            *before = Some(address);
+        }
+        focus(directory, &format!("title:^({title})$"));
+        std::thread::sleep(BETWEEN);
+    }
+}
+
+/// Has Hyprland look anew which window is under the mouse.
+///
+/// CDXC:GhostexCapture 2026-12-30 WHY:
+/// Hyprland looks only when the mouse moves. A window that opened under a mouse at rest, on the other monitor first, was not the one a press went to: that went to the window behind the area picture, which got the keyboard and came to the front, and Escape did nothing. Hyprland's request to move the mouse makes it look, also to where the mouse is. More than once, because the window takes a moment to its place, and not while the mouse moves.
+fn look_under_mouse(directory: &PathBuf, request: u64) {
+    let mouse = || send_request(directory, "cursorpos").ok();
+    let mut before = mouse();
+    for wait in [150, 350, 500] {
+        std::thread::sleep(Duration::from_millis(wait));
+        let now = mouse();
+        if !is_last(request) {
+            return;
+        }
+        if now == before
+            && let Some((x, y)) = now.as_deref().and_then(|now| now.trim().split_once(','))
+            && let (Ok(x), Ok(y)) = (x.trim().parse::<i32>(), y.trim().parse::<i32>())
+        {
+            let lua = format!("eval hl.dispatch(hl.dsp.cursor.move({{ x = {x}, y = {y} }}))");
+            if !send_request(directory, &lua).is_ok_and(|answer| answer.trim() == "ok") {
+                let _ = send_request(directory, &format!("dispatch movecursor {x} {y}"));
+            }
+        }
+        before = now;
+    }
 }
 
 /// Unless the user is somewhere else by now.

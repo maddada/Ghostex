@@ -415,14 +415,16 @@ fn opened_on_another_monitor(native: u32, frame: Bounds<Pixels>, in_use: i64) ->
     }
     let (from, to) = (Counted::on(&window.monitor, &x11)?, Counted::on(to, &x11)?);
     let shown = shown_client(&window.client)?;
-    Some(opened_at(from.opens(frame, &to), shown, &from))
+    // Or it took the place in the X server for one on that monitor, and shows it past the edge.
+    let shifted = alike(from.shows(frame), shown);
+    Some(shifted || opened_at(from.opens(frame, &to), shown, &from))
 }
 
 /// The monitors by name as last read, for the main thread, which waits for no answer about them.
 static KNOWN: Mutex<Vec<(String, Counted)>> = Mutex::new(Vec::new());
 static WATCHERS: Mutex<Vec<UnboundedSender<()>>> = Mutex::new(Vec::new());
 
-/// A message each time a monitor came, went or moved, for the X server too.
+/// Messages each time a monitor came, went or moved: at once and twice within two seconds.
 pub(crate) fn watch_monitors() -> UnboundedReceiver<()> {
     let (sender, receiver) = futures::channel::mpsc::unbounded();
     let mut watchers = WATCHERS.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -431,22 +433,29 @@ pub(crate) fn watch_monitors() -> UnboundedReceiver<()> {
 }
 
 /// Reads the monitors for `known_screen`, `screen_of` and `pointer`: at the start and whenever Hyprland
-/// says they changed. Read again a little later: the X server learns of a new monitor after that.
+/// says they changed. Read again a little later: the X server learns of a new monitor after that, and
+/// Hyprland may move a window off a monitor that is gone once more, after the app placed it.
 pub(crate) fn read_monitors_now_and_later() {
     let _ = std::thread::Builder::new()
         .name("hyprland-monitors".into())
         .spawn(|| {
+            let mut changed = false;
             for wait in [0, 300, 1500] {
                 std::thread::sleep(Duration::from_millis(wait));
-                read_monitors();
+                changed |= read_monitors();
+                if changed {
+                    let mut watchers = WATCHERS.lock().unwrap_or_else(|poison| poison.into_inner());
+                    watchers.retain(|watcher| watcher.unbounded_send(()).is_ok());
+                }
             }
         });
 }
 
-pub(crate) fn read_monitors() {
+/// Whether they changed.
+pub(crate) fn read_monitors() -> bool {
     let x11 = monitors();
     let Some(known) = ask_hyprland("j/monitors") else {
-        return;
+        return false;
     };
     let read: Vec<_> = known
         .as_array()
@@ -460,13 +469,9 @@ pub(crate) fn read_monitors() {
         })
         .collect();
     let mut known = KNOWN.lock().unwrap_or_else(|poison| poison.into_inner());
-    if *known == read {
-        return;
-    }
+    let changed = *known != read;
     *known = read;
-    drop(known);
-    let mut watchers = WATCHERS.lock().unwrap_or_else(|poison| poison.into_inner());
-    watchers.retain(|watcher| watcher.unbounded_send(()).is_ok());
+    changed
 }
 
 /// The monitor `name`: the X server's pixels in one of Hyprland's units there, which is the scale

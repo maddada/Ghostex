@@ -95,7 +95,7 @@ impl AreaSession {
         };
         self.keyboard = Some((native, before));
         platform::show_window(native, true);
-        crate::linux_hyprland::keyboard::take_for(area_title(index), false);
+        crate::linux_hyprland::keyboard::take_for_area(area_title(index));
     }
 }
 
