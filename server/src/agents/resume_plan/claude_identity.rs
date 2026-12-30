@@ -1,10 +1,24 @@
 use std::path::PathBuf;
 
+use serde_json::Value;
+
 use crate::agent_hooks::read_claude_hook_surface_records;
 use crate::resume_lookup::expand_home;
 
 fn written_transcript(path: Option<&str>) -> Option<PathBuf> {
     path.map(expand_home).filter(|path| path.is_file())
+}
+
+/// When the pane's earlier conversations were set aside, in seconds: Start fresh writes a number
+/// (session_chat_send_failure.rs), a chat that changes its agent a date (joined_chat/switch.rs).
+///
+/// CDXC:SessionIdentity 2026-12-31 WHY:
+/// Only the number was read. A chat that went from Claude to another Claude agent and was reloaded before its first message opened the first agent's conversation again, instead of the new one's.
+pub(super) fn set_aside_seconds(at: &Value) -> Option<f64> {
+    at.as_f64().or_else(|| {
+        let at = chrono::DateTime::parse_from_rfc3339(at.as_str()?).ok()?;
+        Some(at.timestamp_millis() as f64 / 1000.0)
+    })
 }
 
 /// CDXC:SessionIdentity 2026-09-24 WHY:
@@ -68,4 +82,22 @@ pub(super) fn written_claude_identity(
         Some(replacement.agent_session_id.clone()),
         replacement.agent_session_path.clone(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::set_aside_seconds;
+
+    #[test]
+    fn both_ways_to_write_the_time_are_read() {
+        assert_eq!(set_aside_seconds(&json!(1798753308.5)), Some(1798753308.5));
+        assert_eq!(
+            set_aside_seconds(&json!("1970-01-01T00:01:00.500123456+00:00")),
+            Some(60.5)
+        );
+        assert_eq!(set_aside_seconds(&json!("soon")), None);
+        assert_eq!(set_aside_seconds(&json!(null)), None);
+    }
 }
