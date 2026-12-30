@@ -619,8 +619,11 @@ pub(super) async fn route_sessions_http(
                 // seconds per session (server/session_repair_gate.rs). Every write gxserver makes
                 // itself (a CLI action, a rename, a new session) is in the rows already, so a
                 // caller that changes a session and then lists sees its change at once.
+                // A repair that can't write (a full disk, a held lock) leaves the rows as they
+                // are; it never fails the list.
                 let sessions_changed =
-                    run_due_repair_passes(&state, db, repository, &sessions, "list-sessions")?;
+                    run_due_repair_passes(&state, db, repository, &sessions, "list-sessions")
+                        .unwrap_or(false);
                 let mut sessions = if sessions_changed {
                     list_sessions(project_id.as_deref())?
                 } else {
@@ -1050,7 +1053,8 @@ pub(super) async fn route_sessions_http(
                                 &sessions,
                                 "read-presentation-snapshot",
                                 clean_before,
-                            )?;
+                            )
+                            .unwrap_or(false);
                             if let Some(holds) = holds {
                                 if !sessions_changed
                                     && crate::presentation::read_presentation_revision(db)? == holds
@@ -1142,7 +1146,8 @@ pub(super) async fn route_sessions_http(
                                 &sessions,
                                 "read-presentation-snapshot",
                                 clean_before,
-                            )?;
+                            )
+                            .unwrap_or(false);
                             let prefetched = (!sessions_changed
                                 && db.total_changes() == total_changes_before)
                                 .then_some((
@@ -1187,7 +1192,8 @@ pub(super) async fn route_sessions_http(
                     repository,
                     &sessions,
                     "read-presentation-snapshot",
-                )?;
+                )
+                .unwrap_or(false);
                 let has_pending_rename =
                     sessions_only && sessions_have_pending_rename(&sessions);
                 if sessions_only

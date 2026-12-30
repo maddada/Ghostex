@@ -392,9 +392,9 @@ impl Drop for EndRun {
 ///
 /// CDXC:StateSync 2026-12-31 WHY:
 /// The repairs write. On a computer whose disk is full, or whose database another process holds,
-/// every write waits, so a list that repaired its rows first waited up to 10 seconds and then
-/// failed, while reading the same rows takes milliseconds. The app's own socket already repairs
-/// beside its snapshot (ws.rs `presentation-subscribe`).
+/// every write waits. With the write lock held, a phone's pushed list sent nothing in 13 seconds
+/// (0.65 s otherwise, 3,000 sessions), while a chat read still took 3 ms. The app's own socket
+/// already repairs beside its snapshot (ws.rs `presentation-subscribe`).
 pub(crate) fn repair_rows_beside(
     state: &Arc<AppState>,
     reason: &'static str,
