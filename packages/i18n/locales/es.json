@@ -13072,5 +13072,7 @@
  "{step} took too long and was stopped.": "{step} tardó demasiado y se detuvo.",
  "{step}: couldn't run {command}: {error}": "{step}: no se pudo ejecutar {command}: {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "Te lo dejó a ti: el supervisor no respondió a tiempo (quizá esté en su límite o falle), así que nada lo aprobó.",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Te lo dejó a ti: los ajustes del Piloto automático cambiaron antes de que el supervisor respondiera, así que nada lo aprobó."
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Te lo dejó a ti: los ajustes del Piloto automático cambiaron antes de que el supervisor respondiera, así que nada lo aprobó.",
+ "Coordinator control panel": "Panel de control del coordinador",
+ "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off.": "Muestra el botón Panel de control en los chats de coordinador para consultar y editar las reglas y el playbook de un coordinador en la interfaz. Los coordinadores y sus reglas guardadas siguen funcionando cuando está desactivado."
 }

@@ -13077,5 +13077,7 @@
  "{step} took too long and was stopped.": "{step} 耗时太久，已被停止。",
  "{step}: couldn't run {command}: {error}": "{step}：无法运行 {command}：{error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "已留给你处理：监督者没有及时回复（可能已达上限或出现故障），因此未获批准。",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "已留给你处理：监督者回复之前自动驾驶的设置已更改，因此未获批准。"
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "已留给你处理：监督者回复之前自动驾驶的设置已更改，因此未获批准。",
+ "Coordinator control panel": "协调器控制面板",
+ "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off.": "在协调器聊天中显示“控制面板”按钮，以便在界面中查看和编辑协调器的规则与行动手册。关闭后，协调器及其已保存的规则仍照常运行。"
 }

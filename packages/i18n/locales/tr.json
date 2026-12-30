@@ -13072,5 +13072,7 @@
  "{step} took too long and was stopped.": "{step} çok uzun sürdü ve durduruldu.",
  "{step}: couldn't run {command}: {error}": "{step}: {command} çalıştırılamadı: {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "Size bırakıldı: süpervizör zamanında yanıt vermedi (sınırına ulaşmış veya hata veriyor olabilir), bu yüzden hiçbir şey onaylamadı.",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Size bırakıldı: Otomatik pilot ayarları süpervizör yanıt vermeden değişti, bu yüzden hiçbir şey onaylamadı."
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Size bırakıldı: Otomatik pilot ayarları süpervizör yanıt vermeden değişti, bu yüzden hiçbir şey onaylamadı.",
+ "Coordinator control panel": "Koordinatör kontrol paneli",
+ "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off.": "Koordinatör sohbetlerinde bir koordinatörün kurallarını ve el kitabını arayüzden incelemek ve düzenlemek için Kontrol paneli düğmesini gösterir. Kapalıyken koordinatörler ve kayıtlı kuralları çalışmaya devam eder."
 }

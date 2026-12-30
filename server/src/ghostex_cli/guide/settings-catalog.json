@@ -15426,6 +15426,17 @@
       "agentWritable": false
     },
     {
+      "key": "coordinatorControlPanel",
+      "title": "Coordinator control panel",
+      "subtitle": "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "botsHidden",
       "title": "Hide Bots",
       "subtitle": "Stop offering Bots, the sidebar mode with one row per Hermes profile. Hidden by default; offered only where the Hermes CLI is installed.",
@@ -15729,6 +15740,18 @@
       "key": "chatToolCallLines",
       "title": "Tool call lines",
       "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Beta",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
+      "key": "coordinatorControlPanelEnabled",
+      "title": "Coordinator control panel",
+      "subtitle": "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

@@ -13074,5 +13074,7 @@
  "{step} took too long and was stopped.": "{step}: это заняло слишком много времени и было остановлено.",
  "{step}: couldn't run {command}: {error}": "{step}: не удалось запустить {command}: {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "Оставлено вам: супервайзер не ответил вовремя (возможно, исчерпан его лимит или произошла ошибка), поэтому ничего не подтверждено.",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Оставлено вам: настройки Автопилота изменились до ответа супервайзера, поэтому ничего не подтверждено."
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Оставлено вам: настройки Автопилота изменились до ответа супервайзера, поэтому ничего не подтверждено.",
+ "Coordinator control panel": "Панель управления координатора",
+ "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off.": "Показывать кнопку «Панель управления» в чатах координаторов, чтобы просматривать и редактировать правила и сценарий координатора в интерфейсе. Когда опция выключена, координаторы и их сохранённые правила продолжают работать как обычно."
 }

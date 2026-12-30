@@ -13070,5 +13070,7 @@
  "{step} took too long and was stopped.": "{step} memakan waktu terlalu lama dan dihentikan.",
  "{step}: couldn't run {command}: {error}": "{step}: tidak dapat menjalankan {command}: {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "Diserahkan kepada Anda: supervisor tidak menjawab tepat waktu (mungkin batasnya tercapai atau sedang gagal), jadi tidak ada yang menyetujuinya.",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Diserahkan kepada Anda: pengaturan Autopilot berubah sebelum supervisor menjawab, jadi tidak ada yang menyetujuinya."
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Diserahkan kepada Anda: pengaturan Autopilot berubah sebelum supervisor menjawab, jadi tidak ada yang menyetujuinya.",
+ "Coordinator control panel": "Panel kontrol koordinator",
+ "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off.": "Tampilkan tombol Panel kontrol di chat koordinator untuk melihat dan mengedit aturan serta playbook koordinator di UI. Koordinator dan aturan tersimpannya tetap berjalan saat ini nonaktif."
 }

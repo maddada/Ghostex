@@ -13070,5 +13070,7 @@
  "{step} took too long and was stopped.": "{step}: Das hat zu lange gedauert und wurde gestoppt.",
  "{step}: couldn't run {command}: {error}": "{step}: {command} konnte nicht ausgeführt werden: {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "Ihnen überlassen: Der Supervisor hat nicht rechtzeitig geantwortet (vielleicht ist sein Limit erreicht oder er hat einen Fehler), daher wurde nichts freigegeben.",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Ihnen überlassen: Die Einstellungen von Autopilot haben sich geändert, bevor der Supervisor geantwortet hat, daher wurde nichts freigegeben."
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Ihnen überlassen: Die Einstellungen von Autopilot haben sich geändert, bevor der Supervisor geantwortet hat, daher wurde nichts freigegeben.",
+ "Coordinator control panel": "Koordinator-Steuerungspanel",
+ "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off.": "Zeigt in Koordinator-Chats die Schaltfläche „Steuerungspanel“, um Regeln und Playbook eines Koordinators in der Oberfläche einzusehen und zu bearbeiten. Koordinatoren und ihre gespeicherten Regeln funktionieren auch im ausgeschalteten Zustand weiter."
 }

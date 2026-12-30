@@ -13075,5 +13075,7 @@
  "{step} took too long and was stopped.": "{step} に時間がかかりすぎたため、停止しました。",
  "{step}: couldn't run {command}: {error}": "{step}: {command} を実行できませんでした: {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "あなたに任せました: スーパーバイザーが時間内に応答しなかったため (上限に達しているか、失敗している可能性があります)、承認されていません。",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "あなたに任せました: スーパーバイザーが応答する前にオートパイロットの設定が変わったため、承認されていません。"
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "あなたに任せました: スーパーバイザーが応答する前にオートパイロットの設定が変わったため、承認されていません。",
+ "Coordinator control panel": "コーディネーターのコントロールパネル",
+ "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off.": "コーディネーターのチャットにコントロールパネルボタンを表示し、UI 上でルールやプレイブックを確認・編集できるようにします。オフにしてもコーディネーターと保存済みのルールはそのまま動作します。"
 }
