@@ -860,12 +860,10 @@ impl GhostexGpuiApp {
             }),
             cx,
         );
-        self.dispatch_gpui_workspace_action_toast(
+        self.dispatch_gpui_sidebar_toast(
             "warning",
-            "Switched back to Ghostex's sidebar",
-            &format!(
-                "{title} didn't respond in time, so Ghostex switched back to its own sidebar."
-            ),
+            &ghostex_i18n::tr_args("{name} didn't respond", &[("name", &title)]),
+            ghostex_i18n::tr("Ghostex's own sidebar is back."),
             cx,
         );
         cx.notify();
