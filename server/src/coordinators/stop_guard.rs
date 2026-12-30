@@ -430,7 +430,7 @@ pub(super) fn asked_for_answer(messages: &[SessionChatMessage]) -> bool {
 }
 
 /// What a coordinator is told when it left the user's message without an answer.
-fn still_waits_note(words: &str) -> String {
+pub(super) fn still_waits_note(words: &str) -> String {
     use ghostex_gx_chat_core::transcript::internal_wake::{STILL_WAITS_END, STILL_WAITS_OPEN};
     // On one line: the chat knows this note by having no blank line in it.
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");

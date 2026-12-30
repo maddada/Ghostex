@@ -1580,3 +1580,42 @@ pub fn coordinator_drift_delivery(
         changed,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_that_joins_the_users_turn_does_not_make_it_a_wake() {
+        let wake = |entries: &[(&str, &str)]| {
+            let rows: Vec<SessionChatMessage> = entries
+                .iter()
+                .enumerate()
+                .map(|(at, (role, text))| {
+                    serde_json::from_value(json!({
+                        "id": format!("row{at}"), "role": role, "source": "transcript",
+                        "timestamp": at as i64 * 1_000, "byteOffset": at * 100,
+                        "blocks": [{"type": "text", "text": text}],
+                    }))
+                    .expect("row")
+                })
+                .collect();
+            turn_was_an_internal_wake(&rows, &Value::Null)
+        };
+        let asked = ("user", "How far is the lake page?");
+        let answer = ("assistant", "The lake page is half done.");
+        let report = ("user", "Ghostex thread report: finished its turn.");
+        assert!(!wake(&[asked, answer]));
+        assert!(!wake(&[asked, report, answer]), "the user's own answer");
+        assert!(wake(&[asked, answer, report, answer]));
+
+        // Sent back to answer, its words are for the user.
+        let note = super::super::stop_guard::still_waits_note(asked.1);
+        assert!(!wake(&[
+            asked,
+            ("assistant", "ok"),
+            ("user", &note),
+            answer
+        ]));
+    }
+}
