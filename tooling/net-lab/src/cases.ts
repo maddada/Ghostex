@@ -3,7 +3,7 @@ import type { Lab, Route } from './lab';
 import type { Phone } from './phone';
 
 export type Measures = Record<string, number | null>;
-export type Outcome = { times: Measures; roundTrips?: number; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number } };
+export type Outcome = { times: Measures; roundTrips?: number; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number; returned?: number } };
 type Case = { title: string; route: Route; run(lab: Lab, phone: Phone, sent: string[]): Promise<Measures> };
 
 /** After this long a person has given up; a run says so with null. */
@@ -263,14 +263,14 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     await Bun.sleep(1500);
     const arrived = lab.computer.received().map(({ text }) => sent.findIndex((one) => text.includes(one))).filter((at) => at >= 0);
     phone.tell('state');
-    const { failures } = await phone.event('state', 10);
+    const { failures, chat } = await phone.event('state', 10);
     if (failures.length > 0) throw new Error(`The app's screens failed: ${failures[0]}`);
     // The folder of a phone that waited in vain is kept.
     done = !Object.values(times).includes(null);
     return {
       times,
       sentBytes: up - before.sent, receivedBytes: down - before.received, packets: packets - before.packets,
-      messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size },
+      messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: sent.filter((one) => String(chat?.box ?? '').includes(one)).length },
     };
   } finally {
     await phone.stop();

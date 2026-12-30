@@ -3,7 +3,7 @@
  * each thing was there. Commands come as lines of JSON on stdin, what happened goes out the same way. Every time is
  * this computer's own clock, also while the app is told that hours have passed.
  */
-import { failures, loadApp, setAppState, startApp } from './app';
+import { failures, loadApp, setAppState, startApp, traceChatBox } from './app';
 import { navigation } from './navigation';
 import { GhostexNative, lab, prepareNative, startNative } from './native';
 
@@ -127,6 +127,7 @@ const commands: Record<string, (args: any) => unknown> = {
     app.useTerminalStore.getState().openChatTab(machine, chat);
     navigation.navigate('Terminal', { sessionKey: app.attachSessionKey(machine.id, chat.sessionId), machineId: machine.id, title: chat.title });
     const { host } = app.acquireRustChatHost({ machine, projectId: chat.projectId, sessionId: chat.sessionId });
+    if (open?.host !== host) traceChatBox(host);
     open = { chat, host, marker: marker ?? null };
     host.subscribe(lookAtChat);
     lookAtChat();
@@ -154,7 +155,7 @@ const commands: Record<string, (args: any) => unknown> = {
     say('state', {
       machine, routes: navigation.getState().routes.map((route: any) => route.name), failures,
       list: { fromCache: inventory()?.fromCache, error: inventory()?.lastError, sessions: inventory()?.summary?.sessions?.length },
-      chat: chat && { status: chat.status, items: chat.items.length, error: chat.error, last: chat.items.slice(-3).map((item: any) => item.message ?? item), core: app.wasmCoreBridge.phase },
+      chat: chat && { status: chat.status, box: open!.host.composer?.state?.text,  items: chat.items.length, error: chat.error, last: chat.items.slice(-3).map((item: any) => item.message ?? item), core: app.wasmCoreBridge.phase },
     });
   },
 };

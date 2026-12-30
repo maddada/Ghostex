@@ -36,6 +36,37 @@ g.WebSocket = class extends WebSocket {
   }
 };
 
+/** For whoever reads phone.log: every request to a gxserver, when it left and how it ended. */
+const trace = (words: string) => console.error(`${Math.round(performance.timeOrigin + performance.now())} ${words}`);
+const realFetch = g.fetch;
+g.fetch = async (input: unknown, options?: RequestInit) => {
+  const method = /\/api\/(\w+)/.exec(String(input))?.[1];
+  if (method === undefined) return realFetch(input, options);
+  const from = performance.now();
+  trace(`${method} leaves`);
+  try {
+    const answer: Response = await realFetch(input, options);
+    trace(`${method} answered ${answer.status} after ${Math.round(performance.now() - from)} ms`);
+    return answer;
+  } catch (error) {
+    trace(`${method} failed after ${Math.round(performance.now() - from)} ms: ${error instanceof Error ? error.message.slice(0, 80) : error}`);
+    throw error;
+  }
+};
+
+/** Also there: what moves a message between the chat box and the conversation. */
+export function traceChatBox(host: any): void {
+  const box = host.composer;
+  for (const name of ['submitted', 'failed', 'received']) {
+    const real = box?.[name];
+    if (typeof real !== 'function') continue;
+    box[name] = (...args: unknown[]) => {
+      trace(`chat box: ${name} ${JSON.stringify(args).slice(0, 300)}`);
+      return real.apply(box, args);
+    };
+  }
+}
+
 // ---------------------------------------------------------------- the app in front or behind
 
 type StateListener = (state: string) => void;

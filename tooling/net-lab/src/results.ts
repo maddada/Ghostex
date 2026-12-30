@@ -37,8 +37,8 @@ export function rows(results: Results): Row[] {
 function problems(results: Results): string[] {
   return results.runs.flatMap((run) => {
     if ('error' in run) return [`- Case ${run.case}, run ${run.run}: ${run.error.split('\n')[0]}`];
-    const { sent, arrived, twice, inOrder } = run.messages;
-    return sent === arrived && twice === 0 && inOrder ? [] : [`- Case ${run.case}, run ${run.run}: ${sent} messages sent, ${arrived} arrived, ${twice} twice, ${inOrder ? 'in order' : 'OUT OF ORDER'}`];
+    const { sent, arrived, twice, inOrder, returned = 0 } = run.messages;
+    return sent === arrived && twice === 0 && inOrder ? [] : [`- Case ${run.case}, run ${run.run}: ${sent} messages sent, ${arrived} arrived, ${twice} twice, ${inOrder ? 'in order' : 'OUT OF ORDER'}${returned > 0 ? `; ${returned} went back into the chat box unsent` : ''}`];
   });
 }
 
