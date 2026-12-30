@@ -286,6 +286,12 @@ pub(crate) fn source_code_server_runtime_availability(
     if target.component_platform().is_none() && source_code_server_resolve_repo_root().is_ok() {
         return SourceCodeServerRuntimeAvailability::Available;
     }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    if matches!(&target.endpoint, SourceCodeServerRuntimeEndpoint::Local) {
+        return SourceCodeServerRuntimeAvailability::Failed(
+            SourceCodeServerRuntimeFailure::IntelMacUnsupported,
+        );
+    }
     let store = match source_code_server_component_store(Some(target)) {
         Ok(Some(store)) => store,
         Ok(None) => {
