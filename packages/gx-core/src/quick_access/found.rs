@@ -160,7 +160,8 @@ impl QuickAccessController {
         parse_history_id(history_id)
             .and_then(|session| {
                 let names = self.search.names.get(&machine_of(&session))?;
-                Some(names.chat(&session)?.title.text.clone())
+                let chat = names.chat(&session.project_id, &session.session_id)?;
+                Some(chat.title.text.clone())
             })
             .unwrap_or_default()
     }
