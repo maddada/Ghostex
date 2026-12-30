@@ -111,10 +111,8 @@ impl NativeChatView {
         };
         let label = ring["label"].as_str().unwrap_or_default();
         // Signed out, the reading is old news: the line says only that sending won't work.
-        let tooltip = match values["accountSignInNote"].as_str() {
-            Some(note) => format!("Switch account\n{note}"),
-            None => format!("Switch account\n{label}"),
-        };
+        let detail = values["accountSignInNote"].as_str().unwrap_or(label);
+        let tooltip = format!("Switch account\n{detail}");
         let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
         let measured = bounds.clone();
         Some(
@@ -129,7 +127,7 @@ impl NativeChatView {
                 .items_center()
                 .justify_center()
                 .role(gpui::Role::Button)
-                .aria_label(format!("Switch account, {label}"))
+                .aria_label(format!("Switch account, {detail}"))
                 .chat_cursor_pointer()
                 .when(self.chat_menu_is_open(TRIGGER), |item| {
                     item.bg(appearance.border)
@@ -150,10 +148,19 @@ impl NativeChatView {
                         .absolute()
                         .inset(px(0.0)),
                 )
-                .on_click(cx.listener(move |chat, _, window, cx| {
-                    chat.menu_side = Some(MenuSide::Left);
-                    chat.show_account_panel_at(TRIGGER, bounds.get(), window, cx);
-                }))
+                .on_click(
+                    cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
+                        chat.menu_from_pill = !event.is_keyboard();
+                        chat.show_account_panel_at(
+                            TRIGGER,
+                            bounds.get(),
+                            Some(MenuSide::Left),
+                            window,
+                            cx,
+                        );
+                        chat.menu_from_pill = false;
+                    }),
+                )
                 .into_any_element(),
         )
     }

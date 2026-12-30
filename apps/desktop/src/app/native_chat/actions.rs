@@ -688,7 +688,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) {
         let at = gpui::Bounds::new(position, gpui::size(gpui::px(0.0), gpui::px(0.0)));
-        self.show_account_panel_at(SWITCH_ACCOUNT_TRIGGER, at, window, cx);
+        self.show_account_panel_at(SWITCH_ACCOUNT_TRIGGER, at, None, window, cx);
     }
 
     /// The panel beside `at`, the button it belongs to: a second click on `trigger` closes it.
@@ -696,6 +696,7 @@ impl NativeChatView {
         &mut self,
         trigger: &'static str,
         at: gpui::Bounds<gpui::Pixels>,
+        side: Option<super::option_menu::MenuSide>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -703,6 +704,7 @@ impl NativeChatView {
             if self.chat_menu_toggled_shut(trigger, cx) {
                 return;
             }
+            self.menu_side = side;
             self.show_chat_menu(
                 vec![json!({"accounts":self.snapshot["accountPanel"]})],
                 at,
