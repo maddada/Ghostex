@@ -78,7 +78,7 @@ impl Default for Setup {
                 .to_vec(),
             spaces: spaces(&["shop", "site"]),
             order: Vec::new(),
-            collections: json!({ "collections": [] }),
+            collections: json!({ "collections": {}, "order": [] }),
         }
     }
 }
@@ -256,9 +256,12 @@ fn a_bot_in_a_folder_of_projects_is_in_the_folders_space() {
     in_work["spaces"][WORK]["memberCollectionIds"] = json!(["c1"]);
     let setup = Setup {
         spaces: in_work,
-        collections: json!({ "collections": [
-            { "collectionId": "c1", "title": "Folder", "projectIds": ["site", "ada"], "color": "#3f8fc7" },
-        ] }),
+        collections: json!({
+            "collections": {
+                "c1": { "collectionId": "c1", "title": "Folder", "projectIds": ["site", "ada"], "color": "#3f8fc7" },
+            },
+            "order": ["c1"],
+        }),
         ..Setup::default()
     };
     assert_eq!(setup.drawn(HOME_SPACE_ID), ["bo"]);
