@@ -153,7 +153,8 @@ pub(crate) fn in_flight_page_actions(chat_machine_id: &str, cx: &App) -> Vec<Val
 
 #[cfg(not(ghostex_web))]
 fn action_closes_page(action: &PendingAction, page_id: &str, machine_id: Option<&str>) -> bool {
-    if action.failure.is_some() {
+    // One that shows a failure and is still tried keeps its answers in the queue.
+    if action.failure.is_some() && !action.still_tried {
         return false;
     }
     let closes = matches!(
@@ -1519,6 +1520,8 @@ mod tests {
             attempts: 0,
             failure: failure.map(str::to_string),
             waits: None,
+            still_tried: false,
+            draft: None,
         }
     }
 
