@@ -526,36 +526,41 @@ fn remove_part(
                     .flex_basis(px(260.0))
                     .child(detail(t, line, true)),
             )
-            .child(row_button(
-                t,
-                SharedString::from(format!("outside-app-{id}-keep")),
-                "Keep",
-                false,
-                busy,
-                None,
-                |tab: &mut RemoteTab, _, cx| {
-                    tab.outside_apps.confirming = None;
-                    cx.notify();
-                },
-                cx,
-            ))
-            .child(compact_button(
-                &t.p,
-                SharedString::from(format!("outside-app-{id}-remove-yes")),
-                "Remove",
-                None,
-                Look::Destructive,
-                32.0,
-                14.0,
-                None,
-                busy,
-                None,
-                move |tab: &mut RemoteTab, _, cx| {
-                    let params = json!({ "op": "remove", "appId": app });
-                    tab.change_outside_apps(&app, params, cx);
-                },
-                cx,
-            )),
+            // Together, so a long line never parts them.
+            .child(
+                h_flex()
+                    .gap(px(8.0))
+                    .child(row_button(
+                        t,
+                        SharedString::from(format!("outside-app-{id}-keep")),
+                        "Keep",
+                        false,
+                        busy,
+                        None,
+                        |tab: &mut RemoteTab, _, cx| {
+                            tab.outside_apps.confirming = None;
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(compact_button(
+                        &t.p,
+                        SharedString::from(format!("outside-app-{id}-remove-yes")),
+                        "Remove",
+                        None,
+                        Look::Destructive,
+                        32.0,
+                        14.0,
+                        None,
+                        busy,
+                        None,
+                        move |tab: &mut RemoteTab, _, cx| {
+                            let params = json!({ "op": "remove", "appId": app });
+                            tab.change_outside_apps(&app, params, cx);
+                        },
+                        cx,
+                    )),
+            ),
     )
 }
 
