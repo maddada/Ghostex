@@ -318,6 +318,8 @@ fn read(base: &Value, fingerprint: Option<&str>, wait_ms: u64, flags: &Flags) ->
         params["fingerprint"] = json!(fingerprint);
         params["waitMs"] = json!(wait_ms);
         flags.insert_text("timeout", &(wait_ms + LONG_POLL_MARGIN_MS).to_string());
+    } else if wait_ms > 0 {
+        flags.insert_text("timeout", &(wait_ms + LONG_POLL_MARGIN_MS).to_string());
     }
     let chat = call_gxserver_rpc("/api/readSessionChat", &params, &flags)?;
     if chat.get("ok") == Some(&json!(false)) {

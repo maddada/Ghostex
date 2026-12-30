@@ -422,6 +422,9 @@ fn session_on_another_computer_hint(args: &[String]) -> Option<String> {
     let local = super::rpc::resolve_local_gxserver_target().ok()?;
     let this_server_id = super::rpc::local_gxserver_server_id();
     let computers = connected_computers(&local);
+    // Bound each error-hint probe so an offline/busy computer never enters the 5-minute busy retry.
+    let mut probe_flags = Flags::default();
+    probe_flags.insert_text("timeout", "3000");
     let (found, named) = locate_session_elsewhere(
         reference,
         this_server_id.as_deref(),
@@ -435,7 +438,7 @@ fn session_on_another_computer_hint(args: &[String]) -> Option<String> {
                 &target,
                 "/api/findSessions",
                 &json!({ "selector": routing_id }),
-                &Flags::default(),
+                &probe_flags,
             )
             .ok()
         },
@@ -450,7 +453,7 @@ fn locate_session_elsewhere<'a>(
     reference: &str,
     this_server_id: Option<&str>,
     computers: &'a [ConnectedComputer],
-    find: impl Fn(Option<&str>, &str) -> Option<Value>,
+    find: impl Fn(Option<&str>, &str) -> Option<Value> + Sync,
 ) -> Option<(Vec<(&'a ConnectedComputer, Option<String>)>, String)> {
     let mut parts = reference.split(':');
     let (server_id, project_id, session_id) = (parts.next()?, parts.next()?, parts.next()?);
@@ -485,14 +488,28 @@ fn locate_session_elsewhere<'a>(
     if session_in(find(None, &routing_id)) != Some(None) {
         return None;
     }
-    let found: Vec<_> = computers
+    let eligible: Vec<&'a ConnectedComputer> = computers
         .iter()
         .filter(|computer| computer.agent_access && computer.waiting.is_none())
-        .filter_map(|computer| {
-            let title = session_in(find(Some(&computer.server_id), &routing_id))??;
-            Some((computer, Some(title).filter(|title| !title.is_empty())))
-        })
         .collect();
+    let found: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = eligible
+            .into_iter()
+            .map(|computer| {
+                let routing_id = routing_id.as_str();
+                let find = &find;
+                scope.spawn(move || (computer, find(Some(&computer.server_id), routing_id)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| {
+                let (computer, answer) = handle.join().ok()?;
+                let title = session_in(answer)??;
+                Some((computer, Some(title).filter(|title| !title.is_empty())))
+            })
+            .collect()
+    });
     if found.is_empty() {
         return None;
     }

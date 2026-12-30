@@ -252,8 +252,17 @@ impl Worker {
                 return leave;
             }
         }
+        /// How often a remote presentation socket sends a WebSocket ping (matches
+        /// `packages/gx-chat-client/src/native.rs` `CDXC:RemoteMachines 2026-12-06 DECISION`).
+        const REMOTE_PING_EVERY: Duration = Duration::from_secs(15);
+        /// How long a remote presentation socket may receive no byte before it counts as lost.
+        const REMOTE_SILENT_AFTER: Duration = Duration::from_secs(45);
+
         let ack_timeout = subscribe_ack_timeout(&self.config.machine);
-        let mut ack_deadline = Some(Instant::now() + ack_timeout);
+        let is_remote = !matches!(self.config.machine, ghostex_gx_core::MachineId::Local);
+        let started_at = Instant::now();
+        let mut ack_deadline = Some(started_at + ack_timeout);
+        let mut next_ping_at = is_remote.then(|| started_at + REMOTE_PING_EVERY);
         // When the read loop last got a whole message, for `subscribe_ack_overdue`.
         let mut last_message_at = None;
         let mut inflater = compress.then(socket::FrameInflater::new);
@@ -299,6 +308,21 @@ impl Worker {
                     ClientDiagnostic::SubscribeNotAcknowledged,
                 ));
                 return Leave::Lost("the daemon did not acknowledge the subscribe".to_string());
+            }
+            if is_remote {
+                let last_byte = socket.get_ref().last_byte_at.unwrap_or(started_at);
+                if now.saturating_duration_since(last_byte) >= REMOTE_SILENT_AFTER {
+                    return Leave::Lost("the remote event stream went silent".to_string());
+                }
+                if next_ping_at.is_some_and(|due| now >= due) {
+                    if let Err(error) = socket
+                        .send(Message::Ping(Default::default()))
+                        .and_then(|()| socket.flush())
+                    {
+                        return Leave::Lost(format!("could not ping the event stream: {error}"));
+                    }
+                    next_ping_at = Some(now + REMOTE_PING_EVERY);
+                }
             }
             let message = socket.read();
             if message.is_ok() {
@@ -363,10 +387,19 @@ impl Worker {
                             }
                             deadline
                         });
-                        let next_deadline = match (resubscribes.forced_due_at, ack_due) {
-                            (Some(a), Some(b)) => Some(a.min(b)),
-                            (a, b) => a.or(b),
-                        };
+                        let silent_due = is_remote.then(|| {
+                            socket.get_ref().last_byte_at.unwrap_or(started_at)
+                                + REMOTE_SILENT_AFTER
+                        });
+                        let next_deadline = [
+                            resubscribes.forced_due_at,
+                            ack_due,
+                            next_ping_at,
+                            silent_due,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .min();
                         let timeout =
                             next_deadline.map(|due| due.saturating_duration_since(Instant::now()));
                         if let Err(error) = waker.wait_readable(socket.get_ref().stream(), timeout)

@@ -268,11 +268,12 @@ pub fn run(hello: Hello, quit: mpsc::Receiver<()>) -> Result<(), String> {
     if super::omarchy::detected() {
         return super::omarchy::run(hello, quit);
     }
-    let snapshot = client::fetch(&hello);
+    let mut last_snapshot = client::fetch(&hello);
+    let mut last_ink = ink();
     let tray = GhostexTray {
         hello: hello.clone(),
-        snapshot,
-        ink: ink(),
+        snapshot: last_snapshot.clone(),
+        ink: last_ink,
         confirm: confirm_program(),
     };
     let handle = tray
@@ -287,12 +288,14 @@ pub fn run(hello: Hello, quit: mpsc::Receiver<()>) -> Result<(), String> {
             }
         }
         let snapshot = client::fetch(&hello);
-        let ink = ink();
-        handle.update(|tray| {
-            if tray.snapshot != snapshot || tray.ink != ink {
+        let current_ink = ink();
+        if snapshot != last_snapshot || current_ink != last_ink {
+            last_snapshot = snapshot.clone();
+            last_ink = current_ink;
+            handle.update(|tray| {
                 tray.snapshot = snapshot;
-                tray.ink = ink;
-            }
-        });
+                tray.ink = current_ink;
+            });
+        }
     }
 }

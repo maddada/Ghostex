@@ -214,49 +214,117 @@ pub fn is_skipped_search_directory(name: &str, relative: &str) -> bool {
 }
 
 /// The preview of one match in `line` (bytes `start..end`), cut to a readable length.
+/// Slices only a bounded UTF-8 window around `start..end` so minified single-line files never
+/// decode or char-count the entire line per match.
 fn preview(line: &[u8], start: usize, end: usize) -> (String, String, String) {
-    let before_text = String::from_utf8_lossy(&line[..start]);
-    let before_trimmed = before_text.trim_start();
-    let before_chars = before_trimmed.chars().count();
-    let before = if before_chars > PREVIEW_BEFORE {
-        let skip = before_chars - PREVIEW_BEFORE;
-        format!("…{}", before_trimmed.chars().skip(skip).collect::<String>())
+    let before_bytes = &line[..start];
+    let first_non_ws = before_bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(before_bytes.len());
+    let trimmed_before = &before_bytes[first_non_ws..];
+    let before_window = (PREVIEW_BEFORE + 1) * 4;
+    let before = if trimmed_before.len() > before_window {
+        let mut cut = trimmed_before.len() - before_window;
+        while cut < trimmed_before.len() && (trimmed_before[cut] & 0b1100_0000) == 0b1000_0000 {
+            cut += 1;
+        }
+        let slice = String::from_utf8_lossy(&trimmed_before[cut..]);
+        let chars: Vec<char> = slice.chars().collect();
+        let tail: String = if chars.len() > PREVIEW_BEFORE {
+            chars[chars.len() - PREVIEW_BEFORE..].iter().collect()
+        } else {
+            chars.into_iter().collect()
+        };
+        format!("…{tail}")
     } else {
-        before_trimmed.to_string()
+        let before_text = String::from_utf8_lossy(trimmed_before);
+        let before_trimmed = before_text.trim_start();
+        let before_chars = before_trimmed.chars().count();
+        if before_chars > PREVIEW_BEFORE {
+            let skip = before_chars - PREVIEW_BEFORE;
+            format!("…{}", before_trimmed.chars().skip(skip).collect::<String>())
+        } else {
+            before_trimmed.to_string()
+        }
     };
-    let matched_text = String::from_utf8_lossy(&line[start..end]);
-    let matched = if matched_text.chars().count() > PREVIEW_MATCH {
-        format!(
-            "{}…",
-            matched_text.chars().take(PREVIEW_MATCH).collect::<String>()
-        )
+
+    let match_bytes = &line[start..end];
+    let match_window = (PREVIEW_MATCH + 1) * 4;
+    let matched = if match_bytes.len() > match_window {
+        let mut cut = match_window;
+        while cut > 0 && (match_bytes[cut] & 0b1100_0000) == 0b1000_0000 {
+            cut -= 1;
+        }
+        let slice = String::from_utf8_lossy(&match_bytes[..cut]);
+        format!("{}…", slice.chars().take(PREVIEW_MATCH).collect::<String>())
     } else {
-        matched_text.into_owned()
+        let matched_text = String::from_utf8_lossy(match_bytes);
+        if matched_text.chars().count() > PREVIEW_MATCH {
+            format!(
+                "{}…",
+                matched_text.chars().take(PREVIEW_MATCH).collect::<String>()
+            )
+        } else {
+            matched_text.into_owned()
+        }
     };
-    let after_text = String::from_utf8_lossy(&line[end..]);
-    let after = if after_text.chars().count() > PREVIEW_AFTER {
-        format!(
-            "{}…",
-            after_text.chars().take(PREVIEW_AFTER).collect::<String>()
-        )
+
+    let after_bytes = &line[end..];
+    let after_window = (PREVIEW_AFTER + 1) * 4;
+    let after = if after_bytes.len() > after_window {
+        let mut cut = after_window;
+        while cut > 0 && (after_bytes[cut] & 0b1100_0000) == 0b1000_0000 {
+            cut -= 1;
+        }
+        let slice = String::from_utf8_lossy(&after_bytes[..cut]);
+        let took: String = slice.chars().take(PREVIEW_AFTER).collect();
+        if slice.chars().count() > PREVIEW_AFTER || cut < after_bytes.len() {
+            format!("{}…", took)
+        } else {
+            took
+        }
     } else {
-        after_text.into_owned()
+        let after_text = String::from_utf8_lossy(after_bytes);
+        if after_text.chars().count() > PREVIEW_AFTER {
+            format!(
+                "{}…",
+                after_text.chars().take(PREVIEW_AFTER).collect::<String>()
+            )
+        } else {
+            after_text.into_owned()
+        }
     };
     (before, matched, after.trim_end().to_string())
 }
 
 /// Every match of `matcher` in `bytes`, line by line. `None` for a binary file.
 pub fn search_bytes(bytes: &[u8], matcher: &Regex) -> Option<Vec<LineMatch>> {
+    search_bytes_bounded(bytes, matcher, None, usize::MAX)
+}
+
+fn search_bytes_bounded(
+    bytes: &[u8],
+    matcher: &Regex,
+    cancel: Option<&AtomicBool>,
+    limit: usize,
+) -> Option<Vec<LineMatch>> {
     if bytes[..bytes.len().min(BINARY_PROBE)].contains(&0) {
         return None;
     }
     let mut matches = Vec::new();
-    if !matcher.is_match(bytes) {
+    if limit == 0 || !matcher.is_match(bytes) {
         return Some(matches);
     }
     for (line_number, raw_line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) || matches.len() >= limit {
+            break;
+        }
         let line = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
         for found in matcher.find_iter(line) {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                break;
+            }
             if found.start() == found.end() {
                 continue;
             }
@@ -269,6 +337,9 @@ pub fn search_bytes(bytes: &[u8], matcher: &Regex) -> Option<Vec<LineMatch>> {
                 matched,
                 after,
             });
+            if matches.len() >= limit {
+                break;
+            }
         }
     }
     Some(matches)
@@ -372,7 +443,14 @@ pub fn search_content(
             let Ok(bytes) = std::fs::read(entry.path()) else {
                 return WalkState::Continue;
             };
-            let Some(mut matches) = search_bytes(&bytes, matcher) else {
+            let already = total.load(Ordering::SeqCst);
+            if already >= max_matches {
+                capped.store(true, Ordering::SeqCst);
+                return WalkState::Quit;
+            }
+            let remaining = max_matches.saturating_sub(already);
+            let Some(mut matches) = search_bytes_bounded(&bytes, matcher, Some(cancel), remaining)
+            else {
                 return WalkState::Continue;
             };
             if matches.is_empty() {
