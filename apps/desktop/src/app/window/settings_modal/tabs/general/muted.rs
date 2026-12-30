@@ -20,7 +20,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const FRESH_FOR: Duration = Duration::from_secs(3);
 
 /// The list, for how many rows it had the last time (`SettingsStore::skeleton_rows`).
-const ROWS: &str = "notifications/muted";
+pub(crate) const ROWS: &str = "notifications/muted";
+pub(crate) const READ: &str = "/api/readInbox";
 
 /// What the page last read from `/api/readInbox`.
 #[derive(Default)]
@@ -44,6 +45,12 @@ fn muted_projects(list: &Value) -> impl Iterator<Item = &Value> {
     projects.filter(|project| project["muted"] == true && project["mutedBySpace"] != true)
 }
 
+/// How many rows the list has.
+pub(crate) fn rows_of(list: &Value) -> usize {
+    let spaces = list["mutedSpaces"].as_array().map_or(0, Vec::len);
+    spaces + muted_projects(list).count()
+}
+
 fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
     page.muted.asking = true;
     if page.muted.asked.is_none() {
@@ -53,7 +60,7 @@ fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
     let this = cx.weak_entity();
     store_gxserver_rpc(
         &page.store.clone(),
-        "/api/readInbox",
+        READ,
         json!({ "fresh": true }),
         TIMEOUT,
         move |result, cx| {
@@ -78,8 +85,7 @@ fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
                             page.muted.unread = None;
                             page.muted.own_answer = true;
                         }
-                        let spaces = list["mutedSpaces"].as_array().map_or(0, Vec::len);
-                        let rows = spaces + muted_projects(&list).count();
+                        let rows = rows_of(&list);
                         page.store.update(cx, |store, cx| {
                             store.remember_rows(ROWS, rows, cx);
                         });

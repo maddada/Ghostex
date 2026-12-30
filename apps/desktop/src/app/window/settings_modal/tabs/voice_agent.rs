@@ -39,6 +39,7 @@ use serde_json::json;
 use std::time::Duration;
 
 mod remote;
+pub(crate) mod shape;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Saving checks the key with the provider first, after 1Password unlocks for a reference.
@@ -67,7 +68,12 @@ const KEY_BUTTONS: [(Provider, &str); 2] = [
     (Provider::OpenAi, "voiceAgent/keyButtons/openai"),
 ];
 const SIGN_IN_BUTTON: &str = "voiceAgent/signInButton";
-const FORGET_BUTTON: &str = "voiceAgent/forgetButton";
+pub(crate) const FORGET_BUTTON: &str = "voiceAgent/forgetButton";
+
+/// Save, or Replace and Remove.
+fn key_buttons(has_key: bool) -> usize {
+    if has_key { 2 } else { 1 }
+}
 
 const DICTATION_HISTORY: &str = "voiceAgentDictationHistory";
 
@@ -512,7 +518,7 @@ impl VoiceAgentTab {
         let keys = KEY_BUTTONS.map(|(provider, list)| {
             let field = self.key(provider);
             let removes = field.configured == Some(true) || field.unreadable;
-            (list, if removes { 2 } else { 1 })
+            (list, key_buttons(removes))
         });
         let signs_in = self.chatgpt_signin_available && !self.openai.chatgpt_signin;
         let forgets = self.memory_pending || self.memory.as_ref().is_some_and(|m| m.is_object());
@@ -1654,5 +1660,45 @@ mod save_tests {
         cx.update(|_, cx| reply(Err("no answer".to_string()), cx));
         page.read_with(cx, |page, _| assert!(page.xai.note.is_none()));
         assert_eq!(host.borrow().told, ["This computer: no answer"]);
+    }
+
+    #[gpui::test]
+    fn the_buttons_are_known_before_the_page_was_ever_opened(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, _host) = settings(cx);
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| voice_agent_tab_view(&store, window, cx));
+        let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+            panic!("the Voice Agent page");
+        };
+        let key = |configured: bool, unreadable: bool| json!({ "configured": configured, "unreadable": unreadable });
+        let signed_in = json!({ "configured": true, "unreadable": false, "chatgptSignIn": true });
+        for (own, beforehand) in [
+            (
+                json!({ "keys": { "xai": key(true, false), "openai": key(false, false) },
+                    "chatgptSignInAvailable": true, "memory": { "gist": "a" } }),
+                json!({ "keys": { "xai": true, "openai": false },
+                    "offersSignIn": true, "remembers": true }),
+            ),
+            (
+                json!({ "keys": { "xai": key(false, true), "openai": signed_in },
+                    "chatgptSignInAvailable": true, "memory": null }),
+                json!({ "keys": { "xai": true, "openai": true },
+                    "offersSignIn": false, "remembers": false }),
+            ),
+        ] {
+            page.update(cx, |page, cx| {
+                page.take_status(&own);
+                page.remember_buttons(cx);
+            });
+            let shape = shape::shape(&beforehand);
+            assert_eq!(shape.len(), 4);
+            store.read_with(cx, |store, _| {
+                for (list, rows) in shape {
+                    assert_eq!(store.skeleton_rows(list, 9), rows, "{list}: {own}");
+                }
+            });
+        }
+        assert!(shape::shape(&serde_json::Value::Null).is_empty());
     }
 }

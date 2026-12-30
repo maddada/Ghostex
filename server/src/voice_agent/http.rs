@@ -10,6 +10,7 @@ use super::memory;
 use super::provider::Provider;
 use super::registry;
 use crate::domain::{read_domain_rpc_params, DomainStateError};
+use crate::paths::GxserverPaths;
 use crate::protocol::rpc_success;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 
@@ -111,6 +112,29 @@ pub(crate) async fn handle_read_voice_agent_http(
         )));
     }
     respond(endpoint_path, request_id, Ok(result))
+}
+
+/// `/api/readVoiceAgentShape`: only what decides which buttons Settings > Voice Agent and the key
+/// row of Settings > Dictation have. The desktop asks it by itself before a page was ever opened, so
+/// it opens no key, which `/api/readVoiceAgent` does: a Mac may ask for the Keychain then.
+pub(crate) async fn handle_read_voice_agent_shape_http(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+) -> RoutedResponse {
+    respond(endpoint_path, request_id, Ok(shape(&state.paths)))
+}
+
+fn shape(paths: &GxserverPaths) -> Value {
+    let signed_in = keys::uses_chatgpt_signin(paths, Provider::OpenAi);
+    json!({
+        "keys": {
+            "xai": keys::has_key(paths, Provider::Xai),
+            "openai": keys::has_key(paths, Provider::OpenAi),
+        },
+        "offersSignIn": super::chatgpt_signin::available(paths) && !signed_in,
+        "remembers": memory::summary_pending(paths) || memory::read(paths).is_some(),
+    })
 }
 
 pub(crate) async fn handle_forget_voice_agent_memory_http(
@@ -237,4 +261,27 @@ async fn set_key(state: &AppState, body: &Value) -> Result<Value, DomainStateErr
     .await
     .map_err(|error| failure("internalError", error.to_string()))??;
     Ok(json!({"provider": provider.id(), "configured": true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shape_says_only_which_buttons_there_are() {
+        let temp = tempfile::tempdir().expect("temp");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let nothing = json!({
+            "keys": { "xai": false, "openai": false }, "offersSignIn": false, "remembers": false,
+        });
+        assert_eq!(shape(&paths), nothing);
+        // A key that no longer opens has its Remove button too.
+        let sealed = paths.auth_dir.join("voice-agent");
+        std::fs::create_dir_all(&sealed).expect("the keys' folder");
+        std::fs::write(sealed.join("openai.chatgpt-signin.json"), "{}").expect("the choice");
+        assert_eq!(
+            shape(&paths)["keys"],
+            json!({ "xai": false, "openai": true })
+        );
+    }
 }

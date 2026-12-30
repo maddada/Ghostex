@@ -7,8 +7,9 @@
 //! SEE-ALSO: fields/steady.rs (the skeletons), app/updates/first_shapes.rs (when the app asks).
 use super::model::SettingsTabId;
 use super::store::SettingsStore;
+use super::tabs::general::muted;
 use super::tabs::{
-    cloud_boxes, integrations, media_gen, projects, secrets, voice_dictate, workspaces,
+    cloud_boxes, integrations, media_gen, projects, secrets, voice_agent, voice_dictate, workspaces,
 };
 use serde_json::{Value, json};
 
@@ -75,6 +76,16 @@ pub(crate) const FIRST_READS: &[FirstRead] = &[
         next: voice_dictate::shape::next_read,
         shape: |_, answered| rows(voice_dictate::shape::shape(answered)),
     },
+    // Dictation's key row has the same buttons, also while the Voice Agent is turned off.
+    key_buttons(SettingsTabId::VoiceAgent),
+    key_buttons(SettingsTabId::Dictation),
+    FirstRead {
+        page: SettingsTabId::Notifications,
+        lists: &[muted::ROWS],
+        services: false,
+        next: |answered| in_turn(answered, [(muted::READ, json!({}))]),
+        shape: |_, answered| rows([(muted::ROWS, muted::rows_of(said(answered, 0)))]),
+    },
     FirstRead {
         page: SettingsTabId::MediaGen,
         lists: &[media_gen::CARDS],
@@ -138,6 +149,16 @@ pub(crate) const FIRST_READS: &[FirstRead] = &[
         },
     },
 ];
+
+const fn key_buttons(page: SettingsTabId) -> FirstRead {
+    FirstRead {
+        page,
+        lists: &[voice_agent::FORGET_BUTTON],
+        services: false,
+        next: |answered| in_turn(answered, [(voice_agent::shape::SHAPE, json!({}))]),
+        shape: |_, answered| rows(voice_agent::shape::shape(said(answered, 0))),
+    }
+}
 
 /// The next of `reads`, none of which needs another's answer.
 fn in_turn<const N: usize>(
@@ -210,9 +231,13 @@ mod tests {
             ("/api/cloudBoxes", Some("agentLogins")) => json!({ "logins": [] }),
             ("/api/cloudBoxes", Some("snapshots")) => json!({ "snapshots": [] }),
             ("/api/cloudBoxes", _) => json!({ "boxes": [] }),
-            ("/api/readWorkspaces", _) => json!({ "sidebarWorkspaces": [
-                { "workspaceId": "personal", "name": "Personal", "kind": "personal" },
-            ] }),
+            ("/api/readWorkspaces", _) => json!({ "sidebarWorkspaces": {
+                "order": ["personal"],
+                "workspaces": {
+                    "personal": { "workspaceId": "personal", "name": "Personal", "kind": "personal" },
+                },
+            } }),
+            (voice_agent::shape::SHAPE, _) => json!({ "keys": {} }),
             ("/api/readDictateShape", _) => json!({ "settings": { "engine": "openai" } }),
             (secrets::SHAPE, _) => json!({ "accounts": 0, "onePasswordCliInstalled": true }),
             _ => json!({}),

@@ -16,7 +16,7 @@ mod computer_startup;
 mod first_page;
 mod marked_sections_preview;
 mod memory_guard;
-mod muted;
+pub(crate) mod muted;
 mod powershell;
 mod sidebar;
 mod sidebar_look;
