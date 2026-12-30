@@ -110,7 +110,7 @@ pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]
         }
         None => turn.work.clone(),
     };
-    // A thread's Live page leaves the fold (`partition_completed_work`), so the calls around it
+    // What a thread sent to the Inbox leaves the fold (`partition_completed_work`), so the calls around it
     // are one card there.
     fold_messages(
         &join_late_results(normalize_chat_transcript(&rows)),

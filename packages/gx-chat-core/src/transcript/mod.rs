@@ -40,6 +40,7 @@ pub mod hex_colors;
 pub mod hook_blocked;
 pub mod image_markers;
 pub mod images;
+pub mod inbox_deliveries;
 pub mod inline_answers;
 pub mod internal_wake;
 pub mod issue_links;

@@ -4,7 +4,7 @@
 //!
 //! CDXC:Coordinators 2026-12-30 DECISION:
 //! User, on the page about how much a coordinator should say, picked "It keeps you posted" (Q4005: a line for each step on the way, day and night) over a line only for what the user asked for: "i think i love the 1 line updates because user will be able to see what's going on sort of unlike now". Before, a coordinator said that work had started and only the Inbox heard how it ended. The agent itself still answers a thread's report with `ok` (Q1125, 2026-12-18), so the chatter about reports, merges and checks stays out; what replaces the silence is this one line. It supersedes "chat should just reply confirming that something was started" (2026-12-18) for these lines.
-//! The page promised about 60 lines a day in the busiest chat and 20 to 56 in the others, so results of ten minutes share a line, a chat gets one progress line in half an hour, and an item one in an hour. A step in an agent's own shorthand (a commit, a file, a session) is left out, never shown. A result with a Live page gets no line: its card is in the chat already.
+//! The page promised about 60 lines a day in the busiest chat and 20 to 56 in the others, so results of ten minutes share a line, a chat gets one progress line in half an hour, and an item one in an hour. A step in an agent's own shorthand (a commit, a file, a session) is left out, never shown. A result that a thread sent to the Inbox, or that has a Live page, gets no line: its row or card is in the chat already (`inbox_deliveries.rs`).
 //! SEE-ALSO: packages/gx-chat-core/src/transcript/step_lines.rs (draws them, placed by time), panel.rs (rides as `work.stepLines`), control_direct.rs (the switch that turns them off).
 
 use std::sync::OnceLock;
@@ -62,6 +62,9 @@ struct Pending {
     /// In plain words, or empty.
     text: String,
     at: i64,
+    /// The sessions of the item's threads.
+    #[serde(default)]
+    threads: Vec<String>,
 }
 
 /// A line in the chat.
@@ -213,6 +216,11 @@ pub(super) fn note_item(db: &Connection, key: &SessionKey, item: &WorkItem) {
         title: clip(&clean(&item.title), TITLE_MAX_CHARS),
         text,
         at,
+        threads: item
+            .threads
+            .iter()
+            .map(|it| it.session_id.clone())
+            .collect(),
     });
     note(db, key, &of, row);
 }
@@ -227,6 +235,7 @@ pub(crate) fn note_answer(db: &Connection, key: &SessionKey, id: &str, title: &s
         title: clip(subject, TITLE_MAX_CHARS),
         text: clip(answer, TEXT_MAX_CHARS),
         at: now_ms(),
+        threads: Vec::new(),
     };
     note(db, key, id, Some(row));
 }
@@ -340,8 +349,10 @@ pub(crate) fn write_due_lines(db: &Connection) {
                 write_pending(db, &key, &[])?;
                 return Ok(false);
             }
+            let rows = without_delivered(db, &key, rows);
             let mut shown = read_shown(db, &key);
             let Some((line, left)) = next_line(&rows, &shown, now) else {
+                write_pending(db, &key, &rows)?;
                 return Ok(false);
             };
             shown.push(line);
@@ -355,6 +366,25 @@ pub(crate) fn write_due_lines(db: &Connection) {
             super::work::note_work_items_written();
         }
     }
+}
+
+/// `rows` without the finished work a thread sent to the Inbox: that has a row in the chat, which
+/// says the same (inbox_deliveries.rs).
+fn without_delivered(db: &Connection, key: &SessionKey, mut rows: Vec<Pending>) -> Vec<Pending> {
+    let sent = crate::inbox_deliveries::read_stored(db, &key.0, &key.1).unwrap_or_default();
+    rows.retain(|row| {
+        row.kind != Kind::Result
+            || !sent.iter().any(|it| {
+                matches!(it.place.as_str(), "finished" | "review")
+                    && (it.at_ms - row.at).abs() <= GATHER_MS
+                    && it
+                        .thread_ref
+                        .rsplit(':')
+                        .next()
+                        .is_some_and(|session| row.threads.iter().any(|it| it == session))
+            })
+    });
+    rows
 }
 
 fn waiting(db: &Connection) -> Result<Vec<(SessionKey, Vec<Pending>)>, DomainStateError> {
@@ -430,6 +460,7 @@ mod tests {
             title: format!("Item {of}"),
             text: text.to_string(),
             at,
+            threads: Vec::new(),
         }
     }
 

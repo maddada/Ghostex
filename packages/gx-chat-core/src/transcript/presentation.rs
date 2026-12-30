@@ -661,6 +661,10 @@ fn project_message_quoting(
     and reference links the turn's own body gets; the collapsed clamp keeps the raw text React
     clamps. A card the classifier already built (an OMP agent's message) keeps its own sentence and
     logo and gets the row's time; an advisor card's notes get the same marks. */
+    projected.insert(
+        crate::transcript::inbox_deliveries::DELIVERED.to_string(),
+        crate::transcript::inbox_deliveries::delivered(message, context),
+    );
     let time_label = Value::from(
         projected
             .get("time")
@@ -697,6 +701,9 @@ fn project_message_quoting(
                     );
                 }
                 Value::Object(card)
+            }
+            card if card["kind"] == crate::transcript::inbox_deliveries::CARD_KIND => {
+                crate::transcript::inbox_deliveries::with_settled_time(card, message, context)
             }
             // The run's time, "2:43 to 3:12 PM" for several, and each row's.
             Value::Object(mut card)

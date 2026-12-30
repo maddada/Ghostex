@@ -32,10 +32,12 @@ mod drain;
 mod frames;
 mod registry;
 mod run;
+mod sleeping;
 mod successor;
 
 pub(crate) use drain::*;
 pub use frames::*;
 pub(crate) use registry::*;
 pub use run::*;
+pub(crate) use sleeping::*;
 pub(crate) use successor::*;

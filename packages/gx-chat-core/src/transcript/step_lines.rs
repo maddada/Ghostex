@@ -24,9 +24,10 @@ pub(crate) fn is_step_line_id(id: &str) -> bool {
 }
 
 /// Whether Ghostex placed `message` into the chat by its time, in the agent's column but not from
-/// the agent: a thread's Live page (`published_pages.rs`) or a one-line update.
+/// the agent: what a thread sent to the Inbox, its Live page (`inbox_deliveries.rs`) or a one-line
+/// update.
 pub fn is_placed_row(message: &ChatMessage) -> bool {
-    crate::transcript::published_pages::is_published_page_row(message) || is_step_line(message)
+    crate::transcript::inbox_deliveries::is_delivered_row(message) || is_step_line(message)
 }
 
 fn lines_of(state: &ChatState) -> &[Value] {

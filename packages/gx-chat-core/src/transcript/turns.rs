@@ -177,6 +177,7 @@ pub fn partition_completed_work(
             || is_setting_status(message)
             || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
             || crate::transcript::secret_lines::is_secret_line(message)
+            || crate::transcript::inbox_deliveries::is_delivered_row(message)
             || crate::transcript::open_questions::asks_questions(message)
             || crate::transcript::step_lines::is_step_line(message)
         {
@@ -407,7 +408,7 @@ pub fn mid_response_rows(raw: &[ChatRow]) -> HashSet<String> {
         {
             continue;
         }
-        // A thread's Live page (`published_pages.rs`) is placed by its time and is no row of the
+        // What a thread sent to the Inbox is placed by its time and is no row of the
         // agent's, so the row before it is the one that says.
         let Some(previous) = raw[..at]
             .iter()

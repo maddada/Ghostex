@@ -2113,6 +2113,13 @@ fn status_seen(
     let now = crate::coordinators::now_iso();
     let why = text(params, "text");
     if record.set_status_seen(&id, (!restore).then_some(now.as_str()), &why) {
+        if !restore && params.get("approved") == Some(&json!(true)) {
+            if let Some(note) = (record.statuses.iter_mut())
+                .find(|note| note.id.eq_ignore_ascii_case(&id) && !note.is_suggestion())
+            {
+                note.answer = "Approved".to_string();
+            }
+        }
         store::write(db, &project_id, &session_id, &record)?;
         changed(state, db, repository, &project_id, &session_id, &record);
         if restore {

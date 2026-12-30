@@ -33,7 +33,7 @@ struct Table {
 
 const OWNER: [&str; 2] = ["coordinatorProjectId", "coordinatorSessionId"];
 
-const TABLES: [Table; 7] = [
+const TABLES: [Table; 8] = [
     Table {
         name: "coordinators",
         owner: ["projectId", "sessionId"],
@@ -72,6 +72,12 @@ const TABLES: [Table; 7] = [
     },
     Table {
         name: "session_secret_lines",
+        owner: ["projectId", "sessionId"],
+        left: &[],
+        clocks: &[],
+    },
+    Table {
+        name: "session_inbox_deliveries",
         owner: ["projectId", "sessionId"],
         left: &[],
         clocks: &[],
@@ -453,6 +459,23 @@ impl Records {
                 };
                 row.insert(server.to_string(), now);
             }
+        }
+        // `<project>:<session>` for a thread here, with its computer before it for any other.
+        let sent = self.rows.get_mut("session_inbox_deliveries");
+        for row in sent.into_iter().flatten() {
+            let Some(Value::String(reference)) = row.get_mut("threadRef") else {
+                continue;
+            };
+            let parts: Vec<&str> = reference.split(':').collect();
+            let (server, thread) = match parts[..] {
+                [project, session] => ("", format!("{project}:{session}")),
+                [server, project, session] => (server, format!("{project}:{session}")),
+                _ => continue,
+            };
+            *reference = match named(server) {
+                server if server.is_empty() => thread,
+                server => format!("{server}:{thread}"),
+            };
         }
     }
 
