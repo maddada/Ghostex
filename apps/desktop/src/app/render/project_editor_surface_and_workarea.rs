@@ -271,6 +271,15 @@ impl GhostexGpuiApp {
                         },
                     };
                 }
+                #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+                if failure == SourceCodeServerRuntimeFailure::IntelMacUnsupported {
+                    return ProjectEditorPlaceholderSignature {
+                        mode: TitlebarMode::Source,
+                        title: Some("VS Code isn’t supported yet".to_string()),
+                        message: failure.placeholder_message().to_string(),
+                        actions: Vec::new(),
+                    };
+                }
                 return ProjectEditorPlaceholderSignature {
                     mode: TitlebarMode::Source,
                     title: Some("Source needs another try".to_string()),

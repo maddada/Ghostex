@@ -11,7 +11,7 @@ This note records what an Intel build needs. It does not change the arm64 releas
 - A native Intel Mac, or an Apple Silicon Mac with Rosetta 2. On Apple Silicon, run the packaging command under `arch -x86_64` so native libraries such as libvpx configure for `x86_64` rather than `arm64`.
 - Zig 0.17.1 for the target architecture. GhosttyKit is built as a universal xcframework.
 - Rust 1.101.0 with the `x86_64-apple-darwin` target.
-- Node and Bun at the versions pinned by the checkout. code-server's Node runtime is selected for `x86_64` and downloaded as the darwin x64 build.
+- Node and Bun at the versions pinned by the checkout. The bundled Node runtime is selected for `x86_64` and downloaded as the darwin x64 build. VS Code (`code-server`) is not supported on Intel Macs yet, so the Intel workflow skips checking it out and the Code view reports that it is not supported yet.
 - `nasm`, `ninja`, `cmake`, and static `x264` and `opus` built for macOS 15. Homebrew bottles on a newer macOS can be built for that newer macOS, and the screen helper refuses libraries whose minimum OS is above 15.0.
 
 ## Architecture switch

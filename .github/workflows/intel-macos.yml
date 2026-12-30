@@ -47,8 +47,8 @@ jobs:
           pkg-config --modversion x264 opus
       - name: Fetch desktop dependencies
         run: |
-          git submodule update --init --depth=1 --jobs=4 -- .dependencies/{ghostty,zed,gpui-component,cef-rs,zmx,agentation,codex-swap,claude-swap,disktree,code-server}
-          git -C .dependencies/code-server submodule update --init --depth=1 -- lib/vscode
+          # VS Code (code-server) is not supported on Intel Macs yet.
+          git submodule update --init --depth=1 --jobs=4 -- .dependencies/{ghostty,zed,gpui-component,cef-rs,zmx,agentation,codex-swap,claude-swap,disktree}
           bun install --frozen-lockfile
       - name: Build GhosttyKit
         working-directory: .dependencies/ghostty
