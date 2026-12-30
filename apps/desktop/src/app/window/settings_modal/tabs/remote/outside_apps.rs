@@ -831,6 +831,7 @@ fn visitor_section(
             parts.join(" · "),
             switch.into_any_element(),
         )
+        .into_any_element()
     };
     let rows = visitors.iter().map(row).collect();
     devices_section(t, "Apps of your other computers", None, None, rows)

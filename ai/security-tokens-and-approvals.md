@@ -556,6 +556,17 @@ chat, `http.rs` the owner's calls), the window in `apps/desktop/src/app/window/c
 - **An app can never** approve anything, answer for the user, merge, change settings, accounts or
   its own level, open a file or a terminal, or close or delete a chat. A chat it writes to can do
   what that chat may do, reading files included, and the window says so before Approve.
+- **The check before a yes** (Touch ID, Windows Hello, Face ID or the password): where that switch is
+  on, gxserver refuses every call that gives more without `confirmed`, also opening the window when
+  it lets apps in again. The approving device makes the check; gxserver can't prove it.
+- **Other computers** (`elsewhere.rs`, `visits.rs`): the app's own computer sends the call
+  (`/api/outsideAppCall`), never an agent through the relay. The other one takes the sender from the
+  connection, runs its own tools under its own rules, never raises a level, shows the app on its
+  Apps page and can stop it there. Before a message that waited goes in, it asks the app's computer
+  again.
+- **Notices to a web address** (`events/webhooks.rs`): https on port 443, public addresses only,
+  checked on the address the connection really goes to, no redirects, no proxy, signed, and nothing
+  before the address proved itself. The app hears "worked" or "didn't", never why. In memory only.
 - **Limit:** a program that runs as the user can edit `outside-apps.json` while gxserver is stopped.
 
 ## Bundled skills are signed

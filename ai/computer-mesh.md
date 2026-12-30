@@ -56,6 +56,7 @@ A saved computer that is switched off speaks for its own computer only (the user
 
 - An off counts until an on that names it by its id, so an on signed without knowing about it can't undo it. The id hangs on a random number, so nobody can name an off before it was made.
 - A computer that turned itself off can only be turned on there.
+- An app outside Ghostex that the user lets use another computer comes over `/api/outsideAppCall` (`server/src/outside_apps/elsewhere.rs` and `visits.rs`). Only gxserver itself sends that call (`connected_computers/own_call.rs`); the relay refuses it for agents. Agent access off ends it like everything else.
 - `NEW_MEMBER_ACCESS_ON` in `mesh.rs` is what a new computer starts with (on; the dialog that connects it from the list shows the switch). Connecting a computer shows no switch, so one that was removed or shut off before comes back with it off.
 
 The calls that may cross an approved or mesh link are a short list (`pairs::allowed`): listing (`readPresentationSnapshot` is what `ghostex sessions --computer` reads), reading, messaging and starting chats. Terminals, stopping a chat and answering its prompts are not on it, and the relay answers those with `notOverMesh`. Adding one is a security change. The session list goes out without the user's notes on chats and without a token in a git address (`link_reply.rs`).
