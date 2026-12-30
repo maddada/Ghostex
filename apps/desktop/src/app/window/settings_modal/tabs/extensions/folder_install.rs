@@ -57,7 +57,7 @@ fn read_folder_manifest(folder: &Path) -> Result<Value, String> {
     let manifest: Value = serde_json::from_str(&text).map_err(|error| {
         ghostex_i18n::tr_args(
             "{file} in that folder can't be read: {error}",
-            &[("file", &MANIFEST_FILE), ("error", &error)],
+            &[("file", &MANIFEST_FILE), ("error", &error.to_string())],
         )
     })?;
     let named = |key: &str| {
