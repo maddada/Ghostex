@@ -21,6 +21,7 @@ use crate::agents::session_chat_prompt_setting;
 use crate::server::AppState;
 use crate::session_chat_composer::SessionChatComposerState;
 use crate::session_chat_interactive::{is_post_tool_hook_event, parse_stored_session_chat_prompt};
+use crate::session_chat_options::CachedSessionChatScreenState;
 use crate::session_chat_send::over_approvals;
 
 /// A prompt that left the screen is looked for once more after this long: between two requests an
@@ -51,42 +52,57 @@ pub(crate) fn screen_was_read(state: &AppState, project_id: &str, session_id: &s
     let screen = crate::session_chat_options::cached_session_chat_screen_state(
         state, project_id, session_id,
     );
+    let answered = follow_reading(state, &thread, &screen);
+    // Last: the lists know by now what is asked instead.
+    if let (Some((read_at, true)), false) = (screen.read, answered) {
+        over_approvals::note_screen_read(project_id, session_id, read_at);
+    }
+}
+
+/// The lists follow `screen`, the last reading; `true` while it shows a prompt that was answered.
+fn follow_reading(
+    state: &AppState,
+    thread: &SessionKey,
+    screen: &CachedSessionChatScreenState,
+) -> bool {
+    let read = screen.read;
     let wait = ThreadScreenWait::from_screen(
         screen.notice.as_ref(),
         screen.prompt.as_ref(),
         &crate::ids::create_global_session_ref(
             state.metadata.server_id.as_str(),
-            project_id,
-            session_id,
+            &thread.0,
+            &thread.1,
         ),
     );
-    // A reading that failed does not say that nothing is asked.
-    let read = screen.read;
     if let (Some(wait), Some((read_at, _))) = (wait.as_ref(), read) {
-        wait.name_if_answered(&thread, read_at);
+        wait.name_if_answered(thread, read_at);
     }
+    // A reading that failed does not say that nothing is asked.
     if wait.is_none() && read.is_some_and(|(_, whole)| !whole) {
-        return;
+        return false;
     }
-    if (wait.as_ref()).is_some_and(|wait| wait.is_answered(&thread)) {
+    let answered = (wait.as_ref()).is_some_and(|wait| wait.is_answered(thread));
+    if answered {
         // Until it is gone, or known for the next one in the same words (`is_asked_anew`).
         read_screen(state, thread.clone(), LOOK_AGAIN);
     }
     let asks = wait.as_ref().is_some_and(ThreadScreenWait::is_question);
     let waits = wait.is_some();
-    look_for_stored_card(state, &thread, wait.as_ref().filter(|_| asks));
-    let before = note_screen_wait(&thread, wait);
+    look_for_stored_card(state, thread, wait.as_ref().filter(|_| asks));
+    let before = note_screen_wait(thread, wait);
     let was = before.as_ref().and_then(Option::as_ref);
-    let ended = read.is_some_and(|(at, _)| prompt_is_gone(state, &thread, asks, was, at));
+    let ended = read.is_some_and(|(at, _)| prompt_is_gone(state, thread, asks, was, at));
     let news = before.is_some_and(|before| {
         asks || before.is_some() != waits
             || before.as_ref().is_some_and(ThreadScreenWait::is_question)
     });
     if !news && !ended {
-        return;
+        return answered;
     }
-    show_session(state, &thread);
+    show_session(state, thread);
     thread_card_changed();
+    answered
 }
 
 /// Of requests made at the same time the terminal asks the first and the stored card is the last:
@@ -255,7 +271,11 @@ pub(crate) fn agent_reported(
 ) {
     let thread = (project_id.to_string(), session_id.to_string());
     if event == Some("PermissionRequest") {
-        let again = over_approvals::note_asked(project_id, session_id);
+        let card = stored_session(state, &thread)
+            .as_ref()
+            .and_then(session_chat_prompt_setting)
+            .and_then(|stored| parse_stored_session_chat_prompt(&stored));
+        let again = over_approvals::note_asked(project_id, session_id, card.as_ref());
         left().remove(&thread);
         note_behind(&thread, None);
         if let Some(session) = follows_screen_of(&thread)

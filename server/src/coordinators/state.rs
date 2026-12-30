@@ -25,7 +25,7 @@ use crate::session_chat_notice::{
     SESSION_CHAT_NOTICE_PERMISSIONS_WARNING, SESSION_CHAT_NOTICE_PERMISSION_PROMPT,
     SESSION_CHAT_NOTICE_TRUST_PROMPT, SESSION_CHAT_NOTICE_USAGE_LIMIT,
 };
-use crate::session_chat_send::over_approvals;
+use crate::session_chat_send::over_approvals::{self, Compared};
 use crate::session_status::TURN_COMPLETE_ATTENTION_SOURCE;
 
 /// CDXC:Coordinators 2026-09-30 WHY:
@@ -807,10 +807,12 @@ impl ThreadScreenWait {
     /// reading is the first to see it.
     pub(super) fn name_if_answered(&self, thread: &SessionKey, read_at: std::time::Instant) {
         if let Some(notice) = (self.name()).filter(|_| self.asks && !self.is_answered(thread)) {
-            let same = |tool: &str, summary: Option<&str>| {
-                !(self.request.as_ref()).is_some_and(|shown| asks_other_than(shown, tool, summary))
+            let compare = |tool: &str, summary: Option<&str>| match &self.request {
+                None => Compared::Unreadable,
+                Some(shown) if asks_other_than(shown, tool, summary) => Compared::Another,
+                Some(_) => Compared::Same,
             };
-            over_approvals::name_answered_prompt(&thread.0, &thread.1, notice, read_at, same);
+            over_approvals::name_answered_prompt(&thread.0, &thread.1, notice, read_at, compare);
         }
     }
 

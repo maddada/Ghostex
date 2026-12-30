@@ -1248,7 +1248,11 @@ pub fn thread_card_waits_on_user(project_id: &str, session_id: &str) -> bool {
             server.is_empty()
                 && session == session_id
                 && (project_id.is_empty() || project == project_id)
-                && relay.live.is_some()
+                && (relay.waits()
+                    // What it asks after an answer is known with the next reading of its screen.
+                    || crate::session_chat_send::over_approvals::answer_is_unread(
+                        project, session,
+                    ))
         })
         || super::peer_card_waits_on_user(project_id, session_id)
 }

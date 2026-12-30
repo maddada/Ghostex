@@ -227,6 +227,7 @@ fn note_terminal_approval(
         up.map(|up| up.detected_at),
         allowed,
     );
+    over_approvals::note_typed(&target.project_id, &target.session_id);
 }
 
 /*
