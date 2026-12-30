@@ -495,6 +495,20 @@ fn headings_and_sub_headings_come_with_their_numbers() {
     );
 }
 
+/// "MEMORY" once stood in a narrow card as "MEMO" and "RY".
+#[test]
+fn the_names_of_a_tables_columns_stay_whole_in_a_narrow_card() {
+    let folder = folder();
+    let table = json!({ "table": { "columns": ["Chat", "Memory"], "rows": [["One", "0.6 MB"]] } });
+    let html = page::build(
+        &spec(json!([{ "cards": [{ "title": "Today", "parts": [table] }] }])),
+        folder.path(),
+    )
+    .unwrap();
+    assert!(html.contains("<table class=\"gx-p-table\">"));
+    assert!(html.contains(".gx-p-table th{overflow-wrap:normal}"));
+}
+
 #[test]
 fn a_drawing_can_say_that_it_has_a_phone_version() {
     let folder = folder();
@@ -532,8 +546,9 @@ fn a_question_can_fold_what_only_some_want_and_show_any_part() {
     assert!(before.contains("<summary>Details</summary><p>Why it matters.</p>"));
     assert!(before.contains("<b>Small</b></p><p>It costs less.</p>"));
     let card = &html[html.find("data-choice=\"Left\"").unwrap()..];
-    assert!(card[..card.find("</section>").unwrap()]
-        .contains("<details class=\"gx-p-details\"><summary>Details</summary><table>"));
+    assert!(card[..card.find("</section>").unwrap()].contains(
+        "<details class=\"gx-p-details\"><summary>Details</summary><table class=\"gx-p-table\">"
+    ));
 }
 
 /// A test round shows its findings in groups, each with a whole screen that scrolls in its frame.
@@ -566,10 +581,10 @@ fn a_part_can_be_wide_and_have_a_line_below_it() {
         folder.path(),
     )
     .unwrap();
-    assert!(html.contains("<gx-wide><table>"));
+    assert!(html.contains("<gx-wide><table class=\"gx-p-table\">"));
     assert!(html.contains("<p class=\"gx-p-below\">One <strong>line</strong></p></gx-wide>"));
     assert!(html.contains("<p class=\"gx-p-below\">Below</p></gx-wide>"));
-    assert!(html.contains("<div class=\"gx-p-under\"><table>"));
+    assert!(html.contains("<div class=\"gx-p-under\"><table class=\"gx-p-table\">"));
     assert_eq!(html.matches("<gx-wide").count(), 2);
 }
 

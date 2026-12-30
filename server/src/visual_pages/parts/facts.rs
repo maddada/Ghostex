@@ -14,7 +14,7 @@ pub(super) const PARTS: &[Part] = &[
         what: "Rows and columns to look things up in.",
         fields: "\"columns\" (a list of texts) and \"rows\" (a list of lists, as long as the columns; Markdown). A cell can be {\"text\", \"tone\"}: a word in a frame, coloured by its tone \"good\", \"warn\" or \"bad\".",
         example: r#"{"columns": ["Phone", "Before", "Now"], "rows": [["Pixel 11", {"text": "Lost the text", "tone": "bad"}, "Keeps it"], ["iPhone 18", "Kept it", "Keeps it"]]}"#,
-        css: &[TAG_CSS],
+        css: &[include_str!("look/table.css"), TAG_CSS],
         js: &[],
         draw: table,
     },
@@ -123,7 +123,7 @@ fn table(_: &mut Draw, value: &Value) -> Drawn {
     if columns.is_empty() {
         return Err("\"columns\" is missing: the names of the columns.".to_string());
     }
-    let mut html = String::from("<table><thead><tr>");
+    let mut html = String::from("<table class=\"gx-p-table\"><thead><tr>");
     for column in &columns {
         html.push_str(&format!("<th>{}</th>", line(column)));
     }
