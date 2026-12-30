@@ -111,7 +111,7 @@ const fn own(before: &'static str, between: char) -> Own {
     }
 }
 
-const OWN: [Own; 11] = [
+const OWN: [Own; 13] = [
     own("coordinatorControl/v1/", '/'),
     Own {
         before: "coordinatorControl/v1/",
@@ -122,6 +122,8 @@ const OWN: [Own; 11] = [
     own("coordinatorItemOutcome/v1/", '/'),
     own("coordinatorMemoryNextId/v1/", '/'),
     own("coordinatorStandingRules/v1/", '/'),
+    own("coordinatorStepLines/pending/v1/", '/'),
+    own("coordinatorStepLines/shown/v1/", '/'),
     own("coordinatorWorkNumberFloor:", ':'),
     own("heldDoneCards:", ':'),
     own("coordinatorDigest:", ':'),
@@ -145,7 +147,7 @@ impl Own {
 
 /// Metadata rows of its own that stay behind.
 #[cfg(test)]
-const OWN_LEFT: [(&str, &str); 3] = [
+const OWN_LEFT: [(&str, &str); 4] = [
     (
         "coordinatorDrift:",
         "how far its conversation here went from its guide; the agent there starts a new one",
@@ -157,6 +159,10 @@ const OWN_LEFT: [(&str, &str); 3] = [
     (
         "coordinatorPendingMainImport/v1/",
         "its card asks to take over a coordinator of this computer, so it stays too and ends here",
+    ),
+    (
+        "coordinatorHugePrompt:",
+        "that its last message here looked like a huge job, for the receipt of the next worker it starts; it counts for half an hour, and the agent there starts a new conversation",
     ),
 ];
 

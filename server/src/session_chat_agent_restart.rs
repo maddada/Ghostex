@@ -198,6 +198,9 @@ pub(crate) async fn restart(
             )
             .await
         }
+        Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_COMPACT_FULL_CHAT) => {
+            return crate::accounts::refused_request::compact_now(state, params).await
+        }
         _ => {}
     }
     if let Some(answer) = crate::agents::restart_failed_draft_switch(state, params).await {

@@ -193,8 +193,10 @@ pub(super) async fn pass(
                 RemoteReport::Stalled { due } => format!("stalled:{}", due.round),
                 RemoteReport::TurnEnded { due } => format!("turn-ended:{}", due.round),
                 RemoteReport::IdleCue { round, .. } => format!("idle-cue:{round}"),
+                RemoteReport::LongTask { .. } => "long-task".to_string(),
                 RemoteReport::Undelivered(rows) => format!("undelivered:{}", rows[0].row_id),
                 RemoteReport::AgentChanged(change) => format!("agent-changed:{}", change.id),
+                RemoteReport::WithoutAWord { overdue } => format!("without-a-word:{overdue:?}"),
             })
             .collect()
     })

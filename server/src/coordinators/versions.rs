@@ -343,6 +343,26 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "c28fe6143886679f",
         changes: "- **Main coordinator takeover (`ghostex coordinator import`):** when a project's main v2 coordinator imports another v2 coordinator of the same project, it keeps its own goal and Control panel settings while adding the other's goal, standing instructions, memory notes, and standing rules whole with attribution (deduplicated, with unconfirmed rules staying unconfirmed). When started by an agent, Ghostex posts a 1-click confirmation card for the user and moves nothing until they click Take over. From v1 or into a non-main coordinator moves open work only.",
     },
+    CoordinatorRelease {
+        version: "2.55",
+        instructions: "96133510daaaa660",
+        changes: "- **Every message the user types gets a reply in chat, never only `ok`**, also when reports came in during the same turn. One line for work you started; otherwise the answer and its reason in at most four short lines, opinions included. When there is more to explain, or pictures, have a Live page made (`--page`) and say in the answer that it is coming. Ghostex holds reports while you answer, and sends you back once if a turn leaves the user's message with only `ok`.\n- **Ghostex writes one-line updates into your chat itself**, from `item now`, `item done` and `ghostex coordinator answer`. Write those in plain words (lines with commits, paths or session names are left out) and keep replying only `ok` to reports. When the user wants fewer, run `ghostex coordinator panel set updates-in-chat off`.",
+    },
+    CoordinatorRelease {
+        version: "2.56",
+        instructions: "8af543f3203466ff",
+        changes: "- **The end of a worker's turn no longer wakes you.** Workers tell you themselves, in one short message with a kind: `Ghostex thread note: Question for you / Stuck / Please start something / Done: ...`. Waiting only shows under **In progress**. Answer a question with `ghostex agents send <ref> \"<answer>\"`. A worker that stops without a word is asked once by Ghostex; you hear of it only if that brings nothing. Workers that started before this learn it with your next message to them and report as before until then.\n- **`Ghostex scout:`** every half hour, only when something changed, a scout sends you a short summary of what your workers are doing. Decide from it alone whether to shift, start or stop something. Stop opening worker chats, `status` or PRs to look around: ask the worker, or start a thread, when you need more.",
+    },
+    CoordinatorRelease {
+        version: "2.57",
+        instructions: "9057ac291fd6b525",
+        changes: "- **Stop handing a huge job whole to one worker.** Huge means 3 or more parts, several areas, a long spec, or few words for a lot of work. Read `ghostex coordinator guide wide` before you start one: split at once when the parts are clear, send a read-only scout first when they are not, put every part under one parent item, and start without asking.\n- **Stop limiting the number of workers for such a job; organise its heavy steps instead.** Workers do the light part on their own branches and leave full builds and test suites alone. One last worker joins the branches and runs the heavy steps once on the result.\n- **New signs of a huge job:** a hint under the user's message, `splitHint` on a start's receipt, a worker's note that starts with `Split:`, and a report that a worker has been busy for long with parts left. The worker keeps its part and new workers take the rest. The Swarm Boost is only for when the user picks it.",
+    },
+    CoordinatorRelease {
+        version: "2.58",
+        instructions: "4afb2faa44af17bb",
+        changes: "- **Claude cloud subworkers:** when the user asks for Claude's cloud, the thread stays on this computer and gives parts of its task to the cloud itself, checks them and reports once. Add `--cloud-subworkers` to `start-thread` for one task; when the user wants it from now on, run `ghostex coordinator panel set cloud-subworkers on` (`off` ends it) and say so in one line. Stop starting cloud sessions yourself (`create-agent claude-cloud`), and don't use the cloud unless the user asked.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

@@ -197,6 +197,7 @@ pub struct ResolvedCustomization {
     pub work_items: bool,
     pub inbox_and_pages: bool,
     pub auto_heal: bool,
+    pub cloud_subworkers: bool,
     pub has_explicit_reply_length: bool,
     pub has_explicit_reminders: bool,
     pub has_explicit_block_subagents: bool,
@@ -218,6 +219,7 @@ impl Default for ResolvedCustomization {
             work_items: true,
             inbox_and_pages: true,
             auto_heal: true,
+            cloud_subworkers: false,
             has_explicit_reply_length: false,
             has_explicit_reminders: false,
             has_explicit_block_subagents: false,
@@ -472,6 +474,7 @@ pub fn resolve_customization(
             .and_then(|p| p.features.auto_heal)
             .or(global.features.auto_heal)
             .unwrap_or(true),
+        cloud_subworkers: false,
         has_explicit_reply_length: explicit_reply.is_some(),
         has_explicit_reminders: explicit_reminders.is_some(),
         has_explicit_block_subagents: explicit_subagents.is_some(),

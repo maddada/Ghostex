@@ -272,6 +272,8 @@ pub(crate) fn refresh(
         account_disabled_error_at,
         sign_in_error_at,
         input_rejected_error_at,
+        chat_full_error_at,
+        compacted_at,
         user_prompt_at: _,
     } = scan;
     // CDXC:AgentProviders 2026-09-11 WHY:
@@ -325,7 +327,14 @@ pub(crate) fn refresh(
             }
         }
     }
+    if notice.chat_full() {
+        error_at = chat_full_error_at.or(error_at);
+    }
     let mut recovered = response_at.filter(|response| *response > error_at.unwrap_or(observed_at));
+    // A compaction answers a full chat, whose old error line can stay on the screen under it.
+    if recovered.is_none() && notice.chat_full() {
+        recovered = compacted_at.filter(|compacted| *compacted > error_at.unwrap_or(observed_at));
+    }
     // A Terminal-based Claude on the computer's own login that reads signed in again since its last
     // sign-in error (the user ran `/login`, or signed in elsewhere on the computer): the error is
     // old, so the messages waiting behind it go out (CDXC:AgentProviders 2026-12-15 in
@@ -386,10 +395,9 @@ fn lift_switch_suppression_after(
     let _ = crate::accounts::endpoint::update_session(repository, row, runtime);
 }
 
-/// BLOCKING (`history_facts`). When the agent last answered and when it last recorded a usage limit, in milliseconds.
-fn answer_and_limit(session: &Value) -> Option<(Option<i64>, Option<i64>)> {
+fn transcript_path(session: &Value) -> Option<std::path::PathBuf> {
     let agent = crate::session_chat_follower::session_chat_agent_for_session(session);
-    let path = crate::session_chat::resolve_session_chat_transcript_path(
+    crate::session_chat::resolve_session_chat_transcript_path(
         crate::session_chat::resolve_session_chat_transcript_agent(agent.as_deref())?,
         session
             .pointer("/runtimeSettings/agentSessionId")
@@ -397,7 +405,12 @@ fn answer_and_limit(session: &Value) -> Option<(Option<i64>, Option<i64>)> {
         session
             .pointer("/runtimeSettings/agentSessionPath")
             .and_then(Value::as_str),
-    )?;
+    )
+}
+
+/// BLOCKING (`history_facts`). When the agent last answered and when it last recorded a usage limit, in milliseconds.
+fn answer_and_limit(session: &Value) -> Option<(Option<i64>, Option<i64>)> {
+    let path = transcript_path(session)?;
     history_facts(&path, |facts, window| {
         let scan = facts.notice.scan(window, None);
         (scan.response_at, scan.usage_limit_error_at)
@@ -422,6 +435,23 @@ pub(crate) fn open_usage_limit_at(session: &Value) -> Option<chrono::DateTime<ch
         .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
 }
 
+/// Whether a history row records that the conversation was compacted (Claude's boundary row, Codex's
+/// `compacted` item).
+pub(crate) fn compaction_record(record: &Value) -> bool {
+    (record["type"] == "system" && record["subtype"] == "compact_boundary")
+        || record["type"] == "compacted"
+}
+
+/// BLOCKING, as `answer_and_limit`. Whether the conversation was compacted at or after `at`; `None`
+/// when it cannot be read.
+pub(crate) fn compacted_since(session: &Value, at: chrono::DateTime<chrono::Utc>) -> Option<bool> {
+    let path = transcript_path(session)?;
+    history_facts(&path, |facts, window| {
+        facts.notice.scan(window, None).compacted_at
+    })
+    .map(|compacted| compacted.is_some_and(|compacted| compacted >= at.timestamp_millis()))
+}
+
 /// What one transcript tail says about a notice: when the agent last answered, and when it last recorded this error, a usage limit, a disabled account or a sign-in error.
 #[derive(Clone, Copy)]
 struct TranscriptScan {
@@ -431,6 +461,8 @@ struct TranscriptScan {
     account_disabled_error_at: Option<i64>,
     sign_in_error_at: Option<i64>,
     input_rejected_error_at: Option<i64>,
+    chat_full_error_at: Option<i64>,
+    compacted_at: Option<i64>,
     user_prompt_at: Option<i64>,
 }
 
@@ -444,6 +476,8 @@ pub(crate) struct NoticeFacts {
     account_disabled_error_at: Newest<i64>,
     sign_in_error_at: Newest<i64>,
     input_rejected_error_at: Newest<i64>,
+    chat_full_error_at: Newest<i64>,
+    compacted_at: Newest<i64>,
     user_prompt_at: Newest<i64>,
 }
 
@@ -464,6 +498,8 @@ impl NoticeFacts {
             account_disabled_error_at: self.account_disabled_error_at.get(window).copied(),
             sign_in_error_at: self.sign_in_error_at.get(window).copied(),
             input_rejected_error_at: self.input_rejected_error_at.get(window).copied(),
+            chat_full_error_at: self.chat_full_error_at.get(window).copied(),
+            compacted_at: self.compacted_at.get(window).copied(),
             user_prompt_at: self.user_prompt_at.get(window).copied(),
         }
     }
@@ -478,6 +514,9 @@ impl NoticeFacts {
         ) else {
             return;
         };
+        if compaction_record(record) {
+            self.compacted_at.set(at, timestamp);
+        }
         let payload = &record["payload"];
         let error_message = if record["type"] == "event_msg"
             && matches!(payload["type"].as_str(), Some("error" | "stream_error"))
@@ -520,6 +559,11 @@ impl NoticeFacts {
             .is_some()
             {
                 self.input_rejected_error_at.set(at, timestamp);
+            }
+            if crate::session_chat_notice::classify_refused_request(None, &message)
+                .is_some_and(crate::session_chat_notice::RefusedRequest::chat_full)
+            {
+                self.chat_full_error_at.set(at, timestamp);
             }
         }
         // CDXC:SessionChat 2026-08-01 in session_chat_decode_codex.rs: `response_item` `message`

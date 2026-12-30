@@ -114,7 +114,7 @@ pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]
     // are one card there.
     fold_messages(
         &join_late_results(normalize_chat_transcript(&rows)),
-        &crate::transcript::inbox_deliveries::is_delivered_row,
+        &crate::transcript::step_lines::is_placed_row,
     )
 }
 
