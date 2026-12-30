@@ -613,17 +613,16 @@ impl NativeChatView {
         // Snoozed and Recent drawer rows open it too (with legacy "done" fallback), and the
         // Statuses section's to-do style statuses (inbox_statuses.rs).
         let dock = &self.snapshot["workDock"];
-        let recent = dock["recent"]
-            .as_array()
+        // `older` holds what the Inbox's search finds past Recent's day (inbox_search.rs).
+        let recent = ["recent", "older"]
             .into_iter()
-            .flatten()
+            .flat_map(|list| dock[list].as_array().into_iter().flatten())
             .find(|row| row["key"].as_str() == Some(key));
         // A finished row under Recent is drawn gray (work_cards/recent.rs `recent_row_look`), and its
         // card takes the same mark (`dock_row_mark`).
         if let Some(row) = recent.filter(|row| text(row, "kind") == "finished") {
             return Some(super::work_cards::recent_row_look(row));
         }
-        // `older` holds what the Inbox's search finds past Recent's day (inbox_search.rs).
         ["rows", "snoozed", "recent", "done", "older"]
             .into_iter()
             .flat_map(|list| dock[list].as_array().into_iter().flatten())

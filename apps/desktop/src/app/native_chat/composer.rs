@@ -779,15 +779,13 @@ impl NativeChatView {
         let inbox_shown = !maximized
             && (approval_in_dock == "prompt" || self.snapshot["prompt"]["kind"] != "question");
         self.prepare_secret_requests(inbox_shown, window, cx);
+        if maximized || !inbox_shown {
+            self.drop_inbox_search(window, cx);
+        }
         let dock = if maximized {
             None
         } else {
-            self.render_work_dock(
-                p,
-                window.viewport_size().height.as_f32(),
-                has_error_banner,
-                cx,
-            )
+            self.render_work_dock(p, has_error_banner, window, cx)
         };
         let working_card = if maximized || dock.is_some() {
             None

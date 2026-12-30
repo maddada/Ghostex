@@ -145,7 +145,8 @@ impl Index {
                     .filter(|key| !key.is_empty())
                     .unwrap_or_else(|| format!("{}:{index}", text(row, "id")));
                 // A page or form stands once, where it was found first: open before settled.
-                let ids: Vec<String> = [&row["pageId"], &row["open"]["id"]]
+                // A one-click question names its form only in its reply.
+                let ids: Vec<String> = [&row["pageId"], &row["open"]["id"], &row["reply"]["form"]]
                     .into_iter()
                     .filter_map(|id| Some(id.as_str()?.to_ascii_lowercase()))
                     .filter(|id| !id.is_empty())
@@ -245,7 +246,8 @@ impl NativeChatView {
         self.notify_composer(cx);
     }
 
-    /// Puts the search away; the Inbox stays as it is.
+    /// The user's close: puts the search away and the keyboard back in the chat box. The Inbox stays
+    /// as it is.
     pub(super) fn close_inbox_search(&mut self, cx: &mut Context<Self>) {
         if self.board.inbox_search.take().is_none() {
             return;
@@ -253,6 +255,18 @@ impl NativeChatView {
         self.focus_requested = true;
         self.invoke(json!({ "type": "inboxSearch", "open": false }), cx);
         self.notify_composer(cx);
+    }
+
+    /// Puts the search away while drawing, when the Inbox it stands in is folded or not shown. The
+    /// keyboard goes to the chat box only from the search's own field, never from another place.
+    pub(super) fn drop_inbox_search(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(search) = self.board.inbox_search.take() else {
+            return;
+        };
+        if search.input.read(cx).focus_handle(cx).is_focused(window) {
+            self.focus_requested = true;
+        }
+        self.invoke(json!({ "type": "inboxSearch", "open": false }), cx);
     }
 
     /// The arrows, Enter and Escape while the field has the keyboard.
@@ -385,7 +399,7 @@ impl NativeChatView {
                                 .px(px(DOCK_ROW_PAD_X * s))
                                 .py(px(ROW_PAD_Y * s))
                                 .text_color(p.muted)
-                                .child("Nothing found"),
+                                .child(ghostex_i18n::tr("Nothing found")),
                         )
                     })
                     .into_any_element(),
@@ -475,6 +489,11 @@ impl NativeChatView {
         };
         // Broadcast mode's dots stand elsewhere than the letters they cover, so nothing is marked.
         let shown = mask_for_screen(&item.title).into_owned();
+        let spoken = if word.is_empty() {
+            shown.clone()
+        } else {
+            format!("{shown}, {word}")
+        };
         let title = if shown == item.title {
             let (yellow, _) = super::search::search_highlight_colors(p);
             let style = gpui::HighlightStyle {
@@ -491,11 +510,7 @@ impl NativeChatView {
         div()
             .id(("inbox-search-row", hit))
             .role(gpui::Role::Button)
-            .aria_label(if word.is_empty() {
-                item.title.clone()
-            } else {
-                format!("{}, {word}", item.title)
-            })
+            .aria_label(spoken)
             .aria_selected(selected)
             .w_full()
             .min_w_0()

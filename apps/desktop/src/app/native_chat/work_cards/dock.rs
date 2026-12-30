@@ -110,10 +110,11 @@ impl NativeChatView {
     pub(in crate::app::native_chat) fn render_work_dock(
         &mut self,
         p: &ChatAppearance,
-        window_height: f32,
         error_shown: bool,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let window_height = window.viewport_size().height.as_f32();
         self.board.dock_top.set(None);
         let snapshot = self.snapshot.clone();
         let dock = &snapshot["workDock"];
@@ -134,6 +135,10 @@ impl NativeChatView {
             self.board.dock_peeked = false;
         }
         self.board.dock_folded_for_room = folded_for_room;
+        if self.effective_dock_hidden() || (folded_for_room && !self.board.dock_peeked) {
+            // The search's field and what it found are in the open Inbox.
+            self.drop_inbox_search(window, cx);
+        }
         let beside_panel = lists.beside_panel;
         let has_dock_content = lists.any_ping
             || !lists.statuses.is_empty()
@@ -162,10 +167,6 @@ impl NativeChatView {
         let collapsible = has_dock_content;
         let hidden_in_core = self.effective_dock_hidden();
         let open = collapsible && !hidden_in_core && (!folded_for_room || self.board.dock_peeked);
-        if !open {
-            // Its field and what it found are in the open Inbox.
-            self.close_inbox_search(cx);
-        }
         // Collapsing or opening, the rows ease their height and fade as the chat's other folds do
         // (disclosure_motion.rs, its timing and the reduced motion setting), the chevron turning
         // with them; the bar and the chat box under the dock follow its height.

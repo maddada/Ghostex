@@ -790,27 +790,36 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     // Newest answered first, deduplicated: the last 24 hours (`recent_answers`).
     answered_rows.sort_by(|left, right| right.0.cmp(&left.0));
     let mut seen_answered = std::collections::BTreeSet::new();
-    let mut answered_entries: Vec<(i64, Value)> = answered_rows
+    // Past the most Recent holds, for the open search only.
+    let searching = state.extras.panels.inbox_search;
+    let answered_most = if searching {
+        usize::MAX
+    } else {
+        super::recent_answers::RECENT_MAX
+    };
+    let answered_entries: Vec<(i64, Value)> = answered_rows
         .into_iter()
         .filter(|(_, row)| seen_answered.insert(text(row, "key").to_string()))
+        .take(answered_most)
         .collect();
-    if answered_entries.len() > super::recent_answers::RECENT_MAX {
-        // Past the most Recent holds, for the search.
-        older_rows.extend(answered_entries.split_off(super::recent_answers::RECENT_MAX));
-    }
     // Combined Recent drawer: finished work items + recently handled asks/approvals/to-dos, newest first.
     let mut recent_entries: Vec<(i64, Value)> = done_entries
         .iter()
         .cloned()
-        .chain(answered_entries.iter().cloned())
+        .chain(answered_entries)
         .collect();
     recent_entries.sort_by(|left, right| right.0.cmp(&left.0));
+    if searching && recent_entries.len() > super::recent_answers::RECENT_MAX {
+        older_rows.extend(recent_entries.split_off(super::recent_answers::RECENT_MAX));
+    }
     let mut recent_rows: Vec<Value> =
         super::recent_answers::trim(recent_entries.into_iter().map(|(_, row)| row).collect());
     let starred = crate::questions::later::starred_page_ids(state);
     crate::extras::recent_menu::add(state, &mut recent_rows);
     let mut older_rows: Vec<Value> = older_rows.into_iter().map(|(_, row)| row).collect();
-    crate::extras::recent_menu::add(state, &mut older_rows);
+    if !older_rows.is_empty() {
+        crate::extras::recent_menu::add(state, &mut older_rows);
+    }
     for rows in [&mut rows, &mut statuses, &mut snoozed_rows] {
         crate::extras::inbox_sender::add(state, rows);
     }
@@ -1046,7 +1055,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         "answered": [],
     });
     // What is older than Recent's day (`inbox_search`).
-    if state.extras.panels.inbox_search {
+    if searching {
         dock["older"] = Value::Array(older_rows);
     }
     dock
