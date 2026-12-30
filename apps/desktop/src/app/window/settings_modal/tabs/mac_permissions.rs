@@ -6,7 +6,7 @@
 //!
 //! The rows, their words and the user's decisions: packages/gx-protocol/src/mac_permissions.rs.
 use super::super::super::native_modal_kit::*;
-use super::super::computer_title::{back_to_this_computer, title_line};
+use super::super::computer_title::{back_to_this_computer, icon_here, title_line};
 use super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, FoldFrame, FoldRow,
     ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, SettingsPage, computer_dropdown, icon,
@@ -20,6 +20,7 @@ use super::super::search::TabSearch;
 use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
 use super::machine_picker::{THIS_COMPUTER, request_machine_states, store_choices};
 use super::updates::spinner;
+use crate::app::gx_chat::session_directory::machine_icon;
 use ghostex_gx_protocol::mac_permissions::{
     MAC_PERMISSIONS_ENDPOINT, MacPermissionGroup, MacPermissionId, MacPermissionRow,
     MacPermissionState, MacPermissions, MacPermissionsSummary,
@@ -389,6 +390,7 @@ impl MacPermissionsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let here = icon_here(self.store.read(cx));
         let options = macs
             .iter()
             .map(|mac| ComputerOption {
@@ -397,11 +399,7 @@ impl MacPermissionsTab {
                     .clone()
                     .unwrap_or_else(|| THIS_COMPUTER.to_string()),
                 name: mac.name.clone(),
-                icon: Some(crate::app::gx_chat::session_directory::machine_icon(
-                    mac.machine_id
-                        .as_deref()
-                        .unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID),
-                )),
+                icon: Some(mac.machine_id.as_deref().map_or(here, machine_icon)),
                 this_computer: mac.machine_id.is_none(),
                 unavailable: None,
             })

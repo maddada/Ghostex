@@ -21,6 +21,8 @@ use super::store::SettingsStore;
 use super::tabs::machine_picker::{
     MachineChoice, THIS_COMPUTER, machine_status, states_known, store_choices,
 };
+use crate::app::gx_chat::session_directory::this_computer_icon;
+use ghostex_gx_core::computer_icons::{COMPUTER_ICONS, ComputerIcon, computer_icon};
 use ghostex_gx_core::settings_sync::{
     ALWAYS_CATEGORY, EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES, category_setting_keys,
 };
@@ -33,6 +35,7 @@ use gpui::{
     div, px,
 };
 use gpui_component::{h_flex, v_flex};
+use serde_json::Value;
 use std::collections::HashSet;
 
 /// Space above the title row, below the search field.
@@ -425,7 +428,10 @@ impl GpuiSettingsModalWindow {
         };
         let (word, computer) = match reach {
             Reach::Picked => ("on", self.computer_list(p, picked.as_deref(), window, cx)),
-            Reach::ThisComputer => ("on", this_computer(p, no_row_elsewhere(cx))),
+            Reach::ThisComputer => (
+                "on",
+                this_computer(p, icon_here(store.read(cx)), no_row_elsewhere(cx)),
+            ),
             Reach::AllComputers => ("for", all_computers(p)),
         };
         let back = (reach == Reach::Picked && picked.is_some())
@@ -442,6 +448,7 @@ impl GpuiSettingsModalWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let known = states_known(self.store.read(cx));
+        let icon = icon_here(self.store.read(cx));
         // Until the states arrive every computer reads as not connected, so the picked one says
         // nothing about it yet.
         let options = store_choices(self.store.read(cx))
@@ -451,7 +458,13 @@ impl GpuiSettingsModalWindow {
                 unavailable: choice.unavailable.filter(|_| known),
                 ..choice
             })
-            .map(|choice| choice.option())
+            .map(|choice| {
+                let mut option = choice.option();
+                if option.this_computer {
+                    option.icon = Some(icon);
+                }
+                option
+            })
             .collect();
         // An `open_select` deep link naming the picker opens it (the preview binary's open state).
         let open_now = self.store.update(cx, |store, _| {
@@ -503,12 +516,40 @@ fn no_row_elsewhere(cx: &App) -> bool {
         .is_none_or(|shown| shown.rows.is_empty())
 }
 
+/// The icon that stood beside this computer's name the last time, by its id in gx-core
+/// computer_icons.rs (`computerIcon` in `settingsModalNavigation`, without its letters).
+fn kept_icon(navigation: &Value) -> Option<&'static ComputerIcon> {
+    computer_icon(navigation["computerIcon"].as_str()?)
+}
+
+/// The id of this computer's icon for the next start, as its gxserver said it, else as it was kept.
+pub(super) fn icon_to_keep(navigation: &Value) -> Option<&'static str> {
+    icon_after(this_computer_icon(), navigation)
+}
+
+fn icon_after(answered: Option<ComputerGlyph>, navigation: &Value) -> Option<&'static str> {
+    let icon = match answered {
+        Some(glyph) => COMPUTER_ICONS.iter().find(|icon| icon.asset == glyph.asset),
+        None => kept_icon(navigation),
+    };
+    icon.map(|icon| icon.id)
+}
+
+/// This computer's icon beside its name: until its gxserver answers, the one it had the last time.
+pub(crate) fn icon_here(store: &SettingsStore) -> ComputerGlyph {
+    this_computer_icon()
+        .unwrap_or_else(|| icon_before_an_answer(&store.value("settingsModalNavigation")))
+}
+
+fn icon_before_an_answer(navigation: &Value) -> ComputerGlyph {
+    kept_icon(navigation).map_or(ComputerGlyph::PLAIN, |icon| ComputerGlyph::bare(icon.asset))
+}
+
 /// `only`: no row of the page reaches further, so the title says Only here.
-fn this_computer(p: &SettingsPalette, only: bool) -> AnyElement {
-    let icon =
-        crate::app::gx_chat::session_directory::machine_icon(ghostex_gx_core::LOCAL_MACHINE_ID)
-            .element(16.0, 1.0, hsla(p.foreground))
-            .into_any_element();
+fn this_computer(p: &SettingsPalette, icon: ComputerGlyph, only: bool) -> AnyElement {
+    let icon = icon
+        .element(16.0, 1.0, hsla(p.foreground))
+        .into_any_element();
     fixed_computer(p, icon, crate::host_name::local_computer_name())
         .when(only, |line| {
             line.child(
@@ -534,4 +575,27 @@ pub(crate) fn away_body(card: AnyElement) -> AnyElement {
         .pt(px(16.0))
         .child(card)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_icon_beside_the_name_is_known_before_an_answer() {
+        let arch = computer_icon("arch").expect("an icon Settings offers");
+        let answered = Some(ComputerGlyph::new(arch.asset, Some("MB")));
+        let kept = icon_after(answered, &json!({ "computerIcon": "apple" }));
+        assert_eq!(kept, Some("arch"), "the answer wins");
+
+        // The app's next start, before anybody answered.
+        let memory = json!({ "computerIcon": kept });
+        assert_eq!(icon_before_an_answer(&memory).asset, arch.asset);
+        assert_eq!(icon_after(None, &memory), Some("arch"), "it stays kept");
+        for unknown in [json!({}), json!({ "computerIcon": "no such icon" })] {
+            assert_eq!(icon_before_an_answer(&unknown), ComputerGlyph::PLAIN);
+            assert_eq!(icon_after(None, &unknown), None);
+        }
+    }
 }

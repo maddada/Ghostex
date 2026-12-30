@@ -47,6 +47,12 @@ thread_local! {
     static REMEMBERED_ROWS: RefCell<BTreeMap<String, usize>> = const { RefCell::new(BTreeMap::new()) };
 }
 
+/// A test begins like a fresh start of the app.
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+pub(crate) fn forget_remembered_rows() {
+    REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+}
+
 fn remembered_scroll_top(tab: SettingsTabId) -> Option<f32> {
     REMEMBERED_SCROLL_TOPS.with(|tops| tops.borrow().get(&tab).copied())
 }
@@ -1484,6 +1490,9 @@ impl SettingsStore {
     /// Not by a later one, or installing Collab on Extensions would leave that page.
     fn follow_collab(&mut self, cx: &mut Context<Self>) {
         self.collab_read = true;
+        // The rail has Shared Chats from its first frame at the next start (page_listing.rs).
+        let list = super::page_listing::rail_list(SettingsTabId::Collab);
+        self.remember_rows(&list, usize::from(self.collab_installed()), cx);
         if !std::mem::take(&mut self.collab_asked) {
             return;
         }
@@ -2002,6 +2011,9 @@ impl SettingsStore {
             state["cloudServices"] = json!({
                 "on": self.cloud_services_on,
             });
+        }
+        if let Some(icon) = super::computer_title::icon_to_keep(&stored) {
+            state["computerIcon"] = json!(icon);
         }
         let mut rows = stored["listRows"].as_object().cloned().unwrap_or_default();
         REMEMBERED_ROWS.with_borrow(|new| {
