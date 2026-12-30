@@ -739,7 +739,16 @@ impl InboxPage {
     ) {
         let live = &self.run_view.live;
         match live.view.surface.clone().filter(|_| !live.hidden) {
-            Some(page) => crate::app::page_preview::close_preview_or(Some(page), cx, leave),
+            Some(page) => {
+                let asked = page.entity_id();
+                crate::app::page_preview::close_preview_or(Some(page), cx, move |this, cx| {
+                    // The run went on to another item meanwhile: the press was not for that one.
+                    let shown = this.run_view.live.view.surface.as_ref();
+                    if shown.is_none_or(|shown| shown.entity_id() == asked) {
+                        leave(this, cx)
+                    }
+                })
+            }
             None => leave(self, cx),
         }
     }

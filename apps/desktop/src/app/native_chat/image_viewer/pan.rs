@@ -79,7 +79,7 @@ impl PictureStage {
 
     fn max_zoom(&self) -> f32 {
         match self.natural_width {
-            Some(natural) => MAX_ZOOM * natural / f32::from(self.fitted.width).max(1.0),
+            Some(natural) => (MAX_ZOOM * natural / f32::from(self.fitted.width).max(1.0)).max(1.0),
             None => MAX_ZOOM,
         }
     }
@@ -215,6 +215,13 @@ impl PictureStage {
                     let _ = view.update(cx, |this, cx| {
                         let stage = of(this);
                         stage.zoom_to(stage.zoom * factor, at);
+                        // Zoomed while it is held: the drag goes on from here, and letting go is
+                        // no click.
+                        if let Some(press) = &mut stage.press {
+                            press.start = at;
+                            press.offset = stage.offset;
+                            press.panning = true;
+                        }
                         cx.notify();
                     });
                     cx.stop_propagation();

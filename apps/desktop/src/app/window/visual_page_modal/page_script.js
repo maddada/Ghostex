@@ -154,7 +154,7 @@
   const ZOOM_STEPS = 3;
   /** The wheel and a pinch zoom up to this many times the picture's own size. */
   const MAX_ZOOM = 20;
-  /** A press this soon after the viewer opened is the second half of a double click on the picture. */
+  /** A press this soon after the click that opened the viewer is the second half of a double click. By the clicks' own times: a big picture on a busy computer takes longer than this to open. */
   const DOUBLE_CLICK_MS = 400;
   /** A press that travels further than this is a drag that pans, not a click that closes. */
   const DRAG_THRESHOLD = 4;
@@ -168,8 +168,8 @@
     const box = img.getBoundingClientRect();
     return box.width >= MIN_SIZE && box.height >= MIN_SIZE && (/^(data:image\/|https:|blob:)/i.test(sourceOf(img)) || isPageAsset(sourceOf(img)));
   };
-  /** A picture gxserver split out of the page as it served it (server/src/visual_pages/assets.rs). */
-  const isPageAsset = (src) => /^https?:\/\/[^/]+(?:\/linked\/S[a-zA-Z0-9]{1,63})?\/visual\/[0-9a-f]{32}\/asset\/[0-9a-f]{32}$/i.test(src);
+  /** A picture gxserver serves: split out of the page (server/src/visual_pages/assets.rs), or one of a gallery (videos/files.rs). */
+  const isPageAsset = (src) => /^https?:\/\/[^/]+(?:\/linked\/S[a-zA-Z0-9]{1,63})?\/visual\/(?:[0-9a-f]{32}\/asset\/[0-9a-f]{32}|video\/[0-9a-f]{32}\/stream)$/i.test(src);
   /** What the viewer shows of a picture: the larger one the page names for it, if it may load. */
   const largeSourceOf = (img) => {
     const full = img.getAttribute('data-gx-full');
@@ -279,7 +279,7 @@
 
   let open = null;
 
-  const openViewer = (pictures, index) => {
+  const openViewer = (pictures, index, openedAt) => {
     if (open) open.close();
     const host = document.createElement('div');
     host.setAttribute('data-gx-picture-viewer', '');
@@ -325,7 +325,6 @@
     const zoomed = () => width > fitted + 0.5;
     /** The zoom button's next size: the next step up, or back to fitted past the last one. */
     const nextStep = () => widths.find((w) => w > width + 0.5);
-    const openedAt = performance.now();
 
     const place = () => {
       const vw = innerWidth;
@@ -463,6 +462,8 @@
       // A pinch arrives as a wheel with Ctrl held, in finer steps than a wheel's.
       const factor = Math.exp(-Math.max(-250, Math.min(250, delta)) * (event.ctrlKey ? 0.01 : 0.002));
       zoomTo(Math.min(picture().width * MAX_ZOOM, Math.max(fitted, width * factor)), event.clientX, event.clientY);
+      // Zoomed while it is held: the drag goes on from here, and letting go is no click.
+      if (press) Object.assign(press, { startX: event.clientX, startY: event.clientY, x, y, panning: true });
     }, { passive: false });
 
     // A click anywhere but on a button closes the viewer; a drag moves the picture.
@@ -470,7 +471,7 @@
       clicked = false;
       if (event.button !== 0 || (event.target.closest && event.target.closest('button'))) return;
       event.preventDefault();
-      if (press || performance.now() - openedAt < DOUBLE_CLICK_MS) return;
+      if (press || event.timeStamp - openedAt < DOUBLE_CLICK_MS) return;
       viewer.setPointerCapture(event.pointerId);
       press = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x, y, panning: false };
     });
@@ -558,6 +559,6 @@
       if (img === clicked) index = pictures.length;
       pictures.push({ element: img, src: largeSourceOf(img), name: nameOf(largeSourceOf(img)), width: img.naturalWidth, height: img.naturalHeight });
     }
-    if (index >= 0) openViewer(pictures, index);
+    if (index >= 0) openViewer(pictures, index, event.timeStamp);
   });
 })();

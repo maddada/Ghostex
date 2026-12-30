@@ -501,7 +501,9 @@ impl InboxPage {
             .key("Esc")
             .tip("The rest stays in your Inbox")
             .draw("inbox-run-stop", p)
-            .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.leave_past_preview(cx, |this, cx| this.stop_run(cx))
+            }))
             .into_any_element()
     }
 
