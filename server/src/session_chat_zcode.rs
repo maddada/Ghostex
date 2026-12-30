@@ -41,37 +41,36 @@ fn sibling_path(db: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn read_prefix<const N: usize>(path: &Path, offset: u64) -> [u8; N] {
+fn read_exact_at<const N: usize>(path: &Path, offset: u64, file_len: u64) -> Option<[u8; N]> {
     let mut buf = [0u8; N];
-    if let Ok(mut file) = fs::File::open(path) {
-        if offset == 0 || file.seek(SeekFrom::Start(offset)).is_ok() {
-            let _ = file.read(&mut buf);
-        }
+    if file_len <= offset {
+        return Some(buf);
     }
-    buf
+    let to_read = ((file_len - offset) as usize).min(N);
+    let mut file = fs::File::open(path).ok()?;
+    if offset > 0 {
+        file.seek(SeekFrom::Start(offset)).ok()?;
+    }
+    file.read_exact(&mut buf[..to_read]).ok()?;
+    Some(buf)
 }
 
-fn read_tail<const N: usize>(path: &Path, len: u64) -> [u8; N] {
-    let mut buf = [0u8; N];
-    if len >= N as u64 {
-        if let Ok(mut file) = fs::File::open(path) {
-            if file.seek(SeekFrom::Start(len - N as u64)).is_ok() {
-                let _ = file.read(&mut buf);
-            }
-        }
+fn read_tail<const N: usize>(path: &Path, len: u64) -> Option<[u8; N]> {
+    if len < N as u64 {
+        return Some([0u8; N]);
     }
-    buf
+    read_exact_at::<N>(path, len - N as u64, len)
 }
 
 /// Captures SQLite's db change counter plus `-wal` length/mtime/header/tail and `-shm`'s 48-byte
 /// WAL-index header (omitting `-shm` length/mtime, which read connections can touch) so unchanged
 /// ZCode sessions skip full SQLite `message`/`part` scans while still catching WAL commits and
-/// same-size in-place updates.
+/// same-size in-place updates. Any I/O or short-read failure returns `None`, forcing a real sync.
 fn sqlite_stamp(db: &Path) -> Option<SqliteStamp> {
     let db_meta = fs::metadata(db).ok()?;
     let db_len = db_meta.len();
     let db_modified = db_meta.modified().ok();
-    let db_change_counter = read_prefix::<4>(db, 24);
+    let db_change_counter = read_exact_at::<4>(db, 24, db_len)?;
     let wal = sibling_path(db, "-wal");
     let (wal_len, wal_modified, wal_header, wal_tail) = match fs::metadata(&wal) {
         Ok(meta) => {
@@ -79,14 +78,21 @@ fn sqlite_stamp(db: &Path) -> Option<SqliteStamp> {
             (
                 len,
                 meta.modified().ok(),
-                read_prefix::<32>(&wal, 0),
-                read_tail::<24>(&wal, len),
+                read_exact_at::<32>(&wal, 0, len)?,
+                read_tail::<24>(&wal, len)?,
             )
         }
-        Err(_) => (0, None, [0u8; 32], [0u8; 24]),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            (0, None, [0u8; 32], [0u8; 24])
+        }
+        Err(_) => return None,
     };
     let shm = sibling_path(db, "-shm");
-    let shm_header = read_prefix::<48>(&shm, 0);
+    let shm_header = match fs::metadata(&shm) {
+        Ok(meta) => read_exact_at::<48>(&shm, 0, meta.len())?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => [0u8; 48],
+        Err(_) => return None,
+    };
     Some(SqliteStamp {
         db_len,
         db_modified,

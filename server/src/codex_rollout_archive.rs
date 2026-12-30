@@ -168,12 +168,14 @@ const MIRROR_MAX_UNREAD: std::time::Duration =
 /// killed daemon left behind.
 pub(crate) fn prune_unread_mirrors(now: std::time::SystemTime) -> crate::storage_cleanup::Tally {
     use crate::storage_cleanup::{prune_tree, Since};
-    // Active decompressions write uniquely named `.jsonl.tmp-<pid>-<n>` files (never older than
-    // `DAY`) and fresh mirrors have recent access times, so pruning 30-day-unread copies does not
-    // need a global lock that blocks concurrent rollouts.
+    // Active decompressions write uniquely named `.jsonl.tmp-<pid>-<n>` files and set their mtime
+    // to `source_modified` before renaming into place. Skip temp files belonging to this live
+    // process (which cleans up its own temp on error) so pruning never unlinks an in-flight decode
+    // of an older rollout without needing a global lock across concurrent rollouts.
+    let own_temp_prefix = format!(".jsonl.tmp-{}-", std::process::id());
     let mut tally = prune_tree(mirror_root(), Since::Accessed, MIRROR_MAX_UNREAD, now);
-    tally.add(prune_tree_matching(mirror_root(), now, |name| {
-        name.contains(".jsonl.tmp-")
+    tally.add(prune_tree_matching(mirror_root(), now, &|name| {
+        name.contains(".jsonl.tmp-") && !name.contains(&own_temp_prefix)
     }));
     tally
 }
@@ -181,7 +183,7 @@ pub(crate) fn prune_unread_mirrors(now: std::time::SystemTime) -> crate::storage
 fn prune_tree_matching(
     dir: &Path,
     now: std::time::SystemTime,
-    matches: fn(&str) -> bool,
+    matches: &dyn Fn(&str) -> bool,
 ) -> crate::storage_cleanup::Tally {
     use crate::storage_cleanup::{is_older, remove_file, Since, Tally, DAY};
     let mut tally = Tally::default();
