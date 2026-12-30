@@ -51,6 +51,8 @@ const REVERSE_MOUSE: &str = "remoteScreenReverseMouseScroll";
 const REVERSE_TRACKPAD: &str = "remoteScreenReverseTrackpadScroll";
 /// The always allowed devices, for their skeletons (`SettingsStore::skeleton_rows`).
 const ALLOWED: &str = "remote screen/allowed";
+/// How many permissions macOS didn't give, for the lines under Permissions while they are to come.
+const NOT_GIVEN: &str = "remote screen/permissions not given";
 
 /// What opening a window-linked to-do notification shows on the phone (`remoteScreenNotificationTarget`).
 const NOTIFICATION_TARGETS: [(&str, &str); 2] = [
@@ -151,6 +153,11 @@ impl RemoteTab {
                 }
                 if let Ok(status) = status {
                     this.remember_rows(ALLOWED, status.approved_devices.len(), cx);
+                    if let Some(given) = status.permissions {
+                        let given = [given.screen_recording, given.accessibility];
+                        let missing = given.iter().filter(|given| !**given).count();
+                        this.remember_rows(NOT_GIVEN, missing, cx);
+                    }
                     this.remote_screen.status = Some(status);
                     this.answered(Answer::Screen);
                     this.refresh_remote_screen_mic_if_shown(cx);
@@ -751,17 +758,30 @@ fn mac_permissions_row(
     permissions: Option<ghostex_gx_protocol::remote_screen::RemoteScreenPermissions>,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    let missing = permissions.and_then(|permissions| permissions.missing_words());
+    let comes = permissions.is_none();
+    let likely = permissions.unwrap_or_else(|| {
+        let missing = tab.store.read(cx).skeleton_rows(NOT_GIVEN, 0);
+        ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
+            screen_recording: missing < 2,
+            accessibility: missing < 1,
+        }
+    });
+    let missing = likely.missing_words();
     let spec = RowSpec::new("Permissions");
     let (spec, value) = match &missing {
-        Some(missing) => (
-            spec.hint(ghostex_i18n::tr_args(
+        Some(missing) => {
+            let hint = ghostex_i18n::tr_args(
                 "macOS doesn't allow {permission} for GhostexScreen yet.",
                 &[("permission", &missing.to_string())],
-            )),
-            value_text(t, "Not allowed"),
-        ),
-        None if permissions.is_none() => (spec, skeleton(&t.p, value_text(t, "Allowed"))),
+            );
+            let value = value_text(t, "Not allowed");
+            if comes {
+                (spec.hint_coming(hint), skeleton(&t.p, value))
+            } else {
+                (spec.hint(hint), value)
+            }
+        }
+        None if comes => (spec, skeleton(&t.p, value_text(t, "Allowed"))),
         None => (
             spec.description(
                 "macOS lets GhostexScreen record the screen and use the mouse and keyboard.",
@@ -785,7 +805,7 @@ fn mac_permissions_row(
     } else {
         // A web page of this Mac has no Permissions page; the steps open on the Mac itself.
         missing.is_some().then(|| {
-            row_button(
+            let button = row_button(
                 t,
                 "remote-screen-setup",
                 "Set up permissions",
@@ -794,7 +814,12 @@ fn mac_permissions_row(
                 None,
                 |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(cx),
                 cx,
-            )
+            );
+            if comes {
+                skeleton(&t.p, button).into_any_element()
+            } else {
+                button
+            }
         })
     };
     let end = h_flex()
