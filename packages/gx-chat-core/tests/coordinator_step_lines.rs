@@ -3,7 +3,7 @@
 //! for the coordinator's answer to the user.
 
 use ghostex_gx_chat_core::session::composition::{compose, compose_cached};
-use ghostex_gx_chat_core::{assemble_with, AssembleCache, ChatContext, ChatState};
+use ghostex_gx_chat_core::{assemble_with, AssembleCache, ChatContext, ChatState, TranscriptItem};
 use ghostex_gx_protocol::ChatMessage;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -106,52 +106,69 @@ fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<String>, Ve
     ghostex_gx_chat_core::transcript::rows::refresh(&mut state, &context);
     let doc = assemble_with(&state, &context, &mut AssembleCache::default());
     let folds = doc.quiet_view.expect("Quiet View").stretches;
-    let id = |row: &Value| {
-        let id = row["id"].as_str().expect("a row's id");
-        id.replace(&T0.to_string()[..7], "")
-    };
-    let mut seen = Vec::new();
+    let id = |row: &Value| row["id"].as_str().expect("a row's id").to_string();
+    let mut seen: Vec<String> = Vec::new();
     for (at, item) in ghostex_gx_chat_core::transcript::rows::rows(&state, &context)
         .iter()
         .enumerate()
     {
-        let item = serde_json::to_value(item).expect("an item");
         let line = folds
             .iter()
             .find(|line| (line.start..line.end).contains(&at));
-        if item["message"].is_object() {
-            if line.is_none() {
-                seen.push(id(&item["message"]));
-            }
-            continue;
-        }
-        // A finished turn by itself, or several drawn as one row.
-        let turns = match item["turns"].as_array() {
-            Some(turns) => turns.clone(),
-            None => vec![item],
-        };
-        for (place, turn) in turns.iter().enumerate() {
-            let kept = line.map(|line| {
-                line.tail
-                    .as_ref()
-                    .filter(|tail| tail.row == at)
-                    .and_then(|tail| tail.turns.iter().find(|it| it.turn == place))
-            });
-            for row in turn["artifacts"].as_array().into_iter().flatten() {
-                let shown = kept.is_none_or(|tail| {
-                    tail.is_some_and(|tail| tail.artifacts.iter().any(|id| row["id"] == **id))
-                });
-                if shown {
-                    seen.push(id(row));
+        // Each finished turn's kept rows and its reply; one by itself, or several drawn as one row.
+        let turns: Vec<(Vec<String>, Option<String>)> = match item {
+            TranscriptItem::Message { message } => {
+                if line.is_none() {
+                    seen.push(id(message));
                 }
+                continue;
             }
-            let reply = &turn["finalMessage"];
-            if reply.is_object() && kept.is_none_or(|tail| tail.is_some_and(|tail| tail.reply)) {
-                seen.push(id(reply));
+            TranscriptItem::CompletedWork {
+                artifacts,
+                final_message,
+                ..
+            } => vec![(
+                artifacts.iter().map(|row| id(row)).collect(),
+                final_message.as_ref().map(|row| id(row)),
+            )],
+            TranscriptItem::GroupedWork { turns, .. } => turns
+                .iter()
+                .map(|turn| {
+                    (
+                        turn.artifacts.iter().map(|row| id(row)).collect(),
+                        turn.final_message.as_ref().map(|row| id(row)),
+                    )
+                })
+                .collect(),
+            TranscriptItem::Unknown(row) => panic!("a row of no known kind: {row}"),
+        };
+        for (place, (artifacts, reply)) in turns.into_iter().enumerate() {
+            let Some(line) = line else {
+                seen.extend(artifacts);
+                seen.extend(reply);
+                continue;
+            };
+            let kept = line
+                .tail
+                .as_ref()
+                .filter(|tail| tail.row == at)
+                .and_then(|tail| tail.turns.iter().find(|turn| turn.turn == place));
+            if let Some(kept) = kept {
+                seen.extend(
+                    artifacts
+                        .into_iter()
+                        .filter(|id| kept.artifacts.contains(id)),
+                );
+                seen.extend(reply.filter(|_| kept.reply));
             }
         }
     }
-    (seen, folds.iter().map(|line| line.text.clone()).collect())
+    (
+        seen.iter()
+            .map(|id| id.replace(&T0.to_string()[..7], ""))
+            .collect(),
+        folds.iter().map(|line| line.text.clone()).collect(),
+    )
 }
 
 #[test]
@@ -178,6 +195,26 @@ fn a_line_is_no_answer_to_the_user() {
             60_000,
         ),
     ];
-    let (seen, lines) = quiet(rows, &[(30_000, "**Lake page:** half done.")]);
+    let (seen, lines) = quiet(rows.clone(), &[(30_000, "**Lake page:** half done.")]);
     assert_eq!(seen, ["asked", "step-line:430000", "answer"], "{lines:?}");
+    // One that comes after the answer leaves it in view too.
+    let (seen, lines) = quiet(rows.clone(), &[(90_000, "**Lake page:** half done.")]);
+    assert_eq!(seen, ["asked", "answer", "step-line:490000"], "{lines:?}");
+    let (seen, lines) = quiet(rows, &[]);
+    assert_eq!(seen, ["asked", "answer"], "{lines:?}");
+}
+
+#[test]
+fn words_about_a_report_alone_still_fold_beside_a_line() {
+    let mut rows = chat();
+    rows[3] = row(
+        "narration",
+        "assistant",
+        "The lake thread carries on.",
+        62_000,
+    );
+    let (seen, lines) = quiet(rows.clone(), &[]);
+    assert_eq!(seen, ["asked", "started"], "{lines:?}");
+    let (seen, lines) = quiet(rows, &[(90_000, "**Lake page:** half done.")]);
+    assert_eq!(seen, ["asked", "started", "step-line:490000"], "{lines:?}");
 }
