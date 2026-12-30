@@ -113,6 +113,7 @@ mod tests {
             reason: None,
             summary_cut_at: None,
             summary_omitted_chars: None,
+            why: None,
         };
         let prompt = classify_session_chat_terminal_notice(Some("claude"), &screen("npm test"))
             .as_ref()
