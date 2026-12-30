@@ -7028,7 +7028,7 @@
  "Opens this agent's card in Agent Sync, with every skill it has and Fix for what's missing.",
  "Opens this agent.",
  "Opens this computer's screen in its own window.",
- "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.",
+ "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.",
  "Opens while this computer is off. It is served from the public GitHub repository for your Live pages, so don't use this for private content.",
  "Opens while this computer is off. We'll create a public GitHub repository for your Live pages and serve them from there, so don't use this for private content.",
  "Opens your projects and serves your phone and other computers",
