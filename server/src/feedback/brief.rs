@@ -103,7 +103,7 @@ pub(super) fn report_steps(username: &str, report_folder: &Path, images: &[PathB
 {posting}
 9. Post it: write the body to a file in {report_folder}, then run
    ghostex feedback send --title "<title>" --body-file <file> --github-user {username}{image_flags}
-   It adds "Reported by @{username}" at the top so GitHub tells them about the issue, and Ghostex adds a line with its version and the operating system. Run it with --dry-run first if you want to see exactly what will be sent. Then give the user the issue link it prints."#
+   It adds "Reported by @{username}" at the top so GitHub tells them about the issue, and Ghostex adds a line with its version and the operating system. Run it with --dry-run first if you want to see exactly what will be sent. Then give the user the issue link it prints. If it says "Not posted yet", the report is safe: tell the user what it says about when it goes out. Ghostex sends it by itself and shows them the link, so do not send it again and do not set a timer."#
     )
 }
 
@@ -158,7 +158,7 @@ pub(super) fn addition_steps(
 {posting}
 9. Add it: write it to a file in {report_folder}, then run
    ghostex feedback comment --issue {number} --body-file <file>{user_flag}
-   Then give the user the link it prints. When you found nothing that helps, say so here and add nothing."#
+   Then give the user the link it prints. If it says "Not posted yet", tell the user when it goes out: Ghostex sends it by itself, so do not send it again and do not set a timer. When you found nothing that helps, say so here and add nothing."#
     )
 }
 

@@ -2,6 +2,7 @@ use super::agent_pill::{FeedbackAgentOptions, FeedbackAgentPick};
 use super::images::{AttachedImages, TakesImages};
 use super::offline_issue::{FeedbackScrubContext, offline_issue};
 use super::username::github_username;
+use super::waiting::KeptReport;
 use crate::app::gx_store::{GxRpcError, gx_rpc, gx_rpc_with_timeout, write_client_document_value};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::window::native_modal_kit::*;
@@ -96,6 +97,8 @@ pub(super) enum FeedbackStep {
     Review,
     /// The relay created the issue.
     Sent { number: u64, url: String },
+    /// It can't go out now: gxserver keeps it and sends it by itself (waiting.rs).
+    Waiting { id: String, message: String },
 }
 
 /// CDXC:Feedback 2026-10-04 DECISION:
@@ -141,6 +144,9 @@ pub(crate) struct GpuiFeedbackModalWindow {
     pub(super) offline_offer: bool,
     /// Said once the browser issue opened.
     pub(super) offline_notice: Option<String>,
+    /// Earlier reports that had to wait (waiting.rs).
+    pub(super) kept: Vec<KeptReport>,
+    pub(super) kept_notice: Option<String>,
     pub(super) fit: ModalFit,
     pub(super) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -259,11 +265,14 @@ impl GpuiFeedbackModalWindow {
             scrub_context: config.scrub_context,
             offline_offer: false,
             offline_notice: None,
+            kept: Vec::new(),
+            kept_notice: None,
             fit: ModalFit::fixed(),
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         modal.load_agent_options(cx);
+        modal.load_kept_reports(cx);
         modal
     }
 
@@ -403,6 +412,14 @@ impl GpuiFeedbackModalWindow {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
+                    Ok(kept) if kept["waiting"] == true => {
+                        let text = |key: &str| kept[key].as_str().unwrap_or_default().to_string();
+                        this.step = FeedbackStep::Waiting {
+                            id: text("waitingId"),
+                            message: text("message"),
+                        };
+                        this.focus_handle.focus(window, cx);
+                    }
                     Ok(issue) => {
                         match (issue["issueNumber"].as_u64(), issue["issueUrl"].as_str()) {
                             (Some(number), Some(url)) => {
@@ -573,7 +590,7 @@ impl GpuiFeedbackModalWindow {
             FeedbackStep::Compose if self.collect_with_agent => self.start_agent(window, cx),
             FeedbackStep::Compose => self.review(window, cx),
             FeedbackStep::Review => self.send(window, cx),
-            FeedbackStep::Sent { .. } => self.close(window, cx),
+            FeedbackStep::Sent { .. } | FeedbackStep::Waiting { .. } => self.close(window, cx),
         }
     }
 
