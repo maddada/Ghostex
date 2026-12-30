@@ -12381,7 +12381,6 @@
  "Sleep and continue": "スリープして続ける",
  "Some notes were different": "一部のメモが異なっていました",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "プロジェクトについてのほかのアカウントのメモはそのまま残ります。このアカウントのメモは {folder} に保存されています。",
- "Its sign-in is deleted from {computer}, its history stays.": "サインインは {computer} から削除され、履歴は残ります。",
- "Its sign-in is deleted from this computer, its history stays.": "サインインはこのコンピューターから削除され、履歴は残ります。",
- "Login {count}": "ログイン {count}"
+ "Login {count}": "ログイン {count}",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "サインインが削除されるため、まだこのアカウントで動いているチャットは応答しなくなります。履歴は残ります。"
 }

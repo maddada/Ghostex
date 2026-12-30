@@ -12376,7 +12376,6 @@
  "Sleep and continue": "Tidurkan dan lanjutkan",
  "Some notes were different": "Beberapa catatan berbeda",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Catatan akun Anda yang lain tentang suatu proyek tetap ada. Catatan akun ini disimpan di {folder}.",
- "Its sign-in is deleted from {computer}, its history stays.": "Loginnya dihapus dari {computer}, riwayatnya tetap ada.",
- "Its sign-in is deleted from this computer, its history stays.": "Loginnya dihapus dari komputer ini, riwayatnya tetap ada.",
- "Login {count}": "Login {count}"
+ "Login {count}": "Login {count}",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Loginnya dihapus, jadi chat yang masih berjalan dengannya berhenti menjawab. Riwayatnya tetap ada."
 }

@@ -28,15 +28,21 @@ pub(crate) const OWN: &str = "1";
 /// Present in `root` once the user added an account here, so account 1 stays an account of the
 /// list when the others are removed.
 const IN_USE: &str = "in-use";
+/// In the folder of an account the user removed. The folder stays, without its sign-ins and with
+/// its links: a Grok Build still running there goes on saving its chats in the shared folder, and
+/// the number is never given to somebody else, whom that Grok Build would then run as.
+const REMOVED: &str = "removed-by-ghostex";
 /// A folder an unfinished sign-in left.
 const NEW_PREFIX: &str = "new-";
 /// The sign-in itself, never linked. Everything Grok Build writes that is in neither list below
-/// stays each account's own too, `mcp_credentials.json` (the sign-ins of MCP servers) with it.
+/// stays each account's own too, [`MCP_SIGN_INS`] with it.
 const SIGN_IN_FILES: [&str; 3] = [
     "auth.json",
     "auth-xai-subscription-token.json",
     "settings_cache.json",
 ];
+/// The sign-ins of MCP servers, which each account has of its own.
+const MCP_SIGN_INS: &str = "mcp_credentials.json";
 const SHARED_FOLDERS: [&str; 17] = [
     "sessions",
     "skills",
@@ -110,14 +116,11 @@ impl Homes {
         }
         let number = selector.parse::<u32>().ok().filter(|number| *number > 1)?;
         let folder = self.root.join(number.to_string());
-        folder.is_dir().then_some(folder)
+        (folder.is_dir() && !is_removed(&folder)).then_some(folder)
     }
 
-    /// Every account's number and folder, account 1 first; empty until an account was added.
-    pub(crate) fn all(&self) -> Vec<(String, PathBuf)> {
-        if !self.in_use() {
-            return Vec::new();
-        }
+    /// Every number that was given out, also those of removed accounts.
+    fn numbers(&self) -> Vec<u32> {
         let mut numbers: Vec<u32> = fs::read_dir(&self.root)
             .into_iter()
             .flatten()
@@ -126,12 +129,21 @@ impl Homes {
             .filter(|number| *number > 1)
             .collect();
         numbers.sort_unstable();
+        numbers
+    }
+
+    /// Every account's number and folder, account 1 first; empty until an account was added.
+    pub(crate) fn all(&self) -> Vec<(String, PathBuf)> {
+        if !self.in_use() {
+            return Vec::new();
+        }
+        let added = self.numbers().into_iter().filter_map(|number| {
+            let number = number.to_string();
+            let folder = self.folder(&number)?;
+            Some((number, folder))
+        });
         std::iter::once((OWN.to_string(), self.own.clone()))
-            .chain(numbers.into_iter().map(|number| {
-                let number = number.to_string();
-                let folder = self.root.join(&number);
-                (number, folder)
-            }))
+            .chain(added)
             .collect()
     }
 
@@ -220,12 +232,8 @@ impl Homes {
                 number
             }
             None => {
-                let next = (2..)
-                    .find(|number: &u32| {
-                        fs::symlink_metadata(self.root.join(number.to_string())).is_err()
-                    })
-                    .unwrap_or(2)
-                    .to_string();
+                // Above every number ever given out ([`REMOVED`]).
+                let next = self.numbers().last().map_or(2, |last| last + 1).to_string();
                 fs::rename(folder, self.root.join(&next)).map_err(could_not)?;
                 next
             }
@@ -234,15 +242,62 @@ impl Homes {
         Ok(number)
     }
 
-    /// Deletes the folder, and with it the sign-in, of an account the user removed. The computer's
-    /// own Grok folder stays as it is, and so does a folder another person signed in to since.
+    /// Deletes the sign-ins of an account the user removed, and nothing else: its folder stays,
+    /// marked ([`REMOVED`]). The computer's own Grok folder is left alone, and so is a folder
+    /// another person signed in to since.
     pub(crate) fn remove(&self, selector: &str, identity: &str) {
         let Some(folder) = self.folder(selector).filter(|_| selector != OWN) else {
             return;
         };
         if identity_in(&folder).is_none_or(|person| person == identity) {
-            remove_folder(&folder);
+            let _ = super::hub::launch::write_private(&folder.join(REMOVED), b"");
+            delete_sign_ins(&folder);
         }
+    }
+
+    /// Deletes a sign-in that a Grok Build still running on a removed account wrote again.
+    pub(crate) fn clear_removed(&self) {
+        for number in self.numbers() {
+            let folder = self.root.join(number.to_string());
+            if is_removed(&folder) {
+                delete_sign_ins(&folder);
+            }
+        }
+    }
+
+    /// [`native_folder`].
+    fn ready(&self, selector: &str) -> Result<PathBuf, String> {
+        let folder = self.folder(selector).ok_or(
+            "This Grok account is no longer on this computer. Choose another account for this chat, or sign in to it again in Settings > Accounts.",
+        )?;
+        let linked = self.link_shared(&folder);
+        if folder != self.own && !self.shares_chats(&folder) {
+            let why = linked.err().map(|error| format!(" ({error})"));
+            return Err(format!(
+                "This Grok account keeps chats of its own in {}, where the other accounts can't find them{}. Move them to {} and start the chat again.",
+                folder.join("sessions").display(),
+                why.unwrap_or_default(),
+                self.own.join("sessions").display(),
+            ));
+        }
+        Ok(folder)
+    }
+
+    /// [`without_prefix`].
+    fn without_prefix<'a>(&self, command: &'a str) -> &'a str {
+        // Every number given out, also those of removed accounts: their folders stay.
+        let added = self.numbers().into_iter();
+        std::iter::once(self.own.clone())
+            .chain(added.map(|number| self.root.join(number.to_string())))
+            .find_map(|folder| command.strip_prefix(&command_prefix(&folder)))
+            .unwrap_or(command)
+    }
+
+    /// Whether what a chat on `folder` says lands where every account finds it.
+    fn shares_chats(&self, folder: &Path) -> bool {
+        let real = |path: PathBuf| fs::canonicalize(path).ok();
+        let shared = real(self.own.join("sessions"));
+        shared.is_some() && shared == real(folder.join("sessions"))
     }
 
     /// Every account folder, also before the first one was added.
@@ -263,13 +318,16 @@ impl Homes {
         }
         fs::create_dir_all(&self.own)?;
         for name in SHARED_FOLDERS {
-            let link = folder.join(name);
-            if fs::symlink_metadata(&link).is_ok() {
+            let (shared, link) = (self.own.join(name), folder.join(name));
+            // Made here, or Grok Build would make one of its own in this account alone.
+            let made = fs::create_dir_all(&shared);
+            // An empty folder of the account's own gives way; one with something in it never does.
+            if fs::symlink_metadata(&link).is_ok()
+                && (is_link(&link) || fs::remove_dir(&link).is_err())
+            {
                 continue;
             }
-            let shared = self.own.join(name);
-            // Made here, or Grok Build would make one of its own in this account alone.
-            fs::create_dir_all(&shared)?;
+            made?;
             super::hub::launch::create_strict_link(&shared, &link, true)?;
         }
         for name in SHARED_FILES {
@@ -301,7 +359,23 @@ impl Homes {
     }
 }
 
-/// Gives two copies of a file the words of the one written last.
+fn is_link(path: &Path) -> bool {
+    // A junction is a folder to Windows and a link here.
+    fs::symlink_metadata(path).is_ok_and(|about| about.file_type().is_symlink())
+}
+
+fn is_removed(folder: &Path) -> bool {
+    fs::symlink_metadata(folder.join(REMOVED)).is_ok()
+}
+
+fn delete_sign_ins(folder: &Path) {
+    for name in SIGN_IN_FILES.into_iter().chain([MCP_SIGN_INS]) {
+        let _ = fs::remove_file(folder.join(name));
+    }
+}
+
+/// Gives two copies of a file the words of the one written last; the other words stay beside the
+/// shared file as `….bak`.
 fn same_words(shared: &Path, copy: &Path) -> io::Result<()> {
     let read = |path: &Path| match fs::read(path) {
         Ok(words) => Ok(Some(words)),
@@ -314,14 +388,24 @@ fn same_words(shared: &Path, copy: &Path) -> io::Result<()> {
         return Ok(());
     }
     let newer = ours.is_none() || (theirs.is_some() && written(copy) > written(shared));
-    let (words, target) = if newer {
-        (theirs, shared)
+    let (words, older, from, target) = if newer {
+        (theirs, ours, copy, shared)
     } else {
-        (ours, copy)
+        (ours, theirs, shared, copy)
     };
+    if let Some(older) = older {
+        let mut backup = shared.as_os_str().to_owned();
+        backup.push(".bak");
+        super::hub::launch::write_private(Path::new(&backup), &older)?;
+    }
     // A file the user keeps elsewhere and links in their own Grok folder stays linked.
     let target = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-    super::hub::launch::write_private(&target, &words.unwrap_or_default())
+    // A script (statusline.sh) stays one that can be run.
+    let rights = fs::metadata(&target)
+        .or_else(|_| fs::metadata(from))
+        .map(|about| about.permissions());
+    super::hub::launch::write_private(&target, &words.unwrap_or_default())?;
+    fs::set_permissions(&target, rights?)
 }
 
 /// Moves the sign-in Grok Build wrote in `from` over the one in `to`.
@@ -338,27 +422,26 @@ fn replace_sign_in(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Removes `folder` without following its links.
+/// Removes the folder of a sign-in that became no account, without following its links. One that
+/// holds something the accounts share, in a folder of its own, only loses its sign-ins.
 fn remove_folder(folder: &Path) {
-    let is_link =
-        |path: &Path| fs::symlink_metadata(path).is_ok_and(|about| about.file_type().is_symlink());
     let inside: Vec<PathBuf> = fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
         .collect();
-    // A junction is a folder to Windows and a link here: taken away as a link, never emptied.
     for link in inside.iter().filter(|path| is_link(path)) {
         if fs::remove_file(link).is_err() {
             let _ = fs::remove_dir(link);
         }
     }
-    // One that could not be unlinked: only the sign-in goes, the rest stays untouched.
-    if inside.iter().any(|path| is_link(path)) {
-        for name in SIGN_IN_FILES {
-            let _ = fs::remove_file(folder.join(name));
-        }
+    let keeps_something = SHARED_FOLDERS.iter().any(|name| {
+        let path = folder.join(name);
+        fs::symlink_metadata(&path).is_ok() && fs::remove_dir(&path).is_err()
+    });
+    if keeps_something || inside.iter().any(|path| is_link(path)) {
+        delete_sign_ins(folder);
         return;
     }
     let _ = fs::remove_dir_all(folder);
@@ -385,6 +468,7 @@ pub(crate) fn identity_in(folder: &Path) -> Option<String> {
 /// Every Grok account of this computer with its usage, read side by side.
 pub(crate) fn discover() -> Vec<DiscoveredAccount> {
     let homes = Homes::here();
+    homes.clear_removed();
     std::thread::scope(|scope| {
         let tasks: Vec<_> = homes
             .all()
@@ -491,18 +575,14 @@ pub(crate) fn command_prefix(folder: &Path) -> String {
     }
 }
 
-/// `command` without the account folder [`command_prefix`] put in front of it. A folder the user
-/// chose for themselves stays: such a command picks its own login (`launch::uses_own_login`).
+/// `command` without the account folder [`command_prefix`] put in front of it, also that of an
+/// account that is gone. A folder the user chose for themselves stays: such a command picks its
+/// own login (`launch::uses_own_login`).
 pub(crate) fn without_prefix(command: &str) -> &str {
     if !command.contains("GROK_HOME") {
         return command;
     }
-    let homes = Homes::here();
-    homes
-        .all()
-        .iter()
-        .find_map(|(_, folder)| command.strip_prefix(&command_prefix(folder)))
-        .unwrap_or(command)
+    Homes::here().without_prefix(command)
 }
 
 /// Whether `folder` is one Ghostex made for an added account.
@@ -510,19 +590,16 @@ pub(crate) fn is_added(folder: &Path) -> bool {
     folder.parent() == Some(root(&crate::paths::get_gxserver_paths(None)).as_path())
 }
 
-/// Whether `folder`, as a command names it, is an account's here.
+/// Whether `folder`, as a command names it, is an account's here, or was.
 pub(crate) fn is_account_folder(folder: &str) -> bool {
     let folder = Path::new(folder.trim().trim_matches(['\'', '"']));
-    Homes::here().all().iter().any(|(_, known)| known == folder)
+    is_added(folder) || Homes::here().all().iter().any(|(_, known)| known == folder)
 }
 
-/// The folder a Native chat on account `selector` runs Grok Build in, with its links made whole.
-/// A number no account has here is refused by the caller, never run on another account.
-pub(crate) fn native_folder(selector: &str) -> Option<PathBuf> {
-    let homes = Homes::here();
-    let folder = homes.folder(selector)?;
-    let _ = homes.link_shared(&folder);
-    Some(folder)
+/// The folder a chat on account `selector` runs Grok Build in, with its links made whole, or why
+/// it can't: never another account, and never one whose chats the others would not find.
+pub(crate) fn native_folder(selector: &str) -> Result<PathBuf, String> {
+    Homes::here().ready(selector)
 }
 
 #[cfg(test)]
@@ -638,23 +715,114 @@ mod tests {
     }
 
     #[test]
-    fn removing_an_account_deletes_its_sign_in_and_nothing_shared() {
+    fn removing_an_account_deletes_its_sign_ins_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();
         let homes = homes(dir.path());
         let folder = second(&homes);
         fs::write(folder.join("sessions/chat"), "said").unwrap();
-        fs::write(folder.join("models_cache.json"), "own").unwrap();
+        fs::write(folder.join("mcp_credentials.json"), "{}").unwrap();
         // The computer's own folder, and a number somebody else signed in to, stay.
         homes.remove(OWN, "user-a");
         homes.remove("2", "user-c");
         assert!(folder.join("auth.json").is_file());
         homes.remove("2", "user-b");
-        assert!(!folder.exists());
+        assert!(!folder.join("auth.json").exists());
+        assert!(!folder.join("mcp_credentials.json").exists());
         assert!(homes.own.join("auth.json").is_file());
-        assert_eq!(
-            fs::read_to_string(homes.own.join("sessions/chat")).unwrap(),
-            "said"
-        );
+        assert_eq!(homes.all().len(), 1);
+        assert!(homes.ready("2").is_err());
+        // A Grok Build still running there goes on saving where every account looks, and what it
+        // signs in to again is deleted.
+        fs::write(folder.join("sessions/later"), "said").unwrap();
+        assert!(homes.own.join("sessions/chat").is_file());
+        assert!(homes.own.join("sessions/later").is_file());
+        sign_in(&folder, "user-b", "b@example.com");
+        homes.clear_removed();
+        assert!(!folder.join("auth.json").exists());
+    }
+
+    #[test]
+    fn a_removed_accounts_number_never_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let homes = homes(dir.path());
+        second(&homes);
+        homes.remove("2", "user-b");
+        for (user, number) in [("user-c", "3"), ("user-b", "4")] {
+            let new = homes.prepare_new().unwrap();
+            sign_in(&new, user, "x@example.com");
+            assert_eq!(homes.keep(&new, None, None).unwrap(), number);
+        }
+        assert!(homes.folder("2").is_none());
+    }
+
+    #[test]
+    fn a_chat_starts_only_where_every_account_finds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let homes = homes(dir.path());
+        let folder = second(&homes);
+        assert_eq!(homes.ready("2").unwrap(), folder);
+        let sessions = folder.join("sessions");
+        fs::remove_file(&sessions)
+            .or_else(|_| fs::remove_dir(&sessions))
+            .unwrap();
+        // An empty folder of its own gives way to the link, one with chats in it stays.
+        fs::create_dir(&sessions).unwrap();
+        assert!(homes.ready("2").is_ok());
+        assert!(is_link(&sessions));
+        fs::remove_file(&sessions)
+            .or_else(|_| fs::remove_dir(&sessions))
+            .unwrap();
+        fs::create_dir(&sessions).unwrap();
+        fs::write(sessions.join("chat"), "said").unwrap();
+        assert!(homes.ready("2").is_err());
+        homes.remove("2", "user-b");
+        assert!(sessions.join("chat").is_file());
+    }
+
+    #[test]
+    fn a_shared_folder_that_was_deleted_is_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let homes = homes(dir.path());
+        let folder = second(&homes);
+        fs::remove_dir_all(homes.own.join("memory")).unwrap();
+        homes.ready("2").unwrap();
+        assert!(folder.join("memory").is_dir());
+    }
+
+    #[test]
+    fn a_commands_account_folder_comes_off_also_when_it_was_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        // A quote in the path is written differently in a command.
+        let homes = homes(&dir.path().join("O'Brien"));
+        let folder = second(&homes);
+        homes.remove("2", "user-b");
+        for folder in [homes.own.clone(), folder] {
+            let command = format!("{}grok -m x", command_prefix(&folder));
+            assert_eq!(homes.without_prefix(&command), "grok -m x");
+        }
+        let mine = format!("{}grok", command_prefix(&dir.path().join("mine")));
+        assert_eq!(homes.without_prefix(&mine), mine);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_script_saved_over_its_link_can_still_be_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let homes = homes(dir.path());
+        let shared = homes.own.join("statusline.sh");
+        fs::write(&shared, "old").unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o755)).unwrap();
+        let folder = second(&homes);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(folder.join("new"), "changed").unwrap();
+        fs::rename(folder.join("new"), folder.join("statusline.sh")).unwrap();
+        homes.link_shared(&folder).unwrap();
+        assert_eq!(fs::read_to_string(&shared).unwrap(), "changed");
+        let mode = fs::metadata(&shared).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+        let kept = homes.own.join("statusline.sh.bak");
+        assert_eq!(fs::read_to_string(kept).unwrap(), "old");
     }
 
     #[test]

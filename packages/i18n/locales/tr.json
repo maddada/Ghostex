@@ -12378,7 +12378,6 @@
  "Sleep and continue": "Uyut ve devam et",
  "Some notes were different": "Bazı notlar farklıydı",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Diğer hesaplarınızın bir proje hakkındaki notları kalır. Bu hesabın notları {folder} içinde saklanır.",
- "Its sign-in is deleted from {computer}, its history stays.": "Girişi {computer} üzerinden silinir, geçmişi kalır.",
- "Its sign-in is deleted from this computer, its history stays.": "Girişi bu bilgisayardan silinir, geçmişi kalır.",
- "Login {count}": "Giriş {count}"
+ "Login {count}": "Giriş {count}",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Oturumu silinir; bu yüzden hâlâ onunla çalışan bir sohbet yanıt vermeyi bırakır. Geçmiş kalır."
 }

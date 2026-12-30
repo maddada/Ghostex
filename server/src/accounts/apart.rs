@@ -101,6 +101,7 @@ pub(crate) fn before_start(
         return Ok(());
     };
     if !kept(repository.db)?.contains(id) {
+        finish_sharing(repository.db, id)?;
         return Ok(());
     }
     let registry = store::read(repository.db)?;
@@ -399,6 +400,7 @@ pub(super) fn switch(
     };
     if !apart {
         save(repository.db, &account.id, false)?;
+        finish_sharing(repository.db, &account.id)?;
     }
     Ok(Switched::Done(brought))
 }
@@ -432,6 +434,32 @@ fn switch_history(
             }
         }
     })
+}
+
+/// A chat that started while its account was being shared again could still read the old choice and
+/// set the account apart once more. Its history joins the shared one as soon as nothing runs on the
+/// account: right after the choice is saved, else at a later start.
+fn finish_sharing(db: &Connection, id: &str) -> Result<(), DomainStateError> {
+    let store = files::store(&data_dir(), id);
+    if !store.is_dir() {
+        return Ok(());
+    }
+    let registry = store::read(db)?;
+    let account = registry
+        .accounts
+        .iter()
+        .find(|a| a.id == id && a.provider == Provider::Claude && !a.selector.is_empty());
+    let home = launch::home()?;
+    if let Some(slot) = account.and_then(|a| ClaudeSlot::read(&home, &a.selector).ok()) {
+        share_when_quiet(&home, &store, Path::new(&slot.session_dir()));
+    }
+    Ok(())
+}
+
+/// One that fails stays where it is, and the next start tries again.
+fn share_when_quiet(home: &Path, store: &Path, profile: &Path) -> bool {
+    super::hub::launch::profile_is_quiescent(profile).is_ok()
+        && share_again(home, store, profile).is_ok()
 }
 
 fn share_again(
@@ -565,6 +593,36 @@ fn wait_until_quiet(profile: &Path) -> Result<(), DomainStateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chat that started in between set the account apart again after its chats were back.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_started_while_sharing_again_joins_the_others_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let shared = ghostex_paths::agent_homes::claude_default_home(&home).join("projects/p");
+        let (store, profile) = (files::store(&home, "claude-work"), home.join("swap/2-a"));
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(profile.join("sessions")).unwrap();
+        files::settle(&store, &profile).unwrap();
+        std::fs::create_dir_all(profile.join("projects/p")).unwrap();
+        std::fs::write(profile.join("projects/p/between.jsonl"), "between\n").unwrap();
+
+        // An unreadable record counts as a Claude that may still run.
+        let record = profile.join("sessions/1.json");
+        std::fs::write(&record, "{").unwrap();
+        assert!(!share_when_quiet(&home, &store, &profile));
+        assert!(profile.join("projects/p/between.jsonl").is_file());
+        assert!(!shared.join("between.jsonl").exists());
+
+        std::fs::remove_file(record).unwrap();
+        assert!(share_when_quiet(&home, &store, &profile));
+        assert_eq!(
+            std::fs::read_to_string(shared.join("between.jsonl")).unwrap(),
+            "between\n"
+        );
+        assert!(!store.is_dir());
+    }
 
     /// Import Chats and the outside-chat list keep no account with a chat they found.
     #[cfg(unix)]

@@ -12380,7 +12380,6 @@
  "Sleep and continue": "Усыпить и продолжить",
  "Some notes were different": "Некоторые заметки отличались",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Заметки других ваших аккаунтов о проекте остаются. Заметки этого аккаунта сохранены в {folder}.",
- "Its sign-in is deleted from {computer}, its history stays.": "Вход удаляется с {computer}, история остаётся.",
- "Its sign-in is deleted from this computer, its history stays.": "Вход удаляется с этого компьютера, история остаётся.",
- "Login {count}": "Вход {count}"
+ "Login {count}": "Вход {count}",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Его вход удаляется, поэтому чат, который ещё работает на нём, перестанет отвечать. История остаётся."
 }

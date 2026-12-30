@@ -12378,7 +12378,6 @@
  "Sleep and continue": "Dormir y continuar",
  "Some notes were different": "Algunas notas eran distintas",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Se quedan las notas de tus otras cuentas sobre un proyecto. Las de esta cuenta se guardan en {folder}.",
- "Its sign-in is deleted from {computer}, its history stays.": "Su inicio de sesión se elimina de {computer}; su historial se conserva.",
- "Its sign-in is deleted from this computer, its history stays.": "Su inicio de sesión se elimina de este equipo; su historial se conserva.",
- "Login {count}": "Inicio de sesión {count}"
+ "Login {count}": "Inicio de sesión {count}",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Su inicio de sesión se elimina, así que un chat que aún la use deja de responder. El historial se conserva."
 }

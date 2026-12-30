@@ -12383,7 +12383,6 @@
  "Sleep and continue": "休眠并继续",
  "Some notes were different": "部分笔记不同",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "你的其他账户关于项目的笔记会保留。此账户自己的笔记保存在 {folder}。",
- "Its sign-in is deleted from {computer}, its history stays.": "其登录信息会从 {computer} 中删除，历史记录会保留。",
- "Its sign-in is deleted from this computer, its history stays.": "其登录信息会从此电脑中删除，历史记录会保留。",
- "Login {count}": "登录 {count}"
+ "Login {count}": "登录 {count}",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "它的登录会被删除，因此仍在使用它的聊天将停止回复。历史记录会保留。"
 }
