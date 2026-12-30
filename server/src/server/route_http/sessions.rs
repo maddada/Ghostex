@@ -164,6 +164,9 @@ pub(super) async fn route_sessions_http(
                 crate::no_project::place_home_cwd(&target, &mut params);
                 let params = &params;
                 crate::gbots::refuse_bot_project_create(&target, params)?;
+                crate::agents::worker_folders::note_create(
+                    &state, db, repository, &caller, params, &target,
+                )?;
                 let created_session = repository.create_session(params, false)?;
                 let session = apply_created_session_identity(repository, &created_session, params)?;
                 let session = crate::agents::own_terminal::note_opener(repository, &caller, session)?;
@@ -202,7 +205,13 @@ pub(super) async fn route_sessions_http(
                     caller.is_user_device(),
                     false,
                 )?;
-                crate::gbots::add_create_project_path(&state, db, repository, &mut placed)?;
+                crate::gbots::add_create_project_path(
+                    &state,
+                    db,
+                    repository,
+                    &caller,
+                    &mut placed,
+                )?;
                 // `noProject: true` or `projectId: "no-project"` names No project (no_project/project.rs).
                 crate::no_project::place_create_alias(
                     &state,
@@ -288,6 +297,9 @@ pub(super) async fn route_sessions_http(
                 crate::coordinators::refuse_duplicate_chief_create(db, params)?;
                 let create_params = create_agent_session_params_for_project(db, &project, params)?;
                 let created_session = repository.create_session(&create_params, false)?;
+                crate::agents::worker_folders::note_create(
+                    &state, db, repository, &caller, params, &project,
+                )?;
                 crate::agents::turn_create_cap::record_turn_create(turn_create);
                 let session =
                     apply_created_session_identity(repository, &created_session, &create_params)?;

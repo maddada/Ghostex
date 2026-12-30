@@ -79,6 +79,9 @@ pub(crate) struct ProjectContextInput {
     /// The No project project (`PresentationProject::is_no_project`): drawn only while it
     /// holds a session (`is_empty_no_project` in assemble.rs), and its menu offers only New Chat and Hide (Q5282 A).
     pub(crate) is_no_project: bool,
+    /// Only an agent's worker made its folder a project (`PresentationProject::added_by_agent`):
+    /// drawn only while it holds a session (`is_empty_worker_folder` in assemble.rs).
+    pub(crate) added_by_agent: bool,
     /// Autopilot's supervisor system project (`PresentationProject::autopilot_supervisor_project`):
     /// its sessions are listed under Autopilot in Ghostex AI while Main Hub is on, and its own
     /// project group is never drawn.
