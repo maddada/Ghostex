@@ -102,6 +102,8 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) limits_order: Option<Vec<String>>,
     /// Accounts whose limits Try again is reading (their `titlebarKey`).
     pub(crate) retrying: BTreeSet<String>,
+    /// Plain explanation from the last Try again click when usage could not be refreshed.
+    pub(crate) retry_errors: BTreeMap<String, String>,
     /// Limits' reset lists: which are open, the one asking "Use this reset now?" and the claims.
     pub(crate) resets: limits_resets::ResetState,
     /// Limits' width and widest texts as last measured (limits.rs `LimitsFit`).
@@ -140,6 +142,7 @@ impl UsageWindowRoot {
             accounts: Vec::new(),
             limits_order: None,
             retrying: BTreeSet::new(),
+            retry_errors: BTreeMap::new(),
             resets: limits_resets::ResetState::default(),
             limits_fit: Default::default(),
             reading_status_hovered: false,
@@ -419,12 +422,21 @@ impl UsageWindowRoot {
             return;
         };
         self.retrying.insert(key.clone());
+        self.retry_errors.remove(&key);
         let root = cx.weak_entity();
         let done_key = key.clone();
         app.update(cx, |app, cx| {
-            app.refresh_account_usage_now(&key, cx, move |_result, cx| {
+            app.refresh_account_usage_now(&key, cx, move |result, cx| {
                 let _ = root.update(cx, |root, cx| {
                     root.retrying.remove(&done_key);
+                    match result {
+                        Ok(()) => {
+                            root.retry_errors.remove(&done_key);
+                        }
+                        Err(message) => {
+                            root.retry_errors.insert(done_key, message);
+                        }
+                    }
                     cx.notify();
                 });
             })

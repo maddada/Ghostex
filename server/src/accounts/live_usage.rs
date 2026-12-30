@@ -775,7 +775,7 @@ pub(crate) fn apply_refusals(accounts: &mut [DiscoveredAccount], now: DateTime<U
     }
     let mut superseded: Vec<(String, String, Option<String>)> = Vec::new();
     for account in accounts.iter_mut() {
-        if account.status != "ready" {
+        if account.status != "ready" || account.long_token {
             continue;
         }
         let id = super::endpoint::account_id(account);
@@ -783,8 +783,7 @@ pub(crate) fn apply_refusals(accounts: &mut [DiscoveredAccount], now: DateTime<U
             continue;
         };
         let reading_at = parse_rfc3339_utc(account.usage_updated_at.as_deref());
-        let authoritative =
-            !account.long_token && !account.usage_stale && account.usage_error.is_none();
+        let authoritative = !account.usage_stale && account.usage_error.is_none();
         for refusal in list {
             if refusal.resets_at <= now {
                 continue;
@@ -1123,5 +1122,62 @@ mod tests {
             // Mismatched explicit_id is rejected too even if observed after switch.
             assert_ne!(reading.account_id.as_deref(), Some(acc1.as_str()));
         }
+    }
+
+    #[test]
+    fn long_token_refusal_is_superseded_by_newer_usage_reading_and_not_reapplied_by_apply_refusals()
+    {
+        let now = Utc::now();
+        let mut token_account = discovered(
+            Provider::Claude,
+            "refusal-long-token@example.test:org-lt",
+            4.0,
+            120,
+            10,
+        );
+        token_account.long_token = true;
+        let id = super::super::endpoint::account_id(&token_account);
+        let reset = now + ChronoDuration::hours(96);
+
+        // Refusal recorded into both REFUSALS and long_token::usage.
+        assert!(refused_with_notice(
+            None,
+            Provider::Claude,
+            &id,
+            "claude-opus-4-6",
+            "weekly limit",
+            now - ChronoDuration::minutes(5),
+            reset,
+        ));
+        assert!(long_token::usage::note_refused_with_notice(
+            &id,
+            "claude-opus-4-6",
+            "weekly limit",
+            now - ChronoDuration::minutes(5),
+            reset,
+        ));
+
+        // Newer authoritative reading (e.g. after redeeming a reset credit on a peer) lowers 7d.
+        token_account.usage = vec![UsageWindow {
+            id: "sevenDay".into(),
+            label: "7d".into(),
+            used_percent: 3.0,
+            limit_window_seconds: Some(604_800),
+            resets_at: Some(reset.to_rfc3339()),
+            model: None,
+        }];
+        token_account.usage_updated_at = Some(now.to_rfc3339());
+        token_account.usage_stale = false;
+        token_account.usage_error = None;
+
+        // `apply_refusals` skips `long_token` accounts so it never traps them at 100%.
+        let mut accounts = vec![token_account];
+        apply_refusals(&mut accounts, now + ChronoDuration::seconds(1));
+        let seven_day = accounts[0]
+            .usage
+            .iter()
+            .find(|w| w.id == "sevenDay")
+            .unwrap();
+        assert_eq!(seven_day.used_percent, 3.0);
     }
 }

@@ -797,17 +797,7 @@ pub(super) fn take(
     if !exact && !attributed {
         return Ok("taken");
     }
-    let changed = if exact {
-        keep(id, limits, Read::Usage)
-    } else {
-        let now = Utc::now();
-        let (refusals, answers): (Limits, Limits) = limits.into_iter().partition(|(_, limit)| {
-            limit.used >= 100.0 && limit.resets_at.is_some_and(|at| at > now)
-        });
-        let a = !refusals.is_empty() && keep(id, refusals, Read::Refusal);
-        let b = !answers.is_empty() && keep(id, answers, Read::Answer);
-        a || b
-    };
+    let changed = keep_peer_reading(id, limits, exact);
     // For Claude Swap's own list. It names a token only while it holds no reading for it
     // (`says_token` in helpers.rs), so only an account known here to be on a sent one gets it.
     if exact && (held.is_some() || here.is_some()) {
@@ -837,6 +827,24 @@ pub(super) fn take(
 
 fn incomplete() -> DomainStateError {
     DomainStateError::bad_request("The usage reading arrived incomplete.")
+}
+
+/// Applies limits received from another computer (via push `take()` or on-demand `pull_now()`):
+/// authoritative (`exact: true`) readings use `Read::Usage`, while attributed `exact: false`
+/// readings partition active 100% refusals onto `Read::Refusal` so they beat stale lower readings
+/// and drop contradictory sibling windows.
+fn keep_peer_reading(id: &str, limits: Limits, exact: bool) -> bool {
+    if exact {
+        keep(id, limits, Read::Usage)
+    } else {
+        let now = Utc::now();
+        let (refusals, answers): (Limits, Limits) = limits.into_iter().partition(|(_, limit)| {
+            limit.used >= 100.0 && limit.resets_at.is_some_and(|at| at > now)
+        });
+        let a = !refusals.is_empty() && keep(id, refusals, Read::Refusal);
+        let b = !answers.is_empty() && keep(id, answers, Read::Answer);
+        a || b
+    }
 }
 
 /// Answers a connected computer's `op: "readUsage"` request for a Claude account on demand
@@ -894,7 +902,12 @@ pub(super) fn answer_read_usage(
         Login::SignIn => {
             let force = params.get("refresh").and_then(Value::as_bool) != Some(false);
             let snapshot = if force {
-                state.accounts.refresh_since(home, Instant::now())
+                // Coalesce parallel pulls from `pull_all_now` arriving within 2 seconds into one
+                // discovery pass on this peer instead of running N back-to-back reads.
+                let since = Instant::now()
+                    .checked_sub(Duration::from_secs(2))
+                    .unwrap_or_else(Instant::now);
+                state.accounts.refresh_since(home, since)
             } else {
                 state.accounts.refresh(home, false)
             };
@@ -1046,7 +1059,12 @@ pub(crate) fn pull_now(state: &AppState, account_id: &str) -> Result<String, Str
                             },
                             Err(Failed::Older) => PeerReply::Older(computer.name.clone()),
                             Err(Failed::Refused(msg)) => {
-                                PeerReply::Unavailable(computer.name.clone(), msg)
+                                let detail = msg
+                                    .strip_prefix(&format!("{}: ", computer.name))
+                                    .unwrap_or(&msg)
+                                    .trim()
+                                    .to_string();
+                                PeerReply::Unavailable(computer.name.clone(), detail)
                             }
                             Err(Failed::Away(_)) => PeerReply::Away,
                         }
@@ -1086,8 +1104,12 @@ pub(crate) fn pull_now(state: &AppState, account_id: &str) -> Result<String, Str
     }
     let Some(best) = best else {
         if let Some((name, msg)) = unavailable {
+            let detail = msg
+                .strip_prefix(&format!("{name}: "))
+                .unwrap_or(&msg)
+                .trim();
             return Err(format!(
-                "This account uses a one-year sign-in. {name} couldn't read its usage: {msg}"
+                "This account uses a one-year sign-in. {name} couldn't read its usage: {detail}"
             ));
         }
         if let Some(name) = older_peer {
@@ -1117,12 +1139,7 @@ pub(crate) fn pull_now(state: &AppState, account_id: &str) -> Result<String, Str
             best.name
         ));
     }
-    let read_kind = if best.exact {
-        Read::Usage
-    } else {
-        Read::Answer
-    };
-    let changed = keep(account_id, limits, read_kind);
+    let changed = keep_peer_reading(account_id, limits, best.exact);
     let home = &state.paths.home_dir;
     if best.exact {
         let held_or_here =
@@ -1470,5 +1487,53 @@ mod tests {
         ));
         let shared = chat_reading(&kept(id_ref), Utc::now()).expect("active refusal shared");
         assert_eq!(shared.0["sevenDay"]["pct"], json!(100.));
+    }
+
+    #[test]
+    fn peer_pull_exact_false_refusal_beats_stale_and_exact_true_usage_supersedes_refusal() {
+        let id = "usage-test-peer-refusal-and-reset";
+        // Local stale lower reading with a later reset (e.g. +6 days).
+        assert!(note_chat(
+            id,
+            vec![
+                chat("fiveHour", 14., 240),
+                chat("sevenDay", 18., 6 * 24 * 60),
+            ],
+            at(10),
+            Read::Answer
+        ));
+        // Token-only peer shares an active 100% refusal at an earlier reset (+4 days) with exact=false.
+        let refusal_reset = at(-(4 * 24 * 60));
+        let peer_refusal = parse(
+            &json!({
+                "sevenDay": { "pct": 100., "resetsAt": refusal_reset.to_rfc3339() },
+            }),
+            at(2),
+            &Sender {
+                server_id: "S-token-peer".into(),
+                name: "Workstation".into(),
+            },
+        );
+        assert!(keep_peer_reading(id, peer_refusal, false));
+        assert_eq!(kept(id)["sevenDay"].used, 100.);
+        assert_eq!(kept(id)["sevenDay"].resets_at, Some(refusal_reset));
+        // Contradictory 5h window from the earlier stale reading was dropped.
+        assert!(!kept(id).contains_key("fiveHour"));
+
+        // Later, a regular-sign-in peer reports a newer exact=true reading (e.g. after reset credit).
+        let fresh_usage = parse(
+            &json!({
+                "fiveHour": { "pct": 1., "resetsAt": at(-290).to_rfc3339() },
+                "sevenDay": { "pct": 2., "resetsAt": refusal_reset.to_rfc3339() },
+            }),
+            at(0),
+            &Sender {
+                server_id: "S-regular-peer".into(),
+                name: "Laptop".into(),
+            },
+        );
+        assert!(keep_peer_reading(id, fresh_usage, true));
+        assert_eq!(kept(id)["sevenDay"].used, 2.);
+        assert_eq!(kept(id)["fiveHour"].used, 1.);
     }
 }
