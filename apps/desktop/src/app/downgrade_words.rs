@@ -41,6 +41,7 @@ pub(super) fn version_row(entry: &DowngradeVersion) -> VersionRow {
         usable: blocked.is_none(),
         opens_page: matches!(entry.install_method, ManualDownload { .. }),
         native_chats_sleep: entry.native_chats_sleep,
+        mixes_accounts: mixes_accounts(&entry.version),
     }
 }
 

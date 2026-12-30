@@ -327,6 +327,13 @@ impl DowngradeModalWindow {
         if picked.is_some_and(|row| row.native_chats_sleep) {
             content.extend(self.working_chats());
         }
+        if self.account_apart && picked.is_some_and(|row| row.mixes_accounts) {
+            content.push(self.line(
+                "modals/settings/alert-triangle.svg",
+                gpui::rgb(WARNING),
+                tr_text("Older versions don't keep accounts apart. Chats there may be shared between your accounts, or move to another one at a limit."),
+            ));
+        }
         content.push(
             v_flex()
                 .w_full()
