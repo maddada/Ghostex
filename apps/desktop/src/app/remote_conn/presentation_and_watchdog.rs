@@ -453,8 +453,17 @@ impl GhostexGpuiApp {
             .retain(|key| key.remote_machine_id != remote_machine_id);
         self.stop_remote_browser_tunnel(remote_machine_id);
         if let Some(mut connection) = self.remote_gxserver_connections.remove(remote_machine_id) {
-            connection.terminate();
-            self.unregister_connected_computer(remote_machine_id, connection.holder_id);
+            let holder_id = connection.holder_id;
+            // Cancel stream immediately, then run `ssh -O cancel` and child reaping off the UI thread.
+            if let Some(cancel) = connection.presentation_stream_cancel.as_ref() {
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let _ = std::thread::Builder::new()
+                .name("ghostex-remote-stop".into())
+                .spawn(move || {
+                    connection.terminate();
+                });
+            self.unregister_connected_computer(remote_machine_id, holder_id);
         }
         // Its sidebar meters stop counting its accounts' last state (CDXC:AgentProviders 2026-11-19
         // in titlebar/account_usage.rs `signed_out`): a dropped computer's stale "signed out"

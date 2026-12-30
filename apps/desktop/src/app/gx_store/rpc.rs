@@ -240,6 +240,9 @@ async fn gx_rpc_once(
     let owned_path = path.to_string();
     let pool = gx_rpc_pool(remote.is_some());
     let queued = pool.execute(move || {
+        if sender.is_canceled() {
+            return;
+        }
         let response = match remote {
             Some(target) => {
                 gpui_remote_gxserver_post_typed_operation(&target, &owned_path, &params, timeout)

@@ -402,6 +402,28 @@ impl TailcatForward {
             let _ = thread.join();
         }
     }
+
+    /// [`TailcatForward::stop`], waiting synchronously only for the listener thread so the local
+    /// port is free immediately while reaping the supervisor thread in the background (it may be
+    /// blocked in a 40 s `client_key` HTTP call and checks `shared.stopping()` as soon as it
+    /// returns).
+    pub fn stop_releasing_port(mut self) {
+        self.stop();
+        let deadline = Instant::now() + ACCEPT_WAKE_RETRY_WINDOW;
+        while !self.shared.wait_accept_exited(ACCEPT_WAKE_RETRY_STEP) && Instant::now() < deadline {
+            self.wake_accept_once();
+        }
+        if let Some(thread) = self.accept_thread.take() {
+            let _ = thread.join();
+        }
+        if let Some(thread) = self.supervisor_thread.take() {
+            let _ = std::thread::Builder::new()
+                .name("ghostex-tailcat-reap".into())
+                .spawn(move || {
+                    let _ = thread.join();
+                });
+        }
+    }
 }
 
 /// Cloneable handle to a running [`TailcatForward`] so callers can probe an idle client or wait

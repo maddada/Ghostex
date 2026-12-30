@@ -846,16 +846,42 @@ fn run_viewer_loop(
     };
     let host = parsed.host_str().unwrap_or("127.0.0.1");
     let port = parsed.port_or_known_default().unwrap_or(80);
-    let stream = match TcpStream::connect((host, port)) {
-        Ok(s) => s,
-        Err(e) => {
-            set_closed(&shared, format!("Could not reach remote screen: {e}"));
-            return;
+    let connect_timeout = Duration::from_secs(10);
+    let stream = {
+        use std::net::ToSocketAddrs;
+        let addrs = match (host, port).to_socket_addrs() {
+            Ok(addrs) => addrs,
+            Err(e) => {
+                set_closed(&shared, format!("Could not resolve remote screen: {e}"));
+                return;
+            }
+        };
+        let mut connected = None;
+        let mut last_err = None;
+        for addr in addrs {
+            match TcpStream::connect_timeout(&addr, connect_timeout) {
+                Ok(s) => {
+                    connected = Some(s);
+                    break;
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        match connected {
+            Some(s) => s,
+            None => {
+                let message = last_err
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "no address resolved".to_string());
+                set_closed(&shared, format!("Could not reach remote screen: {message}"));
+                return;
+            }
         }
     };
     let _ = stream.set_nodelay(true);
     // A computer further away answers the opening later than one picture takes to arrive.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     // A large picture comes in one frame, and the usual 16 MB limit would end the connection.
     let limits = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(64 << 20))

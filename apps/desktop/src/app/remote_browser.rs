@@ -184,7 +184,11 @@ fn open_passed_on_ports(machine_id: &str, tunnel: &Arc<RemoteBrowserTunnel>, cx:
 /// it, or now when it already died.
 pub(crate) fn release_remote_browser_tunnel(tunnel: Arc<RemoteBrowserTunnel>) {
     if !tunnel.is_alive() || Arc::strong_count(&tunnel) == 1 {
-        tunnel.stop();
+        let _ = std::thread::Builder::new()
+            .name("ghostex-browser-tunnel-stop".into())
+            .spawn(move || {
+                tunnel.stop();
+            });
     }
 }
 

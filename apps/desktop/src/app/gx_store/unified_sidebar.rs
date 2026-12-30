@@ -75,25 +75,24 @@ mod persist_writer {
         drained: Condvar,
     }
 
-    static WRITER: OnceLock<Writer> = OnceLock::new();
+    static WRITER: OnceLock<std::sync::Arc<Writer>> = OnceLock::new();
 
     fn writer() -> &'static Writer {
         WRITER.get_or_init(|| {
-            let _ = std::thread::Builder::new()
-                .name("ghostex-unified-sidebar-persist".into())
-                .spawn(run);
-            Writer {
+            let writer = std::sync::Arc::new(Writer {
                 state: Mutex::new(State::default()),
                 wake: Condvar::new(),
                 drained: Condvar::new(),
-            }
+            });
+            let worker = std::sync::Arc::clone(&writer);
+            let _ = std::thread::Builder::new()
+                .name("ghostex-unified-sidebar-persist".into())
+                .spawn(move || run(worker));
+            writer
         })
     }
 
-    fn run() {
-        let Some(writer) = WRITER.get() else {
-            return;
-        };
+    fn run(writer: std::sync::Arc<Writer>) {
         loop {
             let payload = {
                 let mut state = writer

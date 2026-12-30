@@ -57,17 +57,36 @@ pub(super) fn prepare_code(rows: &ghostex_gx_chat_core::ItemsSplice) {
 /// look) when the OS answers nothing.
 pub(crate) fn clock_format() -> ghostex_gx_chat_core::ClockFormat {
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
     static CACHE: Mutex<Option<(Instant, ghostex_gx_chat_core::ClockFormat)>> = Mutex::new(None);
+    static REFRESHING: AtomicBool = AtomicBool::new(false);
+    let cached = {
+        let cache = CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *cache
+    };
+    if let Some((read_at, format)) = cached {
+        if read_at.elapsed() >= Duration::from_secs(60) && !REFRESHING.swap(true, Ordering::AcqRel)
+        {
+            let _ = std::thread::Builder::new()
+                .name("ghostex-clock-format".into())
+                .spawn(|| {
+                    let next = os_clock_format().unwrap_or_default();
+                    let mut cache = CACHE
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    *cache = Some((Instant::now(), next));
+                    REFRESHING.store(false, Ordering::Release);
+                });
+        }
+        return format;
+    }
+    let format = os_clock_format().unwrap_or_default();
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((read_at, format)) = *cache {
-        if read_at.elapsed() < Duration::from_secs(60) {
-            return format;
-        }
-    }
-    let format = os_clock_format().unwrap_or_default();
     *cache = Some((Instant::now(), format));
     format
 }

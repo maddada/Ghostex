@@ -177,8 +177,14 @@ pub(crate) async fn bootstrap() -> Result<GxserverEndpoint, String> {
     let secret = bootstrap_secret().ok_or(
         "Open Ghostex Web with the link `ghostex web` printed; it carries this run's key.",
     )?;
-    let envelope =
-        post_envelope_with("/api/webBootstrap", None, Some(&secret), &json!({}), None).await?;
+    let envelope = post_envelope_with(
+        "/api/webBootstrap",
+        None,
+        Some(&secret),
+        &json!({}),
+        Some(std::time::Duration::from_secs(30)),
+    )
+    .await?;
     if envelope["ok"] != true {
         return Err(envelope["message"]
             .as_str()

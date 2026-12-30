@@ -271,6 +271,13 @@ impl GhostexGpuiApp {
     /// CDXC:Docs 2026-09-27 DECISION:
     /// User: the Files view lists the whole project, so it loads one folder at a time when it is opened ("to keep the file list more performant") instead of walking the project up front.
     pub(crate) fn native_docs_list_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        if !self
+            .native_docs
+            .folders_in_flight
+            .insert(folder.to_string())
+        {
+            return;
+        }
         let generation = self.native_docs.generation;
         let revision = self
             .native_docs
@@ -291,6 +298,7 @@ impl GhostexGpuiApp {
             if this.native_docs.generation != generation {
                 return;
             }
+            this.native_docs.folders_in_flight.remove(&folder);
             let was_loading = this.native_docs.folders_loading.remove(&folder);
             if let Some(error) = response["error"].as_str() {
                 if folder.is_empty() {
@@ -380,6 +388,7 @@ impl GhostexGpuiApp {
         state.folder_revisions.retain(|path, _| !under(path));
         state.folder_errors.retain(|path, _| !under(path));
         state.folders_loading.retain(|path| !under(path));
+        state.folders_in_flight.retain(|path| !under(path));
     }
 
     /// Runs the project-wide search for the search box's text a moment after typing stops.

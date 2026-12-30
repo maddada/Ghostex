@@ -13,6 +13,10 @@ use crate::app::helpers::os_cli::process_and_constants::*;
 /// Windows has no fixed place for Git, so the one on PATH is asked.
 const GIT_PROGRAM: &str = if cfg!(windows) { "git" } else { "/usr/bin/git" };
 
+/// Bound `git` helper invocations so a locked or stalled repository never leaks a
+/// `background_executor` thread indefinitely.
+const MANAGE_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec<u8>)> {
     let mut command = git_command(AskedBy::Ghostex, GIT_PROGRAM, cwd, arguments);
     #[cfg(windows)]
@@ -20,12 +24,41 @@ pub(crate) fn manage_run_git(arguments: &[&str], cwd: &Path) -> Option<(i32, Vec
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = command
+    let mut child = command
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .output()
+        .spawn()
         .ok()?;
-    Some((output.status.code().unwrap_or(-1), output.stdout))
+    let stdout_reader = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let deadline = std::time::Instant::now() + MANAGE_GIT_TIMEOUT;
+    let status = loop {
+        match child.try_wait().ok()? {
+            Some(status) => break status,
+            None => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(handle) = stdout_reader {
+                        let _ = handle.join();
+                    }
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    };
+    let stdout = stdout_reader
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    Some((status.code().unwrap_or(-1), stdout))
 }
 
 /// `path` as Git names it: a `<commit>:<path>` with Windows' `\` finds nothing.
