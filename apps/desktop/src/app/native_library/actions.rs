@@ -557,14 +557,18 @@ fn what_a_rename_does(item: &Item) -> Vec<String> {
 /// Undo, pressed after the page was closed.
 fn put_back(app: &GhostexGpuiApp, machine: &str, id: i64, cx: &mut Context<GhostexGpuiApp>) {
     let remote = app.gpui_remote_gxserver_request_target(machine);
-    if remote.is_none() && !machine.is_empty() {
-        return;
-    }
+    // Never this computer in the place of one that is away.
+    let is_away = remote.is_none() && !machine.is_empty();
     let params = json!({ "ids": [id] });
     cx.spawn(async move |app, cx| {
-        let endpoint = "/api/putBackLibraryItems";
-        let answer = gx_rpc_with_timeout(remote, endpoint, params, TIMEOUT).await;
-        let Some(error) = refusal(answer.map_err(Some)) else {
+        let answer = if is_away {
+            Err(None)
+        } else {
+            gx_rpc_with_timeout(remote, "/api/putBackLibraryItems", params, TIMEOUT)
+                .await
+                .map_err(Some)
+        };
+        let Some(error) = refusal(answer) else {
             return;
         };
         let _ = app.update(cx, |app, cx| {
