@@ -69,9 +69,10 @@ fn refused(message: impl Into<String>) -> DomainStateError {
 /// Makes sure what `account` writes from its next start on stays its own. Changes nothing when it
 /// is so already, and refuses when it can't be.
 pub(super) fn ready(home: &Path, account: &SavedAccount) -> Result<(), String> {
-    if account.provider != Provider::Claude {
+    match account.provider {
+        Provider::Claude => {}
         // Codex Swap remembers it, and refuses the main login itself.
-        return Ok(());
+        Provider::Codex => return Ok(()),
     }
     let slot = ClaudeSlot::read(home, &account.selector)?;
     if slot.names_default_login(home) {
