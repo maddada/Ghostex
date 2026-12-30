@@ -1,6 +1,6 @@
-//! The sidebar's one question about Unsend, for whoever has it on: it comes with a message they send
-//! from a chat box, stays until it is answered, and never comes back, also not on their other
-//! computers (packages/settings-catalog/src/unsend.rs has the user's words and who is asked).
+//! The sidebar's one question about Unsend, for whoever has it on: it comes with the third message
+//! that waited in a chat here, stays until it is answered, and never comes back, also not on their
+//! other computers (packages/settings-catalog/src/unsend.rs has the user's words and who is asked).
 //!
 //! A sidebar out of view at that moment leaves the question for the next message. One that was up
 //! when Ghostex closed comes again with the next message too: nobody answered it.
@@ -31,13 +31,20 @@ impl GhostexGpuiApp {
         if cfg!(ghostex_web) {
             return;
         }
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        let waited = unsend::count_wait(settings.object());
+        let due = waited.map_or_else(
+            || unsend::question_due(settings.object()),
+            |waited| waited >= unsend::ASK_AFTER,
+        );
+        if let Some(waited) = waited {
+            self.handle_gpui_app_modal_update_settings_patch_message(
+                &json!({ "patch": { unsend::WAITS_KEY: waited }, "source": "sidebar:unsend" }),
+                cx,
+            );
+        }
         let in_view = !self.sidebar_layout_collapsed() || self.floating_sidebar_shown();
-        if !in_view
-            || ASKING.load(Ordering::Relaxed)
-            || !unsend::question_open(
-                crate::shared_settings::shared_sidebar_settings_snapshot().object(),
-            )
-        {
+        if !in_view || !due || ASKING.load(Ordering::Relaxed) {
             return;
         }
         ASKING.store(true, Ordering::Relaxed);
@@ -80,12 +87,12 @@ impl GhostexGpuiApp {
             self.native_sidebar_card(
                 "native-sidebar-unsend-card",
                 "titlebar/arrow-back-up.svg",
-                "Keep Unsend on?",
+                "Keep Unsend?",
                 detail,
                 [
                     super::github_star::card_button(
                         "native-sidebar-unsend-keep",
-                        "Keep it on",
+                        "Keep",
                         None,
                         true,
                         appearance,
@@ -96,7 +103,7 @@ impl GhostexGpuiApp {
                     })),
                     super::github_star::card_button(
                         "native-sidebar-unsend-off",
-                        "Turn it off",
+                        "Turn off",
                         None,
                         false,
                         appearance,

@@ -204,7 +204,7 @@ impl NativeChatView {
         }
         let unsend_ms = if stash { 0 } else { super::unsend::wait_ms() };
         submission["unsendMs"] = json!(unsend_ms);
-        // Whoever has Unsend on is asked about it once (native_sidebar/unsend_card.rs).
+        // Whoever has Unsend on is asked about it once, after a few of these (native_sidebar/unsend_card.rs).
         if unsend_ms > 0
             && !send_now
             && let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade())

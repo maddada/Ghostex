@@ -443,12 +443,9 @@ impl Engine<'_> {
     /// already hold the key: it only fills in what no computer synced. A deleted setting counts as
     /// one no computer synced ([`is_dropped_setting`]).
     fn seed(&mut self, key: &str, value: &Value) {
-        if self
-            .store
-            .entries
-            .get(key)
-            .is_some_and(|entry| !is_dropped_setting(entry))
-        {
+        if self.store.entries.get(key).is_some_and(|entry| {
+            !is_dropped_setting(entry) && !super::unsend_start::is_nobodys_choice(entry)
+        }) {
             return;
         }
         self.store.entries.insert(
