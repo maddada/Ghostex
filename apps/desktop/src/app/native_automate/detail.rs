@@ -54,6 +54,7 @@ fn section(p: &AutomatePalette, label: &'static str, card: AnyElement) -> AnyEle
 
 impl NativeAutomateView {
     fn detail_frame(&self, id: &'static str, children: Vec<AnyElement>) -> AnyElement {
+        let padding = if self.shows_one_side() { 8.0 } else { 24.0 };
         div()
             .id(id)
             .size_full()
@@ -65,7 +66,7 @@ impl NativeAutomateView {
                     .w_full()
                     .max_w(px(672.0))
                     .mx_auto()
-                    .p(px(24.0))
+                    .p(px(padding))
                     .gap(px(24.0))
                     .children(children),
             )
@@ -257,6 +258,8 @@ impl NativeAutomateView {
             .count();
         let hover = p.hover;
         let unread_pill_bg = p.accent.opacity(0.14);
+        // In a very narrow pane the dot alone says unread, so the run's status keeps its room.
+        let unread_word = !self.shows_one_side();
         let recent: Vec<AnyElement> = state
             .visible_runs()
             .filter(|run| run.automation_id == automation.id)
@@ -317,11 +320,12 @@ impl NativeAutomateView {
                             }))
                             .child(
                                 div()
-                                    .flex_shrink_0()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_color(p.run_status_color(&run.status))
                                     .child(run_status_label(&run.status)),
                             )
-                            .when(run.is_unread, |this| {
+                            .when(run.is_unread && unread_word, |this| {
                                 this.child(
                                     div()
                                         .flex_shrink_0()

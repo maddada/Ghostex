@@ -1,14 +1,16 @@
 //! Settings > Chat Transcript: a preview of a short chat on the left and every setting that
 //! changes how the transcript looks on the right: its width, your messages and the agent's
 //! replies, spacing, file edits and Quiet View (CDXC:Settings 2026-12-10 in chat_box.rs).
+use super::super::super::super::catalog::SettingOption;
 use super::super::super::super::fields::{
-    SliderBinding, SliderSaver, reset_key, slider_number_field_with,
+    SliderBinding, SliderSaver, reset_key, segmented_field, slider_number_field_with,
 };
 use super::super::super::super::page::PageBlock;
 use super::super::super::super::store::SettingsStore;
-use super::super::{GeneralCx, GeneralTab};
+use super::super::{GeneralCx, GeneralTab, save};
 use super::page::{lit_row, page_sections};
 use super::preview::transcript_preview;
+use ghostex_settings_catalog::new_chats_open_in;
 use gpui::{AnyElement, App, Context, Entity, Window};
 use serde_json::{Map, json};
 use std::rc::Rc;
@@ -139,6 +141,40 @@ fn segmented_row(
     )
 }
 
+/// New chats open in: Summary, Normal or Detailed.
+fn new_chats_row(
+    g: &GeneralCx,
+    label: &str,
+    description: &str,
+    cx: &mut Context<GeneralTab>,
+) -> Option<AnyElement> {
+    let key = new_chats_open_in::SETTING_KEY;
+    if !g.visible(SECTION, key) {
+        return None;
+    }
+    let options: Vec<SettingOption> = new_chats_open_in::OPTIONS
+        .iter()
+        .map(|option| SettingOption {
+            label: option.label.to_string(),
+            value: option.value.to_string(),
+        })
+        .collect();
+    let selected = new_chats_open_in::from_setting(Some(&g.values.value(key)));
+    Some(segmented_field(
+        &g.p,
+        key,
+        g.spec(key, label, description),
+        Some(reset_key::<GeneralTab>(key)),
+        &options,
+        Some(selected),
+        None,
+        move |page: &mut GeneralTab, next: String, _window, cx| {
+            save(page, key, new_chats_open_in::saved(&next), cx)
+        },
+        cx,
+    ))
+}
+
 fn rows(
     page: &mut GeneralTab,
     g: &GeneralCx,
@@ -157,8 +193,8 @@ fn rows(
     rows.push(("chatShowMessageSender", page.toggle(g, s, "chatShowMessageSender", "Show who sent each message", "Put the agent's name and model above each final reply, and \"You\" above your own messages.", false, cx)));
     rows.push(("chatMessageSpacing", segmented_row(page, g, "chatMessageSpacing", "Message spacing", "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.", "CHAT_MESSAGE_SPACING_OPTIONS", cx)));
     rows.push(("sessionChatFileEditPreviews", page.toggle(g, s, "sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts.", false, cx)));
-    // CDXC:Settings 2026-11-02 SEE-ALSO: the user's words on Default to Detailed view (an Advanced row) are in packages/settings-catalog/src/general/chat.rs.
-    rows.push(("sessionChatDetailedView", page.bool_choice(g, s, "sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.", [("Normal view", false), ("Detailed view", true)], false, cx)));
+    // CDXC:SessionChat 2026-12-29 SEE-ALSO: the user's words on New chats open in, and why it saves false, true or a word, are in packages/settings-catalog/src/new_chats_open_in.rs.
+    rows.push(("sessionChatDetailedView", new_chats_row(g, "New chats open in", "Summary shuts older replies to one line each. Normal shows every reply. Detailed also shows all the work between replies. More actions > View in a chat picks the view for that chat.", cx)));
     rows.push(("chatQuietViewChats", page.toggle(g, s, "chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.", false, cx)));
     rows.push(("chatQuietViewExpandLast", page.toggle(g, s, "chatQuietViewExpandLast", "Expand the last turn in Quiet View", "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.", false, cx)));
     rows.push(("chatQuietViewCalm", page.toggle(g, s, "chatQuietViewCalm", "Calm Quiet View", "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.", false, cx)));

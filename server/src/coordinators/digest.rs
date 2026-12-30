@@ -863,10 +863,11 @@ pub fn note_thread_page_published(
     page_id: &str,
     title: &str,
     awaits_seen: bool,
+    asks: bool,
     tags: &[String],
 ) {
     update_self_action(thread, |entry| {
-        if awaits_seen || tags.is_empty() {
+        if awaits_seen || !asks {
             entry
                 .status_pages
                 .push((page_id.to_string(), title.to_string()));

@@ -51,6 +51,7 @@ pub(crate) mod sub_page;
 pub(crate) mod tag_list;
 pub(crate) mod text;
 pub(crate) mod textarea;
+pub(crate) mod word_width;
 
 pub(crate) use advanced::*;
 pub(crate) use checkbox::*;
@@ -95,6 +96,7 @@ pub(crate) use sub_page::*;
 pub(crate) use tag_list::*;
 pub(crate) use text::*;
 pub(crate) use textarea::*;
+pub(crate) use word_width::*;
 
 use super::store::SettingsStore;
 use gpui::{Entity, SharedString, Subscription};

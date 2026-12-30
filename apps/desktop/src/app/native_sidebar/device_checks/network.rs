@@ -252,7 +252,9 @@ pub(super) fn network(
                     .truncate()
                     .text_size(px(12.))
                     .text_color(node.color)
-                    .child(crate::app::screenshot_mode::masked_string(node.status)),
+                    .child(crate::app::screenshot_mode::masked_string(
+                        ghostex_i18n::tr(&node.status).to_owned(),
+                    )),
             )
             .on_click(cx.listener(move |app, _, _, cx| {
                 cx.stop_propagation();

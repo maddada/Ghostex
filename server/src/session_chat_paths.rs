@@ -16,6 +16,26 @@ pub fn resolve_session_chat_transcript_path(
     agent_session_id: Option<&str>,
     agent_session_path: Option<&str>,
 ) -> Option<PathBuf> {
+    resolve_session_chat_transcript_path_with(agent, agent_session_id, agent_session_path, true)
+}
+
+/// [`resolve_session_chat_transcript_path`] without asking OpenCode's service over HTTP: only
+/// mirror files already written on disk count. For callers that hold a database write lock after
+/// refreshing ahead of it.
+pub fn resolve_session_chat_transcript_path_local(
+    agent: SessionChatTranscriptAgent,
+    agent_session_id: Option<&str>,
+    agent_session_path: Option<&str>,
+) -> Option<PathBuf> {
+    resolve_session_chat_transcript_path_with(agent, agent_session_id, agent_session_path, false)
+}
+
+fn resolve_session_chat_transcript_path_with(
+    agent: SessionChatTranscriptAgent,
+    agent_session_id: Option<&str>,
+    agent_session_path: Option<&str>,
+    refresh_opencode: bool,
+) -> Option<PathBuf> {
     let supplied_path = agent_session_path
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -27,7 +47,12 @@ pub fn resolve_session_chat_transcript_path(
             }
         }
         let sid = agent_session_id?;
-        if let Some(path) = crate::session_chat_opencode::resolve_transcript(sid) {
+        let resolved = if refresh_opencode {
+            crate::session_chat_opencode::resolve_transcript(sid)
+        } else {
+            crate::session_chat_opencode::existing_transcript(sid)
+        };
+        if let Some(path) = resolved {
             return Some(path);
         }
         if crate::session_chat_opencode::safe_id(sid) {

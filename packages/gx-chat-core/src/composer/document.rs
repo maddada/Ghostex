@@ -97,9 +97,10 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
             && !crate::extras::native_switch::switch_to_terminal_based_hidden(state),
         files: state.session.agent_session_id.is_some(),
     };
-    into.composer_chrome = composer
-        .chrome
-        .projection(&composer.note, state.transcript_view.summary_mode);
+    into.composer_chrome = composer.chrome.projection(
+        &composer.note,
+        crate::transcript::view_level::is_summary(&state.transcript_view),
+    );
     into.note = composer.note.document();
     into.catch_up = crate::composer::catch_up::document(state);
     into.files_links = crate::composer::files_links::document(state, context);

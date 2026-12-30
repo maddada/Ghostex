@@ -12,7 +12,7 @@ pub(super) const LATER_KEY: &str = "sessionChatQuestionsForLater";
 ///
 /// CDXC:SessionChat 2026-12-29 WHY:
 /// Both are read inside the write transaction that writes them back, so a refresh or an import never writes a click away, nor a click them. No lock of its own beside it: an import, which holds the database for its whole move, would wait for a click that holds the lock, and the click for the database.
-pub(super) fn change_later(
+fn change_later(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
@@ -312,28 +312,47 @@ fn over_already(
         .then_some("This was already dismissed.")
 }
 
-/// Takes `dropped` off the session's For later list as it is now, not as the caller read it. Unless
-/// `snoozed_too`, one whose snooze runs now stays: it was put off again since the caller read it.
+/// Takes `dropped` off the session's For later list as it is now, not as the caller read it,
+/// including snoozed ones (for a question the user dismissed or removed).
 pub(super) fn forget_later(
     state: &AppState,
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
     dropped: &HashSet<String>,
-    snoozed_too: bool,
 ) -> anyhow::Result<()> {
-    change_later(state, db, project_id, session_id, |ids, ends| {
-        let now = now_ms();
-        ids.retain(|id| {
-            !dropped.contains(id)
-                || (!snoozed_too
-                    && ends
-                        .get(id)
-                        .and_then(Value::as_i64)
-                        .is_some_and(|at| at > now))
-        });
+    change_later(state, db, project_id, session_id, |ids, _| {
+        ids.retain(|id| !dropped.contains(id));
     })?;
     Ok(())
+}
+
+/// Prunes expired snooze ends (`ended`) and drops settled or expired ids (`dropped`) in one write
+/// transaction, so a failed write never leaves a snoozed question put off with no end. An id whose
+/// snooze runs now stays in both: the user snoozed it again after the caller read the session.
+pub(super) fn prune_later(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    ended: &HashSet<String>,
+    dropped: &HashSet<String>,
+) -> anyhow::Result<bool> {
+    change_later(state, db, project_id, session_id, |ids, ends| {
+        let now = now_ms();
+        if !ended.is_empty() {
+            ends.retain(|id, at| !ended.contains(id) || at.as_i64().is_some_and(|at| at > now));
+        }
+        if !dropped.is_empty() {
+            ids.retain(|id| {
+                !dropped.contains(id)
+                    || ends
+                        .get(id)
+                        .and_then(Value::as_i64)
+                        .is_some_and(|at| at > now)
+            });
+        }
+    })
 }
 
 /// Every session that put page `id` off For later (page ids are 32 random hex characters).
