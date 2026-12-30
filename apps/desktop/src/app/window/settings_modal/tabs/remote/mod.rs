@@ -57,7 +57,9 @@ mod tailscale;
 mod your_computers;
 pub(crate) mod your_devices;
 
-use super::super::fields::{FieldStates, QrGrid, SettingsPage, Wait, static_note};
+use super::super::fields::{
+    FieldStates, QrGrid, SettingsPage, Wait, say_unread, static_note, unread_line,
+};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
@@ -190,7 +192,12 @@ pub(crate) struct RemoteTab {
     pub(super) approving_device: Option<String>,
     /// A `/api/computerPairingStatus` ask is out (machines.rs).
     pub(super) computer_pairing_in_flight: bool,
+    /// Why Easy Connect couldn't be read the last time.
     pub(super) request_error: Option<String>,
+    /// The same for SSH access, Tailscale and the paired devices.
+    pub(super) access_error: Option<String>,
+    /// Try again was pressed and the answers are still out.
+    trying_again: bool,
     pub(super) enabling_ssh: bool,
     pub(super) install_pending: bool,
     pub(super) install_request_error: Option<String>,
@@ -239,8 +246,6 @@ pub(crate) struct RemoteTab {
     /// What it couldn't say, and since when the page waits for the rest ([`Self::waits_for`]).
     unread: std::collections::HashSet<Answer>,
     wait: Wait,
-    /// It was said that what the page draws is from the last time.
-    said_old: bool,
     /// Easy Connect as the last opening knew it, only to draw it until it answers: without its
     /// token and keys.
     easy_before: Option<TailcatStatus>,
@@ -415,6 +420,8 @@ impl RemoteTab {
             computer_pairing_in_flight: false,
             approving_device: None,
             request_error: None,
+            access_error: None,
+            trying_again: false,
             enabling_ssh: false,
             install_pending: false,
             install_request_error: None,
@@ -457,7 +464,6 @@ impl RemoteTab {
             fresh: Default::default(),
             unread: Default::default(),
             wait: Wait::begin(cx),
-            said_old: false,
             easy_before: None,
             followed: None,
             ssh_highlight: None,
@@ -621,6 +627,51 @@ impl RemoteTab {
         );
     }
 
+    /// Try again, after something the page asks for couldn't be read.
+    fn try_again(&mut self, cx: &mut Context<Self>) {
+        self.trying_again = true;
+        self.refresh_fast(cx);
+        self.refresh_slow(cx);
+        self.note_answers_back();
+        cx.notify();
+    }
+
+    fn note_answers_back(&mut self) {
+        self.trying_again &= self.fast_in_flight || self.slow_in_flight;
+    }
+
+    /// Why what `page` shows couldn't be read, with Try again, for the room of the grey line under
+    /// its title. What the read would have brought stays a skeleton.
+    pub(super) fn unread_line_of(
+        &self,
+        page: SettingsTabId,
+        t: &RemoteTokens,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let links = self.server_links.get("");
+        let error = match page {
+            SettingsTabId::DevicesPairing => {
+                self.request_error.as_ref().or(self.access_error.as_ref())
+            }
+            SettingsTabId::DevicesScreen => {
+                let microphone = self.remote_screen_mic.unread.as_ref();
+                self.remote_screen.unread.as_ref().or(microphone)
+            }
+            _ => {
+                let links = links.and_then(|links| links.unread.as_ref());
+                self.access_error.as_ref().or(links)
+            }
+        }?;
+        Some(unread_line(
+            &t.p,
+            "devices-unread",
+            error,
+            self.trying_again,
+            |tab: &mut Self, _window, cx| tab.try_again(cx),
+            cx,
+        ))
+    }
+
     /// `refreshFast`: the Easy Connect status and the pairing code, both or neither.
     pub(super) fn refresh_fast(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) || self.fast_in_flight {
@@ -637,6 +688,7 @@ impl RemoteTab {
                 match status {
                     Err(error) => {
                         this.fast_in_flight = false;
+                        this.note_answers_back();
                         this.request_error = Some(error);
                         cx.notify();
                     }
@@ -649,6 +701,7 @@ impl RemoteTab {
                         cx,
                         move |this, code, cx| {
                             this.fast_in_flight = false;
+                            this.note_answers_back();
                             match code.and_then(|value| read_remote_pairing_code_result(&value)) {
                                 Ok(code) => {
                                     this.easy_connect = Some(status);
@@ -779,9 +832,9 @@ impl RemoteTab {
             {
                 Err(error) => {
                     this.slow_in_flight = false;
+                    this.note_answers_back();
                     this.unread.extend([Answer::Access, Answer::Paired]);
-                    this.say_it_is_old(Answer::Paired, &error, cx);
-                    this.request_error = Some(error);
+                    this.access_error = Some(error);
                     cx.notify();
                 }
                 Ok(access) => this.rpc(
@@ -791,6 +844,7 @@ impl RemoteTab {
                     cx,
                     move |this, devices, cx| {
                         this.slow_in_flight = false;
+                        this.note_answers_back();
                         let pending = devices.as_ref().ok().map(read_pending_devices);
                         let still_open = devices.as_ref().ok().map(model::read_still_open);
                         match devices.and_then(|value| read_paired_devices_result(&value)) {
@@ -798,6 +852,7 @@ impl RemoteTab {
                                 if access.ssh.enabled {
                                     this.ssh_attempt = None;
                                 }
+                                this.access_error = None;
                                 tailscale::contribute_known_values(&access);
                                 this.access = Some(access);
                                 this.answered(Answer::Access);
@@ -807,8 +862,7 @@ impl RemoteTab {
                             }
                             Err(error) => {
                                 this.unread.extend([Answer::Access, Answer::Paired]);
-                                this.say_it_is_old(Answer::Paired, &error, cx);
-                                this.request_error = Some(error);
+                                this.access_error = Some(error);
                             }
                         }
                         cx.notify();
@@ -843,7 +897,7 @@ impl RemoteTab {
                             this.follow_easy_connect_install(cx);
                         }
                     }
-                    Err(error) => this.request_error = Some(error),
+                    Err(error) => this.say_it_failed(&error, cx),
                 }
                 cx.notify();
             },
@@ -980,7 +1034,7 @@ impl RemoteTab {
                         this.set_paired_devices(devices);
                         this.still_open = still_open.unwrap_or_default();
                         this.pending_devices = pending.unwrap_or_default();
-                        this.request_error = None;
+                        this.access_error = None;
                     }
                     Err(error) => this.say_it_failed(&error, cx),
                 }
@@ -1296,6 +1350,9 @@ impl Render for RemoteTab {
                     None => store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
                 },
             )));
+        }
+        if let Some(line) = self.unread_line_of(page, &t, cx).filter(|_| !searching) {
+            say_unread(line, cx);
         }
         let results = searching && page == SettingsTabId::Remote;
         // One page alone is named by the title.

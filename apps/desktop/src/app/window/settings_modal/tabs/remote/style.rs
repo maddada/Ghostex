@@ -5,7 +5,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     Off, RowSpec, editor_row, icon, locked_cover, settings_icon, settings_section, settings_switch,
-    tooltip_text, wrapped_tooltip_text,
+    skeleton, tooltip_text, unseen, waiting_bar, waiting_name, wrapped_tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::RemoteTab;
@@ -17,7 +17,7 @@ use gpui::{
     radians, rgb,
 };
 use gpui_component::input::{Input, InputState};
-use gpui_component::{Sizable as _, Size as ComponentSize, h_flex};
+use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 use std::time::Duration;
 
 pub(super) const ICON_ALERT: &str = "modals/settings/alert-triangle.svg";
@@ -774,6 +774,33 @@ pub(super) fn row_button<V: 'static>(
         on_click,
         cx,
     )
+}
+
+/// An [`editor_row`] with a line under its name, all of it still to come: as high as `row`, the real
+/// one with its likely content.
+pub(super) fn two_lines_coming(t: &RemoteTokens, row: AnyElement) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .child(unseen(row))
+        .child(
+            h_flex()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_between()
+                .gap(px(24.0))
+                .px(px(20.0))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .gap(px(4.0))
+                        .child(waiting_name(&t.p, 0, 18.9))
+                        .child(waiting_bar(&t.p, 260.0, 16.0)),
+                )
+                .child(skeleton(&t.p, div().w(px(68.0)).h(px(28.0))).flex_shrink_0()),
+        )
+        .into_any_element()
 }
 
 /// Something in a section's card that is no row (a notice, a form), with the rows' side space.

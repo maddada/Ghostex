@@ -158,7 +158,7 @@ pub(super) fn phone_rows(
         |text: &'static str| vec![remote_row(detail(t, text, true).into_any_element(), None)];
     let mut rows = match tab.paired_devices.clone() {
         // It stands in the list's place until an answer comes.
-        None => match tab.request_error.clone() {
+        None => match tab.access_error.clone() {
             Some(error) => vec![inset(error_line(t, error))],
             None => line("Looking for your phones…"),
         },

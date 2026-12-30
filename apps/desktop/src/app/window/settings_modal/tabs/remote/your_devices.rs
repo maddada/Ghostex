@@ -72,7 +72,7 @@ pub(crate) struct FromApp {
     /// `None` while there is only one computer.
     pub(crate) fallback: Option<EasyFallback>,
     pub(crate) set_fallback: Option<SetFallback>,
-    /// The app still reads the group of computers, so it may bring `fallback` in a moment.
+    /// The app hasn't read the group of computers yet, so whether there is `fallback` isn't known.
     pub(crate) waits: bool,
 }
 
@@ -140,26 +140,10 @@ impl RemoteTab {
         self.answered(Answer::Paired);
     }
 
-    /// A read failed while the page draws `answer` from the last time: says so once, over the
-    /// window. Without anything to draw, or under Ways to connect, the page says it in its place.
-    pub(super) fn say_it_is_old(&mut self, answer: Answer, error: &str, cx: &mut Context<Self>) {
-        let drawn = match answer {
-            Answer::Paired => self.paired_devices.is_some(),
-            Answer::Screen => {
-                self.page == SettingsTabId::DevicesScreen && self.remote_screen.status.is_some()
-            }
-            _ => false,
-        };
-        if !drawn
-            || self.is_fresh(answer)
-            || self.page == SettingsTabId::DevicesPairing
-            || std::mem::replace(&mut self.said_old, true)
-        {
-            return;
-        }
-        let title = ghostex_i18n::tr("Can’t check right now");
+    /// `list` has this many rows now, for its skeleton at the next start of the app.
+    pub(super) fn remember_rows(&self, list: &'static str, rows: usize, cx: &mut Context<Self>) {
         self.store
-            .update(cx, |store, cx| store.toast("error", title, error, cx));
+            .update(cx, |store, cx| store.remember_rows(list, rows, cx));
     }
 
     /// [`Self::computers_let_in`] as this computer said it since the page opened, for a question
@@ -321,7 +305,7 @@ impl RemoteTab {
         if self.on_top.is_none() {
             self.on_top = Some(if knows { names() } else { Vec::new() });
         }
-        if self.under_the_phones.is_none() && (knows || self.request_error.is_some()) {
+        if self.under_the_phones.is_none() && (knows || self.access_error.is_some()) {
             self.under_the_phones = Some(names());
         }
         let on_top = self.on_top.clone().unwrap_or_default();
@@ -362,7 +346,7 @@ impl RemoteTab {
 
     /// Whether a read failed, so what this page lists may never come.
     pub(crate) fn could_not_ask(&self) -> bool {
-        self.request_error.is_some()
+        self.access_error.is_some()
     }
 
     /// Whether this computer said which phones and computers it is linked with.
