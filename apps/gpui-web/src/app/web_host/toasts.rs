@@ -543,13 +543,17 @@ impl GhostexGpuiApp {
         self.web_host.toasts.sidebar_view.clone()
     }
 
+    pub(crate) fn sidebar_toasts_on_rail(&self) -> bool {
+        self.sidebar_layout_collapsed() && !self.web_floating_reveal_open()
+    }
+
     /// The page's toasts above the controls of the chat they came from or the open chat, or at
     /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them),
     /// plus sidebar toasts beside the rail while the sidebar is hidden.
     pub(crate) fn render_web_toasts(&self) -> Option<AnyElement> {
         let main = self.toasts_for_main_window(&self.web_host.toasts.view);
         let beside = self
-            .sidebar_layout_collapsed()
+            .sidebar_toasts_on_rail()
             .then(|| self.web_host.toasts.sidebar_view.clone())
             .flatten()
             .map(|view| BesideSidebar {
