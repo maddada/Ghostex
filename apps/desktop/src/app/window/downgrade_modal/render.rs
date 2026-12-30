@@ -310,6 +310,17 @@ impl DowngradeModalWindow {
             .into_any_element()
     }
 
+    /// Going on is right, but whoever looks into the copy later has to know.
+    fn damaged_copy(&self) -> Option<AnyElement> {
+        self.damaged_copy.then(|| {
+            self.line(
+                "modals/settings/alert-triangle.svg",
+                gpui::rgb(WARNING),
+                tr_text("Part of your data was already damaged. It is copied as it is."),
+            )
+        })
+    }
+
     fn version(&self, note: Option<ReportNote>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.config.palette;
         let picked = self.picked.as_deref().and_then(|picked| self.row(picked));
@@ -404,7 +415,7 @@ impl DowngradeModalWindow {
                         })),
                 )
         });
-        vec![
+        let mut content = vec![
             modal_header(
                 &p,
                 self.tr("Going back to {version}", to),
@@ -415,7 +426,9 @@ impl DowngradeModalWindow {
                 .gap(px(10.0))
                 .children(lines)
                 .into_any_element(),
-        ]
+        ];
+        content.extend(self.damaged_copy());
+        content
     }
 
     fn command(&self, to: &str, command: &str, copied: bool) -> Vec<AnyElement> {
@@ -439,6 +452,7 @@ impl DowngradeModalWindow {
                 .child(command.to_string())
                 .into_any_element(),
         ];
+        content.extend(self.damaged_copy());
         // Run in terminal puts them to sleep; a copied command can't.
         if copied && sleeps {
             content.push(self.line(

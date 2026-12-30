@@ -15,6 +15,7 @@
  "Its sign-in on this computer is cleared when the Grok Bot page opens next.": "下次打开 Grok Bot 页面时，会清除它在此电脑上的登录。",
  "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "艺术图用你已有的方式绘制：Codex 账户、通过 Antigravity 使用的 Gemini，或代码。",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "将这些聊天创建的文件放在一起。文件夹不存在时会自动创建。未设置时，聊天从您的主文件夹开始。已有的聊天保留原来的文件夹。",
+ "Part of your data was already damaged. It is copied as it is.": "你的部分数据之前就已损坏，已按原样复制。",
  "installer": "安装程序",
  "it stopped": "已停止",
  "its own updater": "自带更新程序",
