@@ -428,6 +428,10 @@ impl Here {
 
     /// The Space the pages of a project are in.
     pub(super) fn space_of_project(&self, project: &str) -> Option<ChatSpace> {
+        // Nor do a GBot's pages, whichever lane its project was put in.
+        if self.bots.contains(project) {
+            return None;
+        }
         let line = FlowChatLine {
             project: self.keys.get(project).cloned(),
             at_home: self.at_home.contains(project),
