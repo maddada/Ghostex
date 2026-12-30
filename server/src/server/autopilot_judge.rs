@@ -1406,7 +1406,18 @@ pub(super) fn stand_in_line(
         AgentRoom::Unread | AgentRoom::SignedOut => {
             format!("Using {now} for now: {choice}'s usage can't be read right now.")
         }
-        AgentRoom::Room => format!("Using {now} for now. It goes back to {choice} soon."),
+        AgentRoom::Room
+            if crate::accounts::autopilot::agent_has_room_to_come_back(
+                paths,
+                &first.agent,
+                first.model(),
+            ) =>
+        {
+            format!("Using {now} for now. It goes back to {choice} soon.")
+        }
+        AgentRoom::Room => {
+            format!("Using {now} for now. It goes back once {choice} has more room.")
+        }
     })
 }
 
