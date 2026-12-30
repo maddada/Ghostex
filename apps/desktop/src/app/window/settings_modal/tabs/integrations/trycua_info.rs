@@ -17,11 +17,12 @@ const TRYCUA_HOW_TO_AND_COST: [&str; 3] = [
 
 impl IntegrationsTab {
     /// The always-visible info icon after the row's repository link; a click opens or closes the
-    /// popup. `next_step` is the line said before Install on a Mac (empty otherwise).
+    /// popup. `next_step` is the line said before Install on a Mac (empty otherwise), in the app's
+    /// language already.
     pub(super) fn trycua_info_button(
         &mut self,
         p: &SettingsPalette,
-        next_step: &'static str,
+        next_step: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.trycua_info_open;
@@ -69,16 +70,16 @@ impl IntegrationsTab {
         &mut self,
         p: &SettingsPalette,
         trigger: Bounds<Pixels>,
-        next_step: &'static str,
+        next_step: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let [what, how, cost] = TRYCUA_HOW_TO_AND_COST;
-        let line = |text: &'static str, color: Rgba| {
+        let line = |text: SharedString, color: Rgba| {
             div()
                 .text_size(px(13.0))
                 .line_height(px(19.0))
                 .text_color(hsla(color))
-                .child(tr_text(text))
+                .child(text)
         };
         deferred(
             anchored()
@@ -107,12 +108,12 @@ impl IntegrationsTab {
                                 cx.notify();
                             },
                         ))
-                        .child(line(what, p.foreground))
+                        .child(line(tr_text(what), p.foreground))
                         .when(!next_step.is_empty(), |this| {
-                            this.child(line(next_step, p.foreground))
+                            this.child(line(next_step.to_string().into(), p.foreground))
                         })
-                        .child(line(how, p.foreground))
-                        .child(line(cost, p.muted)),
+                        .child(line(tr_text(how), p.foreground))
+                        .child(line(tr_text(cost), p.muted)),
                 ),
         )
         .with_priority(1)

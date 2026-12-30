@@ -158,7 +158,8 @@ function extract() {
   for (const [, sent] of drawnText(SENT).matchAll(/const (?:SENT|ADDED)[^=]*= &?\[([\s\S]*?)\n\];/g)) {
     for (const match of sent.matchAll(LITERAL)) found.add(unescapeRust(match[1]));
   }
-  for (const [, does] of drawnText(BOOSTS).matchAll(/^\s*description: "((?:[^"\\]|\\.)*)"/gm)) found.add(unescapeRust(does));
+  for (const [, does] of drawnText(BOOSTS).matchAll(/^\s*description: "((?:[^"\\]|\\.)*)"/gm))
+    found.add(unescapeRust(does));
   return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

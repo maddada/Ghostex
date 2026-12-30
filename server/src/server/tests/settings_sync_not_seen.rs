@@ -4,6 +4,7 @@
 
 use super::settings_sync_follow_main::{existing, follow, meet, Computer};
 use super::*;
+use crate::events::EventPayload;
 use ghostex_gx_core::settings_sync::preview_marks;
 
 const SWITCH: &str = "syncEverythingElse";
@@ -20,7 +21,7 @@ fn everything_else() -> Value {
 }
 
 /// How often the app was told that a switch went back off.
-fn told(events: &mut tokio::sync::broadcast::Receiver<Value>) -> usize {
+fn told(events: &mut tokio::sync::broadcast::Receiver<EventPayload>) -> usize {
     std::iter::from_fn(|| events.try_recv().ok())
         .filter(|event| event["note"]["kind"] == json!("syncNotSeen"))
         .count()
