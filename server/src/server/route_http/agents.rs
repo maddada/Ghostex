@@ -221,6 +221,14 @@ pub(super) async fn route_agents_http(
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
             }
         }
+        crate::accounts::shape::ENDPOINT => match crate::accounts::shape::read(&state).await {
+            Ok(shape) => routed_json(
+                Some(endpoint.path),
+                StatusCode::OK,
+                rpc_success(request_id, shape),
+            ),
+            Err(error) => domain_error_response(endpoint.path, request_id, error),
+        },
         "/api/agentAccounts" => {
             accounts_http::handle_accounts_http(
                 &state,

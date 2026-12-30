@@ -9,8 +9,8 @@ use super::model::SettingsTabId;
 use super::store::SettingsStore;
 use super::tabs::general::muted;
 use super::tabs::{
-    cloud_boxes, integrations, media_gen, projects, remote, secrets, voice_agent, voice_dictate,
-    workspaces,
+    accounts, cloud_boxes, integrations, media_gen, projects, remote, secrets, voice_agent,
+    voice_dictate, workspaces,
 };
 use serde_json::{Value, json};
 
@@ -157,6 +157,14 @@ pub(crate) const FIRST_READS: &[FirstRead] = &[
             }
         },
     },
+    // Its answer waits for the first reading after gxserver's start: last, so nobody waits for it.
+    FirstRead {
+        page: SettingsTabId::Accounts,
+        lists: accounts::LISTS,
+        services: false,
+        next: |answered| in_turn(answered, [(accounts::SHAPE, json!({}))]),
+        shape: |_, answered| rows(accounts::shape(said(answered, 0))),
+    },
 ];
 
 const fn key_buttons(page: SettingsTabId) -> FirstRead {
@@ -197,8 +205,11 @@ impl FirstRead {
         let on = |page| store.page_exists_here(page) && store.built_in_extension_allows_page(page);
         // A project has the group only while Cloud Boxes is on.
         let group_on = self.page != SettingsTabId::Projects || on(SettingsTabId::CloudBoxes);
+        // With Don't allow no account is read, and Accounts remembers nothing.
+        let readable = self.page != SettingsTabId::Accounts || !accounts::sign_ins_denied(store);
         on(self.page)
             && group_on
+            && readable
             && (self.lists.iter().any(unknown)
                 || (self.services && store.cloud_services_on().is_none()))
     }
@@ -252,6 +263,7 @@ mod tests {
                 "phones": 1, "computersLetIn": 0, "links": 0, "helperMissing": 0, "fallsBack": 0,
                 "screenAllowed": 0, "microphoneInstalled": 0,
             }),
+            (accounts::SHAPE, _) => json!({ "accounts": [], "yearCard": { "states": [] } }),
             (secrets::SHAPE, _) => json!({ "accounts": 0, "onePasswordCliInstalled": true }),
             _ => json!({}),
         };

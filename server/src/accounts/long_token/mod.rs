@@ -424,6 +424,14 @@ fn computer_row(
     }
 }
 
+/// What decides the card about one-year sign-ins in Settings > Accounts (`accounts/shape.rs`).
+pub(super) fn card_facts(
+    paths: &crate::paths::GxserverPaths,
+    db: &rusqlite::Connection,
+) -> Result<Value, DomainStateError> {
+    wizard::card_facts(paths, db)
+}
+
 /// An account row's `oneYear`: the wizard's sign-in this computer has for the account, whether it is
 /// in use yet or waits for the normal one to end.
 pub(super) fn one_year_value(account_id: &str) -> Value {

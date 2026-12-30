@@ -86,6 +86,7 @@ pub(crate) mod runtime;
 pub(crate) mod session_identity;
 pub(crate) mod setup;
 pub(crate) mod setup_terminal;
+pub(crate) mod shape;
 pub(crate) mod sign_in_ends;
 pub(crate) mod space_hold;
 pub(crate) mod space_pool;

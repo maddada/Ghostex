@@ -17,7 +17,7 @@ use super::super::super::page::TITLE_ROW_HEIGHT;
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, provider_label};
 use super::rows::Listed;
-use super::to_come::{NO_CARD, OFFER, STANDS, ToCome, YEAR_CARD};
+use super::to_come::{NO_CARD, STANDS, ToCome, YEAR_CARD};
 use super::widgets::{account_logo, account_text};
 use super::{AccountsTab, Pane};
 use ghostex_i18n::{tr, tr_args};
@@ -232,11 +232,7 @@ impl AccountsTab {
         let waits = !read || self.waits_for_year();
         let expected = card.is_some() || (waits && last != NO_CARD);
         if !waits {
-            let now = match &card {
-                None => NO_CARD,
-                Some(_) if self.year_is_offered(data) => OFFER,
-                Some(_) => STANDS,
-            };
+            let now = self.year_card_now(data);
             let store = self.store.clone();
             store.update(cx, |store, cx| store.remember_rows(YEAR_CARD, now, cx));
         }

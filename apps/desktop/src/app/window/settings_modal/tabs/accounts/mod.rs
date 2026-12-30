@@ -63,6 +63,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::should_show_section;
 use super::super::store::SettingsStore;
+pub(crate) use agent_reads::sign_ins_denied;
 use client::AccountsClient;
 use connect::FlowState;
 use editor::EditorDraft;
@@ -77,6 +78,7 @@ use serde_json::{Value, json};
 use settled::Notice;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+pub(crate) use to_come::{LISTS, SHAPE, shape};
 
 /// Creates the Accounts page view.
 ///

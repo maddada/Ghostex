@@ -27,7 +27,7 @@ use ghostex_gx_protocol::year_sign_in::{
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use super::{about, held, kept, night_cover, send};
 use crate::accounts::{endpoint::required, model::*, store};
@@ -36,6 +36,7 @@ use crate::cloud_boxes::long_token::{
 };
 use crate::connected_computers;
 use crate::domain::DomainStateError;
+use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
 const KEY: &str = "accounts.yearSignIn.v1";
@@ -570,6 +571,30 @@ fn view(state: &AppState, db: &Connection) -> Result<YearSignInResult, DomainSta
         accounts,
         computers,
     })
+}
+
+/// What decides the card above the Claude accounts, without whose they are. Unlike
+/// `longTokenWizard` it doesn't have the other computers asked.
+pub(super) fn card_facts(
+    paths: &GxserverPaths,
+    db: &Connection,
+) -> Result<Value, DomainStateError> {
+    let plan = read(db)?;
+    let running = running();
+    let mut views = tokens::views(paths);
+    let states: Vec<YearAccountState> = accounts(db)?
+        .iter()
+        .map(|account| {
+            let view = views.remove(&account.id).unwrap_or_default();
+            let stopped = running.checks.get(&account.id) == Some(&YearCheck::Stopped);
+            account_row(&account.id, &view, &plan, running.on, stopped).state
+        })
+        .collect();
+    Ok(json!({
+        "hidden": plan.hidden,
+        "started": plan.next().is_some(),
+        "states": states,
+    }))
 }
 
 fn account_row(
