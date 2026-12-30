@@ -215,8 +215,12 @@ pub(super) fn take_due_active_sends(db: &rusqlite::Connection) -> Vec<PendingAct
     load(db, &mut outbox);
     let mut due = Vec::new();
     outbox.kept.retain_mut(|kept| {
-        let waits =
-            kept.send.remote_server_id.is_none() && on_their_way.contains(&kept.send.target);
+        // A scout's summary was written while its coordinator may have got a message from the user or
+        // begun to compact: it waits as a report does.
+        let held = kept.send.request_id.starts_with("scout:")
+            && super::coordinator_compaction::is_holding_reports(&kept.send.target);
+        let waits = held
+            || kept.send.remote_server_id.is_none() && on_their_way.contains(&kept.send.target);
         if kept.in_flight || kept.retry_at_ms > now || waits {
             return true;
         }
