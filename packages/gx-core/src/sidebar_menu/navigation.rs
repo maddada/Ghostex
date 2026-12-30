@@ -62,6 +62,8 @@ pub const ASK_FOR_PROJECT_ACTION: &str = "askForProject";
 pub const MENU_PANEL_MESSAGE_TYPE: &str = "openSidebarMenuPanel";
 /// Switches this window between Gx Max and Gx Air (`{ type, on }`).
 pub const GX_AIR_MESSAGE_TYPE: &str = "switchGxAir";
+/// Folds every group of Gx Air's sidebar, or opens them again (`{ type }`).
+pub const GX_AIR_FOLD_MESSAGE_TYPE: &str = "foldGxAirGroups";
 pub const MENU_PANEL_HELP: &str = "help";
 pub const MENU_PANEL_RESOURCES: &str = "resources";
 pub const MENU_PANEL_DEV_SERVERS: &str = "devServers";
@@ -414,7 +416,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     // sidebar pls". Only while the Gx Air beta is on in Settings > Extensions.
     if input.host.gx_air_offered {
         more.push(MenuItem::row(
-            "Switch to Gx Air",
+            "Switch to Bots mode",
             "switch-horizontal",
             MenuCommand::command(message::switch_gx_air(true)),
         ));

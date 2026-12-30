@@ -647,7 +647,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             }
             SettingsModalCommand::OpenThemeEditor => eprintln!("open theme editor"),
             SettingsModalCommand::OpenThemeSettings => eprintln!("open theme settings"),
-            SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
+            SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Sessions mode"),
             SettingsModalCommand::OpenAccounts => eprintln!("open accounts"),
             SettingsModalCommand::SaveOpenForms(stored) => eprintln!("open forms: {stored:?}"),
         }

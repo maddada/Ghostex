@@ -5,10 +5,17 @@ use gpui::AnyElement;
 use std::collections::HashMap;
 
 const UNIFIED_PREFIX: &str = "unified:";
+const GX_AIR_PREFIX: &str = "gx-air:";
 
 /// The disclosure key of a Unified sidebar project group.
 pub(crate) fn unified_key(repo_key: &str) -> String {
     format!("{UNIFIED_PREFIX}{repo_key}")
+}
+
+/// The disclosure key of a group in Gx Air's sidebar.
+#[cfg_attr(ghostex_web, allow(dead_code))]
+pub(crate) fn gx_air_key(group: &str) -> String {
+    format!("{GX_AIR_PREFIX}{group}")
 }
 
 #[derive(Default)]
@@ -64,9 +71,12 @@ impl SidebarDisclosures {
                 (collection.collapsed, Vec::new()),
             );
         }
-        // The Unified sidebar's groups are tracked by `track_unified`, from its own snapshot.
-        self.items
-            .retain(|key, _| key.starts_with(UNIFIED_PREFIX) || next.contains_key(key));
+        // The Unified sidebar's groups and Gx Air's are tracked from their own lists, below.
+        self.items.retain(|key, _| {
+            key.starts_with(UNIFIED_PREFIX)
+                || key.starts_with(GX_AIR_PREFIX)
+                || next.contains_key(key)
+        });
         for (key, (collapsed, ids)) in next {
             if let Some(item) = self.items.get_mut(&key) {
                 item.motion.fold_to(collapsed, duration);
@@ -95,12 +105,31 @@ impl SidebarDisclosures {
         groups: impl IntoIterator<Item = (String, bool)>,
         duration: std::time::Duration,
     ) {
+        self.track(UNIFIED_PREFIX, groups, duration);
+    }
+
+    /// The groups of Gx Air's sidebar, the same way.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn track_gx_air(
+        &mut self,
+        groups: impl IntoIterator<Item = (String, bool)>,
+        duration: std::time::Duration,
+    ) {
+        self.track(GX_AIR_PREFIX, groups, duration);
+    }
+
+    fn track(
+        &mut self,
+        prefix: &str,
+        groups: impl IntoIterator<Item = (String, bool)>,
+        duration: std::time::Duration,
+    ) {
         let groups: HashMap<String, bool> = groups
             .into_iter()
-            .map(|(repo_key, folded)| (unified_key(&repo_key), folded))
+            .map(|(key, folded)| (format!("{prefix}{key}"), folded))
             .collect();
         self.items
-            .retain(|key, _| !key.starts_with(UNIFIED_PREFIX) || groups.contains_key(key));
+            .retain(|key, _| !key.starts_with(prefix) || groups.contains_key(key));
         for (key, folded) in groups {
             self.fold(key, folded, duration);
         }

@@ -57,6 +57,7 @@ mod session_notes_tests;
 pub(crate) mod session_slot;
 mod session_text;
 pub(crate) mod slot_hotkey;
+mod space_groups;
 mod space_landing;
 mod space_project_icon;
 #[cfg(test)]
@@ -90,7 +91,7 @@ pub use armed_actions::{
 pub use assemble::{
     collection_groups, foldable_project_ids, owner_project_group_id, toggle_all_project_ids,
 };
-pub use chief::{ChiefRowView, HomeHeaderView};
+pub use chief::{ChiefRowView, HomeHeaderView, CHIEF_TITLE};
 pub use close_successor::{
     close_project_group_is_active, close_project_successor_candidates,
     close_project_successor_group_order, first_awake_successor_session_id, is_awake_successor_row,
@@ -159,6 +160,7 @@ pub use reveal::{
 pub use same_project::copies_on_other_computers;
 pub use session_slot::{rendered_session_ids, session_slot_plan, SessionSlotPlan};
 pub use slot_hotkey::{project_slot_plan, ProjectSlotPlan};
+pub use space_groups::{SpaceGroups, SpacePlace};
 pub use space_landing::space_landing_project_ids;
 pub use space_sleep::{plan_space_sleep, SpaceSleepPlan, SpaceSleepPlans, SpaceSleepScope};
 pub use space_switch::{

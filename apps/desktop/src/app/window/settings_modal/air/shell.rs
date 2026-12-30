@@ -98,7 +98,7 @@ impl GpuiSettingsModalWindow {
                 .store
                 .update(cx, |store, cx| store.switch_to_gx_max(cx));
         });
-        let max = "Switch to Gx Max";
+        let max = "Switch to Sessions mode";
         v_flex()
             .w(px(LIST_WIDTH))
             .h_full()

@@ -1,7 +1,9 @@
-//! The sidebar's rows: Gx AI, a project with what it folds out to, a coordinator and a session.
+//! The sidebar's rows: Ghostex AI, a project or GBot with what it folds out to, a coordinator and a
+//! session.
 
 use chrono::{TimeZone as _, Timelike as _};
 use ghostex_gx_air_core::{AirChat, AirDot, AirProject, SESSIONS_SHOWN};
+use ghostex_gx_core::CHIEF_TITLE;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
@@ -11,13 +13,15 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::json;
 
 use super::faces::{coordinator_face, gx_ai_face, project_face};
-use super::list::OpenChat;
+use super::list::{OpenChat, machine_id_of};
 use super::sidebar::{ROW_RADIUS, gx_air_row_fill, label};
 use crate::GhostexGpuiApp;
 use crate::app::consts::{COMMAND_ICON_CHEVRON_DOWN, COMMAND_ICON_CHEVRON_RIGHT};
 use crate::app::helpers::{chrome_ink, titlebar_svg_icon, workspace_background_color};
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::native_sidebar::focus_order::SidebarStopPlace;
+use crate::app::native_sidebar::gbots_rows::{GbotLook, gbot_menu};
+use crate::app::native_sidebar::gbots_space::{gbot_face, row_tooltip};
 use crate::app::native_sidebar::menus::{MenuOwner, record_menu_owner};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::native_sidebar::tooltips::sidebar_style_tooltip;
@@ -26,7 +30,7 @@ use crate::app::screenshot_mode::masked_string;
 const FACE: f32 = 34.0;
 const SMALL_FACE: f32 = 21.0;
 /// How far what a project folds out to is set in.
-const INNER: f32 = 34.0;
+pub(super) const INNER: f32 = 34.0;
 /// "New" and not looked at yet.
 const NEW_COLOR: u32 = 0x6ea8ff;
 
@@ -45,7 +49,7 @@ fn time_label(at: i64) -> String {
 }
 
 /// CDXC:GxAir 2026-12-26 DECISION: The user agreed to the drawn sidebar: one dot in a row, pink when the project asks them something and blue when something in it is new. Work that is going on has no dot.
-fn dot(dot: Option<AirDot>, scale: f32) -> Option<gpui::Div> {
+pub(super) fn dot(dot: Option<AirDot>, scale: f32) -> Option<gpui::Div> {
     let color = match dot? {
         AirDot::NeedsYou => QUESTION_COLOR,
         AirDot::New => NEW_COLOR,
@@ -61,7 +65,7 @@ fn dot(dot: Option<AirDot>, scale: f32) -> Option<gpui::Div> {
 }
 
 /// What a screen reader says of the dot, and of work going on.
-fn dot_words(dot: Option<AirDot>) -> &'static str {
+pub(super) fn dot_words(dot: Option<AirDot>) -> &'static str {
     match dot {
         Some(AirDot::NeedsYou) => ", needs you",
         Some(AirDot::New) => ", new",
@@ -105,7 +109,7 @@ fn two_lines(
 }
 
 impl GhostexGpuiApp {
-    /// The chat with Ghostex itself, which Gx Max's Main Hub is.
+    /// The chat with Ghostex itself, by the name the normal sidebar gives it.
     pub(super) fn render_gx_air_ai_row(
         &self,
         open: &OpenChat,
@@ -113,23 +117,17 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
-        let chief = self.native_sidebar_chief_of(ghostex_gx_core::LOCAL_MACHINE_ID);
-        let id = chief
-            .as_ref()
-            .map(|chief| chief.sidebar_session_id.as_str());
+        let ai = self.gx_air.sidebar.list.ai.as_ref();
+        let id = ai.map(|chat| chat.row_id.as_str());
         let selected = id.is_some() && id == open.row_id.as_deref();
-        let asks = chief
-            .as_ref()
-            .filter(|chief| chief.has_question || chief.awaiting_approval || chief.failed)
-            .map(|_| AirDot::NeedsYou);
-        let line =
-            self.gx_air.sidebar.ai_line.clone().unwrap_or_else(|| {
-                ghostex_i18n::tr("Ask anything about your projects").to_string()
-            });
+        let row_dot = ai.and_then(|chat| chat.dot);
+        let line = ai
+            .and_then(|chat| chat.last_message.clone())
+            .unwrap_or_else(|| ghostex_i18n::tr("Ask anything about your projects").to_string());
         let row = h_flex()
             .id("gx-air-ai")
             .role(gpui::Role::Button)
-            .aria_label(format!("Gx AI{}", dot_words(asks)))
+            .aria_label(format!("{CHIEF_TITLE}{}", dot_words(row_dot)))
             .aria_selected(selected)
             .w_full()
             .h(px(56.0 * scale))
@@ -143,13 +141,13 @@ impl GhostexGpuiApp {
                 FACE * scale,
             ))
             .child(two_lines(
-                "Gx AI".into(),
+                CHIEF_TITLE.into(),
                 Some(masked_string(line)),
                 14.5,
                 13.0,
                 appearance,
             ))
-            .children(dot(asks, scale))
+            .children(dot(row_dot, scale))
             .on_click(cx.listener(|app, _, window, cx| {
                 cx.stop_propagation();
                 app.gx_air_keep_started_draft();
@@ -159,7 +157,7 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }));
-        self.sidebar_focus_stop(row, "gx-air-ai", SidebarStopPlace::Fixed, appearance, cx)
+        self.sidebar_focus_stop(row, "gx-air-ai", SidebarStopPlace::List, appearance, cx)
             .into_any_element()
     }
 
@@ -184,12 +182,19 @@ impl GhostexGpuiApp {
         };
         let selected = open.starting.as_ref() == Some(&project.group_id)
             || open.row_id.as_deref().is_some_and(shows);
+        let bot = project.bot.as_deref().map(GbotLook::of);
         let title = masked_string(project.title.clone());
         let line = match (&project.computer, project.out_of_reach) {
             (Some(computer), true) => Some(format!("{computer} is not connected")),
-            _ => project.line().map(str::to_string),
+            _ => project.line().map(str::to_string).or_else(|| {
+                let bot = bot.as_ref()?;
+                Some(bot.quiet_line())
+            }),
         };
-        let mut tooltip = title.clone();
+        let mut tooltip = match &bot {
+            Some(bot) => masked_string(row_tooltip(bot)),
+            None => title.clone(),
+        };
         if let Some(computer) = &project.computer {
             tooltip.push_str(&format!("\nOn {computer}"));
         }
@@ -202,10 +207,13 @@ impl GhostexGpuiApp {
         };
         let owner = MenuOwner::default();
         let menu_owner = owner.clone();
-        let has_menu = self
-            .gx_store
-            .unified_sidebar
-            .has_machine_group(&project.group_id);
+        let bot_menu = bot
+            .as_ref()
+            .map(|bot| gbot_menu(bot, &machine_id_of(&project.group_id)));
+        let groups = &self.gx_store.unified_sidebar;
+        let has_menu = bot.is_some() || groups.has_machine_group(&project.group_id);
+        // A GBot has no coordinators to add, so without another chat it folds nothing out.
+        let folds = bot.is_none() || !project.sessions.is_empty();
         let group_id = project.group_id.clone();
         let menu_group_id = project.group_id.clone();
         let fold_id = project.group_id.clone();
@@ -225,12 +233,15 @@ impl GhostexGpuiApp {
             .rounded(px(ROW_RADIUS * scale))
             .map(|row| gx_air_row_fill(row, selected, appearance))
             .when(project.out_of_reach, |row| row.opacity(0.55))
-            .child(project_face(
-                project,
-                self.gx_air.big_face,
-                appearance.light,
-                FACE * scale,
-            ))
+            .child(match &bot {
+                Some(bot) => gbot_face(bot, FACE * scale),
+                None => project_face(
+                    project,
+                    self.gx_air.big_face,
+                    appearance.light,
+                    FACE * scale,
+                ),
+            })
             .child(two_lines(
                 title,
                 line.map(masked_string),
@@ -243,31 +254,36 @@ impl GhostexGpuiApp {
                     .flex_shrink_0()
                     .gap(px(4.0 * scale))
                     .children(dot(row_dot, scale))
-                    .child(
-                        div()
-                            .id(format!("gx-air-fold-{}", project.group_id))
-                            .role(gpui::Role::Button)
-                            .aria_label("Coordinators and sessions")
-                            .aria_expanded(folded_out)
-                            .size(px(24.0 * scale))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(7.0 * scale))
-                            .hover(move |button| button.bg(hover))
-                            .child(titlebar_svg_icon(
-                                match folded_out {
-                                    true => COMMAND_ICON_CHEVRON_DOWN,
-                                    false => COMMAND_ICON_CHEVRON_RIGHT,
-                                },
-                                15.0 * scale,
-                                appearance.muted,
-                            ))
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                cx.stop_propagation();
-                                app.gx_air_fold_project(&fold_id, cx);
-                            })),
-                    ),
+                    .child(div().size(px(24.0 * scale)).when(folds, |room| {
+                        room.child(
+                            div()
+                                .id(format!("gx-air-fold-{}", project.group_id))
+                                .role(gpui::Role::Button)
+                                .aria_label(match project.bot {
+                                    Some(_) => "More chats",
+                                    None => "Coordinators and sessions",
+                                })
+                                .aria_expanded(folded_out)
+                                .size(px(24.0 * scale))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(7.0 * scale))
+                                .hover(move |button| button.bg(hover))
+                                .child(titlebar_svg_icon(
+                                    match folded_out {
+                                        true => COMMAND_ICON_CHEVRON_DOWN,
+                                        false => COMMAND_ICON_CHEVRON_RIGHT,
+                                    },
+                                    15.0 * scale,
+                                    appearance.muted,
+                                ))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.gx_air_fold_project(&fold_id, cx);
+                                })),
+                        )
+                    })),
             )
             .tooltip(move |window, cx| sidebar_style_tooltip(tooltip.clone(), window, cx))
             .on_click(cx.listener(move |app, _, _, cx| {
@@ -279,7 +295,9 @@ impl GhostexGpuiApp {
                     MouseButton::Right,
                     cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        if let Some(menu) = app.gx_store_machine_group_menu(&menu_group_id) {
+                        let menu = (bot_menu.clone())
+                            .or_else(|| app.gx_store_machine_group_menu(&menu_group_id));
+                        if let Some(menu) = menu {
                             Self::show_native_sidebar_context_menu(
                                 &menu,
                                 menu_owner.get(),
@@ -297,7 +315,7 @@ impl GhostexGpuiApp {
             .w_full()
             .flex_shrink_0()
             .child(row)
-            .when(folded_out, |block| {
+            .when(folded_out && folds, |block| {
                 block.child(self.render_gx_air_inside(project, open, appearance, cx))
             })
             .into_any_element()
@@ -380,16 +398,21 @@ impl GhostexGpuiApp {
             .iter()
             .map(|chat| self.render_gx_air_chat(chat, None, None, open, appearance, cx))
             .collect::<Vec<_>>();
+        let bot = project.bot.is_some();
         v_flex()
             .w_full()
             .pl(px(INNER * scale))
             .pb(px(10.0 * scale))
-            .child(heading("Coordinators"))
-            .children(coordinators)
-            .child(add)
-            .when(!project.sessions.is_empty(), |column| {
-                column.child(heading("Sessions")).children(sessions)
+            .when(!bot, |column| {
+                column
+                    .child(heading("Coordinators"))
+                    .children(coordinators)
+                    .child(add)
             })
+            .when(!bot && !project.sessions.is_empty(), |column| {
+                column.child(heading("Sessions"))
+            })
+            .children(sessions)
             .when(more > 0, |column| {
                 column.child(self.render_gx_air_show_more(&project.group_id, more, appearance, cx))
             })
@@ -433,7 +456,7 @@ impl GhostexGpuiApp {
     }
 
     /// A coordinator (with its face and what it said last) or a session (with its time).
-    fn render_gx_air_chat(
+    pub(super) fn render_gx_air_chat(
         &self,
         chat: &AirChat,
         face: Option<AnyElement>,

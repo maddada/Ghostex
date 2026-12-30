@@ -220,7 +220,8 @@ pub use crate::sidebar_actions::{
 };
 pub use crate::sidebar_actions::{
     close_confirmation, close_confirmation_for, close_source, coordinator_open_workers,
-    menu_row_asks_first, sidebar_close_targets, CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
+    menu_row_asks_first, sidebar_close_targets, CloseConfirmMode, CloseConfirmation,
+    CONFIRM_SESSION_CLOSE_SETTING_KEY,
 };
 pub use crate::sidebar_actions::{
     delayed_send_seed, group_sessions_by_tags_list, normalize_remote_machine_settings,
@@ -277,10 +278,10 @@ pub use crate::sidebar_menu::{
     MachineLauncher, MenuCommand, MenuGroup, MenuHost, MenuItem, MenuOpenTarget, MenuSecondary,
     MenuSplit, SessionActions, SidebarMenus, ADD_PROJECT_ACTION, ASK_FOR_PROJECT_ACTION,
     CHECK_OUT_FLOW_ACTION, CHECK_OUT_FLOW_LABEL, CLONE_PROJECT_ON_MACHINE, COLLAPSE_ALL_ICON,
-    COMMANDS_ACTION, EXPAND_ALL_ICON, GX_AIR_MESSAGE_TYPE, MENU_PANEL_DEV_SERVERS,
-    MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES,
-    NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL,
-    UNIFIED_TOGGLE_GROUPS_ACTION,
+    COMMANDS_ACTION, EXPAND_ALL_ICON, GX_AIR_FOLD_MESSAGE_TYPE, GX_AIR_MESSAGE_TYPE,
+    MENU_PANEL_DEV_SERVERS, MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,
+    MENU_PANEL_RESOURCES, NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS,
+    SHOW_ONLY_TAGGED_LABEL, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).
@@ -373,8 +374,9 @@ pub use crate::sidebar_view::{
 };
 pub use crate::sidebar_view::{own_row_count, own_rows_by_project, ListedSession};
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
-pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};
+pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView, CHIEF_TITLE};
 pub use crate::sidebar_view::{FolderProblemCause, FolderProblemPath, FolderProblemView};
+pub use crate::sidebar_view::{SpaceGroups, SpacePlace};
 pub use crate::start_failure::{
     agent_short_name, start_failure_words, StartFailure, StartFailureWords, Starting,
     PROJECT_FOLDER_MISSING,

@@ -1,8 +1,10 @@
-//! The sidebar's frame: the window's corner, the Inbox and Gx AI, the list of projects, and the row
-//! at the bottom. It is drawn in Gx Max's sidebar's place, so docking, dragging it wider, its menus
+//! The sidebar's frame: the window's corner, the Inbox, the list of groups, and the row at the
+//! bottom. It is drawn in Gx Max's sidebar's place, so docking, dragging it wider, its menus
 //! and the keyboard are the same code.
 
-use ghostex_gx_core::{GX_AIR_MESSAGE_TYPE, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE};
+use ghostex_gx_core::{
+    GX_AIR_FOLD_MESSAGE_TYPE, GX_AIR_MESSAGE_TYPE, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE,
+};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
@@ -34,15 +36,20 @@ pub(super) const ROW_RADIUS: f32 = 12.0;
 /// The height of the search and + buttons.
 const CORNER_BUTTON: f32 = 28.0;
 
-/// What the row at the bottom opens.
-fn bottom_menu() -> Value {
+/// What the row at the bottom opens. `fold` is what a press on Collapse All does now.
+///
+/// CDXC:GxAir 2026-12-30 DECISION: User: "also i want an expand/collapse option in the setings menu at the bottom pls". One row that folds every group, or opens again those that were open, by the one rule and the words of the normal sidebar (gx-core `fold_all.rs`).
+fn bottom_menu(fold: (&'static str, &'static str)) -> Value {
     json!([
         { "label": "Settings", "icon": "settings", "command": { "type": "sidebarAction", "action": "settings" } },
         { "label": "Connect a Phone", "icon": "devices", "command": { "type": "sidebarAction", "action": "remoteSetup" } },
         { "label": "Ask Ghostex AI", "icon": "help-circle", "command": {
             "type": "command", "message": { "type": MENU_PANEL_MESSAGE_TYPE, "panel": MENU_PANEL_HELP } } },
         { "separator": true },
-        { "label": "Switch to Gx Max", "icon": "switch-horizontal", "command": {
+        { "label": fold.0, "icon": fold.1, "command": {
+            "type": "command", "message": { "type": GX_AIR_FOLD_MESSAGE_TYPE } } },
+        { "separator": true },
+        { "label": "Switch to Sessions mode", "icon": "switch-horizontal", "command": {
             "type": "command", "message": { "type": GX_AIR_MESSAGE_TYPE, "on": false } } },
     ])
 }
@@ -71,10 +78,11 @@ impl GhostexGpuiApp {
             true => OpenChat::default(),
             false => self.gx_air_open_chat_place(),
         };
-        let projects = list
-            .projects
+        let bots = self.render_gx_air_bots(&open, &appearance, cx);
+        let groups = list
+            .groups
             .iter()
-            .map(|project| self.render_gx_air_project(project, &open, &appearance, cx))
+            .map(|group| self.render_gx_air_space(group, &open, &appearance, cx))
             .collect::<Vec<_>>();
         let archived_open = self.gx_air.sidebar.archived_open;
         let archived = list
@@ -120,8 +128,7 @@ impl GhostexGpuiApp {
                     .w_full()
                     .flex_shrink_0()
                     .px(px(ROW_INSET * scale))
-                    .child(self.render_gx_air_inbox_row(&appearance, cx))
-                    .child(self.render_gx_air_ai_row(&open, &appearance, cx)),
+                    .child(self.render_gx_air_inbox_row(&appearance, cx)),
             )
             .child(
                 v_flex()
@@ -140,16 +147,8 @@ impl GhostexGpuiApp {
                             .px(px(ROW_INSET * scale))
                             .pt(px(12.0 * scale))
                             .pb(px(16.0 * scale))
-                            .child(
-                                label(ghostex_i18n::tr("Projects"), &appearance)
-                                    .flex_shrink_0()
-                                    .px(px(12.0 * scale))
-                                    .pb(px(6.0 * scale)),
-                            )
-                            .children(projects)
-                            .when(list.projects.is_empty(), |column| {
-                                column.child(self.render_gx_air_empty(&appearance, cx))
-                            })
+                            .child(bots)
+                            .children(groups)
                             .when(!list.archived.is_empty(), |column| {
                                 column.child(self.render_gx_air_archived_row(
                                     list.archived.len(),
@@ -351,7 +350,7 @@ impl GhostexGpuiApp {
         .into_any_element()
     }
 
-    fn render_gx_air_empty(
+    pub(super) fn render_gx_air_empty(
         &self,
         appearance: &SidebarAppearance,
         cx: &mut Context<Self>,
@@ -394,6 +393,8 @@ impl GhostexGpuiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let scale = appearance.scale;
+        let sidebar = &self.gx_air.sidebar;
+        let fold = sidebar.groups.next_press(&sidebar.list);
         let owner = MenuOwner::default();
         let row = h_flex()
             .id("gx-air-settings")
@@ -423,7 +424,7 @@ impl GhostexGpuiApp {
             .on_click(move |event, window, cx| {
                 cx.stop_propagation();
                 Self::show_native_sidebar_menu_hung(
-                    &bottom_menu(),
+                    &bottom_menu(fold),
                     owner.get(),
                     owner.get(),
                     Some(("gx-air-settings".to_string(), press_position(event))),
