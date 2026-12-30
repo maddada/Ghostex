@@ -734,9 +734,12 @@ Unified updater for Ghostex, remote computers' Ghostex, enabled agent CLIs, Clau
   - Disabled agents and Hex are never auto-updated or installed by **Update all**.
   - On Linux, system-package agents have no Auto-update switch until switched to the home-folder installer.
 
-### Go back to the version you had
+### Downgrade (go back to an older version)
 
-Ghostex keeps the previous version on self-updates so **Settings > Updates > Go back** reverts cleanly without losing chats, projects, or settings (also offered automatically if a new version crashes twice on day one). Releases with irreversible data changes do not offer Go back; deb/rpm installs show the exact downgrade command.
+- **Open**: **What's New** (top bar after an update, **Facing issues? Downgrade** at the bottom) or **Settings > Updates > Downgrade Ghostex**. Offered automatically at launch if a new version crashes twice on day one.
+- **How it works**: Lists the last five released versions (withdrawn releases left out; versions that cannot safely handle current data—such as `14.2.0` and older for moved chats, or anything below a release's `noGoBackBelow` floor—are shown greyed out with the reason). If you still have the previous version kept locally, switching back works offline in seconds; otherwise Ghostex downloads the official release and verifies its signature and checksum identically to an update.
+- **Safety**: Checks free disk space first, saves a non-destructive backup of your databases and settings under Ghostex's data folder (`downgrade-backups/`) before switching, keeps running chats and terminals alive across the switch, and skips the version you left so automatic updates do not reinstall it until a newer fix is out (you can still update forward anytime).
+- **Platform notes**: Automatic download and swap on macOS (normal DMG and small installer), Windows, and Linux AppImage; Linux `.deb`, `.rpm`, and cached Arch `pacman` installs back up your data and show the exact downgrade command (with **Run in terminal** when `gxserver` is reachable); Linux tarballs open the official GitHub release page.
 
 ---
 
