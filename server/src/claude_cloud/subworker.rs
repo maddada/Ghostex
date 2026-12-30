@@ -461,6 +461,8 @@ pub(super) async fn tell_workers(state: &std::sync::Arc<AppState>, look_at_revie
                 &link.session_id,
             ),
             title: link.title.clone(),
+            agent_name: "Claude (cloud)".to_string(),
+            agent_id: super::CLAUDE_CLOUD_AGENT_ID.to_string(),
             ..Default::default()
         };
         // The same id for the same news, so a send that was not recorded is not sent twice.
