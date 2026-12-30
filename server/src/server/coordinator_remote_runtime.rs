@@ -499,6 +499,11 @@ impl RemoteIdleWatch {
 
 /// Whether the newest prompt of a remote thread's chat passes `is`: its last turn answered it.
 fn chat_answers(chat: &Value, is: fn(&str) -> bool) -> bool {
+    newest_prompt(chat).is_some_and(is)
+}
+
+/// The newest prompt the chat took.
+fn newest_prompt(chat: &Value) -> Option<&str> {
     chat.get("messages")
         .and_then(Value::as_array)
         .into_iter()
@@ -519,7 +524,6 @@ fn chat_answers(chat: &Value, is: fn(&str) -> bool) -> bool {
                         .filter(|text| !text.trim().is_empty())
                 })
         })
-        .is_some_and(is)
 }
 
 /// Cached response of `/api/readPresentationSnapshot` (`onlySessions` + `sessionsOnly`) for one
@@ -1673,13 +1677,16 @@ async fn settle_remote_turn(
         RemoteReport::WithoutAWord { overdue } => Some(*overdue),
         _ => return None,
     };
-    let left = TurnLeft {
+    let mut left = TurnLeft {
         other_word: page_forwarded
             || crate::owner_asks::waits_in_chat(chat)
             || chat.is_some_and(|chat| chat_answers(chat, coordinators::is_users_own_prompt)),
         job_runs: coordinators::remote_thread_read(&report.thread.key())
             .is_some_and(|read| read["jobRuns"] == true || read["scriptRuns"] == true),
     };
+    let reply_to = chat
+        .and_then(newest_prompt)
+        .and_then(coordinators::prompt_reply_to);
     let (state, key, coordinator) = (
         state.clone(),
         report.thread.key(),
@@ -1692,6 +1699,14 @@ async fn settle_remote_turn(
         {
             return None;
         }
+        left.other_word = left.other_word
+            || coordinators::is_past_its_work(
+                &db,
+                &coordinator,
+                &key.0,
+                &(key.1.clone(), key.2.clone()),
+                reply_to.as_deref(),
+            );
         Some(match overdue {
             Some(Overdue::WaitOver) => TurnEnd::Ask,
             Some(Overdue::NoAnswer) => TurnEnd::Silent,

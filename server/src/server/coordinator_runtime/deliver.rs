@@ -1379,12 +1379,14 @@ pub(super) async fn deliver(
                 coordinators::Overdue::NoAnswer => coordinators::TurnEnd::Silent,
             }),
             ReportKind::Finished { cut_off: false } if tells => {
-                let answered_user = memory.lock().is_ok_and(|memory| {
-                    memory
-                        .turns
-                        .get(&report.thread.key())
-                        .is_some_and(|turn| turn.answered_user)
-                });
+                let (answered_user, reply_to) = memory
+                    .lock()
+                    .ok()
+                    .and_then(|memory| {
+                        let turn = memory.turns.get(&report.thread.key())?;
+                        Some((turn.answered_user, turn.prompt_reply_to.clone()))
+                    })
+                    .unwrap_or_default();
                 let session = report.session.as_ref();
                 let left = coordinators::TurnLeft {
                     other_word: other_word
@@ -1397,7 +1399,7 @@ pub(super) async fn deliver(
                                 .is_some()
                     }),
                 };
-                Some(settle_worker_turn(&state, &report.thread.key(), left).await)
+                Some(settle_worker_turn(&state, &report.thread, left, reply_to).await)
             }
             _ => None,
         };
@@ -1885,14 +1887,16 @@ async fn heal_allowed(state: &Arc<AppState>, thread: &ThreadRecord) -> bool {
 /// Settles the end of a worker's turn; one that can't be saved is told to its coordinator.
 async fn settle_worker_turn(
     state: &Arc<AppState>,
-    thread: &SessionKey,
-    left: coordinators::TurnLeft,
+    thread: &ThreadRecord,
+    mut left: coordinators::TurnLeft,
+    reply_to: Option<String>,
 ) -> coordinators::TurnEnd {
-    let (state, thread) = (state.clone(), thread.clone());
+    let (state, thread, coordinator) = (state.clone(), thread.key(), thread.coordinator_key());
     tokio::task::spawn_blocking(move || {
-        open_gxserver_database(&state.paths)
-            .ok()
-            .and_then(|db| coordinators::note_turn_ended(&db, &thread, left, now_ms()).ok())
+        let db = open_gxserver_database(&state.paths).ok()?;
+        left.other_word = left.other_word
+            || coordinators::is_past_its_work(&db, &coordinator, "", &thread, reply_to.as_deref());
+        coordinators::note_turn_ended(&db, &thread, left, now_ms()).ok()
     })
     .await
     .ok()

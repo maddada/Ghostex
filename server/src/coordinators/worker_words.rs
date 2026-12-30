@@ -160,6 +160,7 @@ impl Words {
         }
         self.wait = None;
         if left.job_runs {
+            self.asked_at_ms = None;
             self.job_wait = true;
             self.wait = Some(StandingWait {
                 reason: "a job of its own in the background".to_string(),
@@ -378,6 +379,44 @@ pub fn keep_words_of(db: &Connection, open: &HashSet<SessionKey>) {
 pub fn is_users_own_prompt(text: &str) -> bool {
     !text.contains(super::THREAD_BRIEF_OPENING)
         && super::extract_recordable_request_text(text).is_some()
+}
+
+/// Who a prompt says to reply to, when another agent sent it.
+pub fn prompt_reply_to(text: &str) -> Option<String> {
+    text.lines()
+        .rev()
+        .find_map(|line| line.trim().strip_prefix("Reply to: "))
+        .map(|reference| reference.trim().to_string())
+}
+
+/// Whether a worker has finished all its items and its newest prompt came from anyone but its
+/// coordinator (`reply_to`, [`prompt_reply_to`]): an answer to a neighbour or a late result that
+/// its coordinator need not hear of. `server_id` is empty for a worker on this computer.
+pub fn is_past_its_work(
+    db: &Connection,
+    coordinator: &SessionKey,
+    server_id: &str,
+    thread: &SessionKey,
+    reply_to: Option<&str>,
+) -> bool {
+    let coordinators = format!(":{}:{}", coordinator.0, coordinator.1);
+    if reply_to.is_some_and(|reference| format!(":{reference}").ends_with(&coordinators)) {
+        return false;
+    }
+    let items = super::list_work_items(db, coordinator).unwrap_or_default();
+    let mut its_own = items
+        .iter()
+        .filter(|item| {
+            item.dropped_at.is_none()
+                && item.threads.iter().any(|worker| {
+                    worker.server_id.eq_ignore_ascii_case(server_id)
+                        && worker.project_id == thread.0
+                        && worker.session_id == thread.1
+                })
+        })
+        .peekable();
+    its_own.peek().is_some()
+        && its_own.all(|item| item.finished_at.is_some() || item.status == "finished")
 }
 
 /// A worker on another computer is kept here under its computer too.

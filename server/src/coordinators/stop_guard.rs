@@ -384,7 +384,22 @@ fn check_stopped_without_a_word(ctx: &StopCheckContext<'_>) -> Option<String> {
         .unwrap_or_else(|| {
             super::coordinator_auto_heal_enabled(&ctx.state.paths, &repository, &coordinator.0)
         });
-    if !heals || answers_the_user(ctx.session) {
+    if !heals {
+        return None;
+    }
+    let prompt = newest_prompt(ctx.session);
+    if prompt.as_deref().is_some_and(super::is_users_own_prompt)
+        || super::is_past_its_work(
+            ctx.db,
+            &coordinator,
+            "",
+            &thread,
+            prompt
+                .as_deref()
+                .and_then(super::prompt_reply_to)
+                .as_deref(),
+        )
+    {
         return None;
     }
     super::ask_before_stop(ctx.db, &thread, chrono::Utc::now().timestamp_millis())
@@ -392,24 +407,19 @@ fn check_stopped_without_a_word(ctx: &StopCheckContext<'_>) -> Option<String> {
         .then(|| super::ASK_FOR_A_WORD.to_string())
 }
 
-/// Whether the newest prompt of the turn is the user's own message in this chat.
-fn answers_the_user(session: &Value) -> bool {
-    super::drift::transcript_tail(session)
-        .unwrap_or_default()
+/// The newest prompt the session took.
+fn newest_prompt(session: &Value) -> Option<String> {
+    use crate::session_chat::{SessionChatBlock, SessionChatRole};
+    super::drift::transcript_tail(session)?
         .iter()
         .rev()
-        .filter(|message| {
-            message.role == crate::session_chat::SessionChatRole::User && !message.queued
-        })
+        .filter(|message| message.role == SessionChatRole::User && !message.queued)
         .find_map(|message| {
             message.blocks.iter().find_map(|block| match block {
-                crate::session_chat::SessionChatBlock::Text { text } if !text.trim().is_empty() => {
-                    Some(super::is_users_own_prompt(text))
-                }
+                SessionChatBlock::Text { text } if !text.trim().is_empty() => Some(text.clone()),
                 _ => None,
             })
         })
-        .unwrap_or(false)
 }
 
 /// Checks whether a coordinator or thread reply is long with no Live page attached.
