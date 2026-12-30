@@ -7,7 +7,7 @@ mod store;
 mod timings;
 
 pub(crate) use http::{handle_phone_net_log_http, BODY_LIMIT_BYTES, ENDPOINT};
-pub(crate) use store::read_all;
+pub(crate) use store::{read_all, read_folder};
 pub(crate) use timings::{endpoint_confirmed, endpoint_printed, PhoneLinkTimings};
 
 /// Listed by `ghostex server endpoint`: this computer keeps its phones' connection timings, and

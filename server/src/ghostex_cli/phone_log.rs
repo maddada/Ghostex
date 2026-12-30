@@ -1,12 +1,17 @@
 //! `ghostex phone-log`: where the time goes when a phone connects to this computer.
 
+use std::path::PathBuf;
+
 use chrono::{Local, TimeZone};
 use serde_json::{json, Map, Value};
 
 use super::rpc::{CliError, CliResult};
-use crate::phone_net_log::report::{report, Connection, Report, Step};
+use crate::phone_net_log::{
+    read_all, read_folder,
+    report::{report, Connection, Report, Step},
+};
 
-const HELP: &str = "Usage: ghostex phone-log [--last <n>] [--since <minutes>] [--slow <n>] [--phone <id>] [--json]
+const HELP: &str = "Usage: ghostex phone-log [--last <n>] [--since <minutes>] [--slow <n>] [--phone <id>] [--from <folder>] [--json]
 
 Shows where the time went each time a phone connected to this computer or opened a chat. Only phones
 with the Ghostex Net Test app hand their timings in; the normal app keeps none.
@@ -15,7 +20,11 @@ with the Ghostex Net Test app hand their timings in; the normal app keeps none.
   --since <minutes>  Only what happened in the last minutes
   --slow <n>         How many of the slowest steps to list (default 10)
   --phone <id>       One phone, by the start of its id
+  --from <folder>    Only what is in this folder's .jsonl files
   --json             Everything, for a script
+
+It reads what Ghostex kept, and ~/.local/share/ghostex-net-test, where the test app writes on a
+computer whose Ghostex keeps no timings yet.
 
 Each connection starts at what made the phone connect (the app opened, the network changed, a link
 dropped, a chat opened). Steps marked * were timed by this computer. \"Slow\" in the table is the time
@@ -27,7 +36,8 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
         println!("{HELP}");
         return Ok(());
     }
-    let (mut last, mut slow, mut since, mut phone, mut json) = (5, 10, None, None, false);
+    let (mut last, mut slow, mut json) = (5, 10, false);
+    let (mut since, mut phone, mut from_folder) = (None, None, None);
     let mut words = args.iter();
     while let Some(word) = words.next() {
         let mut value = || {
@@ -45,17 +55,13 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
             "--slow" => slow = number(value()?)? as usize,
             "--since" => since = Some(number(value()?)?),
             "--phone" => phone = Some(value()?.clone()),
+            "--from" => from_folder = Some(PathBuf::from(value()?)),
             _ => return Err(CliError::Other(format!("Unknown option {word}.\n\n{HELP}"))),
         }
     }
-    let paths = crate::paths::get_gxserver_paths(None);
     let since_ms =
         since.map(|minutes| crate::security::now_ms().saturating_sub(minutes * 60 * 1_000));
-    let report = report(
-        &crate::phone_net_log::read_all(&paths),
-        phone.as_deref(),
-        since_ms,
-    );
+    let report = report(&entries(from_folder)?, phone.as_deref(), since_ms);
     if json {
         super::output::print_json(&json!({
             "ok": true, "phones": report.phones, "connections": report.connections,
@@ -113,6 +119,20 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
         );
     }
     Ok(())
+}
+
+/// The lines of `folder`, or without one everything there is on this computer.
+fn entries(folder: Option<PathBuf>) -> CliResult<Vec<Value>> {
+    if let Some(folder) = folder {
+        return read_folder(&folder)
+            .map_err(|error| CliError::Other(format!("Can't read {}: {error}", folder.display())));
+    }
+    let paths = crate::paths::get_gxserver_paths(None);
+    let mut entries = read_all(&paths);
+    // Most computers have no such folder.
+    let appended = paths.home_dir.join(".local/share/ghostex-net-test");
+    entries.extend(read_folder(&appended).unwrap_or_default());
+    Ok(entries)
 }
 
 fn slowest(report: &Report, count: usize) -> Vec<Value> {

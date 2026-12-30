@@ -6,7 +6,7 @@
 //! files itself, and no phone, guest, extension or connected computer can ask for them.
 
 use std::{
-    collections::HashMap,
+    collections::VecDeque,
     fs,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -25,10 +25,32 @@ pub(super) const MAX_RECORDS: usize = 2_000;
 const MAX_WORD: usize = 64;
 const MAX_ATTRS: usize = 16;
 
-/// The newest record held of each phone's run, by store folder, phone and run. A record at or
-/// before it was stored already: the phone sends a hand-in again when its answer got lost.
-type Newest = HashMap<(PathBuf, String, String), u64>;
+/// How many runs of the app are remembered. A phone sends one run after the other.
+const REMEMBERED_RUNS: usize = 64;
 
+/// The newest record held of the phones' latest runs, as phone, run and number, the last one used at
+/// the end. A record at or before it was stored already: the phone sends a hand-in again when its
+/// answer got lost. A run forgotten here may be stored twice; the report counts a record once.
+#[derive(Default)]
+struct Newest(VecDeque<(String, String, u64)>);
+
+impl Newest {
+    fn held(&self, device: &str, run: &str) -> u64 {
+        let of = self.0.iter().find(|(d, r, _)| d == device && r == run);
+        of.map_or(0, |(_, _, seq)| *seq)
+    }
+
+    fn hold(&mut self, device: &str, run: &str, seq: u64) {
+        let seq = seq.max(self.held(device, run));
+        self.0.retain(|(d, r, _)| d != device || r != run);
+        self.0.push_back((device.to_string(), run.to_string(), seq));
+        if self.0.len() > REMEMBERED_RUNS {
+            self.0.pop_front();
+        }
+    }
+}
+
+/// With the folder it was read from.
 static NEWEST: Mutex<Option<(PathBuf, Newest)>> = Mutex::new(None);
 
 fn folder(paths: &GxserverPaths) -> PathBuf {
@@ -57,8 +79,46 @@ pub(crate) fn read_all(paths: &GxserverPaths) -> Vec<Value> {
         .collect()
 }
 
-fn newest_kept(paths: &GxserverPaths, folder: &Path) -> Newest {
-    let mut newest = Newest::new();
+/// Every line of the `.jsonl` files in `folder`: a copied store, or what the test app appended over SSH
+/// to a computer whose Ghostex keeps no timings yet (src/netlog/overSsh.ts in the phone app). Ghostex
+/// did not write those, so each line is cleaned here as a hand-in is.
+pub(crate) fn read_folder(folder: &Path) -> std::io::Result<Vec<Value>> {
+    let mut files: Vec<PathBuf> = fs::read_dir(folder)?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|end| end == "jsonl") && path.is_file())
+        .collect();
+    files.sort();
+    let mut entries = vec![];
+    for path in files {
+        let bytes = fs::read(path)?;
+        let lines = bytes.split(|byte| *byte == b'\n');
+        let values = lines.filter_map(|line| serde_json::from_slice::<Value>(line).ok());
+        entries.extend(values.map(|entry| clean_entry(&entry)));
+    }
+    Ok(entries)
+}
+
+fn clean_entry(entry: &Value) -> Value {
+    let device = word(&entry["device"]).unwrap_or_default();
+    let mut kept = json!({ "at": entry["at"].as_u64(), "device": device });
+    let server = &entry["server"];
+    if server.is_object() {
+        kept["server"] = json!({
+            "link": word(&server["link"]), "stream": word(&server["stream"]),
+            "name": word(&server["name"]), "ms": server["ms"].as_u64(),
+            "attrs": clean_words(&server["attrs"]),
+        });
+        return kept;
+    }
+    let records = entry["records"].as_array().into_iter().flatten();
+    kept["run"] = Value::Object(clean_words(&entry["run"]));
+    kept["clock"] = Value::Object(clean_words(&entry["clock"]));
+    kept["records"] = records.filter_map(clean_record).collect();
+    kept
+}
+
+fn newest_kept(paths: &GxserverPaths) -> Newest {
+    let mut newest = Newest::default();
     for entry in read_all(paths) {
         let (Some(device), Some(run)) = (entry["device"].as_str(), entry["run"]["id"].as_str())
         else {
@@ -71,10 +131,7 @@ fn newest_kept(paths: &GxserverPaths, folder: &Path) -> Newest {
             .filter_map(|record| record["seq"].as_u64())
             .max()
             .unwrap_or(0);
-        let held = newest
-            .entry((folder.to_path_buf(), device.to_string(), run.to_string()))
-            .or_default();
-        *held = (*held).max(last);
+        newest.hold(device, run, last);
     }
     newest
 }
@@ -94,13 +151,12 @@ pub(super) fn keep_records(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.as_ref().is_none_or(|(of, _)| of != &folder) {
-        *guard = Some((folder.clone(), newest_kept(paths, &folder)));
+        *guard = Some((folder.clone(), newest_kept(paths)));
     }
     let Some((_, newest)) = guard.as_mut() else {
         return Ok(0);
     };
-    let key = (folder.clone(), device.to_string(), run_id);
-    let held = newest.get(&key).copied().unwrap_or(0);
+    let held = newest.held(device, &run_id);
     let mut fresh: Vec<Value> = records
         .iter()
         .filter_map(clean_record)
@@ -117,7 +173,7 @@ pub(super) fn keep_records(
             "v": 1, "at": now_ms, "device": device, "run": run, "clock": clock, "records": fresh,
         }),
     )?;
-    newest.insert(key, last);
+    newest.hold(device, &run_id, last);
     Ok(last)
 }
 
@@ -273,6 +329,34 @@ mod tests {
         *NEWEST.lock().unwrap() = None;
         assert_eq!(keep(&[record(2), record(3)]), 3);
         assert_eq!(seqs(&paths), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_phone_that_names_many_runs_fills_no_memory() {
+        let mut newest = Newest::default();
+        for run in 0..REMEMBERED_RUNS + 5 {
+            newest.hold("phone", &run.to_string(), 7);
+            // In use all along, so never the oldest.
+            newest.hold("phone", "0", 3);
+        }
+        assert_eq!(newest.0.len(), REMEMBERED_RUNS);
+        assert_eq!(newest.held("phone", "0"), 7);
+        assert_eq!(newest.held("phone", "1"), 0);
+    }
+
+    #[test]
+    fn a_line_from_elsewhere_brings_no_control_characters() {
+        let home = tempfile::tempdir().unwrap();
+        let line = json!({
+            "device": "p\u{1b}[2J", "run": { "id": "r" },
+            "records": [{ "seq": 1, "name": "ssh\u{7}.auth", "attrs": { "route": "\u{1b}]0;x" } }],
+        });
+        fs::write(home.path().join("r.jsonl"), format!("\n{{\"cut\n{line}\n")).unwrap();
+        let entries = read_folder(home.path()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["device"], "p2J");
+        assert_eq!(entries[0]["records"][0]["name"], "ssh.auth");
+        assert_eq!(entries[0]["records"][0]["attrs"]["route"], "0x");
     }
 
     #[test]
