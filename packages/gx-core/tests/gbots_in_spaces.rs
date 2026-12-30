@@ -94,7 +94,8 @@ fn spaces(in_work: &[&str]) -> Value {
 }
 
 impl Setup {
-    fn core(&self) -> Core {
+    /// What a computer with these projects and chats sends.
+    fn frame(&self, server_id: &str) -> String {
         let rows = self.projects.iter().map(|(id, made, bot)| {
             json!({
                 "projectId": id,
@@ -122,7 +123,7 @@ impl Setup {
         let frame = json!({
             "type": "presentationSnapshot",
             "protocolVersion": ghostex_gx_core::protocol::GXSERVER_PROTOCOL_VERSION,
-            "serverId": "S1h",
+            "serverId": server_id,
             "revision": 1,
             "snapshot": {
                 "revision": 1,
@@ -132,8 +133,12 @@ impl Setup {
                 "sessions": self.chats,
             },
         });
+        frame.to_string()
+    }
+
+    fn core(&self) -> Core {
         let mut core = Core::new();
-        core.handle_raw_frame(MachineId::Local, &frame.to_string(), NOW_MS)
+        core.handle_raw_frame(MachineId::Local, &self.frame("S1h"), NOW_MS)
             .expect("the frame parses");
         let read = |value: &Value| value.clone();
         for update in [
@@ -387,6 +392,63 @@ fn a_drag_gives_no_place_to_the_new_bots_above_it() {
         order_after(&setup, "loose", "before", "shop"),
         ["bo", "loose", "shop", "gbot:ada", "site"]
     );
+}
+
+/// In the one list another computer's bot is named by its computer, and gets its place by the same
+/// rule.
+#[test]
+fn another_computers_bot_gets_a_place_only_by_its_own_drag() {
+    let setup = Setup::default();
+    let mut core = setup.core();
+    let studio = Setup {
+        projects: vec![
+            ("depot", DAYS_AGO, None),
+            ("otto", DAYS_AGO, Some(bot("otto", json!({})))),
+        ],
+        chats: vec![chat("depot", json!({})), chat("otto", json!({}))],
+        ..Setup::default()
+    };
+    let machine = MachineId::Remote("studio".to_string());
+    core.handle_raw_frame(machine, &studio.frame("S2h"), NOW_MS)
+        .expect("the frame parses");
+    let mut inputs = inputs(HOME_SPACE_ID);
+    let mut tab = inputs.host.machines[0].clone();
+    tab.machine_id = "studio".to_string();
+    inputs.host.machines.push(tab);
+    let view = SidebarViewModel::build_from_scratch(&core, &inputs, NOW_MS);
+    let rows = &view.merged_project_rows;
+    let group = |id: &str| {
+        let row = rows.iter().find(|row| row.project_ids[0].ends_with(id));
+        row.expect("a row").group_id.clone()
+    };
+    let order = |project: &str, target: &str| {
+        let command = json!({
+            "type": "moveGroup",
+            "groupId": group(project),
+            "targetGroupId": group(target),
+            "position": "before",
+        });
+        let none = CollectionsDocument::empty();
+        let plan = plan_merged_project_move(&core, &inputs, rows, &none, None, &command, 1);
+        let writes = plan.expect("a plan").writes.into_iter();
+        let mut orders = writes.filter_map(|write| match write {
+            ProjectWrite::MergedGroupOrder { project_ids, .. } => Some(project_ids),
+            _ => None,
+        });
+        orders.next().expect("an order")
+    };
+    let after_a_project = order("site", "shop");
+    let (new, placed) = (
+        "remote:studio:project:otto",
+        "gbot:remote:studio:project:otto",
+    );
+    assert!(
+        after_a_project.iter().any(|id| id == new),
+        "{after_a_project:?}"
+    );
+    let after_the_bot = order("otto", "site");
+    let at = |id: &str| after_the_bot.iter().position(|known| known == id);
+    assert_eq!(at(placed).map(|at| at + 1), at("site"), "{after_the_bot:?}");
 }
 
 /// What is dropped on a Space goes to its top (the 2026-09-08 decision in project_move.rs), above

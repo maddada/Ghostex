@@ -380,11 +380,25 @@ impl FlowList {
             return true;
         }
         let of_chat = chat.and_then(|chat| chat.project_key.as_deref());
-        let of_lane = lane.and_then(|lane| match self.lane(lane) {
+        of_chat.filter(|key| is_gbot_key(key)) == lane.and_then(|lane| self.gbot_of(lane))
+    }
+
+    /// The same for a project, by its key.
+    pub fn takes_project(&self, project: &str, lane: &str) -> bool {
+        Some(project).filter(|key| is_gbot_key(key)) == self.gbot_of(lane)
+    }
+
+    /// Whether everything of one lane can go into another: a GBot's goes with that bot's only.
+    pub fn takes_lane(&self, lane: &str, into: &str) -> bool {
+        self.gbot_of(lane) == self.gbot_of(into)
+    }
+
+    /// The key of the GBot a lane is of.
+    fn gbot_of<'a>(&'a self, lane: &'a str) -> Option<&'a str> {
+        match self.lane(lane) {
             Some(lane) => lane.gbot(),
             None => founder_of(lane).filter(|key| is_gbot_key(key)),
-        });
-        of_chat.filter(|key| is_gbot_key(key)) == of_lane
+        }
     }
 
     /// The edit that puts chats in a lane, or out of all lanes for `None`.
