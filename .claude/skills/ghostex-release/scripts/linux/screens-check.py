@@ -679,6 +679,8 @@ class Room:
 
     def check(self, what, ok, note=""):
         self.results.append({"what": what, "ok": bool(ok), "note": str(note)[:300]})
+        with open("/check/out/so-far.json", "w") as file:
+            json.dump(self.results, file)
 
     def start_app(self, settle=True):
         # A window manager opens windows on the screen in use.
@@ -710,10 +712,11 @@ class Room:
             # Next Waiting Page or Question, Session: Popout, and Capture's prompt box. The first key after a start can get lost.
             keys = {"page": ("Control_L", "Alt_L", "Shift_L", "n"), "popup": ("Control_L", "Alt_L", "o"),
                     "prompt": ("Control_L", "Alt_L", "Shift_L", "t")}[which]
+            # But the second one closes a session's window that was only slow to open.
             for _ in range(2):
                 self.desktop.x11.press(*keys)
                 try:
-                    wait_for("the window", lambda: self.desktop.window(which), 4)
+                    wait_for("the window", lambda: self.desktop.window(which), 10)
                     break
                 except RuntimeError:
                     pass
@@ -787,8 +790,24 @@ class Room:
         except RuntimeError:
             prompt = None
         self.judge("Capture's prompt box opens again after the window manager closed it", prompt, screen, left)
-        if prompt:
+        if not self.layout.get("kde"):
+            self.area_from_prompt_box()
+        if self.desktop.window("prompt"):
             self.escape("prompt")
+
+    def area_from_prompt_box(self):
+        """The box hides for an area picture, and has the keyboard again after Escape."""
+        what = "Capture's prompt box has the keyboard again after an area picture"
+        if not self.desktop.window("prompt"):
+            return self.check(what, False, "not tried: there is no prompt box")
+        self.desktop.activate(self.desktop.window("prompt"))
+        time.sleep(0.5)
+        covers, _ = self.open_area()
+        self.desktop.press("Escape")
+        time.sleep(2)
+        in_use = json.loads(run("hyprctl", "-j", "activewindow") or "{}").get("title") or "no window"
+        self.check(what, covers and not self.covers() and in_use == "Prompt",
+                   f"the keyboard is with {in_use}" if covers else "no area picture opened")
 
     def escape(self, which):
         """Ends a window of Capture's as a user does."""
@@ -1127,7 +1146,7 @@ def checks_in(name):
         return 1
     if LAYOUTS[name].get("kde"):
         return 21 if LAYOUTS[name].get("unplug") else 28
-    return 22 if LAYOUTS[name].get("unplug") else 36
+    return 23 if LAYOUTS[name].get("unplug") else 37
 
 
 def verdict(result):
@@ -1240,8 +1259,12 @@ def room_command(name, app, folder, components, network, over_usr):
                       "dbus-run-session", "--", "python3", "/check/screens-check.py", "--inside", name]
 
 
+# In seconds. A room with everything in it takes 4 minutes where the computer has more to do.
+TIME_FOR_A_ROOM = 600
+
+
 def run_room(name, app, work, components, network=False, home=None, over_usr=""):
-    folder, began = f"{work}/{name}", time.time()
+    folder, began, late = f"{work}/{name}", time.time(), ""
     os.makedirs(folder)
     if home:
         subprocess.run(["cp", "-a", "--reflink=auto", home, folder + "/home"], check=True)
@@ -1251,15 +1274,17 @@ def run_room(name, app, work, components, network=False, home=None, over_usr="")
             # An empty environment for bwrap and pasta themselves: the room can read theirs in /proc, and the caller's
             # holds session tokens and keys.
             subprocess.run(command, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin"},
-                           timeout=400 if network else 240)
+                           timeout=400 if network else TIME_FOR_A_ROOM)
         except subprocess.TimeoutExpired:
-            pass
+            late = f"the room was not done after {round(time.time() - began)} s"
     try:
         with open(folder + "/out/result.json") as file:
             result = json.load(file)
     except (OSError, ValueError):
         with open(folder + "/out/room.log") as log:
-            result = {"checks": [], "problem": "the room ended early: " + log.read()[-400:], "crashes": []}
+            result = {"checks": [], "problem": late or "the room ended early: " + log.read()[-400:], "crashes": []}
+        with contextlib.suppress(OSError, ValueError), open(folder + "/out/so-far.json") as file:
+            result["checks"] = json.load(file)
     return {"layout": name, "seconds": round(time.time() - began), **result}
 
 
