@@ -18,6 +18,7 @@ use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
 use super::state::asked_card_text;
+use crate::agents::session_chat_prompt_setting;
 use crate::connectors::{
     connector_card_label_of, connector_card_labels, connector_card_outcome, ConnectorCardAnswer,
 };
