@@ -348,7 +348,6 @@ impl NativeChatView {
         for (slot, prompt) in prompts.iter().enumerate() {
             let id = text(prompt, "id");
             let lift = drag.lift(&id);
-            let held = drag.holds(&id);
             let moves = can_drag && Self::queue_row_moves(prompt);
             let busy = prompt["busy"] == true;
             let failed = prompt["state"] == "failed";
@@ -363,16 +362,16 @@ impl NativeChatView {
                 .items_center()
                 // A press on a button is never the start of a drag.
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                // The held row keeps the buttons it was taken with, wherever the pointer goes.
-                .when(!failed && !held, |this| {
-                    this.w_0().overflow_hidden().opacity(0.0).when(
-                        resting || lift.is_some(),
-                        |this| {
+                // A dragged row keeps the buttons it was taken with, wherever the pointer goes.
+                .when(!failed && lift.is_none(), |this| {
+                    this.w_0()
+                        .overflow_hidden()
+                        .opacity(0.0)
+                        .when(resting, |this| {
                             this.group_hover("native-chat-queue-row", |style| {
                                 style.w_auto().opacity(1.0)
                             })
-                        },
-                    )
+                        })
                 });
             // Taking queued suggestions out puts them back in the Inbox.
             let remove = match text(prompt, "removeLabel") {

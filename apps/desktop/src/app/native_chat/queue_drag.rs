@@ -134,10 +134,6 @@ impl QueueDrag {
             .map(|(_, lift)| lift.now())
     }
 
-    pub(super) fn holds(&self, id: &str) -> bool {
-        self.dragged().is_some_and(|hold| hold.id == id)
-    }
-
     /// Ends a press or drag without a release; a dragged row goes back.
     pub(super) fn let_go(&mut self) {
         self.hold = None;
@@ -154,7 +150,9 @@ impl QueueDrag {
         f32::from(self.scroll.bounds().top() + self.scroll.offset().y)
     }
 
-    /// How far down a list of `rows` the dragged row is, and the place that drops it into.
+    /// How far down the list the dragged row is drawn, and the place that drops it into. Past the
+    /// rows it can change places with (`queue_drop_place`) it only gives a little, so it never
+    /// covers one that doesn't make room for it.
     fn aim(&mut self, kinds: &[QueueRowKind], from: usize, pitch: f32, gap: f32) -> f32 {
         let list_top = self.list_top();
         let above = -f32::from(self.scroll.offset().y);
@@ -163,10 +161,17 @@ impl QueueDrag {
         let Some(hold) = self.hold.as_mut() else {
             return from as f32 * pitch;
         };
+        let wanted = hold.pointer - hold.grab - list_top;
+        let first_free = queue_drop_place(kinds, from, 0) as f32 * pitch;
+        let last_free = queue_drop_place(kinds, from, kinds.len()) as f32 * pitch;
+        let free = wanted.clamp(first_free, last_free);
+        let give = pitch * 0.25;
+        let past = wanted - free;
+        let free = free + past.signum() * give * (1.0 - (-past.abs() / (give * 4.0)).exp());
         // Inside the list, and inside the part of it that shows.
         let top = above.clamp(0.0, last);
         let bottom = (above + shown - (pitch - gap)).clamp(top, last);
-        let y = (hold.pointer - hold.grab - list_top).clamp(top, bottom);
+        let y = free.clamp(top, bottom);
         // A little past the middle before it changes, so a hand held there does not flicker.
         if (y / pitch - hold.place as f32).abs() > 0.55 {
             hold.place = (y / pitch).round() as usize;
@@ -176,9 +181,25 @@ impl QueueDrag {
     }
 
     /// Scrolls a list with more rows than it shows while the dragged row is held at its end.
-    fn scroll_at_edge(&mut self, pitch: f32, gap: f32, scale: f32) -> bool {
+    /// Not past the last row it can change places with.
+    fn scroll_at_edge(
+        &mut self,
+        kinds: &[QueueRowKind],
+        from: usize,
+        pitch: f32,
+        gap: f32,
+        scale: f32,
+    ) -> bool {
         let most = f32::from(self.scroll.max_offset().y).max(0.0);
         let bounds = self.scroll.bounds();
+        let highest = -(queue_drop_place(kinds, from, 0) as f32 * pitch).min(most);
+        let last_free = queue_drop_place(kinds, from, kinds.len());
+        let lowest = if last_free + 1 == kinds.len() {
+            -most
+        } else {
+            let end = (last_free + 1) as f32 * pitch - gap;
+            (f32::from(bounds.size.height) - end).clamp(-most, 0.0)
+        };
         let Some(hold) = self
             .hold
             .as_mut()
@@ -205,10 +226,15 @@ impl QueueDrag {
         };
         let offset = self.scroll.offset();
         let y = f32::from(offset.y);
-        if (speed > 0.0 && y >= 0.0) || (speed < 0.0 && y <= -most) {
+        if (speed > 0.0 && y >= highest) || (speed < 0.0 && y <= lowest) {
             return false;
         }
-        let next = (y + speed * SCROLL_PX_PER_SECOND * scale * passed).clamp(-most, 0.0);
+        let next = y + speed * SCROLL_PX_PER_SECOND * scale * passed;
+        let next = if speed > 0.0 {
+            next.min(highest)
+        } else {
+            next.max(lowest)
+        };
         self.scroll.set_offset(point(offset.x, px(next)));
         true
     }
@@ -460,10 +486,11 @@ impl NativeChatView {
         {
             drag.landing = None;
         }
-        let scrolling = drag.scroll_at_edge(pitch, gap, p.scale);
         let from = drag
             .dragged()
             .and_then(|hold| ids.iter().position(|row| *row == hold.id));
+        let scrolling =
+            from.is_some_and(|from| drag.scroll_at_edge(&kinds, from, pitch, gap, p.scale));
         let held_at = from.map(|from| drag.aim(&kinds, from, pitch, gap));
         // The order the rows are drawn in: with the held one where it would drop, or as it was
         // dropped until the queue has that order too.
@@ -518,6 +545,17 @@ impl NativeChatView {
         if from.is_none() && !drag.needs_frame() {
             drag.places.clear();
             drag.lifted = None;
+            // The row may have left the pointer, which only a move tells GPUI: its buttons would
+            // keep their room, unseen.
+            let pressed_button = drag.hold.is_some().then_some(MouseButton::Left);
+            window.on_next_frame(move |window, cx| {
+                let still = MouseMoveEvent {
+                    position: window.mouse_position(),
+                    pressed_button,
+                    modifiers: window.modifiers(),
+                };
+                window.dispatch_event(gpui::PlatformInput::MouseMove(still), cx);
+            });
         }
         if scrolling || drag.needs_frame() {
             window.request_animation_frame();
