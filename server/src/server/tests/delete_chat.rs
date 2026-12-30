@@ -32,7 +32,7 @@ impl Home {
         }
     }
 
-    fn db(&self) -> rusqlite::Connection {
+    fn db(&self) -> crate::storage::GxserverDatabase {
         open_gxserver_database(&self.state.paths).unwrap()
     }
 

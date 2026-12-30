@@ -370,7 +370,7 @@ fn close(state: &AppState, key: &Key, session: &Value) -> bool {
     .is_success()
 }
 
-fn open(state: &AppState) -> Result<rusqlite::Connection, DomainStateError> {
+fn open(state: &AppState) -> Result<crate::storage::GxserverDatabase, DomainStateError> {
     open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
         code: "internalError",
         message: format!("SQLite gxserver state error: {error}"),

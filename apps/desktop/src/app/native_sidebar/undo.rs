@@ -19,7 +19,7 @@
 //!   click), so a Cmd+Z that waited for no text field to have focus would almost never arrive. The
 //!   root takes Undo in its capture phase instead (render/root.rs): while the notice shows and
 //!   nothing has been typed since the action, Cmd+Z undoes the list action; once a key is typed
-//!   (`sidebar_undo_note_key`), or after the 5 seconds, Cmd+Z is the text field's own Undo again,
+//!   (`sidebar_undo_note_key`), or once the notice's time is over, Cmd+Z is the text field's own Undo again,
 //!   so it never undoes something the user no longer sees or eats an edit they just made.
 
 use std::cell::RefCell;
@@ -30,7 +30,7 @@ use ghostex_gx_core::{SessionKey, SidebarUndoStep, plan_sidebar_undo, sidebar_un
 use serde_json::{Value, json};
 
 use crate::app::window::toast::{
-    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast,
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast, UndoClock,
 };
 
 /// How long the notice and Cmd+Z stay.
@@ -48,7 +48,8 @@ struct PendingUndo {
     /// Its notice has words of its own, so no later action joins it.
     alone: bool,
     last_at: Instant,
-    shown_at: Option<Instant>,
+    /// The notice's time, which is Cmd+Z's too; none is left before it shows.
+    clock: UndoClock,
     /// A key was typed since the action: Cmd+Z belongs to the text again.
     typed: bool,
 }
@@ -112,7 +113,7 @@ impl crate::GhostexGpuiApp {
                     lanes: None,
                     alone: false,
                     last_at: Instant::now(),
-                    shown_at: None,
+                    clock: UndoClock::default(),
                     typed: false,
                 });
             }
@@ -121,7 +122,6 @@ impl crate::GhostexGpuiApp {
             pending.last_at = Instant::now();
             // A tag on its own shows nothing until the Park or Snooze it rides with arrives.
             let title = sidebar_undo_title(&pending.steps)?;
-            pending.shown_at = Some(Instant::now());
             Some((pending.id, title))
         }) else {
             return;
@@ -147,9 +147,7 @@ impl crate::GhostexGpuiApp {
                 return None;
             }
             // Only a notice still on screen gets its words again.
-            let shown = pending
-                .shown_at
-                .is_some_and(|at| at.elapsed() < Duration::from_millis(UNDO_SHOWN_MS));
+            let shown = !pending.clock.left().is_zero();
             let title = sidebar_undo_title(&pending.steps).filter(|_| shown);
             let row = pending.steps.last().map(|s| s.sidebar_session_id.clone());
             let id = pending.id;
@@ -225,7 +223,7 @@ impl crate::GhostexGpuiApp {
                 lanes,
                 alone: true,
                 last_at: Instant::now(),
-                shown_at: Some(Instant::now()),
+                clock: UndoClock::default(),
                 typed: false,
             });
             id
@@ -243,6 +241,12 @@ impl crate::GhostexGpuiApp {
         _row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let clock = STATE.with(|state| {
+            let state = state.borrow();
+            let pending = state.pending.as_ref().filter(|pending| pending.id == id);
+            pending.map(|pending| pending.clock.clone())
+        });
+        let clock = clock.unwrap_or_default();
         let app = cx.weak_entity();
         let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
             let _ = app.update(cx, |app, cx| app.run_sidebar_undo(Some(id), cx));
@@ -259,6 +263,7 @@ impl crate::GhostexGpuiApp {
                     command: json!({ "sidebarUndo": id }),
                     label: None,
                     run: Some(run),
+                    clock,
                 }))),
                 loading: false,
                 persistent: false,
@@ -296,8 +301,9 @@ impl crate::GhostexGpuiApp {
             && let Some(deleted_at) = super::delete_chat::undo_shown_at()
             && STATE.with(|state| {
                 let state = state.borrow();
-                let shown_at = state.pending.as_ref().and_then(|pending| pending.shown_at);
-                shown_at.is_none_or(|at| at < deleted_at)
+                let listed = (state.pending.as_ref())
+                    .filter(|pending| !pending.typed && !pending.clock.left().is_zero());
+                listed.is_none_or(|pending| pending.last_at < deleted_at)
             })
         {
             self.undo_deleted_chats(cx);
@@ -307,12 +313,7 @@ impl crate::GhostexGpuiApp {
             let mut state = state.borrow_mut();
             let live = state.pending.as_ref().is_some_and(|pending| {
                 id.map_or_else(
-                    || {
-                        !pending.typed
-                            && pending.shown_at.is_some_and(|at| {
-                                at.elapsed() < Duration::from_millis(UNDO_SHOWN_MS)
-                            })
-                    },
+                    || !pending.typed && !pending.clock.left().is_zero(),
                     |id| pending.id == id,
                 )
             });

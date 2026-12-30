@@ -179,6 +179,7 @@ impl GhostexGpuiApp {
                 chat: WeakEntity::new_invalid(),
                 command: json!({ "macPermissions": label }),
                 label: Some(label.to_string()),
+                clock: Default::default(),
                 run: Some(Rc::new(move |cx| {
                     let _ = app.update(cx, |app, cx| match does {
                         Does::Allow(id) => {

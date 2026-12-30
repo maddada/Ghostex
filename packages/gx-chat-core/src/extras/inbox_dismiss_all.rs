@@ -196,6 +196,7 @@ pub(super) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<(i64, Value)>
             "detail": press.stayed,
             "undoLabel": "Undo",
             "remainingMs": press.expires_at_ms - now_ms,
+            "endsOnTime": true,
             "command": { "type": "inboxPings", "op": "undoDismissAll", "id": press.id },
         }),
     ))

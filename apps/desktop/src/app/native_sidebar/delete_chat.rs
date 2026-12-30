@@ -18,7 +18,7 @@ use web_time::{Duration, Instant};
 
 use ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE;
 use ghostex_gx_core::{
-    Event, Intent, SessionKey, replacement_focus_excluding, session_history_id,
+    Intent, SessionKey, replacement_focus_excluding, session_history_id,
     session_key_from_history_id,
 };
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ use crate::GhostexGpuiApp;
 use crate::app::gx_store::git::calls::Remote;
 use crate::app::gx_store::{GxRpcError, gx_rpc_with_timeout};
 use crate::app::window::toast::{
-    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast,
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast, UndoClock,
 };
 
 const SHOWN: Duration = Duration::from_secs(10);
@@ -112,13 +112,6 @@ impl Toast {
 
 thread_local! {
     static TOAST: RefCell<Toast> = RefCell::new(Toast::default());
-}
-
-fn now_ms() -> u64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or_default()
 }
 
 /// When the toast with an Undo came, while Cmd+Z may still run it.
@@ -276,13 +269,9 @@ impl GhostexGpuiApp {
             true => Intent::UnhideSession { session },
             false => Intent::HideSession { session },
         };
-        let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
-        if !output.changes.is_empty() {
-            self.gx_store.sidebar_list.note_changes(&output.changes);
-            self.gx_store_update_sidebar_list(cx);
-            #[cfg(not(ghostex_web))]
-            self.gx_store_publish_workspace_focus(cx);
-        }
+        self.gx_store_tab_lifecycle_intent(intent, cx);
+        #[cfg(not(ghostex_web))]
+        self.gx_store_publish_workspace_focus(cx);
     }
 
     fn chat_not_deleted(&mut self, reason: &str, cx: &mut gpui::Context<Self>) {
@@ -359,9 +348,10 @@ impl GhostexGpuiApp {
                 action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
                     chat: gpui::WeakEntity::new_invalid(),
                     // gxserver removes the chat a while later, so the toast doesn't wait for the
-                    // pointer (`ends_on_time`).
+                    // pointer.
                     command: json!({ "undoChatDelete": TOAST_ID }),
                     label: None,
+                    clock: UndoClock::on_time(),
                     run: Some(run),
                 }))),
                 loading: false,
