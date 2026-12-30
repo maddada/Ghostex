@@ -24,6 +24,9 @@ pub(crate) struct AccountUsagePanel {
     pub(super) resets_open: bool,
     /// The Computers dropdown's menu is open (`computers.rs`).
     pub(super) computers_open: bool,
+    /// The Computers bar's window bounds from the last prepaint, so a second click on the bar
+    /// toggles the menu shut directly in both in-window and standalone popup windows.
+    pub(super) computers_bar_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     /// The reset awaiting the inline "Use this reset?" confirmation, by `credit_keys` key.
     pub(super) confirming: Option<String>,
     pub(super) claiming: Option<String>,
@@ -57,7 +60,7 @@ pub(crate) struct AccountUsagePanel {
     fold_shown: Rc<Cell<f32>>,
     body_height: Rc<Cell<f32>>,
     /// The scroll area's height this frame, which the fold fills while it moves.
-    viewport: f32,
+    pub(super) viewport: f32,
     logo: Arc<gpui::Image>,
     pub(super) now: i64,
     tick: gpui::Task<()>,
@@ -81,6 +84,7 @@ impl AccountUsagePanel {
             models_open: false,
             resets_open: false,
             computers_open: false,
+            computers_bar_bounds: Rc::new(Cell::new(gpui::Bounds::default())),
             revealed: false,
             reveal: None,
             resets_fold: crate::fold_motion::FoldMotion::settled(true),
@@ -723,8 +727,8 @@ pub(super) fn section_label(title: impl Into<SharedString>) -> gpui::Div {
 
 pub(super) const SECTION_LABEL_HEIGHT: f32 = 24.0;
 /// The Notifications body's padding.
-const BODY_PADDING: f32 = 10.0;
-const BODY_PADDING_TOP: f32 = 8.0;
+pub(super) const BODY_PADDING: f32 = 10.0;
+pub(super) const BODY_PADDING_TOP: f32 = 8.0;
 /// Between the account section and the history section, like UNREAD and READ.
 pub(super) const SECTION_GAP: f32 = 10.0;
 
@@ -815,7 +819,11 @@ impl Render for AccountUsagePanel {
                         // "reported", so nothing asked again. The popup's real height is compared
                         // too; fitting to an unchanged frame is a no-op, so a popup capped by the
                         // window settles instead of looping.
-                        let actual = window.viewport_size().height.as_f32();
+                        let actual =
+                            crate::app::titlebar::in_window_popup::titlebar_popup_viewport_height(
+                                window,
+                            )
+                            .as_f32();
                         if (reported.get() - height).abs() > 0.5 || (actual - height).abs() > 0.5 {
                             reported.set(height);
                             let panel = panel.clone();

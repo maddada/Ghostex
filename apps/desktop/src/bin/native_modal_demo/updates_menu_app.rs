@@ -791,6 +791,9 @@ pub(crate) mod titlebar {
 
     /// app/titlebar/in_window_popup.rs: the preview's usage pop-up is always its own window.
     pub(crate) mod in_window_popup {
+        pub(crate) const IN_WINDOW_POPUP_PRIORITY: usize = 25;
+        pub(crate) const IN_WINDOW_POPUP_MENU_PRIORITY: usize = IN_WINDOW_POPUP_PRIORITY + 1;
+
         pub(crate) fn titlebar_popup_viewport_height(window: &gpui::Window) -> gpui::Pixels {
             window.viewport_size().height
         }
