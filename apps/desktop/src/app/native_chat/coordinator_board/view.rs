@@ -328,7 +328,7 @@ impl NativeChatView {
     /// CDXC:Coordinators 2026-12-30 DECISION:
     /// User, of the Work panel beside the chat: "why does work collapse when i click on one of
     /// them? keep it open". Only its ×, the header's Work button, Session details and the chat's
-    /// Inbox bar close the docked panel. Supersedes, for the docked panel, 2026-11-09's "when i click in the board to jump to a question please close the board", which still holds for the card and the columns.
+    /// Inbox bar close the docked panel. Supersedes, for the docked panel, 2026-11-09's "when i click in the board to jump to a question please close the board", which still holds for the floating card.
     pub(super) fn invoke_board_jump(&mut self, action: Value, cx: &mut Context<Self>) {
         if board_action_jumps(&action) {
             self.close_board_over_chat(cx);

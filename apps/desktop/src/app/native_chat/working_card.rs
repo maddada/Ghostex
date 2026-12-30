@@ -205,6 +205,9 @@ impl NativeChatView {
         let label = match (&computer, &status) {
             (Some(row), _) => text(row, "title"),
             (None, Some(card)) => text(card, "ariaLabel"),
+            (None, None) if self.snapshot["workingCard"]["working"] == true => {
+                "Working".to_string()
+            }
             (None, None) => "Idle".to_string(),
         };
         let line = match (&computer, &status) {
