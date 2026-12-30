@@ -66,6 +66,9 @@ pub(crate) fn handle(
     if op == "about" {
         return Ok(super::about::answer(state, server_id));
     }
+    if op == "readUsage" {
+        return usage::answer_read_usage(state, server_id, params);
+    }
     // CDXC:Security 2026-12-28 WHY:
     // A link that only lets the two computers' agents talk (`ghostex computers add`) counts as a
     // `Peer` too. A login may come only from a computer the user's own app connected, as this

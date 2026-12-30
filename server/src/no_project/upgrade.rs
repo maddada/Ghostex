@@ -103,7 +103,7 @@ pub(super) fn move_main_hub_chats(
         match rekey_sessions(db, &state.metadata.server_id, &home, &target, &moves) {
             Ok(()) => {
                 eprintln!(
-                    "Ghostex moved {} of Main Hub's sessions to No project.",
+                    "Ghostex moved {} of the home folder's sessions to No project.",
                     moves.len()
                 );
                 let _ = schedule_presentation_project_delta(
@@ -123,7 +123,7 @@ pub(super) fn move_main_hub_chats(
             }
             Err(error) => {
                 eprintln!(
-                    "Ghostex could not move Main Hub's sessions to No project: {}",
+                    "Ghostex could not move the home folder's sessions to No project: {}",
                     error.message
                 );
                 return;

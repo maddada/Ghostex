@@ -93,11 +93,13 @@ impl AccountRuntime {
         current_snapshot()
     }
     pub fn refresh(&self, home: &Path, force: bool) -> Snapshot {
+        if force {
+            return self.refresh_since(home, Instant::now());
+        }
         let cached = self.snapshot();
-        let age = if force { 15 } else { 120 };
         if cached
             .fetched_at
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(age))
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
             && !token_renewed()
         {
             return cached;
@@ -106,7 +108,7 @@ impl AccountRuntime {
         let cached = self.snapshot();
         if cached
             .fetched_at
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(age))
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(120))
             && !token_renewed()
         {
             return cached;
@@ -169,6 +171,7 @@ impl AccountRuntime {
                 }
             }
         });
+        super::live_usage::apply_refusals(&mut next.accounts, chrono::Utc::now());
         next.fetched_at = Some(started);
         let previous = std::mem::replace(
             &mut *SNAPSHOT.write().unwrap_or_else(|e| e.into_inner()),
