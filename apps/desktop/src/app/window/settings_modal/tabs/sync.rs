@@ -518,14 +518,15 @@ impl SyncTab {
                 p,
                 None,
                 None,
-                text(&note, "text"),
+                // Broadcast mode masks what changed and where.
+                crate::app::screenshot_mode::masked_string(text(&note, "text")),
                 Some(
                     div()
-                        .child(format!(
+                        .child(crate::app::screenshot_mode::masked_string(format!(
                             "Changed on {} · {}",
                             text(&note, "keptOn"),
                             ago(now, at)
-                        ))
+                        )))
                         .into_any_element(),
                 ),
                 Some(control),
@@ -548,7 +549,7 @@ impl SyncTab {
                     p,
                     None,
                     None,
-                    text(&moved, "text"),
+                    crate::app::screenshot_mode::masked_string(text(&moved, "text")),
                     Some(div().child(ago(now, at)).into_any_element()),
                     None,
                 )
@@ -832,6 +833,9 @@ pub(crate) mod tests {
             }
             SettingsModalCommand::SavePatch { patch, .. } => {
                 seen.borrow_mut().saved.push(Value::Object(patch));
+            }
+            SettingsModalCommand::SaveSettings { settings, .. } => {
+                seen.borrow_mut().saved.push(Value::Object(settings));
             }
             SettingsModalCommand::Toast { description, .. } => {
                 seen.borrow_mut().told.push(description);

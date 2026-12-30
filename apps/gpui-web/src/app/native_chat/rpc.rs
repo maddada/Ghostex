@@ -5,6 +5,17 @@ use crate::app::model::*;
 use futures::channel::oneshot;
 use serde_json::{Value, json};
 
+/// Starts a chat's request. A browser page has one thread and its `fetch` blocks nothing, so all of
+/// them run the same way (the desktop's file gives some a thread of their own).
+pub(super) fn start(
+    _endpoint: &str,
+    _before_message: bool,
+    background: &gpui::BackgroundExecutor,
+    call: impl Future<Output = Result<Value, Value>> + Send + 'static,
+) -> gpui::Task<Result<Value, Value>> {
+    background.spawn(call)
+}
+
 pub(super) async fn request(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     endpoint: &str,

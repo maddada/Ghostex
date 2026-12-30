@@ -69,7 +69,10 @@ impl UpdatesTab {
     ) -> AnyElement {
         let current = offer["current"].as_str().unwrap_or_default().to_string();
         let previous = offer["previous"].as_str().unwrap_or_default().to_string();
-        let title = div().child(format!("Go back to {previous}"));
+        let title = div().child(ghostex_i18n::tr_args(
+            "Go back to {version}",
+            &[("version", &previous)],
+        ));
         match offer["how"].as_str() {
             Some("command") => {
                 let command = offer["command"].as_str().unwrap_or_default().to_string();
@@ -152,14 +155,15 @@ impl UpdatesTab {
                     title,
                     muted(
                         p,
-                        format!(
-                            "Download {previous} from GitHub and install it over {current}. Your chats, projects and settings stay as they are."
+                        ghostex_i18n::tr_args(
+                            "Download {version} from GitHub and install it over {current}. Your chats, projects and settings stay as they are.",
+                            &[("version", &previous), ("current", &current)],
                         ),
                     ),
                     Some(settings_button_sized(
                         p,
                         "updates-go-back-download",
-                        format!("Download {previous}"),
+                        ghostex_i18n::tr_args("Download {version}", &[("version", &previous)]),
                         None,
                         ButtonVariant::Default,
                         ButtonSize::Sm,
@@ -204,11 +208,15 @@ impl UpdatesTab {
                 );
                 settings_list_item_wrapped(
                     p,
-                    div().child(format!("Go back to {previous}?")),
+                    div().child(ghostex_i18n::tr_args(
+                        "Go back to {version}?",
+                        &[("version", &previous)],
+                    )),
                     muted(
                         p,
-                        format!(
-                            "Ghostex closes and opens again on {previous}. It won't offer {current} again until a newer version is out."
+                        ghostex_i18n::tr_args(
+                            "Ghostex closes and opens again on {version}. It won't offer {current} again until a newer version is out.",
+                            &[("version", &previous), ("current", &current)],
                         ),
                     ),
                     Some(
@@ -226,8 +234,9 @@ impl UpdatesTab {
                 title,
                 muted(
                     p,
-                    format!(
-                        "The version you had before {current}, if something isn't working right. Your chats, projects and settings stay as they are."
+                    ghostex_i18n::tr_args(
+                        "The version you had before {current}, if something isn't working right. Your chats, projects and settings stay as they are.",
+                        &[("current", &current)],
                     ),
                 ),
                 Some(settings_button_sized(
@@ -254,6 +263,6 @@ pub(super) fn muted(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyEl
     div()
         .whitespace_normal()
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(tr_text(text))
         .into_any_element()
 }
