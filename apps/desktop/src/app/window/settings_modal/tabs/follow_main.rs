@@ -176,9 +176,7 @@ pub(crate) fn follow_main_row<V: SettingsPage>(
     let row = toggle_field_with(
         p,
         key,
-        RowSpec::new(format!("Use {name}'s settings")).description(format!(
-            "{what} follow {name}, the main computer in Settings > Sync. Off, this computer keeps its own."
-        )),
+        RowSpec::new(ghostex_i18n::tr_args("Use {name}'s settings", &[("name", &name)])).description(ghostex_i18n::tr_args("{what}: this computer follows {name}, the main computer in Settings > Sync. Off, it keeps its own.", &[("what", ghostex_i18n::tr(what)), ("name", &name)])),
         on,
         // Every one of these switches is off by default, so a reset is a press to off.
         Some(Rc::new(move |page: &mut V, _window, cx| {
@@ -243,9 +241,8 @@ fn pick_main_section<V: SettingsPage>(
     let row = setting_row(
         p,
         "followMainPick",
-        RowSpec::new("No main computer").hint(format!(
-            "Pick one in Settings > Sync to set {} once for all your computers.",
-            what.to_lowercase()
+        RowSpec::new("No main computer").hint(ghostex_i18n::tr(
+            "Pick one in Settings > Sync to set this once for all your computers.",
         )),
         None,
         open,
@@ -290,10 +287,7 @@ pub(crate) fn picked_follows_this_section<V: SettingsPage>(
     let row = setting_row(
         p,
         "followMainPicked",
-        RowSpec::new(format!("{picked_name} uses this computer's settings")).hint(format!(
-            "{what} on {picked_name} follow {}, the main computer. Change them here and {picked_name} gets them.",
-            main.name
-        )),
+        RowSpec::new(ghostex_i18n::tr_args("{name} uses this computer's settings", &[("name", picked_name)])).hint(ghostex_i18n::tr_args("{what}: {computer} follows {name}, the main computer. Change them here and {computer} gets them.", &[("what", ghostex_i18n::tr(what)), ("computer", picked_name), ("name", &main.name)])),
         None,
         show,
         cx,

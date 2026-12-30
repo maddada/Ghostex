@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use turn_on::AsksFirst as _;
 
+mod change_words;
 mod follow_main;
 mod transfer;
 pub(crate) mod turn_on;
@@ -320,7 +321,7 @@ impl SyncTab {
             })
             .collect();
         match primary_name(self.status.as_ref()) {
-            Some(name) => settings_section(p, format!("What follows {name}"), None, None, rows),
+            Some(name) => settings_section(p, ghostex_i18n::tr_args("What follows {name}", &[("name", &name)]), None, None, rows),
             None => settings_section(
                 p,
                 "What syncs",
@@ -401,16 +402,9 @@ impl SyncTab {
                     ListItemStatus::Success
                 );
                 match (in_touch, last_sync) {
-                    (true, _) => format!(
-                        "Your GBots live and run on {name}, and this computer uses its settings for what is on below. A change here changes it on {name} too."
-                    ),
-                    (false, Some(at)) => format!(
-                        "{name} is offline. {this_name} keeps the settings it got from {name} {}.",
-                        ago(now, at)
-                    ),
-                    (false, None) => format!(
-                        "{name} is offline. {this_name} uses {name}'s settings once they meet."
-                    ),
+                    (true, _) => ghostex_i18n::tr_args("Your GBots live and run on {name}, and this computer uses its settings for what is on below. A change here changes it on {name} too.", &[("name", &name)]),
+                    (false, Some(at)) => ghostex_i18n::tr_args("{name} is offline. {computer} keeps the settings it got from {name} {ago}.", &[("name", &name), ("computer", &this_name), ("ago", &ago(now, at))]),
+                    (false, None) => ghostex_i18n::tr_args("{name} is offline. {computer} uses {name}'s settings once they meet.", &[("name", &name), ("computer", &this_name)]),
                 }
             }
         };
@@ -461,17 +455,26 @@ impl SyncTab {
             } else {
                 let last_sync = computer.get("lastSyncMs").and_then(Value::as_u64);
                 let synced = last_sync
-                    .map(|at| format!("Synced {}", ago(now, at)))
-                    .unwrap_or_else(|| "Not synced yet".to_string());
+                    .map(|at| ghostex_i18n::tr_args("Synced {ago}", &[("ago", &ago(now, at))]))
+                    .unwrap_or_else(|| ghostex_i18n::tr("Not synced yet").to_string());
                 let connected = flag(&computer, "connected");
                 let dot = sync_dot(connected, last_sync, now);
                 // A phone carries changes between computers each time it reaches one.
                 if flag(&computer, "phone") {
-                    (dot, format!("Phone · {synced}"))
+                    (
+                        dot,
+                        ghostex_i18n::tr_args("Phone · {synced}", &[("synced", &synced)]),
+                    )
                 } else if connected {
-                    (dot, format!("Connected · {synced}"))
+                    (
+                        dot,
+                        ghostex_i18n::tr_args("Connected · {synced}", &[("synced", &synced)]),
+                    )
                 } else {
-                    (dot, format!("Not connected · {synced}"))
+                    (
+                        dot,
+                        ghostex_i18n::tr_args("Not connected · {synced}", &[("synced", &synced)]),
+                    )
                 }
             };
             let is_primary =
@@ -481,7 +484,7 @@ impl SyncTab {
                     div()
                         .text_size(px(12.0))
                         .text_color(gpui::Hsla::from(p.muted))
-                        .child("Primary")
+                        .child(ghostex_i18n::tr("Primary"))
                         .into_any_element(),
                 )
             } else {
@@ -554,14 +557,17 @@ impl SyncTab {
                 None,
                 None,
                 // Broadcast mode masks what changed and where.
-                crate::app::screenshot_mode::masked_string(text(&note, "text")),
+                crate::app::screenshot_mode::masked_string(change_words::change_words(&text(
+                    &note, "text",
+                ))),
                 Some(
                     div()
-                        .child(crate::app::screenshot_mode::masked_string(format!(
-                            "Changed on {} · {}",
-                            text(&note, "keptOn"),
-                            ago(now, at)
-                        )))
+                        .child(crate::app::screenshot_mode::masked_string(
+                            ghostex_i18n::tr_args(
+                                "Changed on {computer} · {ago}",
+                                &[("computer", &text(&note, "keptOn")), ("ago", &ago(now, at))],
+                            ),
+                        ))
                         .into_any_element(),
                 ),
                 Some(control),
@@ -584,7 +590,9 @@ impl SyncTab {
                     p,
                     None,
                     None,
-                    crate::app::screenshot_mode::masked_string(text(&moved, "text")),
+                    crate::app::screenshot_mode::masked_string(change_words::moves_words(&text(
+                        &moved, "text",
+                    ))),
                     Some(div().child(ago(now, at)).into_any_element()),
                     None,
                 )
@@ -818,10 +826,12 @@ fn sync_dot(connected: bool, last_sync: Option<u64>, now: u64) -> ListItemStatus
 fn ago(now: u64, at: u64) -> String {
     let minutes = now.saturating_sub(at) / 60_000;
     match minutes {
-        0 => "just now".to_string(),
-        1..=59 => format!("{minutes} min ago"),
-        60..=1439 => format!("{} h ago", minutes / 60),
-        _ => format!("{} d ago", minutes / 1440),
+        0 => ghostex_i18n::tr("just now").to_string(),
+        1..=59 => ghostex_i18n::tr_args("{count} min ago", &[("count", &minutes.to_string())]),
+        60..=1439 => {
+            ghostex_i18n::tr_args("{count} h ago", &[("count", &(minutes / 60).to_string())])
+        }
+        _ => ghostex_i18n::tr_args("{count} d ago", &[("count", &(minutes / 1440).to_string())]),
     }
 }
 

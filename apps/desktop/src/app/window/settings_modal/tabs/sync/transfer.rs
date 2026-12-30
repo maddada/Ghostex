@@ -61,9 +61,9 @@ fn downloads_folder() -> std::path::PathBuf {
 
 fn count_settings(count: usize) -> String {
     if count == 1 {
-        "1 setting".to_string()
+        ghostex_i18n::tr("1 setting").to_string()
     } else {
-        format!("{count} settings")
+        ghostex_i18n::tr_args("{count} settings", &[("count", &count.to_string())])
     }
 }
 
@@ -118,9 +118,21 @@ impl SyncTab {
                 page.transfer.note = Some(match written {
                     Ok(()) => (
                         false,
-                        format!("Saved {} to {}.", count_settings(count), target.display()),
+                        ghostex_i18n::tr_args(
+                            "Saved {settings} to {path}.",
+                            &[
+                                ("settings", &count_settings(count)),
+                                ("path", &target.display().to_string()),
+                            ],
+                        ),
                     ),
-                    Err(error) => (true, format!("Couldn't save the file: {error}")),
+                    Err(error) => (
+                        true,
+                        ghostex_i18n::tr_args(
+                            "Couldn't save the file: {error}",
+                            &[("error", &error)],
+                        ),
+                    ),
                 });
                 cx.notify();
             });
@@ -156,8 +168,13 @@ impl SyncTab {
                         }
                     }
                     Err(error) => {
-                        page.transfer.note =
-                            Some((true, format!("Couldn't read {file_name}: {error}")));
+                        page.transfer.note = Some((
+                            true,
+                            ghostex_i18n::tr_args(
+                                "Couldn't read {file}: {error}",
+                                &[("file", &file_name), ("error", &error)],
+                            ),
+                        ));
                     }
                 }
                 cx.notify();
@@ -207,10 +224,12 @@ impl SyncTab {
         });
         self.transfer.note = Some((
             false,
-            format!(
-                "Imported {} from {}.",
-                count_settings(count),
-                pending.file_name
+            ghostex_i18n::tr_args(
+                "Imported {settings} from {file}.",
+                &[
+                    ("settings", &count_settings(count)),
+                    ("file", &pending.file_name),
+                ],
             ),
         ));
         cx.notify();
@@ -333,13 +352,27 @@ impl SyncTab {
             .plan
             .from_computer
             .as_deref()
-            .filter(|name| !name.trim().is_empty())
-            .map(|name| format!(" from {name}"))
-            .unwrap_or_default();
+            .filter(|name| !name.trim().is_empty());
         let description = crate::app::screenshot_mode::masked_string(format!(
-            "{} will change to the values in {}{from}. Your other settings stay as they are.",
-            count_settings(count),
-            pending.file_name
+            "{} {}",
+            match &from {
+                Some(name) => ghostex_i18n::tr_args(
+                    "{settings} will change to the values in {file} from {name}.",
+                    &[
+                        ("settings", &count_settings(count)),
+                        ("file", &pending.file_name),
+                        ("name", name)
+                    ]
+                ),
+                None => ghostex_i18n::tr_args(
+                    "{settings} will change to the values in {file}.",
+                    &[
+                        ("settings", &count_settings(count)),
+                        ("file", &pending.file_name)
+                    ]
+                ),
+            },
+            ghostex_i18n::tr("Your other settings stay as they are.")
         ));
         let mut body: Vec<AnyElement> = Vec::new();
         for skipped in pending.plan.skipped_notes() {
@@ -362,7 +395,10 @@ impl SyncTab {
                     if show_list {
                         "Hide the list".to_string()
                     } else {
-                        format!("Show the {}", count_settings(count))
+                        ghostex_i18n::tr_args(
+                            "Show the {settings}",
+                            &[("settings", &count_settings(count))],
+                        )
                     },
                     None,
                     ButtonVariant::Outline,
@@ -422,7 +458,10 @@ impl SyncTab {
         let confirm = settings_button(
             p,
             "settings-import-confirm",
-            SharedString::from(format!("Import {}", count_settings(count))),
+            SharedString::from(ghostex_i18n::tr_args(
+                "Import {settings}",
+                &[("settings", &count_settings(count))],
+            )),
             None,
             ButtonVariant::Outline,
             false,
