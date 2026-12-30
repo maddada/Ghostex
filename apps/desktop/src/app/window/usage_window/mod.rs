@@ -422,7 +422,7 @@ impl UsageWindowRoot {
         let root = cx.weak_entity();
         let done_key = key.clone();
         app.update(cx, |app, cx| {
-            app.refresh_account_usage_now(&key, cx, move |cx| {
+            app.refresh_account_usage_now(&key, cx, move |_result, cx| {
                 let _ = root.update(cx, |root, cx| {
                     root.retrying.remove(&done_key);
                     cx.notify();
