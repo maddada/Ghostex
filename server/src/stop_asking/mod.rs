@@ -11,6 +11,7 @@ mod why;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use after_reply::level_was_picked;
 pub(crate) use endpoint::handle_stop_asking_in_chat_http;
 pub use why::ApprovalWhy;
 pub(crate) use why::{why_of, with_why};

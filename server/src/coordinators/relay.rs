@@ -104,6 +104,33 @@ pub(super) fn short_hash(text: &str) -> String {
         .collect()
 }
 
+/// [`relay_card`] as a chat draws it: an approval also says which level asked, for its reason line
+/// and "Stop asking in that chat" (stop_asking/). Reads this computer's settings. BLOCKING.
+pub fn relay_card_to_show(session: &Value) -> Option<Value> {
+    let card = relay_card(session)?;
+    // A test's sessions belong to no home folder: this would read the real one.
+    if cfg!(test) {
+        return Some(card);
+    }
+    Some(with_why(
+        &crate::paths::get_gxserver_paths(None),
+        session,
+        card,
+    ))
+}
+
+fn with_why(paths: &crate::paths::GxserverPaths, session: &Value, mut card: Value) -> Value {
+    let why = card["prompt"].is_object().then(|| {
+        let stored = session_chat_prompt_setting(session)?;
+        let prompt = parse_stored_session_chat_prompt(&stored)?;
+        crate::stop_asking::why_of(paths, session, &prompt)
+    });
+    if let Some(why) = why.flatten() {
+        card["prompt"]["why"] = json!(why);
+    }
+    card
+}
+
 /// The card a waiting thread relays: a Connectors card, a hook approval (with the permission
 /// prompt its screen shows, when the chat read one), a permission prompt read off the screen, or
 /// a folder-trust question. `None` for anything else, which stays the coordinator's to answer.
@@ -195,20 +222,11 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             .as_deref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
         {
-            // Never the stored copy's own: it is worked out below (stop_asking/why.rs).
+            // Never the stored copy's own: `relay_card_to_show` works it out.
             if let Some(prompt) = prompt.as_object_mut() {
                 prompt.remove("why");
             }
             card["prompt"] = prompt;
-            // Which level asked, for the card's reason line and "Stop asking in that chat".
-            if !cfg!(test) {
-                if let Some(why) = stored.as_ref().and_then(|stored| {
-                    let paths = crate::paths::get_gxserver_paths(None);
-                    crate::stop_asking::why_of(&paths, session, stored)
-                }) {
-                    card["prompt"]["why"] = json!(why);
-                }
-            }
         }
     }
     // A Connectors card is the stored prompt alone; the others draw the screen's rows when it
@@ -1294,6 +1312,30 @@ mod tests {
                 "agentActivity": { "sessionChatPrompt": prompt.to_string() }
             }
         })
+    }
+
+    #[test]
+    fn a_shown_approval_says_which_level_asked_and_never_trusts_the_stored_reason() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let mut session = session_with_prompt(&json!({
+            "kind": "approval", "tool": "Bash", "summary": "git push", "toolUseId": "t1",
+            "why": { "level": "auto", "from": "chat", "canStop": true, "counts": "now", "deletesChecked": true },
+        }));
+        session["agentId"] = json!("claude");
+        let runtime = session["runtimeSettings"].as_object_mut().unwrap();
+        runtime.insert("nonCliMode".into(), json!(true));
+        runtime.insert("acpFamily".into(), json!("claude"));
+        runtime.insert("acpApprovalLevel".into(), json!("full-access"));
+        let plain = relay_card(&session).expect("an approval relays");
+        assert!(plain["prompt"]["why"].is_null());
+        // On Skip permissions the level asked for nothing, whatever the stored card claims.
+        let shown = with_why(&paths, &session, plain.clone());
+        assert!(shown["prompt"]["why"].is_null());
+        session["runtimeSettings"]["acpApprovalLevel"] = json!("ask");
+        let shown = with_why(&paths, &session, plain);
+        assert_eq!(shown["prompt"]["why"]["level"], "ask");
+        assert_eq!(shown["prompt"]["why"]["canStop"], true);
     }
 
     fn row(session: &str, relay: Option<Value>) -> Value {

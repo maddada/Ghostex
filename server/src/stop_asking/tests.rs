@@ -1,6 +1,9 @@
 use serde_json::{json, Map, Value};
 
-use super::why::{level_asked, why};
+use super::after_reply::{begin, end, level_was_picked, look, still_waits, Look};
+use super::endpoint::{raised_of, Raised};
+use super::why::{level_asked, why, HostSays};
+use crate::acp::approval::AcpApprovalLevel;
 use crate::session_chat::{derive_session_chat_prompt, SessionChatInteractivePrompt};
 
 fn card(tool: &str, reason: Option<&str>, id: Option<&str>) -> SessionChatInteractivePrompt {
@@ -31,6 +34,14 @@ fn risky() -> Map<String, Value> {
     settings(json!({ "agentPermissionLevel": "ask-risky" }))
 }
 
+/// A host of this version, outside Plan.
+fn host() -> HostSays {
+    HostSays {
+        in_plan: false,
+        keeps_waiting: true,
+    }
+}
+
 fn project() -> Value {
     json!({ "projectId": "p", "agents": [{ "id": "claude", "acceptAllMode": "inherit" }] })
 }
@@ -45,6 +56,7 @@ fn the_card_names_what_set_the_level() {
             Some(&project()),
             settings,
             &prompt,
+            host(),
         )
         .map(|why| why.from)
     };
@@ -70,6 +82,7 @@ fn only_a_request_the_level_asked_for_offers_the_switch() {
             None,
             &risky(),
             &card(tool, reason, Some("t1")),
+            host(),
         )
         .is_some_and(|why| why.can_stop)
     };
@@ -107,7 +120,7 @@ fn only_a_request_the_level_asked_for_offers_the_switch() {
 #[test]
 fn a_card_without_an_id_names_the_level_but_offers_no_switch() {
     let chat = chat("claude", json!({ "acpApprovalLevel": "ask" }));
-    let found = why(&chat, None, &risky(), &card("Bash", None, None)).expect("a reason");
+    let found = why(&chat, None, &risky(), &card("Bash", None, None), host()).expect("a reason");
     assert!(!found.can_stop);
 }
 
@@ -120,14 +133,20 @@ fn chats_that_must_keep_asking_have_no_switch() {
         json!({ "acpApprovalLevel": "auto", "sideChatParentSessionId": "main" }),
     ] {
         assert_eq!(
-            why(&chat("claude", runtime.clone()), None, &risky(), &prompt),
+            why(
+                &chat("claude", runtime.clone()),
+                None,
+                &risky(),
+                &prompt,
+                host()
+            ),
             None,
             "{runtime}"
         );
     }
     let mut terminal = chat("claude", json!({ "acpApprovalLevel": "auto" }));
     terminal["runtimeSettings"]["nonCliMode"] = json!(false);
-    assert_eq!(why(&terminal, None, &risky(), &prompt), None);
+    assert_eq!(why(&terminal, None, &risky(), &prompt, host()), None);
 }
 
 #[test]
@@ -152,6 +171,7 @@ fn grok_and_codex_say_when_the_switch_counts() {
             None,
             &risky(),
             &prompt,
+            host(),
         )
         .map(|why| why.counts)
     };
@@ -174,6 +194,7 @@ fn the_users_own_claude_rule_opens_its_file_and_has_no_switch() {
         None,
         &risky(),
         &card("Bash", Some(reason), Some("t1")),
+        host(),
     );
     std::fs::remove_dir_all(&folder).unwrap();
     let found = found.expect("the rule's card");
@@ -189,6 +210,7 @@ fn only_the_users_own_devices_may_press_it() {
     assert!(may(Principal::Owner {
         device_id: "desk".into()
     }));
+    assert!(may(Principal::LocalAgent));
     assert!(may(Principal::Device {
         device_id: "phone".into()
     }));
@@ -255,4 +277,72 @@ fn a_press_names_one_request_of_one_chat() {
     half["thread"] = json!({ "projectId": "p2" });
     assert!(press(half).is_none());
     assert!(press(json!({ "projectId": "p", "sessionId": "s", "toolUseId": " " })).is_none());
+}
+
+#[test]
+fn plan_and_an_older_opencode_host_offer_no_switch() {
+    let offered = |family: &str, host: HostSays| {
+        let chat = chat(family, json!({ "acpApprovalLevel": "auto" }));
+        let found = why(&chat, None, &risky(), &card("Bash", None, Some("t1")), host);
+        found.expect("the card still says why it came").can_stop
+    };
+    let older = HostSays::default();
+    let in_plan = HostSays {
+        in_plan: true,
+        ..host()
+    };
+    for family in ["claude", "opencode", "kiro"] {
+        assert!(offered(family, host()), "{family}");
+        assert!(!offered(family, in_plan), "{family}");
+    }
+    assert!(offered("claude", older));
+    assert!(!offered("opencode", older));
+}
+
+#[test]
+fn a_saved_level_is_never_told_as_still_asking() {
+    let busy = || Some("The agent is busy or reconnecting.".to_string());
+    assert_eq!(raised_of(None, None), Raised::Now);
+    assert_eq!(
+        raised_of(busy(), Some(AcpApprovalLevel::FullAccess)),
+        Raised::Saved
+    );
+    for stored in [Some(AcpApprovalLevel::Auto), None] {
+        assert_eq!(raised_of(busy(), stored), Raised::Failed(busy().unwrap()));
+    }
+}
+
+#[test]
+fn a_pick_of_the_users_own_ends_the_waiting_switch() {
+    let (project, session) = ("wait-p", "wait-s");
+    let first = begin(project, session);
+    assert!(still_waits(project, session, first));
+    // Also a pick of the level the chat already has.
+    level_was_picked(project, session);
+    assert!(!still_waits(project, session, first));
+    // The first one's loop, still running, neither counts for a newer wait nor ends it.
+    let second = begin(project, session);
+    assert!(!still_waits(project, session, first));
+    end(project, session, first);
+    assert!(still_waits(project, session, second));
+    end(project, session, second);
+    assert!(!still_waits(project, session, second));
+}
+
+#[test]
+fn the_wait_ends_with_the_reply_and_drops_for_another_level_or_plan() {
+    let asked_at = AcpApprovalLevel::Auto;
+    let at = |level: AcpApprovalLevel, host: Value| look(Some(level), asked_at, Some(&host));
+    assert_eq!(at(asked_at, json!({ "working": true })), Look::Wait);
+    assert_eq!(at(asked_at, json!({ "working": false })), Look::Raise);
+    assert_eq!(look(Some(asked_at), asked_at, None), Look::Wait);
+    assert_eq!(
+        at(AcpApprovalLevel::Ask, json!({ "working": false })),
+        Look::Drop
+    );
+    assert_eq!(look(None, asked_at, None), Look::Drop);
+    assert_eq!(
+        at(asked_at, json!({ "working": false, "nativeMode": "plan" })),
+        Look::Drop
+    );
 }

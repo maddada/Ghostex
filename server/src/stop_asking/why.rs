@@ -114,12 +114,40 @@ fn keeps_asking(runtime: Option<&Map<String, Value>>, session: &Value) -> bool {
         || crate::side_chats::parent_of(session).is_some()
 }
 
+/// What the chat's running host says about itself, from its last poll: free to ask.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct HostSays {
+    /// Plan is on, which a raise would end: the card then offers none.
+    pub(super) in_plan: bool,
+    /// A raise from one card leaves the other waiting requests alone.
+    pub(super) keeps_waiting: bool,
+}
+
+impl HostSays {
+    fn of(session: &Value) -> Self {
+        let id = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+        let has = |capability: &str| {
+            crate::acp::channel::live(id("projectId"), id("sessionId"), capability).is_some()
+        };
+        Self {
+            in_plan: has(crate::acp::IN_PLAN),
+            keeps_waiting: has(crate::acp::KEEPS_WAITING),
+        }
+    }
+
+    /// OpenCode alone lets waiting requests through on a raise, so its host has to say it won't.
+    fn may_raise(self, family: &str) -> bool {
+        !self.in_plan && (family != "opencode" || self.keeps_waiting)
+    }
+}
+
 /// The card's "why" for a request `prompt` of `session`, or `None` when the level did not ask.
 pub(super) fn why(
     session: &Value,
     project: Option<&Value>,
     settings: &Map<String, Value>,
     prompt: &SessionChatInteractivePrompt,
+    host: HostSays,
 ) -> Option<ApprovalWhy> {
     let SessionChatInteractivePrompt::Approval {
         tool,
@@ -179,9 +207,10 @@ pub(super) fn why(
     Some(ApprovalWhy {
         level: level.as_str(),
         from,
-        can_stop: tool_use_id
-            .as_deref()
-            .is_some_and(|id| !id.trim().is_empty()),
+        can_stop: host.may_raise(&family)
+            && tool_use_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty()),
         counts: match family.as_str() {
             "codex" => "nextMessage",
             "grok" => "afterReply",
@@ -216,6 +245,7 @@ pub(super) fn why_from_disk(
         project.as_ref(),
         settings.unwrap_or(&empty),
         prompt,
+        HostSays::of(session),
     )
 }
 

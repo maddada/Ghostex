@@ -213,7 +213,7 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
         })
     });
     let mut card = (state == ThreadState::Waiting && !answered_lately(&thread))
-        .then(|| super::relay::relay_card(session))
+        .then(|| super::relay::relay_card_to_show(session))
         .flatten();
     // Snoozed here, so its coordinator's chat puts it off too (session_snoozed_waits.rs).
     if let (Some(card), Some(back)) = (

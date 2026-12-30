@@ -82,6 +82,33 @@ pub(crate) const CODEX_NETWORK_ASK_REASON: &str =
 /// card knows to offer their rules file (stop_asking/why.rs).
 pub(crate) const CLAUDE_OWN_RULE_NOTE_END: &str = " Skip permissions doesn't change that.";
 
+/// A host whose raise to Skip permissions can leave the other waiting requests alone (`keepWaiting`
+/// in "mode"). One from before that lets them all through.
+pub(crate) const KEEPS_WAITING: &str = "keep_waiting";
+/// A host whose chat is in Plan now, which a raise would end. Said anew with every poll.
+pub(crate) const IN_PLAN: &str = "in_plan";
+/// Grok's refusal of a new level in the middle of a reply.
+pub(crate) const GROK_WAIT_FOR_TURN: &str =
+    "Wait for the current turn to finish before changing Grok's permission mode.";
+
+/// `capabilities` as this poll sends them: with [`IN_PLAN`] while the agent's own mode is Plan.
+pub(crate) fn capabilities_now(
+    capabilities: &serde_json::Value,
+    native_mode: Option<&str>,
+) -> serde_json::Value {
+    let mut now = capabilities.clone();
+    if is_plan(native_mode) {
+        if let Some(list) = now.as_array_mut() {
+            list.push(IN_PLAN.into());
+        }
+    }
+    now
+}
+
+pub(crate) fn is_plan(native_mode: Option<&str>) -> bool {
+    native_mode.is_some_and(|mode| mode.trim().eq_ignore_ascii_case("plan"))
+}
+
 /// The reason on a card a Pi extension's own confirmation shows: it asks at every level.
 pub(crate) const PI_EXTENSION_ASK_REASON: &str = "A Pi extension asks this itself.";
 

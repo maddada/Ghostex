@@ -3,7 +3,8 @@
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
-use crate::acp::waiting_request::{host_front_request, HostRequest};
+use crate::acp::approval::{stored_session_approval_level, AcpApprovalLevel};
+use crate::acp::waiting_request::{host_front_request_and_plan, HostRequest};
 use crate::audit::{Action, Actor, Outcome};
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
@@ -16,6 +17,8 @@ const CARD_CHANGED: &str =
     "That card changed before your answer arrived. Nothing was allowed. Look at it again.";
 const NOT_OFFERED: &str =
     "This request asks at every level, so there is no switch for it. Allow or deny it.";
+const IN_PLAN: &str = "This chat is in Plan, which Skip permissions would end. Allow or deny this request, or leave Plan first.";
+const SAVED: &str = "Allowed. This chat stops asking as soon as its agent is ready.";
 const NOT_CONFIRMED: &str = "Confirm Skip permissions for this chat first.";
 
 fn refused(code: &'static str, message: &str) -> DomainStateError {
@@ -51,12 +54,68 @@ pub(super) fn log_raise(actor: &Actor, project_id: &str, session_id: &str, faile
     );
 }
 
+/// How a raise to Skip permissions went.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Raised {
+    Now,
+    /// The level is saved and the agent takes it once it is ready: the chat stops asking then.
+    Saved,
+    /// The user picked a level while this one waited for its turn.
+    NotWanted,
+    Failed(String),
+}
+
+/// [`Raised`] from what the change of the level answered and the level stored afterwards. An error
+/// alone does not say that the chat still asks: a busy agent gets the saved level later.
+pub(super) fn raised_of(error: Option<String>, stored: Option<AcpApprovalLevel>) -> Raised {
+    match error {
+        None => Raised::Now,
+        Some(_) if stored == Some(AcpApprovalLevel::FullAccess) => Raised::Saved,
+        Some(why) => Raised::Failed(why),
+    }
+}
+
+/// Turns on Skip permissions for this chat, unless `still_wanted` says no by then.
+pub(super) async fn raise(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    still_wanted: impl Fn() -> bool,
+) -> Raised {
+    let change = crate::acp::channel::skip_permissions_from_card(
+        state,
+        project_id,
+        session_id,
+        still_wanted,
+    );
+    let error = match change.await {
+        None => return Raised::NotWanted,
+        Some(changed) => changed.err().map(|error| error.message),
+    };
+    if error.is_none() {
+        return Raised::Now;
+    }
+    let (state, project_id, session_id) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let stored = tokio::task::spawn_blocking(move || {
+        read_session(&state, &project_id, &session_id)
+            .and_then(|session| stored_session_approval_level(&session))
+    })
+    .await
+    .ok()
+    .flatten();
+    raised_of(error, stored)
+}
+
 /// Whether the request the host waits on first is the one this card showed, and one the level
 /// asked for: its id, and when the switch counts.
 fn check_front(
     state: &AppState,
     session: &Value,
-    front: HostRequest,
+    (front, in_plan): (HostRequest, bool),
     named: &str,
 ) -> Result<(SessionChatInteractivePrompt, &'static str), DomainStateError> {
     let HostRequest::Waiting(prompt) = front else {
@@ -64,6 +123,9 @@ fn check_front(
     };
     if prompt.tool_use_id() != Some(named) {
         return Err(refused("invalidState", CARD_CHANGED));
+    }
+    if in_plan {
+        return Err(refused("invalidState", IN_PLAN));
     }
     match super::why::why_from_disk(&state.paths, session, &prompt) {
         Some(why) if why.can_stop => Ok((prompt, why.counts)),
@@ -73,7 +135,8 @@ fn check_front(
 
 /// `{projectId, sessionId, toolUseId, confirmed: true, thread?: {projectId, sessionId}}`: allows that one request, then turns on
 /// Skip permissions for that one chat. Answers `{allowed: true, stopped, counts, message?}`;
-/// `stopped: false` says the request was allowed and the chat still asks.
+/// `stopped: false` says the request was allowed and the chat still asks; `stopped: true` with a
+/// `message` that it stops once its agent is ready.
 ///
 /// CDXC:Permissions 2026-12-30 WHY: a call of its own instead of a field on answerSessionChatPrompt: only the user's own devices may make it (`is_users_own_caller`). The request is read from the agent's host, never from the stored card, and the level is raised only after the host took the answer, so nothing else is let through by a card that changed. `agentPermissionLevelConfirmedAt` stays as it is: the notice confirms one chat, not the computer.
 pub(crate) async fn handle_stop_asking_in_chat_http(
@@ -176,20 +239,24 @@ async fn stop_asking(
         tokio::task::spawn_blocking(move || {
             let session = read_session(&state, &project_id, &session_id)
                 .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
-            let front = host_front_request(&project_id, &session_id);
+            let front = host_front_request_and_plan(&project_id, &session_id);
+            let level = stored_session_approval_level(&session).unwrap_or_default();
             check_front(&state, &session, front, &named).map(|(prompt, counts)| {
                 let agent =
                     crate::session_chat_follower::session_chat_display_agent_for_session(&session);
-                (prompt, counts, agent)
+                (prompt, counts, agent, level)
             })
         })
         .await
         .map_err(|_| refused("internalError", "The card could not be checked."))?
     };
-    let (prompt, counts, agent) = match checked {
+    let (prompt, counts, agent, level) = match checked {
         Ok(checked) => checked,
         Err(error) => return Err(refuse(error.code, &error.message)),
     };
+    // Begun before the answer, so a pick of the user's own right after it ends the wait.
+    let wait =
+        (counts == "afterReply").then(|| super::after_reply::begin(&project_id, &session_id));
     // One allow, for this request only.
     if let Err(error) = crate::acp::channel::answer_permission(
         &project_id,
@@ -201,6 +268,9 @@ async fn stop_asking(
     )
     .await
     {
+        if let Some(wait) = wait {
+            super::after_reply::end(&project_id, &session_id, wait);
+        }
         return Err(refuse(error.code, &error.message));
     }
     crate::session_chat_send::over_approvals::note_answered_approval(
@@ -211,16 +281,21 @@ async fn stop_asking(
         true,
     );
     let mut answer = json!({ "allowed": true, "stopped": true, "counts": counts });
-    if counts == "afterReply" {
-        super::after_reply::raise_after_reply(state, &project_id, &session_id);
+    if let Some(wait) = wait {
+        super::after_reply::raise_after_reply(state, &project_id, &session_id, wait, level);
     } else {
-        let raised =
-            crate::acp::channel::skip_permissions_from_card(state, &project_id, &session_id).await;
-        let failed = raised.err().map(|error| error.message);
-        log_raise(&actor, &project_id, &session_id, failed.as_deref());
-        if let Some(why) = failed {
-            answer["stopped"] = json!(false);
-            answer["message"] = json!(format!("Allowed once. This chat still asks: {why}"));
+        match raise(state, &project_id, &session_id, || true).await {
+            Raised::Now => log_raise(&actor, &project_id, &session_id, None),
+            Raised::Saved => {
+                log_raise(&actor, &project_id, &session_id, None);
+                answer["message"] = json!(SAVED);
+            }
+            Raised::NotWanted => answer["stopped"] = json!(false),
+            Raised::Failed(why) => {
+                log_raise(&actor, &project_id, &session_id, Some(&why));
+                answer["stopped"] = json!(false);
+                answer["message"] = json!(format!("Allowed once. This chat still asks: {why}"));
+            }
         }
     }
     crate::acp::card_check::check_after_answer(state, &project_id, &session_id);

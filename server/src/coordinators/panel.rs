@@ -892,7 +892,7 @@ fn build_row(
     // thread waits on (CDXC:Coordinators 2026-12-05 in relay.rs); `track_approvals` takes it off
     // the row.
     if state == ThreadState::Waiting {
-        if let Some(card) = session.and_then(super::relay::relay_card) {
+        if let Some(card) = session.and_then(super::relay::relay_card_to_show) {
             row["relay"] = card;
         }
     }
@@ -1062,7 +1062,7 @@ fn build_lead_row(
         row["needsApproval"] = json!(true);
     }
     if state == ThreadState::Waiting {
-        if let Some(card) = session.and_then(super::relay::relay_card) {
+        if let Some(card) = session.and_then(super::relay::relay_card_to_show) {
             row["relay"] = card;
         }
     }

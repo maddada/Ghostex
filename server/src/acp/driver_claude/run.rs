@@ -367,7 +367,10 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             "pid": std::process::id(),
             "instance": ep.instance,
             "version": 1,
-            "capabilities": capabilities,
+            "capabilities": crate::acp::capabilities_now(
+                &capabilities,
+                Some(&state.lock().unwrap_or_else(|p| p.into_inner()).native_mode),
+            ),
         });
         if is_working_now || waits_for_record {
             poll_params["holdMs"] = json!(1500);

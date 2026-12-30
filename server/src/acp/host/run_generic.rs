@@ -1181,7 +1181,10 @@ pub(super) fn run_generic(
             "pid": std::process::id(),
             "instance": ep.instance,
             "version": 1,
-            "capabilities": capabilities,
+            "capabilities": crate::acp::capabilities_now(
+                &capabilities,
+                state.lock().unwrap_or_else(|p| p.into_inner()).current_mode.as_deref(),
+            ),
         });
         if let Some(secret) = ep.channel_secret.as_deref() {
             poll_params["channelSecret"] = json!(secret);

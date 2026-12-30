@@ -198,7 +198,8 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         "mode",
         "state",
         "switch_to_cli",
-        "rewind"
+        "rewind",
+        crate::acp::KEEPS_WAITING
     ]);
     let channel_agent = format!("acp:{}", spec.family);
     let mut reconnecting = false;
@@ -285,7 +286,10 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             "pid": std::process::id(),
             "instance": ep.instance,
             "version": 1,
-            "capabilities": capabilities,
+            "capabilities": crate::acp::capabilities_now(
+                &capabilities,
+                Some(&state.lock().unwrap_or_else(|p| p.into_inner()).current_agent),
+            ),
         });
         if is_working_now || waits_for_record {
             poll_params["holdMs"] = json!(1500);

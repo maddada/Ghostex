@@ -18,10 +18,14 @@ pub(crate) struct CachedLiveSession {
     write_gen: u64,
     session: Option<Value>,
     prompt: Option<crate::session_chat::SessionChatInteractivePrompt>,
+    /// When a waiting approval's reason was worked out ([`Self::holds`]).
+    reason_read_at: Option<std::time::Instant>,
     agent_session_id: Option<String>,
     agent_session_path: Option<String>,
     native: bool,
 }
+
+const REASON_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl CachedLiveSession {
     fn from_session(
@@ -43,14 +47,31 @@ impl CachedLiveSession {
             .as_ref()
             .and_then(|session| read_runtime_text(session, "agentSessionPath"));
         let native = session.as_ref().is_some_and(crate::acp::session_is_acp);
+        let reason_read_at = (native
+            && matches!(
+                prompt,
+                Some(crate::session_chat::SessionChatInteractivePrompt::Approval { .. })
+            ))
+        .then(std::time::Instant::now);
         Self {
             write_gen,
             session,
             prompt,
+            reason_read_at,
             agent_session_id,
             agent_session_path,
             native,
         }
+    }
+
+    /// Whether this still is the row at `write_gen`. While an approval waits it is read again every
+    /// few seconds: its reason line also follows Settings and the agent's host, which write no row
+    /// (stop_asking/why.rs).
+    fn holds(&self, write_gen: u64) -> bool {
+        self.write_gen == write_gen
+            && self
+                .reason_read_at
+                .is_none_or(|at| at.elapsed() < REASON_READ_EVERY)
     }
 
     fn to_live_state(&self) -> crate::session_chat::SessionChatLiveState {
@@ -110,9 +131,7 @@ pub(crate) fn try_read_cached_live_state(
     }
     let current_gen = crate::domain::sessions_write_generation();
     let guard = cache.lock().ok()?;
-    let cached = guard
-        .as_ref()
-        .filter(|entry| entry.write_gen == current_gen)?;
+    let cached = guard.as_ref().filter(|entry| entry.holds(current_gen))?;
     Some(cached.to_live_state())
 }
 
@@ -345,8 +364,7 @@ pub(crate) fn sync_session_chat_follower_for_session(
             let read_gen = crate::domain::sessions_write_generation();
             if active_before == 0 {
                 if let Ok(guard) = cache_for_reader.lock() {
-                    if let Some(cached) = guard.as_ref().filter(|entry| entry.write_gen == read_gen)
-                    {
+                    if let Some(cached) = guard.as_ref().filter(|entry| entry.holds(read_gen)) {
                         return cached.to_live_state();
                     }
                 }

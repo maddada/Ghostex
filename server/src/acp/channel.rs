@@ -1462,26 +1462,33 @@ pub(crate) async fn set_approval_level(
     })?;
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
+    crate::stop_asking::level_was_picked(project_id, session_id);
     set_approval_level_locked(state, project_id, session_id, level, is_user_device).await
 }
 
 /// Turns on Skip permissions for one chat after the user allowed one request on its card
 /// (server/src/stop_asking/). Other requests that already wait keep their cards. The caller has
-/// checked that the user's own device asked.
+/// checked that the user's own device asked. `None` when `still_wanted` says no once the chat's
+/// turn to change its level came: the user picked a level meanwhile.
 pub(crate) async fn skip_permissions_from_card(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-) -> Result<Value, DomainStateError> {
+    still_wanted: impl Fn() -> bool,
+) -> Option<Result<Value, DomainStateError>> {
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
+    if !still_wanted() {
+        return None;
+    }
     let level = super::AcpApprovalLevel::FullAccess;
-    FROM_ONE_CARD
+    let raised = FROM_ONE_CARD
         .scope(
             (),
             set_approval_level_locked(state, project_id, session_id, level, true),
         )
-        .await
+        .await;
+    Some(raised)
 }
 
 tokio::task_local! {
@@ -1620,6 +1627,7 @@ pub(crate) async fn cycle_mode(
 ) -> Result<Value, DomainStateError> {
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
+    crate::stop_asking::level_was_picked(project_id, session_id);
     let current = current_approval_level(state, project_id, session_id).await;
     let next = current.next_in_cycle();
     set_approval_level_locked(state, project_id, session_id, next, is_user_device).await

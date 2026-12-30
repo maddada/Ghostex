@@ -64,6 +64,7 @@ mod settings_sync_unsend;
 mod slept_while_waiting;
 mod ssh_pairing_easy_connect;
 mod stall_subagent_output;
+mod stop_asking_callers;
 mod theme_save;
 mod tracker_sign_in_gate;
 mod unattended_chat;
