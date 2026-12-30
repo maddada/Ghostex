@@ -111,11 +111,20 @@ pub(crate) fn recovery_will_handle(repository: &DomainRepository<'_>, session: &
 /// a refused request, or the chat is full and nothing compacts it.
 pub(crate) fn stuck_reason(session: &Value) -> Option<String> {
     let recovery = &session["runtimeSettings"]["accountRecovery"];
-    match recovery[STOPPED_FOR].as_str() {
-        Some(STOPPED_FULL) if recovery["status"] == "needsAttention" => {
+    // The stop stays stored until the next message. `ghostex compact-command` since then ended it.
+    let stopped_for = recovery[STOPPED_FOR]
+        .as_str()
+        .filter(|_| recovery["status"] == "needsAttention")
+        .filter(|_| {
+            recovery::time(recovery.get("updatedAt"))
+                .and_then(|at| crate::session_chat_notice_progress::compacted_since(session, at))
+                != Some(true)
+        });
+    match stopped_for {
+        Some(STOPPED_FULL) => {
             return Some("its chat is full and could not be compacted".to_string())
         }
-        Some(STOPPED_REFUSED) if recovery["status"] == "needsAttention" => {
+        Some(STOPPED_REFUSED) => {
             let error = recovery["errorText"]
                 .as_str()
                 .map(|text| text.trim().chars().take(400).collect::<String>())
