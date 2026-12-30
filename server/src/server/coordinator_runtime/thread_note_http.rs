@@ -283,7 +283,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     if hold == NoteHold::Full {
         return fail(DomainStateError {
             code: "tooManyNotes",
-            message: "Your coordinator is compacting and already holds many notes, so this one was not sent. Put it in your final report instead.".to_string(),
+            message: "Your coordinator is busy and already holds many notes, so this one was not sent. Put it in your final report instead.".to_string(),
         });
     }
     let queued_for_compaction = hold == NoteHold::Queued;

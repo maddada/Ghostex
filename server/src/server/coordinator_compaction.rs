@@ -978,7 +978,12 @@ impl CoordinatorCompactionTracker {
     }
 }
 
+/// Lets go what waited for `key`, unless the user's message still holds it. The notes stay in the
+/// gate until then, the one place they are saved, so a restart loses none.
 fn finish_release(key: &SessionKey, entry: &mut CoordinatorCompactEntry) {
+    if entry.user_first {
+        return;
+    }
     entry.holding = false;
     let notes = set_gate_holding(key, false);
     for (thread_key, seq) in std::mem::take(&mut entry.queued_thread_seqs) {
@@ -1185,4 +1190,34 @@ fn coordinator_is_idle(
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_compaction_that_ends_while_the_users_message_holds_keeps_the_notes_saved() {
+        let key: SessionKey = ("user-first-notes".into(), "coordinator".into());
+        let mut entry = CoordinatorCompactEntry {
+            holding: true,
+            user_first: true,
+            ..Default::default()
+        };
+        set_gate_holding(&key, true);
+        let thread = QueuedNoteThread::Local(("user-first-notes".into(), "thread".into()));
+        let held =
+            enqueue_note_if_holding(&key, thread, "The lake page is in.".into(), "n1".into());
+        assert_eq!(held, NoteHold::Queued);
+
+        // The compaction ends; the coordinator still works on the user's message.
+        finish_release(&key, &mut entry);
+        assert!(entry.holding && is_holding_reports(&key));
+        assert!(entry.released_notes.is_empty(), "only the gate is saved");
+
+        entry.user_first = false;
+        finish_release(&key, &mut entry);
+        assert!(!entry.holding && !compaction_holds(&key));
+        assert_eq!(entry.released_notes.len(), 1);
+    }
 }

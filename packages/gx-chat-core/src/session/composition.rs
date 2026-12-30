@@ -601,30 +601,33 @@ fn compose_after(
             )
         }
         (None, None) => {
+            let rows = reconcile_local_command_output(boundaried, &state.session.app_commands);
+            let rows = crate::transcript::local_command::without_shell_echo_queue_rows(
+                rows,
+                &pending_messages,
+            );
+            let rows = crate::transcript::agent_restarts::with_agent_restart_rows(
+                rows,
+                &state.session.agent_restarted_at,
+            );
+            let rows =
+                crate::transcript::secret_lines::with_secret_line_rows(rows, &key.secret_lines);
+            let rows = crate::transcript::autopilot_runs::with_autopilot_rows(
+                rows,
+                &key.autopilot.actions,
+                key.autopilot.switch,
+            );
+            let rows = crate::transcript::published_pages::with_published_page_rows(
+                rows,
+                &key.published_pages,
+            );
+            let rows = crate::transcript::step_lines::with_step_line_rows(rows, state);
+            let rows = crate::transcript::forked_from::with_forked_from_row(
+                rows,
+                key.forked_from.as_ref(),
+            );
             let transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
-                crate::transcript::forked_from::with_forked_from_row(
-                    crate::transcript::step_lines::with_step_line_rows(crate::transcript::published_pages::with_published_page_rows(
-                        crate::transcript::autopilot_runs::with_autopilot_rows(
-                            crate::transcript::secret_lines::with_secret_line_rows(
-                                crate::transcript::agent_restarts::with_agent_restart_rows(
-                                    crate::transcript::local_command::without_shell_echo_queue_rows(
-                                        reconcile_local_command_output(
-                                            boundaried,
-                                            &state.session.app_commands,
-                                        ),
-                                        &pending_messages,
-                                    ),
-                                    &state.session.agent_restarted_at,
-                                ),
-                                &key.secret_lines,
-                            ),
-                            &key.autopilot.actions,
-                            key.autopilot.switch,
-                        ),
-                        &key.published_pages,
-                    ), state),
-                    key.forked_from.as_ref(),
-                ),
+                rows,
                 key.worktree_ready.as_ref(),
             );
             let mut transcript = crate::transcript::helper_stops::with_helper_stop_rows(transcript);

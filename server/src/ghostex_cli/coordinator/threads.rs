@@ -1455,7 +1455,7 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
         );
     } else if result.get("queued").and_then(Value::as_bool) == Some(true) {
         println!(
-            "Queued for the coordinator (it is compacting): {}",
+            "Queued for the coordinator (it is busy): {}",
             agents::text(&result, "note")
         );
     } else {
