@@ -62,7 +62,12 @@ fn metadata_key(project_id: &str, session_id: &str) -> String {
     format!("{METADATA_PREFIX}{project_id}:{session_id}")
 }
 
+/// What waits for the session's next message. Not what a send is taking along just now.
 fn read_held(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Vec<Value> {
+    held_on_the_way::waiting(read_stored(db, project_id, session_id))
+}
+
+fn read_stored(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> Vec<Value> {
     db.query_row(
         "SELECT value FROM metadata WHERE key = ?1",
         rusqlite::params![metadata_key(project_id, session_id)],
@@ -73,7 +78,19 @@ fn read_held(db: &rusqlite::Connection, project_id: &str, session_id: &str) -> V
     .unwrap_or_default()
 }
 
+/// Makes `held` what waits for the session's next message, after what a send is taking along.
 fn write_held(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    held: &[Value],
+) -> Result<(), DomainStateError> {
+    let mut stored = held_on_the_way::going(read_stored(db, project_id, session_id));
+    stored.extend_from_slice(held);
+    write_stored(db, project_id, session_id, &stored)
+}
+
+fn write_stored(
     db: &rusqlite::Connection,
     project_id: &str,
     session_id: &str,
@@ -101,8 +118,8 @@ fn write_held(
         .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
 }
 
-/// Every session that holds messages: `((projectId, sessionId), held)`.
-fn read_all_held(db: &rusqlite::Connection) -> Vec<((String, String), Vec<Value>)> {
+/// Every session with stored messages, those on their way too: `((projectId, sessionId), stored)`.
+fn read_all_stored(db: &rusqlite::Connection) -> Vec<((String, String), Vec<Value>)> {
     let Ok(mut statement) = db.prepare("SELECT key, value FROM metadata WHERE key LIKE ?1") else {
         return Vec::new();
     };
@@ -410,61 +427,95 @@ fn hold(
     Ok((held.len(), repeated))
 }
 
-/// The messages held for the session, taken out to be typed now.
+/// The messages held for the session, for the send that starts now. None when they can't be marked
+/// as taken (the database takes no writes): then the send goes without them and they stay held.
 pub(crate) fn take_held_with_next(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-) -> Vec<Value> {
-    let Ok(db) = open_gxserver_database(&state.paths) else {
-        return Vec::new();
-    };
+) -> TakenNotes {
+    open_gxserver_database(&state.paths)
+        .ok()
+        .and_then(|db| take_held(&db, project_id, session_id).ok())
+        .unwrap_or_default()
+}
+
+fn take_held(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> rusqlite::Result<TakenNotes> {
     let _lock = lock();
-    let held = read_held(&db, project_id, session_id);
-    if held.is_empty() {
-        return Vec::new();
+    if read_held(db, project_id, session_id).is_empty() {
+        return Ok(TakenNotes::default());
     }
+    // One transaction, so a locked database is waited for once.
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    let held = read_held(&tx, project_id, session_id);
     let request_ids: Vec<&str> = held
         .iter()
         .filter_map(|note| note["sendRequestId"].as_str())
         .collect();
-    if !request_ids.is_empty() {
-        crate::agent_message_deliveries::note_released_with_next(
-            &db,
-            project_id,
-            session_id,
-            &request_ids,
-        );
+    crate::agent_message_deliveries::note_released_with_next(
+        &tx,
+        project_id,
+        session_id,
+        &request_ids,
+    );
+    let taken = TakenNotes::take(
+        held.into_iter()
+            .filter(|note| {
+                note["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty())
+            })
+            .collect(),
+    );
+    if write_held(&tx, project_id, session_id, &taken.marked()).is_err() {
+        return Ok(TakenNotes::default());
     }
-    if write_held(&db, project_id, session_id, &[]).is_err() {
-        return Vec::new();
-    }
-    held.into_iter()
-        .filter(|note| {
-            note["text"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty())
-        })
-        .collect()
+    tx.commit()?;
+    Ok(taken)
 }
 
-/// Puts back the messages that did not go, in front of any held since.
-pub(crate) fn put_back_held_with_next(
+/// The agent has the taken messages at `range`. They are deleted beside the send, which would
+/// otherwise wait for a locked database, and by the delivery watch when that fails.
+pub(crate) fn held_went_in(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    notes: &[Value],
+    taken: &TakenNotes,
+    range: std::ops::Range<usize>,
 ) {
-    if notes.is_empty() {
+    if range.is_empty() {
         return;
     }
-    let Ok(db) = open_gxserver_database(&state.paths) else {
-        return;
-    };
+    taken.note_went_in(range);
+    let paths = state.paths.clone();
+    let (project_id, session_id) = (project_id.to_string(), session_id.to_string());
+    tokio::task::spawn_blocking(move || {
+        if let Ok(db) = open_gxserver_database(&paths) {
+            delete_went_in(&db, &project_id, &session_id);
+        }
+    });
+}
+
+fn delete_went_in(db: &rusqlite::Connection, project_id: &str, session_id: &str) {
     let _lock = lock();
-    let mut held = notes.to_vec();
-    held.extend(read_held(&db, project_id, session_id));
-    let _ = write_held(&db, project_id, session_id, &held);
+    let stored = read_stored(db, project_id, session_id);
+    if held_on_the_way::any_went_in(&stored)
+        && write_held(
+            db,
+            project_id,
+            session_id,
+            &held_on_the_way::waiting(stored.clone()),
+        )
+        .is_ok()
+        // Not inside a transaction, which could still bring them back.
+        && db.is_autocommit()
+    {
+        held_on_the_way::forget_went_in(&stored);
+    }
 }
 
 /// Whether the message sent as `send_request_id` is still held for `recipient`: the delivery
@@ -726,10 +777,13 @@ pub(crate) fn drop_held_for_closed_sessions(
     let mut dropped = Vec::new();
     let mut remote = Vec::new();
     let repository = DomainRepository::new(db, server_id);
-    for ((project_id, session_id), _) in {
+    for ((project_id, session_id), stored) in {
         let _lock = lock();
-        read_all_held(db)
+        read_all_stored(db)
     } {
+        if held_on_the_way::any_went_in(&stored) {
+            delete_went_in(db, &project_id, &session_id);
+        }
         let session = repository
             .get_session(&project_id, &session_id)
             .ok()
@@ -1064,12 +1118,13 @@ fn held_with_next(
                         .collect(),
                     // No recipient: what the caller holds anywhere on this computer (the user:
                     // everything held here).
-                    None => read_all_held(db)
-                        .iter()
-                        .flat_map(|(recipient, held)| {
-                            held.iter()
+                    None => read_all_stored(db)
+                        .into_iter()
+                        .flat_map(|(recipient, stored)| {
+                            held_on_the_way::waiting(stored)
+                                .iter()
                                 .filter(|note| caller.owns(note))
-                                .map(|note| listed(recipient, note))
+                                .map(|note| listed(&recipient, note))
                                 .collect::<Vec<_>>()
                         })
                         .collect(),
@@ -1161,5 +1216,151 @@ pub(crate) fn handle_held_with_next_http(
             rpc_success(request_id, answer),
         ),
         Err(error) => domain_error_response(endpoint_path, request_id, error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CHAT: (&str, &str) = ("P1", "G1");
+
+    struct Rig {
+        db: crate::storage::GxserverDatabase,
+        other: rusqlite::Connection,
+        _temp: tempfile::TempDir,
+    }
+
+    impl Rig {
+        /// A chat that holds `notes`, on a connection that gives up on a locked database soon.
+        fn holding(notes: &[&str]) -> Self {
+            let temp = tempfile::tempdir().expect("tempdir");
+            let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+            crate::storage::initialize_gxserver_storage(&paths).expect("storage init");
+            let db = crate::storage::open_gxserver_database_with_busy_timeout(
+                &paths,
+                Duration::from_millis(50),
+            )
+            .expect("open db");
+            let other = rusqlite::Connection::open(&paths.state_db_file).expect("second db");
+            let rig = Self {
+                db,
+                other,
+                _temp: temp,
+            };
+            rig.add(notes);
+            rig
+        }
+
+        fn add(&self, notes: &[&str]) {
+            let mut held = read_held(&self.db, CHAT.0, CHAT.1);
+            held.extend(notes.iter().map(|text| json!({ "text": text })));
+            write_held(&self.db, CHAT.0, CHAT.1, &held).expect("hold");
+        }
+
+        fn take(&self) -> rusqlite::Result<TakenNotes> {
+            take_held(&self.db, CHAT.0, CHAT.1)
+        }
+
+        fn held(&self) -> Vec<String> {
+            let held = read_held(&self.db, CHAT.0, CHAT.1);
+            assert!(held.iter().all(|note| note.get("taken").is_none()));
+            texts(&held)
+        }
+
+        fn stored(&self) -> Vec<String> {
+            texts(&read_stored(&self.db, CHAT.0, CHAT.1))
+        }
+
+        fn delete_went_in(&self) {
+            delete_went_in(&self.db, CHAT.0, CHAT.1);
+        }
+
+        fn lock(&self) {
+            self.other
+                .execute_batch("BEGIN IMMEDIATE")
+                .expect("lock the database");
+        }
+
+        fn unlock(&self) {
+            self.other.execute_batch("ROLLBACK").expect("unlock");
+        }
+    }
+
+    fn texts(notes: &[Value]) -> Vec<String> {
+        notes
+            .iter()
+            .filter_map(|note| note["text"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn a_send_that_fails_while_the_database_is_locked_leaves_its_notes_held() {
+        let rig = Rig::holding(&["one", "two"]);
+        let taken = rig.take().expect("take");
+        assert_eq!(texts(taken.notes()), ["one", "two"]);
+        assert!(rig.held().is_empty(), "no other send may take them");
+        rig.lock();
+        drop(taken);
+        assert_eq!(rig.held(), ["one", "two"]);
+        rig.unlock();
+        assert_eq!(texts(rig.take().expect("again").notes()), ["one", "two"]);
+    }
+
+    #[test]
+    fn notes_that_went_in_never_go_again_although_the_database_is_locked() {
+        let rig = Rig::holding(&["one", "two"]);
+        let taken = rig.take().expect("take");
+        rig.lock();
+        taken.note_went_in(0..2);
+        rig.delete_went_in();
+        drop(taken);
+        assert!(rig.held().is_empty());
+        assert_eq!(rig.stored(), ["one", "two"], "not deleted yet");
+        rig.unlock();
+        assert!(rig.take().expect("take").is_empty());
+        rig.delete_went_in();
+        assert!(rig.stored().is_empty());
+    }
+
+    #[test]
+    fn a_send_into_a_locked_database_goes_without_the_notes_and_they_stay_held() {
+        let rig = Rig::holding(&["one"]);
+        rig.lock();
+        assert!(rig.take().is_err());
+        assert_eq!(rig.held(), ["one"]);
+        rig.unlock();
+        assert_eq!(texts(rig.take().expect("take").notes()), ["one"]);
+    }
+
+    #[test]
+    fn only_the_notes_that_did_not_go_in_are_held_again() {
+        let rig = Rig::holding(&["one", "two", "three"]);
+        let taken = rig.take().expect("take");
+        taken.note_went_in(0..1);
+        rig.delete_went_in();
+        assert_eq!(rig.stored(), ["two", "three"]);
+        drop(taken);
+        assert_eq!(rig.held(), ["two", "three"]);
+    }
+
+    #[test]
+    fn a_note_held_during_a_send_comes_after_the_ones_that_send_took() {
+        let rig = Rig::holding(&["one"]);
+        let taken = rig.take().expect("take");
+        rig.add(&["later"]);
+        assert_eq!(rig.held(), ["later"]);
+        drop(taken);
+        assert_eq!(rig.held(), ["one", "later"]);
+    }
+
+    #[test]
+    fn notes_taken_before_a_restart_are_held_again() {
+        let rig = Rig::holding(&[]);
+        // A mark no send of this process made.
+        let left = [json!({ "text": "one", "taken": "a send of the gxserver before" })];
+        write_stored(&rig.db, CHAT.0, CHAT.1, &left).expect("store");
+        assert_eq!(rig.held(), ["one"]);
+        assert_eq!(texts(rig.take().expect("take").notes()), ["one"]);
     }
 }

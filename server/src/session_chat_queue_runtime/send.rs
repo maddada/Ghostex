@@ -709,7 +709,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
     let held = if !version_update && carries_held_notes(read_as, source) {
         crate::session_chat_send::take_held_with_next(state, project_id, session_id)
     } else {
-        Vec::new()
+        crate::session_chat_send::TakenNotes::default()
     };
     // Claude Code gets both inside this message's `<ghostex-system>` block: a second submit typed
     // while it works is queued and, after a reply with no tool call, run as a turn of its own.
@@ -720,7 +720,7 @@ pub(crate) async fn send_session_chat_message_with_draft(
             .iter()
             .flat_map(CoordinatorNotes::all)
             .map(str::to_string)
-            .chain(crate::session_chat_send::held_notes_block(&held))
+            .chain(crate::session_chat_send::held_notes_block(held.notes()))
             .collect()
     } else {
         Vec::new()
@@ -748,6 +748,10 @@ pub(crate) async fn send_session_chat_message_with_draft(
         take_back_first_message_words(state, project_id, session_id, named);
     }
     if sent.is_ok() {
+        if inside {
+            let all = 0..held.notes().len();
+            crate::session_chat_send::held_went_in(state, project_id, session_id, &held, all);
+        }
         // Record real user requests before `settle_work_replies` consumes `sender_mark`
         // (work-items review Card 1).
         record_coordinator_user_request(state, project_id, session_id, text, read_as, source);
@@ -774,7 +778,6 @@ pub(crate) async fn send_session_chat_message_with_draft(
             })
             .await;
         }
-        crate::session_chat_send::put_back_held_with_next(state, project_id, session_id, &held);
         crate::session_chat_open_questions::take_back_answers_sent(
             state, project_id, session_id, &answered,
         );
@@ -847,16 +850,16 @@ fn takes_held_notes_inside(state: &AppState, project_id: &str, session_id: &str)
 
 /// The messages `agents send --with-next` held for this session, each typed as a message of its
 /// own right after the one just sent, under the same send lock (session_chat_send/with_next.rs).
-/// One that does not go is held again for the next.
+/// One that does not go, and those after it, are held again for the next.
 #[crate::one_copy]
 async fn send_held_with_next(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    held: Vec<Value>,
+    held: crate::session_chat_send::TakenNotes,
     source: SessionChatMessageSource,
 ) {
-    for (index, note) in held.iter().enumerate() {
+    for (index, note) in held.notes().iter().enumerate() {
         let message = crate::session_chat_send::held_note_message(note);
         let sent = Box::pin(send_session_chat_message_locked(
             state,
@@ -872,14 +875,10 @@ async fn send_held_with_next(
         ))
         .await;
         if sent.is_err() {
-            crate::session_chat_send::put_back_held_with_next(
-                state,
-                project_id,
-                session_id,
-                &held[index..],
-            );
             return;
         }
+        let this = index..index + 1;
+        crate::session_chat_send::held_went_in(state, project_id, session_id, &held, this);
     }
 }
 
