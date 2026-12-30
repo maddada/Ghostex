@@ -169,11 +169,39 @@ impl InboxPage {
             self.card_top(run, &step, &colors, cx),
             head,
         )
+        .track_scroll(self.run_view.card_scroll.clone())
         .foot(lead, buttons, wraps)
         .foot_is_box(self.run_view.reply.is_some());
         if !body.is_empty() {
             frame = frame.body(v_flex().w_full().min_w_0().gap(at(10.0)).children(body));
         }
+        let restore_scroll = {
+            let handle = self.run_view.card_scroll.clone();
+            let pending = self.run_view.restore_card_scroll_y.clone();
+            let page = cx.weak_entity();
+            gpui::canvas(
+                move |_, _, cx| {
+                    if let Some(target) = pending.get() {
+                        let max_y = f32::from(handle.max_offset().y);
+                        if max_y > 0.5 {
+                            pending.set(None);
+                            let current_y = (-f32::from(handle.offset().y)).max(0.0);
+                            if current_y < 1.0 {
+                                let y = target.min(max_y).max(0.0);
+                                handle.set_offset(gpui::point(px(0.0), px(-y)));
+                                let page = page.clone();
+                                cx.defer(move |cx| {
+                                    let _ = page.update(cx, |_, cx| cx.notify());
+                                });
+                            }
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0()
+        };
         let glass = if p.glass {
             crate::app::helpers::card_glass(
                 self.run_view.card_glass.as_ref(),
@@ -205,6 +233,7 @@ impl InboxPage {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(crate::app::element::page_cover())
             .child(frame.draw(None, &colors))
+            .child(restore_scroll)
             .child(card_rim(glass.radius, p.light));
         // Nothing dims the list and nothing covers it: its rows can be pressed beside the card.
         gpui::deferred(

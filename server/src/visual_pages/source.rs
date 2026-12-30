@@ -201,6 +201,8 @@ pub(crate) fn handle_read_http(
         .and_then(|(project, session)| page_sender(state, record.as_deref()?, project, session));
     let mut answer = json!({
         "pageId": id,
+        "exists": record.is_some(),
+        "retired": record.as_deref().and_then(|record| record.get("retiredAt")).is_some(),
         "refreshable": source.is_some(),
         "changed": changed,
         "questionsLeft": questions_left,
@@ -404,4 +406,26 @@ fn refused(
             message: message.to_string(),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::store::{read_record_shared, retire_page, write_page};
+    use serde_json::Value;
+
+    #[test]
+    fn record_exists_and_retired_flags_match_page_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = "0123456789abcdef0123456789abcdef";
+        assert!(read_record_shared(dir.path(), missing).is_none());
+
+        let id = write_page(dir.path(), "Open page", "<p>hello</p>", None, None).unwrap();
+        let open = read_record_shared(dir.path(), &id).unwrap();
+        assert!(open.get("retiredAt").is_none());
+
+        let replacement = write_page(dir.path(), "Newer page", "<p>v2</p>", None, None).unwrap();
+        assert!(retire_page(dir.path(), &id, Some(&replacement)).unwrap());
+        let retired = read_record_shared(dir.path(), &id).unwrap();
+        assert!(retired.get("retiredAt").and_then(Value::as_str).is_some());
+    }
 }

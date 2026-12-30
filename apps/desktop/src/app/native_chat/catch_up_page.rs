@@ -83,6 +83,11 @@ impl PageChangeHost for NativeChatView {
 }
 
 impl NativeChatView {
+    /// The Live page browser currently mounted in this chat's Catch up panel, if any.
+    pub(crate) fn catch_up_live_surface(&self) -> Option<Entity<CefSurface>> {
+        self.board.catch_up_page.surface.clone()
+    }
+
     /// The page at `url` for the card, `None` while its browser is being made or could not be
     /// (the card shows the page's picture meanwhile). A remote computer's page resolves through
     /// the same tunnel path as the chat's page card (`resolve_machine_visual_page_url`), never

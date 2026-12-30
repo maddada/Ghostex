@@ -412,6 +412,8 @@ impl GhostexGpuiApp {
             serde_json::json!({ "pid": std::process::id() }),
         );
         self.islands_name_unused_drafts(cx);
+        #[cfg(not(ghostex_web))]
+        self.save_open_reading_for_restart(cx);
         self.flush_shell_layout_state();
         self.stop_gpui_keep_awake_runtime();
         self.source_code_server_runtime.stop();

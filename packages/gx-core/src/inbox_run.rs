@@ -678,6 +678,11 @@ impl InboxRun {
         })
     }
 
+    /// The one project this run is filtered to, if any.
+    pub fn within(&self) -> Option<&str> {
+        self.within.as_deref()
+    }
+
     pub fn current(&self) -> Option<&InboxStepId> {
         self.current.as_ref()
     }

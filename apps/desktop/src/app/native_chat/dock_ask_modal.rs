@@ -603,6 +603,68 @@ impl Render for DockAskPanel {
 }
 
 impl NativeChatView {
+    /// Snapshot of an open floating Inbox card window on this chat (`row_key`, `for_agents`,
+    /// `scroll_y`) for reopening at the same spot after a restart. Excludes transient panels
+    /// (Recent history, Being built, Queued prompt, read-only answered cards).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_dock_modal_snapshot(&self) -> Option<(String, bool, f32)> {
+        let key = self.board.dock_modal.as_ref()?;
+        if key == super::recent_panel::RECENT_HISTORY_KEY
+            || key.starts_with(super::queued_prompt_panel::QUEUED_PANEL_PREFIX)
+            || key.starts_with(super::being_built_panel::BEING_BUILT_PANEL_PREFIX)
+            || key.starts_with(super::resource_modal::RESOURCE_PREFIX)
+        {
+            return None;
+        }
+        // Only reopen cards that are still active in the open Inbox dock (not read-only Recent).
+        let row = self.open_dock_row_of(key)?;
+        if row["readOnly"].is_object() {
+            return None;
+        }
+        let scroll_y = (-f32::from(self.board.dock_modal_scroll.offset().y)).max(0.0);
+        Some((key.clone(), self.board.dock_modal_for_agents, scroll_y))
+    }
+
+    /// Reopens a saved floating Inbox card on this chat ONLY if `row_key` is still open in
+    /// `workDock.rows` or `workDock.statuses.rows` (never pops up answered/withdrawn/snoozed rows).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn restore_dock_modal_snapshot(
+        &mut self,
+        row_key: &str,
+        for_agents: bool,
+        scroll_y: f32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.board.dock_modal.is_some() || self.board.dock_modal_opening {
+            return false;
+        }
+        let Some(row) = self.open_dock_row_of(row_key) else {
+            return false;
+        };
+        if row["readOnly"].is_object() {
+            return false;
+        }
+        self.open_dock_ask_modal_cx(row_key, cx);
+        self.board.dock_modal_for_agents = for_agents;
+        if scroll_y.is_finite() && scroll_y > 0.5 {
+            self.board.dock_modal_restore_scroll_y.set(Some(scroll_y));
+        }
+        true
+    }
+
+    /// Open (unanswered, active) dock row `key` from `workDock.rows` or `workDock.statuses.rows`.
+    #[cfg(not(ghostex_web))]
+    fn open_dock_row_of(&self, key: &str) -> Option<Value> {
+        let dock = &self.snapshot["workDock"];
+        dock["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(dock["statuses"]["rows"].as_array().into_iter().flatten())
+            .find(|row| row["key"].as_str() == Some(key))
+            .cloned()
+    }
+
     /// The row the panel shows, as the dock has it now, or `None` when it has left the dock.
     pub(super) fn dock_ask_row(&self) -> Option<Value> {
         self.dock_row_of(self.board.dock_modal.as_deref()?)
@@ -696,6 +758,18 @@ impl NativeChatView {
         self.open_asked_being_built_panel(cx);
         self.sync_notice_card(cx);
         self.sync_resource_card(cx);
+        #[cfg(not(ghostex_web))]
+        if self.board.dock_modal.is_none()
+            && self.snapshot["workDock"].is_object()
+            && let Some(app) = self.config.app.clone()
+        {
+            let chat = cx.entity();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    app.try_restore_open_chat_dock_card(&chat, cx);
+                });
+            });
+        }
         let Some(key) = self.board.dock_modal.clone() else {
             return;
         };
@@ -792,6 +866,10 @@ impl NativeChatView {
         }
         if self.board.dock_modal.as_deref() != Some(key) {
             self.board.dock_modal_for_agents = false;
+            self.board
+                .dock_modal_scroll
+                .set_offset(gpui::point(px(0.0), px(0.0)));
+            self.board.dock_modal_restore_scroll_y.set(None);
         }
         self.board.dock_modal = Some(key.to_owned());
         self.board.dock_modal_replied = self
@@ -1317,12 +1395,45 @@ impl NativeChatView {
         // Seen, a divider and Reply, or a couple of answers: never wrapped.
         let wraps = buttons.len() > 4;
         let mut frame = CardFrame::new("dock-ask-content", title, band, head)
+            .track_scroll(self.board.dock_modal_scroll.clone())
             .on_text_menu(cx.listener(Self::panel_text_menu))
             .foot(lead, buttons, wraps);
         if has_body {
             frame = frame.body(column);
         }
-        Some(frame.draw(Some(measured), p).into_any_element())
+        let restore_scroll = {
+            let handle = self.board.dock_modal_scroll.clone();
+            let pending = self.board.dock_modal_restore_scroll_y.clone();
+            let chat = cx.weak_entity();
+            gpui::canvas(
+                move |_, _, cx| {
+                    if let Some(target) = pending.get() {
+                        let max_y = f32::from(handle.max_offset().y);
+                        if max_y > 0.5 {
+                            pending.set(None);
+                            let current_y = (-f32::from(handle.offset().y)).max(0.0);
+                            if current_y < 1.0 {
+                                let y = target.min(max_y).max(0.0);
+                                handle.set_offset(gpui::point(px(0.0), px(-y)));
+                                let chat = chat.clone();
+                                cx.defer(move |cx| {
+                                    let _ = chat.update(cx, |_, cx| cx.notify());
+                                });
+                            }
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_0()
+        };
+        Some(
+            frame
+                .draw(Some(measured), p)
+                .child(restore_scroll)
+                .into_any_element(),
+        )
     }
 
     /// Quiet neutral availability pill on a Done status card (Q1088 `plain-pill`), cut with an
