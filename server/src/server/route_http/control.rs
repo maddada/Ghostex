@@ -149,6 +149,14 @@ pub(super) async fn route_control_http(
                 request_id,
             )
         }
+        super::read_setting::READ_SETTING_ENDPOINT => {
+            super::read_setting::handle_read_setting_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+        }
         "/api/recordClientEvent" => {
             handle_record_client_event_http(&caller, endpoint.path, request_id, &body_json)
         }

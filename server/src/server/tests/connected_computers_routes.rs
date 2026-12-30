@@ -2396,3 +2396,191 @@ async fn private_pair_participant() {
         std::io::stdout().flush().unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_read_setting_version_and_coordinator_list_cross_relay_and_respect_access() {
+    let _serial = crate::connected_computers::tests::serial();
+    crate::connected_computers::tests::reset();
+    let (_remote_dir, remote) = temp_state("S5r");
+    let (_local_dir, local) = temp_state("S6l");
+
+    // Write distinct settings on each computer so we prove the relay answers for S5r, never S6l.
+    let remote_settings = crate::shared_settings_file::shared_settings_path(&remote.paths);
+    std::fs::create_dir_all(remote_settings.parent().unwrap()).unwrap();
+    std::fs::write(
+        &remote_settings,
+        r#"{"coordinatorUseV2":true,"agentSignIns":{"claude":"secret"},"downloadProxyUrl":"http://user:pw@proxy:8080"}"#,
+    )
+    .unwrap();
+    let local_settings = crate::shared_settings_file::shared_settings_path(&local.paths);
+    std::fs::create_dir_all(local_settings.parent().unwrap()).unwrap();
+    std::fs::write(&local_settings, r#"{"coordinatorUseV2":false}"#).unwrap();
+
+    // Seed one coordinator on the remote computer only.
+    {
+        let db = open_gxserver_database(&remote.paths).unwrap();
+        let repository = DomainRepository::new(&db, remote.metadata.server_id.as_str());
+        let folder = _remote_dir.path().join("remote-proj");
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = repository
+            .create_project(
+                json!({ "name": "RemoteProj", "path": folder })
+                    .as_object()
+                    .unwrap(),
+            )
+            .unwrap();
+        let project_id = project["projectId"].as_str().unwrap().to_string();
+        let session = repository
+            .create_session(
+                json!({
+                    "projectId": project_id,
+                    "kind": "agent",
+                    "agentId": "codex",
+                    "title": "Remote Coord",
+                    "lifecycleState": "running",
+                    "providerState": { "lifecycleState": "exists" },
+                })
+                .as_object()
+                .unwrap(),
+                false,
+            )
+            .unwrap();
+        let session_id = session["sessionId"].as_str().unwrap();
+        crate::coordinators::insert_coordinator(&db, &project_id, session_id, "Ship", "").unwrap();
+    }
+
+    let remote_url = serve(remote.clone()).await;
+    let peer_token = grant(&remote, "S6l", true, false)
+        .await
+        .expect("peer token");
+    register(
+        &local,
+        json!({
+            "serverId": "S5r",
+            "name": "RemoteBox",
+            "baseUrl": remote_url,
+            "token": peer_token,
+            "agentAccess": true,
+        }),
+    )
+    .await;
+
+    // 1. Version (/api/health/server) crosses the relay and identifies S5r.
+    let health = route_http(
+        local.clone(),
+        request(
+            Method::GET,
+            "/api/computers/S5r/relay/api/health/server",
+            &local.auth_token,
+            None,
+        ),
+        "health".into(),
+    )
+    .await;
+    assert_eq!(health.response.status(), StatusCode::OK);
+    let health_body = response_json(health.response).await;
+    assert_eq!(health_body["serverId"], json!("S5r"));
+    assert_eq!(health_body["version"], json!(remote.version));
+
+    // 2. /api/readSetting returns S5r's value (true), never S6l's (false), and names S5r.
+    let (status, body) = post(
+        &local,
+        "/api/computers/S5r/relay/api/readSetting",
+        &local.auth_token,
+        json!({ "key": "coordinatorUseV2" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["key"], json!("coordinatorUseV2"));
+    assert_eq!(body["result"]["value"], json!(true));
+    assert_eq!(body["result"]["source"], json!("file"));
+    assert_eq!(body["result"]["computer"]["serverId"], json!("S5r"));
+
+    // 3. Secrets, sign-ins, and sensitive keys are refused (403) across the relay.
+    for blocked in [
+        "agentSignIns",
+        "downloadProxyUrl",
+        "remoteMachines",
+        "chatStatusLineCommand",
+    ] {
+        let (status, body) = post(
+            &local,
+            "/api/computers/S5r/relay/api/readSetting",
+            &local.auth_token,
+            json!({ "key": blocked }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}: {body}");
+    }
+
+    // 4. Unknown setting key is refused (400).
+    let (status, body) = post(
+        &local,
+        "/api/computers/S5r/relay/api/readSetting",
+        &local.auth_token,
+        json!({ "key": "noSuchSettingKey" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 5. /api/listCoordinators crosses the relay and returns S5r's coordinator.
+    let (status, body) = post(
+        &local,
+        "/api/computers/S5r/relay/api/listCoordinators",
+        &local.auth_token,
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let coords = body["result"]["coordinators"].as_array().unwrap();
+    assert_eq!(coords.len(), 1);
+    assert_eq!(coords[0]["title"], json!("Remote Coord"));
+
+    // 6. Settings writes are still refused over the relay.
+    let (status, body) = post(
+        &local,
+        "/api/computers/S5r/relay/api/dispatchRendererCommand",
+        &local.auth_token,
+        json!({ "action": "updateSettingsPatch", "payload": { "patch": { "coordinatorUseV2": false } } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    // 7. Turning Agent access off on S5r blocks all three reads.
+    register(
+        &local,
+        json!({
+            "serverId": "S5r",
+            "name": "RemoteBox",
+            "baseUrl": remote_url,
+            "token": peer_token,
+            "agentAccess": false,
+        }),
+    )
+    .await;
+    let health_off = route_http(
+        local.clone(),
+        request(
+            Method::GET,
+            "/api/computers/S5r/relay/api/health/server",
+            &local.auth_token,
+            None,
+        ),
+        "health-off".into(),
+    )
+    .await;
+    assert_eq!(health_off.response.status(), StatusCode::FORBIDDEN);
+    for path in [
+        "/api/computers/S5r/relay/api/readSetting",
+        "/api/computers/S5r/relay/api/listCoordinators",
+    ] {
+        let (status, body) = post(
+            &local,
+            path,
+            &local.auth_token,
+            json!({ "key": "coordinatorUseV2" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+    }
+}

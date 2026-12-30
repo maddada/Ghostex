@@ -634,7 +634,7 @@ pub fn settings_usage() -> String {
 
 Usage:
   gx settings list [--json] [--writable] [--tab <id>]
-  gx settings get <key> [--json]
+  gx settings get <key> [--computer <name>] [--json]
   gx settings set <key> <value> [--json]
   gx settings reset <key> [--json]
   gx settings open [<key>] [--tab <id>] [--json]
@@ -650,6 +650,9 @@ Usage:
 Keys:
   Keys are the camelCase settings keys from the built-in catalog (ghostex guide
   settings). list prints every key with its current value; get explains one.
+  `get --computer <name>` reads a non-secret setting from a connected computer
+  (Agent access on; secrets, sign-ins and account/remote keys are never shown).
+  All other settings commands only run on this computer and refuse `--computer`.
 
 Values:
   boolean   true or false (also on/off, yes/no)

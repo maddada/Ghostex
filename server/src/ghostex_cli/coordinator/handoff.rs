@@ -36,8 +36,8 @@ pub(super) fn run(parsed: &ParsedArgs) -> CliResult<()> {
         return Ok(());
     }
     let mut flags = server_flags(&parsed.flags);
-    if let Some(computer) = parsed.flags.text("computer") {
-        flags.insert_text("computer", &computer);
+    if let Some(computer) = parsed.flags.string_value("computer") {
+        flags.insert_text("computer", computer);
     }
     if matches!(sub, "preview" | "prepare" | "status") {
         if let Some(reference) = parsed.rest.get(1) {

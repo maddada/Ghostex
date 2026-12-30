@@ -188,11 +188,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         None
     };
     let skip_gate = shipped_page || skip_reason.is_some();
-    let computer = parsed
-        .flags
-        .text("computer")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty() && value != "true");
+    let computer = super::computers::explicit_computer_arg(args)?;
     // A page made of parts can be published from its list (visual_page_build.rs).
     let built = match &computer {
         None => super::visual_page_build::page_of_spec(file)?,

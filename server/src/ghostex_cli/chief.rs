@@ -58,7 +58,14 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         print!("{HELP}");
         return Ok(());
     }
-    let parsed = parse_args(&args[1..]);
+    let sub = args[0].as_str();
+    let rest = &args[1..];
+    if !matches!(sub, "status" | "guide" | "send") {
+        super::computers::refuse_other_computer(rest, &format!("ghostex chief {sub}"))?;
+    } else {
+        super::computers::explicit_computer_arg(rest)?;
+    }
+    let parsed = parse_args(rest);
     let flags = target_flags(&parsed.flags);
     let json_output = parsed.flags.truthy("json");
     match args[0].as_str() {

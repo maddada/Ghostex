@@ -254,6 +254,8 @@ mod session_repair_gate;
 pub mod session_state_sync;
 mod shared_settings_watch;
 pub(crate) use shared_settings_watch::subscribe_shared_settings_changes;
+mod read_setting;
+pub use read_setting::READ_SETTING_ENDPOINT;
 mod shutdown_bounds;
 mod side_chat_http;
 mod sidebar_spaces_switch;

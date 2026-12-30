@@ -28,6 +28,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // `ghostex agents send --main-coordinator --computer <name>` finds that computer's main
     // coordinator of a project here (coordinators/main_coordinator.rs); ids, titles and goals.
     "/api/listCoordinators",
+    // `ghostex settings get <key> --computer <name>` reads one non-secret catalogued setting
+    // (server/read_setting.rs); secrets, sign-ins, account/remote and internal keys are refused.
+    crate::server::READ_SETTING_ENDPOINT,
     // `ghostex coordinator resolve <coordinator there>` asks first which of its threads are
     // running, since closing it stops them (GitHub #1554); ids, titles and states.
     "/api/readCoordinatorRunningThreads",
