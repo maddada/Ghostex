@@ -1038,6 +1038,10 @@ async fn route_http_unboxed(
     {
         return crate::connected_computers::peer_refusal("forbidden", refusal.into(), request_id);
     }
+    // A coordinator on its way to another computer isn't changed here any more.
+    if let Some(error) = crate::coordinator_move::refused(&state, &endpoint.path, &body_json) {
+        return domain_error_response(endpoint.path, request_id, error);
+    }
     // Route capabilities and the owner's signed approval for sensitive actions (#495).
     if let Some(response) =
         super::super::security_gates::gate(&state, &caller, &endpoint.path, &request_id, &body_json)

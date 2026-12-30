@@ -927,6 +927,9 @@ impl<'a> SidebarMenus<'a> {
                     .key
                     .as_ref()
                     .is_some_and(|key| self.coordinators_with_inactive_threads.contains(key)),
+            has_other_computers: self.inputs.host.machines.iter().any(|tab| {
+                tab.machine_id != crate::LOCAL_MACHINE_ID && tab.fed && !tab.this_computer
+            }),
             now_ms: self.now_ms,
             group_moves,
         }

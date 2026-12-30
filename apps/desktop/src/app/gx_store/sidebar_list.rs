@@ -687,6 +687,7 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_list.dirty = false;
             cx.notify();
         }
+        self.refresh_move_coordinator(cx);
         self.gx_store_book_sidebar_deadline(cx);
         // Everything the session changed while this app was not the writer is still owed, so a
         // state restored mid-run writes it rather than waiting for the next click.

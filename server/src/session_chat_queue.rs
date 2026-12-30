@@ -2463,7 +2463,7 @@ fn remove_prompt(
 /// Pauses or resumes one row. Pausing moves it to the very bottom; resuming puts it back in line
 /// at the bottom of the rows that are not paused, ahead of any still paused. A row going to the
 /// agent right now can't be paused.
-fn set_prompt_paused(
+pub(crate) fn set_prompt_paused(
     db: &Connection,
     project_id: &str,
     session_id: &str,
@@ -2645,7 +2645,7 @@ omitted keep their relative order AFTER the listed ones. That is what stops a
 stale client from dropping a row queued from another device mid-drag — the
 missing row is appended rather than deleted.
 */
-fn reorder_queue(
+pub(crate) fn reorder_queue(
     db: &Connection,
     project_id: &str,
     session_id: &str,
@@ -2698,6 +2698,18 @@ fn reorder_queue(
         }
         Ok(())
     })
+}
+
+/// Puts the unsent text of a chat that came from another computer into its box, in the caller's
+/// transaction.
+pub(crate) fn put_moved_draft(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    content: &str,
+) -> Result<(), DomainStateError> {
+    let client_id = crate::session_chat_draft_versions::MOVED_DRAFT_CLIENT_ID;
+    set_draft(db, project_id, session_id, content, client_id).map(|_| ())
 }
 
 fn set_draft(
@@ -3182,7 +3194,7 @@ pub(crate) fn hold_queued_prompt_for_wake(
     })
 }
 
-fn fail_prompt(
+pub(crate) fn fail_prompt(
     db: &Connection,
     project_id: &str,
     session_id: &str,
