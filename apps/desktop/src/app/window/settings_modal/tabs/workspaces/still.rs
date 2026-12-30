@@ -662,7 +662,7 @@ mod tests {
         assert_eq!(heights(&first_visit, window), real);
     }
 
-    /// Each read the page makes, and nothing more, answered with `answers`.
+    /// Each read the page makes but for the accounts, and nothing more, answered with `answers`.
     fn read_for_the_shape(answers: impl Fn(&str, &str) -> Option<Value>) -> Vec<shape::Answered> {
         let mut answered = Vec::new();
         while let Some((path, params)) = shape::next_read(&answered) {
@@ -670,6 +670,44 @@ mod tests {
             answered.push((path, params, answer));
         }
         answered
+    }
+
+    fn read_accounts_for_the_shape(accounts: Value) -> Vec<shape::Answered> {
+        let mut answered = Vec::new();
+        while let Some((path, params)) = shape::next_accounts_read(&answered) {
+            // The page's own read starts programs when the accounts weren't read yet.
+            assert_ne!(path, "/api/agentAccounts");
+            let answer = match path {
+                "/api/readWorkspaces" => workspaces(),
+                _ => accounts.clone(),
+            };
+            answered.push((path, params, Some(answer)));
+        }
+        answered
+    }
+
+    #[test]
+    fn every_agents_accounts_are_counted_but_not_the_paused_ones() {
+        let account = |id: &str, provider: &str, paused: bool| {
+            json!({
+                "id": id, "provider": provider, "registered": true, "userDisabled": paused,
+                "claudeAiConnectors": { "detected": id == "ada" },
+            })
+        };
+        let accounts = json!({ "accounts": [
+            account("ada", "claude", false),
+            account("bob", "claude", false),
+            account("cy", "codex", true),
+            account("gil", "grok", false),
+            account("hal", "grok", false),
+        ] });
+        let rows = shape::accounts_shape(&read_accounts_for_the_shape(accounts));
+        let of = |list: &str| rows.iter().find(|(name, _)| name == list).unwrap().1;
+        assert_eq!(of("workspaces/0/claude"), 2);
+        assert_eq!(of("workspaces/0/unseen"), 1);
+        assert_eq!((of("workspaces/0/codex"), of("workspaces/0/grok")), (0, 2));
+        assert_eq!(of(shape::ACCOUNTS), 2);
+        assert!(shape::accounts_shape(&[]).is_empty());
     }
 
     #[gpui::test]
@@ -684,8 +722,12 @@ mod tests {
         heights(&page, window);
 
         let answered = read_for_the_shape(|path, id| Some(full_page(path, id)));
-        assert_eq!(answered.len(), 9);
-        let shape = shape::shape(&answered);
+        assert_eq!(answered.len(), 8);
+        let mut shape = shape::shape(&answered);
+        let accounts = read_accounts_for_the_shape(full_page("/api/agentAccounts", ""));
+        shape.extend(shape::accounts_shape(&accounts));
+        // The page itself keeps no such count.
+        shape.retain(|(list, _)| list != shape::ACCOUNTS);
         store.read_with(window, |store, _| {
             for (list, rows) in &shape {
                 assert_eq!(store.skeleton_rows(list, 99), *rows, "{list}");

@@ -1,19 +1,22 @@
 //! How many rows Settings > Workspaces has, by its answers alone: for the first visit ever, whose
 //! skeletons would else be a guess. It gives the numbers that the drawn page remembers itself
 //! ([`WorkspacesTab::remember`] in coming.rs), and nothing else of an answer.
-use super::claude_accounts::{AccountsOf, parse_accounts};
+use super::super::accounts;
+use super::claude_accounts::{AccountsOf, WorkspaceAccountInfo, parse_accounts};
 use super::coming::{list_of, unseen_among};
 use super::*;
 
 /// One of the page's reads: its path, its parameters and its answer, `None` when it failed.
 pub(crate) type Answered = (&'static str, Value, Option<Value>);
 
-const FOR_ALL: [&str; 4] = [
+const FOR_ALL: [&str; 3] = [
     "/api/readWorkspaces",
     "/api/readWorkModeStatus",
-    "/api/agentAccounts",
     "/api/readWorkspaceInstructions",
 ];
+/// Stands in the remembered counts once the accounts were counted, for how many workspaces: one
+/// that is on another computer has no accounts here.
+pub(crate) const ACCOUNTS: &str = "workspaces/accounts";
 const TRACKER: &str = "/api/readWorkTracker";
 const TEAM: &str = "/api/readTeamSyncStatus";
 const STEPS: &str = "/api/readTeamFlow";
@@ -30,11 +33,10 @@ fn workspaces_of(answered: &[Answered]) -> Vec<Value> {
     ordered(answer.and_then(|answer| answer.get("sidebarWorkspaces")))
 }
 
-/// The page's next read after those that ended, the same ones as when it opens; `None` when there
-/// is no other.
+/// The page's next read after those that ended, the same ones as when it opens but for the accounts
+/// ([`next_accounts_read`]); `None` when there is no other.
 pub(crate) fn next_read(answered: &[Answered]) -> Option<(&'static str, Value)> {
     let mut reads: Vec<(&str, Value)> = FOR_ALL.map(|path| (path, json!({}))).into();
-    reads[2].1 = json!({ "operation": "list", "cachedOnly": true });
     for workspace in workspaces_of(answered) {
         let id = text(&workspace, "workspaceId");
         reads.push((TRACKER, json!({ "workspaceId": id })));
@@ -78,17 +80,7 @@ pub(crate) fn shape(answered: &[Answered]) -> Vec<(String, usize)> {
         }
         // What only the workspace's own computer has isn't on the page of another.
         let here = text(workspace, "homeMachineId").trim().is_empty();
-        if let Some(accounts) = answer(answered, FOR_ALL[2], "").filter(|_| here) {
-            let mut claude = parse_accounts(accounts, AccountsOf::Claude);
-            let mut codex = parse_accounts(accounts, AccountsOf::Codex);
-            let pinned = AccountsOf::Claude.selected(workspace);
-            has("unseen", unseen_among(&claude, &pinned));
-            claude.retain(|account| !account.user_disabled);
-            codex.retain(|account| !account.user_disabled);
-            has("claude", claude.len());
-            has("codex", codex.len());
-        }
-        let file = answer(answered, FOR_ALL[3], "").filter(|_| here);
+        let file = answer(answered, FOR_ALL[2], "").filter(|_| here);
         if let Some(file) = file.and_then(|files| files.get("workspaces")?.get(&id)) {
             has("lines", lines_of(file, "content", instructions::LINES));
         }
@@ -114,6 +106,49 @@ pub(crate) fn shape(answered: &[Answered]) -> Vec<(String, usize)> {
             has("team-lines", lines_of(flow, "instructions", lines));
         }
     }
+    rows
+}
+
+/// The reads that say how many accounts each workspace shows. The page's own read of them starts
+/// Claude Swap and Codex Swap when they weren't read yet; this one waits until they were, so it is
+/// asked apart from the others.
+pub(crate) fn next_accounts_read(answered: &[Answered]) -> Option<(&'static str, Value)> {
+    let reads = [
+        (FOR_ALL[0], json!({})),
+        (accounts::SHAPE, json!({ "forWorkspaces": true })),
+    ];
+    reads.into_iter().nth(answered.len())
+}
+
+/// The rows [`WorkspacesTab::remember_accounts`] keeps, by the answers of [`next_accounts_read`],
+/// and [`ACCOUNTS`].
+pub(crate) fn accounts_shape(answered: &[Answered]) -> Vec<(String, usize)> {
+    let Some(accounts) = answer(answered, accounts::SHAPE, "") else {
+        return Vec::new();
+    };
+    let of = |of| parse_accounts(accounts, of);
+    let claude = of(AccountsOf::Claude);
+    let shown = |accounts: &[WorkspaceAccountInfo]| {
+        let shown = accounts.iter().filter(|account| !account.user_disabled);
+        shown.count()
+    };
+    let (codex, grok) = (shown(&of(AccountsOf::Codex)), shown(&of(AccountsOf::Grok)));
+    let mut rows = Vec::new();
+    let mut counted = 0;
+    for (at, workspace) in workspaces_of(answered).iter().enumerate() {
+        if !text(workspace, "homeMachineId").trim().is_empty() {
+            continue;
+        }
+        let unseen = unseen_among(&claude, &AccountsOf::Claude.selected(workspace));
+        rows.extend([
+            (list_of(at, "unseen"), unseen),
+            (list_of(at, "claude"), shown(&claude)),
+            (list_of(at, "codex"), codex),
+            (list_of(at, "grok"), grok),
+        ]);
+        counted += 1;
+    }
+    rows.push((ACCOUNTS.to_string(), counted));
     rows
 }
 

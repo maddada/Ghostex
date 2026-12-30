@@ -3,10 +3,15 @@
 //! start Claude Swap and Codex Swap, read usage at every service and ask the user's other computers;
 //! this one counts what is saved and what gxserver has read already. Its answer has the form of
 //! `list`, so the page counts both the same way, but says nothing of whose accounts they are.
-use super::{endpoint::account_id, hub, long_token, model::*, store, usage_only};
+//! Settings > Workspaces asks it too (`forWorkspaces`), for the accounts alone.
+use super::{
+    claude_connectors::read_account_claude_ai_connectors, endpoint::account_id, hub, long_token,
+    model::*, store, usage_only,
+};
 use crate::domain::DomainStateError;
 use crate::server::AppState;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub(crate) const ENDPOINT: &str = "/api/readAccountShape";
@@ -16,11 +21,19 @@ const LONGEST: Duration = Duration::from_secs(25);
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// The shape, once the accounts were read by whoever needs them. It never has them read itself.
-pub(crate) async fn read(state: &AppState) -> Result<Value, DomainStateError> {
+pub(crate) async fn read(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
     let started = Instant::now();
+    let for_workspaces = params.get("forWorkspaces").and_then(Value::as_bool) == Some(true);
     loop {
         let blocking = state.clone();
-        let shape = tokio::task::spawn_blocking(move || known(&blocking)).await;
+        let shape = tokio::task::spawn_blocking(move || match for_workspaces {
+            true => known_for_workspaces(&blocking),
+            false => known(&blocking),
+        })
+        .await;
         let shape = shape.map_err(|_| {
             DomainStateError::corrupt_state("Counting the accounts stopped unexpectedly.")
         })?;
@@ -66,6 +79,41 @@ fn known(state: &AppState) -> Result<Option<Value>, DomainStateError> {
         shape["cliproxyHubs"] = hubs.collect();
     }
     Ok(Some(shape))
+}
+
+/// The saved accounts with what a workspace's card counts beside their number: which of them it
+/// picked, so their ids, and whether a Claude account's claude.ai connectors were ever seen.
+fn known_for_workspaces(state: &AppState) -> Result<Option<Value>, DomainStateError> {
+    // As in `list`: with Don't allow no account shows on that page.
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return Ok(Some(json!({ "accounts": [] })));
+    }
+    let snapshot = state.accounts.snapshot();
+    if snapshot.fetched_at.is_none() {
+        return Ok(None);
+    }
+    let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+    let registry = store::read(&db)?;
+    let accounts = states_for_workspaces(&registry, &snapshot, &state.paths.home_dir);
+    Ok(Some(json!({ "accounts": accounts })))
+}
+
+fn states_for_workspaces(registry: &Registry, snapshot: &Snapshot, home: &Path) -> Vec<Value> {
+    let mut states = states(registry, snapshot);
+    for (state, saved) in states.iter_mut().zip(&registry.accounts) {
+        state["id"] = json!(saved.id);
+        if saved.provider != Provider::Claude {
+            continue;
+        }
+        let mut found = snapshot.accounts.iter();
+        let (selector, identity) = match found.find(|found| account_id(found) == saved.id) {
+            Some(found) => (&found.selector, &found.identity),
+            None => (&saved.selector, &saved.identity),
+        };
+        let seen = read_account_claude_ai_connectors(home, selector, identity).detected;
+        state["claudeAiConnectors"] = json!({ "detected": seen });
+    }
+    states
 }
 
 /// The saved accounts, each with the status `state_value` (endpoint_state.rs) gives it.
@@ -117,13 +165,14 @@ mod tests {
 
     #[test]
     fn the_states_of_the_saved_accounts_name_nobody() {
-        let accounts = vec![
+        let mut accounts = vec![
             found(Provider::Claude, "mara", "ready"),
             found(Provider::Claude, "team", "token_expired"),
             found(Provider::Codex, "paused", "ready"),
             found(Provider::Codex, "gone", "ready"),
             found(Provider::Codex, "unsaved", "ready"),
         ];
+        accounts[0].identity = "mara@example.com:org-identity".into();
         let mut registry = Registry::default();
         registry.accounts = accounts[..4].iter().map(new_saved_account).collect();
         registry.accounts[1].sign_in_ignored = true;
@@ -147,5 +196,25 @@ mod tests {
             assert!(!sent.contains(private), "{private} is sent");
         }
         assert!(!sent.contains(&registry.accounts[0].id));
+
+        // Workspaces gets the ids it has picks of, and nothing else that names somebody.
+        let home = tempfile::tempdir().unwrap();
+        let profile = json!({
+            "oauthAccount": {
+                "emailAddress": "mara@example.com",
+                "organizationUuid": "org-identity",
+            },
+            "claudeAiMcpEverConnected": ["claude.ai Slack"],
+        });
+        std::fs::write(home.path().join(".claude.json"), profile.to_string()).unwrap();
+        let states = states_for_workspaces(&registry, &snapshot, home.path());
+        let ids = registry.accounts.iter().map(|saved| json!(saved.id));
+        assert!(states.iter().map(|state| state["id"].clone()).eq(ids));
+        let seen = |at: usize| states[at]["claudeAiConnectors"]["detected"].as_bool();
+        assert_eq!((seen(0), seen(1), seen(2)), (Some(true), Some(false), None));
+        let sent = json!(states).to_string();
+        for private in ["mara", "team", "example.com", "-identity"] {
+            assert!(!sent.contains(private), "{private} is sent to Workspaces");
+        }
     }
 }

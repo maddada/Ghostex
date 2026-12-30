@@ -183,7 +183,17 @@ pub(crate) const FIRST_READS: &[FirstRead] = &[
             }
         },
     },
-    // Its answer waits for the first reading after gxserver's start: last, so nobody waits for it.
+    // These answers wait for the first reading after gxserver's start: last, so nobody waits for them.
+    FirstRead {
+        page: SettingsTabId::Workspaces,
+        lists: &[workspaces::shape::ACCOUNTS],
+        services: false,
+        next: workspaces::shape::next_accounts_read,
+        shape: |_, answered| FirstShape {
+            rows: workspaces::shape::accounts_shape(answered),
+            services_on: None,
+        },
+    },
     FirstRead {
         page: SettingsTabId::Accounts,
         lists: accounts::LISTS,

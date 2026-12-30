@@ -22,7 +22,6 @@ use super::computers::device_icon;
 use super::data::{Account, AccountsState};
 use super::hub_wizard::step_label;
 use super::long_token::day;
-use super::to_come::NO_CARD;
 use super::widgets::{account_badge, account_text};
 use super::year_state::{KEEP_NONE, Step, is_ready, year_card, year_use};
 use super::{AccountsTab, Pane};
@@ -340,17 +339,16 @@ impl AccountsTab {
         settings_section(p, "", None, None, vec![row]).map(IntoElement::into_any_element)
     }
 
-    /// Which card [`Self::render_year_card`] draws by the last answer.
-    pub(super) fn year_card_now(&self, data: &AccountsState) -> usize {
-        let Some(answer) = &self.year.answer else {
-            return NO_CARD;
-        };
+    /// Which card [`Self::render_year_card`] draws by the last answer; `None` without one.
+    pub(super) fn year_card_now(&self, data: &AccountsState) -> Option<usize> {
+        let answer = self.year.answer.as_ref()?;
         let accounts = self.year_accounts(data);
         let states = accounts
             .iter()
             .map(|account| self.year.state(&account.id()));
         let states: Vec<YearAccountState> = states.collect();
-        year_card(answer.current.is_some(), answer.hidden, &states)
+        let started = answer.current.is_some();
+        Some(year_card(started, answer.hidden, &states))
     }
 
     /// The card above the Claude accounts before its answer, in the size of the one it was the last

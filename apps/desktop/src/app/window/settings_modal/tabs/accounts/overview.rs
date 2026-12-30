@@ -231,8 +231,7 @@ impl AccountsTab {
         let card = self.render_year_card(p, data, cx).filter(|_| read);
         let waits = !read || self.waits_for_year();
         let expected = card.is_some() || (waits && last != NO_CARD);
-        if !waits {
-            let now = self.year_card_now(data);
+        if let Some(now) = self.year_card_now(data).filter(|_| !waits) {
             let store = self.store.clone();
             store.update(cx, |store, cx| store.remember_rows(YEAR_CARD, now, cx));
         }
