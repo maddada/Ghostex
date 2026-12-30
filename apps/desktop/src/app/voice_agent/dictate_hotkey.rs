@@ -362,10 +362,8 @@ mod mac {
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    if let Some(writer) = writer {
-                        let _ = writer.join();
-                    }
-                    let _ = reader.join();
+                    drop(writer);
+                    drop(reader);
                     return None;
                 }
             }

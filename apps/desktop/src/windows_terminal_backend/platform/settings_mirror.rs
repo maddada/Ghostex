@@ -86,14 +86,18 @@ static QUEUE: Mutex<MirrorQueue> = Mutex::new(MirrorQueue {
     pending: false,
 });
 
-struct MirrorRunningGuard;
+struct MirrorRunningGuard {
+    active: bool,
+}
 
 impl Drop for MirrorRunningGuard {
     fn drop(&mut self) {
-        QUEUE
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .running = false;
+        if self.active {
+            QUEUE
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .running = false;
+        }
     }
 }
 
@@ -111,11 +115,13 @@ pub(crate) fn settings_file_saved() {
     let spawned = std::thread::Builder::new()
         .name("ghostex-wsl-settings-mirror".to_string())
         .spawn(|| {
-            let _running_guard = MirrorRunningGuard;
+            let mut running_guard = MirrorRunningGuard { active: true };
             loop {
                 {
                     let mut queue = QUEUE.lock().unwrap_or_else(|error| error.into_inner());
                     if !queue.pending {
+                        queue.running = false;
+                        running_guard.active = false;
                         return;
                     }
                     queue.pending = false;

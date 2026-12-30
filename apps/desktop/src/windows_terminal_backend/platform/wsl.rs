@@ -96,42 +96,38 @@ pub(super) fn run_command_with_timeout(
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                if let Some(writer) = writer {
-                    let _ = writer.join();
-                }
-                if let Some(reader) = stdout_reader {
-                    let _ = reader.join();
-                }
-                if let Some(reader) = stderr_reader {
-                    let _ = reader.join();
-                }
+                // Detach pipe threads on timeout: a descendant or WSL bridge process that
+                // inherited a pipe handle would otherwise block `.join()` indefinitely.
+                drop(writer);
+                drop(stdout_reader);
+                drop(stderr_reader);
                 return Err(timeout_message.to_string());
             }
             Err(error) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                if let Some(writer) = writer {
-                    let _ = writer.join();
-                }
-                if let Some(reader) = stdout_reader {
-                    let _ = reader.join();
-                }
-                if let Some(reader) = stderr_reader {
-                    let _ = reader.join();
-                }
+                drop(writer);
+                drop(stdout_reader);
+                drop(stderr_reader);
                 return Err(format!("{spawn_error_prefix}: {error}"));
             }
         }
     };
-    if let Some(writer) = writer {
-        let _ = writer.join();
-    }
+    let write_result = writer.map(|writer| match writer.join() {
+        Ok(result) => result,
+        Err(_) => Err(std::io::Error::other("stdin writer thread panicked")),
+    });
     let stdout = stdout_reader
         .and_then(|reader| reader.join().ok())
         .unwrap_or_default();
     let stderr = stderr_reader
         .and_then(|reader| reader.join().ok())
         .unwrap_or_default();
+    if status.success() {
+        if let Some(Err(error)) = write_result {
+            return Err(format!("{spawn_error_prefix}: {error}"));
+        }
+    }
     Ok(Output {
         status,
         stdout,
