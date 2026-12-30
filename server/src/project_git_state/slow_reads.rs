@@ -4,11 +4,15 @@
 //! User (Q4013, GitHub #3524, a repository with about 180,000 files where one `git status` costs
 //! about a second of processor time): slow projects wait longer. While an agent works, its files
 //! change all the time, so every poll of the sidebar and the Git button read the whole repository
-//! again. A poll (`paced: true`) whose Git took [`SLOW`] or longer now rests [`REST_PER_READ`]
-//! times that, at most [`MAX_REST`]. Everything else asks right away, and so does a poll once a
-//! turn ended, a Git action ran, or HEAD moved (a commit or a switch in a terminal).
+//! again. A poll (`paced: true`) whose Git took [`SLOW`] or longer now gets that answer again for
+//! [`REST`]. Everything else asks right away, and so does a poll once a turn ended, a Git action
+//! ran, or HEAD moved (a commit or a switch in a terminal).
+//!
+//! No poll goes back to older numbers than the app already had: a read that is not a poll ends
+//! every rest of its folder, also one a poll still running would start, and the sidebar takes its
+//! numbers out of the full state while that rests.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
@@ -19,10 +23,20 @@ use crate::session_git_status::git_stamp::{self, HeadInfo};
 
 /// Git that answers sooner than this is asked on every poll, as before.
 const SLOW: Duration = Duration::from_millis(250);
-/// How many times its own length a slow read rests.
-const REST_PER_READ: u32 = 240;
-/// The longest rest, so numbers never stay old for longer.
-const MAX_REST: Duration = Duration::from_secs(60);
+/// How long polls get a slow answer again, counted from the start of its read.
+const REST: Duration = Duration::from_secs(60);
+/// A folder nobody asked about for this long is forgotten. Longer than any read runs
+/// (`diff_stats_cache::MAX_GIT_READ_TIME`), so a read still finds what happened since it started.
+const FORGET_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// What a read answers with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Kind {
+    /// The full state (the Git button).
+    State,
+    /// A project header's numbers.
+    DiffStats { count_untracked: bool },
+}
 
 /// What ends a rest early, per repository: its invalidation generation and its HEAD.
 type Mark = Vec<(u64, Option<HeadInfo>)>;
@@ -32,17 +46,65 @@ struct Rest {
     mark: Mark,
     /// When the read started: what the answer knows is as old as that.
     read_at: Instant,
-    rest: Duration,
 }
 
-/// How long polls rest after a read that took `took`, or `None` when it was quick.
-fn rest_after(took: Duration) -> Option<Duration> {
-    (took >= SLOW).then(|| took.saturating_mul(REST_PER_READ).min(MAX_REST))
+impl Rest {
+    fn holds(&self, mark: &Mark) -> bool {
+        self.mark == *mark && self.read_at.elapsed() < REST
+    }
 }
 
-fn rests() -> &'static Mutex<HashMap<String, Rest>> {
-    static RESTS: OnceLock<Mutex<HashMap<String, Rest>>> = OnceLock::new();
-    RESTS.get_or_init(Default::default)
+struct Folder {
+    rests: HashMap<Kind, Rest>,
+    /// The last read that was not a poll. What was read before it is never given again.
+    asked_at: Option<Instant>,
+    used_at: Instant,
+}
+
+fn folders() -> &'static Mutex<HashMap<String, Folder>> {
+    static FOLDERS: OnceLock<Mutex<HashMap<String, Folder>>> = OnceLock::new();
+    FOLDERS.get_or_init(Default::default)
+}
+
+/// Runs `with` on what is known of `folder`.
+fn with_folder<T>(folder: &str, with: impl FnOnce(&mut Folder) -> T) -> Option<T> {
+    let mut folders = folders().lock().ok()?;
+    folders.retain(|_, known| known.used_at.elapsed() < FORGET_AFTER);
+    let known = folders.entry(folder.to_string()).or_insert_with(|| Folder {
+        rests: HashMap::new(),
+        asked_at: None,
+        used_at: Instant::now(),
+    });
+    known.used_at = Instant::now();
+    Some(with(known))
+}
+
+/// The header's numbers out of a full state, or `None` when they need a read of their own
+/// (`diffStats` is null, or lines of new files are to be counted).
+fn header_out_of(state: &Value, count_untracked: bool) -> Option<Value> {
+    let stats = state.get("diffStats").filter(|stats| !stats.is_null())?;
+    let changed = stats["additions"] != 0 || stats["deletions"] != 0;
+    (changed || !count_untracked).then(|| json!({ "diffStats": stats, "isRepo": true }))
+}
+
+/// The answer a poll of `kind` gets without asking Git.
+fn resting(known: &Folder, kind: Kind, mark: &Mark) -> Option<Value> {
+    let rest = |kind| {
+        known
+            .rests
+            .get(&kind)
+            .filter(|rest: &&Rest| rest.holds(mark))
+    };
+    let own = rest(kind).map(|rest| (rest.read_at, rest.answer.clone()));
+    let shared = match kind {
+        Kind::State => None,
+        Kind::DiffStats { count_untracked } => rest(Kind::State)
+            .and_then(|rest| Some((rest.read_at, header_out_of(&rest.answer, count_untracked)?))),
+    };
+    own.into_iter()
+        .chain(shared)
+        .max_by_key(|(read_at, _)| *read_at)
+        .map(|(_, answer)| answer)
 }
 
 pub(super) enum Paced {
@@ -54,16 +116,16 @@ pub(super) enum Paced {
 
 /// One read that may run Git, and how long that took.
 pub(super) struct PacedRead {
-    key: String,
+    folder: String,
+    kind: Kind,
     mark: Mark,
     ran: Mutex<Option<(Instant, Duration)>>,
 }
 
-/// Looks whether the poll `kind` of the project over `repos` (its folder first) rests. A read that
-/// is not a poll (`paced` false) ends the rest, so a later poll never answers with older numbers
-/// than it showed.
-pub(super) async fn look(kind: &str, repos: Vec<String>, paced: bool) -> Paced {
-    let key = format!("{}\n{kind}", repos.first().cloned().unwrap_or_default());
+/// Looks whether polls for `kind` rest in the project over `repos` (its folder first). A read that
+/// is not a poll (`paced` false) ends every rest of the folder.
+pub(super) async fn look(kind: Kind, repos: Vec<String>, paced: bool) -> Paced {
+    let folder = repos.first().cloned().unwrap_or_default();
     let mark = tokio::task::spawn_blocking(move || {
         repos
             .iter()
@@ -78,21 +140,23 @@ pub(super) async fn look(kind: &str, repos: Vec<String>, paced: bool) -> Paced {
     })
     .await
     .unwrap_or_default();
-    if let Ok(mut rests) = rests().lock() {
-        let resting = rests
-            .get(&key)
-            .filter(|rest| paced && rest.mark == mark && rest.read_at.elapsed() < rest.rest)
-            .map(|rest| rest.answer.clone());
-        match resting {
-            Some(answer) => return Paced::Resting(answer),
-            None => rests.remove(&key),
-        };
+    let answer = with_folder(&folder, |known| {
+        if paced {
+            return resting(known, kind, &mark);
+        }
+        known.rests.clear();
+        known.asked_at = Some(Instant::now());
+        None
+    });
+    match answer.flatten() {
+        Some(answer) => Paced::Resting(answer),
+        None => Paced::Ask(PacedRead {
+            folder,
+            kind,
+            mark,
+            ran: Mutex::new(None),
+        }),
     }
-    Paced::Ask(PacedRead {
-        key,
-        mark,
-        ran: Mutex::new(None),
-    })
 }
 
 impl PacedRead {
@@ -107,26 +171,32 @@ impl PacedRead {
         result
     }
 
-    /// Lets the project rest on `answer` when Git was slow to give it.
+    /// Lets polls rest on `answer` when Git was slow to give it, unless something newer was asked
+    /// for or read meanwhile.
     pub(super) fn keep(self, answer: &Value) {
         let Some((read_at, took)) = self.ran.into_inner().ok().flatten() else {
             return;
         };
-        let Some(rest) = rest_after(took) else {
+        if took < SLOW {
             return;
-        };
-        if let Ok(mut rests) = rests().lock() {
-            rests.retain(|_, rest| rest.read_at.elapsed() < rest.rest);
-            rests.insert(
-                self.key,
-                Rest {
-                    answer: answer.clone(),
-                    mark: self.mark,
-                    read_at,
-                    rest,
-                },
-            );
         }
+        with_folder(&self.folder, |known| {
+            let asked_since = known.asked_at.is_some_and(|asked_at| asked_at > read_at);
+            let newer_kept = known
+                .rests
+                .get(&self.kind)
+                .is_some_and(|rest| rest.read_at > read_at);
+            if !asked_since && !newer_kept {
+                known.rests.insert(
+                    self.kind,
+                    Rest {
+                        answer: answer.clone(),
+                        mark: self.mark,
+                        read_at,
+                    },
+                );
+            }
+        });
     }
 }
 
@@ -134,26 +204,74 @@ impl PacedRead {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_slow_reads_rest_and_never_past_a_minute() {
-        assert_eq!(rest_after(Duration::from_millis(249)), None);
-        assert_eq!(rest_after(SLOW), Some(Duration::from_secs(60)));
-        assert_eq!(rest_after(Duration::from_secs(9)), Some(MAX_REST));
+    const HEADER: Kind = Kind::DiffStats {
+        count_untracked: false,
+    };
+
+    fn state(additions: i64) -> Value {
+        json!({ "branch": "work", "diffStats": { "additions": additions, "deletions": 0 } })
+    }
+
+    async fn ask(folder: &str, kind: Kind, paced: bool) -> PacedRead {
+        match look(kind, vec![folder.to_string()], paced).await {
+            Paced::Ask(read) => read,
+            Paced::Resting(answer) => panic!("rests on {answer}"),
+        }
+    }
+
+    async fn rests_on(folder: &str, kind: Kind) -> Option<Value> {
+        match look(kind, vec![folder.to_string()], true).await {
+            Paced::Ask(_) => None,
+            Paced::Resting(answer) => Some(answer),
+        }
+    }
+
+    async fn read_slowly(read: PacedRead, answer: &Value) {
+        read.time(tokio::time::sleep(SLOW)).await;
+        read.keep(answer);
     }
 
     #[tokio::test]
-    async fn a_poll_rests_on_a_slow_answer_until_something_else_asks() {
-        let repos = || vec!["/nowhere/w1622-slow-reads".to_string()];
-        let slow = Value::from("slow");
-        let Paced::Ask(read) = look("test", repos(), true).await else {
-            panic!("nothing was read yet");
-        };
-        read.time(tokio::time::sleep(SLOW)).await;
-        read.keep(&slow);
-        assert!(
-            matches!(look("test", repos(), true).await, Paced::Resting(answer) if answer == slow)
-        );
-        assert!(matches!(look("test", repos(), false).await, Paced::Ask(_)));
-        assert!(matches!(look("test", repos(), true).await, Paced::Ask(_)));
+    async fn polls_rest_on_a_slow_answer_only() {
+        let folder = "/nowhere/w1622/slow-only";
+        let read = ask(folder, Kind::State, true).await;
+        read.time(async {}).await;
+        read.keep(&state(1));
+        assert_eq!(rests_on(folder, Kind::State).await, None);
+        read_slowly(ask(folder, Kind::State, true).await, &state(2)).await;
+        assert_eq!(rests_on(folder, Kind::State).await, Some(state(2)));
+    }
+
+    #[tokio::test]
+    async fn a_read_that_is_no_poll_ends_every_rest_of_the_folder() {
+        let folder = "/nowhere/w1622/every-kind";
+        let header = json!({ "diffStats": { "additions": 1, "deletions": 0 }, "isRepo": true });
+        read_slowly(ask(folder, HEADER, true).await, &header).await;
+        assert_eq!(rests_on(folder, HEADER).await, Some(header));
+        ask(folder, Kind::State, false).await;
+        assert_eq!(rests_on(folder, HEADER).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_poll_that_was_overtaken_keeps_nothing() {
+        let folder = "/nowhere/w1622/overtaken";
+        let poll = ask(folder, Kind::State, true).await;
+        poll.time(tokio::time::sleep(SLOW)).await;
+        // Quicker than `SLOW`, so it keeps nothing itself.
+        ask(folder, Kind::State, false).await.keep(&state(15));
+        poll.keep(&state(10));
+        assert_eq!(rests_on(folder, Kind::State).await, None);
+    }
+
+    #[tokio::test]
+    async fn the_header_takes_the_newer_full_state() {
+        let folder = "/nowhere/w1622/header";
+        let old = json!({ "diffStats": { "additions": 1, "deletions": 0 }, "isRepo": true });
+        read_slowly(ask(folder, HEADER, true).await, &old).await;
+        read_slowly(ask(folder, Kind::State, true).await, &state(7)).await;
+        let header = rests_on(folder, HEADER).await.expect("rests on the state");
+        assert_eq!(header["diffStats"]["additions"], 7);
+        assert_eq!(header_out_of(&json!({ "diffStats": null }), false), None);
+        assert_eq!(header_out_of(&state(0), true), None);
     }
 }

@@ -270,8 +270,8 @@ pub async fn read_project_git_state(
         .to_string();
     if flag("diffStatsOnly") {
         let count_untracked = flag("countUntrackedWhenClean");
-        let kind = format!("diffStats {count_untracked}");
-        let pace = match slow_reads::look(&kind, vec![folder], paced).await {
+        let kind = slow_reads::Kind::DiffStats { count_untracked };
+        let pace = match slow_reads::look(kind, vec![folder], paced).await {
             slow_reads::Paced::Resting(answer) => return Ok(answer),
             slow_reads::Paced::Ask(pace) => pace,
         };
@@ -316,7 +316,7 @@ pub async fn read_project_git_state(
         let repos = std::iter::once(folder)
             .chain(set.repos.iter().map(|repo| repo.path.to_string()))
             .collect();
-        let pace = match slow_reads::look("state", repos, paced).await {
+        let pace = match slow_reads::look(slow_reads::Kind::State, repos, paced).await {
             slow_reads::Paced::Resting(answer) => return Ok(answer),
             slow_reads::Paced::Ask(pace) => pace,
         };
@@ -333,7 +333,7 @@ pub async fn read_project_git_state(
         }
         return Ok(state);
     }
-    let pace = match slow_reads::look("state", vec![folder], paced).await {
+    let pace = match slow_reads::look(slow_reads::Kind::State, vec![folder], paced).await {
         slow_reads::Paced::Resting(answer) => return Ok(answer),
         slow_reads::Paced::Ask(pace) => pace,
     };
