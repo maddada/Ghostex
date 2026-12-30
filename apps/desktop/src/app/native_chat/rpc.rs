@@ -53,6 +53,8 @@ fn has_a_thread_of_its_own(endpoint: &str) -> bool {
             | "/api/answerSessionChatPrompt"
             | "/api/interruptSessionChat"
             | "/api/rewindSessionChat"
+            // Keeps a message for a computer that is away, on this computer's own gxserver.
+            | "/api/holdSessionChatSend"
     )
 }
 
