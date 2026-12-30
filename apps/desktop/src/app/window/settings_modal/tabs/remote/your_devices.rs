@@ -354,6 +354,11 @@ impl RemoteTab {
         parts
     }
 
+    /// Whether a read failed, so what this page lists may never come.
+    pub(crate) fn could_not_ask(&self) -> bool {
+        self.request_error.is_some()
+    }
+
     /// Whether this computer said which phones and computers it is linked with.
     pub(crate) fn knows_its_devices(&self, cx: &gpui::App) -> bool {
         let links = self.server_links.get("").is_some_and(|links| links.loaded);
