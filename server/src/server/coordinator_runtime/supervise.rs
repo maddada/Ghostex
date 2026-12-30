@@ -496,7 +496,11 @@ pub(super) fn supervise(
             }
             ThreadState::Finished | ThreadState::Sleeping if thread.observed_working => {
                 let since = *memory.not_working_since.entry(key.clone()).or_insert(now);
-                (now - since >= FINISH_STABILITY_MS).then_some(ReportKind::Finished {
+                // Ghostex is still trying to get past a refused request: one report once that
+                // worked or it stopped (accounts/refused_request.rs).
+                (now - since >= FINISH_STABILITY_MS
+                    && !crate::accounts::refused_request::recovery_pending(&session))
+                .then_some(ReportKind::Finished {
                     cut_off: state_now == ThreadState::Sleeping && turn_open,
                 })
             }
@@ -506,7 +510,9 @@ pub(super) fn supervise(
                     .get(&key)
                     .copied()
                     .filter(|_| {
-                        !crate::owner_asks::waits_for_user(&session)
+                        // A chat Ghostex is compacting or retrying can't answer.
+                        !crate::accounts::refused_request::recovery_pending(&session)
+                            && !crate::owner_asks::waits_for_user(&session)
                             && !coordinators::task_wait::active(&session)
                             && crate::presentation::session_background_work_detected_at(&session)
                                 .is_none()

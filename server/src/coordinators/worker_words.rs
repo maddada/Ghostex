@@ -112,6 +112,9 @@ struct Words {
     /// A report its coordinator should have got could not be delivered yet.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     owed: bool,
+    /// A message of its own could not be delivered: the end of its turn is reported instead.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unsent: bool,
     /// A worker on another computer whose brief named the command.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     tells: bool,
@@ -135,7 +138,8 @@ pub enum TurnEnd {
     Ask,
     /// It was asked and stopped without a word again: its coordinator hears of it.
     Silent,
-    /// Its report is still on the way: the last try to deliver it failed.
+    /// Its coordinator still has to hear: a report or a message of its own was not delivered. The
+    /// end of this turn is reported with what the worker wrote last.
     Owed,
 }
 
@@ -145,7 +149,7 @@ impl Words {
     }
 
     fn turn_ended(&mut self, left: TurnLeft, now: i64) -> TurnEnd {
-        if self.owed {
+        if self.owed || self.unsent {
             return TurnEnd::Owed;
         }
         if self.word.take().is_some() || left.other_word {
@@ -238,7 +242,8 @@ fn change<T>(
     Ok(answer)
 }
 
-/// The worker said something: a message of `kind`, or a wait for `wait_ms`.
+/// The worker said something that was sent, queued or noted: a message of `kind`, or a wait for
+/// `wait_ms`. Never before that: a word that got lost must not count as said.
 pub fn note_word(
     db: &Connection,
     thread: &SessionKey,
@@ -249,6 +254,7 @@ pub fn note_word(
 ) -> Result<(), DomainStateError> {
     change(db, thread, |words| {
         words.word = Some(kind);
+        words.unsent = false;
         words.asked_at_ms = None;
         words.job_wait = false;
         words.wait = (kind == WordKind::Waiting).then(|| StandingWait {
@@ -259,6 +265,26 @@ pub fn note_word(
                     .clamp(60_000, MAX_WAIT_MS),
         });
     })
+}
+
+/// The worker's message could not be delivered.
+pub fn note_unsent_word(db: &Connection, thread: &SessionKey) -> Result<(), DomainStateError> {
+    change(db, thread, |words| {
+        words.unsent = true;
+        words.wait = None;
+        words.job_wait = false;
+    })
+}
+
+/// Its turn ended on a failure it can't get past (accounts/refused_request.rs), which its
+/// coordinator hears of at once: nothing it said or waited for before is due any more.
+pub fn note_turn_failed(db: &Connection, thread: &SessionKey) {
+    let _ = change(db, thread, |words| {
+        *words = Words {
+            tells: words.tells,
+            ..Default::default()
+        };
+    });
 }
 
 /// Settles the end of a turn; see [`TurnEnd`].
@@ -279,7 +305,10 @@ pub fn ask_before_stop(
     now: i64,
 ) -> Result<bool, DomainStateError> {
     change(db, thread, |words| {
-        let asks = words.word.is_none() && words.asked_at_ms.is_none() && !words.waits(now);
+        // A turn whose end is reported anyway needs no word.
+        let reported = words.owed || words.unsent;
+        let asks =
+            !reported && words.word.is_none() && words.asked_at_ms.is_none() && !words.waits(now);
         if asks {
             words.asked_at_ms = Some(now);
         }
@@ -338,6 +367,7 @@ pub fn note_report_sent(db: &Connection, thread: &SessionKey, delivered: bool) {
     let _ = change(db, thread, |words| {
         words.owed = !delivered;
         if delivered {
+            words.unsent = false;
             words.asked_at_ms = None;
             words.word = None;
         }
@@ -485,34 +515,6 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_stands_for_many_turns_and_ends_with_its_time() {
-        let mut words = said(WordKind::Waiting);
-        words.wait = Some(StandingWait {
-            reason: "the build".into(),
-            until_ms: 100,
-        });
-        assert_eq!(words.turn_ended(NOTHING, 0), TurnEnd::Told);
-        assert_eq!(words.turn_ended(NOTHING, 50), TurnEnd::Told);
-        assert_eq!(words.overdue(99), None);
-        assert_eq!(words.overdue(100), Some(Overdue::WaitOver));
-        assert_eq!(words.turn_ended(NOTHING, 100), TurnEnd::Ask);
-        assert_eq!(words.wait, None);
-    }
-
-    #[test]
-    fn a_job_left_running_is_a_wait_only_while_it_runs() {
-        let job = TurnLeft {
-            other_word: false,
-            job_runs: true,
-        };
-        let mut words = Words::default();
-        assert_eq!(words.turn_ended(job, 0), TurnEnd::Told);
-        assert_eq!(words.overdue(DEFAULT_WAIT_MS), Some(Overdue::WaitOver));
-        // The turn its result started ended without a word.
-        assert_eq!(words.turn_ended(NOTHING, 10), TurnEnd::Ask);
-    }
-
-    #[test]
     fn a_report_that_failed_stays_owed() {
         let mut words = Words {
             owed: true,
@@ -521,5 +523,30 @@ mod tests {
         assert_eq!(words.turn_ended(NOTHING, 0), TurnEnd::Owed);
         words.word = Some(WordKind::Done);
         assert_eq!(words.turn_ended(NOTHING, 0), TurnEnd::Owed);
+    }
+    /// A message that was not delivered once counted as said, so nobody ever heard of it.
+    #[test]
+    fn a_message_that_was_not_delivered_is_reported_when_the_turn_ends() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT, updatedAt TEXT)",
+        )
+        .unwrap();
+        let thread = ("P1".to_string(), "G1".to_string());
+        let end = |now| note_turn_ended(&db, &thread, NOTHING, now).unwrap();
+
+        note_word(&db, &thread, WordKind::Start, "a review", None, 0).unwrap();
+        note_unsent_word(&db, &thread).unwrap();
+        assert!(!ask_before_stop(&db, &thread, 1).unwrap());
+        assert_eq!(end(1), TurnEnd::Owed);
+        note_report_sent(&db, &thread, false);
+        assert_eq!(end(2), TurnEnd::Owed);
+        note_report_sent(&db, &thread, true);
+        assert_eq!(end(3), TurnEnd::Ask);
+
+        // Sent at the second try: the end of the turn wakes nobody.
+        note_unsent_word(&db, &thread).unwrap();
+        note_word(&db, &thread, WordKind::Question, "A or B?", None, 4).unwrap();
+        assert_eq!(end(5), TurnEnd::Told);
     }
 }

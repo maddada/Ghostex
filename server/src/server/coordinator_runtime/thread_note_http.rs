@@ -11,6 +11,10 @@ use super::*;
 /// coordinators/worker_words.rs): a question, being stuck, something to start or a result wakes the
 /// coordinator, a wait does not. An older gxserver knows no `kind` and takes it as a note, which
 /// `wake: true` still delivers.
+///
+/// Such a message with a `sendId` from another computer waits there when it can't be taken now, so
+/// a refusal is an answer of its own that says whether trying again helps
+/// (`coordinator_remote_note::not_taken`).
 pub(crate) async fn handle_send_coordinator_thread_note_http(
     state: &Arc<AppState>,
     caller: &crate::security::Principal,
@@ -96,12 +100,28 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             "Keep it under {longest} characters."
         )));
     }
+    let send_id = param("sendId").filter(|id| kind.is_some() && Uuid::parse_str(id).is_ok());
     // A thread a coordinator on another computer started sends its note there; a connected
     // computer's note is taken only for such a thread of a coordinator here (GitHub #965,
     // coordinator_remote_note.rs).
     let peer_server = match caller {
         crate::security::Principal::Peer { server_id, .. } => Some(server_id.clone()),
         _ => None,
+    };
+    let waits_there = peer_server.is_some() && send_id.is_some();
+    let refuse = |error: DomainStateError| {
+        if waits_there {
+            routed_json(
+                Some(endpoint_path.clone()),
+                StatusCode::OK,
+                rpc_success(
+                    request_id.clone(),
+                    super::coordinator_remote_note::not_taken(&error),
+                ),
+            )
+        } else {
+            fail(error)
+        }
     };
     if peer_server.is_none() {
         let forward_wake = params.get("wake").and_then(Value::as_bool) == Some(true);
@@ -135,6 +155,13 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         }
         None => QueuedNoteThread::Local((project_id.clone(), session_id.clone())),
     };
+    let words_key = match &note_thread {
+        QueuedNoteThread::Remote(key) => coordinators::remote_words_key(key),
+        QueuedNoteThread::Local(key) => key.clone(),
+    };
+    // A wait is said once it is noted, every other word once it was sent or queued (below).
+    let wait_word = kind.filter(|kind| !kind.wakes());
+    let db_words_key = words_key.clone();
     let db_state = state.clone();
     let db_project = project_id.clone();
     let db_session = session_id.clone();
@@ -153,16 +180,8 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
                 &db_project,
                 &db_session,
             )?;
-            if let Some(kind) = kind {
-                let key = (server_id.clone(), db_project.clone(), db_session.clone());
-                coordinators::note_word(
-                    &db,
-                    &coordinators::remote_words_key(&key),
-                    kind,
-                    &db_note,
-                    wait_ms,
-                    now_ms(),
-                )?;
+            if let Some(kind) = wait_word {
+                coordinators::note_word(&db, &db_words_key, kind, &db_note, wait_ms, now_ms())?;
             }
             return Ok(prepared);
         }
@@ -216,8 +235,8 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             &thread.session_id,
             &db_note,
         )?;
-        if let Some(kind) = kind {
-            coordinators::note_word(&db, &thread.key(), kind, &db_note, wait_ms, now_ms())?;
+        if let Some(kind) = wait_word {
+            coordinators::note_word(&db, &db_words_key, kind, &db_note, wait_ms, now_ms())?;
         }
         let coordinator_ref = crate::ids::create_global_session_ref(
             db_state.metadata.server_id.as_str(),
@@ -230,9 +249,9 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
 
     let (coordinator_key, sender, recorded_at, coordinator_ref) = match prepared {
         Ok(Ok(prepared)) => prepared,
-        Ok(Err(error)) => return fail(error),
+        Ok(Err(error)) => return refuse(error),
         Err(error) => {
-            return fail(DomainStateError {
+            return refuse(DomainStateError {
                 code: "internalError",
                 message: format!("Coordinator note task failed: {error}"),
             });
@@ -334,9 +353,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     };
     let message = agent_message(&sender, &body_text);
     // A message that waited for this computer names its send, so it is never written twice.
-    let send_request_id = param("sendId")
-        .filter(|id| kind.is_some() && Uuid::parse_str(id).is_ok())
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let send_request_id = send_id.unwrap_or_else(|| Uuid::new_v4().to_string());
     // A question or a worker that is stuck gets through at once, as an urgent report does.
     let hold = if kind.is_some_and(coordinators::WordKind::is_urgent) {
         NoteHold::NotHolding
@@ -348,10 +365,18 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             send_request_id.clone(),
         )
     };
+    // What a worker whose message did not go out can do: the end of its turn is reported then.
+    const END_YOUR_TURN: &str = "Try again in a minute, or end your turn with it as your final message: Ghostex then passes that on.";
     if hold == NoteHold::Full {
-        return fail(DomainStateError {
+        settle_word(state, words_key, kind, &note, false).await;
+        let instead = if kind.is_some() {
+            END_YOUR_TURN
+        } else {
+            "Put it in your final report instead."
+        };
+        return refuse(DomainStateError {
             code: "tooManyNotes",
-            message: "Your coordinator is compacting and already holds many notes, so this one was not sent. Put it in your final report instead.".to_string(),
+            message: format!("Your coordinator is compacting and already holds many notes, so this one was not sent. {instead}"),
         });
     }
     let queued_for_compaction = hold == NoteHold::Queued;
@@ -359,15 +384,21 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         if let Err(error) =
             send_to_coordinator(state, &coordinator_key, &message, &send_request_id).await
         {
-            return fail(DomainStateError {
+            settle_word(state, words_key, kind, &note, false).await;
+            let mut message = format!(
+                "Recorded the note, but could not deliver it to the coordinator: {}",
+                error.trim()
+            );
+            if kind.is_some() {
+                message = format!("{message} {END_YOUR_TURN}");
+            }
+            return refuse(DomainStateError {
                 code: "deliveryFailed",
-                message: format!(
-                    "Recorded the note, but could not deliver it to the coordinator: {}",
-                    error.trim()
-                ),
+                message,
             });
         }
     }
+    settle_word(state, words_key, kind, &note, true).await;
 
     routed_json(
         Some(endpoint_path),
@@ -383,4 +414,26 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             }),
         ),
     )
+}
+
+/// Counts a worker's message as said once it was sent or queued. One that was not makes the end of
+/// its turn reach the coordinator instead (coordinators/worker_words.rs).
+async fn settle_word(
+    state: &Arc<AppState>,
+    thread: SessionKey,
+    kind: Option<coordinators::WordKind>,
+    note: &str,
+    sent: bool,
+) {
+    let Some(kind) = kind else { return };
+    let (state, note) = (state.clone(), note.to_string());
+    let _ = tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&state.paths).ok()?;
+        if sent {
+            coordinators::note_word(&db, &thread, kind, &note, None, now_ms()).ok()
+        } else {
+            coordinators::note_unsent_word(&db, &thread).ok()
+        }
+    })
+    .await;
 }

@@ -345,7 +345,7 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.56",
-        instructions: "7cfce6cd82bfa8ad",
+        instructions: "9844060c6eb718e2",
         changes: "- **The end of a worker's turn no longer wakes you.** Workers tell you themselves, in one short message with a kind: `Ghostex thread note: Question for you / Stuck / Please start something / Done: ...`. Waiting only shows under **In progress**. Answer a question with `ghostex agents send <ref> \"<answer>\"`. A worker that stops without a word is asked once by Ghostex; you hear of it only if that brings nothing. Workers that started before this learn it with your next message to them and report as before until then.\n- **`Ghostex scout:`** every half hour, only when something changed, a scout sends you a short summary of what your workers are doing. Decide from it alone whether to shift, start or stop something. Stop opening worker chats, `status` or PRs to look around: ask the worker, or start a thread, when you need more.",
     },
 ];

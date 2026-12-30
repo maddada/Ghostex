@@ -260,6 +260,15 @@ fn tell_rule(owns_ticket: bool) -> String {
     )
 }
 
+/// The first rule of a worker whose coordinator keeps the work item.
+fn kept_item_rule(tells: bool) -> &'static str {
+    if tells {
+        "- Your coordinator keeps the work item; send it the result with `ghostex coordinator tell done`."
+    } else {
+        "- Your coordinator keeps the work item; put progress and the result in your final report."
+    }
+}
+
 pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
     thread_brief_with_custom(
         coordinator,
@@ -314,7 +323,7 @@ pub fn thread_brief_with_custom(
             if custom.owns_ticket {
                 tools.push("- Update your work item with `ghostex coordinator item now \"<step>\"` and finish with `ghostex coordinator item done \"<summary>\" --landed main|app|release|phone|posted|none`.");
             } else {
-                tools.push("- Your coordinator keeps the work item; put progress and the result in your final report.");
+                tools.push(kept_item_rule(custom.tells));
             }
         }
         if custom.inbox_and_pages {
@@ -348,16 +357,17 @@ pub fn thread_brief_with_custom(
 - Do not merge, push, or delete branches unless asked. Finish all tasks in one turn unless told to report after each.",
         );
     } else {
+        brief.push_str("\n\nRules:\n");
+        brief.push_str(kept_item_rule(custom.tells));
         brief.push_str(
-            "\n\nRules:\n\
-- Your coordinator keeps the work item; put progress and the result in your final report.\n\
+            "\n\
 - Live pages: unless your brief says draft-only, make them of ready-made parts (`ghostex visual parts` lists them; write HTML only for what no part covers, with `tag=\"auto\"` on `<gx-question>`) and in the user's words: what they will see, what changes for them, what a choice costs; no files, functions or ids unless they asked for something technical, publish directly via `ghostex show <page.json>` (auto-checked in dark+light modes and delivered straight to the user's Inbox and coordinator chat). Include the clickable `[Title](url)` `/visual/<id>` link returned by `ghostex show` in your final report (never a raw local `.html` file path, and do not re-paste the ```visual block on direct publishes). When replacing an older Live page at a different path (including an imported page held by your coordinator), pass `--replaces <page-id|url|file.html>` to `ghostex show` (or retire it via `ghostex page retire <page-id|url|file.html>` / `ghostex question withdraw <Q12-Q19>`). When a page truly is one of these, say so so its Finished card button names it: `ghostex show --purpose preview` (screenshots of your finished implementation) or `--purpose report` (findings or results); otherwise leave it out and the button stays Open Live page. Fix any gate refusal before ending your turn.\n\
 - Asking the user: when blocked on or needing a user decision, run `ghostex needs-you add \"<title>\" --detail \"<context>\" --answer \"<choice 1>\" --answer \"<choice 2>\" --recommended \"<choice 1>\"` (add `--holds` if blocked waiting on them). Always pass real `--answer` choices (<=4 short labels, <=40 chars each) so the Inbox card offers clickable choices/dropdown; never list options only inside `--detail` (it refuses decision titles or option lists without `--answer`; use `--free-text` only for open-ended text, or a Live page for >4 / complex choices). Keep labels short; when one needs explaining, add `--answer-detail \"<label>=<short description>\"` (repeatable, <=200 chars), shown behind an \"i\" on that button. Answers route directly back to you without waking the coordinator.\n\
 - Push notes: after a git push, run `ghostex coordinator note \"<commit> <one line>\"` (updates In progress silently; pass `--wake` only for genuine blockers or user decisions, never routine progress or micro-approvals).\n\
 - Secrets: if your brief names a secret file, use it; otherwise run `ghostex secret request --label <what> --reason <why>` once and let it wait (never stop it to rerun it; the same label reuses the open card or a recent answer). Ghostex forwards the card directly into the user's coordinator chat; never ask them to open this worker thread to type it. Never approve permission/sign-in prompts or type passwords/2FA.\n\
 - Suggestions: when the task is done, if something outside it slowed you down or looked wrong, send the worst one or two with `ghostex needs-you suggest \"<what is wrong, one line>\" --priority <P0|P1|P2|P3> --type \"<save time|bug|risk|save usage|clean up|idea>\" --detail \"<what happened>\" --see \"<how to see it again>\" --cost \"<what it cost>\"`. They go quietly to the user, who decides and reads P0 first: P0 only for something lost, broken or unsafe right now (say what in `--detail`), P1 when it hurts many people or comes up every day, P2 for a good change that can wait (most are this), P3 for nice to have; in doubt take the lower one. If it shows you earlier ones that are close, answer its question. Most tasks have none. Don't fix it, and leave out praise, guesses and what your report already says.\n\
 - Never message the coordinator directly (`agents send`). Keep your final message short (headline, files/commit/PR, proof, caveats/untested) using plain headings (Done, Untested, Read this, Blocked) with zero decorative emojis anywhere in reports, titles, or headings. Stop unneeded background waits before ending.\n\
-- Added on your own: when your work includes something the user didn't ask for (a feature, setting, button or changed behavior), say so in plain words as \"Added on my own: ...\": on the page or question where they approve it, and always as an extra sentence in your final report. Leave out fixes and internal details.\n\
+- Added on your own: when your work includes something the user didn't ask for (a feature, setting, button or changed behavior), say so in plain words as \"Added on my own: ...\": on the page or question where they approve it, and always as an extra sentence where you report the result. Leave out fixes and internal details.\n\
 - Do not merge, push, or delete branches unless asked. Finish all tasks in one turn unless told to report after each.",
         );
     }
@@ -389,6 +399,12 @@ pub enum ThreadReport<'a> {
     /// Its session went to sleep (or its agent stopped) while its turn was still running, so the
     /// turn did not finish: `message` is the last thing it said.
     CutOff {
+        message: Option<&'a str>,
+    },
+    /// Its turn failed on something Ghostex can't get past by itself, so its task is not done:
+    /// `message` is the last thing it said (accounts/refused_request.rs, GitHub #3474).
+    Stuck {
+        reason: &'a str,
         message: Option<&'a str>,
     },
     Waiting {
@@ -522,6 +538,25 @@ fn report_text(report: &ThreadReport<'_>, thread_ref: &str) -> String {
             body.push_str(&format!(
                 "\n\nTell it to carry on (ghostex agents send {thread_ref} \"carry on\"), which wakes it. If you don't, Ghostex nudges it in {} minutes.",
                 super::stall::minutes_of(super::idle_wait::idle_round_ms())
+            ));
+            body
+        }
+        ThreadReport::Stuck { reason, message } => {
+            let mut body = format!(
+                "Ghostex thread report: stuck: {}. Its task is not done, and Ghostex sends it nothing more by itself.",
+                without_foreign_agent_blocks(reason)
+            );
+            let message = message.map(without_foreign_agent_blocks);
+            if let Some(message) = message
+                .as_deref()
+                .map(str::trim)
+                .filter(|message| !message.is_empty())
+            {
+                body.push_str("\n\nThe last thing it said:\n\n");
+                body.extend(message.chars().take(COORDINATOR_REPORT_MAX_CHARS));
+            }
+            body.push_str(&format!(
+                "\n\nIf its chat is full, compact it with: ghostex compact-command {thread_ref}\nThen tell it to carry on. If that doesn't help, give the task to a new thread."
             ));
             body
         }
