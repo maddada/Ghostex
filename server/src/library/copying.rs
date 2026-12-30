@@ -69,6 +69,26 @@ impl Opened {
         })
     }
 
+    /// Whether `named`, by which it was opened, is only a link to it. Links among the folders above
+    /// don't count (macOS's `/tmp` is one). It looks at the opened file, so nothing can be put in
+    /// its place in between.
+    #[cfg(unix)]
+    pub(super) fn is_only_linked(&self, named: &Path) -> bool {
+        let named = std::fs::symlink_metadata(named);
+        let own = self.file.metadata();
+        !named.is_ok_and(|named| own.is_ok_and(|own| same_file(&named, &own)))
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn is_only_linked(&self, named: &Path) -> bool {
+        let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+        let itself = named
+            .parent()
+            .zip(named.file_name())
+            .map(|(folder, name)| super::place::real_place(folder).join(name));
+        itself.is_none_or(|itself| lower(&itself) != lower(&self.path))
+    }
+
     /// When it came to be as it is here: its last change, or its arrival at this place, whichever
     /// is later (a copy can keep the old file's time). New rights alone make no file new.
     pub(super) fn made_at(&self) -> SystemTime {

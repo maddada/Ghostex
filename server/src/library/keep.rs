@@ -100,7 +100,7 @@ impl Keeper<'_> {
             AgentsFolderKind::Pictures | AgentsFolderKind::Films | AgentsFolderKind::Sounds
         );
         if worth == AgentsFolderWorth::Never
-            || !self.may_read(chat, found.shown, &file, media)
+            || !self.may_read(chat, found, &file, media)
             || (!media && holds_a_key(&mut file))
         {
             return None;
@@ -467,12 +467,12 @@ impl Keeper<'_> {
     }
 
     /// Whether a file may be read for this chat, by its real place and its age.
-    fn may_read(&self, chat: &Chat, shown: Shown, file: &Opened, media: bool) -> bool {
+    fn may_read(&self, chat: &Chat, found: &Found, file: &Opened, media: bool) -> bool {
         if crate::file_links::is_protected_place(&file.path) {
             return false;
         }
         let pasted = self.is_pasted(&file.path);
-        if shown == Shown::Attached {
+        if found.shown == Shown::Attached {
             // What the user attached from a folder of their own is theirs already.
             return pasted;
         }
@@ -480,7 +480,9 @@ impl Keeper<'_> {
             .folders
             .iter()
             .find_map(|folder| file.path.strip_prefix(folder).ok());
-        if chat.has_outsiders && own.is_none() {
+        // A shortcut brings in only files of the chat's own folders. Any other comes in when the
+        // chat names it by its own path.
+        if own.is_none() && (chat.has_outsiders || file.is_only_linked(&found.path)) {
             return false;
         }
         if file.made_at() + MADE_BEFORE_CHAT < chat.created {

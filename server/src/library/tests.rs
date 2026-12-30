@@ -205,6 +205,28 @@ fn a_link_brings_in_nothing_its_target_may_not() {
     assert_eq!(rig.show(&rig.chat(), &link, Shown::Answer), None);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_shortcut_brings_in_only_files_of_the_chats_own_folders() {
+    let rig = Rig::new();
+    let link = |name: &str, target: &Path| {
+        let link = rig.project.join(name);
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        link
+    };
+    let outside = rig.made("outside.pdf", "outside");
+    let to_outside = link("latest.pdf", &outside);
+    assert_eq!(rig.show(&rig.chat(), &to_outside, Shown::Answer), None);
+    // Named by its own path it comes in, also through a linked folder.
+    let folder = link("made", outside.parent().unwrap());
+    let through = folder.join("outside.pdf");
+    assert!(rig.show(&rig.chat(), &through, Shown::Answer).is_some());
+    let inside = rig.project.join("report.pdf");
+    fs::write(&inside, "inside").unwrap();
+    let to_inside = link("newest.pdf", &inside);
+    assert!(rig.show(&rig.chat(), &to_inside, Shown::Answer).is_some());
+}
+
 #[test]
 fn a_chat_with_outsiders_brings_in_only_its_own_projects_files() {
     let rig = Rig::new();
