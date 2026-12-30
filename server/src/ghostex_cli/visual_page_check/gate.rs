@@ -52,7 +52,7 @@ impl Gate {
         let closed = Arc::new(AtomicBool::new(false));
         let served = Arc::new(Served {
             page_url: page_url.clone(),
-            html: html.to_string(),
+            html: crate::visual_pages::with_pictures_inside(html),
             closed: Arc::clone(&closed),
             connections: AtomicUsize::new(0),
         });

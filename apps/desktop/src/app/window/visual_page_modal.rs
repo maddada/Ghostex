@@ -872,7 +872,7 @@ impl GpuiVisualPageModalWindow {
                 surface.read(cx).add_page_script(page::PAGE_SCRIPT);
                 surface
                     .read(cx)
-                    .add_page_script(&page::page_scrollbars_script());
+                    .add_page_script(page::PAGE_SCROLLBARS_SCRIPT);
                 report_page_presses(&surface, window, cx);
                 // Dictate starts only while this window is shown and the active one.
                 let shown: crate::app::page_dictation::PageShown = {

@@ -58,9 +58,16 @@
     const base = await crypto.subtle.importKey('raw', text.encode(code), 'PBKDF2', false, ['deriveKey']);
     return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: secret, iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   };
+  const unlock = async (sealed, name, key) => {
+    const packed = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.subarray(5, 17), additionalData: text.encode(name + (coded ? '1' : '0')) }, key, sealed.subarray(17));
+    return new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip')));
+  };
+  let opened;
   const open = async (code) => {
-    const packed = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: file.subarray(5, 17), additionalData: text.encode(id + (coded ? '1' : '0')) }, await keyFor(code), file.subarray(17));
-    return JSON.parse(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+    const key = await keyFor(code);
+    const whole = JSON.parse(await (await unlock(file, id, key)).text());
+    opened = key;
+    return whole;
   };
   let page;
   if (coded) {
@@ -199,6 +206,14 @@
       const change = (box) => { if (typeof asked.value === 'string') box[asked.key] = asked.value; else delete box[asked.key]; };
       if (asked.session) change(session);
       else write((all) => change(all.kept));
+    } else if (asked.gx === 'picture' && Number.isInteger(asked.n) && asked.n >= 0) {
+      let picture = null;
+      try {
+        const there = await fetch('p' + asked.n + '.bin');
+        const sealed = new Uint8Array(await there.arrayBuffer());
+        picture = await (await unlock(sealed, id + '/' + asked.n, opened)).arrayBuffer();
+      } catch (e) { /* its preview stays */ }
+      tell({ gx: 'picture', n: asked.n, bytes: picture });
     } else if (asked.gx === 'answers' && typeof asked.body === 'string') {
       let result;
       try { result = await answer(asked.body); } catch (e) { result = { status: 400, body: '{}' }; }

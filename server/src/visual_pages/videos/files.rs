@@ -1,4 +1,4 @@
-//! Seekable media for a Live page. New grants end in /stream. Already published
+//! Seekable media for a Live page, and the pictures kept beside one (parts/media.rs). New grants end in /stream. Already published
 //! links with a file name still work for earlier readers.
 //!
 //! CDXC:SessionChat 2026-12-12 WHY:
@@ -254,19 +254,40 @@ pub(crate) async fn serve_video(
         Some("webm") => "video/webm",
         Some("mkv") => "video/x-matroska",
         Some("m4a") => "audio/mp4",
+        Some("png") => "image/png",
+        Some("jpg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("avif") => "image/avif",
         _ => "application/octet-stream",
     };
     for (name, value) in [
         (header::CONTENT_TYPE, content_type.to_string()),
         (header::CONTENT_LENGTH, length.to_string()),
         (header::ACCEPT_RANGES, "bytes".to_string()),
-        (header::CACHE_CONTROL, "no-store".to_string()),
+        // A picture's address changes with the picture, and a gallery shows the same ones again and again.
+        (
+            header::CACHE_CONTROL,
+            if content_type.starts_with("image/") {
+                "private, max-age=86400".to_string()
+            } else {
+                "no-store".to_string()
+            },
+        ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         (header::REFERRER_POLICY, "no-referrer".to_string()),
     ] {
         if let Ok(value) = HeaderValue::from_str(&value) {
             headers.insert(name, value);
         }
+    }
+    // The page's sandbox gives it no origin of its own; without this the picture viewer can show a
+    // picture but not copy it. The address is the grant either way.
+    if content_type.starts_with("image/") {
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
     }
     answer
 }

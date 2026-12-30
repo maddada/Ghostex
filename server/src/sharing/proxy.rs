@@ -335,7 +335,7 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
                 };
                 if let Some(source) = source {
                     let gate = state.clone();
-                    return crate::visual_pages::serve_page_video(
+                    let mut response = crate::visual_pages::serve_page_video(
                         source,
                         req.headers().clone(),
                         method == Method::HEAD,
@@ -343,6 +343,12 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
                     )
                     .await
                     .response;
+                    // The owner's own browser may keep a picture (videos/files.rs); a visitor's is gone with the share.
+                    // Nor may another site read it.
+                    let headers = response.headers_mut();
+                    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+                    return response;
                 }
             }
             if method == Method::GET && (path == "/" || path == "/index.html") {

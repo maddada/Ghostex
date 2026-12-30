@@ -1,0 +1,11 @@
+<style>[hidden]{display:none!important}</style><script>(function(){
+/* What a drawing can do without a script: data-show="step=asked" (shown then), data-hide (hidden then), data-go="step=asked" (a press sets it), data-on (looks pressed then), data-after="5 step=ready" (sets it after 5 seconds), data-write="note" (typed text). */
+var S={},T=new Map();function is(t){return t.split(";").every(function(c){var i=c.indexOf("="),v=S[c.slice(0,i).trim()]||"";return c.slice(i+1).split("|").some(function(x){return x.trim()===v})})}
+function go(t){parent.postMessage({gxGo:t},"*")}function every(q,f){[].slice.call(document.querySelectorAll(q)).forEach(f)}
+function put(){every("[data-show]",function(e){e.hidden=!is(e.dataset.show)});every("[data-hide]",function(e){e.hidden=is(e.dataset.hide)});every(".gx-one-said",function(e){e.hidden=!e.querySelector(":scope>:not([hidden])")});every("[data-on]",function(e){e.setAttribute(e.getAttribute("role")==="radio"?"aria-checked":"aria-pressed",is(e.dataset.on))});
+every("[data-write]",function(e){var v=S[e.dataset.write]||"";if(document.activeElement!==e&&e.textContent!==v)e.textContent=v;e.classList.toggle("gx-empty",!v)});
+every("[data-after]",function(e){var m=/^([\d.]+)s?\s+(.+)$/.exec(e.dataset.after),on=m&&!e.closest("[hidden]");if(on&&!T.has(e))T.set(e,setTimeout(function(){T.delete(e);go(m[2])},m[1]*1000));if(!on&&T.has(e)){clearTimeout(T.get(e));T.delete(e)}})}
+addEventListener("message",function(e){if(e.data&&e.data.gxState){S=e.data.gxState;put()}});
+document.addEventListener("click",function(e){var a=e.target.closest("a[href]");if(a)e.preventDefault();var b=e.target.closest("[data-go]");if(b)go(b.dataset.go)});
+document.addEventListener("input",function(e){var w=e.target.closest("[data-write]");if(w)go(w.dataset.write+"="+w.textContent.replace(/;/g,","))});
+addEventListener("load",function(){put();parent.postMessage({gxHello:1},"*")})})()</script>

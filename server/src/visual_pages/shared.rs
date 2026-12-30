@@ -12,17 +12,18 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::{
+    parts::media::scaled,
     questions::page_questions,
-    serve::{in_head, with_page_state},
+    serve::{in_head, with_page_state, with_todays_parts},
     store::{read_page, read_record},
-    videos::inside::{films_inside, local_film, MAX_FILM_BYTES},
+    videos::inside::{films_inside, local_film, replace_pictures, MAX_FILM_BYTES},
 };
 
 /// Content policy for a publicly shared Live page served from its isolated ephemeral share-proxy:
 /// allows same-origin fetch ONLY to the share-proxy itself (`/__gx_share/answers`), plus external
 /// `https:` assets the page itself loads; never allows frames, arbitrary forms, or loopback gxserver.
 pub(crate) const SHARED_PAGE_CONTENT_SECURITY_POLICY: &str =
-    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; connect-src 'self' https:; media-src 'self' data: blob: https:; frame-src 'none'; form-action 'self'; base-uri 'none'";
+    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src data: https:; connect-src 'self' https:; media-src 'self' data: blob: https:; frame-src 'none'; form-action 'self'; base-uri 'none'";
 
 /// A frozen, share-ready snapshot of a single Live page.
 pub(crate) struct SharedPage {
@@ -38,7 +39,7 @@ pub(crate) struct SharedPage {
 /// visitor answering mode.
 pub(crate) fn shared_page(gxserver_state_dir: &Path, id: &str) -> Option<SharedPage> {
     let record = read_record(gxserver_state_dir, id)?;
-    let page = read_page(gxserver_state_dir, id)?;
+    let page = with_todays_parts(read_page(gxserver_state_dir, id)?);
     let (page, videos) = shared_videos(page)?;
     let title = record
         .get("title")
@@ -77,11 +78,34 @@ const ONLINE_PAGE_SCRIPT: &str = include_str!("online_page.js");
 pub(crate) struct OnlinePage {
     pub(crate) html: String,
     pub(crate) films_left_out: usize,
+    /// The pictures kept beside the page, which go online as files of their own.
+    pub(crate) pictures: Vec<Vec<u8>>,
 }
 
+/// CDXC:LivePages 2026-12-30 WHY:
+/// A page opens as soon as it is there, with a small preview of each picture; online_page.js asks for the picture itself when the reader comes near it. In the one file they would all have to arrive first, and it may weigh 48 MB at most (sharing/online).
 pub(crate) fn online_page(gxserver_state_dir: &Path, page: &SharedPage) -> Option<OnlinePage> {
-    let stored = String::from_utf8(read_page(gxserver_state_dir, &page.id)?).ok()?;
+    let stored = with_todays_parts(read_page(gxserver_state_dir, &page.id)?);
+    let stored = String::from_utf8(stored).ok()?;
     let (html, films_left_out) = films_inside(stored, MAX_FILM_BYTES, &local_film);
+    let mut pictures: Vec<Vec<u8>> = Vec::new();
+    let mut known = std::collections::HashMap::new();
+    let html = replace_pictures(&html, |address, waits| {
+        let (number, preview) = match known.get(address) {
+            Some(known) => Clone::clone(known),
+            None => {
+                let bytes = local_film(address, MAX_FILM_BYTES).ok()?;
+                let preview = scaled(&bytes, 240).unwrap_or_else(|| "data:,".to_string());
+                pictures.push(bytes);
+                let one = (pictures.len() - 1, preview);
+                known.insert(address.to_string(), one.clone());
+                one
+            }
+        };
+        // A gallery's picture has its preview already, and is asked for by the gallery.
+        let shown = if waits { String::new() } else { preview };
+        Some((shown, format!(" data-gx-online=\"{number}\"")))
+    });
     let marker = shared_marker(&page.id, &page.title, page.answerable);
     let html = with_page_state(
         html.into_bytes(),
@@ -95,6 +119,7 @@ pub(crate) fn online_page(gxserver_state_dir: &Path, page: &SharedPage) -> Optio
             &format!("<script>{ONLINE_PAGE_SCRIPT}</script>{marker}"),
         ),
         films_left_out,
+        pictures,
     })
 }
 
@@ -117,7 +142,7 @@ fn shared_videos(page: Vec<u8>) -> Option<(Vec<u8>, std::collections::HashMap<St
     use super::videos::files;
     let mut videos = std::collections::HashMap::new();
     let mut html = String::from_utf8(page).ok()?;
-    for link in page_video_links(&html) {
+    for link in page_media_links(&html) {
         let address = format!("/__gx_share/video/{}", uuid::Uuid::new_v4().simple());
         html = html.replace(&link, &address);
         // Don't expose a stale owner URL or make the rest of an old page unshareable.
@@ -132,13 +157,53 @@ fn shared_videos(page: Vec<u8>) -> Option<(Vec<u8>, std::collections::HashMap<St
 pub(super) fn with_video_prefix(page: Vec<u8>, prefix: &str) -> Vec<u8> {
     match String::from_utf8(page) {
         Ok(mut html) => {
-            for link in page_video_links(&html) {
+            for link in page_media_links(&html) {
                 html = html.replace(&link, &format!("{prefix}{link}"));
             }
             html.into_bytes()
         }
         Err(error) => error.into_bytes(),
     }
+}
+
+/// Everything kept beside a page: its recordings and its pictures (parts/media.rs).
+pub(super) fn page_media_links(html: &str) -> Vec<String> {
+    let mut links = page_video_links(html);
+    links.extend(page_picture_links(html));
+    links.sort_unstable();
+    links.dedup();
+    links
+}
+
+/// Where an `<img>` names a picture kept beside the page: at once, or once the reader is near it
+/// (parts/look/gallery.js).
+pub(super) const PICTURE_ATTRIBUTES: [&str; 2] = ["src", "data-gx-full"];
+
+/// The pictures kept beside a page, in the order they stand in it.
+pub(super) fn page_picture_links(html: &str) -> Vec<String> {
+    let mut links: Vec<String> = Vec::new();
+    for token in super::markup::tokens(html) {
+        let super::markup::Token::Start(tag) = token else {
+            continue;
+        };
+        if tag.name != "img" {
+            continue;
+        }
+        let Some(tag) = super::prepare::parse_start_tag(html, tag.start) else {
+            continue;
+        };
+        for link in PICTURE_ATTRIBUTES
+            .iter()
+            .filter_map(|name| tag.attribute(name))
+        {
+            if super::videos::files::is_video_route(link)
+                && !links.iter().any(|known| known == link)
+            {
+                links.push(link.to_string());
+            }
+        }
+    }
+    links
 }
 
 /// Every address of a recording kept beside the page (videos/files.rs) that `html` plays or links.

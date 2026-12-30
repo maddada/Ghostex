@@ -56,6 +56,9 @@ struct Copy {
     owner: String,
     stage: Stage,
     bytes: u64,
+    /// How many pictures it has beside it.
+    #[serde(default)]
+    pictures: usize,
     #[serde(default)]
     commit: Option<String>,
     #[serde(default)]
@@ -83,6 +86,8 @@ pub(super) struct NewCopy<'a> {
     pub(super) share_id: &'a str,
     pub(super) title: &'a str,
     pub(super) html: &'a str,
+    /// The pictures beside it, by the number the page asks for them with (visual_pages/online_page.js).
+    pub(super) pictures: &'a [Vec<u8>],
     pub(super) until_ms: Option<i64>,
     pub(super) passcode: Option<&'a str>,
     /// What it sends along with a visitor's answers.
@@ -197,11 +202,18 @@ impl OnlineCopies {
             "answers": new.answers.as_ref().map(|to| json!({ "url": to["url"], "key": new.answer_key, "box": to["box"] })),
         })
         .to_string();
-        let locked = lock::lock(&id, plain.as_bytes(), new.passcode)?;
-        if locked.file.len() > FILE_MAX_BYTES {
+        let lock = lock::lock(new.passcode)?;
+        let page = lock::seal(&lock, &id, plain.as_bytes())?;
+        let pictures = new
+            .pictures
+            .iter()
+            .enumerate()
+            .map(|(number, picture)| lock::seal(&lock, &format!("{id}/{number}"), picture))
+            .collect::<Result<Vec<_>, _>>()?;
+        if page.len() > FILE_MAX_BYTES {
             return Err("This page is too big to keep a copy online. Turn that off, or make the page's videos and pictures smaller.".to_string());
         }
-        let bytes = locked.file.len() as u64;
+        let bytes = (page.len() + pictures.iter().map(Vec::len).sum::<usize>()) as u64;
         if self.lock().values().map(|copy| copy.bytes).sum::<u64>() + bytes > ALL_MAX_BYTES {
             return Err("Your copies online take up all the room GitHub gives. Stop one in Settings > Share Links first.".to_string());
         }
@@ -211,17 +223,28 @@ impl OnlineCopies {
             owner: site.owner,
             stage: Stage::Waiting,
             bytes,
+            pictures: pictures.len(),
             commit: None,
             pushed_at_ms: 0,
             problem: None,
         };
-        self.write(&format!("{id}.bin"), &locked.file)?;
-        self.keep(copy).inspect_err(|_| {
+        let written = self
+            .write(&format!("{id}.bin"), &page)
+            .and_then(|()| {
+                pictures
+                    .iter()
+                    .enumerate()
+                    .try_for_each(|(number, picture)| {
+                        self.write(&format!("{id}.{number}.bin"), picture)
+                    })
+            })
+            .and_then(|()| self.keep(copy.clone()));
+        written.inspect_err(|_| {
             self.lock().remove(&id);
-            let _ = fs::remove_file(self.dir.join(format!("{id}.bin")));
+            self.drop_files(&copy);
         })?;
         Ok(SavedCopy {
-            url: format!("{}{id}/#{}", site.base, URL_SAFE_NO_PAD.encode(locked.key)),
+            url: format!("{}{id}/#{}", site.base, URL_SAFE_NO_PAD.encode(lock.key)),
             id,
             answer_key: new.answer_key.to_string(),
             origin,
@@ -249,7 +272,7 @@ impl OnlineCopies {
         for mut copy in leaving {
             copy.stage = Stage::Removing;
             copy.problem = None;
-            let _ = fs::remove_file(self.dir.join(format!("{}.bin", copy.id)));
+            self.drop_files(&copy);
             // Not written: it is still listed until gxserver ends, and its link is gone then.
             let _ = self.keep(copy);
         }
@@ -340,10 +363,18 @@ impl OnlineCopies {
         }
         let mut add = Vec::new();
         for copy in mine.iter().filter(|copy| copy.stage == Stage::Waiting) {
-            match fs::read(self.dir.join(format!("{}.bin", copy.id))) {
-                Ok(file) => add.push(NewPage {
+            let read = || {
+                let page = fs::read(self.dir.join(format!("{}.bin", copy.id)))?;
+                let pictures = (0..copy.pictures)
+                    .map(|number| fs::read(self.dir.join(format!("{}.{number}.bin", copy.id))))
+                    .collect::<Result<_, _>>()?;
+                Ok::<_, std::io::Error>((page, pictures))
+            };
+            match read() {
+                Ok((file, pictures)) => add.push(NewPage {
                     id: copy.id.clone(),
                     file,
+                    pictures,
                 }),
                 Err(_) => self.say(
                     std::slice::from_ref(copy),
@@ -388,8 +419,8 @@ impl OnlineCopies {
                 copy.commit = Some(commit.clone());
                 copy.pushed_at_ms = chrono::Utc::now().timestamp_millis();
                 copy.problem = None;
-                self.keep(copy)?;
-                let _ = fs::remove_file(self.dir.join(format!("{}.bin", page.id)));
+                self.keep(copy.clone())?;
+                self.drop_files(&copy);
             }
         }
         // The commit that is there now has the pages GitHub is still busy with as well.
@@ -464,6 +495,14 @@ impl OnlineCopies {
             }
         }
         result
+    }
+
+    /// Its locked files here: they are on GitHub, or no longer wanted.
+    fn drop_files(&self, copy: &Copy) {
+        let _ = fs::remove_file(self.dir.join(format!("{}.bin", copy.id)));
+        for number in 0..copy.pictures {
+            let _ = fs::remove_file(self.dir.join(format!("{}.{number}.bin", copy.id)));
+        }
     }
 
     fn forget(&self, id: &str) {

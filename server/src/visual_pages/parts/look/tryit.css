@@ -1,0 +1,11 @@
+/* Try it: one drawing on a computer and a phone side by side, with switches above that change both. */
+div.gx-try{min-width:0;width:100%}.gx-p-set{display:grid;gap:12px}.gx-p-set>*{min-width:0}.gx-try-bar:not(:has(>:not([hidden]))){display:none}gx-wide>.gx-try-bar,.gx-p-set>.gx-try-bar{margin-bottom:0;width:100%}
+.gx-try-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;max-width:720px;margin:0 auto 22px;min-width:0}
+.gx-try-bar>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;max-width:100%}.gx-try-bar>div>span{color:var(--gx-muted);font-size:13.5px}.gx-try-bar .gx-seg{flex:0 1 auto;flex-wrap:wrap;min-width:0;max-width:100%;box-sizing:border-box}
+.gx-try-again{margin-left:auto}.gx-try-again[hidden]{display:none}
+.gx-try-screens{display:grid;grid-template-columns:minmax(0,720px) 360px;gap:32px;align-items:start;justify-content:center}
+.gx-try-screens p{margin:0 0 8px;color:var(--gx-muted);font-size:13.5px}
+.gx-try-screens .gx-canvas{border:0;border-radius:0;background:none}.gx-try-phone>div{padding:14px;border:1px solid var(--gx-line-strong);border-radius:30px;box-sizing:border-box}
+.gx-try[data-one] .gx-try-screens{grid-template-columns:minmax(0,720px)}.gx-try[data-one] .gx-try-phone{width:min(100%,360px);margin-inline:auto}
+@media (max-width:1140px){.gx-try-screens{grid-template-columns:minmax(0,720px)}.gx-try-phone{width:min(100%,360px);margin-inline:auto}}
+@media (max-width:760px){.gx-try:not([data-one]) .gx-try-computer,.gx-try-phone>p{display:none}.gx-try-phone{width:100%}.gx-try-phone>div{padding:0;border:0;border-radius:0}}

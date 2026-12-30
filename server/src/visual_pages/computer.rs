@@ -248,11 +248,10 @@ fn relay_video(
     range: Option<HeaderValue>,
     port: u16,
 ) -> Option<RoutedResponse> {
-    let Some((start, end)) = range
-        .as_ref()
-        .and_then(|value| value.to_str().ok())
-        .and_then(video_range)
-    else {
+    let Some(range) = range else {
+        return relay_picture(computer, url, port);
+    };
+    let Some((start, end)) = range.to_str().ok().and_then(video_range) else {
         return Some(refuse(StatusCode::RANGE_NOT_SATISFIABLE));
     };
     computer.check_listener(url).ok()?;
@@ -302,6 +301,65 @@ fn relay_video(
     })
 }
 
+/// A picture kept beside a page (parts/media.rs): a browser asks for it whole, while it plays a
+/// recording in pieces. So whatever is no picture is refused here.
+fn relay_picture(
+    computer: &computers::ConnectedComputer,
+    url: &str,
+    port: u16,
+) -> Option<RoutedResponse> {
+    computer.check_listener(url).ok()?;
+    let mut answer = crate::http_agent::answering_agent()
+        .get(url)
+        .header("authorization", format!("Bearer {}", computer.token()))
+        .header(PORT, port.to_string())
+        .config()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(60)))
+        .build()
+        .call()
+        .ok()?;
+    if answer.status() != StatusCode::OK {
+        return Some(refuse(StatusCode::NOT_FOUND));
+    }
+    let Some(mime) = picture_type(crate::http_agent::header(&answer, "content-type")) else {
+        return Some(refuse(StatusCode::RANGE_NOT_SATISFIABLE));
+    };
+    let data = answer
+        .body_mut()
+        .with_config()
+        .limit(super::prepare::IMAGE_MAX_BYTES)
+        .read_to_vec()
+        .ok()?;
+    let response = axum::http::Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, "private, max-age=86400")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::REFERRER_POLICY, "no-referrer")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .body(Body::from(data))
+        .ok()?;
+    Some(RoutedResponse {
+        endpoint_path: None,
+        response,
+    })
+}
+
+/// The kinds of picture kept beside a page (videos/separate.rs `picture_kind`).
+fn picture_type(sent: Option<&str>) -> Option<&'static str> {
+    [
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/gif",
+        "image/avif",
+    ]
+    .into_iter()
+    .find(|kind| sent == Some(*kind))
+}
+
 /// `bytes=<start>-` or `bytes=<start>-<end>`, cut to [`VIDEO_RANGE_MAX_BYTES`].
 fn video_range(value: &str) -> Option<(u64, u64)> {
     let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
@@ -325,5 +383,13 @@ mod tests {
         let path = format!("/visual/{id}/video-check");
         assert_eq!(allowed(&Method::POST, &path), Some(id));
         assert_eq!(allowed(&Method::GET, &path), None);
+    }
+
+    #[test]
+    fn only_a_picture_comes_through_without_a_range() {
+        assert_eq!(picture_type(Some("image/webp")), Some("image/webp"));
+        assert_eq!(picture_type(Some("image/svg+xml")), None);
+        assert_eq!(picture_type(Some("video/mp4")), None);
+        assert_eq!(picture_type(None), None);
     }
 }

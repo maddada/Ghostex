@@ -41,6 +41,7 @@ mod names;
 mod notice;
 mod outside_carry;
 mod over;
+pub(crate) mod parts;
 mod people;
 mod pick_markdown;
 mod picture_maker;
@@ -137,6 +138,7 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use over::{
     forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
 };
+pub use parts::guide::answer as parts_guide;
 pub(crate) use people::{is_people_route, note_seen as note_people_seen, read as read_page_people};
 pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use prepare::{picture_source, prepare_written_page, PAGE_CONTENT_SECURITY_POLICY};
@@ -172,6 +174,16 @@ pub(crate) use source::{
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
+
+/// A page for a browser that can't ask this Ghostex for the pictures kept beside it: the page check
+/// and the pictures of a page's card.
+pub(crate) fn with_pictures_inside(html: &str) -> String {
+    // Enough for a check to see them; more than this and it gets smaller ones.
+    let mut room = 48 * 1024 * 1024;
+    videos::inside::pictures_inside(html.to_string(), &mut room, &videos::inside::local_film)
+}
+
+pub(crate) use status_page::block_markdown;
 pub use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::each_page_record;
 pub(crate) use store::{

@@ -20,6 +20,7 @@ pub(crate) use check::{
 };
 pub(crate) use embed::{embed_media, MediaReport};
 pub(crate) use files::{is_video_route, serve_video};
+pub(super) use separate::keep_picture;
 
 /// Whether a `src` on this element is a video or audio file rather than a picture.
 pub(super) fn is_media_element(name: &str) -> bool {
