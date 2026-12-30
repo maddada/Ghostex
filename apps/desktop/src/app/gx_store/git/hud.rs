@@ -231,13 +231,11 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The header's three dots open with the Commit button among their rows, whose numbers the poll
-    /// doesn't read there (`git_poll_probe`). Quiet, like every read the user didn't ask for.
+    /// The header's three dots opened with the Commit button among their rows, whose numbers the
+    /// poll doesn't read there (`git_poll_probe`). Quiet, like every read the user didn't ask for.
+    /// Only panes of the active project have that row (`island_acts_on_project`).
     #[cfg_attr(ghostex_web, allow(dead_code))]
     pub(crate) fn git_refresh_for_header_menu(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.git_button_shown(cx) {
-            return;
-        }
         let Some(active) = self.git_active_scoped_project_id() else {
             return;
         };

@@ -499,6 +499,15 @@ impl GhostexGpuiApp {
         self.header_slot_drawn(HeaderSlot::Commit, cx)
     }
 
+    /// The ⋯ menu has a Commit row.
+    pub(crate) fn header_more_has_commit(&self) -> bool {
+        let sections = self.header_pins.more_rows.borrow();
+        sections
+            .iter()
+            .flatten()
+            .any(|row| row.slot == HeaderSlot::Commit)
+    }
+
     /// New Git numbers came while the ⋯ menu is open: its Commit row takes them.
     pub(crate) fn refresh_header_more_commit_row(
         &mut self,

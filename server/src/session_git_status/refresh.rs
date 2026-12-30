@@ -246,7 +246,9 @@ pub(super) fn run_session_git_status_refresh_pass_for(
         let previous = target.previous.as_ref();
         let (last_head, worked_since_git_probe) = if target.git_due {
             let head = target.pre_stamp.as_ref().and_then(|pre| pre.head.clone());
-            (head, target.tier == SessionGitPollTier::Working)
+            // An answer that files changed under, or that reused half a read, is asked for again.
+            let whole = validated_stamp.as_ref().is_none_or(|stamp| stamp.validated);
+            (head, target.tier == SessionGitPollTier::Working || !whole)
         } else {
             (
                 previous.and_then(|entry| entry.last_head.clone()),

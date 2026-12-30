@@ -1298,6 +1298,65 @@ fn git_diff_numstat_single_flight_invalidates_immediately_on_file_edit() {
     assert_eq!((parsed.additions, parsed.deletions), (3, 0));
 }
 
+/// Changes a file during its first read, as an agent's or the user's edit can.
+struct EditedMeanwhile<'a> {
+    prober: &'a FakeProber,
+    file: std::path::PathBuf,
+}
+
+impl SessionGitStatusProber for EditedMeanwhile<'_> {
+    fn supports_pull_requests(&self) -> bool {
+        false
+    }
+
+    fn probe_git(&self, cwd: &str) -> Option<SessionGitProbe> {
+        if self.prober.git_probes.load(Ordering::SeqCst) == 0 {
+            std::fs::write(&self.file, "changed during the read\n").expect("edit");
+        }
+        self.prober.probe_git(cwd)
+    }
+
+    fn probe_pull_request(&self, _cwd: &str, _branch: &str) -> Option<SessionPullRequest> {
+        None
+    }
+}
+
+#[test]
+fn an_answer_files_changed_under_is_asked_for_again() {
+    if !git_available() {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("repo");
+    create_repository(&root, "main");
+    let cwd = root.to_string_lossy().to_string();
+    let fake = FakeProber::new(false);
+    fake.set_git(&cwd, Some(probe(Some("main"), 1, 0)));
+    let prober = EditedMeanwhile {
+        prober: &fake,
+        file: root.join("base.txt"),
+    };
+    let cache = cache();
+    let reads = [1, 2, 3].map(|minute| {
+        let input = SessionGitRefreshInput {
+            cwd: cwd.clone(),
+            tier: SessionGitPollTier::Idle,
+        };
+        let clock = clock(minute * GIT_STATUS_TTL_MS);
+        run_session_git_status_refresh_pass_for(
+            &cache,
+            &[input],
+            &prober,
+            &clock,
+            true,
+            true,
+            false,
+        );
+        fake.git_probes.load(Ordering::SeqCst)
+    });
+    assert_eq!(reads, [1, 2, 2]);
+}
+
 #[test]
 fn without_a_list_that_draws_lines_a_folder_is_compared_once_its_turn_ended() {
     if !git_available() {

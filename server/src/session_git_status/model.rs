@@ -240,7 +240,7 @@ pub(super) struct SessionGitStatusEntry {
     pub(super) slept_since_git_probe: bool,
     /// What HEAD named when git was last asked.
     pub(super) last_head: Option<git_stamp::HeadInfo>,
-    /// An agent worked here since git was last asked.
+    /// An agent worked here since git was last asked, or its answer wasn't whole.
     pub(super) worked_since_git_probe: bool,
 }
 
@@ -445,6 +445,8 @@ impl SessionGitStatusCache {
                                     invalidation_changed
                                         || entry.worked_since_git_probe
                                         || entry.last_head != snap.head
+                                        // HEAD can't be read here (reftable): its files' stamp.
+                                        || (snap.head.is_none() && git_meta_changed)
                                 }
                                 SessionGitPollTier::Sleeping => {
                                     invalidation_changed || git_meta_changed

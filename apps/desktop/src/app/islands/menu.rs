@@ -122,10 +122,16 @@ impl IslandsStage {
             .toggled_by(menu_trigger(id), press_position(press));
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
-        // The rows show the last numbers of Commit; the new ones follow (`refresh_button_menu`).
-        let _ = self
-            .app
-            .update(cx, |app, cx| app.git_refresh_for_header_menu(cx));
+        // Commit's row shows the last numbers; the new ones follow (`refresh_button_menu`).
+        let commit = |item: &Value| item["command"]["slot"] == HeaderSlot::Commit.key();
+        if items
+            .as_array()
+            .is_some_and(|items| items.iter().any(commit))
+        {
+            let _ = self
+                .app
+                .update(cx, |app, cx| app.git_refresh_for_header_menu(cx));
+        }
     }
 
     /// New Git numbers came: the open menu of a pane's three dots takes them where it stands.
@@ -144,7 +150,14 @@ impl IslandsStage {
         else {
             return;
         };
-        app.update(cx, |app, cx| app.replace_native_sidebar_menu_rows(rows, cx));
+        app.update(cx, |app, cx| {
+            // The same rows again would close a submenu and undo an armed x.
+            let menu = app.native_sidebar.menu.as_ref();
+            let shown = menu.and_then(|menu| menu.panels.first());
+            if shown.is_some_and(|panel| panel.items != rows) {
+                app.replace_native_sidebar_menu_rows(rows, cx);
+            }
+        });
     }
 
     fn outside_notice_meets_menu(&self, press: Option<Point<Pixels>>, cx: &mut Context<Self>) {

@@ -131,7 +131,8 @@ pub fn read_if_due(state: &mut ChatState, next_request_id: impl FnOnce() -> u64)
         return None;
     }
     state.extras.where_pill.reread_for = Some(said);
-    state.extras.where_pill.catch_up = true;
+    // Without the counts there is nothing to catch up on.
+    state.extras.where_pill.catch_up = !state.core.counts_on_look;
     Some(read(state, next_request_id()))
 }
 

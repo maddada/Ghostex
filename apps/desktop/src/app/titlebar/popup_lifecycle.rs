@@ -78,7 +78,7 @@ impl GhostexGpuiApp {
             return;
         }
 
-        if matches!(kind, GpuiTitlebarPopupKind::HeaderMore) {
+        if matches!(kind, GpuiTitlebarPopupKind::HeaderMore) && self.header_more_has_commit() {
             self.git_refresh_for_header_menu(cx);
         }
         if let GpuiTitlebarPopupKind::AccountUsage(id) = kind
