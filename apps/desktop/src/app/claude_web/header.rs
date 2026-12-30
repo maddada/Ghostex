@@ -13,7 +13,6 @@ use gpui::px;
 use gpui_component::ElementExt as _;
 use gpui_component::h_flex;
 
-use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 
@@ -133,7 +132,7 @@ impl GhostexGpuiApp {
                 |this| {
                     this.child(
                         div()
-                            .h(px(TITLEBAR_CONTROL_HEIGHT))
+                            .self_stretch()
                             .flex()
                             .items_center()
                             .child(self.render_titlebar_update_button(cx)),
@@ -143,7 +142,7 @@ impl GhostexGpuiApp {
             .when(crate::whats_new::seen::button_due(), |this| {
                 this.child(
                     div()
-                        .h(px(TITLEBAR_CONTROL_HEIGHT))
+                        .self_stretch()
                         .ml(px(4.0))
                         .flex()
                         .items_center()
