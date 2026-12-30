@@ -25,8 +25,8 @@ const CARDS: &str = "updates/cards";
 const TALL_ROWS: &str = "updates/tallRows";
 const MORE_LINES: &str = "updates/moreLines";
 const BARE_ROWS: &str = "updates/bareRows";
-/// The filter's choices, All included.
-const FILTER: &str = "updates/filter";
+/// The lines of the command that updates Ghostex on Linux, on the first card.
+const COMMAND_LINES: &str = "updates/commandLines";
 /// Up to date: the lines its pills take, and the rows under them.
 pub(super) const CURRENT_LINES: &str = "updates/currentLines";
 const CURRENT_ROWS: &str = "updates/currentRows";
@@ -45,6 +45,17 @@ const BARE_CARD: f32 = 2.0 + 12.0 + 35.0 + 8.0 + 16.0 + 8.0 + 26.0 + 10.0;
 const CARD_LINE: f32 = 16.5;
 /// The usual card: with one line of text.
 const CARD: f32 = BARE_CARD + 8.0 + CARD_LINE;
+/// A line of the command, and what its box has around them.
+pub(super) const COMMAND_LINE: f32 = 17.0;
+const COMMAND_BOX: f32 = 2.0 + 2.0 * 6.0;
+
+/// What the command's box adds to a card.
+fn command_height(lines: usize) -> f32 {
+    match lines {
+        0 => 0.0,
+        lines => 8.0 + COMMAND_BOX + lines as f32 * COMMAND_LINE,
+    }
+}
 
 /// gxserver's list of this computer hasn't come yet, or couldn't be read; the app's own items can
 /// be there before it.
@@ -54,13 +65,20 @@ pub(super) fn list_unknown(payload: Option<&Value>) -> bool {
     })
 }
 
+/// The list of a group's cards, which decide what the filter has and how wide it is.
+fn group_list(group: &str) -> String {
+    format!("{CARDS}/{group}")
+}
+
 /// How much of each list is still to come.
 pub(super) struct Coming {
     pub(super) cards: usize,
     tall_rows: usize,
     more_lines: usize,
     bare_rows: usize,
-    pub(super) filter: usize,
+    command_lines: usize,
+    /// The cards of each group in the filter.
+    pub(super) groups: [usize; GROUPS.len()],
     current_lines: usize,
     current_rows: usize,
     missing_lines: usize,
@@ -82,7 +100,8 @@ impl UpdatesTab {
             tall_rows: rows(TALL_ROWS, 0),
             more_lines: rows(MORE_LINES, 0),
             bare_rows: rows(BARE_ROWS, 0),
-            filter: rows(FILTER, 1),
+            command_lines: rows(COMMAND_LINES, 0),
+            groups: GROUPS.map(|(group, _)| rows(&group_list(group), 0)),
             current_lines: rows(CURRENT_LINES, 2),
             current_rows: rows(CURRENT_ROWS, 0),
             missing_lines: rows(MISSING_LINES, 2),
@@ -95,32 +114,38 @@ impl UpdatesTab {
         let Some(payload) = store.host_payload("updatesState") else {
             return;
         };
-        let mut lists = vec![(GO_BACK, usize::from(payload["goBack"].is_object()))];
+        let mut lists = vec![(
+            GO_BACK.to_string(),
+            usize::from(payload["goBack"].is_object()),
+        )];
         if !list_unknown(Some(payload)) {
             let items: Vec<&Value> = (payload["items"].as_array().into_iter().flatten())
                 .filter(|item| computer_of(item) == THIS_COMPUTER)
                 .collect();
             let cards: Vec<&&Value> = items.iter().filter(|item| on_card(item)).collect();
-            let groups = (GROUPS.iter())
-                .filter(|(group, _)| cards.iter().any(|item| item["group"] == *group))
-                .count();
+            for (group, _) in GROUPS {
+                let cards = cards.iter().filter(|item| item["group"] == group);
+                lists.push((group_list(group), cards.count()));
+            }
             let in_state = |state: &str| items.iter().filter(|item| item["state"] == state).count();
             lists.extend([
-                (CARDS, cards.len()),
-                (FILTER, groups + 1),
-                (CURRENT_ROWS, in_state("unknown")),
+                (CARDS.to_string(), cards.len()),
+                (CURRENT_ROWS.to_string(), in_state("unknown")),
             ]);
-            // What isn't drawn has no lines to count (`keep_pill_lines`).
+            // What isn't drawn has no lines to count (`keep_pill_lines`, `keep_command_lines`).
+            if !(cards.iter()).any(|item| item["linuxUpdate"]["command"].is_string()) {
+                lists.push((COMMAND_LINES.to_string(), 0));
+            }
             if in_state("upToDate") == 0 {
-                lists.push((CURRENT_LINES, 0));
+                lists.push((CURRENT_LINES.to_string(), 0));
             }
             if in_state("notInstalled") == 0 && !items.iter().any(|item| installing(item)) {
-                lists.push((MISSING_LINES, 0));
+                lists.push((MISSING_LINES.to_string(), 0));
             }
         }
         self.store.update(cx, |store, cx| {
             for (list, count) in lists {
-                store.remember_rows(list, count, cx);
+                store.remember_rows(&list, count, cx);
             }
         });
     }
@@ -156,6 +181,22 @@ impl UpdatesTab {
             .into_any_element()
     }
 
+    /// The command's box, whose lines are counted once it is laid out.
+    pub(super) fn keep_command_lines(&self, command: Div, cx: &App) -> Div {
+        if !self.whole_list(cx) {
+            return command;
+        }
+        let store = self.store.clone();
+        command.on_children_prepainted(move |parts, _, cx| {
+            if let Some(words) = parts.first() {
+                let lines = (f32::from(words.size.height) / COMMAND_LINE).round() as usize;
+                store.update(cx, |store, cx| {
+                    store.remember_rows(COMMAND_LINES, lines, cx)
+                });
+            }
+        })
+    }
+
     /// The grid of the cards. `known`: they are the real ones, and how high their rows are is kept.
     pub(super) fn update_grid(
         &self,
@@ -176,10 +217,13 @@ impl UpdatesTab {
         }
         let store = self.store.clone();
         grid.on_children_prepainted(move |rows, _, cx| {
+            let command = command_height(store.read(cx).skeleton_rows(COMMAND_LINES, 0));
             // Lines of text above or below the usual one, by row.
-            let lines = rows
-                .iter()
-                .map(|row| ((f32::from(row.size.height) - CARD) / CARD_LINE).round() as i32);
+            let lines = rows.iter().enumerate().map(|(index, row)| {
+                let command = if index == 0 { command } else { 0.0 };
+                let lines = (f32::from(row.size.height) - command - CARD) / CARD_LINE;
+                lines.round() as i32
+            });
             let tall = lines.clone().filter(|lines| *lines > 0);
             let counts = [
                 (TALL_ROWS, tall.clone().count()),
@@ -243,8 +287,10 @@ impl Coming {
         let rows = self.cards.max(known).div_ceil(columns);
         (0..self.cards.saturating_sub(known))
             .map(|index| {
-                let lines = self.lines_in_row((before + index) / columns, rows);
-                GridCell::card(card_to_come(p, index, lines))
+                let place = before + index;
+                let lines = self.lines_in_row(place / columns, rows);
+                let command = if place == 0 { self.command_lines } else { 0 };
+                GridCell::card(card_to_come(p, index, lines, command))
             })
             .collect()
     }
@@ -285,11 +331,12 @@ fn block(p: &SettingsPalette, width: f32, height: f32) -> Div {
     skeleton(p, div().w(px(width)).h(px(height))).flex_shrink_0()
 }
 
-/// An update's card that is still to come (card.rs), with `lines` of text.
-fn card_to_come(p: &SettingsPalette, index: usize, lines: usize) -> AnyElement {
+/// An update's card that is still to come (card.rs), with `lines` of text and `command` lines of a
+/// command.
+fn card_to_come(p: &SettingsPalette, index: usize, lines: usize, command: usize) -> AnyElement {
     let text = (lines > 0).then(|| {
         v_flex().w_full().children(
-            (0..lines).map(|line| waiting_bar(p, if line == 0 { 268.0 } else { 204.0 }, CARD_LINE)),
+            (0..lines).map(|line| waiting_bar(p, if line == 0 { 336.0 } else { 280.0 }, CARD_LINE)),
         )
     });
     v_flex()
@@ -307,6 +354,17 @@ fn card_to_come(p: &SettingsPalette, index: usize, lines: usize) -> AnyElement {
         .child(title_to_come(p, index, 10.0))
         .child(waiting_bar(p, 104.0, 16.0))
         .children(text)
+        .children((command > 0).then(|| {
+            v_flex()
+                .w_full()
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.surface))
+                .children((0..command).map(|_| waiting_bar(p, 384.0, COMMAND_LINE)))
+        }))
         .child(
             h_flex()
                 .mt_auto()

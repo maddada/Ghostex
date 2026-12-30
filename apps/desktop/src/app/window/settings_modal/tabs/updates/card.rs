@@ -683,7 +683,7 @@ impl UpdatesTab {
                     .as_ref()
                     .and_then(|linux| linux.command.clone())
                     .map(|command| {
-                        div()
+                        self.keep_command_lines(div(), cx)
                             .id(SharedString::from(format!("updates-linux-command-{id}")))
                             .min_w_0()
                             .px(px(8.0))
@@ -694,7 +694,7 @@ impl UpdatesTab {
                             .bg(hsla(p.surface))
                             .font_family(MODAL_MONO_FONT)
                             .text_size(px(12.0))
-                            .line_height(px(17.0))
+                            .line_height(px(super::still::COMMAND_LINE))
                             .text_color(hsla(p.foreground))
                             .child(command)
                     }),
