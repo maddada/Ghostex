@@ -516,7 +516,7 @@ fn render_page(
                     div()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(tr_text(section.title.clone())),
+                        .child(page_name_lines(ghostex_i18n::tr(&section.title))),
                 );
             let key_for_toggle = section_key.clone();
             let section_row =
@@ -1073,4 +1073,23 @@ pub(crate) fn render_no_matches(
             )
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_name_lines;
+
+    #[test]
+    fn a_long_japanese_name_breaks_between_words() {
+        assert_eq!(
+            page_name_lines("ターミナルにフォーカス"),
+            "ターミナルに\nフォーカス"
+        );
+        assert_eq!(
+            page_name_lines("バックグラウンドモデル"),
+            "バックグラウンド\nモデル"
+        );
+        assert_eq!(page_name_lines("よく使う順"), "よく使う順");
+        assert_eq!(page_name_lines("Terminal focused"), "Terminal focused");
+    }
 }

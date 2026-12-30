@@ -64,6 +64,7 @@ mod session_chat_agent_gone;
 mod sessions_list_stream;
 mod settings_sync_appearance;
 mod settings_sync_follow_main;
+mod settings_sync_for_the_user;
 mod settings_sync_new_app;
 mod settings_sync_not_deleted;
 mod settings_sync_session_tags;

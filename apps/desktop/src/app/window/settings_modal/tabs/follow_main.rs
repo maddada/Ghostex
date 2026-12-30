@@ -12,8 +12,8 @@ use super::super::fields::primary_line::{
     followed_primary_name, main_computer, no_main_with_others, remember_followed_settings,
 };
 use super::super::fields::{
-    ButtonVariant, RowSpec, SettingsPage, reset_key, setting_row, settings_button,
-    settings_section, toggle_field_with,
+    ButtonVariant, RowSpec, SettingsPage, setting_row, settings_button, settings_section,
+    toggle_field_with,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -24,6 +24,7 @@ use gpui::{
     Styled as _, WeakEntity, Window, div,
 };
 use serde_json::{Value, json};
+use std::rc::Rc;
 use std::time::Duration;
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -34,6 +35,10 @@ pub(crate) struct FollowQuestion {
     store: WeakEntity<SettingsStore>,
     key: &'static str,
     turn_on: TurnOnState,
+    /// What would change is being read; the row shows on until the question comes.
+    reading: bool,
+    /// The switch is being saved as on; the row shows on already.
+    saving: bool,
 }
 
 impl FollowQuestion {
@@ -43,6 +48,8 @@ impl FollowQuestion {
             store: store.downgrade(),
             key,
             turn_on: TurnOnState::new(cx.focus_handle()),
+            reading: false,
+            saving: false,
         });
         store.update(cx, |store, cx| {
             store.follow_question = Some(question.clone());
@@ -63,7 +70,9 @@ impl AsksFirst for FollowQuestion {
         &mut self.turn_on
     }
 
-    fn reading(&mut self, _reading: bool) {}
+    fn reading(&mut self, reading: bool) {
+        self.reading = reading;
+    }
 
     fn failed(&mut self, error: String, cx: &mut Context<Self>) {
         if let Some(store) = self.store() {
@@ -76,12 +85,19 @@ impl AsksFirst for FollowQuestion {
             return;
         };
         let weak = store.downgrade();
+        self.saving = true;
+        cx.notify();
+        let question = cx.weak_entity();
         store_gxserver_rpc(
             &store,
             path,
             params,
             SAVE_TIMEOUT,
             move |result, cx| {
+                let _ = question.update(cx, |question, cx| {
+                    question.saving = false;
+                    cx.notify();
+                });
                 let Some(store) = weak.upgrade() else {
                     return;
                 };
@@ -116,6 +132,27 @@ fn say_not_saved(store: &Entity<SettingsStore>, why: &str, cx: &mut App) {
     });
 }
 
+/// A press on the row of Sync switch `key`. An off while the switch is being saved as on would be
+/// lost: the file still says off, so nothing would change in it, and then the save turns the switch
+/// on. So the row stays as it is until the save has its answer.
+fn press_row(store: &Entity<SettingsStore>, key: &'static str, on: bool, cx: &mut App) {
+    if on {
+        return FollowQuestion::ask(store, key, cx);
+    }
+    store.update(cx, |store, cx| {
+        let saving = store.follow_question.as_ref().is_some_and(|question| {
+            let question = question.read(cx);
+            question.key == key && question.saving
+        });
+        if saving {
+            return;
+        }
+        // Pressed again before the question came: it doesn't come any more.
+        store.follow_question = None;
+        store.update_setting(key, json!(false), cx);
+    });
+}
+
 /// The row for Sync switch `key` (`syncCoordinator` and the like), or `None` while this computer
 /// follows no main computer. `what` names what follows ("Thread models and usage rules").
 pub(crate) fn follow_main_row<V: SettingsPage>(
@@ -127,11 +164,15 @@ pub(crate) fn follow_main_row<V: SettingsPage>(
 ) -> Option<AnyElement> {
     let name = followed_primary_name(cx)?;
     let store = page.settings_store().read(cx);
-    let on = store.values().bool(key);
     let question = store
         .follow_question
         .clone()
         .filter(|question| question.read(cx).key == key);
+    let waiting = question.as_ref().is_some_and(|question| {
+        let question = question.read(cx);
+        question.reading || question.saving
+    });
+    let on = waiting || store.values().bool(key);
     let row = toggle_field_with(
         p,
         key,
@@ -139,15 +180,12 @@ pub(crate) fn follow_main_row<V: SettingsPage>(
             "{what} follow {name}, the main computer in Settings > Sync. Off, this computer keeps its own."
         )),
         on,
-        // Every one of these switches is off by default, so a reset asks nothing either.
-        Some(reset_key::<V>(key)),
+        // Every one of these switches is off by default, so a reset is a press to off.
+        Some(Rc::new(move |page: &mut V, _window, cx| {
+            press_row(&page.settings_store().clone(), key, false, cx)
+        })),
         move |page: &mut V, next, _window, cx| {
-            let store = page.settings_store().clone();
-            if next {
-                FollowQuestion::ask(&store, key, cx);
-            } else {
-                store.update(cx, |store, cx| store.update_setting(key, json!(false), cx));
-            }
+            press_row(&page.settings_store().clone(), key, next, cx)
         },
         cx,
     );
@@ -289,7 +327,6 @@ mod tests {
     use super::*;
     use gpui::TestAppContext;
     use std::cell::RefCell;
-    use std::rc::Rc;
 
     /// The row pressed, and gxserver's answer to what that changes on "Laptop".
     fn press(
@@ -340,6 +377,78 @@ mod tests {
         question.update(cx, |question, cx| question.do_what_was_asked(cx));
         cx.run_until_parked();
         assert_eq!(asked(&host), ["/api/turnOnSettingsSync"]);
+    }
+
+    #[gpui::test]
+    fn the_row_shows_on_while_it_waits(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        cx.update(|cx| FollowQuestion::ask(&store, "syncAgents", cx));
+        cx.run_until_parked();
+        let question = store.read_with(cx, |store, _| store.follow_question.clone());
+        let question = question.expect("the question");
+        let waits = |cx: &mut TestAppContext| {
+            question.read_with(cx, |question, _| (question.reading, question.saving))
+        };
+        assert_eq!(
+            waits(cx),
+            (true, false),
+            "while gxserver looks what changes"
+        );
+
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        let changes = json!([{ "title": "Codex", "from": "off", "to": "on" }]);
+        cx.update(|cx| reply(Ok(preview(changes)), cx));
+        cx.run_until_parked();
+        assert_eq!(waits(cx), (false, false), "the question is there");
+
+        question.update(cx, |question, cx| question.do_what_was_asked(cx));
+        cx.run_until_parked();
+        assert_eq!(waits(cx), (false, true), "while it is saved");
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        cx.update(|cx| reply(Err("no answer".to_string()), cx));
+        cx.run_until_parked();
+        assert_eq!(waits(cx), (false, false), "off again when it isn't saved");
+    }
+
+    #[gpui::test]
+    fn a_press_to_off_while_it_is_saved_waits_for_the_answer(cx: &mut TestAppContext) {
+        let changes = json!([{ "title": "Codex", "from": "off", "to": "on" }]);
+        let (store, host) = press(Ok(preview(changes)), cx);
+        let question = store.read_with(cx, |store, _| store.follow_question.clone());
+        let question = question.expect("the question");
+        question.update(cx, |question, cx| question.do_what_was_asked(cx));
+        cx.run_until_parked();
+
+        cx.update(|cx| press_row(&store, "syncAgents", false, cx));
+        cx.run_until_parked();
+        assert_eq!(host.borrow().saved, Vec::<Value>::new());
+        assert!(question.read_with(cx, |question, _| question.saving));
+        assert!(
+            store.read_with(cx, |store, _| store.follow_question.is_some()),
+            "still on"
+        );
+
+        let (path, reply) = host.borrow_mut().asked.remove(0);
+        assert_eq!(path, "/api/turnOnSettingsSync");
+        cx.update(|cx| reply(Ok(json!({})), cx));
+        cx.run_until_parked();
+        cx.update(|cx| press_row(&store, "syncAgents", false, cx));
+        cx.run_until_parked();
+        assert_eq!(host.borrow().saved, [json!({ "syncAgents": false })]);
+    }
+
+    #[gpui::test]
+    fn a_press_to_off_before_the_question_takes_it_back(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        cx.update(|cx| press_row(&store, "syncAgents", true, cx));
+        cx.run_until_parked();
+        cx.update(|cx| press_row(&store, "syncAgents", false, cx));
+        cx.run_until_parked();
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        cx.update(|cx| reply(Ok(preview(json!([]))), cx));
+        cx.run_until_parked();
+        assert_eq!(asked(&host), Vec::<String>::new());
+        assert!(store.read_with(cx, |store, _| store.follow_question.is_none()));
     }
 
     #[gpui::test]
