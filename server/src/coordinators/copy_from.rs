@@ -20,17 +20,13 @@ use crate::domain::{DomainRepository, DomainStateError};
 pub const COPY_COORDINATOR_SETTINGS_ENDPOINT: &str = "/api/copyCoordinatorSettings";
 
 /// The Playbook switches that copy, with their row titles.
-pub const PLAYBOOK_KEYS: [(&str, &str); 4] = [
+pub const PLAYBOOK_KEYS: [(&str, &str); 3] = [
     (
         "coordinatorContinueWorkersAfterRestart",
         "Continue worker threads after Ghostex closes",
     ),
     ("closeFinishedWorkers", "Close finished workers"),
     ("coordinatorBoardView", "Coordinator board opens as"),
-    (
-        "chatQuietViewCoordinators",
-        "Coordinators open in Quiet View",
-    ),
 ];
 
 /// What this computer had before the last copy, for Undo.

@@ -735,7 +735,6 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
         "chatComposerMinLines",
         J::Num(super::DEFAULT_CHAT_COMPOSER_MIN_LINES),
     ),
-    ("chatQuietViewCalm", J::Bool(false)),
     ("chatVariedWorkingWords", J::Bool(false)),
     // CDXC:Experience 2026-12-27 WHY: Chill, Regular and Advanced are gone and nothing here reads
     // this; it stays saved so a person who goes back to an older version finds their level.
@@ -884,15 +883,13 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatComposerMatchesTranscriptWidth", J::Bool(false)),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: Message spacing's user decision is in packages/gx-chat-core/src/transcript/chat_look.rs.
     ("chatMessageSpacing", J::Str("default")),
-    // CDXC:SessionChat 2026-11-13 SEE-ALSO: Quiet View's user decisions are in packages/gx-chat-core/src/transcript/quiet_view.rs: coordinators on (2026-11-11), and since the chat modes page (Q2771, Q2776) every other chat and the expanded last turn on too, for new users and for anyone who never saved these.
-    ("chatQuietViewCoordinators", J::Bool(true)),
+    // CDXC:SessionChat 2026-11-13 SEE-ALSO: `chatQuietViewExpandLast`'s user decisions are in packages/gx-chat-core/src/transcript/quiet_view.rs.
     // CDXC:Coordinators 2026-12-27 SEE-ALSO: every new coordinator starts on v2; `coordinatorUseV2` is retired and ignored (the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs).
     ("coordinatorContinueWorkersAfterRestart", J::Bool(false)),
     // CDXC:Coordinators 2026-12-24 SEE-ALSO: finished workers close by themselves unless this is turned off; the user decision is in server/src/coordinators/finished_workers.rs.
     ("closeFinishedWorkers", J::Bool(true)),
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
-    ("chatQuietViewChats", J::Bool(true)),
     ("chatQuietViewExpandLast", J::Bool(false)),
     // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board/ in gx-chat-core).
     ("coordinatorBoardView", J::Str("list")),

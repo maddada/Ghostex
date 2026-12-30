@@ -118,12 +118,7 @@ fn chat_bubble_projects_user_words_and_quiet_page_chip_without_raw_tag() {
 fn quiet_view_keeps_page_change_visible_with_clean_text_and_chip() {
     let raw = change_envelope("Pricing options", "Drop tier C", false);
     let mut state = ChatState::default();
-    state.transcript_view.quiet_view_settings = Some(QuietViewSettings {
-        chats: true,
-        coordinators: true,
-        expand_last: false,
-        calm: false,
-    });
+    state.transcript_view.quiet_view_settings = Some(QuietViewSettings::default());
     quiet_view::sync(&mut state);
     let msgs = vec![
         Arc::new(page_msg(1_800_000_000_000)),

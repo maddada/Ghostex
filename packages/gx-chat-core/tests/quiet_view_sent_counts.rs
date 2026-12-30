@@ -93,15 +93,7 @@ fn quiet_chat(mut rows: Vec<ChatMessage>) -> ChatState {
     state.core.controller_started = true;
     state.messages.composed = rows.clone();
     state.messages.list = rows;
-    apply_settings(
-        &mut state,
-        QuietViewSettings {
-            coordinators: true,
-            chats: true,
-            expand_last: false,
-            calm: false,
-        },
-    );
+    apply_settings(&mut state, QuietViewSettings::default());
     state
 }
 
