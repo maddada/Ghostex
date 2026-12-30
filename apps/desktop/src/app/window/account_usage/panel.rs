@@ -36,6 +36,8 @@ pub(crate) struct AccountUsagePanel {
     pub(super) banner: Option<(String, String)>,
     /// Refresh now is reading the account's usage.
     refreshing: bool,
+    /// Plain explanation from the last Refresh now click when usage could not be refreshed.
+    refresh_notice: Option<String>,
     /// One idempotency key per reset, minted when it first enters confirmation and reused for every retry, so a retried claim can never spend a second reset.
     request_ids: HashMap<String, String>,
     pub(super) model_focus: FocusHandle,
@@ -98,6 +100,7 @@ impl AccountUsagePanel {
             claimed: HashSet::new(),
             banner: None,
             refreshing: false,
+            refresh_notice: None,
             request_ids: HashMap::new(),
             model_focus: cx.focus_handle().tab_index(0),
             reset_focus: cx.focus_handle().tab_index(0),
@@ -148,6 +151,7 @@ impl AccountUsagePanel {
         self.now = now();
         if stamp_changed {
             self.tick = Self::start_tick(cx);
+            self.refresh_notice = None;
         }
         if self.claiming.is_none() {
             self.claimed.clear();
@@ -494,11 +498,11 @@ impl AccountUsagePanel {
             } else if self.account["signedOutHere"] == true && !old && !stale {
                 "Signed out here"
             } else if !self.account["longToken"].is_null() {
-                // A one-year token has nothing to refresh, so nothing failed: amber, the computer
-                // and the age say it, and the age isn't cut off.
-                ""
+                if stale || old { "Old" } else { "" }
             } else if stale && self.account["provider"] == "claude" {
                 "Refresh failed"
+            } else if stale {
+                "Old"
             } else if old {
                 "No newer reading"
             } else {
@@ -574,6 +578,7 @@ impl AccountUsagePanel {
             return;
         }
         self.refreshing = true;
+        self.refresh_notice = None;
         cx.notify();
         let key = self.account["readingKey"]
             .as_str()
@@ -582,15 +587,20 @@ impl AccountUsagePanel {
         let (app, panel) = (self.main_app.clone(), cx.entity().downgrade());
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.refresh_account_usage_now(&key, cx, move |cx| {
-                    let _ = panel.update(cx, |panel, cx| panel.finish_refresh(cx));
+                app.refresh_account_usage_now(&key, cx, move |result, cx| {
+                    let _ = panel.update(cx, |panel, cx| panel.finish_refresh(result, cx));
                 });
             });
         });
     }
 
-    pub(crate) fn finish_refresh(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn finish_refresh(
+        &mut self,
+        result: Result<(), String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.refreshing = false;
+        self.refresh_notice = result.err();
         cx.notify();
     }
 
@@ -766,7 +776,16 @@ impl Render for AccountUsagePanel {
             }
             window.request_animation_frame();
         }
-        let notice = shown_notice(&self.account, self.now).map(|notice| self.render_notice(notice));
+        let shown = shown_notice(&self.account, self.now);
+        let notice = match (shown, self.refresh_notice.as_deref()) {
+            (Some(existing), _) if existing.button.is_some() => Some(existing),
+            (_, Some(message)) => Some(AccountNotice {
+                message: message.to_string(),
+                button: None,
+            }),
+            (existing, None) => existing,
+        }
+        .map(|notice| self.render_notice(notice));
         let computers = super::computers::computers_card(&self.account)
             .map(|card| self.render_computers(card, cx));
         let panel = cx.entity().downgrade();

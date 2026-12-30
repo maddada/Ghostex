@@ -247,6 +247,9 @@ impl AccountUsagePanel {
                 reset
             });
         }
+        let stale_reading = self.account["usageStale"] == true
+            || crate::app::titlebar::account_readings::overdue(&self.account, self.now);
+        let dim_stale = stale_reading && percent.is_some_and(|n| n < 100.0);
         // Red near the limit and amber when it is close or on pace to run out; the provider's own
         // colour otherwise.
         let fill: Hsla = if percent.unwrap_or(0.0) >= 95.0 {
@@ -259,6 +262,7 @@ impl AccountUsagePanel {
         v_flex()
             .w_full()
             .flex_shrink_0()
+            .when(dim_stale, |this| this.opacity(0.6))
             .child(
                 h_flex()
                     .w_full()
