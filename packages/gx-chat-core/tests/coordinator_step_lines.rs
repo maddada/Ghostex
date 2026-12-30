@@ -91,32 +91,73 @@ fn each_line_sits_at_its_time() {
     assert_eq!(ids(&compose(&later, None, false)), ["report", "ack"]);
 }
 
-#[test]
-fn a_line_stays_in_view_and_answers_nothing() {
-    let said = |rows: Vec<Arc<ChatMessage>>, words: &str| {
-        let mut state = coordinator(rows, &[(90_000, "**Lake page:** half done.")]);
-        ghostex_gx_chat_core::transcript::quiet_view::apply_settings(
-            &mut state,
-            Default::default(),
-        );
-        state.messages.composed = compose(&state, None, false);
-        let context = ChatContext {
-            now_ms: (T0 + 600_000) as f64,
-            ..Default::default()
-        };
-        ghostex_gx_chat_core::transcript::rows::refresh(&mut state, &context);
-        let doc = assemble_with(&state, &context, &mut AssembleCache::default());
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&doc.quiet_view).expect("quiet view")
-        );
-        let items = serde_json::to_value(&doc.transcript).expect("transcript");
-        let _ = words;
-        (items, serde_json::to_value(&doc.quiet_view).expect("quiet"))
+/// The rows the chat draws, each with whether a quiet line holds it, and those lines' words.
+fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<(String, bool)>, Vec<String>) {
+    let mut state = coordinator(rows, lines);
+    ghostex_gx_chat_core::transcript::quiet_view::apply_settings(&mut state, Default::default());
+    state.messages.composed = compose(&state, None, false);
+    let context = ChatContext {
+        now_ms: (T0 + 600_000) as f64,
+        ..Default::default()
     };
+    ghostex_gx_chat_core::transcript::rows::refresh(&mut state, &context);
+    let doc = assemble_with(&state, &context, &mut AssembleCache::default());
+    let folds = doc.quiet_view.expect("Quiet View").stretches;
+    let drawn = ghostex_gx_chat_core::transcript::rows::rows(&state, &context)
+        .iter()
+        .enumerate()
+        .map(|(at, item)| {
+            let folded = folds
+                .iter()
+                .any(|line| (line.start..line.end).contains(&at));
+            let item = serde_json::to_value(item).expect("an item");
+            (item.to_string(), folded)
+        })
+        .collect();
+    (drawn, folds.iter().map(|line| line.text.clone()).collect())
+}
+
+#[test]
+fn a_line_stays_in_view_between_the_reports_that_fold() {
     let mut rows = chat();
     rows.push(row("second", "user", REPORT, 120_000));
     rows.push(row("second-ack", "assistant", "ok", 122_000));
-    let (items, _) = said(rows, "half done");
-    assert!(items.to_string().contains("half done"));
+    let (drawn, folds) = quiet(rows, &[(90_000, "**Lake page:** half done.")]);
+    let folded = |words: &str| {
+        let found: Vec<bool> = drawn
+            .iter()
+            .filter(|(item, _)| item.contains(words))
+            .map(|(_, folded)| *folded)
+            .collect();
+        assert!(!found.is_empty(), "{words} is not drawn");
+        found.into_iter().all(|folded| folded)
+    };
+    assert!(!folded("half done"));
+    assert!(!folded("Started: the lake page."));
+    assert!(folded(REPORT));
+    assert_eq!(folds.len(), 2, "one line before it, one after: {folds:?}");
+}
+
+#[test]
+fn a_line_is_no_answer_to_the_user() {
+    // The user asks, a report joins, Ghostex writes a line, and only then the answer comes.
+    let rows = vec![
+        row("asked", "user", "How far is the forest page?", 0),
+        row("report", "user", REPORT, 10_000),
+        row(
+            "answer",
+            "assistant",
+            "The forest page has its path and light.",
+            60_000,
+        ),
+    ];
+    let (drawn, _) = quiet(rows, &[(30_000, "**Lake page:** half done.")]);
+    for words in ["half done", "path and light"] {
+        assert!(
+            drawn
+                .iter()
+                .any(|(item, folded)| item.contains(words) && !folded),
+            "{words} is not in view"
+        );
+    }
 }
