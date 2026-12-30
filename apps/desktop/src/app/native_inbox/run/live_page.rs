@@ -554,6 +554,7 @@ impl InboxPage {
             return;
         }
         let Some(body) = said["body"].as_str().map(str::to_string) else {
+            not_taken(cx);
             return;
         };
         if !pending_actions::is_hand_off_in_time(said) {

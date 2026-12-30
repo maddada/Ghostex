@@ -222,9 +222,9 @@ fn a_summary_outlives_its_host_until_the_chat_compacts() {
     s.working = false;
     s.current_model = None;
     s.current_effort = None;
-    take_kept(&mut s.background, Some("another"));
+    take_kept(&mut s, Some("another"));
     assert!(s.background.ready.is_none(), "not this chat's");
-    take_kept(&mut s.background, Some("chat"));
+    take_kept(&mut s, Some("chat"));
     assert!(offered(&s));
     let (waiting, stale) = drop_left_behind(&mut s);
     assert!(waiting && stale.is_none() && offered(&s));
@@ -238,8 +238,72 @@ fn a_summary_outlives_its_host_until_the_chat_compacts() {
     // Used once, never again.
     let mut s = ready(root.path());
     let _ = s.background.compacted(None);
-    take_kept(&mut s.background, Some("chat"));
+    take_kept(&mut s, Some("chat"));
     assert!(s.background.ready.is_none());
+}
+
+/// A summary that fits one model's context window can be too much for another's.
+#[test]
+fn a_kept_summary_never_meets_another_model_not_even_before_the_first_reply() {
+    // The chat comes back on `model` and `effort`, and has not replied yet.
+    let back_on = |root: &Path, kept_model: &str, model: Option<&str>, effort: Option<&str>| {
+        let mut before = job(root, 70_000);
+        before.current_model = Some(kept_model.to_string());
+        let start = look(&mut before).expect("a summary is due");
+        let done = copy(root, &start);
+        assert!(finish(&mut before, &start, Ok(Some(done)), Duration::ZERO).is_some());
+        shut_down(&Mutex::new(before));
+        let mut s = job(root, 70_000);
+        s.working = false;
+        s.current_model = model.map(str::to_string);
+        s.current_effort = effort.map(str::to_string);
+        assert_eq!(s.completed_turns, 0);
+        take_kept(&mut s, Some("chat"));
+        s
+    };
+    let long = "claude-opus-5-6[1m]";
+    let kept = |s: &ClaudeState| {
+        let in_place = s.background.in_place.as_ref().unwrap();
+        in_place.kept("chat").is_some()
+    };
+
+    for (model, effort) in [
+        (Some("claude-sonnet-5-6"), Some("high")),
+        // The same model with its small window.
+        (Some("claude-opus-5-6"), Some("high")),
+        (Some(long), Some("low")),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let s = back_on(root.path(), long, model, effort);
+        assert!(!offered(&s), "{model:?} {effort:?}");
+        assert!(s.background.ready.is_none() && !kept(&s));
+    }
+
+    // Not known yet: offered, until Claude names another model as it starts.
+    let root = tempfile::tempdir().unwrap();
+    let mut s = back_on(root.path(), long, None, None);
+    assert!(offered(&s));
+    s.current_model = Some("claude-sonnet-5-6".to_string());
+    let (waiting, _) = drop_left_behind(&mut s);
+    assert!(!waiting && !offered(&s) && !kept(&s));
+
+    // The reader picks another one before the first message.
+    let root = tempfile::tempdir().unwrap();
+    let mut s = back_on(root.path(), long, Some(long), Some("high"));
+    assert!(offered(&s));
+    s.current_model = Some("claude-haiku-5-5".to_string());
+    let state = Mutex::new(s);
+    options_picked(&state);
+    assert!(!offered(&lock(&state)));
+}
+
+#[test]
+fn one_model_under_two_names_is_the_same_only_with_the_same_window() {
+    assert!(is_same_model("claude-opus-5-6", "claude-opus-5-6"));
+    assert!(!is_same_model("claude-opus-5-6[1m]", "claude-opus-5-6"));
+    assert!(!is_same_model("opus[1m]", "opus"));
+    assert!(!is_same_model("opus[1m]", "sonnet[1m]"));
+    assert!(!is_same_model("claude-opus-5-6", "claude-opus-5-5"));
 }
 
 #[test]

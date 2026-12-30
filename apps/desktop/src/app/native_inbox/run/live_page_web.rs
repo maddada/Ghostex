@@ -74,6 +74,8 @@ impl GhostexGpuiApp {
             while let Some(said) = said.next().await {
                 let ask = match said["phase"].as_str() {
                     Some("pending") => PageAsk::OnItsWay,
+                    // Some of its questions still wait for the reader, so it stays with those.
+                    Some("settled") if said["leftOpen"] == true => PageAsk::NotSent,
                     Some("settled") => PageAsk::Taken,
                     Some("failed") => PageAsk::NotSent,
                     _ => continue,

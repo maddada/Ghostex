@@ -34,7 +34,7 @@ export const register = on => {
   // Tells Ghostex this Claude can compact in place; without it Ghostex moves idle chats the older way.
   on('session.start', async ($, e, next) => {
     const folder = await $.env.get('GHOSTEX_QUICK_COMPACT_DIR')
-    if (folder) await $.fs.write(`${folder}/loaded`, '1')
+    if (folder) await $.fs.write(`${folder}/loaded`, '1').catch(() => {})
     return next(e)
   })
 
@@ -42,20 +42,30 @@ export const register = on => {
     const isOurs = (e.trigger === 'auto' || e.trigger === 'manual') && e.agentId === undefined
     const folder = isOurs ? await $.env.get('GHOSTEX_QUICK_COMPACT_DIR') : undefined
     if (!folder) return next(e)
-    const has = name => $.fs.exists(`${folder}/${name}`)
+    const has = name => $.fs.exists(`${folder}/${name}`).catch(() => false)
+    // `null` when it is not there: Ghostex can take a summary back at any moment, also right now.
+    const read = async name => {
+      try {
+        return JSON.parse(await $.fs.read(`${folder}/${name}`))
+      } catch {
+        return null
+      }
+    }
     const say = word => $.fs.write(`${folder}/said`, word).catch(() => {})
     const usual = async why => {
       await say(why)
       return next(e)
     }
     if (e.instructions) return usual('words')
-    if (!(await has('ready.json')) && (await has('preparing')) && (await has('wait.json'))) {
-      await say('waits')
-      const wait = JSON.parse(await $.fs.read(`${folder}/wait.json`))
-      await $.process.run(wait, { timeoutMs: 600_000 }).catch(() => {})
+    if (!(await has('ready.json')) && (await has('preparing'))) {
+      const wait = await read('wait.json')
+      if (wait) {
+        await say('waits')
+        await $.process.run(wait, { timeoutMs: 600_000 }).catch(() => {})
+      }
     }
-    if (!(await has('ready.json'))) return usual('none')
-    const ready = JSON.parse(await $.fs.read(`${folder}/ready.json`))
+    const ready = await read('ready.json')
+    if (!ready) return usual('none')
     if (ready.session !== (await $.session.id())) return usual('moved')
     const cut = e.messages.findIndex(message => message.handle === ready.cut)
     if (cut < 0) return usual('moved')

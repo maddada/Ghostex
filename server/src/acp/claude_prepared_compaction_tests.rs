@@ -151,6 +151,44 @@ fn a_job_whose_steps_make_several_calls_has_a_place_to_cut() {
     }
 }
 
+/// A message whose second call never got its result (stopped, or the program ended) is not whole
+/// after its first one: a cut there would leave half of it in the summary and half behind it.
+#[test]
+fn a_message_with_an_unanswered_later_call_is_never_cut_in_two() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("src.jsonl");
+    // The later call follows the first one's result, or stands beside it, off the active chain.
+    for (a2, a3) in [("r1", "a2"), ("a1", "r1")] {
+        let mut rows = vec![
+            json!({ "type": "user", "uuid": "u1", "parentUuid": null, "sessionId": "src-1", "message": { "role": "user", "content": "start" } }),
+            call_row("a0", Some("u1"), "m-0", "t0", "src-1"),
+            result_row("r0", "a0", "t0", "src-1", "ZERO", None),
+            call_row("a1", Some("r0"), "m-1", "t1", "src-1"),
+            result_row("r1", "a1", "t1", "src-1", "ONE", None),
+            call_row("a2", Some(a2), "m-1", "t2", "src-1"),
+            call_row("a3", Some(a3), "m-2", "t3", "src-1"),
+            result_row("r3", "a3", "t3", "src-1", "THREE", None),
+            call_row("a4", Some("r3"), "m-3", "t4", "src-1"),
+        ];
+        for upto in [7, 8, 9] {
+            let text = write_rows(&src, &rows[..upto]);
+            let case = format!("{a2} {a3} {upto}");
+            assert_eq!(cut_point(&text).as_deref(), Some("r0"), "{case}");
+            let plan = plan_copy_file(&src, CopyScope::Full).expect("the step before is whole");
+            assert_eq!(plan.cut, "r0", "{case}");
+        }
+        // Answered after all: the message is whole, and so is what came after it.
+        rows.insert(6, result_row("r2", "a2", "t2", "src-1", "TWO", None));
+        if a3 == "a2" {
+            rows[7] = call_row("a3", Some("r2"), "m-2", "t3", "src-1");
+        }
+        let text = write_rows(&src, &rows);
+        assert_eq!(cut_point(&text).as_deref(), Some("r3"), "{a2} {a3}");
+        let plan = plan_copy_file(&src, CopyScope::Full).expect("whole");
+        assert_eq!(plan.cut, "r3", "{a2} {a3}");
+    }
+}
+
 #[test]
 fn from_last_compaction_omits_pre_compaction_history_and_remaps_copy_of_parents() {
     let root = tempfile::tempdir().unwrap();

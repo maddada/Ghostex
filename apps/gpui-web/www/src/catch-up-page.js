@@ -126,7 +126,8 @@ globalThis.ghostexPageSaidHere = (data) => {
     globalThis.ghostexCatchUpPageSubmit(data);
   }
   if (typeof globalThis.ghostexPageSaid === 'function') {
-    globalThis.ghostexPageSaid(JSON.stringify({ phase: data.phase, pageId: data.pageId }));
+    const { phase, pageId, leftOpen, unchanged } = data;
+    globalThis.ghostexPageSaid(JSON.stringify({ phase, pageId, leftOpen, unchanged }));
   }
 };
 

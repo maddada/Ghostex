@@ -186,18 +186,26 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// `text` in the band of the Live page's window that is open now.
-    pub(crate) fn say_on_open_page(&mut self, text: &str, cx: &mut Context<Self>) {
-        let page = (self.native_app_modal.as_ref()).and_then(|modal| {
-            modal
-                .view
-                .clone()
-                .downcast::<GpuiVisualPageModalWindow>()
-                .ok()
+    /// `text` in the band of the Live page `page_id`, just opened in its window or beside Gx Air.
+    /// There it opens only once the main window is free (`gx_air_show_page_beside`), so this waits
+    /// its turn behind it.
+    pub(crate) fn say_on_open_page(
+        &mut self,
+        page_id: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.defer_in_main_window(cx, move |app, _, cx| {
+            let modal = app.native_app_modal.as_ref().and_then(|modal| {
+                let view = modal.view.clone();
+                view.downcast::<GpuiVisualPageModalWindow>().ok()
+            });
+            let page = (modal.into_iter().chain(app.gx_air_page_view()))
+                .find(|page| page.read(cx).page_id() == Some(page_id.as_str()));
+            if let Some(page) = page {
+                page.update(cx, |page, cx| page.show_notice(text, cx));
+            }
         });
-        if let Some(page) = page {
-            page.update(cx, |page, cx| page.show_notice(text.to_string(), cx));
-        }
     }
 
     fn say_of_opening(&mut self, level: &str, title: &str, text: &str, cx: &mut Context<Self>) {

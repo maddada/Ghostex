@@ -785,7 +785,9 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
             PageAsk::Waits
         }
         PageActionPhase::Pending => PageAsk::OnItsWay,
-        PageActionPhase::Settled { .. } => PageAsk::Taken,
+        // Some of its questions still wait for the reader, so it stays in the Inbox with those.
+        PageActionPhase::Settled { left_open: true } => PageAsk::NotSent,
+        PageActionPhase::Settled { left_open: false } => PageAsk::Taken,
         PageActionPhase::Failed(_) => PageAsk::NotSent,
     };
     tell_inbox_page_asked(page_id, ask, cx);
@@ -1338,6 +1340,7 @@ fn bring_page_back(action: &PendingAction, reason: &str, cx: &mut App) {
         Some((address, draft))
     });
     let said = format!("Not sent. {reason}");
+    let page_id = page_id_of(action).unwrap_or_default().to_string();
     cx.spawn(async move |cx| {
         if let Some((address, draft)) = draft {
             cx.background_executor()
@@ -1347,7 +1350,7 @@ fn bring_page_back(action: &PendingAction, reason: &str, cx: &mut App) {
         cx.update(|cx| {
             open(cx);
             if let Some(app) = first_app(cx) {
-                app.update(cx, |app, cx| app.say_on_open_page(&said, cx));
+                app.update(cx, |app, cx| app.say_on_open_page(page_id, said, cx));
             }
         });
     })

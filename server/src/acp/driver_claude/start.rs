@@ -69,7 +69,7 @@ pub(super) fn spawn_and_init_claude(
         let stale = s.background.starting(rewound);
         let folder = background::add_plugin(&mut s.background, &prog, &mut argv);
         if folder.is_some() && !rewound && !fork_session {
-            background::take_kept(&mut s.background, resume_session_id);
+            background::take_kept(&mut s, resume_session_id);
         }
         (folder, stale)
     };

@@ -317,12 +317,21 @@ pub(crate) fn cut_point(transcript: &str) -> Option<String> {
         }
         if let Some(id) = assistant_message_id(entry) {
             if let Some((end, _)) = group_end.take_if(|(_, message)| *message != Some(id)) {
-                cut = Some(end);
+                let own = calls_of.get(id);
+                let left = |call: &String| {
+                    !answered.contains(call) && !own.is_some_and(|own| own.contains(call))
+                };
+                if !open.iter().any(left) {
+                    cut = Some(end);
+                }
             }
             calls_message = Some(id);
         }
         open.extend(block_ids(entry, false));
         open.retain(|id| !answered.contains(id));
+        if !open.is_empty() {
+            group_end = None;
+        }
         let parallel_result = block_ids(entry, true)
             .iter()
             .any(|id| parallel_calls.contains(id));

@@ -38,7 +38,10 @@ fn run(files: Value, arriving: Value, event: Value) -> Ran {
             session: {{ id: async () => 'chat' }},
             fs: {{
                 exists: async path => path in files,
-                read: async path => files[path],
+                read: async path => {{
+                    if (typeof files[path] !== 'string') throw new Error('ENOENT');
+                    return files[path];
+                }},
                 write: async (path, text) => {{
                     files[path] = text;
                     if (path === '/hand/said') said.push(text);
@@ -384,4 +387,20 @@ fn the_next_summary_starts_from_the_conversation_after_the_switch() {
         Some("r2"),
         "a running step is left out"
     );
+}
+
+/// Ghostex takes a summary back (another model, Quick Compact turned off, the host ending) while
+/// the hook is between looking and reading: the file is listed, and reading it fails.
+#[test]
+fn a_summary_taken_back_at_the_last_moment_leaves_the_compaction_to_claude() {
+    for files in [
+        json!({ "/hand/ready.json": null }),
+        json!({ "/hand/ready.json": "{\"session\":" }),
+        json!({ "/hand/preparing": "1", "/hand/wait.json": null }),
+    ] {
+        let ran = run(files.clone(), json!({}), event(job()));
+        assert_eq!(ran.messages, None, "{files}");
+        assert_eq!(ran.said, ["none"], "{files}");
+        assert!(ran.waited_for.is_empty(), "{files}");
+    }
 }

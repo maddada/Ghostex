@@ -391,21 +391,19 @@ pub(super) fn add_plugin(
 /// Offers the summary an earlier host of this chat left, for a Claude resumed on `session`: a chat
 /// that was closed, restarted or updated after its summary was written does not wait for, or pay
 /// for, a second one. The plugin still checks that it fits the conversation.
-pub(super) fn take_kept(background: &mut BackgroundCompaction, session: Option<&str>) {
-    let (Some(in_place), Some(session), None) = (&background.in_place, session, &background.ready)
+pub(super) fn take_kept(s: &mut ClaudeState, session: Option<&str>) {
+    let (Some(in_place), Some(session), None) =
+        (&s.background.in_place, session, &s.background.ready)
     else {
         return;
     };
     let Some(kept) = in_place.kept(session) else {
         return;
     };
-    if in_place.offer(&kept.offer).is_err() {
-        return;
-    }
-    background.ready = Some(PreparedCopy {
-        source: kept.offer.session,
+    let ready = PreparedCopy {
+        source: kept.offer.session.clone(),
         copy: String::new(),
-        cut: kept.offer.cut,
+        cut: kept.offer.cut.clone(),
         path: PathBuf::new(),
         model: kept.model,
         effort: kept.effort,
@@ -415,7 +413,23 @@ pub(super) fn take_kept(background: &mut BackgroundCompaction, session: Option<&
         in_place_only: true,
         summary: None,
         restored: true,
-    });
+    };
+    if !suits(s, &ready) {
+        in_place.forget(session);
+        return;
+    }
+    if in_place.offer(&kept.offer).is_ok() {
+        s.background.ready = Some(ready);
+    }
+}
+
+/// The chat was just put on another model or effort: a summary written for the one before is gone
+/// before a `/compact` sent right behind the switch could take it.
+pub(super) fn options_picked(state: &Mutex<ClaudeState>) {
+    let (_, stale) = drop_left_behind(&mut lock(state));
+    if let Some(copy) = stale {
+        copy.delete();
+    }
 }
 
 /// Ghostex is about to compact this idle chat (server/session_idle_compaction_sweep.rs): the
@@ -580,14 +594,18 @@ pub(super) fn start_watcher(watcher: Watcher) {
         let watcher = watcher.clone();
         thread::spawn(move || {
             let started = Instant::now();
-            let outcome = prepare(
-                &watcher,
-                &start.source,
-                start.model.clone(),
-                start.effort.clone(),
-                start.read_only,
-                start.level,
-            );
+            // Whatever happens in there, a compaction waiting for this summary must hear its end.
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                prepare(
+                    &watcher,
+                    &start.source,
+                    start.model.clone(),
+                    start.effort.clone(),
+                    start.read_only,
+                    start.level,
+                )
+            }))
+            .unwrap_or_else(|_| Err("it ended unexpectedly".to_string()));
             if let Some(line) = finish_summary(&watcher.state, &start, outcome, started.elapsed()) {
                 println!("\r\n[Claude Native] {line}");
                 let _ = std::io::stdout().flush();
@@ -603,11 +621,38 @@ fn hear_plugin(s: &mut ClaudeState) -> bool {
     std::mem::replace(&mut s.background.said, said) != said
 }
 
-/// Whether `ready` was written with the model and effort the chat is on. One kept from before a
-/// restart is judged once the new Claude has replied: only then is it sure what the chat runs.
+/// Whether `ready` was written with the model and effort the chat is on.
+///
+/// CDXC:AgentProviders 2026-12-30 WHY:
+/// One kept from before a restart carries the size limit of its model's context window (`Offer`):
+/// taken over on a model with a smaller one, it could leave the chat too full to go on. So a model
+/// or effort the new Claude is known to run counts at once, and only one not known yet does not
+/// before the first reply. The same model can be named differently after a restart (`opus[1m]`,
+/// `claude-opus-5-6[1m]`), which must not cost the chat its summary.
 fn suits(s: &ClaudeState, ready: &PreparedCopy) -> bool {
-    (ready.restored && s.completed_turns == 0)
-        || (s.current_model == ready.model && s.current_effort == ready.effort)
+    if s.current_model == ready.model && s.current_effort == ready.effort {
+        return true;
+    }
+    if !ready.restored {
+        return false;
+    }
+    let unknown_yet = s.completed_turns == 0;
+    let model = match (s.current_model.as_deref(), ready.model.as_deref()) {
+        (Some(now), Some(then)) => is_same_model(now, then),
+        (None, _) => unknown_yet,
+        (Some(_), None) => false,
+    };
+    model && (s.current_effort == ready.effort || (s.current_effort.is_none() && unknown_yet))
+}
+
+/// Whether both names mean one model with one context window.
+fn is_same_model(a: &str, b: &str) -> bool {
+    let long = |model: &str| model.trim().to_ascii_lowercase().ends_with("[1m]");
+    let label = |model: &str| {
+        crate::agent_model_catalog::resolve_acp_model("claude", Some(model), None, None)
+            .map(|(_, label, _)| label)
+    };
+    a == b || (long(a) == long(b) && label(a).is_some_and(|name| label(b) == Some(name)))
 }
 
 /// Whether a summary waits in place; one written for another model or effort is dropped.

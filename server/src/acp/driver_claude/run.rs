@@ -718,6 +718,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .current_model = Some(model_switch::picked_model(&model, &answer));
+                        background::options_picked(&state);
                         super::options_changed::notify();
                     }
                     if !effort.is_empty() {
@@ -751,6 +752,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .current_effort = Some(effort);
+                        background::options_picked(&state);
                     }
                     let snap = state
                         .lock()
