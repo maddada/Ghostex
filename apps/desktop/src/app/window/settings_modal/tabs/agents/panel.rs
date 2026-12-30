@@ -14,6 +14,7 @@ use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::groups::{AgentGroups, Group};
 use super::icons;
+use super::kept_list::typed_text_id;
 use super::model::{
     AgentButton, HookStatusItem, auto_permission_family, default_agents, hook_removable,
     inherit_value, non_cli_mode_family, preferred_interface_override_options, session_mode_native,
@@ -241,6 +242,12 @@ impl AgentsTab {
             message["icon"] = json!(icon);
         }
         self.post(message, cx);
+        // The defaults count from now on, not what was typed or what the list still has.
+        for (field, text) in [("name", name), ("command", command)] {
+            let id = typed_text_id(field, &agent.agent_id);
+            self.inline_inputs.remove(&id);
+            self.inline_committed.insert(id, text.clone());
+        }
         let family = super::model::default_model_key(agent).to_string();
         let mut defaults = self
             .store
@@ -368,7 +375,7 @@ impl AgentsTab {
             let name_agent = agent_id.clone();
             let name_input = self.inline_input(
                 p,
-                SharedString::from(format!("agent-name-{agent_id}")),
+                typed_text_id("name", &agent_id),
                 &agent.name,
                 "Name",
                 INPUT_WIDTH,
@@ -443,7 +450,7 @@ impl AgentsTab {
             let dot_agent_id = agent_id.clone();
             let command_input = self.inline_input_with_trailing(
                 p,
-                SharedString::from(format!("agent-command-{agent_id}")),
+                typed_text_id("command", &agent_id),
                 agent.command.as_deref().unwrap_or_default(),
                 "Command",
                 INPUT_WIDTH,

@@ -11,6 +11,7 @@ use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::model::AgentButton;
 use gpui::{Context, SharedString};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// A read that failed runs again, as the page has no button for it.
@@ -102,8 +103,9 @@ impl AgentsTab {
             .into_iter()
             .find(|agent| agent.agent_id == agent_id)?;
         let typed = |field: &str| {
-            let id = SharedString::from(format!("agent-{field}-{agent_id}"));
-            self.inline_committed.get(&id).cloned()
+            self.inline_committed
+                .get(&typed_text_id(field, agent_id))
+                .cloned()
         };
         if let Some(name) = typed("name") {
             agent.name = name;
@@ -112,5 +114,47 @@ impl AgentsTab {
             agent.command = Some(command);
         }
         Some(agent)
+    }
+}
+
+/// The box an agent's `field` ("name" or "command") is typed in.
+pub(super) fn typed_text_id(field: &str, agent_id: &str) -> SharedString {
+    format!("agent-{field}-{agent_id}").into()
+}
+
+/// Takes out of `sent` what `roster` has by now: left in, it would be saved over a later change.
+pub(super) fn forget_saved_texts(sent: &mut HashMap<SharedString, String>, roster: &[AgentButton]) {
+    for agent in roster {
+        for (field, saved) in [
+            ("name", Some(agent.name.as_str())),
+            ("command", agent.command.as_deref()),
+        ] {
+            let id = typed_text_id(field, &agent.agent_id);
+            if sent.get(&id).map(String::as_str) == saved {
+                sent.remove(&id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::model::agents_from_hud;
+    use super::{forget_saved_texts, typed_text_id};
+    use std::collections::HashMap;
+
+    #[test]
+    fn a_typed_text_counts_only_until_the_list_has_it() {
+        let list = |command: &str| {
+            let agent =
+                serde_json::json!({ "agentId": "codex", "name": "Codex", "command": command });
+            agents_from_hud(Some(&serde_json::json!({ "agents": [agent] })))
+        };
+        let command = typed_text_id("command", "codex");
+        let mut sent = HashMap::from([(command.clone(), "codex --fast".to_string())]);
+        forget_saved_texts(&mut sent, &list("codex"));
+        assert!(sent.contains_key(&command));
+        forget_saved_texts(&mut sent, &list("codex --fast"));
+        assert!(sent.is_empty());
     }
 }

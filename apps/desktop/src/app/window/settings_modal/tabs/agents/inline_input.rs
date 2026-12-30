@@ -73,10 +73,16 @@ impl AgentsTab {
             Some(input) => input.clone(),
             None => {
                 let placeholder = placeholder.to_string();
+                // What was sent last (Reset to defaults) shows before the saved value has it.
+                let shown = self
+                    .inline_committed
+                    .get(&id)
+                    .map_or(value, String::as_str)
+                    .to_string();
                 let input = cx.new(|cx| {
                     InputState::new(window, cx)
                         .placeholder(placeholder)
-                        .default_value(value.to_string())
+                        .default_value(shown)
                 });
                 let input_id = id.clone();
                 let subscription = cx.subscribe_in(
