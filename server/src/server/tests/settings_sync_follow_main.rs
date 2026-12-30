@@ -862,7 +862,10 @@ async fn a_switch_on_its_way_to_the_app_is_saved_before_a_reset_saves_the_defaul
     assert_eq!(laptop.settings()[EMPTY], changed(EMPTY), "the laptop's");
     assert_reset(&main, "the main one");
     assert_eq!(main.not_off(), Vec::<&str>::new());
-    assert_eq!(laptop.not_off(), Vec::<&str>::new());
+    // `laptop` never had Everything else in its file (default false), so it stays absent (off)
+    // while every switch written there — including `syncSpaces` — is explicitly off.
+    assert_eq!(laptop.not_off(), vec!["syncEverythingElse"]);
+    assert_eq!(laptop.settings().get("syncEverythingElse"), None);
 }
 
 #[tokio::test]

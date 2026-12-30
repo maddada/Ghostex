@@ -141,7 +141,7 @@ async fn a_switch_turned_on_in_the_settings_file_goes_back_off_and_the_app_says_
         on[SWITCH] = json!(true);
         computer.write(on);
         let mut events = computer.state.event_hub.subscribe();
-        computer.call("/api/readSettingsSync", json!({})).await;
+        crate::settings_sync::prepare_round(&computer.state).expect("round");
         computer.app_saves().await;
         assert_eq!(computer.settings()[SWITCH], json!(false));
         assert_eq!(told(&mut events), 1);
