@@ -252,7 +252,7 @@ pub(super) fn rpc_request(path: &str, token: &str, body: Value) -> Request<Body>
         .expect("request")
 }
 
-pub(super) async fn response_json(response: Response<Body>) -> Value {
+pub(crate) async fn response_json(response: Response<Body>) -> Value {
     let bytes = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("body bytes");

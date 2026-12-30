@@ -70,8 +70,12 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(45);
 const SAVE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// What [`MediaGenTab::likely`] needs of a `/api/readMediaGen` answer, for `remember_rows`: nothing
-/// when it says too little.
+/// What says how long the page is before anyone opens it. Unlike `/api/readMediaGen` it opens no
+/// saved key, which can bring up a Keychain question on a Mac; a gxserver without it refuses it.
+pub(crate) const SHAPE_ENDPOINT: &str = "/api/readMediaGenShape";
+
+/// What [`MediaGenTab::likely`] needs of an answer of `/api/readMediaGen` or [`SHAPE_ENDPOINT`], for
+/// `remember_rows`: nothing when it says too little.
 pub(crate) fn rows_of(answer: &Value) -> Vec<(&'static str, usize)> {
     serde_json::from_value::<Snapshot>(answer.clone())
         .map(|media| parts_of(&media))
