@@ -176,7 +176,7 @@ function setup(root){
   window.__ghostexKit.changeBox=function(state){
     hostOpen=state==="open";syncAsking();
     if(state==="asked"){showAsked();if(window.ghostex&&ghostex.__flush)ghostex.__flush();}
-    else if(state==="cancelled"){if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();}
+    else if(state==="cancelled"){unsentShown=0;if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();}
     else if(state==="unavailable"){hostOff=true;openChangeBox(false);}
     else if(state==="notSent"){if(asked)showUnsent("","");}
   };
@@ -186,7 +186,7 @@ function setup(root){
     if(!changeDrawer.hidden){hideChangeDrawer();return;}
     openChangeBox(true);
   });
-  changeCancel.addEventListener("click",function(){hideChangeDrawer();if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();if(askChanges.offsetParent)askChanges.focus();});
+  changeCancel.addEventListener("click",function(){hideChangeDrawer();unsentShown=0;if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();if(askChanges.offsetParent)askChanges.focus();});
   /* CDXC:LivePages 2026-12-24 DECISION: User: "when I ask for a change on a live page and then click Send, I wanted to optimistically update and just close the live page instantly ... it has to literally instantly close as soon as I click Send to Agent or I do Command-Enter on the "Ask for a change" box". The press is all the reader waits for: the app that shows the page takes the request and closes it (PAGE_API's requestChanges), and where nothing closes the page (a browser tab) it says "Changes requested" at once. A request that can't be sent opens the box again with the words and the reason. */
   var asked=false,handedNote="";
   function showAsked(){asked=true;hideChangeDrawer();button.disabled=askChanges.disabled=true;say("Changes requested","Changes requested");}
@@ -230,6 +230,7 @@ function setup(root){
   }
   var unsentShown=0;
   document.addEventListener("gx-page-meta",syncUnsent);
+  document.addEventListener("gx-unsent-change",function(){unsentShown=0;syncUnsent();});
   /* Only the reader's own press sends (`pressed`, theme.rs), never a script's click on these buttons. `stillPressed` carries a press over the wait it started, and is the app's own press for its keys and its drawn bar. */
   function pressed(){return !window.ghostex||!ghostex.__pressed||ghostex.__pressed();}
   function stillPressed(){if(window.ghostex&&ghostex.__press)ghostex.__press();}

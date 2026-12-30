@@ -213,24 +213,8 @@ async fn undone_change_words_survive_stale_tab_answer_keep_both_versions_and_iso
         .expect("second changeUnsent timestamp");
     assert!(second_at > first_at, "timestamp must advance on merge");
 
-    // 4. Register a held answer backup, then submit regular answers from an already-open tab of `new`.
-    let hold_answer = handle_http_request(
-        state.clone(),
-        post_page(
-            &format!("/visual/{new_id}/hold"),
-            json!({
-                "op": "hold",
-                "holdId": "hold-stale-answer",
-                "forMs": 5000,
-                "route": "answers",
-                "body": json!({"answers": {"pick": "a"}}).to_string(),
-            }),
-        ),
-    )
-    .await
-    .expect("hold stale answer");
-    assert_eq!(hold_answer.status(), StatusCode::OK);
-
+    // 4. Sending regular answers from an already-open tab of `new` is refused with 422 and keeps
+    // both unsent notes intact.
     let refused = handle_http_request(
         state.clone(),
         post_page(
@@ -244,22 +228,6 @@ async fn undone_change_words_survive_stale_tab_answer_keep_both_versions_and_iso
     let refused_body = response_json(refused).await;
     assert_eq!(refused_body["ok"], json!(false));
     assert_eq!(refused_body["unsentChange"], json!(true));
-
-    // The held backup copy for `/answers` was cancelled on 422 so it can never fire by itself later.
-    let cancel_held_answer = handle_http_request(
-        state.clone(),
-        post_page(
-            &format!("/visual/{new_id}/hold"),
-            json!({"op": "cancel", "holdId": "hold-stale-answer"}),
-        ),
-    )
-    .await
-    .expect("check held answer cleared");
-    assert_eq!(
-        response_json(cancel_held_answer).await["sent"],
-        json!(true),
-        "held /answers backup must be dropped after 422 refusal"
-    );
 
     // Reopening `new` still shows both unsent notes and the page remains unanswered.
     let reopened = handle_http_request(state.clone(), get_page(&format!("/visual/{new_id}/draft")))
@@ -321,7 +289,36 @@ async fn undone_change_words_survive_stale_tab_answer_keep_both_versions_and_iso
         Some(merged_note)
     );
 
-    // 7. Explicit discard clears `changeUnsent`; then regular Send lands once and rejects a repeat.
+    // 7. A held `/answers` backup refused with 422 is dropped and never fires by itself after
+    // `changeUnsent` is discarded; only an explicit Send afterward answers the page (once).
+    let hold_answer = handle_http_request(
+        state.clone(),
+        post_page(
+            &format!("/visual/{new_id}/hold"),
+            json!({
+                "op": "hold",
+                "holdId": "hold-stale-answer",
+                "forMs": 150,
+                "route": "answers",
+                "body": json!({"answers": {"pick": "a"}}).to_string(),
+            }),
+        ),
+    )
+    .await
+    .expect("hold stale answer");
+    assert_eq!(hold_answer.status(), StatusCode::OK);
+
+    let refused_with_hold = handle_http_request(
+        state.clone(),
+        post_page(
+            &format!("/visual/{new_id}/answers"),
+            json!({"answers": {"pick": "a"}}),
+        ),
+    )
+    .await
+    .expect("refused submit with hold");
+    assert_eq!(refused_with_hold.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
     let discard = handle_http_request(
         state.clone(),
         post_page(
@@ -332,6 +329,20 @@ async fn undone_change_words_survive_stale_tab_answer_keep_both_versions_and_iso
     .await
     .expect("explicit discard");
     assert_eq!(discard.status(), StatusCode::OK);
+
+    // Wait past the 150 ms hold timer and prove the dropped backup did not answer the page.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let after_hold_elapsed = response_json(
+        handle_http_request(state.clone(), get_page(&format!("/visual/{new_id}/draft")))
+            .await
+            .expect("draft after hold window"),
+    )
+    .await;
+    assert!(
+        after_hold_elapsed.get("answered").is_none(),
+        "dropped held /answers backup must not fire after discard: {after_hold_elapsed}"
+    );
+    assert!(after_hold_elapsed.get("changeUnsent").is_none());
 
     let accepted = handle_http_request(
         state.clone(),
