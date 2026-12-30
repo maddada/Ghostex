@@ -1089,14 +1089,18 @@ fn newest_reply_from_session(session: &Value) -> Option<(String, String)> {
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(
         crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
     )?;
-    let path = crate::session_chat::resolve_session_chat_transcript_path(
+    let path = crate::session_chat::resolve_session_chat_transcript_path_local(
         agent,
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let page =
-        crate::session_chat::read_session_chat_tail_page(agent, &path, TRANSCRIPT_TAIL_LIMIT, None)
-            .ok()?;
+    let page = crate::session_chat::read_session_chat_tail_page_local(
+        agent,
+        &path,
+        TRANSCRIPT_TAIL_LIMIT,
+        None,
+    )
+    .ok()?;
     let messages = match &*page {
         crate::session_chat::SessionChatTailPage::Page { messages, .. } => messages,
         crate::session_chat::SessionChatTailPage::NotFound => return None,
