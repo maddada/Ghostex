@@ -1,0 +1,116 @@
+name: W1568 Linux build (throwaway)
+# Never merged: builds the runnable Linux programs of fix/w1568-page-send-and-quick-compact for its tries, and writes the generated help files.
+# One machine, no secrets, reads the build caches and saves none, publishes nothing.
+on:
+  push:
+    branches: [test/w1568-linux-build]
+permissions:
+  contents: read
+concurrency:
+  group: w1568-linux-build
+  cancel-in-progress: true
+jobs:
+  build:
+    name: App, server and help files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache/codecs
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      GHOSTEX_GPUI_MARKETING_VERSION: 15.1.0
+      CARGO_INCREMENTAL: "0"
+      # As in tests.yml: the crates' own settings compile through kache, which this machine doesn't have.
+      RUSTC_WRAPPER: ""
+      CARGO_BUILD_RUSTC_WRAPPER: ""
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Submodules
+        run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- .dependencies/zed .dependencies/gpui-component .dependencies/cef-rs .dependencies/disktree apps/mobile/app
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - name: Cache keys
+        id: cache_keys
+        run: |
+          {
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
+            printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-reg-linux-${{ hashFiles('apps/desktop/Cargo.lock', 'server/Cargo.lock') }}
+          restore-keys: cargo-reg-linux-
+      - uses: actions/cache/restore@v6
+        with:
+          path: apps/desktop/build/cef-cache
+          key: cef-linux-x64-${{ steps.cache_keys.outputs.cef }}
+      - id: zig_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/zig-global-cache
+            ~/.cache/zig
+          key: zig-linux-x64-${{ steps.cache_keys.outputs.zig }}
+          restore-keys: zig-linux-x64-
+      - name: System libraries
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get update
+          tooling/release-gpui/retry.sh 3 5 -- sudo apt-get install -y cmake ninja-build pkg-config libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcb1-dev libxkbcommon-x11-dev
+      - name: Zig
+        run: |
+          tooling/release-gpui/retry.sh 3 5 -- bash -c 'curl -fsSL https://mise.run | sh'
+          tooling/release-gpui/retry.sh 3 5 -- "$HOME/.local/bin/mise" install zig@0.17.1
+          ZIG_BIN="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
+          [[ "$($ZIG_BIN version)" == "0.17.1" ]]
+          printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
+      - if: steps.zig_cache.outputs.cache-hit != 'true'
+        run: tooling/release-gpui/fetch-zig-deps.sh ghostty
+      - name: Rust
+        run: |
+          for d in apps/desktop server tooling/xtask; do (cd $d && "$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal); done
+      - name: App, helper and preview
+        working-directory: apps/desktop
+        run: |
+          mkdir -p ~/out
+          cargo build --locked --bin ghostex-gpui --bin ghostex-gpui-cef-helper
+          cp target/debug/ghostex-gpui target/debug/ghostex-gpui-cef-helper ~/out/
+          for f in libcef.so icudtl.dat libvk_swiftshader.so vk_swiftshader_icd.json v8_context_snapshot.bin resources.pak chrome_100_percent.pak chrome_200_percent.pak locales; do cp -rL target/debug/$f ~/out/ || echo "not there: $f"; done
+      - name: Server and command line
+        working-directory: server
+        run: |
+          mkdir -p ~/out
+          cargo build --locked --bins
+          for b in ghostex ghostex-mcp gxserver; do cp target/debug/$b ~/out/; done
+      - name: Generated help files
+        continue-on-error: true
+        run: |
+          bun install --frozen-lockfile
+          cargo xtask help-generate
+          cargo xtask generate-mobile-settings-search-words || echo "search words failed"
+          git diff > ~/out/generated.patch
+          git -C apps/mobile/app diff > ~/out/generated-phone.patch || true
+          git status --short
+      - name: Preview
+        continue-on-error: true
+        working-directory: apps/desktop
+        run: |
+          cargo build --locked --bin native-modal-demo --features modal-demo-snapshot
+          cp target/debug/native-modal-demo ~/out/
+      - name: Pack
+        run: |
+          find ~/out -maxdepth 1 -type f -size +1M ! -name '*.pak' ! -name '*.dat' ! -name '*.bin' ! -name '*.patch' -exec strip --strip-debug {} \; || true
+          git log -1 --format='%H %cI' > ~/out/COMMIT
+          tar -C ~/out -I 'zstd -10 -T0' -cf ~/w1568-linux.tar.zst .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: w1568-linux
+          path: ~/w1568-linux.tar.zst
+          retention-days: 1
+          compression-level: 0
