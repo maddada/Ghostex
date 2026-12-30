@@ -1,0 +1,55 @@
+name: W1556 command line (throwaway)
+# Never merged: builds the Linux command line and server of live-pages/ready-made-parts for drawing real pages with the new parts.
+# One machine, no secrets, reads the registry cache and saves none, publishes nothing. The steps are those of tests.yml's server job.
+on:
+  push:
+    branches: [test/w1556-cli]
+permissions:
+  contents: read
+concurrency:
+  group: w1556-cli
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Command line and server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUSTC_WRAPPER: ""
+      CARGO_BUILD_RUSTC_WRAPPER: ""
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Check out the phone app
+        run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-reg-gxserver-Linux-x64-${{ hashFiles('server/Cargo.lock') }}
+          restore-keys: cargo-reg-gxserver-Linux-x64-
+      - name: Rust
+        working-directory: server
+        run: '"$GITHUB_WORKSPACE/tooling/release-gpui/retry.sh" 3 5 -- rustup toolchain install --profile minimal'
+      - name: Build
+        working-directory: server
+        run: |
+          cargo build --locked --bin ghostex --bin gxserver
+          mkdir -p ~/out
+          cp target/debug/ghostex target/debug/gxserver ~/out/
+          strip --strip-debug ~/out/ghostex ~/out/gxserver
+          git log -1 --format='%H %cI' > ~/out/COMMIT
+      - uses: actions/upload-artifact@v7
+        with:
+          name: w1556-cli
+          path: ~/out/
+          if-no-files-found: error
+          retention-days: 1
