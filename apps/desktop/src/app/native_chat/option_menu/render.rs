@@ -13,6 +13,8 @@ use gpui::{
 };
 use gpui_component::ElementExt as _;
 
+/// The Choices menu's button when the ticked answers go into the chat box.
+pub(super) const PUT_IN_CHAT: &str = "Put in chat";
 /// The diameter of a row's count badge, unscaled.
 pub(super) const BADGE_SIZE: f32 = 14.0;
 /// The glyph of a row's (i), unscaled; it sits in 2px of padding.
@@ -263,7 +265,7 @@ impl ChatOptionMenuPanel {
         let scale = appearance.scale;
         let count = self.ticked_picks().len();
         let label = if self.rows[index]["pickSend"]["intoChat"] == true {
-            "Put in chat".to_string()
+            PUT_IN_CHAT.to_string()
         } else if count == 0 {
             "Send".to_string()
         } else {
