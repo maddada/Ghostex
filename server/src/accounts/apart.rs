@@ -87,7 +87,7 @@ const MAIN_LOGIN: &str = "it is this computer's main login now, whose chats ever
 
 /// Before `session` starts: its account's history is its own, and a conversation from before that
 /// is in it.
-pub(super) fn before_start(
+pub(crate) fn before_start(
     repository: &DomainRepository<'_>,
     session: &Value,
 ) -> Result<(), DomainStateError> {

@@ -62,6 +62,12 @@ impl AccountsTab {
             "accounts-editor" | "accounts-fable-reset" => {
                 self.pane = Some(Pane::Account("claude-1".into()))
             }
+            "accounts-editor-personal" => self.pane = Some(Pane::Account("claude-2".into())),
+            // Keep its chats apart was pressed while chats run on the account.
+            "accounts-apart-waits" => {
+                self.pane = Some(Pane::Account("claude-1".into()));
+                self.preview_draft("claude-1", |draft| draft.apart_waits = Some((true, 2)), cx);
+            }
             // GitHub #1656: the Fable-only reset's "Use one Fable reset for Work?".
             "accounts-fable-reset-confirm" => {
                 self.pane = Some(Pane::Account("claude-1".into()));
