@@ -57,6 +57,8 @@ pub(crate) struct EditorDraft {
     pub(super) reset_busy: bool,
     pub(super) reset_notice: Option<String>,
     pub(crate) swap_target: String,
+    /// Keep its chats apart waits for an answer: on or off, and how many chats run (workspace.rs).
+    pub(super) apart_waits: Option<(bool, u64)>,
 }
 
 impl EditorDraft {
@@ -73,6 +75,7 @@ impl EditorDraft {
             reset_busy: false,
             reset_notice: None,
             swap_target: String::new(),
+            apart_waits: None,
         }
     }
 
@@ -222,11 +225,7 @@ impl AccountsTab {
         let hide = self.hide_emails(cx);
         let busy = self.client.read(cx).off(cx);
         let id = account.id();
-        let provider: &'static str = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         let draft = self.editor_draft(account);
         let flow_key = format!("reconnect:{id}");
         let flow_started = self.flow_started(&flow_key);
@@ -709,7 +708,7 @@ impl AccountsTab {
         ))
     }
 
-    /// When Ghostex uses it: how, whether every new chat starts on it, its usage in the sidebar,
+    /// When Ghostex uses it: how, for which workspace, whether every new chat starts on it, its usage in the sidebar,
     /// and the chat Settings was opened from.
     fn render_uses(
         &mut self,
@@ -720,6 +719,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = vec![self.render_use_row(p, account, busy, window, cx)];
+        rows.extend(self.workspace_rows(p, account, busy, window, cx));
         if !account.user_disabled() {
             rows.extend(self.always_start_row(p, account, busy, cx));
             let id = account.id();
@@ -758,11 +758,7 @@ impl AccountsTab {
         busy: Off,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let provider: &'static str = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         let id = account.id();
         let hide = self.hide_emails(cx);
         let unread = self.never_read(cx);
@@ -775,6 +771,7 @@ impl AccountsTab {
         }
         let label = match provider {
             "claude" => "Always start new Claude chats here",
+            "grok" => "Always start new Grok Build chats here",
             _ => "Always start new Codex chats here",
         };
         let hint = if on {
@@ -834,7 +831,9 @@ impl AccountsTab {
         let id = account.id();
         let mut rows: Vec<AnyElement> = Vec::new();
         // A synced account without a local slot has no number to swap.
-        let can_swap = !account.selector().is_empty()
+        // Grok Build accounts have no helper tool that orders them.
+        let can_swap = account.provider() != "grok"
+            && !account.selector().is_empty()
             && accounts
                 .iter()
                 .any(|other| other.id() != id && !other.selector().is_empty());
@@ -1232,6 +1231,20 @@ impl AccountsTab {
                             .text_color(hsla(p.muted))
                             .child(if account.usage_only() {
                                 match computer.as_deref() { Some(computer) => ghostex_i18n::tr_args("Its sign-in is deleted from {computer}. You can add it again at any time.", &[("computer", computer)]), None => ghostex_i18n::tr("Its sign-in is deleted from this computer. You can add it again at any time.").to_string() }
+                            } else if account.provider() == "grok" && account.selector() != "1" {
+                                format!(
+                                    "{effect} {}",
+                                    match computer.as_deref() {
+                                        Some(computer) => ghostex_i18n::tr_args(
+                                            "Its sign-in is deleted from {computer}, its history stays.",
+                                            &[("computer", computer)],
+                                        ),
+                                        None => ghostex_i18n::tr(
+                                            "Its sign-in is deleted from this computer, its history stays.",
+                                        )
+                                        .to_string(),
+                                    }
+                                )
                             } else {
                                 ghostex_i18n::tr_args("{effect} Your login and history stay in {helper}.", &[("effect", &effect), ("helper", &helper_label(&account.provider()))])
                             }),

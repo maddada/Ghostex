@@ -62,6 +62,12 @@ impl AccountsTab {
             "accounts-editor" | "accounts-fable-reset" => {
                 self.pane = Some(Pane::Account("claude-1".into()))
             }
+            "accounts-editor-personal" => self.pane = Some(Pane::Account("claude-2".into())),
+            // Keep its chats apart was pressed while chats run on the account.
+            "accounts-apart-waits" => {
+                self.pane = Some(Pane::Account("claude-1".into()));
+                self.preview_draft("claude-1", |draft| draft.apart_waits = Some((true, 2)), cx);
+            }
             // GitHub #1656: the Fable-only reset's "Use one Fable reset for Work?".
             "accounts-fable-reset-confirm" => {
                 self.pane = Some(Pane::Account("claude-1".into()));
@@ -130,6 +136,16 @@ impl AccountsTab {
                         answer,
                         failed,
                     ));
+            }
+            "accounts-bot-login" | "accounts-bot-login-remove" => {
+                self.pane = Some(Pane::GrokLogin("work".into()));
+                self.grok_login_remove = state == "accounts-bot-login-remove";
+            }
+            "accounts-several-grok-add" => self.pane = Some(Pane::Add("grok")),
+            "accounts-several-grok-account" => self.pane = Some(Pane::Account("grok_2".into())),
+            "accounts-several-grok-rules" => {
+                self.view = AccountsView::Rules;
+                self.rules_provider = "grok";
             }
             "accounts-hubs" => self.pane = Some(Pane::Hub("hub-preview".into())),
             "accounts-hub-add-account" => {

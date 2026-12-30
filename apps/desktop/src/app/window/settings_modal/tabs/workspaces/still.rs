@@ -130,7 +130,11 @@ impl WorkspacesTab {
                 (self.linear_keys.clone(), self.jira.clone()),
             ),
             Read::Accounts => {
-                let accounts = (self.claude_accounts.clone(), self.codex_accounts.clone());
+                let accounts = (
+                    self.claude_accounts.clone(),
+                    self.codex_accounts.clone(),
+                    self.grok_accounts.clone(),
+                );
                 keep_answer(PAGE, None, &key, accounts)
             }
             Read::Instructions => {
@@ -161,8 +165,12 @@ impl WorkspacesTab {
         if let Some((keys, jira)) = last(reads, Read::Status, "") {
             (self.linear_keys, self.jira) = (keys, jira);
         }
-        if let Some((claude, codex)) = last(reads, Read::Accounts, "") {
-            (self.claude_accounts, self.codex_accounts) = (claude, codex);
+        if let Some((claude, codex, grok)) = last(reads, Read::Accounts, "") {
+            (
+                self.claude_accounts,
+                self.codex_accounts,
+                self.grok_accounts,
+            ) = (claude, codex, grok);
         }
         self.instructions = last(reads, Read::Instructions, "").unwrap_or_default();
         for workspace in self.ordered_workspaces() {

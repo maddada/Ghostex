@@ -68,4 +68,5 @@ pub(in crate::server) use work_links::{answer_work_cleanup, sleep_work_cleanup_s
 use work_mode::route_work_mode_http;
 use work_tickets::route_work_tickets_http;
 use work_tracker::route_work_tracker_http;
+pub(crate) use workspaces::broadcast_workspaces;
 use workspaces::route_workspaces_http;

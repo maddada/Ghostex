@@ -63,12 +63,12 @@ pub(crate) fn bring_claude_conversation(
 }
 
 /// Claude names conversations by UUID; anything else is not a file name to look for.
-fn is_conversation_id(id: &str) -> bool {
+pub(super) fn is_conversation_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
 }
 
 /// `~/.claude/projects` and the projects folder of every claude-swap profile.
-fn projects_roots(home: &Path) -> Vec<PathBuf> {
+pub(super) fn projects_roots(home: &Path) -> Vec<PathBuf> {
     let mut roots = vec![ghostex_paths::agent_homes::claude_default_home(home).join("projects")];
     if let Ok(profiles) = std::fs::read_dir(claude_resets::swap_root(home).join("sessions")) {
         roots.extend(
@@ -82,7 +82,7 @@ fn projects_roots(home: &Path) -> Vec<PathBuf> {
 
 /// The most recently written copy of `file_name` in any project folder of `roots`. Profiles that
 /// share history reach the same file through their linked `projects/`, so this is usually one file.
-fn newest_copy(roots: &[PathBuf], file_name: &str) -> Option<PathBuf> {
+pub(super) fn newest_copy(roots: &[PathBuf], file_name: &str) -> Option<PathBuf> {
     roots
         .iter()
         .filter_map(|root| std::fs::read_dir(root).ok())

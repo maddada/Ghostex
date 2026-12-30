@@ -8,7 +8,7 @@ use super::super::super::air::{
 };
 use super::super::super::fields::{settings_switch, skeleton};
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow, day_and_time};
+use super::data::{Account, AccountsState, PROVIDERS, UsageWindow, day_and_time};
 use super::rows::overview_windows;
 use super::widgets::{account_logo, account_text, usage_bar};
 use super::{AccountsTab, MachineShown, Pane};
@@ -67,7 +67,7 @@ impl AccountsTab {
         let providers = self.sign_in_providers(cx);
         let pane = data
             .as_ref()
-            .and_then(|data| self.effective_pane(data, providers))
+            .and_then(|data| self.effective_pane(data, providers, cx))
             .filter(|pane| !matches!(pane, Pane::Rules(_)))
             .filter(|pane| !unread || super::to_come::stands_unread(pane));
         if let (Some(pane), Some(data)) = (pane, &data) {
@@ -88,9 +88,10 @@ impl AccountsTab {
         let Some(data) = data else {
             return page;
         };
-        let accounts: Vec<Account> = PROVIDERS
+        let accounts: Vec<Account> = data
+            .chat_providers()
             .iter()
-            .chain(USAGE_PROVIDERS.iter())
+            .chain(data.usage_providers())
             .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();
         if unread {

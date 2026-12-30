@@ -2,8 +2,8 @@
 //! the page, switching, and adding another login.
 //!
 //! CDXC:Extensions 2026-11-09 DECISION:
-//! User: "add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Claude's profiles are the saved Claude accounts of Settings > Accounts (claude_web/accounts.rs); Ghostex saves no Grok accounts, so Grok's logins are its own: `grokWebLogins`, each `{ "id", "name" }` on a disk-backed browser profile of its own (`workspace-grok-…`, its own cookies and storage), so one login's grok.com sign-in never reaches another's. An empty list is one login named Grok, so turning Grok on needs no setup. The bar above the page picks a login and adds another (named Grok 2, Grok 3, …); Settings > Grok Bot Embed renames and removes them (the bar has no text box to rename in). A removed login's profile is cleared the next time the Grok page opens, because the Settings window cannot reach the browser engine. The picked login is remembered across restarts in `grok-web-login.json` beside Claude's `claude-web-account.json`; switching reopens the page on the other login's profile. Unlike claude.ai, grok.com's page is not read, so the bar shows no signed-in dot or email.
-//! SEE-ALSO: claude_web/place.rs (Claude or Grok), claude_web/view.rs (`grok_web_start_page`), app/window/settings_modal/fields/grok_logins.rs (the Settings rows).
+//! User: "add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Claude's profiles are the saved Claude accounts of Settings > Accounts (claude_web/accounts.rs); Ghostex saves no Grok accounts, so Grok's logins are its own: `grokWebLogins`, each `{ "id", "name" }` on a disk-backed browser profile of its own (`workspace-grok-…`, its own cookies and storage), so one login's grok.com sign-in never reaches another's. An empty list is one login named Grok, so turning Grok on needs no setup. The bar above the page picks a login and adds another (named Grok 2, Grok 3, …); Settings > Accounts renames and removes them (since 2026-12-30, settings_modal/tabs/accounts/grok_page.rs; the bar has no text box to rename in). A removed login's profile is cleared the next time the Grok page opens, because the Settings window cannot reach the browser engine. The picked login is remembered across restarts in `grok-web-login.json` beside Claude's `claude-web-account.json`; switching reopens the page on the other login's profile. Unlike claude.ai, grok.com's page is not read, so the bar shows no signed-in dot or email.
+//! SEE-ALSO: claude_web/place.rs (Claude or Grok), claude_web/view.rs (`grok_web_start_page`), app/window/settings_modal/tabs/accounts/grok_page.rs (the Settings rows).
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -210,7 +210,9 @@ fn shown_login_name(login: &GrokLogin) -> String {
         return login.name.clone();
     }
     match saved_logins().iter().position(|saved| saved.id == login.id) {
-        Some(index) => format!("Login {}", index + 1),
+        Some(index) => {
+            ghostex_i18n::tr_args("Login {count}", &[("count", &(index + 1).to_string())])
+        }
         None => "Login".to_string(),
     }
 }
@@ -318,10 +320,9 @@ impl GhostexGpuiApp {
         self.select_grok_web_login(&id, cx);
     }
 
-    /// The menu's Manage logins…: Settings > Grok Bot Embed, the extension's own page with the rows
-    /// (CDXC:Settings 2026-12-10 in the settings catalog's general/tools.rs `grok_web`).
+    /// The menu's Manage logins…: Settings > Accounts, where the rows are.
     pub(crate) fn manage_grok_web_logins(&mut self, cx: &mut gpui::Context<Self>) {
-        self.open_gpui_settings_tab_from_new_thread_picker("grokWeb", cx);
+        self.open_gpui_settings_tab_from_new_thread_picker("accounts", cx);
     }
 
     fn show_grok_web_login_menu(

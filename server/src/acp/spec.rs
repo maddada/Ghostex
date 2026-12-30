@@ -819,6 +819,8 @@ pub(crate) fn account_wrapper_helper_name(family: &str) -> Option<&'static str> 
     match family {
         "claude" => Some("cswap"),
         "codex" => Some("xswap"),
+        // An account of Grok Build is a folder (accounts/grok_homes.rs), not another program.
+        "grok" => Some("grok"),
         _ => None,
     }
 }
@@ -842,13 +844,13 @@ pub(crate) fn resolve_account_wrapper_executable(family: &str) -> Option<String>
 }
 
 /// How many leading words of a command are Ghostex's own account wrapper for the family
-/// (`<path/>cswap|xswap run <slot> [--share-history] --`, as accounts/launch.rs writes an
+/// (`<path/>cswap|xswap run <slot> [--share-history|--no-share-history] --`, as accounts/launch.rs writes an
 /// account's command); 0 when the command does not start with one.
 ///
 /// CDXC:NativeApprovals 2026-12-10 WHY:
 /// A Native Claude chat ("Maestro PM") showed "Custom flags ignored" naming `cswap run 3 --share-history --`: its saved command was an account's command Ghostex itself wrote, and the card read the wrapper as a custom binary and flags. Native runs a chat on its own account (`account_wrapper_from_ghostex_account`), so the wrapper is never a user's flag; only the CLI words after `--` are checked.
 pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) -> usize {
-    let Some(helper) = account_wrapper_helper_name(family) else {
+    let Some(helper) = account_wrapper_helper_name(family).filter(|_| family != "grok") else {
         return 0;
     };
     let word = |at: usize| words.get(at).map(|w| w.as_ref());
@@ -867,7 +869,7 @@ pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) ->
         return 0;
     }
     let mut at = 3;
-    if word(at) == Some("--share-history") {
+    if matches!(word(at), Some("--share-history" | "--no-share-history")) {
         at += 1;
     }
     if word(at) != Some("--") {
@@ -876,8 +878,21 @@ pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) ->
     at + 1
 }
 
+/// The folder a Native Grok chat's account runs in: `None` for a chat on no account, `Some(None)`
+/// when the account's folder is not on this computer.
+fn grok_account_folder(family: &str, profile: &AcpLaunchProfile) -> Option<Option<String>> {
+    let wrapper = profile
+        .account_wrapper
+        .as_ref()
+        .filter(|w| family == "grok" && is_valid_account_wrapper(family, w))?;
+    Some(
+        crate::accounts::grok_homes::native_folder(&wrapper.slot)
+            .map(|folder| folder.to_string_lossy().into_owned()),
+    )
+}
+
 pub(crate) fn is_valid_account_wrapper(family: &str, wrapper: &AcpAccountWrapper) -> bool {
-    matches!(family, "claude" | "codex") && is_valid_account_wrapper_slot(&wrapper.slot)
+    matches!(family, "claude" | "codex" | "grok") && is_valid_account_wrapper_slot(&wrapper.slot)
 }
 
 /// Derive a validated `AcpAccountWrapper` strictly from Ghostex's own server-side account state
@@ -892,6 +907,16 @@ pub(crate) fn account_wrapper_from_ghostex_account(
     let expected_helper = match family {
         "claude" => "cswap",
         "codex" => "xswap",
+        "grok" => {
+            let runtime = runtime_settings?;
+            // The number stays behind when a chat goes back to the computer's own sign-in.
+            runtime.get("accountId")?.as_str()?;
+            let slot = runtime.get("accountSlot")?.as_str()?.trim();
+            return is_valid_account_wrapper_slot(slot).then(|| AcpAccountWrapper {
+                bin: "grok".to_string(),
+                slot: slot.to_string(),
+            });
+        }
         _ => return None,
     };
     let slot_from_cmd = account_command
@@ -1049,6 +1074,12 @@ pub(crate) fn ignored_owner_command_tokens(
     let mut ignored: Vec<String> = envs
         .into_iter()
         .filter(|(k, _)| !super::claude_config_dir::is_honored_variable(family, k))
+        // An account's folder is Ghostex's own word, and the host starts Grok Build in it.
+        .filter(|(k, folder)| {
+            !(family == "grok"
+                && k == "GROK_HOME"
+                && crate::accounts::grok_homes::is_account_folder(folder))
+        })
         .map(|(k, _)| format!("{k}=..."))
         .collect();
     let Some(first) = base_tokens.first() else {
@@ -1285,7 +1316,7 @@ pub fn build_acp_server_argv(
     let wrapper = profile
         .account_wrapper
         .as_ref()
-        .filter(|w| is_valid_account_wrapper(spec.family, w))
+        .filter(|w| spec.family != "grok" && is_valid_account_wrapper(spec.family, w))
         .and_then(|w| {
             let bin = resolve_account_wrapper_executable(spec.family)?;
             Some(AcpAccountWrapper {
@@ -1295,6 +1326,10 @@ pub fn build_acp_server_argv(
         });
 
     let mut envs: Vec<(String, String)> = Vec::new();
+    // An account whose folder is gone starts nothing, rather than another account.
+    if let Some(folder) = grok_account_folder(spec.family, profile) {
+        envs.push(("GROK_HOME".to_string(), folder?));
+    }
     if spec.family == "claude" {
         envs.push((
             "CLAUDE_CODE_ENTRYPOINT".to_string(),
@@ -1671,7 +1706,7 @@ pub fn build_cli_switch_argv_with_options(
     let wrapper = profile
         .account_wrapper
         .as_ref()
-        .filter(|w| is_valid_account_wrapper(spec.family, w))
+        .filter(|w| spec.family != "grok" && is_valid_account_wrapper(spec.family, w))
         .and_then(|w| {
             let bin = resolve_account_wrapper_executable(spec.family)?;
             Some(AcpAccountWrapper {
@@ -1681,6 +1716,9 @@ pub fn build_cli_switch_argv_with_options(
         });
 
     let mut envs: Vec<(String, String)> = Vec::new();
+    if let Some(Some(folder)) = grok_account_folder(spec.family, profile) {
+        envs.push(("GROK_HOME".to_string(), folder));
+    }
     if wrapper.is_none() {
         if let Some(hub_id) = profile.hub_id.as_deref() {
             if let Some(dir) = resolve_hub_profile_dir(spec.family, hub_id) {

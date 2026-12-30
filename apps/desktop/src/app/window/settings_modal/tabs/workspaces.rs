@@ -87,6 +87,7 @@ pub(crate) struct WorkspacesTab {
     /// The saved Claude accounts with their detected `claude.ai` connectors.
     claude_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
     codex_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
+    grok_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
     /// Whether `/api/agentAccounts` is being refreshed.
     reloading_accounts: bool,
     /// Per-workspace file-backed agent instructions from `/api/readWorkspaceInstructions`.
@@ -154,6 +155,7 @@ impl WorkspacesTab {
             saving_jira: HashSet::new(),
             claude_accounts: Vec::new(),
             codex_accounts: Vec::new(),
+            grok_accounts: Vec::new(),
             reloading_accounts: false,
             instructions: HashMap::new(),
             instructions_failed: false,

@@ -91,6 +91,9 @@ fn fork_session_with(
     ) {
         return Err(DomainStateError::bad_request(reason).into());
     }
+    // The copy starts from the source's conversation, on the same account.
+    let source_session = crate::accounts::apart::claimed(repository, source_session)?;
+    crate::accounts::apart::before_start(repository, &source_session)?;
     if side_chat_question.is_some() && crate::side_chats::parent_of(&source_session).is_some() {
         return Err(DomainStateError::bad_request(
             "A side chat can't start another side chat. Start it from the main session.",

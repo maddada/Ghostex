@@ -390,7 +390,9 @@ fn import_one(
         runtime.insert("agentSessionId".into(), json!(id));
         // A chat in another Claude Code folder (`~/.claude-profiles/*`, `CLAUDE_CONFIG_DIR`) resumes
         // with that folder, through the outside-chat resume (agents/resume_plan.rs).
-        if let Some(home) = &candidate.agent_home {
+        // One an account keeps apart belongs to that account from the start.
+        let claimed = crate::accounts::apart::claim(db, &mut runtime).unwrap_or(false);
+        if let Some(home) = candidate.agent_home.as_ref().filter(|_| !claimed) {
             runtime.insert("externalSession".into(), json!(true));
             runtime.insert("externalAgentHome".into(), json!(home.to_string_lossy()));
         }

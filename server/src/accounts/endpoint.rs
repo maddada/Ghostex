@@ -29,20 +29,23 @@ pub(super) fn required<'a>(
 }
 fn provider_param(params: &Map<String, Value>) -> Result<Provider, DomainStateError> {
     serde_json::from_value(params.get("provider").cloned().unwrap_or(Value::Null))
-        .map_err(|_| DomainStateError::bad_request("Choose Claude or Codex."))
+        .map_err(|_| DomainStateError::bad_request("Choose Claude, Codex or Grok."))
 }
 /// A saved account no login on this computer answers to any more.
 
 pub(crate) fn account_id(account: &DiscoveredAccount) -> String {
     id_of(account.provider, &account.identity)
 }
+/// How a Grok account's id starts.
+pub(super) const GROK_ID_PREFIX: &str = "grok_";
 /// The account id of a login's identity: the same on every computer it is signed in on.
 pub(super) fn id_of(provider: Provider, identity: &str) -> String {
-    format!(
-        "{}-{}",
-        provider.id(),
-        hex::encode(Sha256::digest(identity.as_bytes()))
-    )
+    let hash = hex::encode(Sha256::digest(identity.as_bytes()));
+    match provider {
+        // `grok-` is the usage-only entry's (usage_only::owns_id).
+        Provider::Grok => format!("{GROK_ID_PREFIX}{hash}"),
+        _ => format!("{}-{hash}", provider.id()),
+    }
 }
 /// A login added to the saved accounts for the first time, with the settings a new account starts with.
 ///
@@ -82,6 +85,7 @@ pub(crate) fn new_saved_account(found: &DiscoveredAccount) -> SavedAccount {
         signed_in_at: None,
         synced: None,
         sign_in_ignored: false,
+        keep_apart: false,
     }
 }
 pub(crate) fn dispatch(
@@ -260,6 +264,8 @@ pub(super) fn dispatch_checked(
         "select"
             | "setTitlebar"
             | "setEnabled"
+            | "setWorkspace"
+            | "setKeepApart"
             | "dismissSwitch"
             | "retryNow"
             | "continueWithModel"
@@ -288,6 +294,8 @@ pub(super) fn dispatch_checked(
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
     let mut registry = store::read(&db)?;
     let mut changed_sessions = Vec::new();
+    // What Keep its chats apart did, for the client that asked (`setKeepApart`).
+    let mut apart_answer = Value::Null;
     match operation {
         "list" | "roster" | "session" | "titlebar" => {
             register_discovered(state, &db, &mut registry, &snapshot)?;
@@ -383,6 +391,11 @@ pub(super) fn dispatch_checked(
             super::limits_order::set(&mut registry, params)?;
             store::write(&db, &registry)?;
         }
+        // What a Grok chat does at its limit (grok_limit.rs).
+        "setGrokAtLimit" => {
+            super::grok_limit::set(&mut registry, params)?;
+            store::write(&db, &registry)?;
+        }
         // "Don't use on <computer>" and its Undo, from a usage popup or the phone's Usage pane
         // (`SavedAccount::sign_in_ignored`).
         "setSignInIgnored" => {
@@ -400,6 +413,72 @@ pub(super) fn dispatch_checked(
                 .ok_or_else(|| DomainStateError::not_found("Account not found."))?;
             account.sign_in_ignored = ignored;
             store::write(&db, &registry)?;
+        }
+        // The account's Workspace menu in Settings > Accounts (membership.rs).
+        "setWorkspace" => {
+            let id = required(params, "id")?;
+            let account = registry
+                .accounts
+                .iter()
+                .find(|a| a.id == id)
+                .ok_or_else(|| DomainStateError::not_found("Account not found."))?;
+            let _event_sequence = crate::server::lock_presentation_event_sequence(state)?;
+            let current = crate::workspaces::read_sidebar_workspaces(&db)?;
+            let next = match params.get("newWorkspace").and_then(Value::as_str) {
+                Some(name) => super::membership::placed_in_new(&current, account, name)?,
+                None => {
+                    super::membership::placed(&current, account, required(params, "workspaceId")?)?
+                }
+            };
+            super::membership::refuse_apart_in_personal(&db, &current, &next)?;
+            let next = crate::workspaces::write_sidebar_workspaces(&db, &next)?;
+            if next != current {
+                crate::server::broadcast_workspaces(state, &db, &next)?;
+            }
+        }
+        // Keep its chats apart (apart.rs). Without `sleepChats`, chats that run on the account
+        // are counted in the answer and nothing changes.
+        "setKeepApart" => {
+            let id = required(params, "id")?;
+            let apart = params
+                .get("keepApart")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| DomainStateError::bad_request("keepApart is required."))?;
+            let account = registry
+                .accounts
+                .iter()
+                .find(|a| a.id == id)
+                .cloned()
+                .ok_or_else(|| DomainStateError::not_found("Account not found."))?;
+            let document = crate::workspaces::read_sidebar_workspaces(&db)?;
+            if apart && !super::membership::outside_personal(&document, account.provider, id) {
+                return Err(DomainStateError::bad_request(
+                    "Accounts in Personal share their chats. Choose another workspace for this account first.",
+                ));
+            }
+            if account.keep_apart != apart {
+                let sleep = params.get("sleepChats").and_then(Value::as_bool) == Some(true);
+                match super::apart::switch(state, &repository, &account, apart, sleep)? {
+                    super::apart::Switched::WaitsForChats(count) => {
+                        apart_answer = json!({ "id": id, "waitsForChats": count });
+                    }
+                    super::apart::Switched::Done(brought) => {
+                        apart_answer = json!({
+                            "id": id,
+                            "copy": brought.as_ref().map(|b| b.kept_in.to_string_lossy()),
+                            "different": brought.as_ref().map_or(0, |b| b.different),
+                        });
+                        registry = store::read(&db)?;
+                        if let Some(account) = registry.accounts.iter().find(|a| a.id == id) {
+                            changed_sessions.extend(reassign_sessions(
+                                state,
+                                &repository,
+                                account,
+                            )?);
+                        }
+                    }
+                }
+            }
         }
         // CDXC:AgentProviders 2026-09-08 DECISION: Settings can exchange two account slots through cswap or xswap. Defaults and session bindings follow account identity, and cached launch plans must be regenerated for the new slot.
         "swapSlots" => {
@@ -426,6 +505,11 @@ pub(super) fn dispatch_checked(
             if first.provider != second.provider || first.id == second.id {
                 return Err(DomainStateError::bad_request(
                     "Choose two different accounts of the same provider.",
+                ));
+            }
+            if first.provider == Provider::Grok {
+                return Err(DomainStateError::bad_request(
+                    "Grok accounts keep their numbers.",
                 ));
             }
             launch::command(&state.paths.home_dir, &first)?;
@@ -577,44 +661,13 @@ pub(super) fn dispatch_checked(
             }
             store::write(&db, &registry)?;
             super::epoch::bump(&id);
+            if provider == Provider::Grok && !reconnecting {
+                // The first one gives Grok chats an account to choose: the menus read it again.
+                meters_changed(state);
+            }
             if reconnecting {
                 let account = registry.accounts.iter().find(|a| a.id == id).unwrap();
-                let command = launch::command(&state.paths.home_dir, account)?;
-                for session in repository.list_sessions(None)? {
-                    if session
-                        .pointer("/runtimeSettings/accountId")
-                        .and_then(Value::as_str)
-                        != Some(id.as_str())
-                    {
-                        continue;
-                    }
-                    let mut runtime = session["runtimeSettings"]
-                        .as_object()
-                        .cloned()
-                        .unwrap_or_default();
-                    launch::assign(&mut runtime, account, command.clone())?;
-                    let mut settings = session["launchSettings"]
-                        .as_object()
-                        .cloned()
-                        .unwrap_or_default();
-                    for key in ["agentLaunchPlan", "agentResumePlan", "agentCommand"] {
-                        settings.remove(key);
-                    }
-                    if super::drafts::needs_fresh_launch(&session) {
-                        let project = repository
-                            .get_project(session["projectId"].as_str().unwrap_or(""))?
-                            .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
-                        super::drafts::rebuild_launch(
-                            &repository,
-                            &project,
-                            &session,
-                            &mut runtime,
-                            &mut settings,
-                        )?;
-                    }
-                    repository.update_session(json!({"projectId":session["projectId"],"sessionId":session["sessionId"],"runtimeSettings":runtime,"launchSettings":settings}).as_object().unwrap())?;
-                    changed_sessions.push(session);
-                }
+                changed_sessions.extend(reassign_sessions(state, &repository, account)?);
             }
         }
         "update" => {
@@ -690,6 +743,7 @@ pub(super) fn dispatch_checked(
                 id,
                 super::queued_switch::REMOVED,
             )?);
+            let removed = registry.accounts.iter().find(|a| a.id == id).cloned();
             registry.accounts.retain(|a| a.id != id);
             if !registry
                 .removed_accounts
@@ -703,6 +757,11 @@ pub(super) fn dispatch_checked(
             );
             registry.last_used_accounts.retain(|_, v| v != id);
             store::write(&db, &registry)?;
+            // Claude Swap and Codex Swap keep their sign-ins; a Grok one has no other place.
+            if let Some(account) = removed.filter(|a| a.provider == Provider::Grok) {
+                super::grok_homes::Homes::of(&state.paths)
+                    .remove(&account.selector, &account.identity);
+            }
             super::epoch::bump(id);
             meters_changed(state);
         }
@@ -836,9 +895,9 @@ pub(super) fn dispatch_checked(
             let project = repository
                 .get_project(required(params, "projectId")?)?
                 .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
-            let provider = launch::provider(&project, &session).ok_or_else(|| {
+            let provider = launch::account_provider(&project, &session).ok_or_else(|| {
                 DomainStateError::bad_request(
-                    "Accounts are available for Claude and Codex sessions.",
+                    "Accounts are available for Claude, Codex and Grok sessions.",
                 )
             })?;
             let mut runtime = session["runtimeSettings"]
@@ -939,6 +998,13 @@ pub(super) fn dispatch_checked(
                 // keeps working and switches once its task ends. Without it nothing changes for
                 // older clients and the CLI.
                 let when_idle = params.get("whenIdle").and_then(Value::as_bool) == Some(true);
+                // Refused now, not once the task ends.
+                super::apart::refuse_move(
+                    &db,
+                    &registry,
+                    &session,
+                    params.get("accountId").and_then(Value::as_str),
+                )?;
                 if !force && working && when_idle {
                     super::queued_switch::queue(
                         &repository,
@@ -1095,6 +1161,9 @@ pub(super) fn dispatch_checked(
                 .collect::<Vec<_>>());
         }
     }
+    if !apart_answer.is_null() {
+        value["apart"] = apart_answer;
+    }
     if usage_history.is_some() {
         value["usageHistory"] = state
             .accounts
@@ -1103,6 +1172,7 @@ pub(super) fn dispatch_checked(
         value["accountCounts"] = json!({
             "claude": registry.accounts.iter().filter(|a| a.provider == Provider::Claude).count(),
             "codex": registry.accounts.iter().filter(|a| a.provider == Provider::Codex).count(),
+            "grok": registry.accounts.iter().filter(|a| a.provider == Provider::Grok).count(),
         });
     }
     Ok(value)
@@ -1170,6 +1240,49 @@ fn register_discovered(
         *registry = current;
     }
     Ok(())
+}
+
+/// Gives every session on `account` its launch command again, after its slot or flags changed.
+/// Returns the sessions it changed.
+fn reassign_sessions(
+    state: &AppState,
+    repository: &DomainRepository<'_>,
+    account: &SavedAccount,
+) -> Result<Vec<Value>, DomainStateError> {
+    let command = launch::command(&state.paths.home_dir, account)?;
+    let mut changed = Vec::new();
+    for session in repository.list_sessions(None)? {
+        if session["runtimeSettings"]["accountId"].as_str() != Some(account.id.as_str()) {
+            continue;
+        }
+        let mut runtime = session["runtimeSettings"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        launch::assign(&mut runtime, account, command.clone())?;
+        let mut settings = session["launchSettings"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        for key in ["agentLaunchPlan", "agentResumePlan", "agentCommand"] {
+            settings.remove(key);
+        }
+        if super::drafts::needs_fresh_launch(&session) {
+            let project = repository
+                .get_project(session["projectId"].as_str().unwrap_or(""))?
+                .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
+            super::drafts::rebuild_launch(
+                repository,
+                &project,
+                &session,
+                &mut runtime,
+                &mut settings,
+            )?;
+        }
+        repository.update_session(json!({"projectId":session["projectId"],"sessionId":session["sessionId"],"runtimeSettings":runtime,"launchSettings":settings}).as_object().unwrap())?;
+        changed.push(session);
+    }
+    Ok(changed)
 }
 
 pub(crate) fn get_session(
@@ -1334,7 +1447,7 @@ pub(crate) fn select(
     source: SwitchSource,
 ) -> Result<(), DomainStateError> {
     crate::agentbox::refuse_for_agentbox_session(session, "Switching the account")?;
-    let provider = launch::provider(project, session)
+    let provider = launch::account_provider(project, session)
         .ok_or_else(|| DomainStateError::bad_request("Unsupported account provider."))?;
     if launch::session_uses_own_login(provider, session) {
         return Err(DomainStateError::bad_request(OWN_LOGIN_SWITCH_REFUSED));
@@ -1365,6 +1478,7 @@ pub(crate) fn select(
     if current == id && !retrying_failed_switch {
         return Ok(());
     }
+    super::apart::refuse_move(repository.db, registry, session, id)?;
     if let Some(from) = current.filter(|from| Some(*from) != id) {
         super::login_expired::mark_left_account(state, repository.db, registry, session, from);
     }
@@ -1539,6 +1653,9 @@ pub(crate) fn select(
     // Only what the switch changed, onto the row as stored now (CDXC:Notifications 2026-10-31 in
     // api_errors.rs): a question card or published question stored meanwhile stays.
     let launch_settings = json!({ "launchSettings": launch_settings });
+    if provider == Provider::Grok {
+        super::quota_wait::end_for_switch(session, &mut runtime);
+    }
     let updated = update_session_changes(
         repository,
         session,

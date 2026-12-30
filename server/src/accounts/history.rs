@@ -62,7 +62,7 @@ const RESCAN_EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl HistoryRuntime {
     /// CDXC:AgentProviders 2026-09-11 DECISION:
-    /// User keeps separate account buttons but shares conversations across accounts of each provider. History is therefore provider-wide on each computer, while live limits remain per login.
+    /// User keeps separate account buttons but shares conversations across accounts of each provider (since 2026-12-30 except the ones they keep apart, the DECISION in apart.rs). History is therefore provider-wide on each computer, while live limits remain per login.
     /// SEE-ALSO: apps/desktop/src/app/window/account_usage/history.rs consumes only this server snapshot.
     ///
     /// `scope` is the conversations it may count: every one, or only the chats Ghostex started

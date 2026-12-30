@@ -57,8 +57,17 @@ impl Reset {
     }
 }
 
-/// The providers whose accounts run sessions: they have rules and a helper tool.
+/// The providers whose accounts a helper tool keeps, which also have rules for a limit.
 pub(crate) const PROVIDERS: [&str; 2] = ["claude", "codex"];
+
+/// The providers whose accounts run chats. Grok Build's stand among them once a second one was
+/// added ([`AccountsState::chat_providers`]); until then it only shows its usage.
+pub(crate) const CHAT_PROVIDERS: [&str; 3] = ["claude", "codex", "grok"];
+
+/// `provider` as one of [`CHAT_PROVIDERS`].
+pub(crate) fn chat_provider(provider: &str) -> Option<&'static str> {
+    CHAT_PROVIDERS.into_iter().find(|known| *known == provider)
+}
 
 /// The providers Ghostex only shows the usage of (server/src/accounts/usage_only/).
 pub(crate) const USAGE_PROVIDERS: [&str; 4] = ["grok", "cursor", "antigravity", "copilot"];
@@ -75,12 +84,13 @@ pub(crate) fn provider_label(provider: &str) -> &'static str {
     }
 }
 
-/// `helperLabel`.
+/// `helperLabel`: what keeps the provider's sign-ins.
 pub(crate) fn helper_label(provider: &str) -> &'static str {
-    if provider == "claude" {
-        "Claude Swap"
-    } else {
-        "Codex Swap"
+    match provider {
+        "claude" => "Claude Swap",
+        // It keeps them itself.
+        "grok" => "Grok Build",
+        _ => "Codex Swap",
     }
 }
 
@@ -283,6 +293,16 @@ impl Account {
     /// `keeps_its_sessions`).
     pub(crate) fn rigid(&self) -> bool {
         !self.eligible() && self.raw["rigid"].as_bool() == Some(true)
+    }
+
+    /// The workspaces that picked the account; none means Personal (accounts/membership.rs).
+    pub(crate) fn workspace_ids(&self) -> Vec<String> {
+        let ids = self.raw["workspaceIds"].as_array().into_iter().flatten();
+        ids.filter_map(Value::as_str).map(str::to_owned).collect()
+    }
+
+    pub(crate) fn keep_apart(&self) -> bool {
+        self.raw["keepApart"].as_bool() == Some(true)
     }
 
     /// Why gxserver took this login out of automatic switching (server/src/accounts/disabled.rs).
@@ -614,7 +634,55 @@ impl AccountsState {
         usize::try_from(count).ok()
     }
 
-    /// The Claude and Codex accounts, then the usage-only ones (`usageAccounts`).
+    /// Whether this computer has several Grok Build accounts, each of which runs chats.
+    fn has_grok_accounts(&self) -> bool {
+        self.raw["accounts"]
+            .as_array()
+            .is_some_and(|accounts| accounts.iter().any(|one| one["provider"] == "grok"))
+    }
+
+    /// The providers with a list of their own here.
+    pub(crate) fn chat_providers(&self) -> &'static [&'static str] {
+        if self.has_grok_accounts() {
+            &CHAT_PROVIDERS
+        } else {
+            &PROVIDERS
+        }
+    }
+
+    /// The providers whose usage alone is shown here.
+    pub(crate) fn usage_providers(&self) -> &'static [&'static str] {
+        if self.has_grok_accounts() {
+            &USAGE_PROVIDERS[1..]
+        } else {
+            &USAGE_PROVIDERS
+        }
+    }
+
+    /// Whether Add account signs in to one more Grok Build account: this computer can keep
+    /// several, and has its first.
+    pub(crate) fn adds_grok_account(&self) -> bool {
+        self.raw["grokAtLimitChoices"].is_array()
+            && self
+                .accounts()
+                .iter()
+                .any(|account| account.provider() == "grok")
+    }
+
+    /// What a Grok chat can do at its limit; one choice is none.
+    pub(crate) fn grok_limit_choices(&self) -> Vec<String> {
+        self.raw["grokAtLimitChoices"]
+            .as_array()
+            .map(|choices| {
+                choices
+                    .iter()
+                    .filter_map(|choice| choice.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The accounts that run chats, then the usage-only ones (`usageAccounts`).
     pub(crate) fn accounts(&self) -> Vec<Account> {
         ["accounts", "usageAccounts"]
             .into_iter()

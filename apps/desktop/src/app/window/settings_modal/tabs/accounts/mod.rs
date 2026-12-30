@@ -22,6 +22,7 @@ pub(crate) mod current_chat;
 pub(crate) mod data;
 mod details_usage;
 mod editor;
+mod grok_page;
 mod guide;
 mod helper_tools;
 mod hub_setup;
@@ -49,6 +50,7 @@ pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
 pub(crate) mod widgets;
+mod workspace;
 mod year_sign_in;
 mod year_state;
 
@@ -126,6 +128,8 @@ pub(crate) struct AccountsTab {
     pending_reconnect: Option<String>,
     /// The ⋯ menu that is open (`menus.rs`).
     pub(crate) open_menu: Option<OpenMenu>,
+    /// Remove was pressed on a Grok Bot page login's own page and waits for the answer.
+    grok_login_remove: bool,
     /// The Cursor, Antigravity or Copilot sign-in under way (`usage_flow.rs`).
     pub(crate) usage_sign_in: Option<usage_flow::UsageSignIn>,
     /// The Antigravity entry's sign-in with its code box (`antigravity_sign_in.rs`).
@@ -228,6 +232,8 @@ pub(crate) enum Pane {
     Hub(String),
     /// One account a hub pools (its row id), read only.
     HubAccount(String),
+    /// One login of the Grok Bot page (its id, `grok_page.rs`).
+    GrokLogin(String),
 }
 
 impl super::HoldsUnsavedInput for AccountsTab {
@@ -237,6 +243,7 @@ impl super::HoldsUnsavedInput for AccountsTab {
         self.editors.values().any(|draft| draft.remove)
             || self.long_tokens.holds_unsaved_input(cx)
             || self.helpers.confirm_uninstall.is_some()
+            || self.grok_login_remove
             || self.hub_drafts.values().any(|draft| draft.remove)
             || self.hub_drafts.get("new").is_some_and(|draft| {
                 !draft.client_key.is_empty() || !draft.management_key.is_empty()
@@ -323,6 +330,7 @@ impl AccountsTab {
             claude_ai_polling: false,
             pending_reconnect: None,
             open_menu: None,
+            grok_login_remove: false,
             usage_sign_in: None,
             antigravity_sign_in: None,
             antigravity_looked: None,
@@ -352,7 +360,7 @@ impl AccountsTab {
             .request()
             .initial_accounts_provider
             .as_deref()
-            .and_then(|provider| data::PROVIDERS.into_iter().find(|known| *known == provider))
+            .and_then(data::chat_provider)
         {
             page.view = AccountsView::Rules;
             page.rules_provider = provider;
@@ -627,9 +635,8 @@ impl AccountsTab {
                         .next_back()
                         .cloned();
                     if let Some(job) = &page.pending_job
-                        && let Some(provider) = data::PROVIDERS
-                            .into_iter()
-                            .find(|provider| job["provider"] == *provider)
+                        && let Some(provider) =
+                            job["provider"].as_str().and_then(data::chat_provider)
                         && let Some(id) = job["id"].as_str()
                         && !page.completed_jobs.contains(id)
                     {
@@ -853,6 +860,7 @@ impl AccountsTab {
         &self,
         data: &data::AccountsState,
         providers: &[&str],
+        cx: &App,
     ) -> Option<Pane> {
         let exists = |pane: &Pane| match pane {
             Pane::Account(id) | Pane::Token(id) => data.accounts().iter().any(|account| {
@@ -870,6 +878,7 @@ impl AccountsTab {
             Pane::SetUpHub | Pane::HubWizard | Pane::YearSignIn => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
+            Pane::GrokLogin(id) => self.grok_login_exists(id, cx),
         };
         self.pane.clone().filter(exists)
     }
@@ -927,7 +936,7 @@ impl AccountsTab {
             return;
         }
         let mut notices = Vec::new();
-        for provider in data::PROVIDERS {
+        for provider in data::CHAT_PROVIDERS {
             if self.helper_setup_needed(provider, cx).is_some() {
                 notices.push(Notice::Setup(provider));
             }
@@ -1159,7 +1168,7 @@ impl Render for AccountsTab {
         }
         let focused = data
             .as_ref()
-            .and_then(|data| self.effective_pane(data, providers))
+            .and_then(|data| self.effective_pane(data, providers, cx))
             .filter(|pane| !unread || to_come::stands_unread(pane));
         let view = self.view;
         // Opened on an account the sidebar doesn't show: its page's frame stands while it is read.
@@ -1181,7 +1190,7 @@ impl Render for AccountsTab {
                 && data.as_ref().is_some_and(|data| {
                     providers
                         .iter()
-                        .chain(data::USAGE_PROVIDERS.iter())
+                        .chain(data.usage_providers())
                         .all(|provider| data.listed(provider).is_empty())
                         && data.hubs().is_none_or(|hubs| hubs.is_empty())
                 });

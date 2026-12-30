@@ -7,7 +7,8 @@
 //! gently highlights missing Slack or Linear, and opens `claude.ai/customize/connectors` in that
 //! account's isolated Ghostex Browser profile.
 //!
-//! Codex accounts are picked the same way (`codexAccountIds`, issue #2274), without connectors.
+//! Codex and Grok Build accounts are picked the same way (`codexAccountIds`, issue #2274;
+//! `grokAccountIds`), without connectors.
 
 use super::super::super::super::native_modal_kit::{
     NoticeAction, PressExt as _, a11y_toggled, bind_press, hsla,
@@ -26,6 +27,7 @@ use gpui_component::v_flex;
 pub(super) enum AccountsOf {
     Claude,
     Codex,
+    Grok,
 }
 
 impl AccountsOf {
@@ -33,6 +35,7 @@ impl AccountsOf {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Grok => "grok",
         }
     }
 
@@ -40,6 +43,7 @@ impl AccountsOf {
         match self {
             Self::Claude => "Claude",
             Self::Codex => "Codex",
+            Self::Grok => "Grok Build",
         }
     }
 
@@ -48,6 +52,7 @@ impl AccountsOf {
         match self {
             Self::Claude => "Claude accounts",
             Self::Codex => "Codex accounts",
+            Self::Grok => "Grok Build accounts",
         }
     }
 
@@ -59,6 +64,9 @@ impl AccountsOf {
             Self::Codex => {
                 "Pick one or more Codex accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically."
             }
+            Self::Grok => {
+                "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically."
+            }
         }
     }
 
@@ -66,6 +74,7 @@ impl AccountsOf {
         match self {
             Self::Claude => "1 Claude account pinned for this workspace",
             Self::Codex => "1 Codex account pinned for this workspace",
+            Self::Grok => "1 Grok Build account pinned for this workspace",
         }
     }
 
@@ -74,6 +83,7 @@ impl AccountsOf {
         match self {
             Self::Claude => selected_claude_account_ids(workspace),
             Self::Codex => account_id_list(workspace, "codexAccountIds"),
+            Self::Grok => account_id_list(workspace, "grokAccountIds"),
         }
     }
 
@@ -87,6 +97,7 @@ impl AccountsOf {
         match self {
             Self::Claude => json!({ "claudeAccountIds": list, "claudeAccountId": ids.first() }),
             Self::Codex => json!({ "codexAccountIds": list }),
+            Self::Grok => json!({ "grokAccountIds": list }),
         }
     }
 }
@@ -263,6 +274,7 @@ impl WorkspacesTab {
                         Ok(result) => {
                             page.claude_accounts = parse_accounts(&result, AccountsOf::Claude);
                             page.codex_accounts = parse_accounts(&result, AccountsOf::Codex);
+                            page.grok_accounts = parse_accounts(&result, AccountsOf::Grok);
                         }
                         Err(error) => page.reads.failed_because(Read::Accounts, error),
                     }
@@ -301,7 +313,9 @@ impl WorkspacesTab {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut rows = self.claude_accounts_rows(p, workspace, cx);
-        rows.extend(self.codex_accounts_row(p, workspace, cx));
+        for of in [AccountsOf::Codex, AccountsOf::Grok] {
+            rows.extend(self.agent_accounts_row(p, of, workspace, cx));
+        }
         rows
     }
 
@@ -348,16 +362,20 @@ impl WorkspacesTab {
         rows
     }
 
-    /// The Codex accounts this workspace's agents use; no row while no Codex account is saved.
-    fn codex_accounts_row(
+    /// The Codex or Grok Build accounts this workspace's agents use; no row while none is saved.
+    fn agent_accounts_row(
         &mut self,
         p: &SettingsPalette,
+        of: AccountsOf,
         workspace: &Value,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let selected_ids = AccountsOf::Codex.selected(workspace);
-        let active_accounts: Vec<WorkspaceAccountInfo> = self
-            .codex_accounts
+        let selected_ids = of.selected(workspace);
+        let saved = match of {
+            AccountsOf::Grok => &self.grok_accounts,
+            _ => &self.codex_accounts,
+        };
+        let active_accounts: Vec<WorkspaceAccountInfo> = saved
             .iter()
             .filter(|account| !account.user_disabled)
             .cloned()
@@ -371,7 +389,7 @@ impl WorkspacesTab {
         };
         Some(self.accounts_picker_row(
             p,
-            AccountsOf::Codex,
+            of,
             &text(workspace, "workspaceId"),
             &selected_ids,
             &active_accounts,

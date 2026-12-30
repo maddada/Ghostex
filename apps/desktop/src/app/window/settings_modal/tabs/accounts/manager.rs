@@ -37,7 +37,9 @@ impl AccountsTab {
             .as_ref()
             .is_some_and(|helper| helper["installed"].as_bool() == Some(true));
         let mut body: Vec<AnyElement> = Vec::new();
-        let intro = if registered.is_empty() {
+        let intro = if provider == "grok" && registered.iter().all(Account::usage_only) {
+            ghostex_i18n::tr("Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.").to_string()
+        } else if registered.is_empty() {
             ghostex_i18n::tr_args(
                 "{label} uses your current CLI login until you add an account. Adding one shows its usage and reset times in Ghostex and lets sessions switch accounts at a limit.",
                 &[("label", &label)],
@@ -315,16 +317,20 @@ impl AccountsTab {
         data: &AccountsState,
         cx: &mut Context<Self>,
     ) {
-        if super::data::USAGE_PROVIDERS.contains(&provider) {
+        if super::data::USAGE_PROVIDERS.contains(&provider)
+            && !(provider == "grok" && data.adds_grok_account())
+        {
             self.select_pane(Pane::AddUsage(provider), cx);
             self.start_cli_login_step(provider, cx);
             return;
         }
         self.select_pane(Pane::Add(provider), cx);
         let helper = data.helper(provider);
-        let ready = helper.as_ref().is_some_and(|helper| {
-            helper["installed"] == true && helper["codexSwapNeedsUpdate"] != true
-        });
+        // Grok Build keeps its accounts itself.
+        let ready = provider == "grok"
+            || helper.as_ref().is_some_and(|helper| {
+                helper["installed"] == true && helper["codexSwapNeedsUpdate"] != true
+            });
         if ready && unregistered_logins(provider, data).is_empty() {
             let key = format!("setup:{provider}:new");
             self.flows.insert(
