@@ -609,7 +609,7 @@ pub fn note_rows(
         };
         if seen_at.is_some() || seen_here {
             let at = seen_at.unwrap_or(now_ms);
-            if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+            if now_ms - at > super::inbox_search::kept_ms(state) {
                 continue;
             }
             // A suggestion the user queued or replied to says so in Recent ("Sent", "Replied:
