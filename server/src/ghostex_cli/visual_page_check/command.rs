@@ -217,7 +217,7 @@ pub fn check_page_command(
     {
         println!("{line}");
     }
-    println!("Look at each screenshot before sending the page.");
+    println!("`ghostex show` runs this check itself before it publishes. Look at the screenshots when you want to judge the look.");
     if let Some(refusal) = title_refusal {
         return Err(CliError::Other(refusal));
     }
