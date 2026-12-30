@@ -12382,5 +12382,20 @@
  "Some notes were different": "一部のメモが異なっていました",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "プロジェクトについてのほかのアカウントのメモはそのまま残ります。このアカウントのメモは {folder} に保存されています。",
  "Login {count}": "ログイン {count}",
- "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "サインインが削除されるため、まだこのアカウントで動いているチャットは応答しなくなります。履歴は残ります。"
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "サインインが削除されるため、まだこのアカウントで動いているチャットは応答しなくなります。履歴は残ります。",
+ "running": "動作中",
+ "unreachable": "接続できません",
+ "Install failed": "インストールに失敗しました",
+ "Restart required": "再起動が必要です",
+ "Uninstalled": "アンインストール済み",
+ "Verifying…": "検証中…",
+ "Finishing…": "仕上げ中…",
+ "{key} sends · Enter adds a line": "{key} で送信 · Enter で改行",
+ "Tab queues": "Tab でキューに追加",
+ "Update to {version}": "{version} に更新",
+ "Ghostex updated": "Ghostex を更新しました",
+ "{name} now runs Ghostex {version}.": "{name} は Ghostex {version} になりました。",
+ "Update did not finish": "更新が完了しませんでした",
+ "Updating {name}": "{name} を更新中",
+ "Check {name} for updates": "{name} の更新を確認"
 }

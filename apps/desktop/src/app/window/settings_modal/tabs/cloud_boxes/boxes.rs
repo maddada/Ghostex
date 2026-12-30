@@ -283,12 +283,12 @@ impl CloudBoxesTab {
             facts.push(provider_label(provider));
         }
         if let Some(state) = &row.state {
-            facts.push(state_label(state));
+            facts.push(ghostex_i18n::tr(&state_label(state)).to_string());
         }
         if row.session_id.is_some() {
             facts.push(match &row.session_title {
                 Some(title) => ghostex_i18n::tr_args("Session: {title}", &[("title", &title)]),
-                None => "Linked to a Ghostex session".to_string(),
+                None => ghostex_i18n::tr("Linked to a Ghostex session").to_string(),
             });
         }
         let name = row.name.clone();

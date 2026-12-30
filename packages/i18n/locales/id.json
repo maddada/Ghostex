@@ -12377,5 +12377,20 @@
  "Some notes were different": "Beberapa catatan berbeda",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Catatan akun Anda yang lain tentang suatu proyek tetap ada. Catatan akun ini disimpan di {folder}.",
  "Login {count}": "Login {count}",
- "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Loginnya dihapus, jadi chat yang masih berjalan dengannya berhenti menjawab. Riwayatnya tetap ada."
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Loginnya dihapus, jadi chat yang masih berjalan dengannya berhenti menjawab. Riwayatnya tetap ada.",
+ "running": "berjalan",
+ "unreachable": "tidak terjangkau",
+ "Install failed": "Gagal menginstal",
+ "Restart required": "Perlu dimulai ulang",
+ "Uninstalled": "Sudah dihapus",
+ "Verifying…": "Memverifikasi…",
+ "Finishing…": "Menyelesaikan…",
+ "{key} sends · Enter adds a line": "{key} mengirim · Enter menambah baris",
+ "Tab queues": "Tab mengantrekan",
+ "Update to {version}": "Perbarui ke {version}",
+ "Ghostex updated": "Ghostex diperbarui",
+ "{name} now runs Ghostex {version}.": "{name} sekarang menjalankan Ghostex {version}.",
+ "Update did not finish": "Pembaruan tidak selesai",
+ "Updating {name}": "Memperbarui {name}",
+ "Check {name} for updates": "Periksa pembaruan untuk {name}"
 }

@@ -414,9 +414,9 @@ pub(super) fn advanced_rows(
                 .child(format!(
                     "127.0.0.1:{api_port} · {}",
                     if rpc && status.is_some() {
-                        "running"
+                        ghostex_i18n::tr("running")
                     } else {
-                        "unreachable"
+                        ghostex_i18n::tr("unreachable")
                     }
                 ))
                 .into_any_element()

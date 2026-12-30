@@ -12379,5 +12379,20 @@
  "Some notes were different": "Bazı notlar farklıydı",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Diğer hesaplarınızın bir proje hakkındaki notları kalır. Bu hesabın notları {folder} içinde saklanır.",
  "Login {count}": "Giriş {count}",
- "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Oturumu silinir; bu yüzden hâlâ onunla çalışan bir sohbet yanıt vermeyi bırakır. Geçmiş kalır."
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Oturumu silinir; bu yüzden hâlâ onunla çalışan bir sohbet yanıt vermeyi bırakır. Geçmiş kalır.",
+ "running": "çalışıyor",
+ "unreachable": "erişilemiyor",
+ "Install failed": "Kurulum başarısız",
+ "Restart required": "Yeniden başlatma gerekli",
+ "Uninstalled": "Kaldırıldı",
+ "Verifying…": "Doğrulanıyor…",
+ "Finishing…": "Tamamlanıyor…",
+ "{key} sends · Enter adds a line": "{key} gönderir · Enter satır ekler",
+ "Tab queues": "Tab sıraya ekler",
+ "Update to {version}": "{version} sürümüne güncelle",
+ "Ghostex updated": "Ghostex güncellendi",
+ "{name} now runs Ghostex {version}.": "{name} artık Ghostex {version} çalıştırıyor.",
+ "Update did not finish": "Güncelleme tamamlanmadı",
+ "Updating {name}": "{name} güncelleniyor",
+ "Check {name} for updates": "{name} için güncellemeleri denetle"
 }

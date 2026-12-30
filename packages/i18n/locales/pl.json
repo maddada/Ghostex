@@ -12379,5 +12379,20 @@
  "Some notes were different": "Niektóre notatki się różniły",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Notatki innych kont o projekcie zostają. Notatki tego konta są w {folder}.",
  "Login {count}": "Logowanie {count}",
- "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Jego logowanie zostanie usunięte, więc czat, który jeszcze na nim działa, przestanie odpowiadać. Historia pozostaje."
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Jego logowanie zostanie usunięte, więc czat, który jeszcze na nim działa, przestanie odpowiadać. Historia pozostaje.",
+ "running": "działa",
+ "unreachable": "nieosiągalny",
+ "Install failed": "Instalacja nie powiodła się",
+ "Restart required": "Wymagane ponowne uruchomienie",
+ "Uninstalled": "Odinstalowano",
+ "Verifying…": "Weryfikowanie…",
+ "Finishing…": "Kończenie…",
+ "{key} sends · Enter adds a line": "{key} wysyła · Enter dodaje wiersz",
+ "Tab queues": "Tab dodaje do kolejki",
+ "Update to {version}": "Zaktualizuj do {version}",
+ "Ghostex updated": "Ghostex zaktualizowany",
+ "{name} now runs Ghostex {version}.": "Na {name} działa teraz Ghostex {version}.",
+ "Update did not finish": "Aktualizacja nie została ukończona",
+ "Updating {name}": "Aktualizowanie {name}",
+ "Check {name} for updates": "Sprawdź aktualizacje dla {name}"
 }

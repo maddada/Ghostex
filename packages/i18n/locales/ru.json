@@ -12381,5 +12381,20 @@
  "Some notes were different": "Некоторые заметки отличались",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Заметки других ваших аккаунтов о проекте остаются. Заметки этого аккаунта сохранены в {folder}.",
  "Login {count}": "Вход {count}",
- "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Его вход удаляется, поэтому чат, который ещё работает на нём, перестанет отвечать. История остаётся."
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Его вход удаляется, поэтому чат, который ещё работает на нём, перестанет отвечать. История остаётся.",
+ "running": "работает",
+ "unreachable": "недоступен",
+ "Install failed": "Не удалось установить",
+ "Restart required": "Требуется перезапуск",
+ "Uninstalled": "Удалено",
+ "Verifying…": "Проверка…",
+ "Finishing…": "Завершение…",
+ "{key} sends · Enter adds a line": "{key} отправляет · Enter добавляет строку",
+ "Tab queues": "Tab ставит в очередь",
+ "Update to {version}": "Обновить до {version}",
+ "Ghostex updated": "Ghostex обновлён",
+ "{name} now runs Ghostex {version}.": "На {name} теперь работает Ghostex {version}.",
+ "Update did not finish": "Обновление не завершено",
+ "Updating {name}": "Обновление {name}",
+ "Check {name} for updates": "Проверить обновления для {name}"
 }
