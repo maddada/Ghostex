@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Let every chat of a project start leads.** Turn on **Enable leads for this project** in Settings > Projects, on the project's page under Power User Flags. You no longer have to ask for it in each chat. It is off at first, because leads use far more tokens than coordinators, and only you can turn it on ([#1697](https://github.com/maddada/Ghostex/issues/1697)).
+- **Move a coordinator to another computer.** Right-click it, then **Coordinator > Move Coordinator...**, and pick the computer. The chat, goal, notes, rules and open work go along; its workers stay where they are and keep reporting to it. If the connection breaks on the way, the move goes on by itself later. Both computers need this version ([#1604](https://github.com/maddada/Ghostex/issues/1604)).
 - **A Download button on every file.** Pictures, films, sounds, PDFs, documents and archives in a chat, the picture viewers, Files and Media Gen all have one. The file lands in your Downloads folder, wherever it was: copied from this computer, or fetched from the other one. Then Show in Folder takes you to it. Nothing is overwritten: a name that is there already gets a number.
 - **Films, PDFs, documents and archives a message links have a card.** It shows the name and the kind; click it to open the file. The phone has the same cards and the same button.
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
@@ -20,6 +21,7 @@
 
 ### 🩹 Fixes
 
+- **A message right before a move isn't lost.** When a chat moves to another computer while its agent works, a message the agent hadn't confirmed yet comes along. If Ghostex can't tell, it says "Maybe not received", and you send it again or remove it.
 - **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you send a message from Ghostex's chat in it.
 - **macOS no longer asks about your local network right after an update.** Ghostex's built-in browser looked up names at your router itself. Now macOS does that for it.
 - **The Mac's local network question says what Ghostex needs it for:** to connect your phone and your other computers, and to open pages on your network.

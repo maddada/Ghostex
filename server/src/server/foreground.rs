@@ -109,6 +109,13 @@ pub async fn run_gxserver_foreground(
     let identity = ensure_gxserver_identity(&paths)?;
     // A project folder move a crash interrupted is finished or forgotten before anything is served.
     crate::project_folder_move::recover_on_startup(&paths, &identity.server_id);
+    // Before anything starts an agent: a coordinator that was packed for another computer goes on.
+    if let Err(error) = open_gxserver_database(&paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| crate::coordinator_move::settle_at_start(&db).map_err(|error| error.message))
+    {
+        eprintln!("Could not settle the coordinator moves of the last run: {error}");
+    }
     let auth = ensure_gxserver_auth_token(&paths)?;
     // Windows: private files an older gxserver wrote with the folder's inherited access become
     // this account's only (platform/owner_only.rs).
@@ -835,6 +842,7 @@ pub async fn run_gxserver_foreground(
     crate::program_status::init_program_status_logger(state.logger.clone(), &metadata.server_id);
     sync_zmx_title_observers_for_all_sessions(&state, "server-start");
     sync_session_chat_followers_for_all_sessions(&state, "server-start");
+    tokio::spawn(crate::coordinator_move::hold_again(state.clone()));
     // After the wire cycle and the restart scan above: daemons those ended are never "seen alive".
     session_self_heal_runtime::start_session_self_heal_runtime(state.clone());
     memory_guard_runtime::start_memory_guard_runtime(state.clone());

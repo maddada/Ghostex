@@ -62,6 +62,8 @@ pub struct SessionMenuInput<'a> {
     pub below: &'a [&'a SessionRow],
     /// An orchestrator row with at least one thread its Sleep Inactive Threads would sleep.
     pub has_inactive_threads: bool,
+    /// Another computer is on the list, so a coordinator has somewhere to move to.
+    pub has_other_computers: bool,
     pub now_ms: u64,
     /// Where Move to Group can send the row. `None` for the per-publish build, which never offers
     /// it, and for a row outside a project and its user-made groups.
@@ -631,7 +633,12 @@ fn move_to_group_item(
 ///
 /// CDXC:Coordinators 2026-10-13 DECISION:
 /// User: "Mark done / Reopen on threads, Goal & instructions and Memory editing on coordinators on both the phone and the desktop" (2026-10-01), ported onto the Orchestrator menus ("port all of it, rebased onto main"). Goal & Instructions and Memory open editors that save through gxserver; Mark Thread Done does what `ghostex orchestrator resolve` does (marks the thread done and closes its session) and is disabled while the thread works or waits on an answer, which resolve refuses; Reopen Thread shows instead on a done thread still in the list. A machine that is not connected gets none of them. The phone's menus fill the same places (layout.rs).
-fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -> Vec<MenuItem> {
+fn coordinator_rows(
+    row: &SessionRow,
+    stale: bool,
+    has_inactive_threads: bool,
+    has_other_computers: bool,
+) -> Vec<MenuItem> {
     let id = row.sidebar_session_id.as_str();
     let mut rows = Vec::new();
     if row.is_draft {
@@ -692,6 +699,18 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
                 MenuCommand::coordinator_session(id, "playbookOverrides"),
             ),
         ];
+        // CDXC:Coordinators 2026-12-29 DECISION:
+        // User: "should be just Move Coordinator... then u pick how to move it in the modal (to new
+        // pc or where to move it to, i think we just need move to another pc that's it)". One row,
+        // the computer is picked in its window (window/move_coordinator_modal.rs). Not on Chief of
+        // Staff, which each computer has its own of, nor while no other computer is on the list.
+        if has_other_computers && !row.is_chief {
+            children.push(MenuItem::row(
+                "Move Coordinator…",
+                "arrow-right",
+                MenuCommand::coordinator_session(id, "moveCoordinator"),
+            ));
+        }
         // CDXC:Coordinators 2026-11-10 SEE-ALSO: the user's decision in
         // server/src/coordinators/main_coordinator.rs ("i should be able to give it to another
         // coordinator on that machine by right clicking on it"). Hidden on the main one and on Chief
@@ -1122,7 +1141,12 @@ impl Places<'_, '_> {
             "box" => box_rows(id, row, group),
             "cleanUpWorktree" | "keepWorktree" => worktree_cleanup_rows(id, row, place),
             "claudeAi" => claude_cloud_rows(id, row, group),
-            "coordinator" => coordinator_rows(row, group.is_stale, input.has_inactive_threads),
+            "coordinator" => coordinator_rows(
+                row,
+                group.is_stale,
+                input.has_inactive_threads,
+                input.has_other_computers,
+            ),
             "markThreadDone" => thread_rows(row, group.is_stale),
             "copy" => vec![super::copy::copy_submenu(id, row, group)],
             "tagAs" if !input.settings.session_tags_enabled => favorite_rows(id, row, *caps),
