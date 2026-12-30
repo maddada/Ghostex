@@ -702,6 +702,9 @@ fn project_message_quoting(
                 }
                 Value::Object(card)
             }
+            card if card["kind"] == crate::transcript::inbox_deliveries::CARD_KIND => {
+                crate::transcript::inbox_deliveries::with_settled_time(card, message, context)
+            }
             // The run's time, "2:43 to 3:12 PM" for several, and each row's.
             Value::Object(mut card)
                 if card.get("kind") == Some(&Value::String("autopilot-run".into())) =>

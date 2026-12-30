@@ -599,7 +599,7 @@ impl NativeChatView {
                 // fold motion (disclosure_motion.rs), each row's part clipped to the same frame.
                 let frame = self.disclosure_frame(&line.key, open, cx);
                 let shown = open || frame.is_some();
-                if index == line.start {
+                if index == line.start && (shown || !line.hidden) {
                     // Midway between the time line of the row above and what follows the line: its
                     // reply, or the next row (`balanced_line`).
                     let below = if line.tail.is_some() {

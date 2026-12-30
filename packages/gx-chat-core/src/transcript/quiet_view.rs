@@ -320,6 +320,10 @@ pub struct QuietStretch {
     /// has no arrow and stays shut whatever was pressed before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty: bool,
+    /// The line isn't drawn while it is shut: it holds older compactions and nothing else, and only
+    /// the newest one stands in the chat ([`is_compaction`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     /// The parts of the last row that stay in view after the line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<QuietTail>,
@@ -834,6 +838,10 @@ fn starts_at(item: &TranscriptItem) -> Option<i64> {
     }
 }
 
+fn holds_only_a_compaction(item: &TranscriptItem) -> bool {
+    matches!(item, TranscriptItem::Message { message } if is_compaction(message))
+}
+
 /// The headings of the days a coordinator's chat went through.
 ///
 /// CDXC:Coordinators 2026-12-30 DECISION:
@@ -847,14 +855,22 @@ fn day_headings<'a>(
         .iter()
         .filter(|line| line.after.is_none() && line.end > line.start)
         .peekable();
+    let items: Vec<&TranscriptItem> = items.collect();
     let mut days: Vec<QuietDay> = Vec::new();
     let mut last = i64::MIN;
-    for (row, item) in items.enumerate() {
+    for (row, item) in items.iter().enumerate() {
         while lines.next_if(|line| line.end <= row).is_some() {}
-        if lines.peek().is_some_and(|line| line.start < row) {
+        let line = lines.peek().filter(|line| line.start <= row);
+        if line.is_some_and(|line| line.start < row || line.hidden) {
             continue;
         }
-        let Some(at) = starts_at(item) else {
+        // An older compaction folds into the line after it, which doesn't say so: one from the
+        // evening before must not date the morning's work.
+        let shown = line
+            .and_then(|line| items.get(row..line.end))
+            .and_then(|held| held.iter().find(|item| !holds_only_a_compaction(item)))
+            .unwrap_or(item);
+        let Some(at) = starts_at(shown) else {
             continue;
         };
         let at = crate::transcript::message_time::civil(at, context.utc_offset_minutes);
@@ -1868,6 +1884,7 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
             many => format!("Compacted {many} times"),
         };
         line.open_text = line.text.clone();
+        line.hidden = line.tail.is_none();
         return;
     }
     let joined = parts.join(" \u{b7} ");

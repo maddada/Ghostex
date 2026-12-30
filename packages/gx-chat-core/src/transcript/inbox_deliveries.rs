@@ -306,6 +306,21 @@ pub fn inbox_delivery_card(message: &ChatMessage) -> Option<Value> {
     }))
 }
 
+/// The card with the time the user dealt with it after what they did, "Merged · 10:30 AM", unless
+/// it stands at that time: then the line above it says so already.
+pub fn with_settled_time(mut card: Value, message: &ChatMessage, context: &ChatContext) -> Value {
+    let settled = details(message).and_then(|details| details["settledAtMs"].as_i64());
+    let happened = card["happened"].as_str().unwrap_or_default();
+    if happened.is_empty() || settled.is_none() || settled == message.timestamp {
+        return card;
+    }
+    let time = crate::transcript::message_time::message_time(settled, context);
+    if let Some(label) = time["label"].as_str().filter(|label| !label.is_empty()) {
+        card["happened"] = format!("{happened} \u{b7} {label}").into();
+    }
+    card
+}
+
 /// The row's "From <thread>" line, for a delivery and for a thread's Live page. The thread is named
 /// once the host's list is read ([`name_sender`]).
 pub fn delivered(message: &ChatMessage, context: &ChatContext) -> Value {

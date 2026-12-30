@@ -119,3 +119,21 @@ fn a_thread_on_another_computer_keeps_its_own_name() {
     assert!(sent.contains(&("P1:G5".into(), String::new())));
     assert!(sent.contains(&("S2:P1:G5".into(), "The other one".into())));
 }
+
+/// Without it the name over its card opens nothing.
+#[test]
+fn a_suggestion_names_the_thread_that_sent_it() {
+    let db = database();
+    let mut record = crate::session_needs_you::NeedsYouRecord::default();
+    record
+        .add_status_with_kind("Bug: The menu fails", "", "Doors", SENT, "suggestion")
+        .unwrap();
+    record.statuses[0].reported_by = vec![serde_json::from_value(
+        serde_json::json!({ "session": "P1:G5", "name": "Doors", "at": SENT }),
+    )
+    .unwrap()];
+    note_statuses(&db, KEY, &record.statuses).unwrap();
+    let stored = read_stored(&db, KEY.0, KEY.1).unwrap();
+    assert_eq!(stored[0].place, "suggestions");
+    assert_eq!(stored[0].thread_ref, "P1:G5");
+}

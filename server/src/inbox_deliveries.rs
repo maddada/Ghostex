@@ -171,7 +171,15 @@ fn of_status(note: &StatusNote, stored: Option<&InboxDelivery>) -> Option<InboxD
         kind: kind.to_string(),
         title: note.title.clone(),
         thread: note.thread.clone(),
-        thread_ref: note.thread_ref.clone(),
+        // A suggestion names its thread in the first report on its card.
+        thread_ref: if note.thread_ref.is_empty() {
+            note.reported_by
+                .first()
+                .map(|report| report.session.clone())
+                .unwrap_or_default()
+        } else {
+            note.thread_ref.clone()
+        },
         page_id: note
             .action
             .as_ref()

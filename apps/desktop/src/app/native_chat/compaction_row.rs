@@ -1,5 +1,5 @@
-//! What an automatic compaction's row adds to a status row: the ⋯ menu at its end, and under it the
-//! reason with an Undo once it was turned off from here.
+//! A compaction's row: a thin line across the chat with its ⋯ menu, or, once automatic compaction
+//! was turned off from here, a status row with the reason and an Undo under it.
 //!
 //! CDXC:SessionChat 2026-12-23 SEE-ALSO: packages/gx-chat-core/src/transcript/compaction.rs (the
 //! user's decision, the words and the menu's rows) and
