@@ -662,18 +662,23 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 directory_owed(world, &key).into_iter().collect()
             };
             events.extend(focus_moved(world, &key));
-            events.extend(cover_moved(world, &key));
-            match visibility_moved(world, &key) {
+            let (visibility, cover) = (visibility_moved(world, &key), cover_moved(world, &key));
+            // The core never takes the chat for one on screen in between, which would run the Git
+            // reads its covered window holds: paused, it is hidden before it stops being covered,
+            // and shown again, it is covered before it is shown.
+            let moved = if paused {
+                [visibility, cover]
+            } else {
+                [cover, visibility]
+            };
+            events.extend(moved.into_iter().flatten());
+            if !events.is_empty() {
                 // The chat's held clocks catch up in the same turn, and the drive drains it.
-                Some(event) => {
-                    events.push(event);
-                    drive(world, &key, events);
-                }
-                None if !events.is_empty() => drive(world, &key, events),
+                drive(world, &key, events);
+            } else if resumed {
                 // Shown again: everything the view missed, as one drain from the revision it last
                 // had.
-                None if resumed => publish(world, &key, Vec::new()),
-                None => {}
+                publish(world, &key, Vec::new());
             }
         }
         Some(HostCommand::Focus { key, sink, focused }) => {

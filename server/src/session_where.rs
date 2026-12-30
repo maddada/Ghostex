@@ -255,7 +255,6 @@ fn read_counts(cwd: &str, branch: &str) -> Value {
         return recent;
     }
     kept_counts(cwd, &key, || {
-        let now = Instant::now();
         let value = probe_counts(cwd);
         if let Ok(mut cache) = counts_cache().lock() {
             if cache.len() > 64 {
@@ -264,7 +263,9 @@ fn read_counts(cwd: &str, branch: &str) -> Value {
             cache.insert(
                 key.clone(),
                 Counts {
-                    at: now,
+                    // From the end of the read, so the chats that waited for it take its answer
+                    // however long it took.
+                    at: Instant::now(),
                     value: value.clone(),
                 },
             );
@@ -314,8 +315,11 @@ fn kept_counts(cwd: &str, key: &str, probe: impl FnOnce() -> Value) -> Value {
         Look::Starting => None,
     };
     let value = probe();
-    // A `git status` that failed or ran out of time is asked again.
-    if let Some(ticket) = ticket.filter(|_| !value["changedFiles"].is_null()) {
+    // A read that failed or ran out of time is asked again: no changed files, or an upstream
+    // without the commits ahead of it.
+    let whole = !value["changedFiles"].is_null()
+        && (value["upstream"].is_null() || !value["ahead"].is_null());
+    if let Some(ticket) = ticket.filter(|_| whole) {
         kept.remember(key, ticket, value.clone());
     }
     value

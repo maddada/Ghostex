@@ -5,9 +5,9 @@
 use std::time::Duration;
 
 use ghostex_gx_core::git_menu::{
-    GIT_HUB_DEFERRED_PROBE_DELAY_MS, GitPreferences, GitState, GitToastLevel, ProjectGitRead,
-    RemoteGitReadFailure, RemoteGitReadStep, git_state_from_read, plan_remote_git_read_failure,
-    remote_git_disconnected_toast, titlebar_menu,
+    GIT_HUB_DEFERRED_PROBE_DELAY_MS, GitDiffStatsRead, GitPreferences, GitState, GitToastLevel,
+    ProjectGitRead, RemoteGitReadFailure, RemoteGitReadStep, git_state_from_read,
+    plan_remote_git_read_failure, remote_git_disconnected_toast, titlebar_menu,
 };
 use serde_json::json;
 
@@ -330,10 +330,11 @@ impl GhostexGpuiApp {
     ) -> GitState {
         let project_id = scope.project_id();
         if options.header_too {
-            let stats = result
-                .as_ref()
-                .ok()
-                .and_then(|read| read.diff_stats.clone());
+            // A folder outside Git has no numbers to ask for again (`is_repo` false).
+            let stats = result.as_ref().ok().and_then(|read| match read.is_repo {
+                true => read.diff_stats.clone(),
+                false => Some(GitDiffStatsRead::default()),
+            });
             self.git_header_from_full_read(scope, stats, cx);
         }
         let read = match result {
