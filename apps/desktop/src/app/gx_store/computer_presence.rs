@@ -178,10 +178,26 @@ mod platform {
     /// What asking Mutter's idle monitor came to.
     enum MutterReading {
         IdleMs(u64),
-        /// The session bus answered with a D-Bus error (e.g. GNOME Shell restarting).
+        /// The session bus answered with a D-Bus error (e.g. service absent or restarting).
         Unavailable,
-        /// The session bus connection itself dropped.
+        /// The session bus connection itself dropped or timed out.
         Lost,
+    }
+
+    enum CompositorProbe {
+        Ready(CompositorWatch),
+        /// The compositor answered `wl_display.sync`, and does not advertise ext-idle-notify.
+        NotOffered,
+        /// Socket connect failed or the handshake timed out / broke transiently.
+        Unavailable,
+    }
+
+    enum MutterProbe {
+        Ready(zbus::blocking::Connection),
+        /// The session bus answered that Mutter's idle monitor is not offered.
+        NotOffered,
+        /// The session bus could not be reached or timed out.
+        Unavailable,
     }
 
     /// CDXC:Notifications 2026-12-27 WHY:
@@ -252,24 +268,43 @@ mod platform {
     /// here always saw `None`, skipped both Wayland idle listeners, and fell back to XWayland's
     /// XScreenSaver, which misses input in native Wayland apps. Reading the saved inherited display
     /// connects the idle listener directly while keeping X11 forced for the rest of the process.
+    /// Only when the compositor and session bus cleanly report that neither `ext_idle_notify_v1`
+    /// nor Mutter's idle monitor is offered do we fall back to XScreenSaver; a transient connect or
+    /// handshake failure stays `Unknown` and retries after `RECONNECT_BACKOFF` instead of trapping
+    /// Hyprland, Sway, KDE or GNOME on XWayland forever.
     fn find_idle_source() -> IdleSource {
         if let Some(display) = crate::linux_inherited_wayland_display() {
-            if let Some(watch) = watch_compositor(display, SEEN_INPUT_LIMIT, BUS_TIMEOUT) {
-                return IdleSource::Compositor(watch);
-            }
-            if let Some(bus) = connect_mutter() {
-                return IdleSource::Mutter(bus);
+            let compositor = watch_compositor(display, SEEN_INPUT_LIMIT, BUS_TIMEOUT);
+            let compositor_not_offered = match compositor {
+                CompositorProbe::Ready(watch) => return IdleSource::Compositor(watch),
+                CompositorProbe::NotOffered => true,
+                CompositorProbe::Unavailable => false,
+            };
+            let mutter_not_offered = match connect_mutter() {
+                MutterProbe::Ready(bus) => return IdleSource::Mutter(bus),
+                MutterProbe::NotOffered => true,
+                MutterProbe::Unavailable => false,
+            };
+            if !(compositor_not_offered && mutter_not_offered) {
+                return IdleSource::Unknown;
             }
         }
-        // Real X11 sessions, and Wayland compositors offering neither ext-idle-notify nor Mutter.
+        // Real X11 sessions, and Wayland compositors that cleanly offer neither ext-idle-notify
+        // nor Mutter's idle monitor.
         connect_x11().unwrap_or(IdleSource::Unknown)
     }
 
-    fn connect_mutter() -> Option<zbus::blocking::Connection> {
-        zbus::blocking::connection::Builder::session()
+    fn connect_mutter() -> MutterProbe {
+        let Ok(bus) = zbus::blocking::connection::Builder::session()
             .and_then(|builder| builder.method_timeout(BUS_TIMEOUT).build())
-            .ok()
-            .filter(|bus| matches!(mutter_idle_ms(bus), MutterReading::IdleMs(_)))
+        else {
+            return MutterProbe::Unavailable;
+        };
+        match mutter_idle_ms(&bus) {
+            MutterReading::IdleMs(_) => MutterProbe::Ready(bus),
+            MutterReading::Unavailable => MutterProbe::NotOffered,
+            MutterReading::Lost => MutterProbe::Unavailable,
+        }
     }
 
     fn connect_x11() -> Option<IdleSource> {
@@ -421,10 +456,11 @@ mod platform {
         }
     }
 
-    fn read_result_ok(result: Result<usize, WaylandError>) -> bool {
+    fn read_result_ok(result: Result<usize, WaylandError>, hup: bool) -> bool {
         match result {
+            Ok(0) if hup => false,
             Ok(_) => true,
-            Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => true,
+            Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => !hup,
             Err(_) => false,
         }
     }
@@ -467,11 +503,15 @@ mod platform {
             if ready == 0 {
                 return None;
             }
+            if pfd.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                return None;
+            }
+            let hup = pfd.revents & libc::POLLHUP != 0;
             if pfd.revents & libc::POLLIN != 0 {
-                if !read_result_ok(guard.read()) {
+                if !read_result_ok(guard.read(), hup) {
                     return None;
                 }
-            } else if pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            } else if hup {
                 return None;
             }
         }
@@ -516,24 +556,31 @@ mod platform {
             if pfds[1].revents != 0 {
                 break;
             }
+            if pfds[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                break;
+            }
+            let hup = pfds[0].revents & libc::POLLHUP != 0;
             if pfds[0].revents & libc::POLLIN != 0 {
-                if !read_result_ok(guard.read()) {
+                if !read_result_ok(guard.read(), hup) {
                     break;
                 }
-            } else if pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            } else if hup {
                 break;
             }
         }
     }
 
     /// Has the compositor say when the computer goes idle and when it is used again, on a
-    /// connection and thread of their own. `None` when it does not offer ext-idle-notify.
+    /// connection and thread of their own. Distinguishes a compositor that answered cleanly without
+    /// ext-idle-notify (`NotOffered`) from a transient connect or handshake failure (`Unavailable`).
     fn watch_compositor(
         wayland_display: &str,
         idle_timeout: Duration,
         setup_timeout: Duration,
-    ) -> Option<CompositorWatch> {
-        let connection = connect_wayland(wayland_display)?;
+    ) -> CompositorProbe {
+        let Some(connection) = connect_wayland(wayland_display) else {
+            return CompositorProbe::Unavailable;
+        };
         let mut queue = connection.new_event_queue::<IdleWatch>();
         let handle = queue.handle();
         let registry = connection.display().get_registry(&handle, ());
@@ -544,9 +591,14 @@ mod platform {
             seat_global: None,
             sync_done: false,
         };
-        roundtrip_within(&mut queue, &mut watch, &connection, setup_timeout)?;
-        let (notifier_name, notifier_version) = watch.notifier_global?;
-        let seat_name = watch.seat_global?;
+        if roundtrip_within(&mut queue, &mut watch, &connection, setup_timeout).is_none() {
+            return CompositorProbe::Unavailable;
+        }
+        let (Some((notifier_name, notifier_version)), Some(seat_name)) =
+            (watch.notifier_global, watch.seat_global)
+        else {
+            return CompositorProbe::NotOffered;
+        };
         let notifier: ext_idle_notifier_v1::ExtIdleNotifierV1 =
             registry.bind(notifier_name, notifier_version, &handle, ());
         let seat: wl_seat::WlSeat = registry.bind(seat_name, 1, &handle, ());
@@ -558,9 +610,13 @@ mod platform {
         } else {
             notifier.get_idle_notification(timeout_ms, &seat, &handle, ())
         };
-        roundtrip_within(&mut queue, &mut watch, &connection, setup_timeout)?;
-        let (stopped, stop) = pipe().ok()?;
-        let thread = std::thread::Builder::new()
+        if roundtrip_within(&mut queue, &mut watch, &connection, setup_timeout).is_none() {
+            return CompositorProbe::Unavailable;
+        }
+        let Ok((stopped, stop)) = pipe() else {
+            return CompositorProbe::Unavailable;
+        };
+        let Ok(thread) = std::thread::Builder::new()
             .name("ghostex-idle-watch".to_string())
             .spawn(move || {
                 let _connection = connection;
@@ -572,10 +628,12 @@ mod platform {
                 let _ = queue.flush();
                 watch.state.store(GONE, Ordering::Relaxed);
             })
-            .ok()?;
+        else {
+            return CompositorProbe::Unavailable;
+        };
         #[cfg(not(test))]
         let _ = thread;
-        Some(CompositorWatch {
+        CompositorProbe::Ready(CompositorWatch {
             state,
             stop: Some(stop),
             #[cfg(test)]
@@ -793,12 +851,13 @@ mod platform {
             });
 
             // Connects by explicit socket path even when WAYLAND_DISPLAY is absent.
-            let mut watch = watch_compositor(
+            let CompositorProbe::Ready(mut watch) = watch_compositor(
                 path.to_str().unwrap(),
                 Duration::from_secs(60),
                 Duration::from_secs(2),
-            )
-            .expect("watch should bind ext_idle_notifier_v1");
+            ) else {
+                panic!("watch should bind ext_idle_notifier_v1");
+            };
             assert_eq!(watch.state(), IN_USE);
 
             cmd_tx.send("idled").unwrap();
@@ -834,18 +893,18 @@ mod platform {
                     }
                 }
             });
-            assert!(
+            assert!(matches!(
                 watch_compositor(
                     path_none.to_str().unwrap(),
                     Duration::from_secs(60),
                     Duration::from_secs(2),
-                )
-                .is_none()
-            );
+                ),
+                CompositorProbe::NotOffered
+            ));
             server.join().unwrap();
             let _ = std::fs::remove_file(&path_none);
 
-            // 2. Hung compositor times out cleanly within setup_timeout.
+            // 2. Hung compositor times out cleanly within setup_timeout as Unavailable.
             let path_hung = temp_socket_path("hung");
             let listener = UnixListener::bind(&path_hung).unwrap();
             let server = std::thread::spawn(move || {
@@ -853,14 +912,18 @@ mod platform {
                 std::thread::sleep(Duration::from_millis(300));
             });
             let started = Instant::now();
-            assert!(
+            assert!(matches!(
                 watch_compositor(
                     path_hung.to_str().unwrap(),
                     Duration::from_secs(60),
                     Duration::from_millis(100),
-                )
-                .is_none()
-            );
+                ),
+                CompositorProbe::Unavailable
+            ));
+            assert!(started.elapsed() < Duration::from_secs(1));
+            server.join().unwrap();
+            let _ = std::fs::remove_file(&path_hung);
+
             // 3. v1 ext_idle_notifier_v1 binds get_idle_notification and stops cleanly on drop.
             let path_v1 = temp_socket_path("v1-drop");
             let listener = UnixListener::bind(&path_v1).unwrap();
@@ -907,12 +970,13 @@ mod platform {
                     "v1 notifier should call get_idle_notification"
                 );
             });
-            let mut watch = watch_compositor(
+            let CompositorProbe::Ready(mut watch) = watch_compositor(
                 path_v1.to_str().unwrap(),
                 Duration::from_secs(60),
                 Duration::from_secs(2),
-            )
-            .expect("v1 watch should bind ext_idle_notifier_v1");
+            ) else {
+                panic!("v1 watch should bind ext_idle_notifier_v1");
+            };
             let thread = watch.thread.take().unwrap();
             drop(watch);
             thread.join().unwrap();

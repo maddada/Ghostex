@@ -195,6 +195,7 @@ fn find_source() -> Source {
         return Source::Unknown;
     }
     let wayland_session = has_non_empty_env("WAYLAND_DISPLAY")
+        || std::env::var("XDG_SESSION_TYPE").ok().as_deref() == Some("wayland")
         || graphical_session_kind() == Some(SessionKind::Wayland);
     if let Some(connection) = compositor() {
         if let Some(seat) = watch_compositor(connection) {
