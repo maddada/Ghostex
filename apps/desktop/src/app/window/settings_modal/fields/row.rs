@@ -940,7 +940,11 @@ fn setting_row_bound(
         control
             .when(spec.held.dimmed(), |control| control.opacity(0.5))
             .when(spec.held.locked(), |control| {
-                control.relative().child(locked_cover())
+                control
+                    .relative()
+                    // Nor by the keyboard.
+                    .capture_key_down(|_, _, cx| cx.stop_propagation())
+                    .child(locked_cover())
             })
     };
     let wash = switch_row_wash(p.foreground);

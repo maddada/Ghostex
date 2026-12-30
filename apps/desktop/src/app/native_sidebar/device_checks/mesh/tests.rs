@@ -265,3 +265,27 @@ fn a_wish_ends_after_a_month_or_with_its_connection() {
         [wish("kept", now - 29 * day), wish("undated", now)]
     );
 }
+
+#[test]
+fn a_read_that_began_earlier_brings_no_computer_back() {
+    let (a, b) = (Computer::new(1), Computer::new(2));
+    let alone = a.mesh();
+    let mut both = a.mesh();
+    a.add(&mut both, &b);
+    let has_b = |panel: &Panel| panel.shown.as_ref().unwrap().has("S2");
+    let mut panel = Panel::default();
+    panel.keep(a.sees(&both, Some(&both)));
+
+    // Taken out on the page while Settings' read was on its way, and the page left again.
+    let turn = panel.begin_ahead();
+    panel.keep(a.sees(&alone, Some(&alone)));
+    let mut panel = panel.known();
+    panel.end_ahead(turn, a.sees(&both, Some(&both)));
+    assert!(!has_b(&panel));
+
+    // Two reads: the one that began last counts, whichever ends first.
+    let (first, last) = (panel.begin_ahead(), panel.begin_ahead());
+    panel.end_ahead(last, a.sees(&both, Some(&both)));
+    panel.end_ahead(first, a.sees(&alone, Some(&alone)));
+    assert!(has_b(&panel));
+}
