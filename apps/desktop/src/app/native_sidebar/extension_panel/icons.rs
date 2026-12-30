@@ -46,11 +46,22 @@ pub(super) fn panel_icon(
     })
 }
 
+/// The extensions' icons by file and tint.
+fn tinted_icons() -> &'static Mutex<HashMap<(String, u32), Option<Arc<Image>>>> {
+    static ICONS: OnceLock<Mutex<HashMap<(String, u32), Option<Arc<Image>>>>> = OnceLock::new();
+    ICONS.get_or_init(Default::default)
+}
+
+/// An extension was installed, updated or removed: its icons are read again when next drawn.
+pub(crate) fn forget_extension_icons() {
+    if let Ok(mut icons) = tinted_icons().lock() {
+        icons.clear();
+    }
+}
+
 /// An extension's own SVG with its `currentColor` drawn in `color`; `None` for a name from the
 /// app's icon set and for a file that is missing or draws nothing.
 pub(super) fn panel_svg(extension_id: &str, icon: &str, color: Hsla) -> Option<Arc<Image>> {
-    type Tinted = HashMap<(String, u32), Option<Arc<Image>>>;
-    static CACHE: OnceLock<Mutex<Tinted>> = OnceLock::new();
     let icon = icon.trim();
     if !icon.to_ascii_lowercase().ends_with(".svg") {
         return None;
@@ -60,7 +71,7 @@ pub(super) fn panel_svg(extension_id: &str, icon: &str, color: Hsla) -> Option<A
         .unwrap_or(icon);
     let tint = u32::from(gpui::Rgba::from(color));
     let key = (format!("{extension_id}/{relative}"), tint);
-    let cache = CACHE.get_or_init(Default::default);
+    let cache = tinted_icons();
     if let Some(found) = cache.lock().ok()?.get(&key) {
         return found.clone();
     }

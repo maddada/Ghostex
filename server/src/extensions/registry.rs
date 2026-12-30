@@ -48,6 +48,8 @@ pub(crate) struct ExtensionRegistry {
     /// Monotonic generation per extension bumped on install, re-enable, or live reload so open
     /// sidebar web pages reload cleanly without restarting Ghostex.
     page_generations: Arc<Mutex<HashMap<String, u64>>>,
+    /// `ghostex extensions dev` folders of sidebar extensions by id (sidebar_dev.rs).
+    dev_sidebars: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 /*
@@ -92,6 +94,7 @@ impl ExtensionRegistry {
             taps: Arc::default(),
             scripts: super::script::ScriptHost::new(),
             page_generations: Arc::new(Mutex::new(HashMap::new())),
+            dev_sidebars: Arc::default(),
         };
         for id in super::RETIRED_OFFICIAL_EXTENSIONS {
             let payload_dir = registry.installed_dir().join(id);
@@ -645,6 +648,19 @@ impl ExtensionRegistry {
             .ok()
             .and_then(|generations| generations.get(id).copied())
             .unwrap_or(0)
+    }
+
+    pub(super) fn dev_sidebar(&self, id: &str) -> Option<PathBuf> {
+        self.dev_sidebars.lock().ok()?.get(id).cloned()
+    }
+
+    /// Sets or, with `None`, ends the folder a sidebar reloads from. Returns the one it had.
+    pub(super) fn set_dev_sidebar(&self, id: &str, folder: Option<PathBuf>) -> Option<PathBuf> {
+        let mut folders = self.dev_sidebars.lock().ok()?;
+        match folder {
+            Some(folder) => folders.insert(id.to_string(), folder),
+            None => folders.remove(id),
+        }
     }
 
     pub(crate) fn bump_page_generation(&self, id: &str) -> u64 {

@@ -96,6 +96,7 @@ impl GhostexGpuiApp {
     /// CDXC:Extensions 2026-12-30 WHY:
     /// Installing over an extension ends its server, and the next one has another address. The app only read the extensions again when something else in the window changed, so an open page of the extension stayed on the dead address until then, or for good when its server was running again by that time. A read that is under way may be from before the change, so another follows it.
     pub(crate) fn extensions_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        crate::app::native_sidebar::extension_panel::forget_extension_icons();
         self.extensions_refresh_again = self.extensions_refresh_in_flight;
         self.refresh_extensions_in_background(cx);
     }

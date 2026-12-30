@@ -554,6 +554,7 @@ impl ExtensionsTab {
             json!({
                 "version": entry.version(),
                 "permissions": entry.permissions(),
+                "allowedHosts": entry.allowed_hosts(),
                 "backgroundProcess": entry.runs_background_process(),
                 "remoteUrl": entry.remote_url(),
                 "skill": skill && entry.skill_name().is_some(),
