@@ -10,7 +10,8 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use gpui::{Bounds, Pixels, Point, point, px, size};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, GetPropertyReply, Gravity, MapState,
+    AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, GetPropertyReply,
+    GetWindowAttributesReply, Gravity, MapState,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -248,6 +249,9 @@ fn see_to_windows(asked: &Receiver<(u32, Bounds<Pixels>)>) {
 /// GitHub issue #3243: Hyprland lays the monitors out in one row for X11 windows, in the order they appeared, wherever they really stand. A Live page left on the upper of two monitors opened from a main window on the lower one, which Hyprland counts it on, so the page's place was read with the lower monitor's shift: 5120 to the left of both. It showed for a moment and was gone, at every open. So the count matters between monitors of one scale too, wherever their places differ. The same went for a session's own window, Ghostex Capture's button and a main window that floats, so every window the app places goes this way (`platform::set_window_frame`).
 ///
 /// Ghostex Capture's windows have no window manager, so Hyprland hears of their place only when it changes. One that asked for the other monitor opened on the monitor in use, with the right place for the X server all along: the picture of an area covered one monitor. `unheard` says that Hyprland had its time, and then the window is placed anew.
+///
+/// CDXC:GhostexCapture 2026-12-30 WHY:
+/// Hyprland gives such a window another workspace by its place, but its layout keeps it on the one it opened on. That workspace goes with an unplugged monitor, and from then on Hyprland drops every place the window asks for: Capture's button stayed past the edge of the monitor that was left, about one time in four, or on a workspace that no monitor shows. Only a move to a workspace it isn't on gives it a home again, so it goes round by an empty one.
 pub(crate) fn show_window_at(native: u32, frame: Bounds<Pixels>, unheard: bool) -> bool {
     let settled = || {
         let x11 = monitors();
@@ -261,7 +265,11 @@ pub(crate) fn show_window_at(native: u32, frame: Bounds<Pixels>, unheard: bool) 
             .iter()
             .find(|known| known["name"] == to.name.as_str())?;
         let there = Counted::on(to, &x11)?.shows(frame);
-        if window.client["floating"] != true || alike(there, shown_client(&window.client)?) {
+        let here = window.client["workspace"]["id"] == to["activeWorkspace"]["id"];
+        let own = looked_after_by_nobody(native) && !window.active;
+        if window.client["floating"] != true
+            || ((here || !own) && alike(there, shown_client(&window.client)?))
+        {
             return Some(());
         }
         if !unheard && alike(there, Counted::on(&window.monitor, &x11)?.shows(frame)) {
@@ -275,17 +283,17 @@ pub(crate) fn show_window_at(native: u32, frame: Bounds<Pixels>, unheard: bool) 
             return Some(());
         }
         let address = window.client["address"].as_str()?;
-        if window.monitor["id"] != to["id"] {
-            // Shown on the monitor's workspace but not counted there, it has to leave it first.
-            if window.client["workspace"]["id"] == to["activeWorkspace"]["id"] {
+        let counted = window.monitor["id"] == to["id"];
+        if !counted || own {
+            // Shown on the monitor's workspace but not at home there, it has to leave it first.
+            if here && counted {
+                move_to_workspace(address, "empty", false);
+            } else if here {
                 let from = window.monitor["activeWorkspace"]["id"].as_i64()?;
-                move_to_workspace(address, from, window.active);
+                move_to_workspace(address, &from.to_string(), window.active);
             }
-            move_to_workspace(
-                address,
-                to["activeWorkspace"]["id"].as_i64()?,
-                window.active,
-            );
+            let to = to["activeWorkspace"]["id"].as_i64()?;
+            move_to_workspace(address, &to.to_string(), window.active);
         }
         // At once from here: until it has the frame, the window is off the monitor's edge. Aside
         // first, by more than the 2 units Hyprland overlooks: at the same place it hears nothing.
@@ -407,24 +415,25 @@ fn opened_on_another_monitor(native: u32, frame: Bounds<Pixels>, in_use: i64) ->
     else {
         return Some(false);
     };
-    if to["id"] == window.monitor["id"]
-        || window.client["floating"] != true
-        || window.client["workspace"]["id"].as_i64() != Some(in_use)
-    {
+    if to["id"] == window.monitor["id"] || window.client["floating"] != true {
         return Some(false);
     }
     let (from, to) = (Counted::on(&window.monitor, &x11)?, Counted::on(to, &x11)?);
     let shown = shown_client(&window.client)?;
-    // Or it took the place in the X server for one on that monitor, and shows it past the edge.
-    let shifted = alike(from.shows(frame), shown);
-    Some(shifted || opened_at(from.opens(frame, &to), shown, &from))
+    // It took the place in the X server for one on that monitor: past its edge, where another
+    // monitor and the workspace there may be.
+    if alike(from.shows(frame), shown) {
+        return Some(true);
+    }
+    let here = window.client["workspace"]["id"].as_i64() == Some(in_use);
+    Some(here && opened_at(from.opens(frame, &to), shown, &from))
 }
 
 /// The monitors by name as last read, for the main thread, which waits for no answer about them.
 static KNOWN: Mutex<Vec<(String, Counted)>> = Mutex::new(Vec::new());
 static WATCHERS: Mutex<Vec<UnboundedSender<()>>> = Mutex::new(Vec::new());
 
-/// Messages each time a monitor came, went or moved: at once and twice within two seconds.
+/// A message each time a monitor came, went or moved, for the X server too.
 pub(crate) fn watch_monitors() -> UnboundedReceiver<()> {
     let (sender, receiver) = futures::channel::mpsc::unbounded();
     let mut watchers = WATCHERS.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -433,29 +442,22 @@ pub(crate) fn watch_monitors() -> UnboundedReceiver<()> {
 }
 
 /// Reads the monitors for `known_screen`, `screen_of` and `pointer`: at the start and whenever Hyprland
-/// says they changed. Read again a little later: the X server learns of a new monitor after that, and
-/// Hyprland may move a window off a monitor that is gone once more, after the app placed it.
+/// says they changed. Read again a little later: the X server learns of a new monitor after that.
 pub(crate) fn read_monitors_now_and_later() {
     let _ = std::thread::Builder::new()
         .name("hyprland-monitors".into())
         .spawn(|| {
-            let mut changed = false;
             for wait in [0, 300, 1500] {
                 std::thread::sleep(Duration::from_millis(wait));
-                changed |= read_monitors();
-                if changed {
-                    let mut watchers = WATCHERS.lock().unwrap_or_else(|poison| poison.into_inner());
-                    watchers.retain(|watcher| watcher.unbounded_send(()).is_ok());
-                }
+                read_monitors();
             }
         });
 }
 
-/// Whether they changed.
-pub(crate) fn read_monitors() -> bool {
+pub(crate) fn read_monitors() {
     let x11 = monitors();
     let Some(known) = ask_hyprland("j/monitors") else {
-        return false;
+        return;
     };
     let read: Vec<_> = known
         .as_array()
@@ -469,9 +471,13 @@ pub(crate) fn read_monitors() -> bool {
         })
         .collect();
     let mut known = KNOWN.lock().unwrap_or_else(|poison| poison.into_inner());
-    let changed = *known != read;
+    if *known == read {
+        return;
+    }
     *known = read;
-    changed
+    drop(known);
+    let mut watchers = WATCHERS.lock().unwrap_or_else(|poison| poison.into_inner());
+    watchers.retain(|watcher| watcher.unbounded_send(()).is_ok());
 }
 
 /// The monitor `name`: the X server's pixels in one of Hyprland's units there, which is the scale
@@ -521,7 +527,7 @@ pub(crate) fn pointer() -> Option<(f32, f32)> {
 ///
 /// CDXC:PlatformSupport 2026-12-28 WHY:
 /// Hyprland takes the mouse along to the window it moves. Putting the mouse back afterwards gave the keyboard to the window under it: a Live page that opened on the other screen lost it to the main window, and Escape and typing missed the page. So the mouse must not move at all, which only `cursor.no_warps` does. It is set and put back within one request, which Hyprland runs in one go.
-fn move_to_workspace(address: &str, workspace: i64, follow: bool) {
+fn move_to_workspace(address: &str, workspace: &str, follow: bool) {
     let Some(directory) = super::instance_directory() else {
         return;
     };
@@ -643,12 +649,18 @@ fn active_window() -> Option<u32> {
 
 /// Whether the X server shows the window.
 pub(crate) fn window_shows(native: u32) -> bool {
-    let attributes = || {
-        let (connection, _) = x11rb::connect(None).ok()?;
-        let asked = connection.get_window_attributes(native).ok()?;
-        asked.reply().ok()
-    };
-    attributes().is_some_and(|window| window.map_state == MapState::VIEWABLE)
+    attributes(native).is_some_and(|window| window.map_state == MapState::VIEWABLE)
+}
+
+/// Whether no window manager looks after the window, as Ghostex Capture's button.
+fn looked_after_by_nobody(native: u32) -> bool {
+    attributes(native).is_some_and(|window| window.override_redirect)
+}
+
+fn attributes(native: u32) -> Option<GetWindowAttributesReply> {
+    let (connection, _) = x11rb::connect(None).ok()?;
+    let asked = connection.get_window_attributes(native).ok()?;
+    asked.reply().ok()
 }
 
 /// What a window that grows shows until it is drawn at its new size: what it showed, and `color`

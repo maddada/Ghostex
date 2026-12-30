@@ -341,8 +341,8 @@ pub(crate) fn fit_on_screen(screen: &Screen, frame: Bounds<Pixels>) -> Bounds<Pi
     Bounds::new(point(x, y), frame.size)
 }
 
-/// A saved window frame back on its screen, kept inside it: `extent` unless the save has its own
-/// size. `None` when that screen is not connected.
+/// A saved window frame back on its screen, kept inside it: `extent` (in the points of the app's
+/// scale there) unless the save has its own size. `None` when that screen is not connected.
 pub(crate) fn restore_frame(
     saved: &SavedWindowFrame,
     extent: Size<Pixels>,
@@ -359,12 +359,12 @@ pub(crate) fn restore_frame(
         saved
             .width
             .map(ours)
-            .unwrap_or(extent.width)
+            .unwrap_or(extent.width * now)
             .min(visible.size.width),
         saved
             .height
             .map(ours)
-            .unwrap_or(extent.height)
+            .unwrap_or(extent.height * now)
             .min(visible.size.height),
     );
     let origin = point(

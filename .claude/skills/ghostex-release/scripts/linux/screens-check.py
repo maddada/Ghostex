@@ -512,6 +512,9 @@ hl.config({ ecosystem = { no_update_news = true, no_donation_nag = true }, misc 
             self.do(f'hl.dsp.window.float({{ action = "disable", window = "address:{window["address"]}" }})')
 
     def float(self, window):
+        """Now and at every start, as on a workspace where all windows float. By itself Ghostex's main window floats or not
+        by the title it has when Hyprland first sees it."""
+        run("hyprctl", "eval", 'hl.window_rule({ match = { class = "^(ghostex)$" }, float = true })')
         self.do(f'hl.dsp.window.float({{ action = "enable", window = "address:{window["address"]}" }})')
         time.sleep(0.4)
 
@@ -888,6 +891,18 @@ class Room:
         self.check(what, len(right) == len(taken) == count,
                    f"pictures of {taken or 'nothing'}, drawn were {600 * scale:.0f} x {400 * scale:.0f}")
 
+    def unplug_again(self, main, other):
+        """The button has a place on each screen now, the same one: only the workspace is another."""
+        plug = next(screen for screen in self.layout["screens"] if screen[0] == other)
+        self.screens_become(2, lambda: self.desktop.plug(*plug))
+        time.sleep(2)
+        for screen in (main, other):
+            self.drag_button(screen)
+            time.sleep(1)
+        self.screens_become(1, lambda: self.desktop.unplug(other))
+        time.sleep(2)
+        self.judge("Capture's button is on the screen that is left when the other goes again", self.desktop.button(), main)
+
     def play(self):
         main, other = self.layout["main"], self.layout["other"]
         names = {"page": "Live page", "settings": "Settings", "popup": "the session's own window"}
@@ -930,6 +945,8 @@ class Room:
                 self.judge(f"Capture's button is on the screen that is left{start}", self.desktop.button(), main)
             else:
                 self.judge(f"Capture's button is where it was left{start}", self.desktop.button(), other, left["button"], "button")
+        if self.layout.get("unplug") and not self.layout.get("kde"):
+            self.unplug_again(main, other)
         self.desktop.float(self.desktop.window("main"))
         if not self.layout.get("unplug"):
             left = self.leave_on("main", "The main window", other)
@@ -1056,7 +1073,7 @@ def checks_in(name):
         return 1
     if LAYOUTS[name].get("kde"):
         return 18 if LAYOUTS[name].get("unplug") else 20
-    return 20 if LAYOUTS[name].get("unplug") else 30
+    return 21 if LAYOUTS[name].get("unplug") else 30
 
 
 def verdict(result):
