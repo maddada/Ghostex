@@ -279,7 +279,7 @@ pub(crate) fn follow_new_sign_in(
                 .and_then(|login| SignIn::read(&login))
         },
         || restore::default_login(home),
-        || claude_resets::default_login_matches(home, signed_in.email, signed_in.organization),
+        || default_login_empty_for_account(home, signed_in.email, signed_in.organization),
         |login| claude_resets::whose(login, signed_in.email, signed_in.organization),
         save_again,
         |replaced| {
@@ -387,6 +387,36 @@ fn follow_new_sign_in_with(
         }
     }
     false
+}
+
+/// Whether `~/.claude.json` names `(email, organization)` and does not configure an API key
+/// (`primaryApiKey` or approved key in `without_subscription`).
+fn default_claude_json_allows_empty_switch(home: &Path, email: &str, organization: &str) -> bool {
+    let Some(summary) = super::claude_json_cache::read_claude_json_summary(
+        &ghostex_paths::agent_homes::claude_json_path(home),
+    ) else {
+        return false;
+    };
+    !summary.without_subscription
+        && summary
+            .email_address
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case(email))
+        && summary.organization_uuid.as_deref() == Some(organization)
+}
+
+/// Whether an empty default OAuth store belongs to `(email, organization)` and holds no managed
+/// API key (`primaryApiKey` / approved key in `~/.claude.json`, or macOS's `"Claude Code"`
+/// Keychain item), so `cswap switch --force` will not clear a user-chosen API key.
+fn default_login_empty_for_account(home: &Path, email: &str, organization: &str) -> bool {
+    if !default_claude_json_allows_empty_switch(home, email, organization) {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    if !keychain_item_missing("Claude Code") {
+        return false;
+    }
+    true
 }
 
 /// Whether the default login certainly holds no working credential: no credential material at all, read the way Claude Swap reads a profile's (no non-empty `~/.claude/.credentials.json` and, on macOS, a Keychain miss), or material Claude itself reports signed out. A Keychain or a Claude that cannot answer counts as signed in, which leaves cswap's own choice alone.
@@ -768,7 +798,7 @@ mod tests {
             &[],
             || {},
             || Some(new.clone()),
-            || Ok(Some(empty_json)),
+            || Ok(Some(empty_json.clone())),
             || true,
             |_| Whose::Another,
             || true,
@@ -779,5 +809,83 @@ mod tests {
         );
         assert!(ok);
         assert_eq!(switches, 3);
+
+        // 5. Missing/empty .credentials.json with primaryApiKey or approved API key in
+        // ~/.claude.json -> treated as protected, never switches (would clear the API key).
+        let dir = tempfile::tempdir().unwrap();
+        let write_cfg = |name: &str, body: serde_json::Value| {
+            let home = dir.path().join(name);
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join(".claude.json"), body.to_string()).unwrap();
+            home
+        };
+        let primary_home = write_cfg(
+            "primary",
+            serde_json::json!({
+                "oauthAccount": {
+                    "emailAddress": "alice@madeup.example",
+                    "organizationUuid": "org-a"
+                },
+                "primaryApiKey": "sk-ant-api03-madeup-key"
+            }),
+        );
+        let mut switches = 0usize;
+        let ok = follow_new_sign_in_with(
+            &new,
+            &[],
+            || {},
+            || Some(new.clone()),
+            || Ok(None),
+            || {
+                default_claude_json_allows_empty_switch(
+                    &primary_home,
+                    "alice@madeup.example",
+                    "org-a",
+                )
+            },
+            |_| Whose::This,
+            || true,
+            |_| {
+                switches += 1;
+                true
+            },
+        );
+        assert!(ok);
+        assert_eq!(
+            switches, 0,
+            "primaryApiKey in ~/.claude.json must be protected"
+        );
+
+        let approved_home = write_cfg(
+            "approved",
+            serde_json::json!({
+                "oauthAccount": {
+                    "emailAddress": "alice@madeup.example",
+                    "organizationUuid": "org-a"
+                },
+                "customApiKeyResponses": { "approved": ["sk-ant-api03-approved"] }
+            }),
+        );
+        assert!(!default_claude_json_allows_empty_switch(
+            &approved_home,
+            "alice@madeup.example",
+            "org-a"
+        ));
+
+        // Same ~/.claude.json without any API key -> allowed to switch.
+        let clean_home = write_cfg(
+            "clean",
+            serde_json::json!({
+                "oauthAccount": {
+                    "emailAddress": "alice@madeup.example",
+                    "organizationUuid": "org-a"
+                }
+            }),
+        );
+        assert!(default_claude_json_allows_empty_switch(
+            &clean_home,
+            "alice@madeup.example",
+            "org-a"
+        ));
     }
 }
