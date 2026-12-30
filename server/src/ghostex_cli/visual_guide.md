@@ -408,7 +408,7 @@ ghostex show page.json                  # builds the page, checks it and publish
   example that follows the reader's answers: `example`.
 - **Beside any part:** `"caption"` (a line below it) and `"wide": true`.
 - **Fold what only some want to know** into `details`: a part of its own, and a
-  field of cards, questions, their choices and items.
+  field of cards, steps, questions, their choices and items.
 
 A mockup of an app in a canvas is judged against the real app: read
 `ghostex visual guide pages mockups` before you draw one. A field Ghostex doesn't
@@ -458,7 +458,7 @@ A page that asks nothing is a status: it waits under Review in the reader's
 Inbox, and they read it in a few seconds. Build it from a status spec
 (`ghostex visual build --example status`), which has no `sections`. When the
 reader asked for a report or findings on a page, put the whole report there
-instead, with the report spec above. A status has:
+instead, as a page of parts. A status has:
 
 - `title`: the outcome, such as "Work items fixes are on main", never the
   first sentence of your reply.
