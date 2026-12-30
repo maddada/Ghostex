@@ -665,19 +665,14 @@ impl InboxPage {
                 if name == "queue" && row_comment["command"].is_object() {
                     let open_key = key.to_string();
                     buttons.push(
-                        icon_button(
-                            id("comment"),
-                            COMMENT_ICON,
-                            suggestion_types::REPLY,
-                            p,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let key = open_key.clone();
-                            this.with_app(cx, move |app, cx| {
-                                app.write_in_inbox_run(&key, InboxWrite::Comment, cx)
-                            });
-                        }))
-                        .into_any_element(),
+                        icon_button(id("comment"), COMMENT_ICON, suggestion_types::REPLY, p)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let key = open_key.clone();
+                                this.with_app(cx, move |app, cx| {
+                                    app.write_in_inbox_run(&key, InboxWrite::Comment, cx)
+                                });
+                            }))
+                            .into_any_element(),
                     );
                 }
             }
