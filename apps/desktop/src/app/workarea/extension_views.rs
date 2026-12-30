@@ -53,7 +53,7 @@ pub(crate) fn forget_failed_extension_start(id: ExtensionId) {
 
 impl GhostexGpuiApp {
     /// CDXC:Extensions 2026-12-10 WHY:
-    /// Each extension view's server address was kept for the life of the app, so once gxserver stopped that server (reinstall, update, switched off and on) the view's tab kept loading the dead address and said "refused to connect" until the app restarted. After every read of the installed extensions, an address is forgotten when its extension is gone, off, or has no running server, and a view on screen starts its server again and loads the new address. A failed start is forgotten only when the extension is gone or off, so a server that cannot start is not retried in a loop.
+    /// Each extension view's server address was kept for the life of the app, so once gxserver stopped that server (reinstall, update, switched off and on) the view's tab kept loading the dead address and said "refused to connect" until the app restarted. After every read of the installed extensions, an address is forgotten when its extension is gone, off, or has no server running at it, and a view on screen starts its server again and loads the new address. A failed start is forgotten only when the extension is gone or off, so a server that cannot start is not retried in a loop.
     pub(crate) fn forget_stopped_extension_view_runtimes(&mut self, cx: &mut gpui::Context<Self>) {
         let mut forgotten = Vec::new();
         if let Ok(mut states) = extension_view_runtime_states().lock() {
@@ -64,9 +64,9 @@ impl GhostexGpuiApp {
                     .get(id.as_str())
                     .filter(|extension| extension.enabled);
                 let keep = match state {
-                    ExtensionViewRuntimeState::Ready(_) => {
-                        extension.is_some_and(|extension| extension.runtime_url.is_some())
-                    }
+                    ExtensionViewRuntimeState::Ready(url) => extension.is_some_and(|extension| {
+                        extension.runtime_url.as_deref() == Some(url.value.as_str())
+                    }),
                     ExtensionViewRuntimeState::Failed(_) => extension.is_some(),
                     ExtensionViewRuntimeState::Starting => true,
                 };
@@ -306,7 +306,7 @@ impl GhostexGpuiApp {
             };
             set_extension_view_runtime_state(id, next_state);
             let _ = this.update(cx, |this, cx| {
-                this.refresh_extensions_in_background(cx);
+                this.extensions_changed(cx);
                 this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
                 cx.notify();
             });

@@ -111,7 +111,13 @@ pub(crate) async fn handle_extensions_http(
                 endpoint_path.as_str(),
                 "/api/installExtension" | "/api/uninstallExtension" | "/api/updateExtensionState"
             ) {
-                super::ext_api::publish_extension_panels(state);
+                // An extension's own settings and storage are saved with the same call.
+                let switched = toggled_to.is_some() && enabled_before != toggled_to;
+                if endpoint_path != "/api/updateExtensionState" || switched {
+                    super::ext_api::publish_extensions_changed(state);
+                } else {
+                    super::ext_api::publish_extension_panels(state);
+                }
                 // Script extensions start, stop or (after an install) restart with their new code.
                 let installed = (endpoint_path == "/api/installExtension")
                     .then(|| answered("/extension/id"))

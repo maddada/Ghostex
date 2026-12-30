@@ -90,6 +90,16 @@ impl GhostexGpuiApp {
         self.refresh_extensions_in_background(cx);
     }
 
+    /// gxserver said an extension was installed, updated, removed or switched on or off, or the
+    /// server of a view has started.
+    ///
+    /// CDXC:Extensions 2026-12-30 WHY:
+    /// Installing over an extension ends its server, and the next one has another address. The app only read the extensions again when something else in the window changed, so an open page of the extension stayed on the dead address until then, or for good when its server was running again by that time. A read that is under way may be from before the change, so another follows it.
+    pub(crate) fn extensions_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        self.extensions_refresh_again = self.extensions_refresh_in_flight;
+        self.refresh_extensions_in_background(cx);
+    }
+
     pub(crate) fn refresh_extensions_in_background(&mut self, cx: &mut gpui::Context<Self>) {
         if self.extensions_refresh_in_flight {
             return;
@@ -124,6 +134,10 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.extensions_refresh_in_flight = false;
+                if std::mem::take(&mut this.extensions_refresh_again) {
+                    this.refresh_extensions_in_background(cx);
+                    return;
+                }
                 if let Ok((snapshot, projects, session_details)) = result {
                     let pinned_popup_runtimes = snapshot
                         .installed

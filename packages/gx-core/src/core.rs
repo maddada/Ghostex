@@ -716,7 +716,11 @@ impl Core {
                     None,
                     SideStateUpdate::ExtensionPanels(frame.extension_panels),
                     output,
-                )
+                );
+                if frame.extensions_changed {
+                    output.changes.side_state.installed_extensions = true;
+                    output.changes.ignored = None;
+                }
             }
             ServerEvent::ChatExtensionsChanged(frame) => {
                 let frame = *frame;

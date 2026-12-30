@@ -501,4 +501,9 @@ pub struct ExtensionPanelsChangedFrame {
     #[serde(flatten)]
     pub header: crate::event::EventHeader,
     pub extension_panels: ExtensionPanels,
+    /// An extension was installed, updated, removed or switched on or off, whether or not it has a
+    /// panel: what a client knows of the installed extensions is out of date. Absent from an older
+    /// daemon.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extensions_changed: bool,
 }
