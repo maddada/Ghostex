@@ -5,9 +5,12 @@ var ONE_ICONS={page:'<path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 
 function oneIcon(name){var s=el("span","gx-one-icon");s.setAttribute("aria-hidden","true");s.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+ONE_ICONS[name]+"</svg>";return s;}
 function cardPages(lend){
   var api=window.ghostex;
-  if(!api.cardPages||!api.target)return null;
-  /* A page that was just sent names its chat no more; the cards are still drawn once. */
-  var chat=api.target,target=function(){return chat=api.target||chat;};
+  if(!api.cardPages)return null;
+  /* The page is served without its chat and hears of it from Ghostex a moment later (`meet`: with sendOne's first look, or a refresh); until then, and for a page without a chat, there is no button. A page that was just sent names its chat no more, and the cards are still drawn once. */
+  var chat=api.target||null;
+  function target(){return api.target||chat||{};}
+  function meet(t){if(!t)return;var first=!chat;chat=t;if(first)lend.draw();}
+  document.addEventListener("gx-page-meta",function(){meet(api.target);});
   var known=api.cardPages,going={},errors={},queue=Promise.resolve();
   function keyOf(fold){return fold.qs[0].key;}
   function at(fold){var p=going[keyOf(fold)]||known[keyOf(fold)];return p&&!p.gone?p:null;}
@@ -39,7 +42,7 @@ function cardPages(lend){
     if(api.__pressed&&!api.__pressed())return;
     var card=read(fold),answers={},t=target();
     fold.qs.forEach(function(q){Object.assign(answers,lend.own(q));});
-    send(fold,{op:"live-page",keys:fold.qs.map(function(q){return q.key;}),title:lend.titleOf(fold),text:card.text,links:card.links,answers:answers,untouched:fold.qs.filter(function(q){return !q.mine;}).map(function(q){return q.key;})},
+    send(fold,{op:"live-page",keys:fold.qs.map(function(q){return q.key;}),title:lend.titleOf(fold),text:card.text,links:card.links,answers:answers,untouched:fold.qs.filter(function(q){return !q.chose;}).map(function(q){return q.key;})},
       {state:"asked",to:t.title,atMs:Date.now(),canUnsend:true});
   }
   function take(next){
@@ -48,6 +51,7 @@ function cardPages(lend){
   }
   return{
     at:at,ask:ask,
+    here:function(){return !!(api.target||chat);},meet:meet,
     error:function(fold){return errors[keyOf(fold)]||"";},
     unsend:function(fold){send(fold,{op:"unsend-live-page"},{gone:true});},
     /* No chat is left that could make one. */

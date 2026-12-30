@@ -132,11 +132,11 @@ function sendOne(questions,host){
     foot.hidden=!show;
     /* A press sends the whole group, so say which of it still needs an answer once this one has its own. */
     var blank=!change&&fold.qs.every(has)?unit.qs.filter(function(q){return !has(q);})[0]:null;
-    var sig=JSON.stringify([change,unit.error,!!blank&&blank.key,pages&&!change?[!!pages.at(fold),pages.error(fold),pages.tip()]:null]);
+    var sig=JSON.stringify([change,unit.error,!!blank&&blank.key,pages&&!change?[!!pages.at(fold),pages.error(fold),pages.here()&&pages.tip()]:null]);
     if(foot.__gxSig!==sig){
       var had=foot.contains(document.activeElement)&&document.activeElement.classList.contains("gx-one-page");
       foot.__gxSig=sig;foot.textContent="";
-      var n=unit.qs.length,offer=!!pages&&!change&&!pages.at(fold),error=unit.error||(offer?pages.error(fold):""),said=error||(change?"Already sent. The agent will be told what changed.":blank?"These go together. Answer \u201c"+questionText(blank)+"\u201d too.":"");
+      var n=unit.qs.length,offer=!!pages&&pages.here()&&!change&&!pages.at(fold),error=unit.error||(offer?pages.error(fold):""),said=error||(change?"Already sent. The agent will be told what changed.":blank?"These go together. Answer \u201c"+questionText(blank)+"\u201d too.":"");
       var acts=el("div","gx-one-acts");
       if(said){var say=el("span",error?"gx-one-said gx-one-error":"gx-one-said",said);say.setAttribute("role","status");foot.append(say);}
       if(offer){var ask=button("gx-one-page","Live page",function(){pages.ask(fold);});ask.prepend(oneIcon("page"));ask.setAttribute("data-gx-tip",pages.tip());ask.__gxOff=pages.off();acts.append(ask);}
@@ -223,7 +223,7 @@ function sendOne(questions,host){
     clearTimeout(timer);timer=0;if(looking||previewing)return;
     looking=true;var at=asked;wait=Math.min(30000,(wait||4000)*1.4);
     api.__cards().then(function(j){
-      looking=false;if(j&&j.cardPages&&pages)pages.take(j.cardPages);if(j&&typeof j.unsendMs==="number"){ONE_HOLD=j.unsendMs;holdKnown=true;}
+      looking=false;if(j&&pages){pages.meet(j.target);if(j.cardPages)pages.take(j.cardPages);}if(j&&typeof j.unsendMs==="number"){ONE_HOLD=j.unsendMs;holdKnown=true;}
       if(j&&at===asked&&!going.length&&!units.some(function(u){return u.busy;})){
         take(j.sentCards);
         if(j.answered&&!closed&&!previewing&&questions.every(function(q){return !!cards[q.key];})){var all={};questions.forEach(function(q){Object.assign(all,cards[q.key].answers);});host.done(all);}
