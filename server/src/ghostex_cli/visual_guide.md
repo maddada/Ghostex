@@ -1119,7 +1119,7 @@ and `data-choice` (first bullet below), which gives it a Pick button:
 
 ### One card on its own
 
-On a page with five or more questions the reader can send one card before the
+On a page with two or more questions the reader can send one card before the
 rest ("Send this one"), so its work can start while they read on. You then get
 only that card, and the page stays open:
 
@@ -1153,6 +1153,34 @@ The user sent only this card. The other 21 questions on the page are still open:
   (`already-sent="…"` names the others). A page whose every card was sent on
   its own is finished without another message, unless they wrote in "Anything
   else?": that comes when they press Send.
+
+### A Live page about one card
+
+Beside "Send this one" stands "Live page": the reader wants one card explained
+before they answer it. You get the card's words, links and questions, with
+what they picked and wrote so far:
+
+```text
+<ghostex-page-card page="7ea5c5be1f2d68ebc9e40f790db0ef29" title="Triage" tags="Q2310" open="21" asks="live-page" ask="explain-…">
+{
+  "Live page about this card": "A closed page goes on playing",
+  "Note so far": "I don't get what stays open"
+}
+The user wants a Live page about this card. They have not answered it: …
+```
+
+- It is no answer. The question stays open: don't act on it, and don't retire
+  or replace the page it is on.
+- Explain that one card in plain words: what happens now, what each answer
+  would change, and what you recommend, with pictures where they help. Leave
+  the question itself on the page it is on.
+- When they send the rest of the page meanwhile, you get those answers as
+  cards, with "Asked for a Live page, no answer yet: Q2310." Those questions
+  wait for your page: never take the recommended answer for theirs, and don't
+  start on part of them when several are named. "Note on …, no answer yet" is
+  what they typed there, not an answer.
+- Publish it with `ghostex show <file.html> --about <page id>#Q2310`, as the
+  message says: the card then links to your page.
 
 ### Lists you ask about: picks on rows
 

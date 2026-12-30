@@ -303,6 +303,16 @@ async fn run(state: Arc<AppState>, guard: Active) {
 /// counts as answered when they were its last ones.
 async fn end_unsend_window(state: &Arc<AppState>, id: &str, key: &str) {
     let (worker, page_id, batch) = (state.clone(), id.to_string(), key.to_string());
+    if super::card_pages::is_job(key) {
+        let claimed = tokio::task::spawn_blocking(move || {
+            super::card_pages::claim(&worker, &page_id, &batch)
+        })
+        .await;
+        if !claimed.unwrap_or(false) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        return;
+    }
     let claimed =
         tokio::task::spawn_blocking(move || super::cards::claim(&worker, &page_id, &batch)).await;
     match claimed {
@@ -380,16 +390,7 @@ async fn attempt(
         return result;
     }
     let started = Instant::now();
-    let (error, _) = super::answers::deliver_message(
-        state,
-        project,
-        session,
-        job.message,
-        request_id,
-        job.as_user,
-        job.collab,
-    )
-    .await;
+    let error = deliver_here(state, key, (project, session), &job, request_id).await;
     log_timing(
         state,
         "visualPageChatSend",
@@ -397,6 +398,40 @@ async fn attempt(
         json!({"pageId": id}),
     );
     error.map_or(Ok(()), |error| Err(plain_reason(&error)))
+}
+
+/// Hands a job's message to a chat on this computer; a request for a Live page always waits in its
+/// queue, where it can be unsent (card_pages.rs).
+async fn deliver_here(
+    state: &Arc<AppState>,
+    key: &str,
+    (project, session): crate::coordinators::SessionKey,
+    job: &Delivery,
+    request_id: String,
+) -> Option<String> {
+    let message = job.message.clone();
+    if super::card_pages::is_job(key) {
+        return super::answers::queue_message(
+            state,
+            project,
+            session,
+            message,
+            request_id,
+            job.as_user,
+        )
+        .await;
+    }
+    super::answers::deliver_message(
+        state,
+        project,
+        session,
+        message,
+        request_id,
+        job.as_user,
+        job.collab,
+    )
+    .await
+    .0
 }
 
 /// A coordinator thread or linked lead worker a page's answers go straight to.
@@ -520,16 +555,7 @@ async fn send_to_thread(
         )
         .await
     };
-    let (error, _) = super::answers::deliver_message(
-        state,
-        target.thread.0.clone(),
-        target.thread.1.clone(),
-        job.message.clone(),
-        request_id.clone(),
-        job.as_user,
-        job.collab,
-    )
-    .await;
+    let error = deliver_here(state, key, target.thread.clone(), &job, request_id.clone()).await;
     if let Some(error) = error {
         return Err(plain_reason(&error));
     }
@@ -542,15 +568,18 @@ async fn send_to_thread(
         );
         return Ok(());
     }
+    let asks_page = super::card_pages::is_job(key);
     let one_card = super::cards::is_card_job(key);
     let (pick_summary, autopilot) = if one_card {
         (super::cards::digest_words(record, key), false)
+    } else if asks_page {
+        (None, false)
     } else {
         summarize_answer_picks(&job.message)
     };
     let changed = super::take_back::replaced_answers(record).is_some();
     // A page with cards left still waits on the reader.
-    let page_open = one_card && !super::questions::answered_in(record);
+    let page_open = (one_card || asks_page) && !super::questions::answered_in(record);
     let reopened = match plan {
         Some(plan) => {
             crate::session_chat_send::apply_page_answer_reopen(state, plan, job.message, request_id)
@@ -578,7 +607,9 @@ async fn send_to_thread(
                     std::slice::from_ref(&page_id),
                 );
             }
-            let answered = if one_card {
+            let answered = if asks_page {
+                "asked for a Live page about one part of Live page"
+            } else if one_card {
                 "sent one part of Live page"
             } else if changed {
                 "changed their answer on Live page"
@@ -754,6 +785,12 @@ fn notice_words(key: &str, reason: &str, unkept: Option<&str>) -> (&'static str,
             None => "What you wrote is kept on the page: open it and send it again.".to_string(),
         };
         return ("Change request not sent", format!("{reason} {next}"));
+    }
+    if super::card_pages::is_job(key) {
+        return (
+            "Live page not asked for",
+            format!("{reason} The card is still open: ask again from the page."),
+        );
     }
     (
         "Page answers not sent",

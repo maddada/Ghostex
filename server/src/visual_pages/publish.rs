@@ -125,6 +125,9 @@ pub(crate) fn handle_publish_visual_page_http(
         }
     };
     let id = outcome.id;
+    // `ghostex show --about <page>#<card>`: the page a card asked for (card_pages.rs).
+    let about =
+        text("about").map(|about| super::card_pages::note_made(state, caller, about, &id, &title));
     // `ghostex show --purpose <word>`: what the page is for, read by a Finished card linking it
     // (coordinators/link_purpose.rs). An unknown word is refused by the CLI and ignored here.
     if let Some(purpose) = text("purpose").and_then(crate::coordinators::LinkPurpose::parse) {
@@ -191,6 +194,11 @@ pub(crate) fn handle_publish_visual_page_http(
         {
             payload["numbers"] = numbers;
         }
+    }
+    match about {
+        Some(Ok(())) => payload["aboutCard"] = json!(true),
+        Some(Err(why)) => payload["aboutProblem"] = json!(why),
+        None => {}
     }
     if !outcome.retired.is_empty() {
         payload["retired"] = Value::Array(outcome.retired);

@@ -7,7 +7,7 @@ function setup(root){
   /* The people who answered a shared page (kit/people.js); null while nobody did, and everywhere but on the owner's page. */
   var folk=null;
   /* The list of all questions at the page's right edge (kit/question_list.js); null on a page with fewer than two. */
-  var allAsked=null,reached=-1;
+  var allAsked=null,clear=null,reached=-1;
   /* Holds the reader's place while the page changes (kit/steady.js). */
   var place=steadyPage();
   var used={},questions=[],options=[],exported=false;
@@ -39,6 +39,15 @@ function setup(root){
   function answerOf(q){var out={};q.collect(out);return JSON.stringify(out);}
   function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");listed=Array.isArray(kept);questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||listed&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
   function touched(){var more=!listed;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft){listed=true;ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}}
+  /* A copy: the draft holds the very object kit/people.js goes on changing. */
+  function takenNow(){return JSON.parse(JSON.stringify(window.ghostex&&ghostex.__draft&&ghostex.__draft("taken")||{}));}
+  /* Whether an answer is the reader's own; with `on`, sets it for an answer that was put there for them. */
+  function ownMark(q,on){
+    if(on===undefined)return !!q.mine;
+    if(questions.indexOf(q)<0)return;
+    q.last=answerOf(q);q.mine=on;listed=true;
+    if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));
+  }
   function changed(){touched();if(row&&!button.disabled&&bar.classList.contains("gx-said"))say("");syncOptions();syncAnswerButton();if(folk)folk.changed();if(typeof tallied==="function")tallied();if(one)one.sync();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());if(typeof tellHost==="function")tellHost();}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[],badTies=[];
@@ -263,8 +272,17 @@ function setup(root){
     var waiting=function(){return !!(window.ghostex&&ghostex.answersComing&&!ghostex.answered);};
     document.addEventListener("gx-answers-known",function(){tallied();});
     var countText=function(mine,rest){var N=questions.length,all=mine+rest===N;if(!rest)return mine+" of "+N+" answered";if(!mine)return all?rest+" suggested":rest+" of "+N+" suggested";return mine+(all?"":" of "+N)+" answered \u00b7 "+rest+" suggested";};
-    var tallied=function(){reached=-1;questions.forEach(function(q,i){if(q.mine)reached=i;});if(allAsked)allAsked.sync();if(waiting()){barText(sendCount,"");sendCount.classList.remove("gx-all");return;}var sent=one&&one.count();if(sent){barText(sendCount,sent.long,sent.short);sendCount.classList.toggle("gx-all",sent.all);return;}var given=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}),mine=over()?given.length:given.filter(function(q){return questions.indexOf(q)<=reached;}).length;barText(sendCount,countText(mine,given.length-mine),mine+"/"+questions.length);sendCount.classList.toggle("gx-all",mine===questions.length);};
-    if(questions.length>1)allAsked=questionList(questions,{place:place,count:sendCount,panels:panels,
+    var tallied=function(){reached=-1;questions.forEach(function(q,i){if(q.mine)reached=i;});if(allAsked)allAsked.sync();if(clear)clear.sync();if(waiting()){barText(sendCount,"");sendCount.classList.remove("gx-all");return;}var sent=one&&one.count();if(sent){barText(sendCount,sent.long,sent.short);sendCount.classList.toggle("gx-all",sent.all);return;}var given=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}),mine=over()?given.length:given.filter(function(q){return questions.indexOf(q)<=reached;}).length;barText(sendCount,countText(mine,given.length-mine),mine+"/"+questions.length);sendCount.classList.toggle("gx-all",mine===questions.length);};
+    clear=clearPicks({questions:questions,closed:function(){return over()||!!window.__gxReadOnly;},changed:function(){allPills();changed();},mine:ownMark,
+      open:function(q){return !over()&&!waiting()&&!window.__gxReadOnly&&!(one&&one.isSent(q));},
+      taken:takenNow,retake:function(records){
+        if(!folk||!Object.keys(records).length)return;
+        /* What was taken for other questions since stays, and so do the notes this question has now. */
+        var now=takenNow();Object.keys(records).forEach(function(k){if(now[k])records[k].notes=now[k].notes;now[k]=records[k];});
+        ghostex.__saveDraft("taken",now);folk.load();
+      }});
+    if(clear.any){var room=notesCard||last&&last.text&&last.el;if(room)room.append(clear.under());}
+    if(questions.length>1||clear.any)allAsked=questionList(questions,{place:place,count:sendCount,panels:panels,foot:clear.any?clear.foot:null,
       suggested:function(q){return questions.indexOf(q)>reached;},sent:function(q){return !previewState&&!!(one&&one.isSent(q));},closed:over,waiting:waiting,went:stepTo});
     tallied();
     new MutationObserver(tallied).observe(root,{subtree:true,attributes:true,attributeFilter:["class"]});
@@ -318,12 +336,7 @@ function setup(root){
       questions:function(){return spots;},off:closed,
       open:function(q){return !closed()&&!previewState&&!(one&&q.title!=null&&one.isSent(q));},
       answer:answerOf,
-      mine:function(q,on){
-        if(on===undefined)return !!q.mine;
-        if(questions.indexOf(q)<0)return;
-        q.last=answerOf(q);q.mine=on;listed=true;
-        ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));
-      },
+      mine:ownMark,
       changed:function(){allPills();changed();},
       everything:collect,restore:function(all){restore(all);},see:enterPreview
     });
@@ -511,6 +524,7 @@ function setup(root){
     redraw:function(){syncOptions();allPills();syncAnswerButton();if(folk)folk.paint();if(typeof tallied==="function")tallied();},
     save:function(){ghostex.__saveDraft("kit",collect());},
     saved:function(){return ghostex.__saved();},
+    send:pressSend,
     say:function(text){say("A card was not sent","Not sent",text,true);},
     place:place,
     done:function(answers){ghostex.__allSent(answers);lock();}
@@ -675,6 +689,8 @@ function setup(root){
     var sendingReply=hasReply();
     button.disabled=true;say(seen&&!sendingReply?"Marking as seen\u2026":"Sending\u2026");
     /* A send that can't reach Ghostex keeps trying with everything left as typed, and says so (PAGE_API's submit). */
+    /* A card that waits for its Live page stays open (kit/send_one.js). */
+    ghostex.__leaveOpen(one?one.waiting():[]);
     ghostex.submit(out,function(message){say("Not sent yet",null,message,true);}).then(function(j){if(sent)sent();lock();showDelivery();if(j&&j.unchanged)say("Nothing changed",null,"Nothing changed, so nothing was sent.");},function(error){button.disabled=false;syncAnswerButton();say("Not sent yet",null,error&&error.message||"Your answers were not sent.",true);});
   }
   /* CDXC:SessionChat 2026-12-13 DECISION: "i dont like needing to hit send twice when i keep the default answers selected ... I wanna hit the send just once pls." One press of Send (or Cmd/Ctrl+Enter) sends, Recommended picks included: the press is the user's own action. Supersedes the 2026-12-12 confirmation tooltip that asked for a second press. Untouched picks still never send on their own (retire.rs, draft_carry.rs). */
@@ -694,7 +710,7 @@ function setup(root){
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
   var stepAt=-1,stepAnswer=-1,stepOn=null;
   function stepName(slot){return slot.q||(slot.notes?"notes":"send");}
-  function stepSlots(){var s=questions.filter(function(q){return !q.el.hidden&&!(one&&one.isSent(q));}).map(function(q){return{q:q,el:q.el};});if(notesCard&&notes&&!notes.hidden)s.push({notes:true,el:notesCard});s.push({send:true,el:row?row.main():button});return s;}
+  function stepSlots(){var s=questions.filter(function(q){return !q.el.hidden&&!(one&&one.isShut(q));}).map(function(q){return{q:q,el:q.el};});if(notesCard&&notes&&!notes.hidden)s.push({notes:true,el:notesCard});s.push({send:true,el:row?row.main():button});return s;}
   function stepPaint(scroll){
     Array.prototype.forEach.call(document.querySelectorAll(".gx-step-on,.gx-step-answer"),function(n){n.classList.remove("gx-step-on","gx-step-answer");});
     var slot=stepSlots()[stepAt];if(!slot)return;stepOn=stepName(slot);slot.el.classList.add("gx-step-on");if(allAsked&&slot.q)allAsked.at(slot.q);

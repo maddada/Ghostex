@@ -865,6 +865,7 @@ pub fn handle_session_chat_queue_endpoint(
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             transaction.commit().map_err(sql_error)?;
             crate::session_chat_queue_attachments::remove(paths, &prompt_id);
+            crate::visual_pages::note_card_request_removed(paths, &prompt.text);
             let mut value = snapshot_value(&snapshot);
             insert_prompt(&mut value, &prompt);
             (value, true)

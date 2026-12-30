@@ -87,6 +87,20 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             )));
         }
     }
+    // `--about <page>#<card>`: the card of another page that asked for this one
+    // (server/src/visual_pages/card_pages.rs); its line there links to it.
+    let about = match collect_single_value_flag(args, "--about")?.as_slice() {
+        [] => None,
+        [card] if card.split_once('#').is_some_and(|(page, card)| {
+            crate::ghostex_cli::page::looks_like_page_ref(page) && !card.trim().is_empty()
+        }) => Some(card.clone()),
+        _ => {
+            return Err(CliError::Other(
+                "--about names a page and one of its cards, once: --about <page id>#<Q12> (both are in the message that asked for this page)."
+                    .to_string(),
+            ))
+        }
+    };
     // `--purpose <word>`: what the page is for, so a Finished card linking it names it
     // (server/src/coordinators/link_purpose.rs). Never guessed: only what the agent declares.
     let purpose = match collect_single_value_flag(args, "--purpose")?.as_slice() {
@@ -277,6 +291,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     }
     if !replaces.is_empty() {
         params["replaces"] = json!(replaces);
+    }
+    if let Some(about) = about {
+        params["about"] = json!(about);
     }
     if let Some(purpose) = purpose {
         params["purpose"] = json!(purpose.as_str());
@@ -498,6 +515,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         {
             let names: Vec<&str> = missing.iter().filter_map(Value::as_str).collect();
             eprintln!("Warning: --replaces page not found: {}.", names.join(", "));
+        }
+        if let Some(why) = result.get("aboutProblem").and_then(Value::as_str) {
+            eprintln!("Warning: {why} The page is published all the same.");
         }
         if let Some(forbidden) = result
             .get("retireForbidden")

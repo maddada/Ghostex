@@ -17,7 +17,7 @@ gx-question:is(.gx-has-answer,.gx-answered):not(.gx-unanswered)>.gx-q-head>.gx-q
 .gx-q-desc>:first-child{margin-top:0}.gx-q-desc>:last-child{margin-bottom:0}
 .gx-choices{position:relative;isolation:isolate;display:flex;flex-direction:column;gap:8px}
 /* The box's line is a shadow, so the piece under the picked answer covers the whole box. */
-.gx-choice{position:relative;display:flex;gap:12px;align-items:flex-start;width:100%;box-sizing:border-box;margin:0;text-align:left;padding:10px 32px 10px 12px;border:0;border-radius:10px;background:var(--gx-option);box-shadow:inset 0 0 0 1px var(--gx-option-border);color:var(--gx-fg);font:inherit;font-size:14px;line-height:20px;cursor:pointer;transition:background-color .16s,box-shadow .16s,opacity .16s}
+.gx-choice{position:relative;display:flex;gap:12px;align-items:flex-start;width:100%;box-sizing:border-box;margin:0;text-align:left;padding:10px 12px;border:0;border-radius:10px;background:var(--gx-option);box-shadow:inset 0 0 0 1px var(--gx-option-border);color:var(--gx-fg);font:inherit;font-size:14px;line-height:20px;cursor:pointer;transition:background-color .16s,box-shadow .16s,opacity .16s}
 /* The piece under the picked answer. At rest it is only this; KIT_SCRIPT `slide` moves it over from the answer it leaves, below every row's text. */
 .gx-choice::before{content:"";position:absolute;z-index:-1;inset:0;border-radius:10px;background:var(--gx-piece);box-shadow:inset 0 0 0 1px var(--gx-piece-line);opacity:0;transition:opacity .16s}
 .gx-choice[aria-checked=true]{background:none;box-shadow:none}
@@ -38,8 +38,8 @@ gx-question:is(.gx-has-answer,.gx-answered):not(.gx-unanswered)>.gx-q-head>.gx-q
 /* The recommended answer or design: a star in the colour of its text (CDXC:Inbox 2026-12-28 DECISION on `recommended_corner_star`, apps/desktop/src/app/native_chat/ask_card.rs). */
 .gx-star{flex:none;width:11px;height:11px;color:var(--gx-fg);line-height:0}
 .gx-star>svg{display:block;width:11px;height:11px;pointer-events:none}
-.gx-choice>.gx-star{position:absolute;top:15px;right:12px}
-.gx-choices:not(:has(>.gx-choice>.gx-star))>.gx-choice{padding-right:12px}
+/* CDXC:LivePages 2026-12-30 DECISION: User, of the star and the "a b c" at the end of an answer: "please also always on phone and pc swap placement of these 2". The star comes first, the letter is last, in one column whether an answer has a star or not. The computer app's cards do the same (ask_card.rs). Supersedes the star in the corner after the letter. */
+.gx-choice>.gx-star{margin-top:4.5px}
 /* Note and text boxes, here and on rows. */
 .gx-note,.gx-text{display:block;width:0;min-width:100%;box-sizing:border-box;margin:8px 0 0;min-height:40px;resize:vertical;field-sizing:content;font:inherit;font-size:13.5px;line-height:20px;color:var(--gx-fg);background:var(--gx-option);border:1px solid var(--gx-card-border);border-radius:10px;padding:9px 11px;transition:border-color .16s}
 .gx-text{min-height:84px}

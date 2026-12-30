@@ -36,6 +36,9 @@ pub(super) fn masked_record(mut record: serde_json::Value) -> serde_json::Value 
     if let Some(cards) = record.get_mut("sentCards") {
         mask_each_card(cards, &known);
     }
+    if let Some(pages) = record.get_mut(super::card_pages::RECORD_KEY) {
+        mask_each_page(pages, &known);
+    }
     record
 }
 
@@ -43,6 +46,25 @@ pub(super) fn masked_record(mut record: serde_json::Value) -> serde_json::Value 
 /// addresses the page works with.
 pub(super) fn mask_cards(cards: &mut serde_json::Value) {
     mask_each_card(cards, &known_values());
+}
+
+/// The Live pages asked for from its cards (card_pages.rs) masked: the names, never the addresses.
+pub(super) fn mask_card_pages(pages: &mut serde_json::Value) {
+    mask_each_page(pages, &known_values());
+}
+
+fn mask_each_page(pages: &mut serde_json::Value, known: &[KnownValue]) {
+    for page in pages
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|pages| pages.values_mut())
+    {
+        for path in ["/to", "/title", "/page/title", "/failure"] {
+            if let Some(value) = page.pointer_mut(path) {
+                mask_json_strings(value, known);
+            }
+        }
+    }
 }
 
 /// Puts back what [`mask_cards`] hid in the answers of a sent card that come back for a change

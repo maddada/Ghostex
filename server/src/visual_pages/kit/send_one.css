@@ -1,7 +1,9 @@
 /* One card sent on its own (kit/send_one.js): the button at the end of an open card, and the line a sent one folds to. */
 .gx-one-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 10px;margin-top:10px;font-size:12.5px;line-height:1.4;color:var(--gx-muted)}
 .gx-one-foot[hidden],.gx-one-line[hidden]{display:none}
-.gx-one-said{flex:1 1 160px;min-width:0}
+.gx-one-said{flex:1 1 200px;min-width:0}
+.gx-one-acts{display:flex;flex:none;flex-wrap:wrap;justify-content:flex-end;gap:8px 10px;max-width:100%;margin-left:auto}
+.gx-one-icon,.gx-one-icon>svg{display:block;flex:none;width:14px;height:14px}
 .gx-one-b{display:inline-flex;flex:none;align-items:center;gap:6px;height:28px;box-sizing:border-box;padding:0 11px;border:1px solid transparent;border-radius:8px;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-text);font:500 13px/1 var(--font-sans);white-space:nowrap;cursor:pointer}
 .gx-one-b:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 15%,transparent)}
 .gx-one-b.gx-one-go{border-color:var(--gx-line-strong);color:var(--gx-fg)}
