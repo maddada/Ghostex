@@ -252,6 +252,13 @@ impl GhostexGpuiApp {
             };
             if let Some(native) = native {
                 platform::prepare_floating_window(native, true);
+                #[cfg(target_os = "linux")]
+                crate::app::window::screen_points::leave_room_for_shadow(
+                    handle.into(),
+                    native,
+                    frame,
+                    cx,
+                );
             }
             app.update(cx, |app, cx| {
                 app.ghostex_capture.prompt.opening = false;
@@ -336,7 +343,7 @@ impl GhostexGpuiApp {
             return;
         }
         if let Some(native) = window.native {
-            platform::set_window_frame(native, frame, window.scale);
+            platform::set_shown_frame(native, frame, window.scale);
         }
         let handle = window.handle;
         App::defer(cx, move |cx| {
@@ -370,7 +377,7 @@ impl GhostexGpuiApp {
         if let Some(window) = self.ghostex_capture.prompt.window.as_mut()
             && let Some(native) = window.native
         {
-            platform::set_window_frame(native, window.frame, window.scale);
+            platform::set_shown_frame(native, window.frame, window.scale);
             platform::show_window(native, std::mem::take(&mut window.had_keyboard));
         }
     }

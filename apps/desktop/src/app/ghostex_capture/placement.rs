@@ -418,6 +418,6 @@ pub(crate) fn live_frame<V: 'static>(
     cx: &mut App,
 ) -> Option<Bounds<Pixels>> {
     native
-        .and_then(super::platform::window_frame)
+        .and_then(super::platform::shown_frame)
         .or_else(|| handle.update(cx, |_, window, _| window.bounds()).ok())
 }

@@ -345,6 +345,22 @@ pub(crate) fn make_resizable(native: NativeWindow, min: gpui::Size<Pixels>) {
     let _ = (native, min);
 }
 
+/// `set_window_frame` for a window whose `frame` leaves out the shadow Linux gives it.
+pub(crate) fn set_shown_frame(native: NativeWindow, frame: Bounds<Pixels>, scale: f32) {
+    #[cfg(target_os = "linux")]
+    x11::set_shown_frame(native, frame, scale);
+    #[cfg(not(target_os = "linux"))]
+    set_window_frame(native, frame, scale);
+}
+
+/// `window_frame` without the shadow Linux gives a window.
+pub(crate) fn shown_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
+    #[cfg(target_os = "linux")]
+    return x11::shown_frame(native);
+    #[cfg(not(target_os = "linux"))]
+    window_frame(native)
+}
+
 /// Where a window is and how big, in the space `set_window_frame` places it in, read from the OS
 /// so it works from inside the window's own event handlers too. `None` where GPUI's own
 /// `Window::bounds` is used instead.
@@ -925,6 +941,62 @@ mod x11 {
         let _ = connection.flush();
     }
 
+    /// The pixels of shadow a window has around it: left, right, top and bottom. Hyprland has it
+    /// draw none.
+    fn shadow(connection: &RustConnection, native: usize) -> [i32; 4] {
+        if crate::linux_hyprland::running_on_hyprland() {
+            return [0; 4];
+        }
+        let read = || -> Option<[i32; 4]> {
+            let extents = atom(connection, b"_GTK_FRAME_EXTENTS")?;
+            let reply = connection
+                .get_property(false, native as u32, extents, AtomEnum::CARDINAL, 0, 4)
+                .ok()?
+                .reply()
+                .ok()?;
+            let sides: Vec<i32> = reply.value32()?.map(|side| side as i32).collect();
+            sides.try_into().ok()
+        };
+        read().unwrap_or_default()
+    }
+
+    /// CDXC:GhostexCapture 2026-12-30 WHY:
+    /// KDE holds a window to the fixed size it says it has. The prompt box said the size it opened with, without its shadow, so it could neither get the room for the shadow nor grow with its text.
+    pub(super) fn set_shown_frame(native: usize, frame: Bounds<Pixels>, scale: f32) {
+        use x11rb::properties::WmSizeHints;
+        if crate::linux_hyprland::running_on_hyprland() {
+            return set_frame(native, frame, scale);
+        }
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let window = native as u32;
+        let [left, right, top, bottom] = shadow(connection, native);
+        let device = |value: Pixels| (f32::from(value) * scale).round() as i32;
+        let (width, height) = (
+            device(frame.size.width).max(1) + left + right,
+            device(frame.size.height).max(1) + top + bottom,
+        );
+        let hints = WmSizeHints::get_normal_hints(connection, window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok().flatten());
+        if let Some(mut hints) = hints
+            && hints.max_size.is_some()
+            && hints.min_size == hints.max_size
+        {
+            hints.min_size = Some((width, height));
+            hints.max_size = Some((width, height));
+            let _ = hints.set_normal_hints(connection, window);
+        }
+        let aux = ConfigureWindowAux::new()
+            .x(device(frame.origin.x) - left)
+            .y(device(frame.origin.y) - top)
+            .width(width as u32)
+            .height(height as u32);
+        let _ = connection.configure_window(window, &aux);
+        let _ = connection.flush();
+    }
+
     pub(super) fn set_regions(native: usize, regions: &[super::Region], scale: f32) {
         use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
         use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
@@ -1039,8 +1111,13 @@ mod x11 {
         if !crate::linux_hyprland::running_on_hyprland() {
             return None;
         }
+        shown_frame(native)
+    }
+
+    pub(super) fn shown_frame(native: usize) -> Option<Bounds<Pixels>> {
         let (connection, root) = connection()?;
         let window = native as u32;
+        let [left, right, top, bottom] = shadow(connection, native);
         let size = connection.get_geometry(window).ok()?;
         let corner = connection
             .translate_coordinates(window, *root, 0, 0)
@@ -1051,8 +1128,14 @@ mod x11 {
         let pixels = crate::app::window::screen_points::pixels_in_a_point();
         let ours = |length: f32| px(length / pixels);
         Some(Bounds::new(
-            point(ours(corner.dst_x.into()), ours(corner.dst_y.into())),
-            gpui::size(ours(size.width.into()), ours(size.height.into())),
+            point(
+                ours((i32::from(corner.dst_x) + left) as f32),
+                ours((i32::from(corner.dst_y) + top) as f32),
+            ),
+            gpui::size(
+                ours((i32::from(size.width) - left - right) as f32),
+                ours((i32::from(size.height) - top - bottom) as f32),
+            ),
         ))
     }
 

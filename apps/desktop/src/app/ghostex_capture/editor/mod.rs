@@ -222,6 +222,13 @@ impl GhostexGpuiApp {
             if let Some(native) = native {
                 platform::prepare_floating_window(native, true);
                 platform::make_resizable(native, size(px(MIN_WIDTH), px(MIN_HEIGHT)));
+                #[cfg(target_os = "linux")]
+                crate::app::window::screen_points::leave_room_for_shadow(
+                    handle.into(),
+                    native,
+                    frame,
+                    cx,
+                );
             }
             app.update(cx, |app, cx| {
                 app.ghostex_capture.editor = Some(EditorWindow {

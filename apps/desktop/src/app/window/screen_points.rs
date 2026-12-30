@@ -88,10 +88,11 @@ pub(crate) fn leave_room_for_shadow(
             handle.update(cx, |_, window, _| {
                 let whole = with_shadow(window, frame);
                 let opened = window.window_bounds().get_bounds();
-                if whole != frame && same(opened, frame) {
-                    crate::app::ghostex_capture::platform::set_window_frame(
+                // Also where it has the room: a window of a fixed size still says the size without.
+                if whole != frame && (same(opened, frame) || same(opened, whole)) {
+                    crate::app::ghostex_capture::platform::set_shown_frame(
                         native,
-                        whole,
+                        frame,
                         window.scale_factor(),
                     );
                 }
