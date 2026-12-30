@@ -21,7 +21,7 @@ pub(crate) enum NetworkChange {
     AnotherNetwork,
 }
 
-/// Looked at every couple of seconds.
+/// Looked at every second.
 #[derive(Default)]
 pub(crate) struct NetworkWatch {
     looked_at: Option<(Instant, SystemTime)>,
