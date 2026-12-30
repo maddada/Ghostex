@@ -5,51 +5,13 @@
 
 use super::*;
 use axum::{routing::any, Router};
+use ghostex_gx_chat_core::session::thread_patch::apply_patch;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 type WsClient =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 const DETAIL_TEXT: &str = "Context in plain words: Option A applies the change immediately with a clean rollback path; Option B keeps current behavior until the next window. Recommended: Option A because it is reversible and already tested.";
-
-fn apply_thread_patch(base: &Value, patch: &Value) -> Option<Value> {
-    if base.get("revision") != patch.get("baseRevision") {
-        return None;
-    }
-    let mut next = base.clone();
-    for op in patch.get("ops")?.as_array()? {
-        let path = op.get("path")?.as_array()?;
-        if path.is_empty() {
-            continue;
-        }
-        let mut cur = &mut next;
-        for segment in &path[..path.len() - 1] {
-            cur = match segment {
-                Value::String(key) => cur.as_object_mut()?.get_mut(key)?,
-                Value::Number(idx) => cur.as_array_mut()?.get_mut(idx.as_u64()? as usize)?,
-                _ => return None,
-            };
-        }
-        let remove = op.get("remove").and_then(Value::as_bool) == Some(true);
-        match path.last()? {
-            Value::String(key) => {
-                let obj = cur.as_object_mut()?;
-                if remove {
-                    obj.remove(key);
-                } else {
-                    obj.insert(key.clone(), op.get("value").cloned().unwrap_or(Value::Null));
-                }
-            }
-            Value::Number(idx) => {
-                let arr = cur.as_array_mut()?;
-                let slot = arr.get_mut(idx.as_u64()? as usize)?;
-                *slot = op.get("value").cloned().unwrap_or(Value::Null);
-            }
-            _ => return None,
-        }
-    }
-    Some(next)
-}
 
 fn open_ask_tags_and_texts(threads: &Value) -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -122,7 +84,7 @@ where
         if let Some(full) = frame.get("coordinatorThreads") {
             *threads = full.clone();
         } else if let Some(patch) = frame.get("coordinatorThreadsPatch") {
-            *threads = apply_thread_patch(threads, patch).expect("apply coordinatorThreadsPatch");
+            *threads = apply_patch(threads, patch).expect("apply coordinatorThreadsPatch");
         }
         if let Some(list) = frame.get("inboxDeliveries").and_then(Value::as_array) {
             *deliveries = list.clone();
@@ -380,7 +342,7 @@ async fn sleeping_coordinator_chat_receives_waiting_questions_and_answers_live()
     };
     assert_eq!(lifecycle, "sleeping");
 
-    // Answer Question 1 from the Inbox -> Question 1 clears, Question 2 stays, delivery 1 gets checked.
+    // Answer Question 1 from the Inbox -> Question 1 clears, Question 2 stays, delivery 1 reads as picked.
     let ans1 = route_http(
         state.clone(),
         rpc_request(
@@ -414,16 +376,16 @@ async fn sleeping_coordinator_chat_receives_waiting_questions_and_answers_live()
                 open_ask_tags_and_texts(ct).len() == 1
                     && deliv
                         .iter()
-                        .filter(|d| d.get("outcome").and_then(Value::as_str) == Some("answered"))
+                        .filter(|d| d.get("outcome").and_then(Value::as_str) == Some("picked"))
                         .count()
                         == 1
             },
         )
         .await,
-        "expected Q1 cleared and 1 delivery answered; threads={threads} deliveries={deliveries:?}"
+        "expected Q1 cleared and 1 delivery picked; threads={threads} deliveries={deliveries:?}"
     );
 
-    // Answer Question 2 -> both cleared and both deliveries marked answered.
+    // Answer Question 2 -> both cleared and both deliveries marked picked.
     let ans2 = route_http(
         state.clone(),
         rpc_request(
@@ -457,13 +419,13 @@ async fn sleeping_coordinator_chat_receives_waiting_questions_and_answers_live()
                 open_ask_tags_and_texts(ct).is_empty()
                     && deliv
                         .iter()
-                        .filter(|d| d.get("outcome").and_then(Value::as_str) == Some("answered"))
+                        .filter(|d| d.get("outcome").and_then(Value::as_str) == Some("picked"))
                         .count()
                         == 2
             },
         )
         .await,
-        "expected all questions cleared and both deliveries answered; threads={threads} deliveries={deliveries:?}"
+        "expected all questions cleared and both deliveries picked; threads={threads} deliveries={deliveries:?}"
     );
 
     // Phone reconnect / resume while sleeping: disconnect, ask Question 3 while lingering, reconnect
@@ -521,11 +483,15 @@ async fn sleeping_coordinator_chat_receives_waiting_questions_and_answers_live()
         .await
         .expect("resumed frame");
     assert_eq!(resumed["type"], "sessionChatResumed");
-    let missed = next_chat_frame(&mut phone, &project_id, &coord_id, Duration::from_secs(5))
-        .await
-        .expect("missed state frame after resume");
-    assert_eq!(missed["type"], "sessionChatState");
-    let missed_open = open_ask_tags_and_texts(&missed["coordinatorThreads"]);
+    // The state frames missed since `saved_pos` follow; one of them carries Question 3.
+    let mut missed_open = Vec::new();
+    while missed_open.is_empty() {
+        let missed = next_chat_frame(&mut phone, &project_id, &coord_id, Duration::from_secs(5))
+            .await
+            .expect("missed state frame with the question after resume");
+        assert_eq!(missed["type"], "sessionChatState");
+        missed_open = open_ask_tags_and_texts(&missed["coordinatorThreads"]);
+    }
     assert_eq!(missed_open.len(), 1);
     assert_eq!(missed_open[0].1, "Reconnect question while sleeping?");
     drop(phone);
