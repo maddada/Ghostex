@@ -54,7 +54,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "steps",
         group: "Words",
         what: "Numbered steps in order, each with a title and a line.",
-        fields: "A list of [title, text], or of {\"title\", \"text\", \"parts\" (such as a picture of the step)}.",
+        fields: "A list of [title, text], or of {\"title\", \"text\", \"parts\" (such as a picture of the step), \"details\" (folded)}.",
         example: r#"[["You turn the phone", "The page is drawn again in the new width."], ["The text is kept", "It is saved before the page goes away."]]"#,
         css: &[include_str!("look/steps.css")],
         js: &[],
@@ -64,7 +64,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "note",
         group: "Words",
         what: "One thing that stands out: your recommendation, a warning.",
-        fields: "One text, or {\"text\", \"tone\"} with the tone \"warn\", \"good\" or \"bad\".",
+        fields: "One text, or {\"title\" (a few words in front), \"text\" (a text or a list of them), \"tone\"} with the tone \"warn\", \"good\" or \"bad\".",
         example: r#"{"text": "**I recommend both:** fast every day, and safe when the computer breaks.", "tone": "good"}"#,
         css: &[],
         js: &[],
@@ -181,15 +181,30 @@ fn steps(draw: &mut Draw, value: &Value) -> Drawn {
 }
 
 fn note(_: &mut Draw, value: &Value) -> Drawn {
-    let text = word(value).map_or_else(|| need(value, "text", "what the note says"), Ok)?;
+    let mut texts = lines(value.get("text").unwrap_or(value));
+    if texts.is_empty() {
+        return Err("\"text\" is missing: what the note says.".to_string());
+    }
+    if let Some(title) = field(value, "title") {
+        let title = title.trim_end_matches([':', '.']);
+        texts[0] = format!("**{title}:** {}", texts[0]);
+    }
     let tone = match field(value, "tone").as_deref() {
         None => String::new(),
         Some(tone @ ("warn" | "good" | "bad")) => format!(" data-tone=\"{tone}\""),
         Some(_) => return Err("\"tone\" is \"warn\", \"good\" or \"bad\".".to_string()),
     };
     Ok(format!(
-        "<div class=\"gx-callout\"{tone}><p style=\"margin:0\">{}</p></div>",
-        line(&text)
+        "<div class=\"gx-callout\"{tone}>{}</div>",
+        texts
+            .iter()
+            .enumerate()
+            .map(|(at, text)| format!(
+                "<p style=\"margin:{}\">{}</p>",
+                if at == 0 { "0" } else { "8px 0 0" },
+                line(text)
+            ))
+            .collect::<String>()
     ))
 }
 
