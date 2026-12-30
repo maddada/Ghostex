@@ -284,7 +284,13 @@ fn observe(
     let (registry, id, started_epoch, pre_marked_raw, pre_confirmed_raw) = {
         let _gate = state.accounts.mutation_gate();
         let registry = store::read(db)?;
-        let Some(id) = disabled::current_account(state, &registry, old) else {
+        let Some(id) = super::session_identity::running_account_id(
+            &registry,
+            provider,
+            old,
+            &state.paths.home_dir,
+        )
+        .map(str::to_string) else {
             return Ok(());
         };
         let Some(account) = registry.accounts.iter().find(|a| a.id == id) else {
@@ -624,6 +630,58 @@ fn replacement(
         .map(|a| a.id.clone())
 }
 
+/// When an unbound chat on the computer's own login (`~/.claude` / `~/.codex`) has a login error
+/// in its transcript with no newer reply or sign-in. Returns `None` while the first own-login
+/// status reading has not finished yet (e.g. right after a server restart) so a chat whose own
+/// login already works again is not moved unnecessarily.
+fn unanswered_own_login_error(session: &Value, provider: Provider) -> Option<i64> {
+    let found = transcript_login(session, provider)?;
+    let since = millis(
+        session
+            .pointer("/runtimeSettings/accountSuppressedUsageNoticeAt")
+            .and_then(Value::as_str),
+    )
+    .unwrap_or(i64::MIN);
+    let status = match provider {
+        Provider::Claude => crate::session_chat_own_login::claude_signed_in_status(),
+        Provider::Codex => crate::session_chat_own_login::codex_signed_in_status(),
+    };
+    let signed_in = match status {
+        crate::session_chat_own_login::OwnLoginStatus::Unknown => return None,
+        crate::session_chat_own_login::OwnLoginStatus::SignedOut => None,
+        crate::session_chat_own_login::OwnLoginStatus::SignedInSince(at) => Some(at),
+    };
+    let expired = found.expired_at?;
+    (expired > since
+        && signed_in.is_none_or(|at| expired > at)
+        && found.replied_at.is_none_or(|replied| replied < expired))
+    .then_some(expired)
+}
+
+/// The ready automatic saved account an unbound own-login chat moves to on an expired login,
+/// excluding any saved account matching `~/.claude` / `~/.codex` (`display_account_id`).
+pub(crate) fn own_login_replacement(
+    db: &rusqlite::Connection,
+    project: &Value,
+    registry: &Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    session: &Value,
+    home: &std::path::Path,
+) -> Option<String> {
+    let exclude = super::session_identity::display_account_id(registry, provider, session, home)
+        .unwrap_or("");
+    let workspace_pool = super::workspace_pool::session_pool(db, project, session, provider);
+    replacement(
+        registry,
+        snapshot,
+        provider,
+        session,
+        exclude,
+        workspace_pool.as_deref(),
+    )
+}
+
 /// Recovery-pass step for one running Claude or Codex session: when it shows the sign-in error
 /// card for an expired login on its account, the account is marked and the session moves to
 /// another ready account, which continues the task the way a usage-limit switch does. True when it
@@ -660,8 +718,75 @@ pub(crate) fn recover(
         return Ok(true);
     }
     let registry = store::read(db)?;
-    let Some(current) = disabled::current_account(state, &registry, &session) else {
-        return Ok(false);
+    let Some(current) = super::session_identity::running_account_id(
+        &registry,
+        provider,
+        &session,
+        &state.paths.home_dir,
+    )
+    .map(str::to_string) else {
+        // Unbound chat on the computer's own login (~/.claude / ~/.codex): never mark any saved
+        // account expired, but still move it to another ready automatic account when one exists
+        // (CDXC:AgentProviders 2026-11-17 DECISION). Chats bound to a removed account stay alone.
+        let has_account_id = session
+            .pointer("/runtimeSettings/accountId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty());
+        if has_account_id || unanswered_own_login_error(&session, provider).is_none() {
+            return Ok(false);
+        }
+        let policy = launch::effective_policy(&registry, provider, &session);
+        if !policy.enabled
+            || session
+                .pointer("/runtimeSettings/accountRecoverySuppressed")
+                .and_then(Value::as_bool)
+                == Some(true)
+            || session
+                .pointer("/runtimeSettings/accountRecovery/status")
+                .and_then(Value::as_str)
+                == Some("needsAttention")
+        {
+            return Ok(false);
+        }
+        let Some(target) = own_login_replacement(
+            db,
+            project,
+            &registry,
+            snapshot,
+            provider,
+            &session,
+            &state.paths.home_dir,
+        ) else {
+            return Ok(false);
+        };
+        match endpoint::select(
+            state,
+            repo,
+            &registry,
+            snapshot,
+            project,
+            &session,
+            Some(&target),
+            SwitchSource::Automatic,
+        ) {
+            Ok(()) => {
+                log(
+                    state,
+                    "accountLoginExpiredSwitch",
+                    json!({ "projectId": pid, "sessionId": sid, "from": Value::Null, "to": target }),
+                );
+                endpoint::publish(state, repo, &session)?;
+            }
+            Err(error) => {
+                let session = repo.get_session(pid, sid)?.unwrap_or(session);
+                let attention = json!({
+                    "status": "needsAttention", "trigger": "loginExpired", "attempt": 0,
+                    "reason": error.message, "updatedAt": Utc::now().to_rfc3339()
+                });
+                super::recovery::save(state, repo, &session, attention)?;
+            }
+        }
+        return Ok(true);
     };
     let Some(account) = registry.accounts.iter().find(|a| a.id == current) else {
         return Ok(false);
@@ -1009,7 +1134,12 @@ fn hold_proven_ready(
     provider: Provider,
     hold_at: i64,
 ) -> bool {
-    if let Some(account) = crate::session_chat_account_sign_in::session_account(db, provider, row) {
+    if let Some(account) = crate::session_chat_account_sign_in::session_account_in(
+        db,
+        provider,
+        row,
+        &state.paths.home_dir,
+    ) {
         if crate::session_chat_account_sign_in::sign_in_in_progress(
             state,
             &account.id,
@@ -1027,11 +1157,18 @@ fn hold_proven_ready(
             .pointer("/runtimeSettings/accountId")
             .and_then(Value::as_str)
             .is_some_and(|id| !id.is_empty());
+        let signed_in = match provider {
+            Provider::Claude => crate::session_chat_own_login::claude_signed_in_since(),
+            Provider::Codex => crate::session_chat_own_login::codex_signed_in_since(),
+        };
         !has_account_id
-            && provider == Provider::Claude
-            && crate::session_chat_own_login::runs_default_claude_login(repo, row)
-            && crate::session_chat_own_login::claude_signed_in_since()
-                .is_some_and(|since| since > hold_at)
+            && crate::session_chat_own_login::runs_default_provider_login_in(
+                repo,
+                &state.paths.home_dir,
+                provider,
+                row,
+            )
+            && signed_in.is_some_and(|since| since > hold_at)
     }
 }
 
@@ -1073,8 +1210,13 @@ async fn restart_account_holds(
                             .is_some_and(|(p, s)| {
                                 !super::long_token::night_cover::checks_chat(p, s)
                             })
-                        && crate::session_chat_account_sign_in::session_account(&db, provider, row)
-                            .is_some_and(|a| a.id == check_account_id)
+                        && crate::session_chat_account_sign_in::session_account_in(
+                            &db,
+                            provider,
+                            row,
+                            &check_state.paths.home_dir,
+                        )
+                        .is_some_and(|a| a.id == check_account_id)
                 })
                 .collect()
         };
@@ -1412,8 +1554,13 @@ pub(crate) fn release_hold_if_proven(
             );
             return Ok(true);
         }
-        crate::session_chat_account_sign_in::session_account(db, provider, &row)
-            .map(|account| account.id)
+        crate::session_chat_account_sign_in::session_account_in(
+            db,
+            provider,
+            &row,
+            &state.paths.home_dir,
+        )
+        .map(|account| account.id)
     };
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return Ok(false);

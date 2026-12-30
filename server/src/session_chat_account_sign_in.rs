@@ -105,19 +105,30 @@ fn invalid(message: impl Into<String>) -> DomainStateError {
     }
 }
 
-/// The saved account a session runs on, or `None` for a session on its own login.
+/// The saved account a session actually runs on, or `None` for a session on the computer's own
+/// login. Uses [`crate::accounts::session_identity::running_account_id`], never
+/// `display_account_id`, so a plain `claude` chat on `~/.claude` is not mistaken for a saved slot.
 pub(crate) fn session_account(
     db: &rusqlite::Connection,
     provider: Provider,
     session: &Value,
 ) -> Option<SavedAccount> {
+    let home = crate::resume_lookup::home_dir();
+    session_account_in(db, provider, session, &home)
+}
+
+pub(crate) fn session_account_in(
+    db: &rusqlite::Connection,
+    provider: Provider,
+    session: &Value,
+    home: &std::path::Path,
+) -> Option<SavedAccount> {
     if crate::accounts::launch::session_uses_own_login(provider, session) {
         return None;
     }
     let registry = crate::accounts::store::read(db).ok()?;
-    let home = crate::resume_lookup::home_dir();
     let id =
-        crate::accounts::session_identity::display_account_id(&registry, provider, session, &home)?
+        crate::accounts::session_identity::running_account_id(&registry, provider, session, home)?
             .to_string();
     registry
         .accounts
@@ -159,8 +170,21 @@ pub(crate) fn enrich_notice(
     session_id: &str,
     notice: &mut SessionChatTerminalNotice,
 ) {
+    let home = crate::resume_lookup::home_dir();
+    enrich_notice_in(repository, &home, project_id, session_id, notice);
+}
+
+pub(crate) fn enrich_notice_in(
+    repository: &DomainRepository<'_>,
+    home: &std::path::Path,
+    project_id: &str,
+    session_id: &str,
+    notice: &mut SessionChatTerminalNotice,
+) {
     // A chat on the computer's own login signs its agent in from the card itself.
-    if crate::session_chat_agent_sign_in::decorate(repository, project_id, session_id, notice) {
+    if crate::session_chat_agent_sign_in::decorate_in(
+        repository, home, project_id, session_id, notice,
+    ) {
         return;
     }
     if !notice.sign_in_error() && !notice.account_disabled() {
@@ -175,7 +199,7 @@ pub(crate) fn enrich_notice(
     let Some(provider) = crate::accounts::launch::provider(&project, &session) else {
         return;
     };
-    let Some(account) = session_account(repository.db, provider, &session) else {
+    let Some(account) = session_account_in(repository.db, provider, &session, home) else {
         if provider == Provider::Claude
             && notice.sign_in_error()
             && !crate::acp::session_is_acp(&session)
@@ -278,9 +302,10 @@ fn plan(state: &AppState, project_id: &str, session_id: &str) -> Result<Plan, Do
         .ok_or_else(|| invalid("This session's project no longer exists."))?;
     let provider = crate::accounts::launch::provider(&project, &session)
         .ok_or_else(|| invalid("This agent has no Ghostex account to sign in to."))?;
-    let account = session_account(&db, provider, &session).ok_or_else(|| {
-        invalid("This chat uses the agent's own login, not a saved account. Sign in to the agent on that computer, then try again.")
-    })?;
+    let account =
+        session_account_in(&db, provider, &session, &state.paths.home_dir).ok_or_else(|| {
+            invalid("This chat uses the agent's own login, not a saved account. Sign in to the agent on that computer, then try again.")
+        })?;
     Ok(Plan { provider, account })
 }
 
@@ -607,7 +632,7 @@ fn sessions_to_restart(
         return sessions;
     };
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let home = crate::resume_lookup::home_dir();
+    let home = &state.paths.home_dir;
     let detector = crate::session_chat_options::SessionChatOptionDetector::new(state);
     let Ok(registry) = crate::accounts::store::read(&db) else {
         return sessions;
@@ -622,11 +647,11 @@ fn sessions_to_restart(
             .is_some_and(|(project, id)| (pid, sid) == (project.as_str(), id.as_str()))
             || session["lifecycleState"].as_str() != Some("running")
             || crate::accounts::login_expired::session_in_turn(&session)
-            || crate::accounts::session_identity::display_account_id(
+            || crate::accounts::session_identity::running_account_id(
                 &registry,
                 account.provider,
                 &session,
-                &home,
+                home,
             ) != Some(account.id.as_str())
         {
             continue;
