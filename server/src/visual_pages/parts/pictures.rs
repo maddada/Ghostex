@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{attr, esc, field, flag, line, list, need, rows_of, word, Draw, Drawn, Part};
+use super::{attr, esc, field, flag, line, list, named, need, rows_of, Draw, Drawn, Part};
 
 pub(super) const PARTS: &[Part] = &[
     Part {
@@ -94,9 +94,7 @@ pub(super) fn banded(value: &Value, html: String) -> String {
 
 /// A picture here never becomes a choice of a question below it (`data-gx-no-pick`).
 fn picture(draw: &mut Draw, value: &Value) -> Drawn {
-    let picture = draw
-        .media
-        .picture(&need(value, "picture", "the picture's file")?)?;
+    let picture = draw.picture(&named(value, "picture", "the picture's file")?)?;
     let alt = field(value, "alt")
         .or_else(|| field(value, "caption"))
         .unwrap_or_default();
@@ -120,9 +118,7 @@ fn before_after(draw: &mut Draw, value: &Value) -> Drawn {
     let mut html = String::new();
     for one in pictures {
         let words = need(one, "caption", "the words under the picture")?;
-        let picture = draw
-            .media
-            .picture(&need(one, "picture", "the picture's file")?)?;
+        let picture = draw.picture(&need(one, "picture", "the picture's file")?)?;
         html.push_str(&format!(
             "<figure>{}{}</figure>",
             picture.img(&words),
@@ -161,9 +157,8 @@ fn gallery(draw: &mut Draw, value: &Value) -> Drawn {
         let inside = if let Some(film) = field(one, "video") {
             draw.media.video(&film)?
         } else {
-            let written =
-                word(one).map_or_else(|| need(one, "picture", "the picture's file"), Ok)?;
-            draw.media.picture(&written)?.waiting(&alt)
+            draw.picture(&named(one, "picture", "the picture's file")?)?
+                .waiting(&alt)
         };
         html.push_str(&format!(
             "<figure data-name=\"{}\">{inside}</figure>",
@@ -181,7 +176,7 @@ fn gallery(draw: &mut Draw, value: &Value) -> Drawn {
 fn video(draw: &mut Draw, value: &Value) -> Drawn {
     let film = draw
         .media
-        .video(&need(value, "video", "the recording's file")?)?;
+        .video(&named(value, "video", "the recording's file")?)?;
     Ok(format!(
         "<figure class=\"gx-figure\" data-gx-no-pick>{film}{}</figure>",
         caption(value)
@@ -189,9 +184,7 @@ fn video(draw: &mut Draw, value: &Value) -> Drawn {
 }
 
 fn marks(draw: &mut Draw, value: &Value) -> Drawn {
-    let picture = draw
-        .media
-        .picture(&need(value, "picture", "the picture's file")?)?;
+    let picture = draw.picture(&need(value, "picture", "the picture's file")?)?;
     let marks = rows_of::<3>(value.get("marks").unwrap_or(&Value::Null), "marks")?;
     let (mut dots, mut texts) = (String::new(), String::new());
     for (at, [across, down, text]) in marks.iter().enumerate() {
@@ -222,9 +215,7 @@ fn device(draw: &mut Draw, value: &Value) -> Drawn {
         if !matches!(kind.as_str(), "phone" | "window") {
             return Err("\"kind\" is \"phone\" or \"window\".".to_string());
         }
-        let picture = draw
-            .media
-            .picture(&need(value, "picture", "the picture's file")?)?;
+        let picture = draw.picture(&need(value, "picture", "the picture's file")?)?;
         let alt = field(value, "alt")
             .or_else(|| field(value, "caption"))
             .unwrap_or_default();

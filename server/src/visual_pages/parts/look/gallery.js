@@ -18,6 +18,17 @@ g._come=function(){g._near=1;bring()};
 g._draw=draw;pick.onclick=function(){var b=small[at];if("picked" in b.dataset)delete b.dataset.picked;else b.dataset.picked="";draw()};
 every.onclick=function(){if("all" in g.dataset){delete g.dataset.all;go(at,"instant")}else g.dataset.all="";show(at)};
 p.onclick=function(){go(at-1)};n.onclick=function(){go(at+1)};t.tabIndex=0;t.setAttribute("role","group");t.setAttribute("aria-label","Pictures, use the arrow keys");t.addEventListener("keydown",function(e){var d=e.key==="ArrowRight"?1:e.key==="ArrowLeft"?-1:0;if(d){e.preventDefault();go(at+d)}});
+/* CDXC:LivePages 2026-12-30 DECISION: User: "allow grab and drag on it, also make the arrows go away when i stop moving my mouse on the image pls (after 3s)". The app's large view does the same (visual_page_modal/page_script.js). A finger scrolls the pictures by itself. */
+var idle=0;function moved(){stage.classList.add("gx-moved");clearTimeout(idle);idle=setTimeout(function(){if(stage.querySelector(".gx-gallery-step:hover"))moved();else stage.classList.remove("gx-moved")},3000)}
+stage.addEventListener("pointermove",function(e){if(e.pointerType==="mouse")moved()});stage.addEventListener("pointerleave",function(){clearTimeout(idle);stage.classList.remove("gx-moved")});
+var held=null,settle=0;function loose(on){clearTimeout(settle);if(on)t.classList.add("gx-held");else settle=setTimeout(function(){t.classList.remove("gx-held")},450)}
+t.addEventListener("dragstart",function(e){e.preventDefault()});
+t.addEventListener("pointerdown",function(e){if(e.pointerType==="mouse"&&!e.button&&!e.target.closest("video,a,button"))held={id:e.pointerId,x:e.clientX,left:t.scrollLeft,at:at,time:performance.now(),far:false}});
+t.addEventListener("pointermove",function(e){if(!held||e.pointerId!==held.id)return;var by=e.clientX-held.x;if(!held.far){if(Math.abs(by)<4)return;held.far=true;t.setPointerCapture(held.id);loose(true)}t.scrollLeft=held.left-by});
+function let_go(e){var h=held;held=null;if(!h||!h.far)return;var by=e.clientX-h.x,quick=Math.abs(by)/Math.max(1,performance.now()-h.time)>.4;go(h.at+(Math.abs(by)>t.clientWidth*.2||quick&&Math.abs(by)>20?by<0?1:-1:0));loose(false);t._dragged=performance.now()}
+t.addEventListener("pointerup",let_go);t.addEventListener("pointercancel",let_go);
+/* The end of a drag is no click on the picture, which would open it large. */
+t.addEventListener("click",function(e){if(performance.now()-(t._dragged||-1e4)<80){e.preventDefault();e.stopPropagation()}},true);
 var w=0;t.addEventListener("scroll",function(){cancelAnimationFrame(w);w=requestAnimationFrame(function(){if(!t.clientWidth)return;var i=Math.round(t.scrollLeft/t.clientWidth);if(i!==at&&figs[i])show(i)})},{passive:true});show(0)}
 window.gxGallery={start:function(){[].slice.call(document.querySelectorAll(".gx-gallery")).forEach(start)}};window.gxGallery.start();
 /* Nothing is fetched for a gallery the reader is not near yet. */

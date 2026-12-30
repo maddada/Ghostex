@@ -5,11 +5,8 @@
 // (60% near) on a dark page and black at 32% (50%) on a light one, at least 32px long.
 //
 // The page's own scroller (the window, or `<body>` when `<html>` clips and body scrolls) gets a
-// thumb drawn over the page that shows like the chat's: it fades in (300ms) when the reader
-// scrolls, stays while the pointer is on its strip or drags it, and fades out (500ms) 2s after the
-// scrolling stops; `ALWAYS` (the app's Scrollbars setting, filled in by page.rs) keeps it up. A
-// scroll the reader did not make (the page restoring its place, a script) does not bring it up,
-// as in the chat. A scrollbar that takes room would leave a strip of the page's background colour
+// thumb drawn over the page, which is always there (CDXC:LivePages 2026-12-30 in page.rs). A
+// scrollbar that takes room would leave a strip of the page's background colour
 // beside the window's glass picture (the kit paints the picture with `background-attachment:
 // fixed`, which stops short of the scrollbar), so the real one is zero wide; Chromium takes the
 // window's scrollbar style from `<body>` whenever body has one, so body's must match the root's.
@@ -25,8 +22,6 @@
   if (window.top !== window || window.__ghostexPageScrollbars) return;
   Object.defineProperty(window, '__ghostexPageScrollbars', { value: true });
 
-  /** The app's Scrollbars setting says always shown (page.rs replaces the value). */
-  const ALWAYS = /*GX_SCROLLBARS_ALWAYS*/ false;
   /** app_scrollbar_colors: at rest and near, dark and light. */
   const DARK = 'rgba(255, 255, 255, 0.40)';
   const DARK_NEAR = 'rgba(255, 255, 255, 0.60)';
@@ -38,13 +33,8 @@
   const NEAR = 8;
   const GAP = 2;
   const MIN_LENGTH = 32;
-  /** gpui-component's scrollbar motion: fade in, hold after scrolling, fade out, widen. */
-  const ENTER_MS = 300;
-  const IDLE_MS = 2000;
-  const EXIT_MS = 500;
+  /** gpui-component's scrollbar motion: how long it takes to widen. */
   const EXPAND_MS = 300;
-  /** A scroll this soon after the reader's wheel, keys, touch or press counts as theirs. */
-  const INPUT_MS = 800;
 
   const RULES = `@layer gx-page-scrollbars {
     :root { --gx-page-scrollbar-thumb: ${DARK}; --gx-page-scrollbar-thumb-near: ${DARK_NEAR}; }
@@ -73,9 +63,8 @@
     :host { all: initial; position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;
       --thumb: ${DARK}; --thumb-near: ${DARK_NEAR}; }
     :host(.light) { --thumb: ${LIGHT}; --thumb-near: ${LIGHT_NEAR}; }
-    .strip { position: absolute; box-sizing: border-box; opacity: 0;
-      transition: opacity ${EXIT_MS}ms ease-in; touch-action: none; }
-    .strip.shown { opacity: 1; pointer-events: auto; transition: opacity ${ENTER_MS}ms ease-out; }
+    .strip { position: absolute; box-sizing: border-box; visibility: hidden; touch-action: none; }
+    .strip.shown { visibility: visible; pointer-events: auto; }
     .thumb { position: absolute; border-radius: 999px; background: var(--thumb);
       transition: width ${EXPAND_MS}ms ease-out, height ${EXPAND_MS}ms ease-out, background-color ${EXPAND_MS}ms ease-out; }
     .strip.near .thumb { background: var(--thumb-near); }
@@ -95,9 +84,6 @@
     root.innerHTML = `<style>${STYLE}</style>`;
     let dragging = null;
     let pointer = null;
-    let scrolledAt = -Infinity;
-    let inputAt = -Infinity;
-    let idleTimer = 0;
 
     const axis = (vertical) => {
       const strip = document.createElement('div');
@@ -123,12 +109,12 @@
         }
         return pointer.y >= f.top + f.height - STRIP && pointer.y <= f.top + f.height && pointer.x >= f.left && pointer.x <= f.left + f.width;
       };
-      const place = (now) => {
+      const place = () => {
         const f = scrollerBox(vertical);
         const m = measure(f);
         if (m.range <= 1 || !allowed(vertical, f)) {
           strip.classList.remove('shown', 'near');
-          return false;
+          return;
         }
         const position = vertical ? f.el.scrollTop : f.el.scrollLeft;
         const offset = GAP + Math.round(((m.track - m.length) * Math.min(position, m.range)) / m.range);
@@ -146,10 +132,8 @@
           thumb.style.width = m.length + 'px';
         }
         const near = onStrip(f) || dragging === strip;
-        const shown = ALWAYS || near || now - scrolledAt < IDLE_MS;
-        strip.classList.toggle('near', near && shown);
-        strip.classList.toggle('shown', shown);
-        return shown && !ALWAYS && !near;
+        strip.classList.toggle('near', near);
+        strip.classList.add('shown');
       };
       // Pressing the thumb drags it; pressing the strip beside it moves the thumb there first.
       strip.addEventListener('pointerdown', (event) => {
@@ -182,7 +166,6 @@
         if (!strip.drag || strip.drag.id !== event.pointerId) return;
         strip.drag = null;
         dragging = null;
-        scrolledAt = performance.now();
         refresh();
       };
       strip.addEventListener('pointerup', release);
@@ -247,27 +230,12 @@
         const light = theme ? theme === 'light' : matchMedia('(prefers-color-scheme: light)').matches;
         host.classList.toggle('light', light);
         if (!host.isConnected) html.append(host);
-        const now = performance.now();
-        // A bar shown only because of a scroll hides once the hold runs out.
-        const holding = places.map((place) => place(now)).some(Boolean);
-        clearTimeout(idleTimer);
-        if (holding) idleTimer = setTimeout(refresh, Math.max(IDLE_MS - (now - scrolledAt), 0) + 16);
+        for (const place of places) place();
       });
     };
 
-    const noteInput = () => {
-      inputAt = performance.now();
-    };
-    addEventListener('wheel', noteInput, { capture: true, passive: true });
-    addEventListener('touchmove', noteInput, { capture: true, passive: true });
-    addEventListener('keydown', noteInput, true);
-    addEventListener('pointerdown', noteInput, true);
     // Capture: a scrolling `<body>` fires its scroll events on body, which do not bubble.
-    addEventListener('scroll', () => {
-      const now = performance.now();
-      if (dragging || now - inputAt < INPUT_MS) scrolledAt = now;
-      refresh();
-    }, { capture: true, passive: true });
+    addEventListener('scroll', refresh, { capture: true, passive: true });
     addEventListener('resize', refresh);
     document.addEventListener('pointermove', (event) => {
       pointer = { x: event.clientX, y: event.clientY };

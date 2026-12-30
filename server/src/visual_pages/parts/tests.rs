@@ -327,3 +327,62 @@ fn each_way_out_gets_a_gallerys_waiting_pictures_in_its_own_form() {
         )
     );
 }
+
+#[test]
+fn a_picture_in_a_try_is_written_out_and_the_same_one_outside_stays_beside_the_page() {
+    use crate::visual_pages::shared::page_media_links;
+    let folder = folder();
+    large(folder.path(), "one.png", 5);
+    let parts = json!([
+        { "try": { "parts": [
+            { "picture": "one.png" },
+            { "person": { "name": "Lena Hart", "login": "lenawrites", "face": "one.png" } },
+        ] } },
+        { "picture": "one.png" },
+    ]);
+    let stored = published(&spec(parts), folder.path());
+    let today = page::today(&stored).unwrap();
+    let list = |html: &str| {
+        let at = html.find("data-switches").unwrap();
+        let end = html[at..].find("</script>").unwrap();
+        html[at..at + end].to_string()
+    };
+    for html in [&stored, &today] {
+        assert_eq!(page_media_links(html).len(), 1);
+        assert!(
+            !list(html).contains("/visual/video/"),
+            "nothing sends it along from there"
+        );
+        assert_eq!(list(html).matches("data:image/").count(), 2);
+    }
+}
+
+#[test]
+fn a_recording_is_not_taken_where_nothing_would_send_it_along() {
+    let folder = folder();
+    std::fs::write(folder.path().join("clip.mp4"), b"not read").unwrap();
+    let refused = |parts: serde_json::Value| page::build(&spec(parts), folder.path()).unwrap_err();
+    let inside = refused(json!([{ "try": { "parts": [{ "video": "clip.mp4" }] } }]));
+    assert!(inside.contains("can't be inside a \"try\""), "{inside}");
+    for part in ["canvas", "example", "try"] {
+        let own = refused(json!([{ (part): { "html": "<video src=\"clip.mp4\"></video>" } }]));
+        assert!(own.contains("use the \"video\" part"), "{own}");
+    }
+}
+
+#[test]
+fn an_examples_script_comes_from_its_file_and_can_not_end_early() {
+    let folder = folder();
+    std::fs::write(
+        folder.path().join("demo.js"),
+        "say('</SCRIPT><b>');say('</script>')",
+    )
+    .unwrap();
+    let parts = json!([{ "example": { "html": "<p>Hi</p>", "script": "demo.js" } }]);
+    let stored = published(&spec(parts), folder.path());
+    folder.close().unwrap();
+    for html in [page::today(&stored).unwrap(), stored] {
+        assert!(html.contains("say('<\\/SCRIPT><b>');say('<\\/script>')"));
+        assert!(!html.contains("demo.js"));
+    }
+}

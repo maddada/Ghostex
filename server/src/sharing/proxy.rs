@@ -344,9 +344,10 @@ async fn handle_own_request(state: Arc<ProxyState>, req: Request) -> Response<Bo
                     .await
                     .response;
                     // The owner's own browser may keep a picture (videos/files.rs); a visitor's is gone with the share.
-                    response
-                        .headers_mut()
-                        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    // Nor may another site read it.
+                    let headers = response.headers_mut();
+                    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
                     return response;
                 }
             }

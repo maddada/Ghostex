@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::{
     parts::media::scaled,
     questions::page_questions,
-    serve::{in_head, with_page_state},
+    serve::{in_head, with_page_state, with_todays_parts},
     store::{read_page, read_record},
     videos::inside::{films_inside, local_film, replace_pictures, MAX_FILM_BYTES},
 };

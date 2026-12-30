@@ -73,6 +73,10 @@ pub(super) struct Draw<'a> {
     depth: usize,
 }
 
+/// The scroll bar of what scrolls sideways.
+const THUMB_CSS: &str = include_str!("look/thumb.css");
+const THUMB_JS: &str = include_str!("look/thumb.js");
+
 /// Parts can hold parts (details, tabs, an item card), but not without end.
 const MAX_DEPTH: usize = 6;
 
@@ -103,11 +107,18 @@ impl<'a> Draw<'a> {
         }
     }
 
+    /// A picture in the form its place needs.
+    fn picture(&mut self, written: &str) -> Result<media::Picture, String> {
+        self.media.picture(written, self.shown)
+    }
+
     /// Draws one part by its name, also from inside another one.
     fn part(&mut self, name: &str, value: &Value) -> Drawn {
         let part = find(name).ok_or_else(|| unknown(name))?;
-        // The kit doesn't run inside a drawing, so what needs it would only look right.
-        if self.shown && (!part.js.is_empty() || matches!(name, "tabs" | "example")) {
+        // The kit doesn't run inside a drawing, so what needs it would only look right. A recording
+        // there is out of reach of the steps that take recordings in and send them along.
+        let needs_page = part.js.iter().any(|js| *js != THUMB_JS);
+        if self.shown && (needs_page || matches!(name, "tabs" | "example" | "video")) {
             return Err(format!("\"{name}\" can't be inside a \"try\"."));
         }
         self.take(part);
@@ -214,6 +225,12 @@ fn word(value: &Value) -> Option<String> {
 
 fn need(value: &Value, key: &str, what: &str) -> Drawn {
     field(value, key).ok_or_else(|| format!("\"{key}\" is missing: {what}."))
+}
+
+/// What a part is about, written as the whole part or as its field: `{"picture": "a.png"}` or
+/// `{"picture": {"picture": "a.png", "caption": "…"}}`.
+fn named(value: &Value, key: &str, what: &str) -> Drawn {
+    word(value).map_or_else(|| need(value, key, what), Ok)
 }
 
 fn flag(value: &Value, key: &str) -> bool {

@@ -65,10 +65,11 @@ fn person(draw: &mut Draw, value: &Value) -> Drawn {
     let name = need(value, "name", "their name")?;
     let face = match field(value, "face") {
         Some(face) => {
-            let mut picture = draw.media.picture(&face)?;
             // Forty pixels wide: the small preview is all it needs, and it is inside the page.
-            if let Some(small) = picture.small.take() {
-                picture.src = small;
+            let mut picture = draw.media.picture(&face, false)?;
+            match picture.small.take() {
+                Some(small) => picture.src = small,
+                None => picture = draw.picture(&face)?,
             }
             picture.size = None;
             picture.img("")

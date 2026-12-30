@@ -35,7 +35,8 @@ pub(super) fn tile_html(tile: &Tile, carried: &[(String, String)]) -> String {
     let mut max_width = None;
     for (name, value) in carried {
         match name.as_str() {
-            "id" | "class" | "title" => {
+            // `data-gx-media`: a page made of parts finds its tile again by it (parts/page.rs).
+            "id" | "class" | "title" | "data-gx-media" => {
                 attributes.push_str(&format!(" {name}=\"{}\"", raw_attribute(value)));
             }
             "style" => page_style = value.clone(),

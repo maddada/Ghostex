@@ -176,7 +176,7 @@ fn shown(question: &Question, foot: String) -> String {
             ""
         };
         html.push_str(&format!(
-            "<button class=\"gx-choice\" type=\"button\" role=\"radio\" aria-checked=\"{}\" data-go=\"pick={at}\" data-on=\"pick={}{at}\"><span class=\"gx-mark\"></span><span class=\"gx-choice-body\">{}{}</span><span class=\"gx-letter\">{}</span>{star}</button>",
+            "<button class=\"gx-choice\" type=\"button\" role=\"radio\" aria-checked=\"{}\" data-go=\"pick={at}\" data-on=\"pick={}{at}\"><span class=\"gx-mark\"></span><span class=\"gx-choice-body\">{}{}</span>{star}<span class=\"gx-letter\">{}</span></button>",
             first == Some(at),
             if first == Some(at) { "|" } else { "" },
             esc(&choice.title),
@@ -218,7 +218,7 @@ fn options(draw: &mut Draw, value: &Value) -> Drawn {
             let alt = field(written, "alt").unwrap_or_else(|| choice.title.clone());
             card.push_str(&format!(
                 "<figure>{}</figure>",
-                draw.media.picture(&picture)?.img(&alt)
+                draw.picture(&picture)?.img(&alt)
             ));
         }
         if let Some(film) = field(written, "video") {

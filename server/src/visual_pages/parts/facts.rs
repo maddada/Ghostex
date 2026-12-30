@@ -43,8 +43,8 @@ pub(super) const PARTS: &[Part] = &[
         what: "Bars or lines from your numbers. More points than fit scroll sideways on a phone.",
         fields: "\"kind\" (\"bars\" or \"line\"), \"title\", \"x\" (the names along the bottom), \"series\" (one to three {\"name\", \"values\"}, a number for each x, none below zero), \"unit\" and \"along\" (what x is, such as \"Day\").\nEverything on one scale: two graphs for two units. Any other kind of graph is a drawing of your own: put it in a \"canvas\", where it scrolls too.",
         example: r#"{"kind": "bars", "title": "Notes a day", "along": "Day", "x": ["Mon", "Tue", "Wed"], "series": [{"name": "Phone", "values": [12, 30, 22]}, {"name": "Computer", "values": [4, 21, 14]}]}"#,
-        css: &[include_str!("look/graph.css")],
-        js: &[include_str!("look/graph.js")],
+        css: &[include_str!("look/graph.css"), THUMB_CSS],
+        js: &[THUMB_JS, include_str!("look/graph.js")],
         draw: graph,
     },
     Part {
@@ -73,8 +73,8 @@ pub(super) const PARTS: &[Part] = &[
         what: "Lines that go and lines that come, for a reader who knows code.",
         fields: "\"file\" and \"lines\" (a list of texts, or one text with line breaks: \"-\" in front of a line that goes, \"+\" in front of one that comes, a space before the others).",
         example: r#"{"file": "notes/editor.ts", "lines": [" function onTurn() {", "-  draw();", "+  keepText(note.text);", "+  draw();", " }"]}"#,
-        css: &[include_str!("look/code_change.css")],
-        js: &[],
+        css: &[include_str!("look/code_change.css"), THUMB_CSS],
+        js: &[THUMB_JS],
         draw: code_change,
     },
     Part {
@@ -335,7 +335,7 @@ fn code_change(_: &mut Draw, value: &Value) -> Drawn {
         html.push_str(&format!("<code{class}>{}</code>", esc(rest)));
     }
     Ok(format!(
-        "<div class=\"gx-diff\">{file}<div>{html}</div></div>"
+        "<div class=\"gx-diff\">{file}<div data-gx-thumb>{html}</div></div>"
     ))
 }
 

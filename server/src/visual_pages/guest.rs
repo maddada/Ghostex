@@ -16,6 +16,7 @@ use super::{
     prepare::{inline_local_images, PAGE_CONTENT_SECURITY_POLICY},
     serve::{with_page_state, with_read_only},
     store::{read_page, read_record, VISUAL_PAGE_MAX_BYTES},
+    videos::inside::{local_film, pictures_inside},
 };
 
 /// The note on a page a guest may read but not answer.

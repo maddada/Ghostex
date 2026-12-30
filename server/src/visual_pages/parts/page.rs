@@ -20,7 +20,10 @@ use super::{
     media::{renamed, Kept, Media, Taking, KEPT, KEPT_ATTRIBUTE},
     script_json, Draw, Drawn,
 };
-use crate::visual_pages::{question_numbers, section_numbers, videos::scan::media_elements};
+use crate::visual_pages::{
+    markup, prepare::parse_start_tag, question_numbers, section_numbers,
+    videos::scan::media_elements,
+};
 
 const OPEN: &str = "<!--gx-parts-->";
 const CLOSE: &str = "<!--/gx-parts-->";
@@ -179,6 +182,22 @@ pub(in crate::visual_pages) fn settle(html: String) -> String {
                 number.to_string(),
                 html[range.clone()][element.range.clone()].to_string(),
             ));
+        }
+    }
+    // A recording Ghostex can't play in the page became a tile that opens it.
+    for token in markup::tokens(&html[range.clone()]) {
+        let markup::Token::Start(link) = token else {
+            continue;
+        };
+        let stretch = &html[range.clone()];
+        let tag = parse_start_tag(stretch, link.start).filter(|_| link.name == "a");
+        let number = tag
+            .as_ref()
+            .filter(|tag| tag.attribute("data-gx-video-tile").is_some())
+            .and_then(|tag| tag.attribute(KEPT_ATTRIBUTE));
+        if let (Some(number), Some(end)) = (number, stretch[link.start..].find("</a>")) {
+            let tile = &stretch[link.start..link.start + end + "</a>".len()];
+            players.push((number.to_string(), tile.to_string()));
         }
     }
     let Some(media) = list["media"].as_object_mut() else {

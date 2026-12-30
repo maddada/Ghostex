@@ -25,9 +25,9 @@ use crate::{
     visual_pages::{
         prepare::{
             inline_local_images, is_absolute_path_start, load_image, relative_file_path,
-            sniff_image_mime,
+            sniff_image_mime, IMAGE_MAX_BYTES,
         },
-        videos::{self, files::is_video_route},
+        videos::{self, files::is_video_route, inside::local_film, scan::media_elements},
     },
 };
 
@@ -39,6 +39,10 @@ pub(super) const KEPT_ATTRIBUTE: &str = "data-gx-media";
 const INSIDE_BYTES: usize = 24 * 1024;
 /// A see-through dot, for a picture whose preview can't be made.
 const NOTHING: &str = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=";
+/// A picture up to this size is written out as it is in a drawing that needs it in the page; a
+/// larger one is made lighter first, because a page may weigh 8 MiB and holds it twice.
+const WRITTEN_OUT_BYTES: usize = 300 * 1024;
+const WRITTEN_OUT_SIDE: u32 = 1600;
 /// The longer side of a small preview.
 const SMALL_SIDE: u32 = 240;
 
@@ -95,11 +99,16 @@ impl Picture {
 }
 
 pub(super) trait Media {
-    fn picture(&mut self, written: &str) -> Result<Picture, String>;
+    /// `inside`: for a drawing that is put together from a list in the page (Try it). Nothing that
+    /// sends a page's pictures along or fetches them (sharing, an export, another computer) finds
+    /// one there, so it is written out.
+    fn picture(&mut self, written: &str, inside: bool) -> Result<Picture, String>;
     /// The `<video>` element of a recording.
     fn video(&mut self, written: &str) -> Drawn;
     /// An agent's own markup, which may name local pictures.
     fn markup(&mut self, written: &str) -> Drawn;
+    /// An agent's own code, or what its `.js` file holds.
+    fn script(&mut self, written: &str) -> Drawn;
 }
 
 /// A web address or a picture written out: nothing to take in.
@@ -117,7 +126,6 @@ pub(super) struct Taking<'a> {
     pub(super) kept: Map<String, Value>,
     /// What to write in the list of parts instead of what the agent wrote.
     pub(super) instead: HashMap<String, String>,
-    taken: HashMap<String, Picture>,
 }
 
 impl<'a> Taking<'a> {
@@ -128,7 +136,6 @@ impl<'a> Taking<'a> {
             publishing,
             kept,
             instead: HashMap::new(),
-            taken: HashMap::new(),
         }
     }
 
@@ -208,6 +215,16 @@ fn data_uri(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", STANDARD.encode(bytes))
 }
 
+/// The picture encoded anew with no side longer than `side`, also when it is not that large.
+fn lighter(bytes: &[u8], side: u32) -> Option<String> {
+    let picture = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    smaller(&picture, side.min(picture.width().max(picture.height())))
+}
+
 /// JPEG for a photo or a screenshot; WebP keeps what is see-through.
 fn smaller(picture: &image::DynamicImage, side: u32) -> Option<String> {
     let small = picture.thumbnail(side, side);
@@ -230,54 +247,106 @@ fn smaller(picture: &image::DynamicImage, side: u32) -> Option<String> {
     Some(data_uri("image/jpeg", &bytes.into_inner()))
 }
 
+impl Taking<'_> {
+    /// Takes in the picture an agent named; answers what the page calls it from now on.
+    fn picture_name(&mut self, written: &str) -> Result<String, String> {
+        if written.starts_with(KEPT) {
+            return Ok(written.to_string());
+        }
+        if let Some(name) = self.instead.get(written) {
+            return Ok(name.clone());
+        }
+        let path = self
+            .path(written)
+            .ok_or_else(|| format!("\"{written}\" is not a picture file."))?;
+        if !self.publishing {
+            if !path.is_file() {
+                return Err(format!("There is no picture at {}.", path.display()));
+            }
+            let full = path.to_string_lossy().into_owned();
+            self.instead.insert(written.to_string(), full.clone());
+            return Ok(full);
+        }
+        let picture = self.take_in(&path).map_err(|why| {
+            format!(
+                "The picture {written} can't be used ({why}: {}).",
+                path.display()
+            )
+        })?;
+        let number = self.keep(
+            written,
+            json!({
+                "src": picture.src,
+                "small": picture.small,
+                "width": picture.size.map(|size| size.0),
+                "height": picture.size.map(|size| size.1),
+                "kind": picture.kind,
+            }),
+        );
+        Ok(format!("{KEPT}{number}"))
+    }
+
+    /// Writes out the kept picture `name` for a drawing that needs it in the page.
+    fn write_out(&mut self, name: &str) -> Result<(), String> {
+        let number = name.trim_start_matches(KEPT);
+        let Some(kept) = self.kept.get_mut(number) else {
+            return Ok(());
+        };
+        let Some(address) = kept["src"].as_str().filter(|src| is_video_route(src)) else {
+            return Ok(());
+        };
+        if kept["inside"].is_string() {
+            return Ok(());
+        }
+        let bytes = local_film(address, IMAGE_MAX_BYTES)
+            .map_err(|_| "A picture in a \"try\" is no longer there.".to_string())?;
+        let whole = if bytes.len() <= WRITTEN_OUT_BYTES {
+            None
+        } else {
+            lighter(&bytes, WRITTEN_OUT_SIDE)
+        };
+        kept["inside"] = json!(whole.unwrap_or_else(|| as_data_uri(&bytes)));
+        Ok(())
+    }
+
+    fn file(&self, written: &str, endings: &[&str]) -> Option<Result<PathBuf, String>> {
+        let small = written.to_ascii_lowercase();
+        let is_file = written.len() < 1024
+            && !written.contains(['<', '\n', ';', '('])
+            && endings.iter().any(|ending| small.ends_with(ending));
+        is_file.then(|| {
+            self.path(written)
+                .ok_or_else(|| format!("\"{written}\" is not a file."))
+        })
+    }
+
+    fn read(&self, path: &Path) -> Drawn {
+        self.kept_out
+            .open(path)
+            .and_then(std::io::read_to_string)
+            .map_err(|error| format!("Could not read {}: {error}.", path.display()))
+    }
+}
+
 impl Media for Taking<'_> {
-    fn picture(&mut self, written: &str) -> Result<Picture, String> {
+    fn picture(&mut self, written: &str, inside: bool) -> Result<Picture, String> {
         if is_elsewhere(written) {
             return Ok(Picture {
                 src: written.to_string(),
                 ..Picture::default()
             });
         }
-        if written.starts_with(KEPT) {
-            return Kept(&self.kept).picture(written);
-        }
-        if let Some(picture) = self.taken.get(written) {
-            return Ok(picture.clone());
-        }
-        let path = self
-            .path(written)
-            .ok_or_else(|| format!("\"{written}\" is not a picture file."))?;
-        let picture = if self.publishing {
-            let picture = self.take_in(&path).map_err(|why| {
-                format!(
-                    "The picture {written} can't be used ({why}: {}).",
-                    path.display()
-                )
-            })?;
-            self.keep(
-                written,
-                json!({
-                    "src": picture.src,
-                    "small": picture.small,
-                    "width": picture.size.map(|size| size.0),
-                    "height": picture.size.map(|size| size.1),
-                    "kind": picture.kind,
-                }),
-            );
-            picture
-        } else {
-            if !path.is_file() {
-                return Err(format!("There is no picture at {}.", path.display()));
-            }
-            let full = path.to_string_lossy().into_owned();
-            self.instead.insert(written.to_string(), full.clone());
-            Picture {
-                src: full,
+        let name = self.picture_name(written)?;
+        if !name.starts_with(KEPT) {
+            return Ok(Picture {
+                src: name,
                 ..Picture::default()
-            }
-        };
-        self.taken.insert(written.to_string(), picture.clone());
-        Ok(picture)
+            });
+        }
+        if inside {
+            self.write_out(&name)?;
+        }
+        Kept(&self.kept).picture(&name, inside)
     }
 
     /// The media step of publishing (videos/) finishes the element; page.rs `settle` keeps it.
@@ -309,29 +378,42 @@ impl Media for Taking<'_> {
     }
 
     fn markup(&mut self, written: &str) -> Drawn {
-        let from_file = written.len() < 1024 && !written.contains(['<', '\n']) && {
-            let written = written.to_ascii_lowercase();
-            written.ends_with(".html") || written.ends_with(".svg")
+        let (markup, folder) = match self.file(written, &[".html", ".svg"]) {
+            Some(path) => {
+                let path = path?;
+                let folder = path.parent().unwrap_or(self.folder).to_path_buf();
+                (self.read(&path)?, folder)
+            }
+            None => (written.to_string(), self.folder.to_path_buf()),
         };
-        let (markup, folder) = if from_file {
-            let path = self
-                .path(written)
-                .ok_or_else(|| format!("\"{written}\" is not a file."))?;
-            let markup = self
-                .kept_out
-                .open(&path)
-                .and_then(std::io::read_to_string)
-                .map_err(|error| format!("Could not read {}: {error}.", path.display()))?;
-            let folder = path.parent().unwrap_or(self.folder).to_path_buf();
-            (markup, folder)
-        } else {
-            (written.to_string(), self.folder.to_path_buf())
+        let from_the_web = |src: &str| {
+            ["https://", "data:", "blob:"]
+                .iter()
+                .any(|at| src.starts_with(at))
         };
+        if media_elements(&markup)
+            .iter()
+            .flat_map(|element| &element.sources)
+            .any(|source| !from_the_web(&source.src))
+        {
+            return Err(
+                "\"html\": a video or sound file can't be in your own markup; use the \"video\" part, which takes the file along.".to_string(),
+            );
+        }
         let markup = inline_local_images(&markup, &folder)?;
         if markup != written {
             self.instead.insert(written.to_string(), markup.clone());
         }
         Ok(markup)
+    }
+
+    fn script(&mut self, written: &str) -> Drawn {
+        let Some(path) = self.file(written, &[".js"]) else {
+            return Ok(written.to_string());
+        };
+        let code = self.read(&path?)?;
+        self.instead.insert(written.to_string(), code.clone());
+        Ok(code)
     }
 }
 
@@ -348,7 +430,7 @@ impl Kept<'_> {
 }
 
 impl Media for Kept<'_> {
-    fn picture(&mut self, written: &str) -> Result<Picture, String> {
+    fn picture(&mut self, written: &str, inside: bool) -> Result<Picture, String> {
         if is_elsewhere(written) {
             return Ok(Picture {
                 src: written.to_string(),
@@ -357,6 +439,13 @@ impl Media for Kept<'_> {
         }
         let kept = self.find(written)?;
         let side = |key: &str| kept[key].as_u64().and_then(|side| u32::try_from(side).ok());
+        if let Some(whole) = kept["inside"].as_str().filter(|_| inside) {
+            return Ok(Picture {
+                src: whole.to_string(),
+                size: side("width").zip(side("height")),
+                ..Picture::default()
+            });
+        }
         Ok(Picture {
             src: kept["src"]
                 .as_str()
@@ -376,6 +465,10 @@ impl Media for Kept<'_> {
     }
 
     fn markup(&mut self, written: &str) -> Drawn {
+        Ok(written.to_string())
+    }
+
+    fn script(&mut self, written: &str) -> Drawn {
         Ok(written.to_string())
     }
 }
@@ -399,7 +492,7 @@ pub(super) fn renamed(value: &mut Value, instead: &HashMap<String, String>) {
                 for (key, value) in fields {
                     let names_media = matches!(
                         key.as_str(),
-                        "picture" | "pictures" | "gallery" | "video" | "face" | "html"
+                        "picture" | "pictures" | "gallery" | "video" | "face" | "html" | "script"
                     );
                     walk(value, names_media, instead);
                 }

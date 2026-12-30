@@ -2,7 +2,7 @@
 //! and a working example.
 //!
 //! CDXC:LivePages 2026-12-30 DECISION:
-//! User (Q3767): a mockup that is wider than the screen "should open as real size but i want toggle button somewhere to shrink it", on phones and computers.
+//! User (Q3767): a mockup that is wider than the screen "should open as real size but i want toggle button somewhere to shrink it", on phones and computers. Q3790: in a bar on top, "just a toggle button like the one in C" (one round button).
 //!
 //! CDXC:LivePages 2026-12-30 WHY:
 //! A canvas is a sandboxed frame: whatever an agent draws in it can neither leave its borders nor change the page around it, and it tells the page how much room it needs (look/canvas_inside.html). Drawings of a Try it share one state, kept outside of them, so a press on the phone also shows on the computer.
@@ -10,8 +10,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    attr, esc, field, field_lines, flag, line, list, need, pictures::banded, script_json, word,
-    Draw, Drawn, Part,
+    attr, esc, field, field_lines, flag, line, list, need, pictures::banded, script_json, Draw,
+    Drawn, Part,
 };
 
 const CANVAS_CSS: &str = include_str!("look/canvas.css");
@@ -29,8 +29,8 @@ pub(super) const PARTS: &[Part] = &[
         what: "Your own drawing: a mockup, a diagram, a graph of a special kind. It can't break the page, and a wide one scrolls or shrinks.",
         fields: "\"html\" (your markup with its own <style> and, if you need one, <script>; or the path of an .html or .svg file), \"name\" (shown above it), \"wide\" (true: wider than the text) and \"min\" (the width in pixels it needs at least).\nDraw it at its real size and don't scale it yourself. The page's colours are there by name, right in dark and light: --gx-fg, --gx-muted, --gx-surface, --gx-raised, --gx-line, --gx-accent, --gx-good, --gx-warn, --gx-bad and --chart-1 to --chart-6. In it, data-show=\"step=asked\" shows an element only then, data-go=\"step=asked\" sets it on a press, data-on=\"step=asked\" makes a button look pressed then, data-after=\"5 step=ready\" sets it after 5 seconds.",
         example: r#"{"name": "The new list", "html": "<style>.row{padding:10px 14px;border:1px solid #8886;border-radius:10px;width:420px}</style><div class=\"row\">Fix the login bug</div>"}"#,
-        css: &[CANVAS_CSS],
-        js: &[CANVAS_JS, include_str!("look/tryit.js")],
+        css: &[CANVAS_CSS, THUMB_CSS],
+        js: &[THUMB_JS, CANVAS_JS, include_str!("look/tryit.js")],
         draw: canvas,
     },
     Part {
@@ -39,8 +39,8 @@ pub(super) const PARTS: &[Part] = &[
         what: "One card or drawing to try out, on a computer and a phone side by side, with switches that change both.",
         fields: "\"switches\" (a list of {\"name\", \"values\", \"clears\"}: the reader's switches above it; \"clears\" lists what goes back to nothing when one is pressed) and \"parts\" (or \"html\", as in \"canvas\"). \"screens\": [\"phone\"] or [\"computer\"] shows only one.\nA part here can have \"when\" beside it: {\"text\": \"Hallo\", \"when\": \"Language=Deutsch\"}. An \"item\" can have \"buttons\", \"says\" and \"fold\" here (`ghostex visual parts item`). A question in it is only shown, never sent: ask below it.",
         example: r#"{"switches": [{"name": "Language", "values": ["English", "Deutsch"]}], "parts": [{"text": "The page is ready.", "when": "Language=English"}, {"text": "Die Seite ist fertig.", "when": "Language=Deutsch"}]}"#,
-        css: &[CANVAS_CSS, include_str!("look/tryit.css")],
-        js: &[CANVAS_JS, include_str!("look/tryit.js")],
+        css: &[CANVAS_CSS, THUMB_CSS, include_str!("look/tryit.css")],
+        js: &[THUMB_JS, CANVAS_JS, include_str!("look/tryit.js")],
         draw: try_it,
     },
     Part {
@@ -49,8 +49,8 @@ pub(super) const PARTS: &[Part] = &[
         what: "Steps in boxes with arrows between them. On a phone it scrolls sideways.",
         fields: "A list of [name, text], two to eight. For branches draw your own in a \"canvas\".",
         example: r#"[["Turn", "The phone turns"], ["Keep", "The text is saved"], ["Show", "The text is back"]]"#,
-        css: &[include_str!("look/flow.css")],
-        js: &[],
+        css: &[include_str!("look/flow.css"), THUMB_CSS],
+        js: &[THUMB_JS],
         draw: flow,
     },
     Part {
@@ -75,9 +75,6 @@ pub(super) const PARTS: &[Part] = &[
     },
 ];
 
-/// Where the reader's "Real size / Fit" switch is.
-const SWITCH_PLACE: &str = "top";
-
 fn frame(name: &str, label: &str, min: Option<u64>, inside: Option<&str>) -> String {
     let min = min
         .map(|min| format!(" data-min=\"{min}\""))
@@ -93,7 +90,7 @@ fn frame(name: &str, label: &str, min: Option<u64>, inside: Option<&str>) -> Str
         })
         .unwrap_or_default();
     format!(
-        "<div class=\"gx-canvas\" data-place=\"{SWITCH_PLACE}\" data-name=\"{}\"{min} data-gx-no-pick><div class=\"gx-canvas-view\"><iframe title=\"{}\" sandbox=\"allow-scripts\"{document}></iframe></div></div>",
+        "<div class=\"gx-canvas\" data-name=\"{}\"{min} data-gx-no-pick><div class=\"gx-canvas-view\"><iframe title=\"{}\" sandbox=\"allow-scripts\"{document}></iframe></div></div>",
         attr(name),
         attr(label)
     )
@@ -182,7 +179,7 @@ fn flow(_: &mut Draw, value: &Value) -> Drawn {
         return Err("\"flow\" has two to eight steps.".to_string());
     }
     Ok(format!(
-        "<div class=\"gx-flow\" tabindex=\"0\" role=\"group\" aria-label=\"Steps\">{}</div>",
+        "<div class=\"gx-flow\" data-gx-thumb tabindex=\"0\" role=\"group\" aria-label=\"Steps\">{}</div>",
         steps
             .iter()
             .map(|[name, text]| format!("<div><b>{}</b>{}</div>", esc(name), line(text)))
@@ -212,6 +209,20 @@ fn chat(_: &mut Draw, value: &Value) -> Drawn {
     Ok(format!("<div class=\"gx-talk\">{html}</div>"))
 }
 
+/// `code` with nothing in it that ends the `<script>` it stands in, however it is written.
+fn closed(code: &str) -> String {
+    let small = code.to_ascii_lowercase();
+    let mut out = String::with_capacity(code.len());
+    let mut at = 0;
+    for (end, _) in small.match_indices("</script") {
+        out.push_str(&code[at..=end]);
+        out.push('\\');
+        at = end + 1;
+    }
+    out.push_str(&code[at..]);
+    out
+}
+
 fn example(draw: &mut Draw, value: &Value) -> Drawn {
     let markup = draw
         .media
@@ -220,11 +231,10 @@ fn example(draw: &mut Draw, value: &Value) -> Drawn {
     if screens.iter().any(|name| name.contains(',')) {
         return Err("\"screens\": a name can't have a comma.".to_string());
     }
-    if let Some(code) = value.get("script").and_then(word) {
-        draw.scripts.push_str(&format!(
-            "<script>\n{}\n</script>\n",
-            code.replace("</script", "<\\/script")
-        ));
+    if let Some(code) = field(value, "script") {
+        let code = draw.media.script(&code)?;
+        draw.scripts
+            .push_str(&format!("<script>\n{}\n</script>\n", closed(&code)));
     }
     let screens = if screens.is_empty() {
         String::new()
