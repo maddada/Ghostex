@@ -35,7 +35,8 @@ async function coldStart(lab: Lab, phone: Phone, sent: string[]): Promise<Measur
   phone.tell('open', { chat: lab.chat, marker: answer });
   const { at: tap } = await phone.event('chat.open', 10, from);
   const [listFresh, chatSaved, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.painted', tap), after(phone, 'chat.live', from)]);
-  return { listSaved, listFresh, chatSaved, chatFresh, sendAccepted: await send(lab, phone, sent) };
+  const sendAccepted = await send(lab, phone, sent);
+  return { ...noticed(phone, from), listSaved, listFresh, chatSaved, chatFresh, sendAccepted };
 }
 
 /** Connected, with the chat open and up to date: where the later cases begin. */
@@ -50,27 +51,53 @@ async function chatOpen(lab: Lab, phone: Phone): Promise<void> {
   await Bun.sleep(1500);
 }
 
+/** The phone is put away for `ms` while something new comes on the computer: the new answer. */
+async function sleep(lab: Lab, phone: Phone, ms: number, dead: boolean): Promise<string> {
+  phone.tell('background');
+  await Bun.sleep(1000);
+  phone.freeze();
+  if (dead) lab.killConnections();
+  const { title, answer } = lab.change();
+  // The phone sleeps for a few real seconds; only its own clocks are told the rest.
+  const real = Math.min(ms, 10_000) - 1000;
+  await Bun.sleep(real);
+  phone.thaw();
+  phone.tell('slept', { ms: ms - real - 1000 });
+  phone.tell('watch', { title, answer });
+  return answer;
+}
+
 const away = (ms: number, dead: boolean, route: Route): Case => ({
   title: `Back in front after ${ms < 60_000 ? `${ms / 1000} s` : ms < 3_600_000 ? `${ms / 60_000} min` : '1 h'}, old connection ${dead ? 'silently dead' : 'still alive'}`,
   route,
   async run(lab, phone, sent) {
     await chatOpen(lab, phone);
-    phone.tell('background');
-    await Bun.sleep(1000);
-    phone.freeze();
-    if (dead) lab.killConnections();
-    const { title, answer } = lab.change();
-    // The phone sleeps for a few real seconds; only its own clocks are told the rest.
-    const real = Math.min(ms, 10_000) - 1000;
-    await Bun.sleep(real);
-    phone.thaw();
-    phone.tell('slept', { ms: ms - real - 1000 });
-    phone.tell('watch', { title, answer });
+    await sleep(lab, phone, ms, dead);
     const told = Date.now();
     phone.tell('active');
     const { at: from } = await phone.event('app.resume', 10, told);
     const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
     return { ...noticed(phone, from), listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
+  },
+});
+
+/** Connected with one chat open; then a tap on the other, which this phone never showed before. */
+const otherChat = (title: string, spoil: (lab: Lab) => void): Case => ({
+  title,
+  route: 'tailscale',
+  async run(lab, phone, sent) {
+    await chatOpen(lab, phone);
+    spoil(lab);
+    const other = lab.computer.sessions[1]!;
+    const answer = lab.marker('answer');
+    lab.computer.appendAnswer(other, `Something new: ${answer}`);
+    phone.tell('watch');
+    const told = Date.now();
+    phone.tell('open', { chat: other, marker: answer });
+    const { at: tap } = await phone.event('chat.open', 10, told);
+    const [chatSaved, chatFresh] = await Promise.all([after(phone, 'chat.painted', tap), after(phone, 'chat.live', tap)]);
+    const sendAccepted = await send(lab, phone, sent);
+    return { ...noticed(phone, tap), chatSaved, chatFresh, sendAccepted };
   },
 });
 
@@ -123,6 +150,24 @@ const cases: Record<string, Case> = {
   '4d': away(300_000, false, 'tailscale'),
   '4e': away(3_600_000, true, 'tailscale'),
   '4f': away(3_600_000, false, 'tailscale'),
+  '4t': {
+    title: 'Back in front after 5 min with a silently dead connection, a chat tapped at once',
+    route: 'tailscale',
+    async run(lab, phone, sent) {
+      const { title } = lab.change();
+      phone.tell('watch', { title });
+      phone.tell('start');
+      await phone.event('list.fresh', LIMIT);
+      await Bun.sleep(1500);
+      const answer = await sleep(lab, phone, 300_000, true);
+      const told = Date.now();
+      phone.tell('active');
+      phone.tell('open', { chat: lab.chat, marker: answer });
+      const { at: from } = await phone.event('chat.open', 10, told);
+      const [listFresh, chatSaved, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.painted', from), after(phone, 'chat.live', from)]);
+      return { ...noticed(phone, from), listFresh, chatSaved, chatFresh, sendAccepted: await send(lab, phone, sent) };
+    },
+  },
   '5': {
     title: 'Wi-Fi to mobile data with a chat open, over Tailscale',
     route: 'tailscale',
@@ -142,6 +187,7 @@ const cases: Record<string, Case> = {
   '8b': startWith('Cold start, 10% loss each way, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),
   '8e': startWith('Cold start, 10% loss each way, over Easy Connect', 'easyConnect', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),
   '9': startWith('Cold start, 400 kbit/s, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
+  '9o': otherChat('Another long chat opened at 400 kbit/s; the connection must hold', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
   '10': breakWith('Computer off for 15 s, then on again', 'tailscale', async (lab) => {
     lab.network.cable('office', { delay: 7.5, loss: 100 });
     await lab.computer.stopAll();
@@ -171,22 +217,7 @@ const cases: Record<string, Case> = {
   },
   '15': startWith('Cold start over Easy Connect, packets above 1280 bytes vanish', 'easyConnect', (lab) => lab.dropAbove(1280)),
   '15t': startWith('Cold start over Tailscale, packets above 1280 bytes vanish', 'tailscale', (lab) => lab.dropAbove(1280)),
-  '16': {
-    title: 'Another chat opened while connected',
-    route: 'tailscale',
-    async run(lab, phone, sent) {
-      await chatOpen(lab, phone);
-      const other = lab.computer.sessions[1]!;
-      const answer = lab.marker('answer');
-      lab.computer.appendAnswer(other, `Something new: ${answer}`);
-      phone.tell('watch');
-      const told = Date.now();
-      phone.tell('open', { chat: other, marker: answer });
-      const { at: tap } = await phone.event('chat.open', 10, told);
-      const [chatSaved, chatFresh] = await Promise.all([after(phone, 'chat.painted', tap), after(phone, 'chat.live', tap)]);
-      return { chatSaved, chatFresh, sendAccepted: await send(lab, phone, sent) };
-    },
-  },
+  '16': otherChat('Another chat opened while connected', () => undefined),
   '17': startWith('Cold start, the computer very busy', 'tailscale', (lab) => lab.computer.busy(true)),
   '18': breakWith('Network gone and back every 5 s for 30 s', 'tailscale', async (lab, phone, sent) => {
     let back = 0;
