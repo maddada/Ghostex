@@ -191,8 +191,14 @@ pub(crate) fn is_quiet_ack_text(text: &str) -> bool {
 }
 
 /// Shared classifier for an internal wake/report prompt sent into a coordinator (not typed by the
-/// user): the chat core's list of Ghostex-written notices, plus peer agent messages.
+/// user): the chat core's list of Ghostex-written notices, plus peer agent messages. A note can also
+/// stand before the user's words (`with_leading_system_notes`): that message is the user's.
 pub(crate) fn is_internal_coordinator_wake_text(text: &str) -> bool {
+    if text.trim_start().starts_with("<ghostex-system>") {
+        return ghostex_gx_chat_core::transcript::internal_wake::shown_words(text)
+            .trim()
+            .is_empty();
+    }
     ghostex_gx_chat_core::transcript::internal_wake::is_internal_coordinator_wake_text(text)
         || text
             .lines()
@@ -247,15 +253,17 @@ fn turn_ended_with_an_ack_to(
         return false;
     }
     // The user's message can stand further back than the newest prompt.
-    use crate::notification_feed::body::{tail_messages_within, EARLIER_TURNS_SCAN_LIMIT};
-    let Some(rows) = tail_messages_within(session, EARLIER_TURNS_SCAN_LIMIT) else {
+    use crate::notification_feed::body::{tail_messages_and_more, EARLIER_TURNS_SCAN_LIMIT};
+    let Some((rows, more_before)) = tail_messages_and_more(session, EARLIER_TURNS_SCAN_LIMIT)
+    else {
         return false;
     };
     let Some(at) = rows.iter().rposition(|row| row.id == reply.id) else {
         return false;
     };
     let since = crate::session_status::working_started_ms(Some(&update.activity));
-    !crate::session_chat_joined_report::turn_before_ack(&rows, at, since, prompt_is).users
+    !crate::session_chat_joined_report::turn_before_ack(&rows, at, since, more_before, prompt_is)
+        .users
 }
 
 /// Whether any open thread of the coordinator is working: one here as the sidebar classifies it

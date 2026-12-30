@@ -48,13 +48,23 @@ pub(crate) fn answer_before_ack(session: &Value) -> Option<String> {
     if !is_quiet_ack_text(&reply_text(&messages[newest_reply(&messages)?], " ")) {
         return None;
     }
-    let messages = tail_messages_within(session, EARLIER_TURNS_SCAN_LIMIT)?;
+    let (messages, more_before) = tail_messages_and_more(session, EARLIER_TURNS_SCAN_LIMIT)?;
+    let at = newest_reply(&messages)?;
+    // A newer prompt's turn has not said anything yet.
+    if messages[at + 1..].iter().any(|message| {
+        message.role == SessionChatRole::User
+            && !message.queued
+            && !reply_text(message, " ").is_empty()
+    }) {
+        return None;
+    }
     let turn = crate::session_chat_joined_report::turn_before_ack(
         &messages,
-        newest_reply(&messages)?,
+        at,
         crate::session_status::working_started_ms(
             session.pointer("/runtimeSettings/agentActivity"),
         ),
+        more_before,
         is_internal_coordinator_wake_text,
     );
     let answer = turn.answer.filter(|_| turn.users && turn.internal)?;
@@ -262,6 +272,14 @@ pub(crate) fn tail_messages_within(
     session: &Value,
     limit: usize,
 ) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
+    tail_messages_and_more(session, limit).map(|(messages, _)| messages)
+}
+
+/// [`tail_messages_within`], and whether the transcript holds more before them.
+pub(crate) fn tail_messages_and_more(
+    session: &Value,
+    limit: usize,
+) -> Option<(Vec<crate::session_chat::SessionChatMessage>, bool)> {
     let transcript_agent = crate::session_chat::resolve_session_chat_transcript_agent(
         session_chat_agent_for_session(session).as_deref(),
     )?;
@@ -273,10 +291,13 @@ pub(crate) fn tail_messages_within(
     let page =
         crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
             .ok()?;
-    let SessionChatTailPage::Page { messages, .. } = &*page else {
+    let SessionChatTailPage::Page {
+        messages, has_more, ..
+    } = &*page
+    else {
         return None;
     };
-    Some(messages.clone())
+    Some((messages.clone(), *has_more))
 }
 
 fn last_assistant_message_joined(
