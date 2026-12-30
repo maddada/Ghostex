@@ -194,12 +194,18 @@ pub(crate) fn is_quiet_ack_text(text: &str) -> bool {
 /// user): the chat core's list of Ghostex-written notices, plus peer agent messages. A note can also
 /// stand before the user's words (`with_leading_system_notes`): that message is the user's.
 pub(crate) fn is_internal_coordinator_wake_text(text: &str) -> bool {
-    if text.trim_start().starts_with("<ghostex-system>") {
-        return ghostex_gx_chat_core::transcript::internal_wake::shown_words(text)
-            .trim()
-            .is_empty();
-    }
-    ghostex_gx_chat_core::transcript::internal_wake::is_internal_coordinator_wake_text(text)
+    use ghostex_gx_chat_core::transcript::internal_wake;
+    let shown;
+    let text = if text.trim_start().starts_with("<ghostex-system>") {
+        shown = internal_wake::shown_words(text);
+        if shown.trim().is_empty() {
+            return true;
+        }
+        shown.as_str()
+    } else {
+        text
+    };
+    internal_wake::is_internal_coordinator_wake_text(text)
         || text
             .lines()
             .any(|line| line.trim() == super::AGENT_MESSAGE_OPENER)

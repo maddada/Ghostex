@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use ghostex_gx_chat_core::protocol::{ChatMessage, ChatRole};
 use ghostex_gx_chat_core::session::appended_notes::{is_acknowledgement, is_real_reply};
 use ghostex_gx_chat_core::transcript::noise::{
-    is_command_turn, suppressed_turn_label, INTERRUPTED_LABEL,
+    is_command_output_turn, is_command_turn, suppressed_turn_label, INTERRUPTED_LABEL,
 };
 use ghostex_gx_chat_core::transcript::turns::{is_settled_reply, passed_over_before_wake};
 
@@ -172,9 +172,15 @@ fn opens_own_turn(
         .rev()
         .filter(|before| !before.queued && before.role != SessionChatRole::System)
         .filter_map(chat_row)
-        .find(|before| !passed_over_before_wake(before))
+        .find(|before| {
+            is_command_turn(before)
+                || is_command_output_turn(before)
+                || !passed_over_before_wake(before)
+        })
         .map_or(!more_before, |before| {
-            is_settled_reply(&before)
+            // A command that printed its answer has run, like a finished reply; one still without
+            // is what the agent works on.
+            (is_settled_reply(&before) || is_command_output_turn(&before))
                 // OMP stamps a message typed mid-response before that response's end.
                 && !matches!((row.timestamp, before.timestamp), (Some(typed), Some(reply)) if typed < reply)
         })
@@ -260,6 +266,17 @@ mod tests {
             ];
             assert_eq!(read(&turn, 2, false), (answer.clone(), true), "{asked}");
         }
+        // The report landed before the agent's first row on the command.
+        let turn = [
+            ("u", REPORT),
+            ("a", "ok"),
+            ("u", deploy),
+            ("u", REPORT),
+            ("a", "It is 12."),
+            ("t", "x"),
+            ("a", "ok"),
+        ];
+        assert_eq!(read(&turn, 3, false), (answer.clone(), true));
         // The report came right after the answer, and the agent never stopped in between.
         let turn = [
             ("u", "How many?"),
@@ -301,6 +318,13 @@ mod tests {
             ("t", "x"), ("u", REPORT), ("a", "ok"),
         ];
         assert_eq!(read(&turn, 2, false), (None, false));
+        // `/context` printed its own answer before the report came.
+        let turn = [
+            ("u", REPORT), ("a", "ok"),
+            ("u", "<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>"),
+            ("u", "<local-command-stdout>41k of 200k</local-command-stdout>"), ("u", REPORT), ("a", "ok"),
+        ];
+        assert!(!read(&turn, 4, false).1);
         // The user stopped the turn the report came after.
         let turn = [
             ("u", "How many?"),
