@@ -51,20 +51,44 @@ pub fn start_board_work(
     params: &Map<String, Value>,
     bd_executable_path: &str,
 ) -> Result<StartBoardWorkOutcome, DomainStateError> {
+    let gate = std::sync::Mutex::new(());
+    start_board_work_gated(repository, db, server_id, params, bd_executable_path, &gate)
+}
+
+/// Like [`start_board_work`], running `bd show` outside `gate` and holding `gate` only across the
+/// reuse-check, session creation, and durable link transaction so slow Beads subprocesses do not
+/// block other projects.
+pub fn start_board_work_gated(
+    repository: &DomainRepository<'_>,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    params: &Map<String, Value>,
+    bd_executable_path: &str,
+    gate: &std::sync::Mutex<()>,
+) -> Result<StartBoardWorkOutcome, DomainStateError> {
     let model = requested_agent_model_option(params, "agentModel")?;
     let effort = requested_agent_model_option(params, "agentEffort")?;
     let bead_id = read_trimmed(params, "beadId")
         .ok_or_else(|| DomainStateError::bad_request("startBoardWork requires a bead id."))?;
-    let projects = repository.list_projects()?;
+    let initial_projects = repository.list_projects()?;
     let global_beads_directory = global_beads_directory();
-    let (board_project, bead) = resolve_board_project_and_bead(
-        &projects,
+    let (resolved_board_project, bead) = resolve_board_project_and_bead(
+        &initial_projects,
         params,
         &bead_id,
         bd_executable_path,
         &global_beads_directory,
     )?;
-    let board_project_id = project_id_of(&board_project)?;
+    let _gate = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let projects = repository.list_projects()?;
+    let board_project_id = project_id_of(&resolved_board_project)?;
+    let board_project = projects
+        .iter()
+        .find(|project| {
+            project.get("projectId").and_then(Value::as_str) == Some(board_project_id.as_str())
+        })
+        .cloned()
+        .unwrap_or(resolved_board_project);
     let has_explicit_project_selector = read_trimmed(params, "projectId").is_some()
         || read_trimmed(params, "projectPath").is_some();
     let store_projects = if has_explicit_project_selector {
@@ -223,6 +247,18 @@ pub fn associate_board_session(
     params: &Map<String, Value>,
     bd_executable_path: &str,
 ) -> Result<Value, DomainStateError> {
+    let gate = std::sync::Mutex::new(());
+    associate_board_session_gated(repository, params, bd_executable_path, &gate)
+}
+
+/// Like [`associate_board_session`], running `bd show` before `gate` and `bd update` after `gate`
+/// is released so slow Beads subprocesses never hold the start-work gate.
+pub fn associate_board_session_gated(
+    repository: &DomainRepository<'_>,
+    params: &Map<String, Value>,
+    bd_executable_path: &str,
+    gate: &std::sync::Mutex<()>,
+) -> Result<Value, DomainStateError> {
     let bead_id = read_trimmed(params, "beadId").ok_or_else(|| {
         DomainStateError::bad_request("associateBoardSession requires a bead id.")
     })?;
@@ -242,62 +278,82 @@ pub fn associate_board_session(
             requested_session_id,
         ),
     };
-    let projects = repository.list_projects()?;
+    let initial_projects = repository.list_projects()?;
     let global_beads_directory = global_beads_directory();
-    let (board_project, bead) = resolve_board_project_and_bead(
-        &projects,
+    let (resolved_board_project, bead) = resolve_board_project_and_bead(
+        &initial_projects,
         params,
         &bead_id,
         bd_executable_path,
         &global_beads_directory,
     )?;
-    /*
-    Write the link on the row the worker's own project owns whenever that row
-    mounts this board. A card is read back from the board the user has open,
-    which is the one in the project the session lives in — writing on some other
-    row of the same board would store a link nobody looking at the card reads.
-    */
-    let store_projects =
-        select_link_store_projects(&board_project, &projects, &global_beads_directory);
-    let link_project = store_projects
-        .iter()
-        .find(|project| {
-            project.get("projectId").and_then(Value::as_str) == Some(session_project_id.as_str())
-        })
-        .cloned()
-        .unwrap_or(board_project);
-    let board_project_id = project_id_of(&link_project)?;
-    let session = repository
-        .get_session(&session_project_id, &session_id)?
-        .ok_or_else(|| {
-            DomainStateError::not_found(format!(
-                "Session {session_id} does not exist in project {session_project_id}."
-            ))
-        })?;
-    let canonical_bead_id = read_trimmed_value(&bead, "id").unwrap_or_else(|| bead_id.clone());
-    let agent_id = read_trimmed_value(&session, "agentId").unwrap_or_default();
-    let agent_name = board_prompt_agent_options(&projects)
-        .iter()
-        .find(|button| button.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
-        .and_then(|button| read_trimmed_value(button, "name"))
-        .or_else(|| read_session_identity_field(&session, "agentName"));
-    write_bead_conversation_link(
-        repository,
-        &board_project_id,
-        &canonical_bead_id,
-        &session,
-        &session_project_id,
-        &session_id,
-        agent_name.as_deref(),
-        &agent_id,
-    )?;
-    let moved_to_in_progress = crate::board_start_work_target::settle_coordinator_link(
-        repository,
-        &store_projects,
-        &bead,
-        &canonical_bead_id,
-        bd_executable_path,
-    );
+    let (canonical_bead_id, board_project_id, update_store) = {
+        let _gate = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let projects = repository.list_projects()?;
+        let resolved_id = project_id_of(&resolved_board_project)?;
+        let board_project = projects
+            .iter()
+            .find(|project| {
+                project.get("projectId").and_then(Value::as_str) == Some(resolved_id.as_str())
+            })
+            .cloned()
+            .unwrap_or(resolved_board_project);
+        /*
+        Write the link on the row the worker's own project owns whenever that row
+        mounts this board. A card is read back from the board the user has open,
+        which is the one in the project the session lives in — writing on some other
+        row of the same board would store a link nobody looking at the card reads.
+        */
+        let store_projects =
+            select_link_store_projects(&board_project, &projects, &global_beads_directory);
+        let link_project = store_projects
+            .iter()
+            .find(|project| {
+                project.get("projectId").and_then(Value::as_str)
+                    == Some(session_project_id.as_str())
+            })
+            .cloned()
+            .unwrap_or(board_project);
+        let board_project_id = project_id_of(&link_project)?;
+        let session = repository
+            .get_session(&session_project_id, &session_id)?
+            .ok_or_else(|| {
+                DomainStateError::not_found(format!(
+                    "Session {session_id} does not exist in project {session_project_id}."
+                ))
+            })?;
+        let canonical_bead_id = read_trimmed_value(&bead, "id").unwrap_or_else(|| bead_id.clone());
+        let agent_id = read_trimmed_value(&session, "agentId").unwrap_or_default();
+        let agent_name = board_prompt_agent_options(&projects)
+            .iter()
+            .find(|button| button.get("agentId").and_then(Value::as_str) == Some(agent_id.as_str()))
+            .and_then(|button| read_trimmed_value(button, "name"))
+            .or_else(|| read_session_identity_field(&session, "agentName"));
+        write_bead_conversation_link(
+            repository,
+            &board_project_id,
+            &canonical_bead_id,
+            &session,
+            &session_project_id,
+            &session_id,
+            agent_name.as_deref(),
+            &agent_id,
+        )?;
+        let update_store = crate::board_start_work_target::clear_pending_coordinator_send(
+            repository,
+            &store_projects,
+            &bead,
+            &canonical_bead_id,
+        );
+        (canonical_bead_id, board_project_id, update_store)
+    };
+    let moved_to_in_progress = update_store.is_some_and(|store| {
+        crate::board_start_work_target::run_bd_update_in_progress(
+            bd_executable_path,
+            &store,
+            &canonical_bead_id,
+        )
+    });
     Ok(json!({
         "beadId": canonical_bead_id,
         "projectId": board_project_id,

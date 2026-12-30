@@ -17,7 +17,7 @@ use super::super::composio::http::{agent, read_json, send};
 use super::super::composio::mcp_client::{self, McpError};
 use super::super::composio::oauth::{self, BearerChallenge, ClientInfo, Discovery, OAuthError};
 use super::catalog;
-use super::connections::{self, lock, Connection, AUTH_LOCK};
+use super::connections::{self, lock, Connection, STORE_LOCK};
 
 /// Ghostex's client metadata document. Its content, to publish at this address:
 /// `{"client_id":"https://ghostex.dev/oauth/mcp-client.json","client_name":"Ghostex","client_uri":"https://ghostex.dev","logo_uri":"https://ghostex.dev/favicon.png","redirect_uris":["http://127.0.0.1:58744/connectors/servers/oauth","http://localhost:58744/connectors/servers/oauth"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"none","application_type":"native"}`
@@ -187,7 +187,7 @@ pub(super) fn add(
 ) -> Result<(Connection, Option<String>), String> {
     let new = resolve_target(target)?;
     let connection = {
-        let _guard = lock(&AUTH_LOCK);
+        let _guard = lock(&STORE_LOCK);
         let mut stored = connections::load(paths, workspace);
         let mut connection = Connection {
             id: new_id(),
@@ -259,7 +259,7 @@ pub(super) fn sign_in(
 /// Forgets a connection, its sign-in and the rules named after its tools.
 pub(super) fn remove(paths: &GxserverPaths, workspace: &str, id: &str) -> Option<Connection> {
     let removed = {
-        let _guard = lock(&AUTH_LOCK);
+        let _guard = lock(&STORE_LOCK);
         let mut stored = connections::load(paths, workspace);
         let index = stored
             .connections
@@ -413,7 +413,8 @@ pub(super) fn connect(
     redirect_uri: Option<&str>,
     failed_token: Option<&str>,
 ) -> Result<Connected, String> {
-    let _guard = lock(&AUTH_LOCK);
+    let conn_lock = connections::auth_lock(id);
+    let _guard = lock(&conn_lock);
     let mut connection = connections::get(paths, workspace, id)
         .ok_or_else(|| "This connection was removed.".to_string())?;
     let renewed_elsewhere = failed_token.is_some_and(|failed| {
@@ -540,7 +541,8 @@ pub(super) fn finish(
     issuer: Option<&str>,
 ) -> Result<(), String> {
     {
-        let _guard = lock(&AUTH_LOCK);
+        let conn_lock = connections::auth_lock(id);
+        let _guard = lock(&conn_lock);
         let mut connection = connections::get(paths, workspace, id)
             .ok_or_else(|| "This connection was removed.".to_string())?;
         let who = connection.display_name();
@@ -593,7 +595,8 @@ pub(super) fn finish(
 
 /// The user declined: forget the sign-in in progress when `state` is its own.
 pub(super) fn cancel_pending(paths: &GxserverPaths, workspace: &str, id: &str, state: &str) {
-    let _guard = lock(&AUTH_LOCK);
+    let conn_lock = connections::auth_lock(id);
+    let _guard = lock(&conn_lock);
     if let Some(mut connection) = connections::get(paths, workspace, id) {
         if state_matches(&connection, state) {
             connection.auth.verifier = None;
