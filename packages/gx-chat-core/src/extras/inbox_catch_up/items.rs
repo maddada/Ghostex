@@ -25,7 +25,7 @@
 
 use serde_json::{json, Value};
 
-use crate::extras::{inbox_menu, row_snooze, work_cards, work_source};
+use crate::extras::{inbox_dismiss_all, inbox_menu, row_snooze, work_cards, work_source};
 use crate::questions::approval_text::plain_visible;
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::questions::model_switch::is_model_switch;
@@ -313,7 +313,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     } else {
         Vec::new()
     };
-    let item = json!({
+    let mut item = json!({
         "id": text(row, "key"),
         "kind": kind,
         "finished": false,
@@ -380,6 +380,10 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "pageRows": if secret.is_object() { Value::Null } else { page_rows(row) },
         "secret": secret,
     });
+    // What the phone's Merge everything presses, which reads no labels itself.
+    if let Some(merge) = inbox_dismiss_all::merge_of(&item).cloned() {
+        item["merge"] = merge;
+    }
     with_sender(item, row)
 }
 

@@ -25,7 +25,7 @@ const OLDER_START: &str = "Update Ghostex on ";
 /// was still a closed connection. Only reads: they are asked twice.
 fn newest_release_without(path: &str) -> Option<&'static str> {
     match path {
-        crate::free_computers::READ_ENDPOINT => Some("14.1.0"),
+        crate::free_computers::READ_ENDPOINT | "/api/listCoordinators" => Some("14.1.0"),
         "/api/readPresentationSnapshot" => Some("14.0.0"),
         _ => None,
     }

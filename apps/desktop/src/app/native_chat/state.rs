@@ -304,6 +304,9 @@ pub(crate) struct NativeChatView {
     /// True while an opened Quiet View Working line's rows render (`line.running`): running
     /// thoughts sit in `SINGLE_LINE_CARD.shell` like plain tool-call groups (`thinking_card.rs`).
     pub(super) quiet_working: bool,
+    /// True while a row a thread sent renders under its "From" line (inbox_delivery_card.rs): the
+    /// line has the time, and an answered page takes one small row.
+    pub(super) delivered_row: bool,
     /// How the finished turn row an opened Quiet View line is drawing right now looks there
     /// (gx-chat-core `QuietTurnLook`); the turn's row takes it, so nothing nested in it sees it.
     pub(super) quiet_turn: Option<ghostex_gx_chat_core::transcript::quiet_view::QuietTurnLook>,
@@ -393,6 +396,8 @@ pub(crate) struct NativeChatView {
     /// Redraws the view when an app modal opens or closes over the window (`AppModalOverChat`).
     _app_modal_subscription: Subscription,
     pub(crate) send_hold_task: Option<gpui::Task<()>>,
+    /// The queue's rows are shown while there are enough of them to fold (queue.rs `queue_folds`).
+    pub(crate) queue_open: bool,
     pub(crate) send_hold_fired: bool,
     pub(crate) stop_cooldown_task: Option<gpui::Task<()>>,
     /// How far the status line under the composer is scrolled sideways (context_meter.rs).
@@ -493,6 +498,8 @@ pub(crate) struct NativeChatView {
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
     /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
     pub(super) quote_drag: Option<super::quote_pill_drag::QuoteDrag>,
+    /// A queued message being dragged to another place (queue_drag.rs).
+    pub(super) queue_drag: super::queue_drag::QueueDrag,
     /// Path of the image pill under the pointer.
     pub(super) composer_image_hover: Option<String>,
     /// Image the caret last sat against, so a caret move repaints the thumbnails only when it matters.
@@ -1087,6 +1094,7 @@ impl NativeChatView {
             hide_file_changes: false,
             quiet_steps: false,
             quiet_boxed: false,
+            delivered_row: false,
             quiet_working: false,
             quiet_turn: None,
             quiet_card_header: false,
@@ -1135,6 +1143,7 @@ impl NativeChatView {
                     cx.notify()
                 }),
             send_hold_task: None,
+            queue_open: false,
             send_hold_fired: false,
             stop_cooldown_task: None,
             composer_measurements: None,
@@ -1181,6 +1190,7 @@ impl NativeChatView {
             composer_reference_click: 0,
             composer_reference_task: None,
             quote_drag: None,
+            queue_drag: Default::default(),
             composer_image_hover: None,
             composer_caret_image: None,
             async_answer_input: None,

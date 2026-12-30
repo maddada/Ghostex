@@ -963,6 +963,21 @@ pub fn peek_thread_handled_status(thread: &SessionKey) -> bool {
     })
 }
 
+/// Whether `thread` finished its item or asked the user in its current turn: that is its word for
+/// the turn (worker_words.rs), read without taking the turn's self-actions.
+pub fn peek_thread_finished_or_asked(thread: &SessionKey) -> bool {
+    let store = self_actions_store()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now_ms = now_epoch_ms();
+    store.map.get(thread).is_some_and(|entry| {
+        entry.is_active(now_ms)
+            && (entry.item_done_ref.is_some()
+                || !entry.question_pages.is_empty()
+                || !entry.asks.is_empty())
+    })
+}
+
 /// Whether `thread`'s current turn finished an item (`item done`) or asked to wake its coordinator
 /// (`--wake`), read without taking the turn's self-actions, so a held in-progress reply cannot skip
 /// the wake or the waiters that completion unblocks.

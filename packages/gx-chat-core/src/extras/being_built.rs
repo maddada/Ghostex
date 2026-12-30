@@ -191,6 +191,8 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         },
         "who": who,
         "agent": if by_coordinator { Value::Null } else { builder.get("agent").cloned().unwrap_or(Value::Null) },
+        // CDXC:ClaudeCloud 2026-12-30 DECISION: user picked "icon" for how work with a Claude cloud subworker looks: the same orange cloud a cloud row has, beside the worker's own icon, and no words.
+        "claudeCloud": builder["claudeCloud"] == true,
         "byCoordinator": by_coordinator,
         // `who` and `asked` are the old grey line; phones from before `age` still draw them.
         "asked": asked,

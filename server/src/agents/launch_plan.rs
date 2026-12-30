@@ -134,7 +134,7 @@ pub(crate) fn create_agent_session_params_for_project(
     // A Claude cloud session runs Ghostex's cloud client, not a local agent: its record and account
     // are settled here (server/src/claude_cloud/create.rs); no other create may carry a record.
     if agent_id == crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID {
-        crate::claude_cloud::prepare_cloud_runtime(db, project, &mut runtime_settings)?;
+        crate::claude_cloud::prepare_cloud_runtime(db, project, params, &mut runtime_settings)?;
     } else {
         crate::claude_cloud::strip_client_record(&mut runtime_settings);
     }
@@ -1381,6 +1381,16 @@ fn apply_requested_agent_model(
     let effort = requested_agent_model_option(params, "agentEffort")?;
     if model.is_none() && effort.is_none() {
         return Ok((command, None));
+    }
+    // Its cloud start takes the model (claude_cloud/create.rs); whether one takes an effort is not
+    // known, so that is refused rather than dropped.
+    if agent_id == crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID {
+        return match effort {
+            Some(_) => Err(DomainStateError::bad_request(
+                "A Claude cloud session takes a model, but no effort choice.",
+            )),
+            None => Ok((command, None)),
+        };
     }
     let family = resume_agent_family_id(Some(agent_id.to_string()), agent_config, launch_settings)
         .filter(|family| {

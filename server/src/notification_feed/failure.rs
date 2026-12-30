@@ -7,7 +7,7 @@
 //! glance at the bell could not tell "finished" from "stopped on an error". Only signals that
 //! name an error count: a hook's failure event, recovery giving up, a program's `error` state.
 //! An Esc, a Stop or an interrupt never does, and a missing or unknown signal is no failure.
-//! The body is one fixed sentence, never the agent's error text or transcript, so nothing the
+//! The body is a fixed sentence, never the agent's error text or transcript, so nothing the
 //! agent printed travels into the feed or onto a phone. An error Ghostex's own account recovery
 //! retries is announced by recovery instead (once per episode, `failureNotifiedAt` in
 //! server/src/accounts/api_errors.rs), so a short outage that the quick retries get past stays
@@ -31,7 +31,8 @@ use super::store::{
     NOTIFICATION_FEED_KIND_FAILED,
 };
 
-/// The body of every failed row.
+/// The body of a failed row, unless recovery stopped for a reason with words of its own
+/// (`failed_body` in server/src/accounts/refused_request.rs).
 pub(crate) const NOTIFICATION_FEED_FAILED_BODY: &str = "The agent run ended with an error.";
 
 /// What an accepted hook event says about how the agent's turn ended.
@@ -40,6 +41,9 @@ enum HookFailure {
     /// An error Ghostex's account recovery takes over when it retries the session: Claude's server
     /// error, or a `StopFailure` from a Claude Code that names no error.
     Recoverable,
+    /// Claude's service refused the request itself: account recovery compacts a full chat and
+    /// tries a refused request again a few times (accounts/refused_request.rs).
+    Refused,
     /// An error nothing in Ghostex retries: the run is over.
     Final,
 }
@@ -60,7 +64,7 @@ fn compact_event_name(params: &Map<String, Value>) -> Option<String> {
 ///
 /// CDXC:Notifications 2026-10-31 WHY:
 /// The supported sources, each a signal the agent itself gives only for an error:
-/// - Claude, OpenClaude and Empryo `StopFailure` (Claude Code sends it only when a turn ends on an API error; its `error` arrives as `stopError`). `server_error` (or no `error`) is left to account recovery when that will retry the session; `rate_limit` is a usage limit, never a failure; any other named error is final.
+/// - Claude, OpenClaude and Empryo `StopFailure` (Claude Code sends it only when a turn ends on an API error; its `error` arrives as `stopError`). `server_error` (or no `error`) is left to account recovery when that will retry the session; `rate_limit` is a usage limit, never a failure; a refused request (`invalid_request`) is left to account recovery while that still compacts the full chat or tries it again; any other named error is final.
 /// - Grok and Kimi `StopFailure`, the failure hook of their Claude-style hook sets.
 /// - Pi, OMP and Amp `StopFailure`, which Ghostex's own extensions send only for a run that ended with `error` after the agent's own retries (an Esc is `Interrupt`).
 /// - Cursor `stop` with status `error` (`aborted` is a Stop).
@@ -77,6 +81,9 @@ fn hook_failure(params: &Map<String, Value>) -> Option<HookFailure> {
                 Some(HookFailure::Recoverable)
             }
             Some("rate_limit") => None,
+            Some("invalid_request" | "prompt_too_long" | "blocking_limit") => {
+                Some(HookFailure::Refused)
+            }
             Some(_) => Some(HookFailure::Final),
         },
         ("grok" | "kimi" | "pi" | "omp" | "amp", "stopfailure") => Some(HookFailure::Final),
@@ -150,6 +157,11 @@ pub(crate) fn observe_agent_turn(
         {
             return Ok(());
         }
+        if failure == Some(HookFailure::Refused)
+            && crate::accounts::refused_request::recovery_will_handle(&repository, session)
+        {
+            return Ok(());
+        }
         crate::accounts::api_errors::announce_failed_turn(state, &repository, project, session_id)
     });
     if let Err(error) = outcome {
@@ -184,7 +196,12 @@ pub(crate) fn observe_program_error(state: &AppState, result: &Value) {
                 return Ok(false);
             }
             route => {
-                let row = record_failed_row(&repository, session, attention_event_id)?;
+                let row = record_failed_row(
+                    &repository,
+                    session,
+                    attention_event_id,
+                    NOTIFICATION_FEED_FAILED_BODY,
+                )?;
                 announce_failed_row(state, &repository, session, &row, route);
             }
         }
@@ -229,6 +246,10 @@ pub(crate) fn store_failure_notice(
         .and_then(|recovery| recovery.get("trigger"))
         .and_then(Value::as_str)
         == Some("accountDisabled");
+    let body = runtime
+        .get("accountRecovery")
+        .and_then(crate::accounts::refused_request::failed_body)
+        .unwrap_or(NOTIFICATION_FEED_FAILED_BODY);
     let route = if crate::autopilot::never_asks(session) {
         WorkerFailure::NoRow
     } else {
@@ -246,7 +267,7 @@ pub(crate) fn store_failure_notice(
             let written = (if route == WorkerFailure::NoRow {
                 Ok(None)
             } else {
-                record_failed_row(repository, session, None).map(Some)
+                record_failed_row(repository, session, None, body).map(Some)
             })
             .and_then(|row| {
                 committed_row = row;
@@ -368,6 +389,7 @@ fn record_failed_row(
     repository: &DomainRepository<'_>,
     session: &Value,
     attention_event_id: Option<String>,
+    body: &str,
 ) -> Result<Value, DomainStateError> {
     let text = |key: &str| {
         session
@@ -386,7 +408,7 @@ fn record_failed_row(
             kind: NOTIFICATION_FEED_KIND_FAILED,
             title,
             subtitle,
-            body: NOTIFICATION_FEED_FAILED_BODY.to_string(),
+            body: body.to_string(),
             agent_name: notification_agent_icon(session),
             attention_event_id,
         },

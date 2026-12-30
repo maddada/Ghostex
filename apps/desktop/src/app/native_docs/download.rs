@@ -196,6 +196,7 @@ fn toast(
                 chat: WeakEntity::new_invalid(),
                 command: json!({ "filesDownload": id }),
                 label: Some(label.to_string()),
+                clock: Default::default(),
                 run: Some(run),
             }))
         }),

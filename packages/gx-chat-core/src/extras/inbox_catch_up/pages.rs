@@ -134,6 +134,7 @@ pub(in crate::extras) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<Va
         "detail": sent.title,
         "undoLabel": "Undo",
         "remainingMs": sent.until_ms - now_ms,
+        "endsOnTime": true,
         "command": { "type": "inboxCatchUp", "op": "undoPage", "page": sent.page },
     }))
 }

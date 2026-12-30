@@ -1,5 +1,13 @@
-use super::{appearance::ChatAppearance, state::NativeChatView};
+use super::{
+    account_bar::{
+        ACCOUNT_BUTTON_PADDING, ACCOUNT_BUTTON_WIDTH, account_mark, has_account_button,
+        has_account_room,
+    },
+    appearance::ChatAppearance,
+    state::NativeChatView,
+};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::LETTERED_MARK_SIZE;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -95,9 +103,8 @@ fn pill(
         .map(str::to_owned);
     let sign_in_note = values["accountSignInNote"]
         .as_str()
-        .filter(|_| kind == "model" && !loading)
+        .filter(|_| kind == "model" && !loading && !has_account_button(values))
         .map(str::to_owned);
-    let signed_out = sign_in_note.is_some();
     let name_fits = Rc::new(Cell::new(false));
     let suffix_fits = Rc::new(Cell::new(false));
     let name_box = name_fits.clone();
@@ -118,7 +125,7 @@ fn pill(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(4.0 * scale))
+        .gap(px(PILL_GAP * scale))
         .rounded_full()
         // React's ghost Button carried `aria-expanded:bg-muted`, so an open menu keeps its pill lit.
         .when(open, |item| item.bg(appearance.border))
@@ -147,71 +154,23 @@ fn pill(
                 None => cx.new(|_| gpui::Empty).into(),
             }
         });
+    // The account button before the pill carries the logo, when there is one.
     if kind == "model"
-        && let Some(icon) = values["agentIcon"].as_str()
+        && !has_account_button(values)
+        && let Some(mark) = account_mark(values, "chat-model-picker", appearance)
     {
-        let color = agent_accent(icon, appearance);
-        let indicator = values["accountIndicator"]
-            .as_str()
-            .filter(|value| !value.is_empty());
-        let logo = svg()
-            .path(format!("agent-icons/{icon}.svg"))
-            .text_color(gpui::rgb(color));
-        // CDXC:AgentProviders 2026-12-24 DECISION:
-        // User: "we moved the number/letters outside of the icon and it's not nice. same in the bottom of sidebar".
-        // Once the session is bound to an account, its letters sit on the pill's logo: the logo
-        // grows to 19.2px and dims to 0.3, the letters are centred on it in the account monospace,
-        // semibold, muted except on Codex. A session without a bound account keeps the plain 14px
-        // logo. Supersedes the letters beside the logo of 2026-12-23 (Q2389 A). The phone's
-        // OptionPills.tsx draws the same.
-        // CDXC:AgentProviders 2026-11-21 DECISION:
-        // User: an account with an issue gets "a small dot top right of the account's icon" instead of
-        // its name turning yellow. It stays here after the calmer accounts list took it off the
-        // sidebar's tiles (2026-12-23): here it means sending won't work. A session bound to an account that needs signing in on its
-        // computer (Q4198 A; the tooltip says where) keeps the letters' usual colour and the mark
-        // wears the Space tile's 4pt dot (native_sidebar/status.rs `corner_dot`) in Settings >
-        // Accounts' Needs sign-in amber.
-        let issue_dot = || {
-            signed_out.then(|| {
-                crate::app::native_sidebar::status::corner_dot(
-                    gpui::Hsla::from(gpui::rgb(if appearance.light {
-                        0xb45309
-                    } else {
-                        0xfcd34d
-                    })),
-                    scale,
-                    appearance.composer_background,
-                    Some((
-                        appearance.composer_background.blend(appearance.border),
-                        format!("chat-{kind}-picker").into(),
-                    )),
-                )
-            })
-        };
-        item = item.child(match indicator {
-            Some(indicator) => crate::app::window::native_modal_kit::lettered_mark(
-                logo.size_full(),
-                indicator.to_owned(),
-                if icon == "codex" {
-                    gpui::Hsla::from(gpui::rgb(if appearance.light {
-                        0x285b8c
-                    } else {
-                        0x7db8fb
-                    }))
-                } else {
-                    appearance.muted
-                },
-                crate::app::native_chat::fonts::CHAT_MONO,
-                scale,
-            )
-            .mr(px(2.0 * scale))
-            .children(issue_dot()),
-            None => div()
-                .relative()
+        // In the account button's room the logo and the name already stand where the button puts
+        // them (`LOGO_TO_NAME`), so its arrival moves nothing.
+        item = item.child(if has_account_room(values) {
+            div()
+                .w(px(LETTERED_MARK_SIZE * scale))
+                .mr(px((LOGO_TO_NAME - PILL_GAP) * scale))
+                .flex()
                 .flex_shrink_0()
-                .mr(px(2.0 * scale))
-                .child(logo.size(px(14.0 * scale)))
-                .children(issue_dot()),
+                .justify_center()
+                .child(mark)
+        } else {
+            mark.mr(px(2.0 * scale))
         });
     }
     item = item
@@ -346,8 +305,13 @@ impl NativeChatView {
             } else {
                 text_width(label) + suffix
             };
-            let agent = if kind == "model" && values["agentIcon"].is_string() {
-                if values["accountIndicator"]
+            let agent = if kind == "model"
+                && values["agentIcon"].is_string()
+                && !has_account_button(values)
+            {
+                if has_account_room(values) {
+                    LETTERED_MARK_SIZE + LOGO_TO_NAME
+                } else if values["accountIndicator"]
                     .as_str()
                     .is_some_and(|v| !v.is_empty())
                 {
@@ -373,6 +337,9 @@ impl NativeChatView {
             return 0.0;
         }
         let mut width = measure("model");
+        if has_account_button(values) {
+            width += (ACCOUNT_BUTTON_WIDTH + ROW_GAP) * scale;
+        }
         if let Some(name) = values["agentChip"]["name"].as_str() {
             width += text_width(name)
                 + (AGENT_CHIP_PADDING * 2.0 + AGENT_TILE + AGENT_CHIP_GAP + 2.0) * scale;
@@ -391,6 +358,8 @@ impl NativeChatView {
     fn first_pill_padding(&self, values: &Value) -> f32 {
         if values["agentChip"]["name"].as_str().is_some() {
             AGENT_CHIP_PADDING
+        } else if has_account_button(values) {
+            ACCOUNT_BUTTON_PADDING
         } else if values["showModel"] == true {
             PILL_PADDING
         } else if values["showOptions"] == true
@@ -420,7 +389,7 @@ impl NativeChatView {
             .ml(px(-self.option_pills_lead_in(values) * appearance.scale))
             .overflow_hidden()
             .items_center()
-            .gap(px(2.0 * appearance.scale))
+            .gap(px(ROW_GAP * appearance.scale))
             .text_size(px(13.0 * appearance.scale))
             .text_color(appearance.primary)
             .when_some(values["agentChip"]["name"].as_str(), |item, name| {
@@ -430,6 +399,7 @@ impl NativeChatView {
                     appearance,
                 ))
             })
+            .children(self.render_account_button(values, appearance, cx))
             .when(values["showModel"] == true, |item| {
                 item.child(pill(
                     "model",
@@ -483,6 +453,11 @@ pub(super) fn agent_accent(icon: &str, appearance: &ChatAppearance) -> u32 {
 const AGENT_CHIP_PADDING: f32 = 8.0;
 /// A pill's inner padding either side of its label.
 const PILL_PADDING: f32 = 10.0;
+/// Between a pill's parts, and between the pills.
+const PILL_GAP: f32 = 4.0;
+const ROW_GAP: f32 = 2.0;
+/// From the logo to the model's name when the logo has the account button's room.
+const LOGO_TO_NAME: f32 = ACCOUNT_BUTTON_PADDING + ROW_GAP + PILL_PADDING;
 const AGENT_TILE: f32 = 14.0;
 const AGENT_CHIP_GAP: f32 = 4.0;
 

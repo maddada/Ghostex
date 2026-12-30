@@ -322,8 +322,8 @@ fn canonical_worktree_top(raw: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if let Ok(proj) = project::of_folder(trimmed) {
-        let top = std::fs::canonicalize(&proj.worktree).unwrap_or(proj.worktree);
+    if let Ok(worktree) = project::worktree_of_folder(trimmed) {
+        let top = std::fs::canonicalize(&worktree).unwrap_or(worktree);
         return Some(
             top.to_string_lossy()
                 .trim_end_matches(['/', '\\'])
@@ -337,6 +337,27 @@ fn canonical_worktree_top(raw: &str) -> Option<String> {
     (!norm.is_empty()).then_some(norm)
 }
 
+/// The [`canonical_worktree_top`] of each folder that one notice looks at.
+///
+/// CDXC:Coordinators 2026-12-30 WHY:
+/// Each lookup is several git processes, and every run that ended looked up the folder of every
+/// thread of every open work item, mostly the same few folders: up to 16,000 git processes a minute
+/// on a computer with many coordinators, bursts of seconds each. A notice asks once per folder, and
+/// only for the items whose answer depends on it.
+#[derive(Default)]
+struct WorktreeTops(HashMap<String, Option<String>>);
+
+impl WorktreeTops {
+    fn of(&mut self, raw: &str) -> Option<String> {
+        if let Some(known) = self.0.get(raw) {
+            return known.clone();
+        }
+        let top = canonical_worktree_top(raw);
+        self.0.insert(raw.to_string(), top.clone());
+        top
+    }
+}
+
 /// Returns `(canonical_worktree_top, recorded_worktree)` for a local thread.
 ///
 /// `recorded_worktree` is `true` only when Ghostex recorded a worktree marker for the session
@@ -348,6 +369,7 @@ fn thread_worktree_info(
     repo: &crate::domain::DomainRepository,
     thread_rows: &[serde_json::Value],
     wt: &crate::coordinators::WorkThread,
+    tops: &mut WorktreeTops,
 ) -> Option<(String, bool)> {
     if !wt.server_id.is_empty() {
         return None;
@@ -358,10 +380,10 @@ fn thread_worktree_info(
         .flatten()
     {
         if let Some(marker) = crate::worktree_sessions::read_worktree_session_marker(&session) {
-            return canonical_worktree_top(&marker.path).map(|path| (path, true));
+            return tops.of(&marker.path).map(|path| (path, true));
         }
         let cwd = session.get("cwd").and_then(|v| v.as_str())?;
-        return canonical_worktree_top(cwd).map(|path| (path, false));
+        return tops.of(cwd).map(|path| (path, false));
     }
     thread_rows.iter().find_map(|row| {
         if row["projectId"].as_str() == Some(wt.project_id.as_str())
@@ -373,7 +395,7 @@ fn thread_worktree_info(
                 .get("branch")
                 .and_then(|v| v.as_str())
                 .is_some_and(|b| !b.trim().is_empty());
-            canonical_worktree_top(raw).map(|path| (path, recorded))
+            tops.of(raw).map(|path| (path, recorded))
         } else {
             None
         }
@@ -411,7 +433,7 @@ fn notify_coordinators_cloud_run_ended_in_db(
     } else {
         "ended".to_string()
     };
-    let run_wt_top = canonical_worktree_top(&run.worktree);
+    let mut tops = WorktreeTops::default();
     let repo = crate::domain::DomainRepository::new(db, "");
     let mut woke_any = false;
     let mut explicit_projects: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -420,13 +442,17 @@ fn notify_coordinators_cloud_run_ended_in_db(
             continue;
         };
         let thread_rows = thread_rows_for(&coord_key);
-        let project_matches_run = repo
-            .get_project(&coord_key.0)
-            .ok()
-            .flatten()
-            .and_then(|p| p.get("path").and_then(|v| v.as_str()).map(str::to_string))
-            .and_then(|path| project::of_folder(&path).ok())
-            .is_some_and(|proj| !run.project_key.is_empty() && proj.key == run.project_key);
+        let project_match = std::cell::OnceCell::new();
+        let project_matches_run = || {
+            *project_match.get_or_init(|| {
+                repo.get_project(&coord_key.0)
+                    .ok()
+                    .flatten()
+                    .and_then(|p| p.get("path").and_then(|v| v.as_str()).map(str::to_string))
+                    .and_then(|path| project::of_folder(&path).ok())
+                    .is_some_and(|proj| !run.project_key.is_empty() && proj.key == run.project_key)
+            })
+        };
         let mut matched_items: Vec<String> = Vec::new();
         for item in &items {
             if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished"
@@ -438,33 +464,35 @@ fn notify_coordinators_cloud_run_ended_in_db(
                     && crate::coordinators::parse_targeted_external_wait(&w.on)
                         .is_some_and(|(kind, tid, _)| kind == "cloud" && tid == run.id)
             });
+            let has_open_bare_cloud_wait = item.waits.iter().any(|w| {
+                w.over.is_empty() && crate::coordinators::wait_event(&w.on) == Some("cloud")
+            });
             let mut item_has_recorded_worktree = false;
             let mut worktree_match = false;
-            for wt in &item.threads {
+            // Where the threads work only matters to a bare wait and to a run that failed.
+            let asks_where = has_open_bare_cloud_wait || failed;
+            for wt in item.threads.iter().filter(|_| asks_where) {
                 if !wt.server_id.is_empty() {
                     item_has_recorded_worktree = true;
                     continue;
                 }
                 if let Some((wt_top, recorded_worktree)) =
-                    thread_worktree_info(&repo, &thread_rows, wt)
+                    thread_worktree_info(&repo, &thread_rows, wt, &mut tops)
                 {
                     if recorded_worktree {
                         item_has_recorded_worktree = true;
                     }
-                    if run_wt_top.as_deref() == Some(wt_top.as_str()) {
+                    if tops.of(&run.worktree).as_deref() == Some(wt_top.as_str()) {
                         worktree_match = true;
                     }
                 }
             }
-            let has_open_bare_cloud_wait = item.waits.iter().any(|w| {
-                w.over.is_empty() && crate::coordinators::wait_event(&w.on) == Some("cloud")
-            });
             // Match bare `--on cloud` by the item's own worktree; fall back to the project when
             // none of the item's threads has a Ghostex-recorded worktree marker (so plain-cwd
             // threads that create their own worktree still wake, while dedicated worktree threads
             // stay isolated from unrelated runs).
             let bare_cloud_wait = has_open_bare_cloud_wait
-                && (worktree_match || (!item_has_recorded_worktree && project_matches_run));
+                && (worktree_match || (!item_has_recorded_worktree && project_matches_run()));
             if explicit_id_wait || bare_cloud_wait {
                 let _ = crate::coordinators::settle_cloud_wait_on_item(
                     db,
@@ -1145,6 +1173,17 @@ mod cloud_wait_tests {
         );
         let wt_b_sub = wt_b.join("packages").join("sub");
         std::fs::create_dir_all(&wt_b_sub).unwrap();
+
+        // One notice asks git about a folder once: the answer stands though git could not give it
+        // a second time.
+        let mut tops = WorktreeTops::default();
+        let sub = wt_b_sub.to_string_lossy();
+        let first = tops.of(&sub);
+        assert_eq!(first, canonical_worktree_top(wt_b.to_str().unwrap()));
+        std::fs::rename(wt_b.join(".git"), wt_b.join(".git-away")).unwrap();
+        assert_eq!(tops.of(&sub), first);
+        assert_ne!(canonical_worktree_top(&sub), first);
+        std::fs::rename(wt_b.join(".git-away"), wt_b.join(".git")).unwrap();
 
         let proj = project::of_folder(main_repo.to_str().unwrap()).expect("project info");
         let mut db = rusqlite::Connection::open_in_memory().unwrap();

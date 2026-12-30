@@ -58,6 +58,7 @@ pub fn is_job_reminder_text(text: &str) -> bool {
 /// Whether a prompt is one of the reminders Ghostex sends a thread by itself.
 pub fn is_reminder_text(text: &str) -> bool {
     is_job_reminder_text(text)
+        || super::is_ask_for_a_word(text)
         || text.trim_start().starts_with(IDLE_CARRY_ON_MESSAGE)
         || text.trim_start().starts_with(REMOTE_CARRY_ON_MESSAGE)
         || super::stall::is_stall_nudge_text(text)

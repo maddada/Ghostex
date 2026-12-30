@@ -267,6 +267,8 @@ pub(super) fn to_cli_session(
         "coordinatorSessionId",
         &[p("coordinatorSessionId")],
     );
+    // That coordinator only stands in for the worker's own, closed one (coordinators/left_workers.rs).
+    insert_js(&mut map, "coordinatorStandsIn", &[p("coordinatorStandsIn")]);
     insert_js(
         &mut map,
         "coordinatorThreadState",

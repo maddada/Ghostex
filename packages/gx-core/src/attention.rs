@@ -429,14 +429,18 @@ pub(crate) fn acknowledge(
     complete(tracker, store, key, entered, now_ms, output);
 }
 
-/// The session `session` nests under: a thread's coordinator, or the session that opened a
+/// The session `session` belongs to: a thread's own coordinator, or the session that opened a
 /// subworker. A session merely linked to a lead keeps its own row and dot, so it has none here.
 fn parent_ids(session: &PresentationSession) -> (Option<&str>, Option<&str>) {
     let coordinator = (
         session.coordinator_project_id.as_deref(),
         session.coordinator_session_id.as_deref(),
     );
-    if coordinator.1.is_some() || !session.is_subworker {
+    // One that only stands in does not answer for the worker's finished turn.
+    if session.coordinator_stands_in && !session.is_subworker {
+        return (None, None);
+    }
+    if !session.coordinator_stands_in && coordinator.1.is_some() || !session.is_subworker {
         return coordinator;
     }
     (

@@ -98,6 +98,10 @@ pub trait RestoreDbAccess {
         &self,
         f: impl FnOnce(&DomainRepository<'_>, &Connection) -> Result<R, DomainStateError>,
     ) -> Result<R, DomainStateError>;
+
+    /// Called when everything of the closed session has moved to `restored`, whose row clients got
+    /// before that: without its coordinator, crown or work.
+    fn carried(&self, _restored: &crate::coordinators::SessionKey) {}
 }
 
 struct BorrowedRestoreDb<'a> {
@@ -248,6 +252,13 @@ pub fn restore_previous_session_with_db(
                 &(restored_project.clone(), restored_id.clone()),
             )?;
         } else {
+            // What its threads sent to the Inbox stands in its own transcript, as its secret lines do.
+            crate::inbox_deliveries::carry_to_restored_session(
+                db,
+                &old,
+                &(restored_project.clone(), restored_id.clone()),
+            )
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
             // The chat's own secret lines come along all the same.
             crate::secret_requests::carry_lines_to_restored_session(
                 db,
@@ -341,6 +352,7 @@ pub fn restore_previous_session_with_db(
         return Err(error.clone());
     }
     let keeps_work = carry_result.unwrap_or(false);
+    db_access.carried(&(restored_project.clone(), restored_id.clone()));
     // A failure here leaves an extra history row and changes nothing else.
     let _ = call(
         "/api/removeSession",

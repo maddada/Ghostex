@@ -228,10 +228,11 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
 /// The queue as the renderer draws it: the daemon's rows, minus the ones an optimistic echo
 /// already stands for, each with the single line its row shows.
 pub fn queue(state: &ChatState) -> Queue {
-    let capabilities = queue_capabilities(
+    let mut capabilities = queue_capabilities(
         state.session.queue_prompts.is_some(),
         &state.composer.transport,
     );
+    capabilities.can_stash = capabilities.can_queue && state.session.queue_paused;
     let mut prompts: Vec<QueuedPrompt> = state
         .session
         .queue_prompts
@@ -384,7 +385,7 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
                 text
             };
             let (images, pictures_label) = queue_row_pictures(&submission.image_paths);
-            Some(QueuedPrompt {
+            let mut row = QueuedPrompt {
                 id: format!("{QUEUEING_PROMPT_ID_PREFIX}{key}"),
                 key,
                 images,
@@ -396,7 +397,15 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
                 // Without a name no press could find it again.
                 busy: name.is_none(),
                 ..Default::default()
-            })
+            };
+            if submission.start_paused && name.is_none() {
+                row.paused = Tri::Value(true);
+                row.wait_label =
+                    Tri::Value(crate::composer::queue_press::PAUSED_WAIT_LABEL.to_string());
+                row.wait_reason =
+                    Tri::Value(crate::composer::queue_press::PAUSED_WAIT_REASON.to_string());
+            }
+            Some(row)
         })
         .collect()
 }

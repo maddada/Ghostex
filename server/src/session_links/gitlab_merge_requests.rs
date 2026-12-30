@@ -258,6 +258,8 @@ pub(crate) fn parse_gitlab_merge_request(
         head_sha: text("sha"),
         reviewers: usernames(value.get("reviewers")),
         assignees: usernames(value.get("assignees")),
+        viewer_can_merge: None,
+        head_commit: None,
         people: PullRequestPeople {
             author: value
                 .pointer("/author/username")

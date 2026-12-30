@@ -13,9 +13,15 @@ const ENDPOINT: &str = "/api/coordinatorControlPanel";
 fn request(row: &Value, op: &str, parsed: &ParsedArgs) -> Value {
     json!({"projectId":row["projectId"],"sessionId":row["sessionId"],"op":op,"item":flag_text(&parsed.flags,"item"),"newThread":parsed.flags.truthy("newThread"),"revision":flag_text(&parsed.flags,"revision"),"rule":flag_text(&parsed.flags,"rule"),"computer":flag_text(&parsed.flags,"computer"),"light":parsed.flags.truthy("light"),"releaseInstall":parsed.flags.truthy("installRelease")})
 }
-pub(super) fn panel(parsed: &ParsedArgs) -> CliResult<()> {
-    let (row, flags) = target_coordinator(parsed)?;
+pub(super) fn panel(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     let op = parsed.rest.first().map(String::as_str).unwrap_or("show");
+    if op != "resolve" {
+        crate::ghostex_cli::computers::refuse_other_computer(
+            raw_args,
+            &format!("ghostex coordinator panel {op}"),
+        )?;
+    }
+    let (row, flags) = target_coordinator(parsed)?;
     if !matches!(
         op,
         "show" | "set" | "undo" | "changes" | "resolve" | "propose"

@@ -874,29 +874,6 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
-        if visible("coordinatorBoardView") {
-            let options = catalog.options(module::SETTINGS, "COORDINATOR_BOARD_VIEW_OPTIONS");
-            let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-            let value = values.choice("coordinatorBoardView", &allowed);
-            rows.push(segmented_field(
-                p,
-                "coordinatorBoardView",
-                RowSpec::new("Coordinator board opens as")
-                    .description("What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.")
-                    .keyed(&values, "coordinatorBoardView"),
-                Some(reset_key::<Self>("coordinatorBoardView")),
-                &options,
-                Some(&value),
-                None,
-                |page: &mut Self, next, _window, cx| {
-                    let store = page.store.clone();
-                    store.update(cx, |store, cx| {
-                        store.update_setting("coordinatorBoardView", json!(next), cx)
-                    });
-                },
-                cx,
-            ));
-        }
         settings_section(p, "Playbook", None, None, rows)
             .map(|section| PageBlock::section("playbook", section))
     }

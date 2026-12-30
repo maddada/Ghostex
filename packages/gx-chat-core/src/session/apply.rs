@@ -104,6 +104,7 @@ pub fn apply_state_frame(
     if let Some(lines) = frame.state.secret_lines.clone() {
         state.session.secret_lines = Some(lines);
     }
+    take_inbox_deliveries(state, frame.state.inbox_deliveries.as_ref());
     if let Some(modes) = frame.state.unavailable_modes.clone() {
         state.session.unavailable_modes = modes;
     }
@@ -118,6 +119,9 @@ pub fn apply_state_frame(
     }
     if let Some(pills) = frame.state.quote_pills {
         state.session.quote_pills = pills;
+    }
+    if let Some(paused) = frame.state.queue_paused {
+        state.session.queue_paused = paused;
     }
     if let Some(queued) = frame.state.switch_to_native_queued {
         state.session.switch_to_native_queued = queued;
@@ -303,6 +307,7 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
             // until the next frame. Another agent leaves it unknown until gxserver says.
             session.non_cli_mode = None;
             session.quote_pills = false;
+            session.queue_paused = false;
             session.switch_to_native_queued = false;
             session.switch_to_native_wait = None;
             *session.later_question_ids = Vec::new();
@@ -909,6 +914,7 @@ pub fn apply_authoritative(
     if let Some(lines) = result.state.secret_lines.clone() {
         state.session.secret_lines = Some(lines);
     }
+    take_inbox_deliveries(state, result.state.inbox_deliveries.as_ref());
     if let Some(modes) = result.state.unavailable_modes.clone() {
         state.session.unavailable_modes = modes;
     }
@@ -923,6 +929,9 @@ pub fn apply_authoritative(
     }
     if let Some(pills) = result.state.quote_pills {
         state.session.quote_pills = pills;
+    }
+    if let Some(paused) = result.state.queue_paused {
+        state.session.queue_paused = paused;
     }
     if let Some(queued) = result.state.switch_to_native_queued {
         state.session.switch_to_native_queued = queued;
@@ -1073,6 +1082,18 @@ pub fn apply_authoritative(
             state.messages.load_earlier_request = None;
             state.messages.boundary_attempt = None;
             state.messages.loading_earlier = false;
+        }
+    }
+}
+
+/// The deliveries are shared with every composition, so an unchanged list keeps its pointer.
+fn take_inbox_deliveries(
+    state: &mut ChatState,
+    deliveries: Option<&Vec<ghostex_gx_protocol::InboxDelivery>>,
+) {
+    if let Some(deliveries) = deliveries {
+        if *state.session.inbox_deliveries != *deliveries {
+            state.session.inbox_deliveries = std::sync::Arc::new(deliveries.clone());
         }
     }
 }

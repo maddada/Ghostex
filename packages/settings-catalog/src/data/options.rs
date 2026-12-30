@@ -879,10 +879,6 @@ pub const WORKER_NOTIFICATIONS_OPTIONS: &[Opt] = &[
     opt("Sound", "sound"),
 ];
 
-/// What a coordinator chat's Work pill opens (`coordinatorBoardView`), in the Settings control's order.
-pub const COORDINATOR_BOARD_VIEW_OPTIONS: &[Opt] =
-    &[opt("Side list", "list"), opt("Columns", "columns")];
-
 /// Message layout (`chatMessageLayout`), in the Settings control's order.
 pub const CHAT_MESSAGE_LAYOUT_OPTIONS: &[Opt] =
     &[opt("Default", "default"), opt("Left aligned", "left")];
