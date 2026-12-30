@@ -532,6 +532,7 @@ fn package_command(version: &str) -> Option<String> {
 pub(crate) fn linux_package_command(version: &str, arch: &str, root: &Path) -> Option<String> {
     parse_plain_version(version)?;
     let download = format!("{RELEASES_URL}/download/v{version}");
+    let restart = "/opt/ghostex/gxserver/bin/ghostex app-update restart";
     if root.join("var/lib/dpkg/info/ghostex.list").is_file() {
         let arch = match arch {
             "x86_64" => "amd64",
@@ -540,18 +541,22 @@ pub(crate) fn linux_package_command(version: &str, arch: &str, root: &Path) -> O
         };
         let file = format!("ghostex_{version}_{arch}.deb");
         return Some(format!(
-            "curl -fLo /tmp/{file} {download}/{file} && sudo apt install --allow-downgrades -y /tmp/{file}"
+            "cd \"$(mktemp -d)\" && curl -fLO {download}/{file} && sudo apt install --allow-downgrades -y ./{file} && {restart}"
         ));
     }
-    let rpm = format!("{download}/ghostex-{version}-1.{arch}.rpm");
     if !matches!(arch, "x86_64" | "aarch64") {
         return None;
     }
+    let file = format!("ghostex-{version}-1.{arch}.rpm");
     if root.join("usr/bin/dnf").exists() {
-        return Some(format!("sudo dnf downgrade -y {rpm}"));
+        return Some(format!(
+            "cd \"$(mktemp -d)\" && curl -fLO {download}/{file} && sudo dnf downgrade -y ./{file} && {restart}"
+        ));
     }
     if root.join("usr/bin/zypper").exists() {
-        return Some(format!("sudo zypper install -y --oldpackage {rpm}"));
+        return Some(format!(
+            "cd \"$(mktemp -d)\" && curl -fLO {download}/{file} && sudo zypper --non-interactive install --oldpackage --allow-unsigned-rpm ./{file} && {restart}"
+        ));
     }
     None
 }
