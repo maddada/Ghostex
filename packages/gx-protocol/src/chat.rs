@@ -743,10 +743,9 @@ pub struct ChatSideState {
     pub resource_index: Option<crate::shared::Shared<Vec<Value>>>,
 }
 
-/// Settings > Chat > Advanced's three Quiet View switches as a chat read carries them
-/// (gx-chat-core `transcript/quiet_view.rs`): Coordinators open in Quiet View
-/// (`chatQuietViewCoordinators`), Other chats open in Quiet View (`chatQuietViewChats`) and Expand
-/// the last turn (`chatQuietViewExpandLast`). An absent switch is its default.
+/// What a chat read says of the quiet lines (gx-chat-core `transcript/quiet_view.rs`): Expand the
+/// last turn (`chatQuietViewExpandLast`), and for a phone from before 2026-12-30, whose core still
+/// had a switch for them, that they are on (`coordinators`, `chats`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQuietViewSettings {
@@ -756,10 +755,6 @@ pub struct ChatQuietViewSettings {
     pub chats: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expand_last: Option<bool>,
-    /// Calm Quiet View (`chatQuietViewCalm`, Settings > Chat Transcript); absent from an older
-    /// computer, which is off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calm: Option<bool>,
 }
 
 /// One of a chat's view records as the session's computer keeps it: the value the user picked
