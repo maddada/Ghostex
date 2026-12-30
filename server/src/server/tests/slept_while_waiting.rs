@@ -132,8 +132,8 @@ async fn a_message_waits_in_a_chat_that_sleeps_for_a_downgrade() {
 }
 
 #[test]
-fn the_hold_of_a_downgrade_ends_by_itself_and_with_the_next_sleep() {
-    use crate::session_chat_queue_hold::{held, note_sleep};
+fn the_hold_of_a_downgrade_ends_by_itself_and_with_the_next_sleep_or_wake() {
+    use crate::session_chat_queue_hold::{end, held, note_sleep};
     let sleep = |params: Value| note_sleep(params.as_object().unwrap(), "P-hold", "G-hold");
     sleep(json!({ "holdQueueSeconds": 1 }));
     assert!(held("P-hold", "G-hold"));
@@ -143,5 +143,8 @@ fn the_hold_of_a_downgrade_ends_by_itself_and_with_the_next_sleep() {
     sleep(json!({ "holdQueueSeconds": 300 }));
     assert!(held("P-hold", "G-hold"));
     sleep(json!({}));
+    assert!(!held("P-hold", "G-hold"));
+    sleep(json!({ "holdQueueSeconds": 300 }));
+    end("P-hold", "G-hold");
     assert!(!held("P-hold", "G-hold"));
 }

@@ -1,7 +1,7 @@
 //! Chats whose waiting messages don't wake them for a while, although they sleep.
 //!
 //! CDXC:Downgrade 2026-12-30 WHY: going back to an older Ghostex puts running Native chats to sleep, because the older version can't take over their agents (`sleep_running_native_chats_best_effort` in apps/desktop/src/go_back/downgrade.rs). A message waiting in such a chat woke it again within a second (CDXC:SessionChat 2026-10-29 in session_chat_send_wake.rs), under the version about to go. So that sleep asks for a hold. It is in memory only and ends by itself: the older version wakes the chat and sends the message, and so does this one when the downgrade comes to nothing. Pausing the messages instead would have left them paused in both.
-//! Only a sleeping chat is held: once the user writes in it and it runs, its queue goes on.
+//! Whoever wakes the chat (writing in it, Send now, Retry) ends the hold, also when that wake fails: its message is then tried again as usual.
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -31,6 +31,12 @@ pub(crate) fn note_sleep(params: &Map<String, Value>, project_id: &str, session_
         0 => holds.remove(&key),
         _ => holds.insert(key, now + Duration::from_secs(seconds.min(LONGEST_SECONDS))),
     };
+}
+
+/// The chat is being woken.
+pub(crate) fn end(project_id: &str, session_id: &str) {
+    let mut holds = holds().lock().unwrap_or_else(|held| held.into_inner());
+    holds.remove(&(project_id.to_string(), session_id.to_string()));
 }
 
 pub(crate) fn held(project_id: &str, session_id: &str) -> bool {
