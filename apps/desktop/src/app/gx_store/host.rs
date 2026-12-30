@@ -249,6 +249,10 @@ pub(crate) struct GxStoreHost {
     /// Per-coordinator / per-computer caches, in-flight deduplication and active-modal handle for
     /// instant Goal & Instructions, Memory, Playbook, and Control panel opens (`coordinator_actions.rs`).
     pub(crate) coordinator_cache: super::coordinator_actions::CoordinatorModalCache,
+    /// The coordinator Move Coordinator… is about (`coordinator_move.rs`).
+    pub(crate) coordinator_move: Option<super::coordinator_move::CoordinatorMove>,
+    /// Moves that lost their connection half way (`coordinator_move_finish.rs`).
+    pub(super) coordinator_moves_left: super::coordinator_move_finish::MovesLeft,
     #[cfg(target_os = "windows")]
     pub(crate) terminal_title_settle:
         super::terminal_lifecycle::terminal_events::TerminalTitleSettle,

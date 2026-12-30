@@ -297,6 +297,11 @@ pub(crate) trait AsksFirst: Sized + 'static {
             .iter()
             .filter(|category| flag(category, "merged"))
             .collect();
+        // The main computer is known, but it hasn't said yet what it has for one of these.
+        let main_silent = main_known
+            && categories
+                .iter()
+                .any(|category| category["mainKnown"] == json!(false));
         let first = if !main_known {
             tr_args(
                 "Your other computers and phones will use {computer}'s settings for what syncs.",
@@ -304,7 +309,7 @@ pub(crate) trait AsksFirst: Sized + 'static {
             )
         } else {
             match count {
-                0 if !merged.is_empty() => String::new(),
+                0 if main_silent || !merged.is_empty() => String::new(),
                 0 => tr("Nothing changes on the computers Ghostex knows about.").into(),
                 1 => tr_args(
                     "1 setting on {computer} changes.",
@@ -357,6 +362,11 @@ pub(crate) trait AsksFirst: Sized + 'static {
         if !main_known {
             body.push(muted(tr_args(
                 "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.",
+                &[("computer", &main)],
+            ).to_string()));
+        } else if main_silent {
+            body.push(muted(tr_args(
+                "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.",
                 &[("computer", &main)],
             ).to_string()));
         } else if !unknown.is_empty() {

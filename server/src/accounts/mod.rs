@@ -68,6 +68,7 @@ pub(crate) mod queued_switch;
 pub(crate) mod quota_wait;
 pub(crate) mod recovery;
 mod recovery_conversation;
+pub(crate) mod replaced_login;
 pub(crate) mod reset_asks;
 mod reset_claim;
 mod reset_credits;

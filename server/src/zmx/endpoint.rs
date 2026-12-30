@@ -204,7 +204,10 @@ pub(crate) fn create_started_workspace_terminal(
             ),
         })
     };
-    if let Err(error) = run_zmx_start_command(&zmx_name, &zmx.executable_path, start_command) {
+    let new_terminal = || Ok(());
+    if let Err(error) =
+        run_zmx_start_command(&zmx_name, &zmx.executable_path, new_terminal, start_command)
+    {
         crate::telemetry::reliability_error_at(
             if cfg!(windows) {
                 "wmx_start_failed"
@@ -911,17 +914,22 @@ pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
 /// A live `ghostex acp-host` for `zmx_name` found in its lock or the process table (an unreadable
 /// table finds nothing).
 pub(super) fn native_host_process_found(zmx_name: &str) -> bool {
+    native_host_runs(zmx_name) == Some(true)
+}
+
+/// The same question where "can't tell" matters: `None` for an unreadable table.
+pub(super) fn native_host_runs(zmx_name: &str) -> Option<bool> {
     let mut parts = zmx_name.split('-');
     let (Some(server_id), Some(project_id), Some(session_id), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return false;
+        // No session's terminal has such a name.
+        return Some(false);
     };
     let paths = get_gxserver_paths(None);
-    matches!(
-        crate::acp::find_running_host_pid(&paths, server_id, project_id, session_id, zmx_name),
-        Ok(Some(_))
-    )
+    crate::acp::find_running_host_pid(&paths, server_id, project_id, session_id, zmx_name)
+        .ok()
+        .map(|found| found.is_some())
 }
 
 /// Whether the session named by `params` is a closed one.
