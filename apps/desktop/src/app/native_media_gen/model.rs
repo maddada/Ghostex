@@ -247,7 +247,7 @@ impl MediaGenPage {
         Self {
             app,
             focus: cx.focus_handle(),
-            main_name: "This computer".to_string(),
+            main_name: tr("this computer").to_string(),
             main_state: "here".to_string(),
             pause_message: None,
             today_spend_usd: 0.0,
