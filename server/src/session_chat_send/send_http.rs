@@ -630,6 +630,7 @@ async fn send_message_attempt(
         }
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    crate::session_chat_rewind::native::clear_late_failure(&target.project_id, &target.session_id);
     if (crate::acp::session_is_acp(&target.session)
         || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some())
         && !image_paths.is_empty()
@@ -956,6 +957,25 @@ async fn send_message_attempt(
                 &target,
                 &text,
                 reason,
+            )
+        }
+        Err(error)
+            if error.code == crate::accounts::continuation::NOT_READY
+                && crate::session_chat_options::cached_session_chat_terminal_notice(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                )
+                .is_some_and(|notice| notice.sign_in_error()) =>
+        {
+            crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some("accountRecovery"),
             )
         }
         Err(error) if crate::session_chat_send_wake::holds_until_agent_takes_input(&error) => {

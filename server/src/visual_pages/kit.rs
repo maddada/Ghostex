@@ -1,5 +1,8 @@
 //! The question kit every published page carries: an agent writes its questions as markup and the
 //! kit draws them the same way on every page.
+//! Whenever you change `KIT_STYLE` or `KIT_SCRIPT` (or any file included into them), bump
+//! `KIT_REV` in `server/src/visual_pages/builtin.rs` so computers relaying pages from an older
+//! connected computer upgrade them to your fix.
 //!
 //! ```html
 //! <gx-questions>
@@ -242,12 +245,12 @@ gx-page>gx-wide,gx-questions>gx-wide,html:not([data-gx-app])>body:not(:has(gx-pa
 .gx-options{display:grid;gap:14px;align-items:stretch;grid-template-columns:repeat(auto-fit,minmax(max(min(100%,var(--gx-option-min,250px)),calc(50% - 7px)),1fr))}
 gx-wide>.gx-options{width:100%}
 .gx-options>*{min-width:0;margin:0}
-.gx-options>[data-question][data-choice]{display:flex;flex-direction:column;gap:10px}
+.gx-options>[data-question][data-choice]:not([data-gx-solo]){display:flex;flex-direction:column;gap:10px}
 .gx-ribbon,.gx-rec{display:inline-flex;flex:none;align-items:center;gap:4px;font:500 12px/18px var(--font-sans);letter-spacing:0;text-transform:none;color:var(--gx-muted);white-space:nowrap}
 .gx-ribbon::before,.gx-rec::before{content:"\2605";font-size:10px;color:color-mix(in srgb,var(--gx-pick) 75%,transparent)}
 /* A card with no Pick button (`attachPick`, KIT_SCRIPT, gives the others a star) says Recommended on its first line; its neighbours in the row keep the same line empty, so every title starts at the same height. */
 .gx-ribbon{order:-1;align-self:flex-start;line-height:16px}
-.gx-options:has(>*>.gx-ribbon:not(.gx-starred))>[data-question][data-choice]:not(:has(>.gx-ribbon:not(.gx-starred)))::before{content:"";display:block;height:16px;order:-1}
+.gx-options:has(>*:not([data-gx-solo])>.gx-ribbon:not(.gx-starred))>[data-question][data-choice]:not([data-gx-solo]):not(:has(>.gx-ribbon:not(.gx-starred)))::before{content:"";display:block;height:16px;order:-1}
 .gx-chips{display:flex;flex-wrap:wrap;gap:6px}
 .gx-chip{display:inline-flex;flex:none;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--gx-line-strong);background:transparent;color:var(--gx-text);font-size:12px;line-height:1.5;white-space:nowrap}
 .gx-chip b,.gx-stat b{color:var(--gx-fg);font-weight:650}
@@ -256,10 +259,10 @@ gx-wide>.gx-options{width:100%}
 .gx-stat small{display:block;font-size:10px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:var(--gx-muted)}
 .gx-stat b{display:block;font-size:15px;line-height:1.35;text-wrap:balance;font-variant-numeric:tabular-nums}
 /* In an option card the numbers it is judged by are one quiet line under a hairline, not boxed tiles. */
-:is(.gx-options,[data-question][data-choice]) .gx-stats{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:auto;padding-top:9px;border-top:1px solid var(--gx-line)}
-:is(.gx-options,[data-question][data-choice]) .gx-stat{display:inline-flex;align-items:baseline;gap:5px;padding:0;border:0;border-radius:0;background:none}
-:is(.gx-options,[data-question][data-choice]) .gx-stat small{display:inline;font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none}
-:is(.gx-options,[data-question][data-choice]) .gx-stat b{display:inline;font-size:12.5px;line-height:1.5;font-weight:600}
+:is(.gx-options,[data-question][data-choice]:not([data-gx-solo])) .gx-stats{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:auto;padding-top:9px;border-top:1px solid var(--gx-line)}
+:is(.gx-options,[data-question][data-choice]:not([data-gx-solo])) .gx-stat{display:inline-flex;align-items:baseline;gap:5px;padding:0;border:0;border-radius:0;background:none}
+:is(.gx-options,[data-question][data-choice]:not([data-gx-solo])) .gx-stat small{display:inline;font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none}
+:is(.gx-options,[data-question][data-choice]:not([data-gx-solo])) .gx-stat b{display:inline;font-size:12.5px;line-height:1.5;font-weight:600}
 /* An option's trade-offs: one short line each, + for what it gains and − for what it costs. */
 .gx-pc{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:14px}
 .gx-pc>li{display:flex;gap:8px;margin:0}
@@ -936,8 +939,29 @@ document.addEventListener("keydown",function(e){if(e.key==="Escape")hideTip();},
 window.__ghostexTips={refresh:function(target){if(target&&target===tipFor)showTip(target);}};
 
 function labelText(node){var c=node.cloneNode(true);c.querySelectorAll("small").forEach(function(s){s.remove();});return c.textContent.replace(/\s+/g," ").trim();}
-/* The choices of a question that has mockups tied to it, in the order those mockups appear on the page, so the list below always reads like the variants above it. A mockup matches a choice by its value or label (a bare letter is only known once the choices are lettered, so it cannot rank); choices no mockup names keep their order after the matched ones. A single non-row card tied to one choice is ignored (bindOptions attaches no Pick button to it). */
-function inVariantOrder(els,key,tag){
+/* CDXC:LivePages 2026-12-30 DECISION:
+   User, seeing a star and "Picked" on a Merge-it page ("Again, I see a picker here, even though there's nothing to pick. It just says 'merge,' so why do you show me a picker on this one?"): a question that is only a yes/change verdict (Merge it?, Build it?, Seen, single-choice acknowledgement) never shows Pick, Picked, a star or an option frame at a picture, however the agent wrote the page (one picture, several pictures on the same choice, a tie on "change", or ties on both "approve" and "change"). Exactly one yes choice plus one or more no/change choices (or a single choice alone) counts as a verdict, so competing options like "Ship A / Ship B / Wait" or "Update the header / Change the footer" keep Pick buttons. */
+var LETTERED=/^(?:(?:option|variant|choice|design|idea|proposal)\s+)?([A-Za-z])(?:[.):]|\s+[\u2013\u2014-])(?:\s+|$)(.*)$/i;
+var VERDICT_YES=/^(?:(?:yes|yep|yeah|sure|ok|okay|lgtm|ready|seen|got\s+it|understood|noted|done|looks?\s+(?:good|right)|good\s+to\s+go|approve\w*|accept\w*|merge|ship|land|build|repair|fix|apply|go\s+ahead|proceed|continue|do\s+it|start\s+it|make\s+it|add\s+it|create\s+it|push\s+it|commit\s+it|open\s+it|send|publish|post|deploy|release|enable|turn\s+on|install|update|upgrade|run\s+it|delete\s+it|remove\s+it|close\s+it|reopen)(?:\b|$)|keep(?:\s+(?:it|this|them|the\s+(?:fix|change|changes|new\b)))?$)/i;
+var VERDICT_NO=/^(?:(?:no|nope|not\s+(?:yet|now|quite|ready|right|good)|wait|hold|pause|defer|later|skip|leave|keep\s+(?:(?:it|this)\s+)?as\s+is|keep\s+(?:the\s+)?(?:current|existing|today|old|previous|original)|do\s+nothing|do\s+not|don['\u2019]?t|cancel|stop|abort|decline|reject|revert|undo|roll\s*back|back\s+(?:it\s+)?out|changes|needs?\s+(?:changes?|work|fixes?)|(?:ask|request)\s+(?:for\s+)?changes?|something['\u2019]?s\s+off|discuss|check\s+first|test\s+first|try\s+first)(?:\b|$)|(?:change|edit|revise|tweak|adjust|redo)(?:\s+(?:it|this|something|anything|a\s+bit|a\s+few\s+things))?(?:\s+first)?$)/i;
+function plainChoice(label){var t=(label||"").replace(/\s+/g," ").trim(),m=t.match(LETTERED);return m&&m[2]?m[2].trim():t;}
+function isVerdictLabels(labels,multiple){
+  if(multiple||!labels.length||labels.length>4)return false;
+  if(labels.length===1)return true;
+  var yes=0,no=0;
+  for(var i=0;i<labels.length;i++){
+    var t=plainChoice(labels[i]);
+    if(!t)return false;
+    var y=VERDICT_YES.test(t),n=VERDICT_NO.test(t);
+    if(!y&&!n)return false;
+    if(n)no++;else yes++;
+  }
+  return yes===1&&no>=1;
+}
+function isVerdict(q){return isVerdictLabels(q.choices.map(function(c){return c.label;}),q.multiple);}
+/* The choices of a question that has mockups tied to it, in the order those mockups appear on the page, so the list below always reads like the variants above it. A mockup matches a choice by its value or label (a bare letter is only known once the choices are lettered, so it cannot rank); choices no mockup names keep their order after the matched ones. A single non-row card tied to one choice or any card tied to a verdict question is ignored (bindOptions attaches no Pick button to it). */
+function inVariantOrder(els,key,tag,multiple){
+  if(isVerdictLabels(els.map(labelText),multiple))return els;
   var wanted=[],rows=0,cards=[];
   Array.prototype.forEach.call(document.querySelectorAll("[data-question][data-choice],"+ROW_SEL),function(node){
     if(node.closest("gx-question"))return;
@@ -983,7 +1007,7 @@ function question(qe,index,used,changed){
   function answered(given){if(given)qe.classList.add("gx-answered");else qe.classList.add("gx-unanswered");}
   var choiceEls=[],desc=el("div","gx-q-desc");
   kids(qe).forEach(function(node){if(node.nodeName==="GX-CHOICE")choiceEls.push(node);else desc.append(node);});
-  choiceEls=inVariantOrder(choiceEls,key,(tag||"").trim());
+  choiceEls=inVariantOrder(choiceEls,key,(tag||"").trim(),multiple);
   qe.textContent="";qe.append(head);
   linkText(desc);if(desc.textContent.trim()||desc.querySelector("img,svg,canvas,table,select"))qe.append(desc);
   if(menus){
@@ -1104,8 +1128,8 @@ function attachPick(node,heading,c,q){
 /* A mockup tied to a choice (`data-question` + `data-choice`): a Pick button by its title that
    clicks that choice. It has no note box (User 2026-10-30).
    CDXC:LivePages 2026-12-29 DECISION:
-   User, on "Add Antigravity on connected computers" where one screenshot was tied to "Merge it" so only that picture showed a star and "Picked" ("there's no picks here, just merge it, but i see pick it i dont get it"): when only one of a question's choices has a tied drawing, attach no star and no Pick/Picked button so pages already sent look right too. */
-function bindOptions(questions,orphans){
+   User, on "Add Antigravity on connected computers" where one screenshot was tied to "Merge it" so only that picture showed a star and "Picked" ("there's no picks here, just merge it, but i see pick it i dont get it"): when only one of a question's choices has a tied drawing, or the question is only a yes/change verdict (Merge it?, Build it?, Seen), attach no star, no Pick/Picked button and no option card frame so pages already sent look right too, and report the needless ties in `badTies` so `ghostex visual check` tells agents not to write them. */
+function bindOptions(questions,orphans,badTies){
   var matched=[],byQ=[];
   cardNodes().forEach(function(node){
     var asked=(node.getAttribute("data-question")||"").trim(),wanted=(node.getAttribute("data-choice")||"").trim();
@@ -1121,10 +1145,14 @@ function bindOptions(questions,orphans){
     if(!entry){entry={q:q,choices:[]};byQ.push(entry);}
     if(entry.choices.indexOf(c)<0)entry.choices.push(c);
   });
-  var multi=byQ.filter(function(x){return x.choices.length>=2;}).map(function(x){return x.q;});
-  var found=[];
+  var multi=byQ.filter(function(x){return x.choices.length>=2&&!isVerdict(x.q);}).map(function(x){return x.q;});
+  var found=[],flagged=[];
   matched.forEach(function(m){
-    if(multi.indexOf(m.q)<0){m.node.setAttribute("data-gx-solo","");return;}
+    if(multi.indexOf(m.q)<0){
+      m.node.setAttribute("data-gx-solo","");
+      if(badTies&&flagged.indexOf(m.q)<0){flagged.push(m.q);badTies.push({question:m.q.key,tag:m.q.tag,title:m.q.title,verdict:isVerdict(m.q)});}
+      return;
+    }
     found.push(attachPick(m.node,cardHeading(m.node),m.c,m.q));
   });
   return found;
@@ -1133,28 +1161,38 @@ function bindOptions(questions,orphans){
    User, on a question page whose variants were not tied to its choices: "PLEASE for inline htmls we must show the pick button on the top right so i can pick one easily instead of having to pick below". An agent can forget `data-question` / `data-choice`, so the kit ties the variants itself when a question has none: a heading above the question (after the previous question, so only the mockups it asks about) that starts with a choice's letter ("A. Same layout") or reads as its label gets that choice's Pick button, exactly like a tied variant. A heading that already has a Pick, matches nothing or matches two choices (or a choice another heading also matches) stays untouched: a wrong Pick is worse than none. A question under mockups that still gets no Pick is listed in `window.__ghostexKit.untied`, which `ghostex show` and `ghostex visual check` (server/src/ghostex_cli/visual_page_check/) tell the author about.
    2026-11-15: "under mockups" means at least two mockup-sized blocks (160×80px or more, counted innermost) above the question, or a heading lettered like a choice. Any svg, logo or single card used to count, so list pages with icons got the warning and their authors worked around it (CSS-masked logos, questions moved into row cards). */
 /* CDXC:LivePages 2026-12-29 DECISION:
-   User ("Repair both cases", Q3565, #3208; and "Add Antigravity on connected computers"): `ghostex visual build` writes `data-plain` on plain `<gx-question>` choices it lettered itself so the one-picture `combined` rule leaves them alone; `data-gx-no-pick` on a figure or wrapper (such as before-and-after pairs or a report section's own pictures) keeps context pictures out of `inner`; and pictures of finished work above one verdict question about all of them ("Merge it?" / "Change something", Yes / No, "Repair it?" / "Leave it") pass without any Pick button. Real designs to choose between without a Pick button stay refused. */
-var LETTERED=/^(?:(?:option|variant|choice|design|idea|proposal)\s+)?([A-Za-z])(?:[.):]|\s+[\u2013\u2014-])(?:\s+|$)(.*)$/i;
+   User ("Repair both cases", Q3565, #3208; and "Add Antigravity on connected computers"): `ghostex visual build` writes `data-plain` on plain `<gx-question>` choices it lettered itself so the one-picture `combined` rule leaves them alone; `data-gx-no-pick` on a figure or wrapper (such as before-and-after pairs or a report section's own pictures) keeps context pictures out of `inner`; and pictures of finished work above one verdict question about all of them ("Merge it?" / "Change something", Yes / No, "Build it?", "Repair it?" / "Leave it", "Seen") pass without any Pick button. Real designs to choose between without a Pick button stay refused. */
 var MOCKUP_MIN_WIDTH=160,MOCKUP_MIN_HEIGHT=80;
 var MOCKUP="gx-wide,.gx-frame,.gx-figure,figure,img,svg,iframe,canvas,video,[class*=mock i],[class*=variant i],[class*=screen i],[class*=device i]";
 var NO_PICK="[data-gx-no-pick]";
-var VERDICT_YES=/^(?:(?:yes|yep|yeah|sure|ok|okay|lgtm|ready|looks?\s+good|good\s+to\s+go|approve\w*|accept\w*|merge|ship|land|repair|fix|apply|go\s+ahead|proceed|continue|do\s+it|send|publish|post|deploy|release|enable|turn\s+on|install|update|upgrade|run\s+it|delete\s+it|remove\s+it|close\s+it|reopen)(?:\b|$)|keep(?:\s+(?:it|this|them|the\s+(?:fix|change|changes|new\b)))?$)/i;
-var VERDICT_NO=/^(?:no|nope|not\s+(?:yet|now|quite|ready|right|good)|wait|hold|pause|defer|later|skip|leave|keep\s+(?:(?:it|this)\s+)?as\s+is|keep\s+(?:the\s+)?(?:current|existing|today|old|previous|original)|do\s+nothing|do\s+not|don['\u2019]?t|cancel|stop|abort|decline|reject|revert|undo|roll\s*back|back\s+(?:it\s+)?out|change|changes|needs?\s+(?:changes?|work|fixes?)|ask\s+for\s+changes|edit|revise|tweak|adjust|redo|discuss|check\s+first|test\s+first|try\s+first)(?:\b|$)/i;
-function plainChoice(label){var t=(label||"").replace(/\s+/g," ").trim(),m=t.match(LETTERED);return m&&m[2]?m[2].trim():t;}
-function isVerdict(q){
-  if(q.multiple||q.choices.length<2||q.choices.length>4)return false;
-  var yes=0,no=0;
-  for(var i=0;i<q.choices.length;i++){
-    var t=plainChoice(q.choices[i].label);
-    if(!t)return false;
-    var y=VERDICT_YES.test(t),n=VERDICT_NO.test(t);
-    if(!y&&!n)return false;
-    if(n)no++;else yes++;
-  }
-  return yes>=1&&no>=1;
-}
+var BA_BEFORE=/^(?:before|today|current|old|previously)(?:\b|$)/i;
+var BA_AFTER=/^(?:after|new|fixed|repaired|updated|now|with\s+the\s+(?:fix|repair|change))(?:\b|$)/i;
 function norm(text){return(text||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();}
-function byLetterAny(m,real){return !!m&&real.some(function(c){return c.letter===m[1].toLowerCase();});}
+function blockLabel(n,before,qe){
+  var fig=n.matches("figure,.gx-figure")?n:n.closest("figure,.gx-figure");
+  var cap=fig&&fig.querySelector("figcaption");
+  if(cap){var t=cap.textContent.replace(/\s+/g," ").trim();if(t)return t;}
+  var p=n;
+  while(p&&p!==document.body){
+    for(var s=p.previousElementSibling;s;s=s.previousElementSibling){
+      if(s===before||s===qe)return "";
+      if(/^H[2-6]$/.test(s.tagName))return s.textContent.replace(/\s+/g," ").trim();
+      if(s.matches(MOCKUP)||s.querySelector(MOCKUP))return "";
+    }
+    p=p.parentElement;
+  }
+  return "";
+}
+function isBeforeAfterPair(inner,before,qe,real){
+  if(inner.length!==2)return false;
+  var b=0,a=0;
+  for(var i=0;i<inner.length;i++){
+    var t=blockLabel(inner[i],before,qe),nt=norm(t);
+    if(!nt||real.some(function(c){return norm(c.label)===nt||norm(c.value)===nt;}))return false;
+    if(BA_BEFORE.test(t))b++;else if(BA_AFTER.test(t))a++;else return false;
+  }
+  return b===1&&a===1;
+}
 function autoTie(questions,explicit){
   var tied=explicit.map(function(o){return o.q;}),options=[],report={auto:[],untied:[]},prev=null;
   var heads=Array.prototype.filter.call(document.querySelectorAll("h2,h3,h4,h5,h6"),function(h){
@@ -1163,14 +1201,14 @@ function autoTie(questions,explicit){
   questions.forEach(function(q){
     var qe=q.el,before=prev;prev=qe;
     var real=q.choices;
-    if(!real.length||tied.indexOf(q)>=0)return;
+    if(!real.length||tied.indexOf(q)>=0||isVerdict(q))return;
     function above(n){return(!before||(before.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING))&&(qe.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_PRECEDING)&&!n.contains(qe);}
-    var hits=[],lettered=false;
+    var hits=[],letteredChoices=[];
     heads.filter(above).forEach(function(h){
       var text=(h.textContent||"").replace(/\s+/g," ").trim(),m=text.match(LETTERED),rest=norm(m?m[2]:text),letter=m?m[1].toLowerCase():"";
-      if(byLetterAny(m,real))lettered=true;
       var byLabel=rest?real.filter(function(c){return norm(c.label)===rest||norm(c.value)===rest;}):[];
       var byLetter=letter?real.filter(function(c){return c.letter===letter;}):[];
+      if(m&&byLetter.length&&letteredChoices.indexOf(byLetter[0])<0)letteredChoices.push(byLetter[0]);
       if(byLabel.length>1||(byLabel.length===1&&byLetter.length&&byLetter[0]!==byLabel[0]))return;
       var c=byLabel[0]||byLetter[0];
       if(c)hits.push({h:h,c:c,text:text});
@@ -1181,15 +1219,16 @@ function autoTie(questions,explicit){
       good.forEach(function(x){options.push(attachPick(x.h,x.h,x.c,q));report.auto.push({question:q.key,heading:x.text,choice:x.c.letter});});
       return;
     }
-    /* Variants to pick from: at least two mockup-sized blocks above the question (counted innermost, so a band holding two frames counts as two). An icon, a logo, one picture, context pictures marked `data-gx-no-pick` (such as before-and-after pairs), or pictures of finished work above one verdict question ("Merge it?", Yes/No, "Repair it?") are not choices between variants. */
+    /* Variants to pick from: at least two mockup-sized blocks above the question (counted innermost, so a band holding two frames counts as two). An icon, a logo, one picture, context pictures marked `data-gx-no-pick` (or an unmarked before-and-after pair), or pictures of finished work above one verdict question ("Merge it?", "Build it?", Yes/No, "Repair it?", "Seen") are not choices between variants. */
     var shown=Array.prototype.filter.call(document.querySelectorAll(MOCKUP),function(n){if(n.closest("gx-question,.gx-send,.gx-bar-panels,.gx-float,.gx-seg,.gx-theme-switch,#gx-tip,gx-pick,[data-pick]")||!above(n))return false;var r=n.getBoundingClientRect();return r.width>=MOCKUP_MIN_WIDTH&&r.height>=MOCKUP_MIN_HEIGHT;});
     var inner=shown.filter(function(n){return !shown.some(function(o){return o!==n&&n.contains(o);})&&!n.closest(NO_PICK)&&!(n.matches("gx-wide,.gx-figure,figure")&&n.querySelector(NO_PICK));});
     /* 2026-12-06 (Q641): choices lettered like variants ("A. Tabs", "Option B") under one combined picture are variants too, drawn together with no card to pick each from. Choices lettered only by `ghostex visual build` (`data-plain`) and verdict questions are not variants. */
     /* The kit runs before pictures load, so a picture still loading counts as one here (an `<img>` that is not complete has no size yet). */
     var pictures=inner.length||Array.prototype.filter.call(document.querySelectorAll("img"),function(n){return !n.complete&&above(n)&&!n.closest("gx-question,gx-pick,[data-pick],"+NO_PICK);}).length;
-    var verdict=!lettered&&isVerdict(q);
-    var combined=!lettered&&!verdict&&!qe.hasAttribute("data-plain")&&inner.length<2&&pictures>=1&&real.filter(function(c){var m=(c.label||"").replace(/\s+/g," ").trim().match(LETTERED);return !!m&&m[1].toLowerCase()===c.letter;}).length>=2;
-    var under=lettered||(!verdict&&inner.length>=2)||combined;
+    var lettered=letteredChoices.length>=2||(letteredChoices.length>=1&&pictures>=1);
+    var ba=isBeforeAfterPair(inner,before,qe,real);
+    var combined=!lettered&&!qe.hasAttribute("data-plain")&&inner.length<2&&pictures>=1&&real.filter(function(c){var m=(c.label||"").replace(/\s+/g," ").trim().match(LETTERED);return !!m&&m[1].toLowerCase()===c.letter;}).length>=2;
+    var under=lettered||(!ba&&inner.length>=2)||combined;
     if(under)report.untied.push({question:q.key,tag:q.tag,title:q.title,combined:combined});
   });
   return{options:options,report:report};

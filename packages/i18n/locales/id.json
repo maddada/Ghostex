@@ -11129,5 +11129,6 @@
  "Reuse prompt": "Pakai lagi teksnya",
  "Saved in your pictures, videos and sounds.": "Disimpan di gambar, video, dan suara Anda.",
  "{price} / 1,000 letters": "{price} / 1.000 huruf",
- "This goes past today's limit of {limit}.": "Ini melewati batas hari ini sebesar {limit}."
+ "This goes past today's limit of {limit}.": "Ini melewati batas hari ini sebesar {limit}.",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Komputer tidak terjangkau. Pastikan komputer itu menyala. Jika sudah, aktifkan Ghostex di Pengaturan Sistem > Privasi & Keamanan > Jaringan Lokal."
 }
