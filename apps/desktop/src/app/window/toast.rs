@@ -953,7 +953,7 @@ impl GpuiAppToastWindow {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let toast_id = toast_id.to_string();
-        let ring = crate::app::window::native_modal_kit::ui_focus_ring(chrome_ink());
+        let ring = crate::app::window::native_modal_kit::ui_focus_ring_inset(chrome_ink());
         text_press(format!("ghostex-gpui-app-toast-open-{toast_id}"), light)
             .role(gpui::Role::Button)
             .aria_label(if open { "Show less" } else { "Show more" })
