@@ -24,6 +24,7 @@ use super::super::fields::{
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
+use super::super::saves::{Call, Notice, send};
 use super::super::store::{
     SettingsStore, SettingsValues, store_gxserver_rpc, store_machine_gxserver_rpc,
 };
@@ -348,6 +349,12 @@ impl VoiceAgentTab {
         if machine != self.keys_machine {
             // Another computer: nothing of the last one's keys stays on screen.
             self.forget_status();
+            // Nor does what is still being saved there hold up this one.
+            self.xai.busy = false;
+            self.openai.busy = false;
+            self.remote_busy = false;
+            self.language_busy = false;
+            self.memory_busy = false;
             self.keys_machine = machine.clone();
             self.read_error = None;
             self.wait = Wait::begin(cx);
@@ -545,49 +552,39 @@ impl VoiceAgentTab {
         input.update(cx, |input, cx| input.set_value("", window, cx));
         // Only a reference (not a secret) is kept to show where the key is read from.
         let typed_reference = key.starts_with("op://").then(|| key.clone());
-        let machine = self.keys_machine.clone();
-        let target = machine.clone();
         let removed = match self.keys_machine_name(cx) {
             Some(name) => ghostex_i18n::tr_args("Removed from {name}.", &[("name", &name)]),
             None => "Removed from this computer.".to_string(),
         };
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            target.as_deref(),
+        self.save(
             "/api/setVoiceAgentKey",
             json!({ "provider": provider.id(), "apiKey": key }),
             SAVE_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    if page.keys_machine != machine {
-                        return;
+            (!remove).then_some("The key wasn't saved"),
+            move |page, result, _| {
+                let field = page.key(provider);
+                field.busy = false;
+                match result {
+                    Ok(answer) => {
+                        let configured = answer["configured"].as_bool().unwrap_or(!remove);
+                        let from_reference = answer["reference"] == true;
+                        field.configured = Some(configured);
+                        field.unreadable = false;
+                        field.reference = typed_reference.clone().filter(|_| from_reference);
+                        field.chatgpt_signin = false;
+                        field.note = Some((
+                            true,
+                            if from_reference {
+                                ghostex_i18n::tr_args("Saved. {label} accepted the key 1Password gave; it is read from 1Password each time.", &[("label", &provider.label())])
+                            } else if configured {
+                                ghostex_i18n::tr_args("Saved. {label} accepted the key.", &[("label", &provider.label())])
+                            } else {
+                                removed.clone()
+                            },
+                        ));
                     }
-                    let field = page.key(provider);
-                    field.busy = false;
-                    match result {
-                        Ok(answer) => {
-                            let configured = answer["configured"].as_bool().unwrap_or(!remove);
-                            let from_reference = answer["reference"] == true;
-                            field.configured = Some(configured);
-                            field.unreadable = false;
-                            field.reference = typed_reference.clone().filter(|_| from_reference);
-                            field.chatgpt_signin = false;
-                            field.note = Some((
-                                true,
-                                if from_reference {
-                                    ghostex_i18n::tr_args("Saved. {label} accepted the key 1Password gave; it is read from 1Password each time.", &[("label", &provider.label())])
-                                } else if configured {
-                                    ghostex_i18n::tr_args("Saved. {label} accepted the key.", &[("label", &provider.label())])
-                                } else {
-                                    removed.clone()
-                                },
-                            ));
-                        }
-                        Err(error) => field.note = Some((false, error)),
-                    }
-                    cx.notify();
-                });
+                    Err(error) => field.note = Some((false, error)),
+                }
             },
             cx,
         );
@@ -602,65 +599,86 @@ impl VoiceAgentTab {
         field.note = None;
         let input = field.input.clone();
         input.update(cx, |input, cx| input.set_value("", window, cx));
-        let machine = self.keys_machine.clone();
-        let target = machine.clone();
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            target.as_deref(),
+        self.save(
             "/api/setVoiceAgentKey",
             json!({ "provider": Provider::OpenAi.id(), "chatgptSignIn": true }),
             SAVE_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    if page.keys_machine != machine {
-                        return;
+            None,
+            |page, result, _| {
+                let field = page.key(Provider::OpenAi);
+                field.busy = false;
+                match result {
+                    Ok(_) => {
+                        field.configured = Some(true);
+                        field.unreadable = false;
+                        field.reference = None;
+                        field.chatgpt_signin = true;
+                        field.note = Some((
+                            true,
+                            "Saved. OpenAI accepted your ChatGPT sign-in; Ghostex reads it from Codex each time.".to_string(),
+                        ));
                     }
-                    let field = page.key(Provider::OpenAi);
-                    field.busy = false;
-                    match result {
-                        Ok(_) => {
-                            field.configured = Some(true);
-                            field.unreadable = false;
-                            field.reference = None;
-                            field.chatgpt_signin = true;
-                            field.note = Some((
-                                true,
-                                "Saved. OpenAI accepted your ChatGPT sign-in; Ghostex reads it from Codex each time.".to_string(),
-                            ));
-                        }
-                        Err(error) => field.note = Some((false, error)),
-                    }
-                    cx.notify();
-                });
+                    Err(error) => field.note = Some((false, error)),
+                }
             },
             cx,
         );
         cx.notify();
     }
 
+    /// Sends a change to the computer the page shows. `answered` gets the answer while it still
+    /// shows that one; a change that failed is said in any case (saves.rs), as a notice under
+    /// `title` or the page's name.
+    fn save(
+        &mut self,
+        path: &str,
+        params: serde_json::Value,
+        timeout: Duration,
+        title: Option<&'static str>,
+        answered: impl FnOnce(&mut Self, Result<serde_json::Value, String>, &mut Context<Self>)
+        + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let machine = self.keys_machine.clone();
+        let notice = Notice::new(&self.store, machine.as_deref(), cx);
+        let call = Call {
+            store: &self.store,
+            machine: machine.as_deref(),
+            path,
+            params,
+            timeout,
+            notice: Some(match title {
+                Some(title) => notice.titled(title),
+                None => notice,
+            }),
+        };
+        let shown = machine.clone();
+        send(
+            cx.entity().downgrade(),
+            call,
+            move |page| page.keys_machine == shown,
+            answered,
+            cx,
+        );
+    }
+
     fn forget_memory(&mut self, cx: &mut Context<Self>) {
         self.memory_busy = true;
         self.memory_error = None;
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            self.keys_machine.clone().as_deref(),
+        self.save(
             "/api/forgetVoiceAgentMemory",
             json!({}),
             READ_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    page.memory_busy = false;
-                    match result {
-                        Ok(_) => {
-                            page.memory = Some(serde_json::Value::Null);
-                            page.memory_pending = false;
-                        }
-                        Err(error) => page.memory_error = Some(error),
+            None,
+            |page, result, _| {
+                page.memory_busy = false;
+                match result {
+                    Ok(_) => {
+                        page.memory = Some(serde_json::Value::Null);
+                        page.memory_pending = false;
                     }
-                    cx.notify();
-                });
+                    Err(error) => page.memory_error = Some(error),
+                }
             },
             cx,
         );
@@ -1332,28 +1350,23 @@ impl VoiceAgentTab {
         self.language_note = None;
         self.turn_words_note = None;
         let sent = turn_words.then(|| self.turn_words_input.read(cx).value().to_string());
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            self.keys_machine.clone().as_deref(),
+        self.save(
             "/api/setVoiceAgentSettings",
             params,
             READ_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    page.language_busy = false;
-                    match result {
-                        Ok(_) => {
-                            if sent.is_some() {
-                                page.turn_words_sent = sent;
-                            }
-                            page.read_status(cx);
+            None,
+            move |page, result, cx| {
+                page.language_busy = false;
+                match result {
+                    Ok(_) => {
+                        if sent.is_some() {
+                            page.turn_words_sent = sent;
                         }
-                        Err(error) if turn_words => page.turn_words_note = Some(error),
-                        Err(error) => page.language_note = Some(error),
+                        page.read_status(cx);
                     }
-                    cx.notify();
-                });
+                    Err(error) if turn_words => page.turn_words_note = Some(error),
+                    Err(error) => page.language_note = Some(error),
+                }
             },
             cx,
         );
@@ -1594,5 +1607,52 @@ mod tests {
         assert!(!refills_words(true, "over, and out", "over", "over"));
         assert!(!refills_words(true, "over, and out", "over", "over, done"));
         assert!(refills_words(false, "over, and out", "over", "fertig"));
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod save_tests {
+    use super::super::sync::tests::settings;
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn a_key_the_last_computer_did_not_take_is_said(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        store.update(cx, |store, cx| {
+            store.set_active_tab(SettingsTabId::VoiceAgent, cx)
+        });
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| voice_agent_tab_view(&store, window, cx));
+        let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+            panic!("the Voice Agent page");
+        };
+        cx.run_until_parked();
+        host.borrow_mut().asked.clear();
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                let input = page.xai.input.clone();
+                input.update(cx, |input, cx| input.set_value("a-key", window, cx));
+                page.save_key(Provider::Xai, false, window, cx);
+                assert!(page.xai.busy);
+            });
+        });
+        let asked = host.borrow_mut().asked.pop();
+        let Some((path, reply)) = asked else {
+            panic!("nothing was saved");
+        };
+        assert_eq!(path, "/api/setVoiceAgentKey");
+
+        store.update(cx, |store, cx| {
+            store.set_picked_machine(Some("b".to_string()), cx)
+        });
+        page.update(cx, |page, cx| {
+            page.sync_keys_machine(cx);
+            assert!(!page.xai.busy);
+        });
+        cx.update(|_, cx| reply(Err("no answer".to_string()), cx));
+        page.read_with(cx, |page, _| assert!(page.xai.note.is_none()));
+        assert_eq!(host.borrow().told, ["This computer: no answer"]);
     }
 }

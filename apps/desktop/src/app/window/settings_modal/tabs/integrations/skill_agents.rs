@@ -179,16 +179,14 @@ impl IntegrationsTab {
         cx: &mut Context<Self>,
     ) {
         self.remote.busy_skill = Some(format!("{skill_name}:{agent_id}"));
+        let failed = ghostex_i18n::tr_args("{name} not fixed", &[("name", &skill_label)]);
         self.remote_request(
             json!({ "action": "linkSkill", "skillName": skill_name, "agentId": agent_id }),
+            Some(failed.clone()),
             move |page, cx| {
                 page.remote.busy_skill = None;
                 let (level, title, description) = match page.remote.error.take() {
-                    Some(error) => (
-                        "warning",
-                        ghostex_i18n::tr_args("{name} not fixed", &[("name", &skill_label)]),
-                        error,
-                    ),
+                    Some(error) => ("warning", failed, error),
                     None => (
                         "success",
                         ghostex_i18n::tr_args("{name} fixed", &[("name", &skill_label)]),

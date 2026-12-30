@@ -6,12 +6,14 @@
 //! says who must allow them). Skills install and uninstall through that gxserver; a skill the machine's platform can't run says so instead
 //! of offering an install.
 use super::super::super::super::native_modal_kit::{NoticeCard, bind_press};
+use super::super::super::fields::action_words::failed_words;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, Off, Wait, say_unread, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
+use super::super::super::saves::{Call, Notice, send};
+use super::super::super::store::post_store_message;
 use super::tool_sections::{self, SkillHome, skill_home};
 use super::{
     ICON_DOWNLOAD, ICON_REFRESH, ICON_TERMINAL, ICON_TRASH, IntegrationsTab, RowTitle,
@@ -112,40 +114,42 @@ impl RemoteIntegrations {
 }
 
 impl IntegrationsTab {
+    /// `failed` is the notice's title when this can't be told any more; `None` for a read.
     pub(super) fn remote_request(
         &mut self,
         params: Value,
+        failed: Option<String>,
         on_done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let machine = self.shown_machine.clone();
         self.remote.loading = true;
         cx.notify();
-        let this = cx.weak_entity();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            machine.clone().as_deref(),
-            ENDPOINT,
+        let notice = |title: String| {
+            Notice::new(&self.store, machine.as_deref(), cx)
+                .titled(title)
+                .when_the_page_cannot()
+        };
+        let call = Call {
+            store: &self.store,
+            machine: machine.as_deref(),
+            path: ENDPOINT,
             params,
-            TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if page.shown_machine != machine {
-                        return;
-                    }
-                    if let Ok(status) = &result {
-                        super::keep_answer(
-                            super::PAGE,
-                            machine.as_deref(),
-                            "status",
-                            status.clone(),
-                        );
-                    }
-                    page.remote.take(result);
-                    page.remember_lists(cx);
-                    on_done(page, cx);
-                    cx.notify();
-                });
+            timeout: TIMEOUT,
+            notice: failed.map(notice),
+        };
+        let (shown, asked) = (machine.clone(), machine.clone());
+        send(
+            cx.weak_entity(),
+            call,
+            move |page| page.shown_machine == shown,
+            move |page, result, cx| {
+                if let Ok(status) = &result {
+                    super::keep_answer(super::PAGE, asked.as_deref(), "status", status.clone());
+                }
+                page.remote.take(result);
+                page.remember_lists(cx);
+                on_done(page, cx);
             },
             cx,
         );
@@ -158,7 +162,7 @@ impl IntegrationsTab {
         if !self.remote.loading {
             self.remote.wait = Wait::begin(cx);
         }
-        self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
+        self.remote_request(json!({ "action": "status" }), None, |_, _| {}, cx);
     }
 
     fn remote_skill_action(
@@ -170,21 +174,17 @@ impl IntegrationsTab {
     ) {
         self.remote.busy_skill = Some(skill.clone());
         let machine = self.shown_machine_label();
+        let failed = match action {
+            "installSkill" => failed_words("install", &name),
+            _ => failed_words("uninstall", &name),
+        };
         self.remote_request(
             json!({ "action": action, "skillName": skill }),
+            Some(failed.clone()),
             move |page, cx| {
                 page.remote.busy_skill = None;
                 let (level, title, description) = match (&page.remote.error, action) {
-                    (Some(error), "installSkill") => (
-                        "warning",
-                        ghostex_i18n::tr_args("{name} install failed", &[("name", &name)]),
-                        error.clone(),
-                    ),
-                    (Some(error), _) => (
-                        "warning",
-                        ghostex_i18n::tr_args("{name} uninstall failed", &[("name", &name)]),
-                        error.clone(),
-                    ),
+                    (Some(error), _) => ("warning", failed, error.clone()),
                     (None, "installSkill") => (
                         "success",
                         ghostex_i18n::tr_args("{name} installed", &[("name", &name)]),

@@ -11,7 +11,7 @@ use super::super::super::fields::{
     static_note,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::store_machine_gxserver_rpc;
+use super::super::super::saves::{Call, Notice, send};
 use super::super::machine_picker::{MachineChoice, THIS_COMPUTER, store_choices};
 use super::CoordinatorsTab;
 use gpui::{
@@ -76,28 +76,25 @@ impl CoordinatorsTab {
         self.copy.error = None;
         let edited = self.machine.clone();
         let number = self.copy.number;
-        let this = cx.weak_entity();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            machine.as_deref(),
-            ENDPOINT,
+        let changes = matches!(params["op"].as_str(), Some("apply" | "undo"));
+        let same = move |page: &Self| page.machine == edited && page.copy.number == number;
+        let answered =
+            move |page: &mut Self, result: Result<Value, String>, cx: &mut Context<Self>| {
+                page.copy.busy = false;
+                match result {
+                    Ok(answer) => then(page, answer, cx),
+                    Err(error) => page.copy.error = Some(worded(error)),
+                }
+            };
+        let call = Call {
+            store: &self.store,
+            machine: machine.as_deref(),
+            path: ENDPOINT,
             params,
-            TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if page.machine != edited || page.copy.number != number {
-                        return;
-                    }
-                    page.copy.busy = false;
-                    match result {
-                        Ok(answer) => then(page, answer, cx),
-                        Err(error) => page.copy.error = Some(worded(error)),
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        );
+            timeout: TIMEOUT,
+            notice: changes.then(|| Notice::new(&self.store, machine.as_deref(), cx)),
+        };
+        send(cx.weak_entity(), call, same, answered, cx);
     }
 
     /// Reads what `from` has, then asks the edited computer what that would change.

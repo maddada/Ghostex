@@ -71,7 +71,7 @@ impl ResetQuestion {
         v_flex()
             .w_full()
             .gap(px(8.0))
-            .child(tr("Every setting and the app icon go back to their defaults. Your saved remote machines, your analytics choice and Ghostex Flow are kept. This can't be undone.").to_string())
+            .child(tr("Every setting and the app icon go back to their defaults. Your saved remote machines, your analytics choice, what Ghostex may read (your agents' sign-ins and chats from outside Ghostex), your answer about Unsend and Ghostex Flow are kept. This can't be undone.").to_string())
             .children(self.on_the_others().map(masked_string))
             .into_any_element()
     }
@@ -194,6 +194,33 @@ mod page_tests {
             cx,
         );
         assert!(saved_switches(&host).iter().any(|on| *on));
+    }
+
+    #[gpui::test]
+    fn what_the_question_says_is_kept_stays(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let kept = [
+            ("analyticsEnabled", json!(false)),
+            ("readChatsOutsideGhostex", json!(false)),
+            ("agentSignIns", json!({ "claude": false })),
+            ("chatUnsendAsked", json!(true)),
+        ];
+        store.update(cx, |store, cx| {
+            for (key, value) in &kept {
+                store.update_setting(key, value.clone(), cx);
+            }
+        });
+        host.borrow_mut().saved.clear();
+        cx.update(|cx| reset(&store, cx));
+        answer(
+            &host,
+            "/api/stopSettingsSync",
+            Ok(json!({ "stopped": false })),
+            cx,
+        );
+        for (key, value) in &kept {
+            assert_eq!(&host.borrow().saved[0][*key], value, "{key}");
+        }
     }
 
     #[gpui::test]

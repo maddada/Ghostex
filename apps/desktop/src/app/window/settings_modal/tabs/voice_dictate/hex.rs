@@ -18,6 +18,7 @@ use super::super::super::fields::row::CONTROL_HEIGHT;
 use super::super::super::fields::{
     SettingsDialogSpec, dialog_footer, settings_dialog, skeleton, tooltip_text, waiting_bar,
 };
+use super::super::super::saves::{JobEnd, Notice, TOOLS_ENDPOINT, ask_tools, job_end};
 use super::super::super::store::store_host_message;
 use super::*;
 use gpui::{ClickEvent, FocusHandle};
@@ -25,14 +26,9 @@ use gpui::{ClickEvent, FocusHandle};
 /// The Hex model picker's width: room for the longest model names Hex lists ("SenseVoice Small").
 const HEX_MODEL_PICKER_WIDTH: f32 = 240.0;
 
-/// How often the row re-reads the job while Hex is removed.
-const REMOVE_POLL: Duration = Duration::from_secs(1);
-
 /// How often, and how many times, the row checks for Hex after Open Hex.
 const OPEN_POLL: Duration = Duration::from_millis(1500);
 const OPEN_POLLS: usize = 14;
-
-const HEX_ENDPOINT: &str = "/api/managedTools";
 
 /// What `DictateState::action_error` starts with when Hex couldn't be removed
 /// (`dictate_action_card`).
@@ -122,7 +118,7 @@ impl VoiceAgentTab {
                 )),
             );
         }
-        if self.dictate.hex_removing.is_some() {
+        if self.hex_is_going() {
             return says("Removing Hex…", None);
         }
         let problem = hex["problem"]["message"].as_str().map(str::to_string);
@@ -245,7 +241,7 @@ impl VoiceAgentTab {
         let state = hex["state"].as_str().unwrap_or("notRunning");
         let local = self.dictate.machine.is_none();
         let setup = self.hex_setup_percent(hex, cx);
-        let removing = self.dictate.hex_removing.is_some();
+        let removing = self.hex_is_going();
         let status = self.hex_status(hex, state, setup);
         let check_again = self.check_again(p, cx);
         let hex_link = self.hex_link(p, HEX_SITE, "anoma.ly/hex", "dictate-hex-site", cx);
@@ -420,9 +416,7 @@ impl VoiceAgentTab {
     ) -> Option<AnyElement> {
         let bytes = self.dictate.hex_removable?;
         let answer = self.dictate.answer.as_ref()?;
-        if self.dictate.hex_removing.is_some()
-            || self.hex_setup_percent(&answer["hex"], cx).is_some()
-        {
+        if self.hex_is_going() || self.hex_setup_percent(&answer["hex"], cx).is_some() {
             return None;
         }
         let button = self.remove_button(p, cx);
@@ -450,7 +444,7 @@ impl VoiceAgentTab {
         store_machine_gxserver_rpc(
             &self.store,
             machine.clone().as_deref(),
-            HEX_ENDPOINT,
+            TOOLS_ENDPOINT,
             json!({ "action": "setupState", "tool": "hex", "includeRemovable": true }),
             READ_TIMEOUT,
             move |result, cx| {
@@ -569,65 +563,48 @@ impl VoiceAgentTab {
         ))
     }
 
-    /// Removes the shown computer's Hex and follows it until it ends.
+    /// The shown computer's Hex is being removed.
+    fn hex_is_going(&self) -> bool {
+        self.dictate.hex_removing.contains(&self.dictate.machine)
+    }
+
+    /// Removes the shown computer's Hex and follows it until it ends, also when the page shows
+    /// another computer or Settings is closed: a removal that failed is said in any case.
     fn remove_hex(&mut self, cx: &mut Context<Self>) {
-        if self.dictate.hex_removing.is_some() {
+        let machine = self.dictate.machine.clone();
+        if !self.dictate.hex_removing.insert(machine.clone()) {
             return;
         }
         self.dictate.action_error = None;
-        let machine = self.dictate.machine.clone();
-        self.dictate.hex_removing = Some(cx.spawn(async move |page, cx| {
-            let mut params = json!({ "action": "start", "tool": "hex", "operation": "uninstall" });
-            let mut started = false;
-            let failure = loop {
-                let asked = page.update(cx, |page, cx| {
-                    let (sender, receiver) = futures::channel::oneshot::channel();
-                    store_machine_gxserver_rpc(
-                        &page.store,
-                        machine.as_deref(),
-                        HEX_ENDPOINT,
-                        params.clone(),
-                        READ_TIMEOUT,
-                        move |result, _| {
-                            let _ = sender.send(result);
-                        },
-                        cx,
-                    );
-                    receiver
-                });
-                let Ok(receiver) = asked else {
-                    return;
-                };
-                match receiver.await {
-                    Ok(Ok(tool)) => match tool["job"]["status"].as_str() {
-                        Some("queued" | "running") => {}
-                        Some("failed") => {
-                            break Some(
-                                tool["job"]["error"]
-                                    .as_str()
-                                    .unwrap_or("It didn't finish.")
-                                    .to_string(),
-                            );
-                        }
-                        _ => break None,
-                    },
-                    Ok(Err(error)) if !started => break Some(error),
-                    // A dropped answer is asked again on the next tick.
-                    _ => {}
-                }
-                started = true;
-                params = json!({ "action": "read", "tool": "hex" });
-                cx.background_executor().timer(REMOVE_POLL).await;
+        let notice = Notice::new(&self.store, machine.as_deref(), cx).titled("Hex wasn't removed");
+        let store = self.store.clone();
+        cx.spawn(async move |page, cx| {
+            let start = json!({ "action": "start", "tool": "hex", "operation": "uninstall" });
+            let end = match ask_tools(&store, machine.as_deref(), start, cx).await {
+                Ok(hex) => job_end(&store, machine.as_deref(), "hex", hex, cx).await,
+                Err(error) => JobEnd::Failed(error),
             };
-            let _ = page.update(cx, |page, cx| {
-                page.dictate.hex_removing = None;
-                if let Some(error) = failure {
-                    page.dictate.action_error = Some(format!("{REMOVE_FAILED}{error}"));
+            let on_page = page.update(cx, |page, cx| {
+                page.dictate.hex_removing.remove(&machine);
+                let shown = page.dictate.machine == machine;
+                if shown {
+                    if let JobEnd::Failed(error) = &end {
+                        page.dictate.action_error = Some(format!("{REMOVE_FAILED}{error}"));
+                    }
+                    page.refresh_dictate_quietly(cx);
                 }
-                page.refresh_dictate_quietly(cx);
                 cx.notify();
+                shown
             });
-        }));
+            cx.update(|cx| match end {
+                JobEnd::Worked => {}
+                JobEnd::Failed(error) => {
+                    notice.say_unless_seen(on_page.unwrap_or(false), &error, cx)
+                }
+                JobEnd::Unknown(error) => notice.say_unknown("Hex", &error, cx),
+            });
+        })
+        .detach();
         cx.notify();
     }
 }

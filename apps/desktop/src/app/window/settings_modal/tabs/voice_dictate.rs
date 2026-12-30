@@ -26,6 +26,7 @@ use super::super::fields::{
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
+use super::super::saves::{Call, Notice, send};
 use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
 use super::voice_agent::VoiceAgentTab;
 use gpui::prelude::FluentBuilder as _;
@@ -35,6 +36,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 mod hex;
@@ -89,7 +91,8 @@ pub(crate) struct DictateState {
     wait: Wait,
     hex_remove_confirm: bool,
     hex_remove_focus: gpui::FocusHandle,
-    hex_removing: Option<Task<()>>,
+    /// The computers whose Hex is being removed.
+    hex_removing: BTreeSet<Option<String>>,
     /// Open Hex was pressed and the row is checking again until Hex runs.
     hex_opening: Option<Task<()>>,
 }
@@ -109,7 +112,7 @@ impl DictateState {
             wait: Wait::default(),
             hex_remove_confirm: false,
             hex_remove_focus: cx.focus_handle(),
-            hex_removing: None,
+            hex_removing: BTreeSet::new(),
             hex_opening: None,
         }
     }
@@ -249,50 +252,24 @@ impl VoiceAgentTab {
         }
         self.dictate.action_error = None;
         let machine = self.picked_machine(cx);
-        let page = cx.entity().downgrade();
-        let asked = machine.clone();
-        let store = self.store.clone();
-        let computer = match machine.as_deref() {
-            Some(id) => super::machine_picker::machine_status(store.read(cx), id)
-                .map(|(name, _)| name)
-                .unwrap_or_else(|| ghostex_i18n::tr("the remote machine").to_string()),
-            None => ghostex_i18n::tr("This computer").to_string(),
+        let call = Call {
+            store: &self.store,
+            machine: machine.as_deref(),
+            path: "/api/setDictateSettings",
+            params: json!({ "patch": patch }),
+            timeout: READ_TIMEOUT,
+            notice: Some(Notice::new(&self.store, machine.as_deref(), cx)),
         };
-        store_machine_gxserver_rpc(
-            &self.store,
-            machine.as_deref(),
-            "/api/setDictateSettings",
-            json!({ "patch": patch }),
-            READ_TIMEOUT,
-            move |result, cx| {
-                let error = match result {
-                    Ok(answer) => {
-                        let _ = page.update(cx, |page, cx| {
-                            page.take_dictate_answer(asked, answer, cx);
-                            cx.notify();
-                        });
-                        return;
-                    }
-                    Err(error) => error,
-                };
-                let shown = page.update(cx, |page, cx| {
-                    let shown = page.dictate.machine == asked;
-                    if shown {
-                        page.dictate.action_error = Some(error.clone());
-                        page.read_dictate(cx);
-                        cx.notify();
-                    }
-                    shown
-                });
-                // The page shows another computer by now, or Settings closed: a notice says it.
-                if !shown.unwrap_or(false) {
-                    let title = ghostex_i18n::tr_args(
-                        "Couldn't save {setting}",
-                        &[("setting", ghostex_i18n::tr("Dictation"))],
-                    );
-                    store.update(cx, |store, cx| {
-                        store.toast("error", &title, &format!("{computer}: {error}"), cx)
-                    });
+        let (shown, asked) = (machine.clone(), machine.clone());
+        send(
+            cx.entity().downgrade(),
+            call,
+            move |page| page.dictate.machine == shown,
+            move |page, result, cx| match result {
+                Ok(answer) => page.take_dictate_answer(asked, answer, cx),
+                Err(error) => {
+                    page.dictate.action_error = Some(error);
+                    page.read_dictate(cx);
                 }
             },
             cx,

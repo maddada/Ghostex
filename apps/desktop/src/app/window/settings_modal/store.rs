@@ -2201,6 +2201,15 @@ impl SettingsStore {
         self.host.clone()
     }
 
+    /// The window is gone, however it was closed: no page is seen any more.
+    pub(crate) fn window_gone(&mut self) {
+        self.closed = true;
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed
+    }
+
     /// `closeSettingsModal`: saves the navigation and any pending edit, then tells the host.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         if self.closed {
