@@ -549,13 +549,15 @@ impl GhostexGpuiApp {
                             );
                         }
                     }
-                    Err(_) if !interactive => {
+                    Err(_) => {
+                        // Whoever started the check, a phone or Auto-update too, hears that it ended.
                         super::app_update_remote_control::note_update_check_finished();
                         super::app_update_remote_control::note_remote_install_failed(
                             "Could not check for updates on this computer.",
                         );
-                    }
-                    Err(_) => {
+                        if !interactive {
+                            return;
+                        }
                         this.upsert_gpui_app_toast(
                             GpuiAppToast {
                                 copy_text: None,
