@@ -307,11 +307,14 @@ impl ChatOptionMenuPanel {
             )
             .map(|button| {
                 if fast {
-                    button.child(icon(
-                        "titlebar/bolt.svg",
-                        if on { palette.on } else { palette.muted },
-                        scale,
-                    ))
+                    // On is filled and yellow, like a favorite's star: the pill marker's tone is
+                    // nearly the outline's gray in Flow, so on and off looked the same.
+                    let (path, color) = if on {
+                        ("modals/space-editor/bolt-filled.svg", palette.star)
+                    } else {
+                        ("titlebar/bolt.svg", palette.muted)
+                    };
+                    button.child(icon(path, color, scale))
                 } else {
                     button
                         .px(px(5.0 * scale))

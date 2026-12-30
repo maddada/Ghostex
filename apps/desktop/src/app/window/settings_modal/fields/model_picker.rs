@@ -1054,6 +1054,7 @@ impl ModelPickerField {
         let favorite = row["favorite"] == true;
         let key = row["key"].as_str().unwrap_or_default().to_owned();
         let star_hover = tones.ink(0.08);
+        let row_hover = tones.ink(0.05);
         let body = div()
             .flex_1()
             .min_w_0()
@@ -1092,15 +1093,12 @@ impl ModelPickerField {
             .when(selected, |item| item.bg(tones.ink(0.11)))
             .when(active && !selected, |item| item.bg(tones.ink(0.05)))
             .cursor_pointer()
-            .on_mouse_move(cx.listener(move |page, _, _, cx| {
-                if let Some(picker) = page.open.as_mut()
-                    && picker.active != index
-                {
-                    picker.active = index;
-                    picker.browsed_effort = None;
-                    cx.notify();
-                }
-            }))
+            // Pointing only tints a row, as in the chat's picker. It used to move the highlight, and
+            // the way down to the slider crosses other rows: the level was then held for the last one
+            // crossed, and never saved for the model in use.
+            .when(!selected, |item| {
+                item.hover(move |style| style.bg(row_hover))
+            })
             .on_click(cx.listener(move |page, _, _, cx| page.pick_row(index, false, cx)))
             .child(body)
             .child(
