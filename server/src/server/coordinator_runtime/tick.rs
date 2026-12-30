@@ -54,6 +54,9 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
                     deliver_active_send(&send_state, active).await;
                 });
             }
+            for look in output.looks {
+                tokio::spawn(scout::run_look(state.clone(), look));
+            }
             for answer in output.question_answers {
                 tokio::spawn(coordinators::deliver_worker_question_answer(
                     (*state).clone(),
@@ -175,6 +178,9 @@ pub(super) fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> T
         {
             enqueue_active_send(&db, wake);
         }
+    }
+    if coordinator_keys_valid {
+        output.looks = scout::due_looks(state, &db, &coordinator_keys, &mut sessions, sweep_now);
     }
     output.active_sends = take_due_active_sends(&db);
     if coordinator_hygiene_sweep_due(sweep_now) {

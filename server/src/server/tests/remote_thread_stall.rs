@@ -195,6 +195,7 @@ pub(super) async fn pass(
                 RemoteReport::IdleCue { round, .. } => format!("idle-cue:{round}"),
                 RemoteReport::Undelivered(rows) => format!("undelivered:{}", rows[0].row_id),
                 RemoteReport::AgentChanged(change) => format!("agent-changed:{}", change.id),
+                RemoteReport::WithoutAWord { overdue } => format!("without-a-word:{overdue:?}"),
             })
             .collect()
     })

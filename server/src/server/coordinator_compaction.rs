@@ -267,6 +267,13 @@ pub(super) fn enqueue_note_if_holding(
     }
     let seq = next_arrival_seq();
     let queued = gate.queued_notes.entry(coordinator.clone()).or_default();
+    // The same send again: its first answer got lost on the way to another computer.
+    if queued
+        .iter()
+        .any(|note| note.send_request_id == send_request_id)
+    {
+        return NoteHold::Queued;
+    }
     if queued.len() >= MAX_QUEUED_NOTES_PER_COORDINATOR {
         return NoteHold::Full;
     }

@@ -348,6 +348,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "96133510daaaa660",
         changes: "- **Every message the user types gets a reply in chat, never only `ok`**, also when reports came in during the same turn. One line for work you started; otherwise the answer and its reason in at most four short lines, opinions included. When there is more to explain, or pictures, have a Live page made (`--page`) and say in the answer that it is coming. Ghostex holds reports while you answer, and sends you back once if a turn leaves the user's message with only `ok`.\n- **Ghostex writes one-line updates into your chat itself**, from `item now`, `item done` and `ghostex coordinator answer`. Write those in plain words (lines with commits, paths or session names are left out) and keep replying only `ok` to reports. When the user wants fewer, run `ghostex coordinator panel set updates-in-chat off`.",
     },
+    CoordinatorRelease {
+        version: "2.56",
+        instructions: "8af543f3203466ff",
+        changes: "- **The end of a worker's turn no longer wakes you.** Workers tell you themselves, in one short message with a kind: `Ghostex thread note: Question for you / Stuck / Please start something / Done: ...`. Waiting only shows under **In progress**. Answer a question with `ghostex agents send <ref> \"<answer>\"`. A worker that stops without a word is asked once by Ghostex; you hear of it only if that brings nothing. Workers that started before this learn it with your next message to them and report as before until then.\n- **`Ghostex scout:`** every half hour, only when something changed, a scout sends you a short summary of what your workers are doing. Decide from it alone whether to shift, start or stop something. Stop opening worker chats, `status` or PRs to look around: ask the worker, or start a thread, when you need more.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

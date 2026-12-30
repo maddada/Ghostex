@@ -27,6 +27,8 @@ pub struct ThreadLive {
     pub turn_started_ms: Option<i64>,
     /// Why an idle or sleeping thread still owes work (idle_wait.rs), and since when (ms).
     pub unfinished: Option<(IdleWaitReason, i64)>,
+    /// What an idle thread told its coordinator it waits for (worker_words.rs).
+    pub waits_for: Option<String>,
 }
 
 fn live() -> &'static Mutex<HashMap<SessionKey, ThreadLive>> {

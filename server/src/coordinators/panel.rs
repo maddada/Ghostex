@@ -957,6 +957,11 @@ fn build_row(
     {
         row["detail"] = json!(detail);
         row["taskWait"] = json!(detail);
+    } else if let Some(wait) = live
+        .and_then(|live| live.waits_for.as_deref())
+        .filter(|_| state == ThreadState::Finished || state == ThreadState::Sleeping)
+    {
+        row["detail"] = json!(report_headline(&format!("Waiting for {wait}"), 140));
     } else if state == ThreadState::Working {
         if let Some(quiet) = super::stall::session_quiet(&thread.project_id, &thread.session_id)
             .filter(|quiet| quiet.stalled)

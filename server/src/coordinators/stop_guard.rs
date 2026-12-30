@@ -116,6 +116,7 @@ type StopCheckFn = fn(&StopCheckContext<'_>) -> Option<String>;
 const STOP_CHECKS: &[StopCheckFn] = &[
     check_users_message_without_answer,
     check_long_reply_without_page,
+    check_stopped_without_a_word,
 ];
 
 #[derive(Clone, Debug)]
@@ -379,6 +380,62 @@ fn is_long_reply_for(reply: &str, role: StopRole, v2: bool, checks: &super::Proj
             false,
         ),
     }
+}
+
+/// Checks that a worker of a Coordinator v2 does not stop without telling its coordinator anything
+/// (worker_words.rs). Agents without a Stop hook get the same question as a message when their turn
+/// has ended (server/coordinator_runtime/deliver.rs).
+fn check_stopped_without_a_word(ctx: &StopCheckContext<'_>) -> Option<String> {
+    if ctx.role != StopRole::Thread {
+        return None;
+    }
+    let thread = (ctx.project_id.to_string(), ctx.session_id.to_string());
+    let coordinator = v2_coordinator_key_for(ctx.db, ctx.project_id, ctx.session_id, ctx.role)?;
+    if !super::thread_was_told(ctx.db, &thread, super::TELL_COMMAND)
+        || super::peek_thread_finished_or_asked(&thread)
+        || crate::owner_asks::waits_for_user(ctx.session)
+        || super::task_wait::active(ctx.session)
+    {
+        return None;
+    }
+    let repository = DomainRepository::new(ctx.db, ctx.state.metadata.server_id.as_str());
+    let heals = super::control::config(ctx.db, &coordinator)
+        .ok()
+        .and_then(|config| config.auto_heal)
+        .unwrap_or_else(|| {
+            super::coordinator_auto_heal_enabled(&ctx.state.paths, &repository, &coordinator.0)
+        });
+    if !heals {
+        return None;
+    }
+    let prompt = newest_prompt(ctx.session);
+    if prompt.as_deref().is_some_and(super::is_users_own_prompt)
+        || super::is_past_its_work(
+            ctx.db,
+            &coordinator,
+            "",
+            &thread,
+            prompt
+                .as_deref()
+                .and_then(super::prompt_reply_to)
+                .as_deref(),
+        )
+    {
+        return None;
+    }
+    super::ask_before_stop(ctx.db, &thread, chrono::Utc::now().timestamp_millis())
+        .unwrap_or(false)
+        .then(|| super::ask_for_a_word(false))
+}
+
+/// The newest prompt the session took.
+fn newest_prompt(session: &Value) -> Option<String> {
+    super::drift::transcript_tail(session)?
+        .iter()
+        .rev()
+        .filter(|message| message.role == SessionChatRole::User && !message.queued)
+        .map(text_of)
+        .find(|text| !text.trim().is_empty())
 }
 
 /// The user's newest message to a coordinator whose turn ended without an answer to it: its id and

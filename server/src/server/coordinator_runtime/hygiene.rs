@@ -77,6 +77,22 @@ pub(super) fn run_coordinator_hygiene_sweep(
         }
     }
     coordinators::prune_orphaned_item_outcome_rows(db);
+    if let (Ok(here), Ok(elsewhere)) = (
+        coordinators::list_open_threads(db),
+        coordinators::list_remote_threads(db),
+    ) {
+        let open: HashSet<SessionKey> = here
+            .iter()
+            .map(ThreadRecord::key)
+            .chain(
+                elsewhere
+                    .iter()
+                    .filter(|thread| thread.resolved_at.is_none())
+                    .map(|thread| coordinators::remote_words_key(&thread.key())),
+            )
+            .collect();
+        coordinators::keep_words_of(db, &open);
+    }
     coordinators::prune_stale_read_grants(db, 7);
     changed_sessions
 }

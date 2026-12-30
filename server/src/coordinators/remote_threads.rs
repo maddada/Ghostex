@@ -833,6 +833,9 @@ pub fn handle_remote_thread_endpoint(
             let task_text = text(params, "task").unwrap_or_default();
             let title_text = text(params, "title").unwrap_or_default();
             link_remote_thread(db, &key, &coordinator, &task_text, &title_text)?;
+            if params.get("tells").and_then(Value::as_bool) == Some(true) {
+                super::note_remote_tells(db, &key);
+            }
             // A thread started for a Live page puts it on the user's Being built list
             // (coming_pages.rs), as a thread on this computer does.
             super::coming_pages::note_thread_page(

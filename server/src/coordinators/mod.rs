@@ -119,6 +119,7 @@ mod work_prune;
 mod work_reports;
 mod work_requests;
 mod worker_question_ping;
+mod worker_words;
 
 pub use active_pipeline::*;
 pub use answer_change::*;
@@ -271,3 +272,4 @@ pub use work_prune::prune;
 pub(crate) use work_reports::report_on_item;
 pub use work_requests::*;
 pub(crate) use worker_question_ping::*;
+pub use worker_words::*;
