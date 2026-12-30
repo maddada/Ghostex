@@ -5,8 +5,7 @@
 //! User (Q150 A, "Clear glass", on the page "Project icons for the sidebar Classic and Flow share"): a project without a logo shows its first letter on a small tile of clear glass, no colour of its own, in Classic and in Flow. It replaces the flat grey square of CDXC:Icons 2026-09-24. A letter or icon given a colour in Edit Project takes that colour; the glass stays clear.
 //! SEE-ALSO: packages/gx-protocol/src/project_icon.rs (what is stored), apps/mobile/app/src/components/sessions/ProjectTile.tsx (the phone's tile).
 
-use super::gbots_rows::GbotLook;
-use super::gbots_space::gbot_face;
+use super::gbot_face::GbotFace;
 use crate::app::window::native_modal_kit::modal_icon;
 use crate::app::window::space_editor_modal::project_icon_asset;
 use crate::data_url_image::sharp_picture;
@@ -28,7 +27,7 @@ pub(crate) enum ProjectMark {
     /// Chosen in Edit Project.
     Tile(ProjectIconTile),
     /// The project of a GBot shows the bot's face (Q4035 B, CDXC:GBots 2026-12-30 in gx-core sidebar_view/gbots.rs).
-    Bot(Arc<GbotLook>),
+    Bot(Arc<GbotFace>),
 }
 
 impl ProjectMark {
@@ -37,7 +36,7 @@ impl ProjectMark {
     pub(crate) fn of_context(project: Option<&Value>) -> Option<Self> {
         let project = project?;
         if let Some(bot) = project.get("gbot").filter(|bot| !bot.is_null()) {
-            return Some(Self::Bot(Arc::new(GbotLook::read(bot))));
+            return Some(Self::Bot(Arc::new(GbotFace::read(bot))));
         }
         let tile = project.get("iconTile").and_then(ProjectIconTile::from_icon);
         tile.map(Self::Tile).or_else(|| {
@@ -127,7 +126,7 @@ pub(crate) fn project_picture(image: Arc<gpui::Image>, light: bool, size: f32) -
 }
 
 /// A bot's face on the glass, `size` wide.
-fn bot_tile(look: &GbotLook, light: bool, size: f32) -> AnyElement {
+fn bot_tile(look: &GbotFace, light: bool, size: f32) -> AnyElement {
     let picture = (look.picture.as_deref())
         .filter(|_| look.face == "picture")
         .and_then(super::images::sidebar_image);
@@ -139,7 +138,7 @@ fn bot_tile(look: &GbotLook, light: bool, size: f32) -> AnyElement {
             .child(emoji.to_string())
             .into_any_element(),
         (None, None) => glass(light, size)
-            .child(gbot_face(look, size * 0.84))
+            .child(look.element(size * 0.84))
             .into_any_element(),
     };
     // A ghost dims itself.

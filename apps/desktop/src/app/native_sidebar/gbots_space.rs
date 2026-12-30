@@ -14,7 +14,7 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, img, px, svg,
+    StatefulInteractiveElement, Styled, div, px, svg,
 };
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
@@ -28,8 +28,6 @@ use crate::app::{consts::*, helpers::*};
 
 /// A row's face, in points.
 const FACE: f32 = 36.0;
-/// The ink of a ghost's eyes, on every colour.
-const FACE_INK: u32 = 0x161616;
 
 /// The space header's menu: New GBot, and the team file.
 pub(crate) fn space_menu() -> Value {
@@ -41,72 +39,15 @@ pub(crate) fn space_menu() -> Value {
     ])
 }
 
-/// A bot's face at `size` points: its ghost in its colour with its expression (asleep while it is
-/// paused), its emoji on a soft circle of its colour, or its picture.
+/// A bot's face at `size` points.
 pub(crate) fn gbot_face(look: &GbotLook, size: f32) -> AnyElement {
-    if look.face == "picture" {
-        if let Some(image) = look
-            .picture
-            .as_deref()
-            .and_then(super::images::sidebar_image)
-        {
-            return div()
-                .size(px(size))
-                .flex_shrink_0()
-                .rounded_full()
-                .overflow_hidden()
-                .when(look.paused, |face| face.opacity(0.55))
-                .child(img(image).size(px(size)))
-                .into_any_element();
-        }
-    }
-    if let Some(emoji) = look.face.strip_prefix("emoji:") {
-        return div()
-            .size(px(size))
-            .flex_shrink_0()
-            .rounded_full()
-            .bg(look.color.opacity(0.22))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(size * 0.55))
-            .line_height(px(size))
-            .when(look.paused, |face| face.opacity(0.55))
-            .child(emoji.to_string())
-            .into_any_element();
-    }
-    let expression = if look.paused {
-        "sleepy"
-    } else {
-        look.face
-            .strip_prefix("ghost:")
-            .filter(|expression| !expression.is_empty())
-            .unwrap_or("eyes")
-    };
-    div()
-        .relative()
-        .size(px(size))
-        .flex_shrink_0()
-        .when(look.paused, |face| face.opacity(0.55))
-        .child(
-            svg()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size(px(size))
-                .path("gbots/ghost.svg")
-                .text_color(look.color),
-        )
-        .child(
-            svg()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size(px(size))
-                .path(format!("gbots/face-{expression}.svg"))
-                .text_color(gpui::rgb(FACE_INK)),
-        )
-        .into_any_element()
+    super::gbot_face::face_element(
+        &look.face,
+        look.picture.as_deref(),
+        look.color,
+        look.paused,
+        size,
+    )
 }
 
 /// The bot's main chat: the one gxserver marks main, else (an older computer) its first row.

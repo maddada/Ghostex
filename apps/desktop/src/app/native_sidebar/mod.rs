@@ -32,6 +32,7 @@ pub(crate) mod flow;
 pub(crate) mod focus_order;
 mod fold_all;
 pub(crate) mod folder_mark;
+pub(crate) mod gbot_face;
 mod gbots_departments;
 mod gbots_main_card;
 pub(crate) mod gbots_rows;

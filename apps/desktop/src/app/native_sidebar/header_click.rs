@@ -3,11 +3,12 @@
 //!
 //! CDXC:Projects 2026-12-30 DECISION:
 //! User (Q4034 note): "maybe we do the same for projects from now on too as default and have setting to revert / so clicking on a project always takes u to it's flow lane showing it as it was when u left it and u can click again to expand or u can click the chevron to just expand from beginning / Same for gbots first click focuses 2nd click expands, chevron expands from first click". A bot is gone to by its main chat, "clicking on bot usually just speaks to that main bot".
-//! A project follows Settings > General > Sidebar > Click a project to open it
-//! (`sidebarProjectClickOpens`); a bot always does. Supersedes, for projects while that is on, the
+//! A project follows Settings > Sidebar > Click a project to open it (`sidebarProjectClickOpens`); a bot always does. Supersedes, for projects while that is on, the
 //! 2026-12-27 decision in app/islands/flow.rs.
 
-use ghostex_gx_core::{ProjectKey, SessionKey};
+#[cfg(not(ghostex_web))]
+use ghostex_gx_core::ProjectKey;
+use ghostex_gx_core::SessionKey;
 use serde_json::Value;
 
 use super::model::NativeSidebarGroup;
@@ -53,7 +54,7 @@ impl GhostexGpuiApp {
         };
         // What was there is back once Claude's page over it is gone.
         let closed = self.close_sidebar_extension_view(window, cx);
-        let covered = self.islands_covered();
+        let covered = self.strips_are_covered();
         if let Some(look) = group.gbot() {
             let main = super::gbots_space::main_session(group);
             match main {
@@ -63,14 +64,13 @@ impl GhostexGpuiApp {
             }
             return true;
         }
-        let in_view = match self.islands_on() {
-            true => self.islands_project_strip_in_view(group_id, cx),
-            false => group.is_active || group.holds_active_session_group,
-        };
+        let in_view = self
+            .strip_of_header_in_view(group_id, cx)
+            .unwrap_or(group.is_active || group.holds_active_session_group);
         if in_view && !covered {
             return closed;
         }
-        if self.islands_go_to_project(group_id, cx) {
+        if self.go_to_strip_of_header(group_id, cx) {
             return true;
         }
         let Some(session_id) = self.chat_to_go_to(group, covered) else {
@@ -85,12 +85,8 @@ impl GhostexGpuiApp {
     /// that is snoozed, or a draft nobody wrote in. `None` when the user is in it already, as with a
     /// chat they brought to another strip, so the click folds the project.
     fn chat_to_go_to(&self, group: &NativeSidebarGroup, covered: bool) -> Option<String> {
-        if self.islands_on() {
-            let project = ProjectKey::parse_sidebar_group_id(&group.group_id)?;
-            let strip = self.gx_store_flow_lane_of_project(&project)?;
-            let (chat, _) = self.gx_store_flow_last_used(&strip, 1).pop()?;
-            let here = self.islands_focused_session() == Some(&chat) && !covered;
-            return (!here).then(|| chat.to_sidebar_session_id());
+        if let Some(chat) = self.chat_of_strip_to_go_to(group, covered) {
+            return chat;
         }
         let own = group.sessions.iter().filter(|session| {
             let key = SessionKey::parse_sidebar_session_id(&session.session_id);
@@ -99,5 +95,63 @@ impl GhostexGpuiApp {
         });
         let last = own.max_by_key(|session| session.last_interaction_at.as_deref())?;
         (!last.is_focused).then(|| last.session_id.clone())
+    }
+}
+
+/// The part of Ghostex Flow, whose strips stand beside the sidebar.
+#[cfg(not(ghostex_web))]
+impl GhostexGpuiApp {
+    fn strips_are_covered(&self) -> bool {
+        self.islands_covered()
+    }
+
+    /// `None` in Classic, which has no strips.
+    fn strip_of_header_in_view(&self, group_id: &str, cx: &gpui::App) -> Option<bool> {
+        self.islands_on()
+            .then(|| self.islands_project_strip_in_view(group_id, cx))
+    }
+
+    fn go_to_strip_of_header(&mut self, group_id: &str, cx: &mut gpui::Context<Self>) -> bool {
+        self.islands_go_to_project(group_id, cx)
+    }
+
+    /// The outer `None` in Classic.
+    fn chat_of_strip_to_go_to(
+        &self,
+        group: &NativeSidebarGroup,
+        covered: bool,
+    ) -> Option<Option<String>> {
+        let chat = || {
+            let project = ProjectKey::parse_sidebar_group_id(&group.group_id)?;
+            let strip = self.gx_store_flow_lane_of_project(&project)?;
+            let (chat, _) = self.gx_store_flow_last_used(&strip, 1).pop()?;
+            let here = self.islands_focused_session() == Some(&chat) && !covered;
+            (!here).then(|| chat.to_sidebar_session_id())
+        };
+        self.islands_on().then(chat)
+    }
+}
+
+/// The page in the browser has no strips.
+#[cfg(ghostex_web)]
+impl GhostexGpuiApp {
+    fn strips_are_covered(&self) -> bool {
+        false
+    }
+
+    fn strip_of_header_in_view(&self, _group_id: &str, _cx: &gpui::App) -> Option<bool> {
+        None
+    }
+
+    fn go_to_strip_of_header(&mut self, _group_id: &str, _cx: &mut gpui::Context<Self>) -> bool {
+        false
+    }
+
+    fn chat_of_strip_to_go_to(
+        &self,
+        _group: &NativeSidebarGroup,
+        _covered: bool,
+    ) -> Option<Option<String>> {
+        None
     }
 }

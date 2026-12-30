@@ -15,6 +15,7 @@ use gpui_component::v_flex;
 use serde_json::{Value, json};
 
 use super::appearance::SidebarAppearance;
+use super::gbot_face::GbotFace;
 use super::model::{NativeSidebarGroup, NativeSidebarSnapshot};
 use crate::GhostexGpuiApp;
 
@@ -61,17 +62,20 @@ impl GbotLook {
 
     pub(super) fn read(gbot: &Value) -> Self {
         let text = |key: &str| gbot.get(key).and_then(Value::as_str).unwrap_or_default();
-        let color = gpui::Rgba::try_from(text("colorHex"))
-            .map(gpui::Hsla::from)
-            .unwrap_or_else(|_| gpui::rgb(0x9fb0ff).into());
         let icon = text("icon");
+        let GbotFace {
+            face,
+            picture,
+            color,
+            paused,
+        } = GbotFace::read(gbot);
         Self {
             bot_id: text("id").to_string(),
             name: text("name").to_string(),
             title: text("title").to_string(),
             icon: if icon.is_empty() { "robot" } else { icon }.to_string(),
             color,
-            paused: gbot.get("paused").and_then(Value::as_bool) == Some(true),
+            paused,
             is_lead: gbot.get("isLead").and_then(Value::as_bool) == Some(true),
             computer: gbot
                 .get("computer")
@@ -90,8 +94,8 @@ impl GbotLook {
                 .pointer("/computer/computerUse")
                 .and_then(Value::as_bool)
                 == Some(true),
-            face: text("face").to_string(),
-            picture: Some(text("picture").to_string()).filter(|picture| !picture.is_empty()),
+            face,
+            picture,
             pinned: gbot.get("pinned").and_then(Value::as_bool) == Some(true),
             next_run: gbot.get("nextRun").and_then(|next| {
                 let field = |key: &str| {
