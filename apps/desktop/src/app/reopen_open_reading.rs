@@ -237,6 +237,21 @@ fn visual_page_snapshot(view: &GpuiVisualPageModalWindow, beside: bool) -> Optio
     })
 }
 
+fn visual_page_answers_wait(reading: &SavedReading, cx: &gpui::App) -> bool {
+    match reading {
+        SavedReading::VisualPage {
+            page_id,
+            remote_machine_id,
+            ..
+        } => crate::app::pending_actions::page_answers_wait(
+            page_id,
+            remote_machine_id.as_deref(),
+            cx,
+        ),
+        _ => false,
+    }
+}
+
 impl GhostexGpuiApp {
     /// Captures the single Live page or Inbox card currently open and in front, if any.
     pub(crate) fn capture_open_reading(&self, cx: &gpui::App) -> Option<SavedReading> {
@@ -254,14 +269,14 @@ impl GhostexGpuiApp {
             })
         {
             if let Some(reading) = visual_page_snapshot(modal.read(cx), false) {
-                return Some(reading);
+                return (!visual_page_answers_wait(&reading, cx)).then_some(reading);
             }
         }
 
         // 2. Gx Air beside-the-chat Live page (shown).
         if let Some(beside) = self.gx_air_page_shown(cx) {
             if let Some(reading) = visual_page_snapshot(beside.read(cx), true) {
-                return Some(reading);
+                return (!visual_page_answers_wait(&reading, cx)).then_some(reading);
             }
         }
 
@@ -314,6 +329,14 @@ impl GhostexGpuiApp {
             && self.native_docs.page_surface.is_some()
             && let Some(id) = page_id(&source.url)
         {
+            let remote_machine_id = source
+                .remote_project
+                .as_ref()
+                .map(|r| r.remote_machine_id.clone());
+            if crate::app::pending_actions::page_answers_wait(&id, remote_machine_id.as_deref(), cx)
+            {
+                return None;
+            }
             let title = self
                 .native_docs
                 .active_document()
@@ -322,10 +345,7 @@ impl GhostexGpuiApp {
             return Some(SavedReading::VisualPage {
                 page_id: id,
                 title,
-                remote_machine_id: source
-                    .remote_project
-                    .as_ref()
-                    .map(|r| r.remote_machine_id.clone()),
+                remote_machine_id,
                 remote_project_id: source.remote_project.as_ref().map(|r| r.project_id.clone()),
                 owner_machine_id: None,
                 owner_project_id: None,
@@ -433,6 +453,22 @@ impl GhostexGpuiApp {
                 }
             };
 
+            let disk_check_id = id.clone();
+            let disk_check_machine = remote_machine_id.clone();
+            let waiting_on_disk = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::app::pending_actions::page_answers_wait_on_disk(
+                        &disk_check_id,
+                        disk_check_machine.as_deref(),
+                    )
+                })
+                .await;
+            if waiting_on_disk {
+                let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
+                return;
+            }
+
             let status = gx_rpc(
                 remote_target.clone(),
                 "/api/readVisualPageSource",
@@ -449,11 +485,17 @@ impl GhostexGpuiApp {
             }
 
             let _ = this.update(cx, |app, cx| {
-                // Never hijack if the user already opened another modal, page, or Inbox card.
+                // Never hijack if the user already opened another modal, page, or Inbox card,
+                // or if answers for this page are waiting in `pending_actions`.
                 if app.pending_open_reading_restore.take().is_none()
                     || app.native_app_modal.is_some()
                     || app.gx_air_page_shown(cx).is_some()
                     || app.inbox_run().is_some()
+                    || crate::app::pending_actions::page_answers_wait(
+                        &id,
+                        remote_machine_id.as_deref(),
+                        cx,
+                    )
                 {
                     return;
                 }
