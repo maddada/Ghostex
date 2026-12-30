@@ -108,11 +108,11 @@ fn close_select<V: SelectOwner>(page: &mut V, cx: &mut Context<V>) {
 /// User: select rows carry no check mark. The selected row is marked by a different background instead, so the popup can match the trigger width exactly.
 /// The trigger and, while open, its popup. `on_change` runs with the chosen option's value.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select<V: SelectOwner>(
+pub(crate) fn settings_select<'a, V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: impl Into<Options<'_>>,
+    options: impl Into<Options<'a>>,
     value: &str,
     width: Option<f32>,
     disabled: impl Into<Off>,
@@ -141,11 +141,11 @@ pub(crate) fn settings_select<V: SelectOwner>(
 type SelectChange<V> = Rc<dyn Fn(&mut V, String, &mut Window, &mut Context<V>)>;
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
+pub(crate) fn settings_select_in_dialog<'a, V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: impl Into<Options<'_>>,
+    options: impl Into<Options<'a>>,
     value: &str,
     width: Option<f32>,
     disabled: impl Into<Off>,
@@ -220,11 +220,11 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
 ///
 /// CDXC:Release 2026-10-22 WHY: the body lives in `settings_select_shared`, generic over the page only; generic over the change handler too it was copied into the release binary once per call site (11 copies plus 12 inlined into `select_field`, about 0.29 MB).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
+pub(crate) fn settings_select_with_unavailable<'a, V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: impl Into<Options<'_>>,
+    options: impl Into<Options<'a>>,
     unavailable: &[String],
     value: &str,
     width: Option<f32>,
@@ -257,11 +257,11 @@ pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
 /// [`settings_select`] whose open list ends with a quiet line that can't be picked (`footer`):
 /// Settings › Dictation's machine picker says "Only connected machines shown" there.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn settings_select_with_footer<V: SelectOwner>(
+pub(crate) fn settings_select_with_footer<'a, V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: impl Into<Options<'_>>,
+    options: impl Into<Options<'a>>,
     footer: SharedString,
     value: &str,
     width: Option<f32>,
@@ -634,13 +634,13 @@ fn settings_select_shared<V: SelectOwner>(
 /// `SelectField`: a setting row with a select; `width` is the row's trigger width (`None` for
 /// the standard 12rem).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn select_field<V: SettingsPage>(
+pub(crate) fn select_field<'a, V: SettingsPage>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
-    options: impl Into<Options<'_>>,
+    options: impl Into<Options<'a>>,
     value: &str,
     width: Option<f32>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,

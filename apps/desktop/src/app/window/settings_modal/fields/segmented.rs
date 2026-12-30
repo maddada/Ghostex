@@ -16,10 +16,10 @@ use gpui::{
 use gpui_component::h_flex;
 
 /// The segmented control; `selected` is `None` when no option is active (the Preset row's Custom).
-pub(crate) fn settings_segmented<V: 'static>(
+pub(crate) fn settings_segmented<'a, V: 'static>(
     p: &SettingsPalette,
     id: &str,
-    options: impl Into<Options<'_>>,
+    options: impl Into<Options<'a>>,
     selected: Option<&str>,
     on_select: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     cx: &mut Context<V>,
@@ -84,12 +84,12 @@ pub(crate) fn settings_segmented<V: 'static>(
 /// `PanelAnimationSpeedField`, `PreferredAgentInterfaceField`, `TerminalViewWidthModeField`,
 /// `ChatFileOpenViewSetting`, `MediaFileOpenTargetSetting`, `SessionChatThemeField`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn segmented_field<V: SettingsPage>(
+pub(crate) fn segmented_field<'a, V: SettingsPage>(
     p: &SettingsPalette,
     id: &'static str,
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
-    options: impl Into<Options<'_>>,
+    options: impl Into<Options<'a>>,
     selected: Option<&str>,
     leading: Option<AnyElement>,
     on_select: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
