@@ -26,7 +26,7 @@ use crate::wire::ChatRpcMethod;
 
 /// Handles one action family d owns.
 pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
-    // A row still waiting for gxserver's answer has no id gxserver knows.
+    // A row still waiting for gxserver's answer has no id gxserver knows, and its buttons work.
     if matches!(
         action.kind,
         ActionKind::RetryQueue
@@ -40,7 +40,8 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         .filter_map(Value::as_str)
         .any(|id| id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX))
     {
-        return crate::extras::suggestion_queue::press(state, action, context);
+        return crate::composer::queue_early::press(state, action, context)
+            .unwrap_or_else(|| crate::extras::suggestion_queue::press(state, action, context));
     }
     match action.kind {
         ActionKind::CompleteComposerCommand => complete_command(state),
@@ -219,6 +220,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 None,
             );
             show_press(state, effects, |_| queue_press::retry(prompt_id))
+        }
+        ActionKind::PauseQueue
+            if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
+        {
+            crate::composer::unsend::pause(state, context, string_param(action, "promptId"))
         }
         ActionKind::PauseQueue => {
             let prompt_id = string_param(action, "promptId");
@@ -766,6 +772,8 @@ pub(super) fn submit_now(
         ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
             SubmissionMode::Queue
         }
+        // Paused while it waited out its Unsend: it goes to the queue, never to the agent.
+        _ if crate::composer::queue_early::holds(state, named.as_deref()) => SubmissionMode::Queue,
         ActionKind::Compact => SubmissionMode::Compact,
         _ if !interrupt
             && action.param("sendNow") != Some(&Value::Bool(true))
@@ -1195,6 +1203,10 @@ fn insert_attachments(action: &UserAction) -> Vec<Effect> {
     }]
 }
 
+/// The chat box takes the text back, but the row's pictures are the queue's own copies.
+pub(super) const PICTURES_NOT_EDITED: &str =
+    "A message with pictures cannot be edited while it waits. Delete it and send it again.";
+
 fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let prompt_id = string_param(action, "promptId");
     // Remove on a message that was not sent (`composer/delivery.rs`), or Edit as the phone sends
@@ -1267,7 +1279,7 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         // One edit at a time: the one under way holds the only copy of its message.
         if !document.capabilities.can_edit
             || is_queue_row_busy(&row_state)
-            || state.composer.queue_edit.is_some()
+            || crate::composer::queue_early::editing(state)
         {
             return Vec::new();
         }
@@ -1283,10 +1295,7 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
             })
         });
         if carries_images {
-            state.core.fail(
-                "A message with pictures cannot be edited while it waits. Delete it and send it again.",
-                None,
-            );
+            state.core.fail(PICTURES_NOT_EDITED, None);
             return Vec::new();
         }
         edit = Some(row_text);

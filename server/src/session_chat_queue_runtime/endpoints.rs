@@ -70,10 +70,13 @@ pub(crate) async fn handle_session_chat_queue_http(
         {
             return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
         }
+        // One queued paused goes nowhere yet, so it starts nothing either.
+        let paused = params.get("paused").and_then(Value::as_bool) == Some(true);
         if let Some((project_id, session_id)) = params
             .get("projectId")
             .and_then(Value::as_str)
             .zip(params.get("sessionId").and_then(Value::as_str))
+            .filter(|_| !paused)
         {
             crate::session_chat_first_message::before_send(
                 state,
@@ -99,6 +102,9 @@ pub(crate) async fn handle_session_chat_queue_http(
             &params,
         )
         .await;
+    }
+    if endpoint_path == "/api/updateSessionChatQueuedPrompt" {
+        crate::session_chat_queue_early::take_back_for_pause(state, &params).await;
     }
     // The queue and draft rows are SQLite reads and writes (`setSessionChatDraft` alone is several
     // a second while someone types): off the async workers (`blocking_section`). Publish the

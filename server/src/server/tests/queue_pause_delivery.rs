@@ -1322,3 +1322,170 @@ async fn picked_up_delivery_unconfirmed_during_late_rewind_failure_fails_not_pau
     );
     clear_late_failure(&fixture.project, &fixture.session);
 }
+
+impl QueuePauseFixture {
+    fn call(&self, endpoint: &str, more: Value) -> Result<Value, crate::domain::DomainStateError> {
+        let mut params = json!({ "projectId": self.project, "sessionId": self.session });
+        for (key, value) in more.as_object().unwrap() {
+            params[key] = value.clone();
+        }
+        handle_session_chat_queue_endpoint(
+            &self.state.paths,
+            self.state.metadata.server_id.as_str(),
+            endpoint,
+            params.as_object().unwrap(),
+        )
+        .map(|result| result.value)
+    }
+
+    fn early_pause(&self, name: &str, paused: bool) -> Value {
+        self.call(
+            "/api/updateSessionChatQueuedPrompt",
+            json!({ "sendRequestId": name, "paused": paused }),
+        )
+        .unwrap()
+    }
+
+    fn queue_as(&self, name: &str, text: &str) -> String {
+        let queued = self
+            .call(
+                "/api/queueSessionChatPrompt",
+                json!({ "text": text, "sendRequestId": name }),
+            )
+            .unwrap();
+        assert_eq!(queued["prompt"]["sendRequestId"], name);
+        queued["prompt"]["id"].as_str().unwrap().to_string()
+    }
+
+    /// The scheduler's own delivery, with an agent that is free. Whether the message went out.
+    async fn goes_out(&self, prompt_id: &str) -> bool {
+        let sender: SessionChatQueueSender = Arc::new(|_, _| Box::pin(async { Ok(()) }));
+        deliver_session_chat_queued_prompt(
+            &self.state.paths,
+            self.state.metadata.server_id.as_str(),
+            &self.project,
+            &self.session,
+            prompt_id,
+            &sender,
+            SessionChatQueueDeliveryOptions {
+                hold_when_composer_missing: false,
+                allow_paused: false,
+            },
+        )
+        .await
+        .unwrap()
+        .sent
+    }
+}
+
+/// The user pressed Pause before this gxserver had the message (session_chat_queue_early.rs).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_paused_before_the_server_knew_it_is_never_sent() {
+    let fixture = QueuePauseFixture::new();
+    // The pause overtakes its message.
+    assert_eq!(fixture.early_pause("m1", true)["queue"], json!([]));
+    let overtaken = fixture.queue_as("m1", "set aside");
+    // The message's own call says it.
+    let asked = fixture
+        .call(
+            "/api/queueSessionChatPrompt",
+            json!({ "text": "set aside too", "sendRequestId": "m2", "paused": true }),
+        )
+        .unwrap()["prompt"]
+        .clone();
+    assert_eq!(asked["paused"], true);
+    // The pause arrives after it, named by the message still.
+    let after = fixture.queue_as("m3", "and this");
+    fixture.early_pause("m3", true);
+
+    let snap = fixture.snapshot();
+    assert!(
+        snap.deliverable_head().is_none(),
+        "the scheduler finds none"
+    );
+    assert!(snap.queue.iter().all(|row| row.paused));
+    for id in [overtaken.as_str(), asked["id"].as_str().unwrap(), &after] {
+        assert!(!fixture.goes_out(id).await);
+    }
+    assert_eq!(fixture.snapshot().queue.len(), 3);
+
+    // Another message, and one paused and resumed ahead of it, go out as ever.
+    fixture.early_pause("m4", true);
+    fixture.early_pause("m4", false);
+    let resumed = fixture.queue_as("m4", "send this");
+    assert!(fixture.goes_out(&resumed).await);
+    let other = fixture.queue_as("m5", "and that");
+    assert!(fixture.goes_out(&other).await);
+}
+
+/// The agent became free in that very moment: the message is claimed for it, but nothing of it was
+/// typed yet when the user pressed Pause.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_on_a_message_about_to_be_typed_takes_it_back() {
+    let fixture = QueuePauseFixture::new();
+    let prompt = fixture.queue_as("m1", "about to go");
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let typed = Arc::new(AtomicBool::new(false));
+    let (entered_sender, typed_sender) = (entered.clone(), typed.clone());
+    let paths = fixture.state.paths.clone();
+    // As `send.rs` does: it looks at the screen first, and asks again right before it types.
+    let sender: SessionChatQueueSender = Arc::new(move |_, _| {
+        let (entered, typed, paths) = (entered_sender.clone(), typed_sender.clone(), paths.clone());
+        Box::pin(async move {
+            entered.notify_one();
+            for _ in 0..40 {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                if !current_delivery_still_wanted(&paths) {
+                    return Err(crate::accounts::continuation::not_ready_error());
+                }
+            }
+            typed.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+    });
+    let (paths, server_id) = (
+        fixture.state.paths.clone(),
+        fixture.state.metadata.server_id.clone(),
+    );
+    let (project, session, id) = (
+        fixture.project.clone(),
+        fixture.session.clone(),
+        prompt.clone(),
+    );
+    let delivery = tokio::spawn(async move {
+        deliver_session_chat_queued_prompt(
+            &paths,
+            &server_id,
+            &project,
+            &session,
+            &id,
+            &sender,
+            SessionChatQueueDeliveryOptions {
+                hold_when_composer_missing: false,
+                allow_paused: false,
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .unwrap();
+    let body = json!({ "params": { "projectId": fixture.project, "sessionId": fixture.session,
+        "sendRequestId": "m1", "paused": true } });
+    let answer = crate::session_chat_queue_runtime::handle_session_chat_queue_http(
+        &fixture.state,
+        "/api/updateSessionChatQueuedPrompt".to_string(),
+        "r1".to_string(),
+        &body,
+    )
+    .await;
+    assert!(answer.response.status().is_success());
+    assert!(!delivery.await.unwrap().unwrap().sent);
+    assert!(!typed.load(Ordering::SeqCst), "the agent never got it");
+    let row = &fixture.snapshot().queue[0];
+    assert!(row.paused && row.state == SESSION_CHAT_QUEUE_STATE_QUEUED);
+
+    // Resumed, it goes out: the pause is over.
+    fixture.early_pause("m1", false);
+    assert!(fixture.goes_out(&prompt).await);
+}

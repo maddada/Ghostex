@@ -101,6 +101,8 @@ pub struct ComposerState {
     pub queue_mutations: Vec<crate::composer::queue_press::QueueMutation>,
     /// The latest of them that went through.
     pub queue_answered: u64,
+    /// Presses on messages gxserver has not answered for yet.
+    pub queue_early: crate::composer::queue_early::QueueEarly,
     /// Edit on a queued row, between its removal and the text landing in the composer.
     pub queue_edit: Option<crate::composer::queue_edit::QueueEdit>,
     /// Unsend on a message the agent queued, until its text lands in the composer.

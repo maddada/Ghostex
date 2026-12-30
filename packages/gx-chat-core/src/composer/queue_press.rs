@@ -10,6 +10,11 @@ use serde_json::{json, Value};
 
 use crate::state::{ChatContext, ChatState, PendingSend};
 
+/// What a paused row's status chip says, and its tooltip. gxserver words its rows with these too
+/// (server/src/session_chat_queue.rs), so a press reads the same before and after its answer.
+pub const PAUSED_WAIT_REASON: &str = "This stays at the bottom of the queue until you resume it.";
+pub const PAUSED_WAIT_LABEL: &str = "Paused";
+
 /// A queue call on its way to gxserver.
 ///
 /// Every one answers with the whole authoritative queue, so the answer replaces the strip rather
@@ -157,14 +162,15 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
             Shows::Paused(paused) if (rows[at]["paused"] == true) == *paused => {}
             Shows::Paused(paused) => {
                 // gxserver keeps the paused rows below the others; a row it moves goes last of
-                // its own kind, with its reason worded there.
+                // its own kind.
                 let mut row = rows.remove(at);
                 row["paused"] = json!(paused);
                 if let Some(row) = row.as_object_mut() {
                     row.remove("waitReason");
                     row.remove("waitLabel");
                     if *paused {
-                        row.insert("waitLabel".into(), json!("Paused"));
+                        row.insert("waitReason".into(), json!(PAUSED_WAIT_REASON));
+                        row.insert("waitLabel".into(), json!(PAUSED_WAIT_LABEL));
                     }
                 }
                 let to = if *paused {

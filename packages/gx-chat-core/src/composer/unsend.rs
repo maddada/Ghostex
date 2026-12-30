@@ -744,6 +744,46 @@ pub fn send_now(
     release(state, context)
 }
 
+/// Pause on a waiting row of the queue strip: it goes to the queue now, paused. The messages typed
+/// before it keep their wait, since a paused one stands below them all anyway.
+pub fn pause(state: &mut ChatState, context: &ChatContext, message: &str) -> Vec<Effect> {
+    let Some(at) = position(state, message) else {
+        // Its wait ended between the press and now, so its row has the queue's name.
+        let name = message.trim_start_matches(UNSENDING_PROMPT_ID_PREFIX);
+        let mut action = UserAction::new(ActionKind::PauseQueue);
+        action.params.insert(
+            "promptId".to_string(),
+            json!(format!(
+                "{}{name}",
+                crate::composer::document::QUEUEING_PROMPT_ID_PREFIX
+            )),
+        );
+        action.params.insert("paused".to_string(), json!(true));
+        return crate::composer::queue_early::press(state, &action, context)
+            .unwrap_or_else(|| vec![too_late()]);
+    };
+    let id = state.composer.unsend.waiting[at].id.clone();
+    crate::composer::queue_early::pause_waiting(state, &id);
+    let mut effects = Vec::new();
+    // gxserver's copy does not know that it is paused.
+    let copy = std::mem::take(&mut state.composer.unsend.waiting[at].copy);
+    if let Copy::Kept { until_ms, .. } = copy {
+        effects.push(cancel(state, &id, until_ms, false));
+    }
+    state.core.request_render();
+    if state.composer.unsend.waiting[at].attaching.is_some() {
+        // It leaves when its picture is in.
+        let now = context.now_millis();
+        let waiting = &mut state.composer.unsend.waiting[at];
+        waiting.due_ms = waiting.due_ms.min(now);
+        return effects;
+    }
+    let waiting = state.composer.unsend.waiting.remove(at);
+    effects.extend(leave(state, context, waiting));
+    effects.extend(release(state, context));
+    effects
+}
+
 /// The chat is about to change its agent, its project or its computer, which would leave behind
 /// what waits here: everything goes to the agent it was typed for, in [`settle`] of this event.
 /// Returns whether anything waited, so the change asks first, as it does while the agent works.

@@ -36,6 +36,18 @@ pub struct QueueCapabilities {
 #[serde(rename_all = "camelCase")]
 pub struct QueuedPrompt {
     pub id: String,
+    /// What a renderer knows the row by: the same from the frame a message is queued in to its last,
+    /// while `id` changes when gxserver's row takes the place of the one drawn at Enter.
+    #[serde(default)]
+    pub key: String,
+    /// The `sendRequestId` the message was queued under, on a row gxserver took lately. Absent from
+    /// a gxserver older than it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub send_request_id: String,
+    /// gxserver has not answered for the row yet. Its buttons work all the same
+    /// (`composer/queue_early.rs`); it can't be dragged.
+    #[serde(default)]
+    pub arriving: bool,
     /// A normal send held during startup, which is drawn in the transcript rather than above the
     /// composer.
     ///

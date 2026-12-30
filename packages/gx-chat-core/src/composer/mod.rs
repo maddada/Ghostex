@@ -35,6 +35,7 @@ pub mod policy;
 pub mod pull_requests;
 pub mod queries;
 pub mod queue;
+pub mod queue_early;
 pub mod queue_edit;
 pub mod queue_press;
 pub mod queue_take_back;

@@ -742,6 +742,7 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
             crate::composer::delivery::call_left(state, context);
             if let Some(id) = send_request_id {
                 params["sendRequestId"] = json!(id);
+                crate::composer::queue_early::mark(state, Some(&id), &mut params);
             }
             crate::composer::unsend::name_copy(state, context, &mut params);
             vec![Effect::SendRpc {
@@ -795,6 +796,11 @@ fn holds_head(state: &ChatState, phase: SendPhase) -> bool {
 /// stays clear, and the sends waiting behind it go on (and are held too while the computer is
 /// offline).
 fn hold_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    if let Some(mut effects) = crate::composer::queue_early::keep_from_agent(state, context) {
+        effects.extend(start_next(state, context));
+        state.core.publish_after(&effects);
+        return effects;
+    }
     let Some(submission) = state.composer.submitting.as_ref() else {
         return Vec::new();
     };
@@ -1108,6 +1114,10 @@ pub fn settle_request(
             ) {
                 sends::adopt_queued_prompt_id(state, &pending_id, &queued);
             }
+            let queued_as = (state.composer.submitting.as_ref())
+                .filter(|submission| submission.phases.first() == Some(&SendPhase::QueueText))
+                .and_then(|submission| submission.send_request_id.clone());
+            crate::composer::queue_early::queued(state, queued_as.as_deref(), result);
             // Every queue mutation answers with the whole authoritative queue, so an optimistic
             // step that lost a race self-corrects on the next line instead of rolling back.
             if let Some(queue) = result.get("queue").and_then(Value::as_array) {

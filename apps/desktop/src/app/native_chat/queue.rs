@@ -2,11 +2,11 @@ use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text}
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    div, px, AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[derive(Clone)]
 struct QueuedPromptDrag {
@@ -310,7 +310,12 @@ impl NativeChatView {
         let composer = self.composer_bounds.get();
         let rows = prompts.iter().map(|prompt| {
             let id = text(prompt, "id");
+            // Its elements go by this: `id` changes when gxserver answers for a new row, and the
+            // pointer may stand on its buttons then.
+            let key = text(prompt, "key");
             let busy = prompt["busy"] == true;
+            // gxserver has not answered for it yet; its buttons work, only its place is not known.
+            let arriving = prompt["arriving"] == true;
             let failed = prompt["state"] == "failed";
             let paused = prompt["paused"] == true;
             let preview = text(prompt, "preview");
@@ -323,7 +328,7 @@ impl NativeChatView {
             // CDXC:SessionChat 2026-09-22 WHY: the id is load-bearing. GPUI applies a group-hover refinement at LAYOUT time only from per-element hover state, which exists only for a div with an id; without one the `w_auto` never reaches layout and the buttons stay clipped at width 0 while the row is hovered.
             // CDXC:SessionChat 2026-09-24 DECISION: a row that could not be delivered keeps its controls on screen.
             let mut actions = div()
-                .id(format!("queue-actions:{id}"))
+                .id(format!("queue-actions:{key}"))
                 .flex()
                 .flex_shrink_0()
                 .items_center()
@@ -374,7 +379,7 @@ impl NativeChatView {
                     && (capability != "canRetry" || (failed && !on_card))
                 {
                     actions = actions.child(self.queue_action(
-                        format!("queue-{capability}:{id}"),
+                        format!("queue-{capability}:{key}"),
                         label,
                         icon,
                         command,
@@ -391,7 +396,7 @@ impl NativeChatView {
                         ("Pause", "titlebar/player-pause.svg")
                     };
                     actions = actions.child(self.queue_action(
-                        format!("queue-pause:{id}"),
+                        format!("queue-pause:{key}"),
                         label,
                         icon,
                         json!({"type":"pauseQueue","promptId":id,"paused":!paused}),
@@ -410,21 +415,21 @@ impl NativeChatView {
                 .min_h(px(ROW_LINE * s))
                 .child(
                     div()
-                        .id(format!("queue-grip:{}", text(prompt, "id")))
+                        .id(format!("queue-grip:{key}"))
                         .w(px(18.0 * s))
                         .h(px(20.0 * s))
                         .flex_shrink_0()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(can_drag && !busy, |this| {
+                        .when(can_drag && !busy && !arriving, |this| {
                             this.cursor_grab()
                                 .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                         })
-                        .when(!can_drag && !busy, |this| this.opacity(0.35))
+                        .when(!can_drag && !busy && !arriving, |this| this.opacity(0.35))
                         // The grip moves the row; a click on it opens nothing.
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(if busy {
+                        .child(if busy || arriving {
                             gpui::svg()
                                 .path("titlebar/loader2.svg")
                                 .size(px(13.0 * s))
@@ -435,7 +440,7 @@ impl NativeChatView {
                         }),
                 )
                 .child(queued_text(
-                    &id,
+                    &key,
                     preview,
                     text(prompt, "moreLines"),
                     text(prompt, "fullText"),
@@ -449,7 +454,7 @@ impl NativeChatView {
                         .map(Vec::len)
                         .filter(|count| *count > 0),
                     |this, count| {
-                        this.child(picture_chip(&id, text(prompt, "picturesLabel"), count, p))
+                        this.child(picture_chip(&key, text(prompt, "picturesLabel"), count, p))
                     },
                 )
                 .when(failed, |this| {
@@ -464,7 +469,7 @@ impl NativeChatView {
                             ghostex_i18n::tr_sent(&reason)
                         ),
                     };
-                    this.child(undelivered_info(&id, reason, composer, failed_color, s))
+                    this.child(undelivered_info(&key, reason, composer, failed_color, s))
                 })
                 // Why gxserver still holds the row, once it has waited about a minute.
                 .when_some(
@@ -480,7 +485,7 @@ impl NativeChatView {
                             "titlebar/clock.svg"
                         };
                         this.child(wait_chip(
-                            &id,
+                            &key,
                             ghostex_i18n::tr_sent(&label),
                             ghostex_i18n::tr_sent(&reason),
                             icon,
@@ -499,7 +504,7 @@ impl NativeChatView {
                 );
             let opened = id.clone();
             div()
-                .id(format!("queued-prompt:{id}"))
+                .id(format!("queued-prompt:{key}"))
                 .group("native-chat-queue-row")
                 .when(opens, |this| {
                     this.chat_cursor_pointer().on_click(

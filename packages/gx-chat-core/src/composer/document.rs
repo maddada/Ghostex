@@ -19,6 +19,7 @@ use crate::composer::queue::{
     queue_row_more, queue_row_pictures, queue_row_pictures_not_in_text, queue_row_preview,
     QUEUE_LONG_PRESS_MS,
 };
+use crate::composer::queue_early;
 use crate::composer::suggestions::{composer_native_command, suggestion_popup};
 use crate::composer::view::{composer_sources, current_matches};
 use crate::document::{
@@ -256,6 +257,11 @@ pub fn queue(state: &ChatState) -> Queue {
                 })
         })
         .filter_map(queued_prompt)
+        .filter_map(|mut row| {
+            row.key = queue_early::key(state, &row);
+            // gxserver's row of a message whose own call is still out (`queue_early::advance`).
+            queue_early::draw(state, &mut row).then_some(row)
+        })
         .map(|mut row| {
             row.can_pause = capabilities.can_retry && !row.paused.is_absent() && !row.busy;
             row
@@ -267,11 +273,46 @@ pub fn queue(state: &ChatState) -> Queue {
         capabilities.can_retry,
         &mut prompts,
     );
-    prompts.extend(queueing_prompts(state, &prompts));
-    prompts.extend(crate::composer::unsend::strip_rows(state).into_iter().map(
-        |(id, text, image_paths)| {
+    let own = queueing_prompts(state, &prompts)
+        .into_iter()
+        .chain(unsending_prompts(state));
+    let can_pause = queue_early::can_pause(state);
+    for mut row in own {
+        if !queue_early::draw(state, &mut row) {
+            continue;
+        }
+        row.can_pause = can_pause && !row.busy;
+        // Where gxserver will have it: ahead of the paused rows, or last when it is one.
+        let paused = |row: &QueuedPrompt| row.paused == Tri::Value(true);
+        let at = (!paused(&row))
+            .then(|| prompts.iter().position(paused))
+            .flatten()
+            .unwrap_or(prompts.len());
+        prompts.insert(at, row);
+    }
+    for row in &mut prompts {
+        if row.key.is_empty() {
+            row.key = row.id.clone();
+        }
+    }
+    // One paused before gxserver answered stands where it will have it.
+    prompts.sort_by_key(|row| row.paused == Tri::Value(true));
+    Queue {
+        capabilities,
+        prompts,
+    }
+}
+
+/// The messages that still wait out their Unsend.
+fn unsending_prompts(state: &ChatState) -> Vec<QueuedPrompt> {
+    crate::composer::unsend::strip_rows(state)
+        .into_iter()
+        .map(|(id, text, image_paths)| {
             let (images, pictures_label) = queue_row_pictures(&image_paths);
             QueuedPrompt {
+                key: id
+                    .trim_start_matches(crate::composer::unsend::UNSENDING_PROMPT_ID_PREFIX)
+                    .to_string(),
                 id,
                 images,
                 pictures_label,
@@ -280,12 +321,8 @@ pub fn queue(state: &ChatState) -> Queue {
                 state: "queued".to_string(),
                 ..Default::default()
             }
-        },
-    ));
-    Queue {
-        capabilities,
-        prompts,
-    }
+        })
+        .collect()
 }
 
 /// The id prefix of a queued row drawn before gxserver has answered the queue call.
@@ -295,9 +332,9 @@ pub const QUEUEING_PROMPT_ID_PREFIX: &str = "queueing:";
 /// the composer and shows in the strip at once (the `CDXC:SessionChat` decision on
 /// `crate::composer::send::draw_at_enter`).
 ///
-/// A row is held (`busy`) because it has no gxserver id to edit, move or delete by. It goes when
-/// the queue call answers with the authoritative strip, or as soon as a frame already carries a
-/// row with its text.
+/// It has every button from this first frame (`queue_early`), and goes when the queue call answers
+/// with the authoritative strip, or as soon as a frame already carries the message: by its name, or
+/// by its text from a gxserver that does not name it.
 fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPrompt> {
     let composer = &state.composer;
     composer
@@ -316,9 +353,12 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
             let text = crate::session::appended_notes::without_notes(&submission.text)
                 .trim()
                 .to_string();
-            if (text.is_empty() && submission.image_paths.is_empty())
-                || queued.iter().any(|row| row.text.trim() == text)
-            {
+            let name = submission.send_request_id.as_deref();
+            let taken = |row: &QueuedPrompt| match row.send_request_id.as_str() {
+                "" => row.text.trim() == text,
+                named => name == Some(named),
+            };
+            if (text.is_empty() && submission.image_paths.is_empty()) || queued.iter().any(taken) {
                 return None;
             }
             let key = submission
@@ -346,12 +386,15 @@ fn queueing_prompts(state: &ChatState, queued: &[QueuedPrompt]) -> Vec<QueuedPro
             let (images, pictures_label) = queue_row_pictures(&submission.image_paths);
             Some(QueuedPrompt {
                 id: format!("{QUEUEING_PROMPT_ID_PREFIX}{key}"),
+                key,
                 images,
                 pictures_label,
                 preview: queue_row_preview(&preview_source),
                 text: display_text,
                 state: "queued".to_string(),
-                busy: true,
+                arriving: true,
+                // Without a name no press could find it again.
+                busy: name.is_none(),
                 ..Default::default()
             })
         })
