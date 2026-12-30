@@ -1116,12 +1116,12 @@ pub fn toggle_all_project_ids<'a>(group_ids: impl IntoIterator<Item = &'a String
 }
 
 /// The drawn projects Collapse All and Expand Previous act on: `toggle_all_project_ids` without
-/// those that cannot be unfolded, which would read as expanded for ever.
+/// those that cannot fold, which would read as expanded for ever ([`GroupView::can_fold`]).
 pub fn foldable_project_ids<'a>(groups: impl IntoIterator<Item = &'a GroupView>) -> Vec<String> {
     toggle_all_project_ids(
         groups
             .into_iter()
-            .filter(|group| !group.nothing_to_unfold)
+            .filter(|group| group.can_fold())
             .map(|group| &group.core.group_id),
     )
 }
