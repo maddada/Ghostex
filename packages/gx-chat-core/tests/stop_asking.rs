@@ -55,7 +55,7 @@ fn the_line_names_the_level_and_what_set_it() {
 fn the_notice_comes_before_anything_is_sent() {
     let mut state = waiting("t1", why("chat"));
     let card = approval_why::project(&state).unwrap();
-    assert_eq!(card["stopLabel"], "Stop asking in this chat");
+    assert_eq!(card["stopLabel"], "Stop asking\u{2026}");
     assert!(card["notice"].is_null());
     assert!(
         press(&mut state, "confirm", "t1").is_empty(),

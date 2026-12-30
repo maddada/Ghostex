@@ -17,6 +17,8 @@ struct Held {
 }
 
 struct Host {
+    project: String,
+    session: String,
     held: Arc<Mutex<Held>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -24,6 +26,7 @@ struct Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.task.abort();
+        crate::pi_chat_channel::forget_for_session(&self.project, &self.session);
     }
 }
 
@@ -79,7 +82,12 @@ async fn host(state: &Arc<AppState>, project: &str, session: &str, held: Held) -
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    Host { held, task }
+    Host {
+        project: project.to_string(),
+        session: session.to_string(),
+        held,
+        task,
+    }
 }
 
 fn computer(state: &AppState, level: &str) {

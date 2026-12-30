@@ -22,7 +22,6 @@
 //! token file once this computer has an owner device.
 
 pub(crate) mod chat_asks;
-mod skip_everywhere;
 pub(crate) mod computer_keys;
 mod executor_install;
 pub(crate) mod handover;
@@ -31,6 +30,7 @@ mod places;
 pub(crate) mod plain;
 pub(crate) mod re_added;
 pub(crate) mod server_link_back;
+mod skip_everywhere;
 pub(crate) mod ui;
 
 use std::{

@@ -43,7 +43,7 @@ fn host() -> HostSays {
 }
 
 fn project() -> Value {
-    json!({ "projectId": "p", "agents": [{ "id": "claude", "acceptAllMode": "inherit" }] })
+    json!({ "projectId": "p", "customAgents": [{ "agentId": "claude", "acceptAllMode": "inherit" }] })
 }
 
 #[test]
@@ -395,8 +395,10 @@ fn only_chats_the_computer_names_follow_it() {
     let gbot = |follows_level: bool| json!({ "acpApprovalLevel": "auto", "gbot": { "botId": "b", "followsLevel": follows_level } });
     assert!(follows(gbot(true), &project(), &skip));
     assert!(!follows(gbot(false), &project(), &skip));
-    let agent =
-        json!({ "projectId": "p", "agents": [{ "id": "claude", "acceptAllMode": "auto" }] });
+    let agent = json!({
+        "projectId": "p",
+        "customAgents": [{ "agentId": "claude", "acceptAllMode": "auto" }],
+    });
     assert!(!follows(auto.clone(), &agent, &skip));
     let mut own = skip.clone();
     own.insert(

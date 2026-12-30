@@ -136,15 +136,27 @@ async fn bring_along(state: AppState, chat: Chat, tell: Tell) {
         }
     };
     let (project_id, session_id) = (chat.0.as_str(), chat.1.as_str());
+    // Look before taking a wait slot: a chat that keeps its own level, is in Plan, or skips
+    // already never counts as "will as soon as possible" and never touches another wait.
+    let first = look_at(&state, &chat).await;
+    if first == Look::Drop {
+        say(Took::Kept);
+        return;
+    }
     // Another card's press waits for this very chat already.
     let Some(number) = begin(project_id, session_id, true) else {
         say(Took::Later);
         return;
     };
+    let mut next = Some(first);
     let started = std::time::Instant::now();
     while started.elapsed() < GIVE_UP_AFTER && still_waits(project_id, session_id, number) {
         let mut took = Took::Later;
-        match look_at(&state, &chat).await {
+        let seen = match next.take() {
+            Some(seen) => seen,
+            None => look_at(&state, &chat).await,
+        };
+        match seen {
             Look::Wait => {}
             Look::Drop => took = Took::Kept,
             Look::Raise => {
