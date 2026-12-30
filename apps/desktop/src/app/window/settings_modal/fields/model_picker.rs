@@ -90,6 +90,9 @@ struct OpenPicker {
     tab: Option<String>,
     legacy_open: bool,
     active: usize,
+    /// A key put the highlight on `active`. Until then no row has it while the saved model isn't
+    /// drawn (the core's `ownHidden`), so the slider stays that model's.
+    reached: bool,
     browsed_effort: Option<String>,
     flyout: Option<usize>,
     effort_drag: Entity<EffortDrag>,
@@ -183,6 +186,12 @@ fn selected_row(menu: &Value) -> usize {
         .iter()
         .position(|row| row["selected"] == true)
         .unwrap_or(0)
+}
+
+impl OpenPicker {
+    fn highlighted(&self) -> Option<usize> {
+        (self.reached || self.menu["ownHidden"] != true).then_some(self.active)
+    }
 }
 
 /// The level Left or Right moves `row` to from `current` (the chat picker's `step_effort`).
@@ -294,6 +303,7 @@ impl ModelPickerField {
             tab: None,
             legacy_open: false,
             active: 0,
+            reached: false,
             browsed_effort: None,
             flyout: None,
             effort_drag: EffortDrag::new(cx),
@@ -335,7 +345,8 @@ impl ModelPickerField {
         let Some(picker) = self.open.as_mut() else {
             return;
         };
-        let moved = answer["menu"]["tab"] != picker.menu["tab"];
+        let moved = answer["menu"]["tab"] != picker.menu["tab"]
+            || (picker.highlighted().is_none() && answer["menu"]["ownHidden"] != true);
         picker.menu = answer["menu"].clone();
         picker.extra_selected = self
             .config
@@ -347,6 +358,7 @@ impl ModelPickerField {
         }
         if moved {
             picker.active = selected_row(&picker.menu);
+            picker.reached = false;
             picker.browsed_effort = None;
         }
         let count = rows(&picker.menu).len();
@@ -581,16 +593,20 @@ impl ModelPickerField {
             "up" | "down" if count > 0 => {
                 cx.stop_propagation();
                 let forward = event.keystroke.key == "down";
-                picker.active = if forward {
+                picker.active = if picker.highlighted().is_none() {
+                    0
+                } else if forward {
                     (picker.active + 1).min(count - 1)
                 } else {
                     picker.active.saturating_sub(1)
                 };
+                picker.reached = true;
                 picker.browsed_effort = None;
                 picker.scroll.scroll_to_item(picker.active);
             }
             "left" | "right" if count > 0 => {
                 cx.stop_propagation();
+                picker.reached = true;
                 let row = &rows(&picker.menu)[picker.active];
                 let current = picker
                     .browsed_effort
@@ -602,8 +618,9 @@ impl ModelPickerField {
             }
             "enter" if count > 0 => {
                 cx.stop_propagation();
-                let index = picker.active;
-                self.pick_row(index, true, cx);
+                if let Some(index) = picker.highlighted() {
+                    self.pick_row(index, true, cx);
+                }
             }
             _ => return,
         }
@@ -1190,7 +1207,7 @@ impl ModelPickerField {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
         };
-        let active = picker.active;
+        let active = picker.highlighted();
         let all = rows(menu);
         let mut list = div()
             .id("model-picker-list")
@@ -1213,7 +1230,7 @@ impl ModelPickerField {
             {
                 list = list.child(self.render_legacy_toggle(legacy, tones, cx));
             }
-            list = list.child(self.render_row(index, row, index == active, tones, light, cx));
+            list = list.child(self.render_row(index, row, Some(index) == active, tones, light, cx));
         }
         if fold_at == Some(all.len())
             && let Some(legacy) = legacy.as_ref()
@@ -1258,7 +1275,7 @@ impl ModelPickerField {
     /// The highlighted row's level: where Left, Right or the slider put it, else its own.
     fn shown_effort(&self, menu: &Value) -> Option<(Value, String)> {
         let picker = self.open.as_ref()?;
-        let row = rows(menu).get(picker.active)?;
+        let row = rows(menu).get(picker.highlighted()?)?;
         let level = picker
             .browsed_effort
             .clone()
@@ -1273,8 +1290,9 @@ impl ModelPickerField {
         let Some(picker) = self.open.as_mut() else {
             return;
         };
-        let in_use = rows(&picker.menu)
-            .get(picker.active)
+        let in_use = picker
+            .highlighted()
+            .and_then(|index| rows(&picker.menu).get(index))
             .is_none_or(|row| row["selected"] == true);
         picker.browsed_effort = Some(value.clone());
         if in_use {
@@ -1303,17 +1321,25 @@ impl ModelPickerField {
         let list = traits(menu);
         let setting = list.iter().find(|setting| setting["id"] == "effort");
         let (choices, level) = self.shown_effort(menu).unwrap_or_else(|| {
-            let on_another = rows(menu)
-                .get(picker.active)
+            let on_another = picker
+                .highlighted()
+                .and_then(|index| rows(menu).get(index))
                 .is_some_and(|row| row["selected"] != true);
             let choices = setting
                 .filter(|_| !on_another)
                 .map_or(Value::Null, |setting| setting["choices"].clone());
-            let level = choices
-                .as_array()
+            // A level on its way to the saved model comes before the one it still has.
+            let held = picker.browsed_effort.as_deref();
+            let list = choices.as_array();
+            let level = list
                 .into_iter()
                 .flatten()
-                .find(|choice| choice["selected"] == true)
+                .find(|choice| held.is_some() && choice["value"].as_str() == held)
+                .or_else(|| {
+                    list.into_iter()
+                        .flatten()
+                        .find(|choice| choice["selected"] == true)
+                })
                 .and_then(|choice| choice["value"].as_str())
                 .unwrap_or_default()
                 .to_owned();

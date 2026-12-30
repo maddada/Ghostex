@@ -108,6 +108,12 @@ fn other_agents_levels_say_nothing_extra() {
 
 /// The rows of a Claude chat on Opus at `effort`.
 fn chat_rows(coordinator: bool, effort: &str) -> Vec<Value> {
+    let menu = chat_menu(coordinator, effort, &Default::default(), false);
+    menu["rows"].as_array().unwrap().clone()
+}
+
+/// That chat's menu; Opus is a Legacy model with `legacy`.
+fn chat_menu(coordinator: bool, effort: &str, view: &ModelMenuView, legacy: bool) -> Value {
     let catalog = parse_agent_model_catalog(&serde_json::from_str(CATALOG).unwrap()).unwrap();
     let choice = |value: &str| ModelChoice {
         value: value.to_string(),
@@ -121,7 +127,13 @@ fn chat_rows(coordinator: bool, effort: &str) -> Vec<Value> {
         "claude".to_string(),
         ModelMenuCatalog {
             model_icon: String::new(),
-            choices: vec![choice("opus[1m]"), choice("sonnet")],
+            choices: vec![
+                ModelChoice {
+                    legacy,
+                    ..choice("opus[1m]")
+                },
+                choice("sonnet"),
+            ],
             agent_name: None,
         },
     )]
@@ -134,8 +146,31 @@ fn chat_rows(coordinator: bool, effort: &str) -> Vec<Value> {
         coordinator,
         ..ModelMenuContext::default()
     };
-    let menu = model_menu_projection(&context, &Default::default(), &catalogs, &[], &catalog);
-    menu["rows"].as_array().unwrap().clone()
+    model_menu_projection(&context, view, &catalogs, &[], &catalog)
+}
+
+/// The slider set the first row's level, not the chat's, while its model was under Legacy models.
+#[test]
+fn the_menu_says_when_the_chats_own_model_is_not_drawn() {
+    let hidden =
+        |view: ModelMenuView, legacy| chat_menu(false, "high", &view, legacy)["ownHidden"].clone();
+    assert_eq!(hidden(ModelMenuView::default(), true), true);
+    assert_eq!(hidden(ModelMenuView::default(), false), false);
+    let open = ModelMenuView {
+        legacy_open: true,
+        ..Default::default()
+    };
+    assert_eq!(hidden(open, true), false);
+    let unstarred = ModelMenuView {
+        tab: Some(ModelMenuTabId::Favorites),
+        ..Default::default()
+    };
+    assert_eq!(hidden(unstarred, false), true);
+    let codex = ModelMenuView {
+        tab: Some(ModelMenuTabId::Provider(ModelPickerProvider::Codex)),
+        ..Default::default()
+    };
+    assert_eq!(hidden(codex, false), false);
 }
 
 fn unavailable(row: &Value) -> Vec<&str> {

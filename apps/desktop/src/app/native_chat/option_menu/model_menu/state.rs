@@ -370,8 +370,12 @@ impl ModelMenuState {
     }
 
     /// The row the slider follows: the highlighted model, else the one the cursor last
-    /// rested on, else the model in use.
+    /// rested on, else the model in use. None while that one isn't drawn (`ownHidden`) and no key
+    /// reached another: the slider is about the chat's own model then, not the first row's.
     pub(super) fn browsed_row(&self) -> Option<&Value> {
+        if self.view["ownHidden"] == true && !self.cursor.reached {
+            return None;
+        }
         let rows = self.rows();
         rows.get(self.cursor.active)
             .or_else(|| {
@@ -417,10 +421,33 @@ impl ModelMenuState {
 
     /// The Reasoning setting as the slider draws it: it follows the browsed row.
     pub(super) fn display_effort(&self, effort: Option<&str>) -> Value {
-        let row = self.browsed_row();
-        let effort = row.map(|row| self.effort_for(row, effort));
-        reasoning_for(&self.view["effort"], row, effort.as_deref())
+        let Some(row) = self.browsed_row() else {
+            return with_level(&self.view["effort"], effort);
+        };
+        let effort = self.effort_for(row, effort);
+        reasoning_for(&self.view["effort"], Some(row), Some(&effort))
     }
+}
+
+/// The chat's own Reasoning setting with a level on its way to the chat marked, when it has it.
+fn with_level(setting: &Value, level: Option<&str>) -> Value {
+    let mut setting = setting.clone();
+    let Some(choices) = setting.get_mut("choices").and_then(Value::as_array_mut) else {
+        return setting;
+    };
+    let Some(label) = level.and_then(|level| {
+        choices
+            .iter()
+            .find(|choice| choice["value"] == level)
+            .map(|choice| choice["label"].clone())
+    }) else {
+        return setting;
+    };
+    for choice in choices.iter_mut() {
+        choice["selected"] = (choice["value"].as_str() == level).into();
+    }
+    setting["valueLabel"] = label;
+    setting
 }
 
 /// The Reasoning setting for the highlighted model: its levels, with the one Left and Right moved to
@@ -606,6 +633,9 @@ impl ChatOptionMenuPanel {
             return;
         }
         let moved = next["tab"] != state.view["tab"];
+        // The model in use came into view with the Legacy models: the slider goes on being its own.
+        let own_shown =
+            state.view["ownHidden"] == true && next["ownHidden"] != true && !state.cursor.reached;
         let (old_fold, old_mode, old_footer, was_open) = (
             state.fold_stop(),
             state.mode_stop(),
@@ -622,7 +652,9 @@ impl ChatOptionMenuPanel {
             // The Legacy models row opening or closing moves the rows and the buttons after it:
             // the cursor stays on the same row, the fold or the same button.
             let new_footer = state.footer_start();
-            if old_fold == Some(state.cursor.active) {
+            if own_shown {
+                state.cursor.active = selected_row(&state.view);
+            } else if old_fold == Some(state.cursor.active) {
                 state.cursor.active = state.fold_stop().unwrap_or(state.cursor.active);
             } else if old_mode == Some(state.cursor.active) {
                 state.cursor.active = state.mode_stop().unwrap_or(state.cursor.active);
@@ -811,7 +843,7 @@ impl NativeChatView {
 mod tests {
     use super::{
         ListCursor, drawn_stops, fold_split, footer_start, level_left, line_start, list_item,
-        step_effort,
+        step_effort, with_level,
     };
     use serde_json::{Value, json};
 
@@ -854,6 +886,26 @@ mod tests {
         // Another agent's tab has a setting of its own, and nothing held is nothing to let go of.
         assert!(!level_left(&max, &runs_on("codex", None), Some("max")));
         assert!(!level_left(&max, &none, None));
+    }
+
+    /// Dragged to Max with the chat's model under the shut Legacy models: the knob stays there.
+    #[test]
+    fn a_level_on_its_way_is_marked_on_the_chats_own_setting() {
+        let setting = runs_on("claude", Some("high"))["effort"].clone();
+        let on = |setting: &Value| {
+            let choices = setting["choices"].as_array().cloned().unwrap_or_default();
+            choices
+                .into_iter()
+                .filter(|choice| choice["selected"] == true)
+                .map(|choice| choice["value"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(on(&with_level(&setting, Some("max"))), vec![json!("max")]);
+        assert_eq!(
+            on(&with_level(&setting, Some("ultra"))),
+            vec![json!("high")]
+        );
+        assert_eq!(with_level(&setting, None), setting);
     }
 
     #[test]

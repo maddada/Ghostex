@@ -16,10 +16,10 @@ use crate::menus::option_catalog::{session_option_catalog, SessionOptionCatalog}
 use crate::menus::orchestrator_effort::{default_orchestrator_effort, orchestrator_may_use};
 use crate::menus::picker::agent_tabs::{self, ModelMenuAgentTab, OpenTab};
 use crate::menus::picker::model_menu::{
-    model_menu_empty_text, model_menu_entries, model_menu_legacy_count, model_menu_pick_value,
-    model_menu_rows_with_side_list, model_menu_search_enabled, ModelMenuCatalogs, ModelMenuCurrent,
-    ModelMenuEffort, ModelMenuEntries, ModelMenuRow, ModelMenuTabId, ModelMenuView,
-    MODEL_MENU_FAVORITES_TAB, MODEL_MENU_SEARCH_PLACEHOLDER,
+    model_menu_empty_text, model_menu_entries, model_menu_entry_for, model_menu_legacy_count,
+    model_menu_pick_value, model_menu_rows_with_side_list, model_menu_search_enabled,
+    ModelMenuCatalogs, ModelMenuCurrent, ModelMenuEffort, ModelMenuEntries, ModelMenuRow,
+    ModelMenuTabId, ModelMenuView, MODEL_MENU_FAVORITES_TAB, MODEL_MENU_SEARCH_PLACEHOLDER,
 };
 use crate::menus::picker::model_picker::{
     model_picker_scope_reason, model_picker_supports_session_scope, ModelPickerProvider,
@@ -534,6 +534,21 @@ pub fn model_menu_projection(
             Some(agent.agent_id.as_str()) != context.draft_agent_id.as_deref()
         }),
     };
+    // Whether the model in use belongs to this list but isn't drawn, as under the shut Legacy
+    // models: no row stands for it then, and the clients' settings are still its own.
+    let own_hidden = !starts_agent
+        && query.is_empty()
+        && !rows.iter().any(|row| row.selected)
+        && model_menu_entry_for(
+            &all_entries,
+            current.provider.as_deref(),
+            current.model.as_deref(),
+        )
+        .is_some_and(|entry| {
+            tab.as_ref().is_some_and(|tab| {
+                *tab == ModelMenuTabId::Favorites || tab.as_str() == entry.provider.as_str()
+            })
+        });
     let session_scope = !starts_agent
         && context
             .provider
@@ -569,6 +584,7 @@ pub fn model_menu_projection(
             })
             .collect::<Vec<_>>(),
         "rows": rows_json,
+        "ownHidden": own_hidden,
         // The tab's Legacy models list: a toggle below the current models, whose rows follow
         // them in `rows` while it is open.
         "legacy": match tab.clone().map_or(0, |tab| model_menu_legacy_count(&entries, tab, query)) {
