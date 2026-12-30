@@ -429,7 +429,8 @@ fn settings_page_with(
                         drop(tracker);
                         if (current - target).abs() > 0.5 {
                             prepaint_handle.set_offset(point(offset.x, px(-target)));
-                            window.refresh();
+                            // `refresh` does nothing while the window draws.
+                            window.request_animation_frame();
                         }
                         return;
                     }
@@ -447,7 +448,6 @@ fn settings_page_with(
                     let to = scroll_top_for_child(&prepaint_handle, *child);
                     if opens {
                         prepaint_handle.set_offset(point(offset.x, px(-to)));
-                        // `refresh` does nothing while the window draws.
                         window.request_animation_frame();
                     } else {
                         tracker.borrow_mut().smooth = Some(SmoothScroll::new(from, to));
