@@ -505,7 +505,12 @@ fn said(agent: Agent, line: &str) -> Said {
     let is = |value: &Value, kind: &str| value.as_str() == Some(kind);
     let (kind, item) = (&row["type"], &row["payload"]);
     match agent {
-        Agent::Claude if is(kind, "assistant") => by_it(),
+        // Scan only the message content so the JSONL header's `"cwd"` never counts as a folder
+        // named in a commit command.
+        Agent::Claude if is(kind, "assistant") => match row.pointer("/message/content") {
+            Some(content) => Said::ByIt(vec![content.to_string()]),
+            None => by_it(),
+        },
         Agent::Claude if is(kind, "user") => {
             let blocks = row["message"]["content"].as_array();
             let mut blocks = blocks.into_iter().flatten();

@@ -88,7 +88,10 @@ fn commits_in_a_worktree_do_not_blame_the_main_folder() {
     let open = [(main.clone(), Vec::new())];
     let runs = |command: &str| {
         let call = json!([{ "type": "tool_use", "name": "Bash", "input": { "command": command } }]);
-        json!({ "type": "assistant", "message": { "content": call } }).to_string()
+        json!({
+            "cwd": "/x/shop", "type": "assistant", "message": { "content": call },
+        })
+        .to_string()
     };
 
     let mut reading = Reading::new(&worktrees, &open, vec![main.as_path()]).expect("reading");
