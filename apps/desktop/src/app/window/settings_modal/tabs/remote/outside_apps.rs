@@ -30,7 +30,7 @@ const APP_ICON: &str = "modals/settings/plug-connected.svg";
 const LEVELS: [Segment; 3] = [
     Segment {
         value: "look",
-        label: "Look",
+        label: "Only look",
         icon: None,
     },
     Segment {
@@ -114,7 +114,7 @@ fn app_line(app: &Value, now: i64) -> String {
     let may = match level_of(app) {
         "send" => "Look and send messages",
         "start" => "Look, send messages and start chats",
-        _ => "Look",
+        _ => "Only look",
     };
     let mut parts = vec![ghostex_i18n::tr(may).to_string()];
     parts.push(match projects_of(app).len() {

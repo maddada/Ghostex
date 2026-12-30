@@ -34,7 +34,7 @@ const FINISH_EVERY: Duration = Duration::from_millis(1000);
 
 /// The levels, as gxserver names them and as the window says them.
 const LEVELS: [(&str, &str); 3] = [
-    ("look", "Look"),
+    ("look", "Only look"),
     ("send", "Send messages"),
     ("start", "Start chats"),
 ];
