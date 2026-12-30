@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Do a Live page and Settings stay in sight with several screens? Runs a built Linux app on Hyprland and KDE.
+"""Do Ghostex's windows stay in sight with several screens? Runs a built Linux app on Hyprland and KDE.
 
   screens-check.py <app> [--layout <name>]... [--out <folder>] [--fresh]
 
 <app> is a release's .tar.zst, or a folder: a local build (apps/desktop/build/linux/Ghostex) or an unpacked package.
 Every layout runs in a hidden desktop of its own, several at the same time, with a made-up profile and a
 stand-in for Claude: nothing is shown on your screen, and your own Ghostex, home folder and logins are not
-visible to it. In each one the check opens a Live page and Settings, leaves them on the other screen,
-opens them again, starts Ghostex anew and opens them once more. It fails when a window ends up out of
-sight, somewhere else than it was left, or at another size.
+visible to it. In each one the check opens a Live page, Settings and a session's own window (its popup),
+leaves them on the other screen, opens them again, starts Ghostex anew and opens them once more. It drags
+Floating Capture's button there, leaves Capture's prompt box and picture editor and the main window there,
+and takes a picture of an area. It fails when a window ends up out of sight, somewhere else than it was left, or
+at another size, and when an area picture has no way out or comes out wrong.
 
   --layout  only this one (repeat for more): LAYOUTS
   --out     where the pictures, logs and result.json go (default: a new folder in /tmp)
   --fresh   download the web engine again instead of using the one from an earlier run
 
-Needs Hyprland, sway, Xwayland, bwrap, pasta, grim, cc and a graphics card with 2 GB free. When KDE's window
+Needs Hyprland, sway, foot, Xwayland, bwrap, pasta, grim, cc and a graphics card with 2 GB free. When KDE's window
 manager isn't installed, its packages are fetched from Arch's servers and unpacked in ~/.cache/ghostex-screens-check;
 nothing gets installed. Run it through the queue:
   tooling/test-slot app python3 .claude/skills/ghostex-release/scripts/linux/screens-check.py <app>
@@ -54,16 +56,20 @@ LAYOUTS = {
         "main": "B", "other": "A",
     },
     "screen-gone": {
-        "screens": [("A", 0, 0, 2560, 1440, 1), ("B", 0, 1440, 2560, 1440, 1)],
+        "screens": [("A", 0, 0, 2560, 1440, 1), ("B", 2560, 0, 2560, 1440, 1)],
         "main": "B", "other": "A", "unplug": True,
     },
     "scaled-above": {
         "screens": [("A", 0, 0, 3840, 2160, 1.5), ("B", 0, 1440, 2560, 1440, 1)],
-        "main": "B", "other": "A", "scales": True,
+        "main": "B", "other": "A",
     },
     "scaled-main": {
         "screens": [("B", 0, 0, 3840, 2160, 1.5), ("A", 2560, 0, 2560, 1440, 1)],
-        "main": "B", "other": "A", "scales": True,
+        "main": "B", "other": "A",
+    },
+    "screen-later": {
+        "screens": [("B", 0, 0, 2560, 1440, 1)], "later": ("A", 2560, 0, 2560, 1440, 1),
+        "main": "B", "other": "A",
     },
     "kde-stacked": {
         "screens": [("A", 0, 0, 2560, 1440, 1), ("B", 0, 1440, 2560, 1440, 1)],
@@ -76,6 +82,12 @@ LAYOUTS = {
 }
 ONE_SCREEN = {"screens": [("B", 0, 0, 2560, 1440, 1)], "main": "B", "other": None}
 PAGE_TITLE = "Garden plan"
+CHAT_TITLES = ("Show me the plan", "Claude Session")
+# Up to 15.0.2 it had none.
+BUTTON_TITLES = ("Ghostex Capture", "")
+BUTTON_SIZE = lambda width, height: 30 <= width <= 170 and 30 <= height <= 100
+# A hand starts gently: one jump out of a window's narrow top edge doesn't drag the window.
+DRAG_STEPS = [0.0025] * 4 + [0.0495] * 20
 REAL_SERVER_PORT = 58744
 # Megabytes of the graphics card. Ten rooms at once once filled a card of 8 GB that the user's desktop was on.
 ROOM_NEEDS, LEFT_FREE = 1000, 1000
@@ -219,18 +231,20 @@ class X11:
         self.x.XFree(data)
         return found
 
+    def look(self, number):
+        window, child = ctypes.c_ulong(number), ctypes.c_ulong()
+        x, y, width, height, rest = ctypes.c_int(), ctypes.c_int(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
+        if not self.x.XGetGeometry(self.display, window, ctypes.byref(child), ctypes.byref(x), ctypes.byref(y), ctypes.byref(width),
+                                   ctypes.byref(height), ctypes.byref(rest), ctypes.byref(rest)):
+            return None
+        self.x.XTranslateCoordinates(self.display, window, self.root, 0, 0, ctypes.byref(x), ctypes.byref(y), ctypes.byref(child))
+        about = (ctypes.c_int * 40)()
+        self.x.XGetWindowAttributes(self.display, window, ctypes.byref(about))
+        return {"address": number, "title": self.read(window, "_NET_WM_NAME") or "", "at": [x.value, y.value],
+                "size": [width.value, height.value], "pid": (self.read(window, "_NET_WM_PID") or [0])[0], "shown": about[23] == 2}
+
     def windows(self):
-        found = []
-        for number in self.read(self.root, "_NET_CLIENT_LIST"):
-            window, child = ctypes.c_ulong(number), ctypes.c_ulong()
-            x, y, width, height, rest = ctypes.c_int(), ctypes.c_int(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
-            if not self.x.XGetGeometry(self.display, window, ctypes.byref(child), ctypes.byref(x), ctypes.byref(y), ctypes.byref(width),
-                                       ctypes.byref(height), ctypes.byref(rest), ctypes.byref(rest)):
-                continue
-            self.x.XTranslateCoordinates(self.display, window, self.root, 0, 0, ctypes.byref(x), ctypes.byref(y), ctypes.byref(child))
-            found.append({"address": number, "title": self.read(window, "_NET_WM_NAME") or "", "at": [x.value, y.value],
-                          "size": [width.value, height.value], "pid": (self.read(window, "_NET_WM_PID") or [0])[0]})
-        return found
+        return [found for found in map(self.look, self.read(self.root, "_NET_CLIENT_LIST")) if found]
 
     def screens(self):
         """Every screen as x, y, width, height."""
@@ -242,6 +256,36 @@ class X11:
         library.XineramaQueryScreens.restype = ctypes.POINTER(Screen)
         found = library.XineramaQueryScreens(self.display, ctypes.byref(count))
         return [(found[at].x, found[at].y, found[at].width, found[at].height) for at in range(count.value)]
+
+    def button(self):
+        """Floating Capture's button, which no list of a window manager holds: the one small window that is shown."""
+        tops, count, some = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint(), ctypes.c_ulong()
+        self.x.XQueryTree(self.display, self.root, ctypes.byref(some), ctypes.byref(some), ctypes.byref(tops), ctypes.byref(count))
+        for number in tops[: count.value]:
+            window = self.look(number)
+            if window and window["shown"] and BUTTON_SIZE(*window["size"]):
+                return window
+        return None
+
+    def drag(self, start, by):
+        """With the left mouse button, in the X server's pixels."""
+
+        def at(share):
+            self.test.XTestFakeMotionEvent(self.display, -1, int(start[0] + by[0] * share), int(start[1] + by[1] * share), ctypes.c_ulong(0))
+            self.x.XSync(self.display, 0)
+            time.sleep(0.03)
+
+        def button(down):
+            self.test.XTestFakeButtonEvent(self.display, 1, down, ctypes.c_ulong(0))
+            self.x.XSync(self.display, 0)
+            time.sleep(0.2)
+
+        at(0)
+        time.sleep(0.3)
+        button(1)
+        for step in range(1, len(DRAG_STEPS) + 1):
+            at(sum(DRAG_STEPS[:step]))
+        button(0)
 
     def place(self, number, x, y, width, height):
         self.x.XMoveResizeWindow(self.display, ctypes.c_ulong(number), int(x), int(y), int(width), int(height))
@@ -255,6 +299,84 @@ class X11:
             event[7 + place] = value
         self.x.XSendEvent(self.display, self.root, 0, ctypes.c_long(0x180000), ctypes.byref(event))
         self.x.XSync(self.display, 0)
+
+
+class Hand:
+    """What a hand works with, made for Hyprland and spoken to over its Wayland socket. X11's test mouse and keys reach the
+    windows without Hyprland knowing, which a real mouse and keyboard never do."""
+
+    def __init__(self, *wanted):
+        """Asks for Hyprland's makers of these; they become the objects 4, 5 and so on."""
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.settimeout(10)
+        self.socket.connect(os.environ["XDG_RUNTIME_DIR"] + "/" + os.environ["WAYLAND_DISPLAY"])
+        self.send(1, 1, struct.pack("<I", 2))  # the list of what there is, as object 2
+        self.send(1, 0, struct.pack("<I", 3))  # and a sign that it is complete
+        heard, found, complete = b"", {}, False
+        while not complete:
+            heard += self.socket.recv(65536)
+            while len(heard) >= 8 and len(heard) >= (size := struct.unpack_from("<I", heard, 4)[0] >> 16):
+                sender, told = struct.unpack_from("<I", heard)[0], heard[8:size]
+                if sender == 2:
+                    number, length = struct.unpack_from("<II", told)
+                    found[told[8 : 7 + length].decode()] = number
+                complete = complete or sender == 3
+                heard = heard[size:]
+        for number, name in enumerate(wanted, 4):
+            if name not in found:
+                raise RuntimeError(f"Hyprland offers no {name}")
+            text = name.encode() + b"\0" * (4 - len(name) % 4)
+            self.send(2, 0, struct.pack("<II", found[name], len(name) + 1) + text + struct.pack("<II", 1, number))
+
+    def send(self, number, what, data, files=()):
+        socket.send_fds(self.socket, [struct.pack("<II", number, (8 + len(data)) << 16 | what) + data], files)
+
+    @staticmethod
+    def now():
+        return int(time.time() * 1000) & 0xFFFFFFFF
+
+
+class Mouse(Hand):
+    def __init__(self):
+        super().__init__("zwlr_virtual_pointer_manager_v1")
+        self.send(4, 0, struct.pack("<II", 0, 5))
+
+    def move(self, by):
+        self.send(5, 0, struct.pack("<Iii", self.now(), int(by[0] * 256), int(by[1] * 256)))
+        self.send(5, 4, b"")
+
+    def button(self, down):
+        self.send(5, 2, struct.pack("<III", self.now(), 0x110, down))
+        self.send(5, 4, b"")
+
+
+class Keyboard(Hand):
+    # The number of each key, and what holding it adds.
+    KEYS = {"Escape": (1, 0), "Return": (28, 0), "a": (30, 0), "Shift_L": (42, 1), "Control_L": (29, 4), "Alt_L": (56, 8)}
+    LAYOUT = (b'xkb_keymap { xkb_keycodes { include "evdev+aliases(qwerty)" }; xkb_types { include "complete" }; '
+              b'xkb_compat { include "complete" }; xkb_symbols { include "pc+us+inet(evdev)" }; };\0')
+
+    def __init__(self):
+        super().__init__("wl_seat", "zwp_virtual_keyboard_manager_v1")
+        self.send(5, 0, struct.pack("<II", 4, 6))
+        with tempfile.TemporaryFile() as file:
+            file.write(self.LAYOUT)
+            file.flush()
+            self.send(6, 0, struct.pack("<II", 1, len(self.LAYOUT)), [file.fileno()])
+        # The first key of another keyboard gets lost on the way to the app.
+        self.press("Shift_L")
+        time.sleep(0.5)
+
+    def press(self, *names):
+        """All of them together, let go in the other order."""
+        held = 0
+        for down, order in ((1, names), (0, names[::-1])):
+            for name in order:
+                number, adds = self.KEYS[name]
+                held += adds if down else -adds
+                self.send(6, 1, struct.pack("<III", self.now(), number, down))
+                self.send(6, 2, struct.pack("<IIII", held, 0, 0, 0))
+                time.sleep(0.05)
 
 
 class Desktop:
@@ -276,7 +398,9 @@ class Desktop:
         for window in self.windows():
             title = window["title"]
             main = title.endswith("Ghostex") and not title.startswith("Settings")
-            kind = "main" if main else "settings" if "Settings" in title else "page" if PAGE_TITLE in title else ""
+            kind = "main" if main else "settings" if "Settings" in title else "page" if PAGE_TITLE in title else \
+                "popup" if title in CHAT_TITLES else "prompt" if title == "Prompt" else \
+                "editor" if title == "Edit screenshot" else ""
             if kind == which:
                 return window
         return None
@@ -342,6 +466,44 @@ hl.config({ ecosystem = { no_update_news = true, no_donation_nag = true }, misc 
     def windows(self):
         return [window for window in self.ask("clients") if window["mapped"] and not window["hidden"]]
 
+    def pointer(self):
+        return [float(number) for number in run("hyprctl", "cursorpos").split(",")]
+
+    def point(self, to):
+        self.mouse = getattr(self, "mouse", None) or Mouse()
+        now = self.pointer()
+        self.mouse.move((to[0] - now[0], to[1] - now[1]))
+        time.sleep(0.4)
+
+    def press(self, *keys):
+        self.keyboard = getattr(self, "keyboard", None) or Keyboard()
+        self.keyboard.press(*keys)
+
+    def drag(self, start, by):
+        """With the left mouse button, in Hyprland's units."""
+        self.point(start)
+        # Hyprland looks for the window under the mouse only when the mouse moves, and a hand is never quite still.
+        self.mouse.move((1, 0))
+        self.mouse.move((-1, 0))
+        time.sleep(0.1)
+        self.mouse.button(1)
+        time.sleep(0.2)
+        for share in DRAG_STEPS:
+            self.mouse.move((by[0] * share, by[1] * share))
+            time.sleep(0.03)
+        time.sleep(0.2)
+        self.mouse.button(0)
+        wanted = (start[0] + by[0], start[1] + by[1])
+        if max(abs(a - b) for a, b in zip(self.pointer(), wanted)) > 3:
+            raise RuntimeError(f"the mouse went to {self.pointer()}, not {wanted}")
+
+    def button(self):
+        return next((window for window in self.windows() if window["title"] in BUTTON_TITLES and BUTTON_SIZE(*window["size"])), None)
+
+    def plug(self, name, x, y, width, height, scale):
+        run("hyprctl", "eval", f'hl.monitor({{ output = "{name}", mode = "{width}x{height}@60", position = "{x}x{y}", scale = {scale} }})')
+        run("hyprctl", "output", "create", "headless", name)
+
     def shown(self, window):
         """On a workspace that a screen shows now."""
         shows = [screen[kind]["name"] for screen in self.ask("monitors") for kind in ("activeWorkspace", "specialWorkspace")]
@@ -354,6 +516,13 @@ hl.config({ ecosystem = { no_update_news = true, no_donation_nag = true }, misc 
     def settle_main(self, window):
         if window["floating"]:
             self.do(f'hl.dsp.window.float({{ action = "disable", window = "address:{window["address"]}" }})')
+
+    def float(self, window):
+        """Now and at every start, as on a workspace where all windows float. By itself Ghostex's main window floats or not
+        by the title it has when Hyprland first sees it."""
+        run("hyprctl", "eval", 'hl.window_rule({ match = { class = "^(ghostex)$" }, float = true })')
+        self.do(f'hl.dsp.window.float({{ action = "enable", window = "address:{window["address"]}" }})')
+        time.sleep(0.4)
 
     def activate(self, window):
         self.focus_screen(self.layout["main"])
@@ -431,6 +600,18 @@ class Plasma(Desktop):
     def windows(self):
         return self.x11.windows()
 
+    def button(self):
+        return self.x11.button()
+
+    def drag(self, start, by):
+        self.x11.drag(start, by)
+
+    def focus_screen(self, name):
+        """KWin opens a window that asks for a place there, whatever screen is in use."""
+
+    def float(self, window):
+        """Every window floats."""
+
     def shown(self, window):
         """Not minimized."""
         return self.x11.atom("_NET_WM_STATE_HIDDEN").value not in self.x11.read(ctypes.c_ulong(window["address"]), "_NET_WM_STATE")
@@ -473,6 +654,9 @@ class Plasma(Desktop):
     def activate(self, window):
         self.x11.tell(window["address"], "_NET_ACTIVE_WINDOW", 2)
 
+    def press(self, *keys):
+        self.x11.press(*keys)
+
     def close(self, window):
         self.x11.tell(window["address"], "_NET_CLOSE_WINDOW", 0, 2)
 
@@ -486,6 +670,8 @@ class Plasma(Desktop):
 
 
 class Room:
+    SIZES = {"page": (1100, 800), "popup": (700, 640), "main": (1400, 900), "editor": (1200, 800)}
+
     def __init__(self, layout):
         self.desktop = (Plasma if layout.get("kde") else Hyprland)(layout)
         self.layout = layout
@@ -493,12 +679,17 @@ class Room:
 
     def check(self, what, ok, note=""):
         self.results.append({"what": what, "ok": bool(ok), "note": str(note)[:300]})
+        with open("/check/out/so-far.json", "w") as file:
+            json.dump(self.results, file)
 
-    def start_app(self):
+    def start_app(self, settle=True):
+        # A window manager opens windows on the screen in use.
+        self.desktop.focus_screen(self.layout["main"])
         Desktop.start("ghostex", ["ghostex"])
         main = wait_for("Ghostex's window", lambda: self.desktop.window("main"), 60)
         time.sleep(1)
-        self.desktop.settle_main(main)
+        if settle:
+            self.desktop.settle_main(main)
         time.sleep(1)
         self.desktop.x11.press("Shift_L")
         time.sleep(0.5)
@@ -518,11 +709,14 @@ class Room:
         if which == "settings":
             run("ghostex", "settings", "open")
         else:
-            # Next Waiting Page or Question. The first key after a start can get lost.
+            # Next Waiting Page or Question, Session: Popout, and Capture's prompt box. The first key after a start can get lost.
+            keys = {"page": ("Control_L", "Alt_L", "Shift_L", "n"), "popup": ("Control_L", "Alt_L", "o"),
+                    "prompt": ("Control_L", "Alt_L", "Shift_L", "t")}[which]
+            # But the second one closes a session's window that was only slow to open.
             for _ in range(2):
-                self.desktop.x11.press("Control_L", "Alt_L", "Shift_L", "n")
+                self.desktop.x11.press(*keys)
                 try:
-                    wait_for("the page", lambda: self.desktop.window(which), 4)
+                    wait_for("the window", lambda: self.desktop.window(which), 10)
                     break
                 except RuntimeError:
                     pass
@@ -538,17 +732,16 @@ class Room:
             wait_for(f"the end of the {which} window", lambda: not self.desktop.window(which), 8)
             time.sleep(0.4)
 
-    def leave_on(self, which, screen):
-        self.desktop.leave_on(self.desktop.window(which), screen, (1100, 800) if which == "page" else None)
-        # Ghostex saves a place once the window has been still for half a second.
+    def leave_on(self, which, name, screen):
+        self.desktop.leave_on(self.desktop.window(which), screen, self.SIZES.get(which))
+        # Ghostex saves a place once the window has been still for a moment.
         time.sleep(1.5)
         window = self.desktop.window(which)
         # Without this the checks after it would pass and mean nothing.
-        if self.desktop.seen_on(window) != screen:
-            raise RuntimeError(f"the {which} window could not be moved to screen {screen}, it is at {window['at']}")
+        self.judge(f"{name} stays where it is moved to", window, screen)
         return window
 
-    def judge(self, what, window, screen=None, like=None):
+    def judge(self, what, window, screen=None, like=None, which=""):
         """In sight, on `screen`, and where and as large as `like`."""
         if not window:
             return self.check(what, False, "no window")
@@ -559,42 +752,285 @@ class Room:
         if screen and seen != screen:
             return self.check(what, False, f"on screen {seen}, not {screen}: {place}")
         near = lambda a, b: all(abs(x - y) <= 4 for x, y in zip(a, b))
-        if like and not (near(window["size"], like["size"]) and near(window["at"], like["at"])):
+        # The button is as wide as the numbers beside it need.
+        sized = which == "button" or near(window["size"], like["size"]) if like else True
+        if like and not (sized and near(window["at"], like["at"])):
             return self.check(what, False, f"{place}, but was left at {like['at']}, size {like['size']}")
         return self.check(what, True, f"on screen {seen}: {place}")
 
+    def drag_button(self, screen):
+        """Moves Capture's button with the mouse to about the middle of `screen`."""
+        (x, y), (width, height) = self.desktop.button()["at"], self.desktop.button()["size"]
+        left, top, wide, high = self.desktop.screens()[screen]
+        # The icon is at the right end of the window, beside the numbers.
+        start = (x + width - height / 2, y + height / 2)
+        self.desktop.drag(start, (left + wide / 2 - start[0], top + high / 2 - start[1]))
+        time.sleep(1.5)
+
+    def screens_become(self, count, change):
+        """Judging windows by a screen that did not come or go would blame Ghostex for it."""
+        change()
+        wait_for(f"a desktop with {count} screen(s)", lambda: len(self.desktop.x11.screens()) == count, 10)
+        time.sleep(1.5)
+
+    def prompt_box(self, screen):
+        """Capture's prompt box opens in the middle of one screen, and then where it was left."""
+        prompt = self.open("prompt")
+        self.desktop.picture("prompt")
+        (x, y), (width, height) = prompt["at"], prompt["size"]
+        whole = any(left <= x and top <= y and x + width <= left + wide and y + height <= top + high
+                    for left, top, wide, high in self.desktop.screens().values())
+        self.check("Capture's prompt box is whole on one screen", whole, f"at {prompt['at']}, size {prompt['size']}")
+        left = self.leave_on("prompt", "Capture's prompt box", screen)
+        self.escape("prompt")
+        self.judge("Capture's prompt box opens where it was left", self.open("prompt"), screen, left)
+        self.close("prompt")
+        try:
+            prompt = self.open("prompt")
+        except RuntimeError:
+            prompt = None
+        self.judge("Capture's prompt box opens again after the window manager closed it", prompt, screen, left)
+        if not self.layout.get("kde"):
+            self.area_from_prompt_box()
+        if self.desktop.window("prompt"):
+            self.escape("prompt")
+
+    def area_from_prompt_box(self):
+        """The box hides for an area picture, and has the keyboard again after Escape."""
+        what = "Capture's prompt box has the keyboard again after an area picture"
+        if not self.desktop.window("prompt"):
+            return self.check(what, False, "not tried: there is no prompt box")
+        self.desktop.activate(self.desktop.window("prompt"))
+        time.sleep(0.5)
+        covers, _ = self.open_area()
+        self.desktop.press("Escape")
+        time.sleep(2)
+        in_use = json.loads(run("hyprctl", "-j", "activewindow") or "{}").get("title") or "no window"
+        self.check(what, covers and not self.covers() and in_use == "Prompt",
+                   f"the keyboard is with {in_use}" if covers else "no area picture opened")
+
+    def escape(self, which):
+        """Ends a window of Capture's as a user does."""
+        self.desktop.activate(self.desktop.window(which))
+        time.sleep(0.4)
+        self.desktop.press("Escape")
+        wait_for(f"the end of the {which} window", lambda: not self.desktop.window(which), 5)
+        time.sleep(0.4)
+
+    def open_area(self, press=None):
+        """The windows over the screens, and the screens without one."""
+        (press or self.desktop.press)("Control_L", "Alt_L", "Shift_L", "a")
+        near = lambda one, other: all(abs(a - b) <= 2 for a, b in zip(one, other))
+        # They open once all screens are photographed: 4 seconds after the keys in a debug build.
+        for _ in range(12):
+            time.sleep(1)
+            covers = self.covers()
+            bare = [name for name, screen in self.desktop.screens().items() if not any(near(cover, screen) for cover in covers)]
+            if not bare:
+                break
+        return covers, bare
+
+    def covers(self):
+        least = min(high for *_, high in self.desktop.screens().values()) / 2
+        return [[*window["at"], *window["size"]] for window in self.desktop.windows()
+                if (not window["title"] or window["title"].startswith("Ghostex Capture")) and window["size"][1] > least]
+
+    def escape_area(self, what, wanted):
+        """Escape ends it, and one of the windows `wanted` has the keyboard again."""
+        self.desktop.press("Escape")
+        time.sleep(1.5)
+        covers = self.covers()
+        in_use = json.loads(run("hyprctl", "-j", "activewindow") or "{}")
+        self.check(what, not covers and in_use.get("address") in [window["address"] for window in wanted],
+                   f"still there: {covers}" if covers else f"the keyboard is with {in_use.get('title') or 'no window'}")
+        return not covers
+
+    def other_app(self):
+        """A window of another app, one without X11, in front."""
+        app = subprocess.Popen(["foot", "-T", "another app", "sleep", "600"], stderr=subprocess.DEVNULL)
+        window = wait_for("the other app", lambda: next((w for w in self.desktop.windows() if w["title"] == "another app"), None), 8)
+        self.desktop.activate(window)
+        time.sleep(0.5)
+        return app, window
+
+    def area_picture(self, home, screen):
+        """Covers every screen, hears Escape, and takes what is drawn on `screen`. The last step: it may stay open."""
+        def middle(name):
+            left, top, width, height = self.desktop.screens()[name]
+            return left + width / 2, top + height / 2
+
+        main = self.desktop.window("main")
+        self.desktop.activate(main)
+        self.desktop.point(middle(home))
+        covers, bare = self.open_area()
+        self.desktop.picture("area")
+        self.check("Capture's area picture covers every screen", not bare, f"not {', '.join(bare)}: {covers}" if bare else covers)
+        self.desktop.point(middle(screen))
+        ended = self.escape_area("Escape ends Capture's area picture with the mouse on the other screen", [main])
+        for what, closes in (("Escape ends it over another app", False), ("Escape ends it when the app before it has closed", True)):
+            if not ended:
+                self.check(what, False, "not tried: the area picture is still open")
+                continue
+            app, window = self.other_app()
+            # Its keys don't reach X11, where Ghostex listens for the shortcut.
+            self.open_area(self.desktop.x11.press)
+            if closes:
+                app.kill()
+                time.sleep(0.5)
+            # Which window comes after one that closed is Hyprland's choice.
+            ended = self.escape_area(what, [w for w in self.desktop.windows() if w["size"][1] > 150 and "Capture" not in w["title"]]
+                                     if closes else [window])
+            app.kill()
+            app.wait()
+            time.sleep(0.5)
+        takes, again, name = ("Capture's area picture takes what was drawn on the other screen",
+                              "Capture's area picture has the same area again", "Capture's picture editor")
+        rest = [takes, f"{name} stays where it is moved to", again, f"{name} opens where it was left"]
+        if not ended:
+            return [self.check(what, False, "not tried: the area picture is still open") for what in rest]
+        self.desktop.activate(main)
+        left, top, *_ = self.desktop.screens()[screen]
+        # The app takes the scale of the screen in use, so this is where it changes under the picture.
+        self.desktop.point((left + 200, top + 150))
+        self.open_area()
+        self.desktop.drag((left + 200, top + 150), (600, 400))
+        time.sleep(0.5)
+        self.desktop.picture("area-drawn")
+        self.desktop.press("Return")
+        time.sleep(3)
+        self.pictures(takes, screen, 1)
+        if not self.desktop.window("editor"):
+            return [self.check(what, False, "not tried: the picture editor didn't open") for what in rest[1:]]
+        editor = self.leave_on("editor", name, screen)
+        self.escape("editor")
+        self.desktop.activate(main)
+        time.sleep(1)
+        self.open_area()
+        self.desktop.press("Return")
+        time.sleep(3)
+        self.desktop.picture("editor")
+        self.pictures(again, screen, 2)
+        self.judge(f"{name} opens where it was left", self.desktop.window("editor"), screen, editor)
+
+    def pictures(self, what, screen, count):
+        """There are so many, each of 600 x 400 points of `screen`."""
+        scale = next(scale for name, *_, scale in [*self.layout["screens"], self.layout.get("later", ("", 1))] if name == screen)
+        taken = []
+        for path in glob.glob(os.path.expanduser("~/Pictures/Screenshots/*.png")):
+            with open(path, "rb") as file:
+                taken.append(struct.unpack(">II", file.read(24)[16:]))
+        right = [size for size in taken if abs(size[0] - 600 * scale) <= 3 and abs(size[1] - 400 * scale) <= 3]
+        self.check(what, len(right) == len(taken) == count,
+                   f"pictures of {taken or 'nothing'}, drawn were {600 * scale:.0f} x {400 * scale:.0f}")
+
+    def hidden_page(self, main, other):
+        """A click in Ghostex hides a Live page, and it comes back where it was moved to, not where it opened."""
+        page = self.open("page")
+        self.back_from_hiding("Live page comes back where it opened", other, page)
+        page = self.leave_on("page", "Live page on the main window's screen", main)
+        self.back_from_hiding("Live page comes back where the window manager moved it to", main, page, 6)
+        page = self.desktop.window("page")
+        if page and self.desktop.seen_on(page):
+            # The top edge is the page's own: Ghostex moves the window then.
+            (x, y), (wide, _) = page["at"], page["size"]
+            left, top, *_ = self.desktop.screens()[other]
+            self.desktop.drag((x + wide * 0.4, y + 14), (left + 260 - x, top + 200 - y))
+            time.sleep(1.5)
+        page = self.desktop.window("page")
+        self.desktop.picture("page-dragged")
+        self.judge("Live page goes where its top edge is dragged", page, other)
+        self.back_from_hiding("Live page comes back where its top edge was dragged", other, page)
+        self.close("page")
+
+    def back_from_hiding(self, what, screen, like, times=3):
+        """More than once, because it didn't always go wrong at the first."""
+        page = like
+        for _ in range(times):
+            (left, top), (wide, high) = self.desktop.window("main")["at"], self.desktop.window("main")["size"]
+            self.desktop.drag((left + wide - 500, top + high - 420), (0, 0))
+            wait_for("the Live page to hide", lambda: not self.desktop.window("page"), 8)
+            page = self.open("page")
+            time.sleep(1)
+            page = self.desktop.window("page")
+            if not page or page["at"] != like["at"]:
+                break
+        self.judge(what, page, screen, like)
+
+    def unplug_again(self, main, other):
+        """The button has a place on each screen now, the same one: only the workspace is another."""
+        plug = next(screen for screen in self.layout["screens"] if screen[0] == other)
+        self.screens_become(2, lambda: self.desktop.plug(*plug))
+        time.sleep(2)
+        for screen in (main, other):
+            self.drag_button(screen)
+            time.sleep(1)
+        self.screens_become(1, lambda: self.desktop.unplug(other))
+        time.sleep(2)
+        self.judge("Capture's button is on the screen that is left when the other goes again", self.desktop.button(), main)
+
     def play(self):
         main, other = self.layout["main"], self.layout["other"]
-        names = {"page": "Live page", "settings": "Settings"}
+        names = {"page": "Live page", "settings": "Settings", "popup": "the session's own window"}
         self.start_app()
+        run("ghostex", "settings", "set", "ghostexCaptureEnabled", "true")
+        if "later" in self.layout:
+            self.screens_become(2, lambda: self.desktop.plug(*self.layout["later"]))
         left = {}
         for which, name in names.items():
             self.judge(f"{name} opens in sight", self.open(which), main)
-            left[which] = self.leave_on(which, other)
+            left[which] = self.leave_on(which, name, other)
             self.close(which)
+        button = wait_for("Capture's button", self.desktop.button, 10)
+        self.judge("Capture's button is in sight", button)
+        asked = other
+        if self.desktop.seen_on(button):
+            # There and back: between screens with different scales it got lost only now and then.
+            for asked in (other, main, other, main, other):
+                self.drag_button(asked)
+                button = self.desktop.button()
+                if not button or self.desktop.seen_on(button) != asked:
+                    break
+        left["button"] = self.desktop.button()
+        self.judge("Capture's button goes where the mouse drags it", left["button"], asked)
+        self.prompt_box(other)
         if self.layout.get("unplug"):
-            self.desktop.unplug(other)
-            time.sleep(1.5)
+            self.screens_become(1, lambda: self.desktop.unplug(other))
         for start in ("", " after a new start"):
             if start:
                 pid = self.app_pid()
                 self.check("Ghostex still runs", pid)
                 self.end_app()
                 self.start_app()
-            for which, name in names.items():
-                window = self.open(which)
+                time.sleep(1.5)
+            for which, name in reversed(names.items()):
+                # Its session's own window was open at the end and comes back by itself.
+                window = self.desktop.window(which) if start and which == "popup" else self.open(which)
                 self.desktop.picture(f"{which}{'-new-start' if start else ''}")
                 if self.layout.get("unplug"):
                     self.judge(f"{name} opens over the main window when its screen is gone{start}", window, main)
-                elif self.layout.get("scales"):
-                    # Where exactly it opens on a screen of another scale is not settled yet, only that it can be
-                    # seen and has the same size at every open.
-                    self.judge(f"{name} left on the other screen opens in sight{start}", window)
-                    self.close(which)
-                    self.judge(f"{name} has the same place and size at the next open{start}", self.open(which), None, window)
                 else:
-                    self.judge(f"{name} opens on the screen it was left on{start}", window, other, left[which])
-                self.close(which)
+                    self.judge(f"{name} opens where it was left{start}", window, other, left[which])
+                if which != "popup":
+                    self.close(which)
+            if self.layout.get("unplug"):
+                self.judge(f"Capture's button is on the screen that is left{start}", self.desktop.button(), main)
+            else:
+                self.judge(f"Capture's button is where it was left{start}", self.desktop.button(), other, left["button"], "button")
+        if not self.layout.get("unplug"):
+            self.hidden_page(main, other)
+        elif not self.layout.get("kde"):
+            self.unplug_again(main, other)
+        self.desktop.float(self.desktop.window("main"))
+        if not self.layout.get("unplug"):
+            left = self.leave_on("main", "The main window", other)
+            self.end_app()
+            self.start_app(settle=False)
+            time.sleep(1.5)
+            self.desktop.picture("main-new-start")
+            self.judge("The main window opens where it was left after a new start", self.desktop.window("main"), other, left)
+        # KDE asks the user first, in a dialog these rooms don't have.
+        if not self.layout.get("unplug") and not self.layout.get("kde"):
+            self.area_picture(main, other)
 
 
 def seed(room):
@@ -706,15 +1142,18 @@ def rooms_at_once():
 
 def checks_in(name):
     """How many checks a room that ran to its end has."""
-    return 1 if name == "seed" else 11 if LAYOUTS[name].get("scales") else 7
+    if name == "seed":
+        return 1
+    if LAYOUTS[name].get("kde"):
+        return 21 if LAYOUTS[name].get("unplug") else 28
+    return 23 if LAYOUTS[name].get("unplug") else 37
 
 
 def verdict(result):
     """PASS, FAIL when Ghostex did something wrong, STOPPED when the room didn't get to its end and nothing is known."""
-    out_of_memory = any(NO_GRAPHICS_MEMORY in crash for crash in result["crashes"])
-    if any(not check["ok"] for check in result["checks"]) or (result["crashes"] and not out_of_memory):
+    if any(not check["ok"] for check in result["checks"]) or any(NO_GRAPHICS_MEMORY not in crash for crash in result["crashes"]):
         return "FAIL"
-    if result["problem"] or out_of_memory or len(result["checks"]) < checks_in(result["layout"]):
+    if result["problem"] or result["crashes"] or len(result["checks"]) < checks_in(result["layout"]):
         return "STOPPED"
     return "PASS"
 
@@ -756,7 +1195,7 @@ def plasma():
         if address.startswith("file://"):
             shutil.copy(address.removeprefix("file://"), file)
         else:
-            subprocess.run(["curl", "-sfL", "--retry", "2", "-o", file, address], check=True)
+            subprocess.run(["curl", "-sfL", "--connect-timeout", "20", "--max-time", "300", "--retry", "2", "-o", file, address], check=True)
         with open(file, "rb") as content:
             if hashlib.file_digest(content, "sha256").hexdigest() != checksum:
                 raise RuntimeError(f"{address} has another checksum than Arch's list")
@@ -820,8 +1259,12 @@ def room_command(name, app, folder, components, network, over_usr):
                       "dbus-run-session", "--", "python3", "/check/screens-check.py", "--inside", name]
 
 
+# In seconds. A room with everything in it takes 4 minutes where the computer has more to do.
+TIME_FOR_A_ROOM = 600
+
+
 def run_room(name, app, work, components, network=False, home=None, over_usr=""):
-    folder, began = f"{work}/{name}", time.time()
+    folder, began, late = f"{work}/{name}", time.time(), ""
     os.makedirs(folder)
     if home:
         subprocess.run(["cp", "-a", "--reflink=auto", home, folder + "/home"], check=True)
@@ -831,15 +1274,17 @@ def run_room(name, app, work, components, network=False, home=None, over_usr="")
             # An empty environment for bwrap and pasta themselves: the room can read theirs in /proc, and the caller's
             # holds session tokens and keys.
             subprocess.run(command, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin"},
-                           timeout=400 if network else 240)
+                           timeout=400 if network else TIME_FOR_A_ROOM)
         except subprocess.TimeoutExpired:
-            pass
+            late = f"the room was not done after {round(time.time() - began)} s"
     try:
         with open(folder + "/out/result.json") as file:
             result = json.load(file)
     except (OSError, ValueError):
         with open(folder + "/out/room.log") as log:
-            result = {"checks": [], "problem": "the room ended early: " + log.read()[-400:], "crashes": []}
+            result = {"checks": [], "problem": late or "the room ended early: " + log.read()[-400:], "crashes": []}
+        with contextlib.suppress(OSError, ValueError), open(folder + "/out/so-far.json") as file:
+            result["checks"] = json.load(file)
     return {"layout": name, "seconds": round(time.time() - began), **result}
 
 
@@ -861,7 +1306,7 @@ def main():
     if given is None:
         print(__doc__.replace("LAYOUTS", ", ".join(LAYOUTS)))
         return 2
-    missing = [tool for tool in ("Hyprland", "sway", "Xwayland", "bwrap", "pasta", "grim", "cc", "dbus-run-session")
+    missing = [tool for tool in ("Hyprland", "sway", "foot", "Xwayland", "bwrap", "pasta", "grim", "cc", "dbus-run-session")
                if not shutil.which(tool)]
     if missing:
         raise NotRun("not installed here: " + ", ".join(missing))
