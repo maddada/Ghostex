@@ -141,6 +141,21 @@ impl Home {
         found
     }
 
+    /// What a removed chat leaves, but for two numbers that stay on purpose, as after every other
+    /// removal of a session. Neither holds anything the user wrote.
+    /// - `id_allocations`: an id is never given out twice, so nothing old can point at a new chat.
+    /// - `session_chat_queue_versions`: it only counts up. A window that still shows the chat takes
+    ///   a smaller number for an old answer and would go on showing its waiting messages.
+    fn left_of(&self, chat: &str) -> Vec<String> {
+        let mut rows = self.rows(chat);
+        rows.retain(|row| {
+            !["id_allocations: ", "session_chat_queue_versions: "]
+                .iter()
+                .any(|stays| row.starts_with(stays))
+        });
+        rows
+    }
+
     fn listed(&self, chat: &str) -> bool {
         let db = self.db();
         let server_id = &self.state.metadata.server_id;
@@ -230,7 +245,7 @@ async fn once_undo_is_over_the_chat_is_gone_with_all_that_hangs_off_it() {
     assert_eq!(home.delete(&chat).await, StatusCode::OK);
 
     assert_eq!(home.removal(&chat, UNDO_FOR_MS + 1), Step::Over);
-    assert_eq!(home.rows(&chat), Vec::<String>::new());
+    assert_eq!(home.left_of(&chat), Vec::<String>::new());
     assert!(!session_delete::is_deleted(&home.project, &chat));
     assert_eq!(home.undo(&chat).await, StatusCode::NOT_FOUND);
     assert!(home.listed(&other));
@@ -274,7 +289,9 @@ async fn a_restart_leaves_the_chat_there_or_deleted_never_half() {
     assert_eq!(home.removal(&half, 0), Step::Over);
     assert_eq!(home.removal(&gone, UNDO_FOR_MS + 1), Step::Over);
     assert_eq!(home.removal(&used, UNDO_FOR_MS + 1), Step::Over);
-    assert!(home.rows(&half).is_empty() && home.rows(&gone).is_empty());
+    for chat in [&half, &gone] {
+        assert_eq!(home.left_of(chat), Vec::<String>::new());
+    }
     assert!(home.listed(&back) && home.listed(&used));
 }
 
