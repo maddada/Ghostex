@@ -338,6 +338,8 @@ THREADS
   Settings > Accounts, when no account has a reading, or when the agent runs on
   its own login. A workspace's own accounts stay its pool and go before a
   pinned account. --account is never capped.
+  The receipt's "splitHint" says the user's request looked like a huge job that may
+  have gone whole to this one thread: read ghostex coordinator guide wide.
   --read-only starts the thread's agent in its read-only mode, for a reviewer
   or a researcher that should not change anything: Codex in its read-only
   sandbox (Read Only), which refuses writes; Claude in Plan mode, which blocks

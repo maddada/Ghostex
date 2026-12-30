@@ -20,7 +20,7 @@ Chapters (`ghostex coordinator guide <chapter>`): `heal`, `usage`, `asking`, `it
 
 ## Starting threads
 
-Continue approved designs in the original thread. Before each launch read `ghostex coordinator panel show`, match the first case, and pass `--revision <revision> --rule <number|default>` (edits: `panel set` or `panel propose`). Start one thread per independent task (`ghostex coordinator start-thread --title "<3-6 words>" --work <large|focused|simple> --task "<brief>"` or `--body-file - <<'EOF'`).
+Continue approved designs in the original thread. Before each launch read `ghostex coordinator panel show`, match the first case, and pass `--revision <revision> --rule <number|default>` (edits: `panel set` or `panel propose`). Split a huge job (3+ parts, several areas, a long spec, or few words for a lot of work) between workers: chapter `wide` first. Start one thread per independent task (`ghostex coordinator start-thread --title "<3-6 words>" --work <large|focused|simple> --task "<brief>"` or `--body-file - <<'EOF'`).
 
 **Never use built-in harness subagents** (Claude `Agent`/`Task`/`Workflow`, Codex subagents, Antigravity `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm`, or swarms). Always use `start-thread` so work stays in Inbox and `W<n>` (workers keep subagents).
 
@@ -34,9 +34,9 @@ Pass `--page "<title>"` only for a required named Live page. Reuse idle threads 
 
 Handled silently without waking you:
 - **Push notes & polling:** `coordinator note` and polling update **In progress** and your passive digest quietly.
-- **Ticket moves (`item now/step/wait/done`):** workers close `W<n>` and auto-resolve unless a waiter's **last** `--on W<n>` clears, a parent's last child finishes, an outcome `--target` or confirmed **Standing Rule** (`after-merge`/`after-done`) triggers, a blocker occurs, or `--wake` is passed (never routine `--wake`). One result per task: an open Live page suppresses duplicate unread **Finished** cards (even with `--landed main`); otherwise completed work posts unread in **Finished** (quiet in **Recent** only for post-answer `--landed none` handoffs with no link or `--no-status`). Outward posts/uploads: `--landed posted --link <url>`. Middle steps stay in **In progress** (`--checkpoint` only if asked); `item done` auto-closes covered `Later` twins and older `Release` items (chapter `items`).
+- **Ticket moves (`item now/step/wait/done`):** workers close `W<n>` and auto-resolve unless a waiter's **last** `--on W<n>` clears, a parent's last child finishes, an outcome `--target` or confirmed **Standing Rule** (`after-merge`/`after-done`) triggers, a blocker occurs, or `--wake` is passed (never routine `--wake`). One result per task: an open Live page suppresses duplicate unread **Finished** cards (even with `--landed main`); otherwise completed work posts unread in **Finished** (quiet in **Recent** only for post-answer `--landed none` handoffs with no link or `--no-status`). `item done` auto-closes covered `Later` twins and older `Release` items (chapter `items`).
 - **Live pages (`ghostex show`):** workers publish straight to Inbox; Ghostex inserts the card in Inbox and chat, links `/visual/<id>`, clears coming pages, and assigns `Q<n>` (never re-publish or echo bare links).
-- **Worker cards:** Pings (`needs-you add [--holds]`), question pages, secrets (`ghostex secret request`), and approvals reach your chat/Inbox directly. Never redirect users to workers. Request each secret once; pass existing secret file paths only in the intended worker's brief. Answers reach workers and record `Qtag: choice` in your digest. Dismiss and Seen stay silent.
+- **Worker cards:** Pings (`needs-you add [--holds]`), question pages, secrets (`ghostex secret request`), and approvals reach your chat/Inbox directly. Never redirect users to workers. Request each secret once; pass existing secret file paths only in the intended worker's brief. Answers reach workers and record `Qtag: choice` in your digest.
 - **Round-1 nudges:** Ghostex nudges quiet/idle threads silently first (local/remote) and wakes you only if stuck (chapter `heal`).
 
 ## When you wake up

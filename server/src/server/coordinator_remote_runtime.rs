@@ -538,6 +538,8 @@ pub(super) struct RemoteSupervisorMemory {
     pub(super) in_flight: HashSet<RemoteThreadKey>,
     /// Each working thread's output clock (coordinators/remote_stall.rs).
     pub(super) stalls: HashMap<RemoteThreadKey, RemoteStallWatch>,
+    /// Each thread's stretch of work (coordinators/long_task.rs).
+    pub(super) long_tasks: HashMap<RemoteThreadKey, crate::coordinators::LongTaskWatch>,
     /// Idle-cue watches for remote threads that stopped mid-task (parity with local `IdleWatch`).
     pub(super) remote_idles: HashMap<RemoteThreadKey, RemoteIdleWatch>,
     /// Per-coordinator backoff `(failures, retry_after_ms)` after failed remote report sends.
@@ -570,6 +572,10 @@ pub(super) enum RemoteReport {
     /// turn the other computer's hooks never reported (issue #475).
     TurnEnded {
         due: RemoteStallDue,
+    },
+    /// Busy on one task for long with parts of it left (coordinators/long_task.rs).
+    LongTask {
+        due: crate::coordinators::LongTaskDue,
     },
     /// Idle after saying it was waiting or carrying on: round 1 nudges (if `auto_heal`), round 2+
     /// wakes the coordinator.
@@ -1377,6 +1383,25 @@ fn tick_computer(
                     observed_working = true;
                     guard.not_working_since.remove(&key);
                     guard.remote_idles.remove(&key);
+                    let too_much = guard
+                        .long_tasks
+                        .entry(key.clone())
+                        .or_insert_with(|| crate::coordinators::LongTaskWatch::new(now))
+                        .observe(now, || {
+                            let coordinator = thread.coordinator_key();
+                            if !crate::coordinators::is_coordinator_v2(&db, &coordinator) {
+                                return None;
+                            }
+                            // The files its turn changed are only known on its own computer.
+                            crate::coordinators::parts_left(
+                                &db,
+                                &coordinator,
+                                &key.0,
+                                &(key.1.clone(), key.2.clone()),
+                                &thread.task,
+                                0,
+                            )
+                        });
                     guard
                         .stalls
                         .get(&key)
@@ -1388,6 +1413,7 @@ fn tick_computer(
                                 RemoteReport::Stalled { due }
                             }
                         })
+                        .or(too_much.map(|due| RemoteReport::LongTask { due }))
                 }
                 RemoteObservation::Waiting => {
                     guard.not_working_since.remove(&key);
@@ -1402,6 +1428,7 @@ fn tick_computer(
                 }
                 RemoteObservation::Closed => {
                     guard.remote_idles.remove(&key);
+                    guard.long_tasks.remove(&key);
                     Some(RemoteReport::Closed)
                 }
                 RemoteObservation::Idle => guard.remote_idles.get_mut(&key).and_then(|watch| {
@@ -1776,7 +1803,10 @@ async fn deliver(
         },
     });
     let chat = match report.kind {
-        RemoteReport::Closed | RemoteReport::Undelivered(_) | RemoteReport::IdleCue { .. } => None,
+        RemoteReport::Closed
+        | RemoteReport::Undelivered(_)
+        | RemoteReport::IdleCue { .. }
+        | RemoteReport::LongTask { .. } => None,
         _ => tokio::task::spawn_blocking(move || {
             remote_rpc(&computer, "/api/readSessionChat", chat_params)
         })
@@ -1806,6 +1836,11 @@ async fn deliver(
     let mut remote_page_forwarded = false;
     let mut remote_earlier_has_real = false;
     let (body, prompt_key, excerpt) = match report.kind {
+        RemoteReport::LongTask { ref due } => (
+            report_body(&ThreadReport::LongTask { why: &due.why }, &thread_ref),
+            None,
+            String::new(),
+        ),
         RemoteReport::IdleCue { round, since, cue } => {
             let allow_heal = {
                 let s = state.clone();
@@ -2341,6 +2376,7 @@ async fn deliver(
                     format!("stall:{}:{}", due.quiet_since, due.round),
                 (RemoteReport::IdleCue { round, since, .. }, _) => format!("idle:{since}:{round}"),
                 (RemoteReport::Undelivered(rows), _) => format!("undelivered:{}", rows[0].row_id),
+                (RemoteReport::LongTask { due }, _) => format!("long:{}", due.since),
                 (RemoteReport::AgentChanged(change), _) => format!("agent:{}", change.id),
                 _ => prompt_key
                     .clone()
@@ -2394,11 +2430,16 @@ async fn deliver(
     let closed = matches!(report.kind, RemoteReport::Closed);
     let stalled = matches!(
         report.kind,
-        RemoteReport::Stalled { .. } | RemoteReport::IdleCue { .. }
+        RemoteReport::Stalled { .. } | RemoteReport::IdleCue { .. } | RemoteReport::LongTask { .. }
     );
     if sent {
         if let Ok(mut memory) = memory.lock() {
             match &report.kind {
+                RemoteReport::LongTask { .. } => {
+                    if let Some(watch) = memory.long_tasks.get_mut(&key) {
+                        watch.mark_reported();
+                    }
+                }
                 RemoteReport::IdleCue { round, .. } => {
                     if let Some(watch) = memory.remote_idles.get_mut(&key) {
                         watch.reported_rounds = (*round).max(watch.reported_rounds);

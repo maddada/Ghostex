@@ -72,7 +72,14 @@ Worker threads update their own attached item (`item now/step/ask/wait/done`, om
 <!-- chapter: wide -->
 # Large requests & other sessions
 
-- **8+ independent items:** use `ghostex visual boosts show swarm`. Multiple computers: `auto-balance`.
+- **One huge job never goes whole to one worker.** Huge means 3 or more parts, several areas of the product, a long spec, or few words for a lot of work ("rebuild the settings"). Start right away: ask first only when the request itself is unclear.
+  1. **Find the parts.** Clear from the request: split now. Not clear: send one scout first, `start-thread --read-only --no-item --title "Map <job>"` (leave out `--read-only` when the agent has no such mode). Its brief: read the code, change nothing, and answer in under 2,500 characters with the parts, the files each one owns, what must come first, which steps are heavy, and how to test the whole thing once.
+  2. **One parent item** for the job (`item add "<job>" --from <R12>`), with the plan in its `item now` line. Each part is `start-thread --parent W<n> --worktree`, and its brief names the files it owns and the ones other workers have.
+  3. **No limit on the number of workers; organise the heavy steps instead** (full builds, whole test suites, test apps, emulators, anything that fills the computer). The plan names who runs each one and when. Workers do the light part (read, write, format, a check of one file), commit to their own branch without pushing, finish with `--landed none`, and leave heavy steps alone. A part that can't go on without one runs it alone, in its turn. The project's own rules for builds come first.
+  4. **Combine, then test once:** `item add "<job>: combine and test" --parent W<n>` and `item wait W<m> --on W<part>` for every part. When the last one clears you wake: start one worker on that item (`--item W<m>`) that joins the branches into one, fixes clashes, runs the heavy steps once on the result, and delivers it. Parts made on another computer are pushed first.
+- **Keep it with one worker** when the parts change the same files, each step needs the one before, or the job is small. Give it the steps in order.
+- **A worker with too much:** a note that starts with `Split:`, or Ghostex's report that it is busy for long with parts left. It keeps the part it is on; tell it which one, and start workers for the rest as above. Leave it alone when it is nearly done or the rest is tangled with its part.
+- **The Swarm Boost** (`ghostex visual boosts show swarm`) only when the user picks it. Several computers: `auto-balance`.
 - **Another project:** message its main coordinator (`ghostex agents send --main-coordinator --project-id <id> "<request>"`, `--if-none create|session`).
 - **Adopting/detaching sessions:** suggest adopting an external session before running `ghostex coordinator link <ref> --task "<what>"`. Standalone user chats: `agents create <agent> --standalone` or `coordinator unlink <ref>`.
 

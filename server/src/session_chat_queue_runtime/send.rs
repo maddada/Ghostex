@@ -192,6 +192,9 @@ struct CoordinatorNotes {
     /// Whether pictures go in as they are, when this session was not told yet or it changed
     /// (agents/picture_rule.rs). Any session, and it never wakes one.
     pictures: Option<crate::agents::picture_rule::PictureNote>,
+    /// The user's request looks too big for one worker: its parts and the hint
+    /// (coordinators/huge_prompt.rs). It is about this very message, so it goes at once.
+    huge_prompt: Option<(usize, String)>,
 }
 
 impl CoordinatorNotes {
@@ -213,6 +216,7 @@ impl CoordinatorNotes {
                 .as_ref()
                 .is_some_and(|drift| !drift.notes.is_empty())
             || self.standing_role.is_some()
+            || self.huge_prompt.is_some()
     }
 
     /// Every note, in the order they go: the playbook note, the drift reminder, the standing role
@@ -234,6 +238,7 @@ impl CoordinatorNotes {
             .chain(self.left_over.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
             .chain(self.pictures.as_ref().map(|note| note.line))
+            .chain(self.huge_prompt.as_ref().map(|(_, note)| note.as_str()))
             .collect()
     }
 }
@@ -342,6 +347,9 @@ fn coordinator_playbook_note(
     let pictures = session.as_ref().and_then(|session| {
         crate::agents::picture_rule::picture_note_due(&db, &state.paths, &key, session)
     });
+    let huge_prompt = (reminders && crate::coordinators::is_coordinator_v2(&db, &key))
+        .then(|| crate::coordinators::huge_prompt_hint(text))
+        .flatten();
     (playbook.is_some()
         || drift.is_some()
         || standing_role.is_some()
@@ -351,7 +359,8 @@ fn coordinator_playbook_note(
         || unlinked_pages.is_some()
         || digest.is_some()
         || left_over.is_some()
-        || pictures.is_some())
+        || pictures.is_some()
+        || huge_prompt.is_some())
     .then_some(CoordinatorNotes {
         playbook,
         drift,
@@ -363,6 +372,7 @@ fn coordinator_playbook_note(
         digest,
         left_over,
         pictures,
+        huge_prompt,
     })
 }
 
@@ -581,6 +591,9 @@ fn record_coordinator_playbook_note(
         }
         if let Some(note) = &notes.pictures {
             crate::agents::picture_rule::record_picture_note(&db, &key, note);
+        }
+        if let Some((parts, _)) = &notes.huge_prompt {
+            crate::coordinators::record_huge_prompt_hint(&db, &key, *parts);
         }
     }
 }

@@ -882,6 +882,10 @@ pub(super) async fn deliver(
                 }
                 (body, None)
             }
+            ReportKind::LongTask { due } => (
+                report_body(&ThreadReport::LongTask { why: &due.why }, &thread_ref),
+                None,
+            ),
             ReportKind::Undelivered {
                 excerpt, evidence, ..
             } => (
@@ -1505,6 +1509,11 @@ pub(super) async fn deliver(
                             watch.mark_reported(due.quiet_since, due.round);
                         }
                     }
+                    if let ReportKind::LongTask { .. } = &report.kind {
+                        if let Some(watch) = memory.long_tasks.get_mut(&report.thread.key()) {
+                            watch.mark_reported();
+                        }
+                    }
                     if let ReportKind::IdleWaiting { due } = &report.kind {
                         memory
                             .report_send_ids
@@ -1547,11 +1556,12 @@ pub(super) async fn deliver(
                 if let ReportKind::SelfHeal { report: heal } = &report.kind {
                     crate::session_self_heal::ack_report(&report.thread.key(), heal.id);
                 }
-                // A stall, idle, self-heal or held-flush report changes nothing on the thread's record.
+                // A stall, idle, long-task, self-heal or held-flush report changes nothing on the thread's record.
                 if matches!(
                     report.kind,
                     ReportKind::Stalled { .. }
                         | ReportKind::IdleWaiting { .. }
+                        | ReportKind::LongTask { .. }
                         | ReportKind::SelfHeal { .. }
                         | ReportKind::HeldIdleFlush
                 ) {
