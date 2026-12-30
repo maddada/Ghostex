@@ -26,7 +26,7 @@ pub(super) async fn handle(
                 crate::security::Principal::Owner { .. } | crate::security::Principal::LocalAgent
             ) && caller.is_users_own_caller()
                 && !request.chat_only;
-            browser_link(&state, &request, any_file).await
+            browser_link(&state, &request, any_file, caller.is_users_own_caller()).await
         } else {
             project_docs::browser_link_refused(&request)
         };
@@ -155,11 +155,14 @@ pub(super) async fn handle(
 /// The `browserLink` answer (project_docs/browser_link.rs): the project's folder is read from the
 /// database, and a file outside it is asked of the session's chat the way Files asks (a file that
 /// is itself a link counts only when the chat names its target too), unless `any_file`: the
-/// user's apps on this computer's token, which open any file they are asked to.
+/// user's apps on this computer's token, which open any file they are asked to. With `library`, the
+/// user's own app or phone, a file the Library lists gets a link to that one file, whether or not
+/// the chat still names it: the list is where they pressed it.
 async fn browser_link(
     state: &Arc<AppState>,
     request: &project_docs::BrowserLinkRequest,
     any_file: bool,
+    library: bool,
 ) -> Value {
     let project_path = {
         let state = state.clone();
@@ -241,6 +244,20 @@ async fn browser_link(
         }
         _ => false,
     };
+    if let (true, false, Ok(project_docs::BrowserLinkTarget::Outside { asked, .. })) =
+        (library, named, &target)
+    {
+        let paths = state.paths.clone();
+        let asked = std::path::PathBuf::from(asked);
+        let link = tokio::task::spawn_blocking(move || {
+            crate::library::is_listed(&paths, &asked)
+                .then(|| crate::file_links::browser_file_link_path(&asked))
+        })
+        .await;
+        if let Ok(Some(link)) = link {
+            return project_docs::one_file_link_answer(request, link);
+        }
+    }
     project_docs::browser_link_answer(request, target, named)
 }
 
