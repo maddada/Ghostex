@@ -14,6 +14,7 @@ use gpui_component::ElementExt as _;
 
 use super::back_forward::BackForwardPlace;
 use super::bar_buttons::{self, SlotLook};
+use super::middle::Middle;
 use super::middle_click::BarButton;
 use super::page_bar::{ADDRESS_MORE, OUTSIDE, PageAsked, PageFace, PageWish, page_controls_least};
 use super::stage::{AddTabAsked, CloseAsked, Face, Favicon, IslandsStage};
@@ -259,6 +260,7 @@ impl IslandsStage {
     ) -> Stateful<Div> {
         let scale = self.scale;
         let at_scale = |length: f32| px(length * scale);
+        let middle = Middle::new(scale, window);
         let width = width / scale;
         let id = tile.id;
         let content = tile.content().id;
@@ -379,10 +381,11 @@ impl IslandsStage {
                     let Some(face) = self.face(content) else {
                         return what;
                     };
-                    let icon = tab_icon(face, ICON * scale);
+                    let icon = tab_icon(face, middle.icon(ICON * scale));
+                    let words = middle.line(TEXT * scale, window);
                     what.gap(at_scale(ICON_GAP))
                         .child(icon)
-                        .child(title(face, TEXT * scale))
+                        .child(words.of(title(face, TEXT * scale)))
                         .children(face.dot.map(|color| dot(color, scale)))
                 } else {
                     let page =
@@ -406,7 +409,9 @@ impl IslandsStage {
                         .children(add_tab_btn)
                 }
             });
-        bar.id("bar")
+        middle
+            .of(bar)
+            .id("bar")
             .group(BAR_GROUP)
             .flex()
             .items_center()

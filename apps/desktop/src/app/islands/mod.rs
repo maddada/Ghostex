@@ -54,6 +54,7 @@ mod inbox;
 mod keys;
 mod lanes;
 mod menu;
+pub(crate) mod middle;
 mod middle_click;
 mod new_chat;
 mod new_pane_menu;
