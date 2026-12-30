@@ -235,10 +235,12 @@ impl WorkspacesTab {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.reloading_accounts = false;
+                    let worked = result.is_ok();
                     if let Ok(result) = result {
                         page.claude_accounts = parse_accounts(&result, AccountsOf::Claude);
                         page.codex_accounts = parse_accounts(&result, AccountsOf::Codex);
                     }
+                    page.read_ended(Read::Accounts, "", worked);
                     cx.notify();
                 });
             },

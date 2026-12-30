@@ -25,7 +25,7 @@ const MAX_STEPS: usize = 20;
 const MAX_LABEL_CHARS: usize = 40;
 
 /// One workspace's steps as edited here.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct FlowStepsState {
     loading: bool,
     loaded: bool,
@@ -48,6 +48,19 @@ pub(crate) struct FlowStepsState {
 }
 
 impl FlowStepsState {
+    /// As it was read: the steps being edited here are not saved yet.
+    pub(super) fn to_keep(&self) -> Self {
+        Self {
+            loading: false,
+            saving: false,
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.loaded = false;
+    }
+
     fn rule_description(&self, kind: &str) -> String {
         self.rules
             .iter()
@@ -115,10 +128,15 @@ fn rule_param(kind: &str) -> Option<(&'static str, &'static str)> {
 impl WorkspacesTab {
     fn ensure_flow_steps_loaded(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
         let state = self.flow_steps.entry(workspace_id.to_string()).or_default();
-        if state.loaded || state.loading || !self.rpc_available(cx) {
+        // A read that failed isn't tried again on every frame.
+        if state.loaded || state.loading || state.error.is_some() || !self.rpc_available(cx) {
             return;
         }
-        self.flow_steps_call(workspace_id.to_string(), "/api/readTeamFlow", json!({}), cx);
+        self.load_flow_steps(workspace_id.to_string(), cx);
+    }
+
+    pub(super) fn load_flow_steps(&mut self, workspace_id: String, cx: &mut Context<Self>) {
+        self.flow_steps_call(workspace_id, "/api/readTeamFlow", json!({}), cx);
     }
 
     /// A read or a write of the workspace's steps; the answer replaces what is shown.
@@ -149,15 +167,19 @@ impl WorkspacesTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    let state = page.flow_steps.entry(workspace_id).or_default();
+                    let state = page.flow_steps.entry(workspace_id.clone()).or_default();
                     state.loading = false;
                     state.saving = false;
+                    let worked = result.is_ok();
                     match result {
                         Ok(result) => state.apply(&result),
                         Err(error) if writing => {
                             page.toast("error", "Couldn't save the team-flow steps", &error, cx)
                         }
                         Err(error) => state.error = Some(error),
+                    }
+                    if worked || !writing {
+                        page.read_ended(Read::Steps, &workspace_id, worked);
                     }
                     cx.notify();
                 });
