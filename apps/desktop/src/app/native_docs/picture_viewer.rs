@@ -722,14 +722,10 @@ impl Render for DocsPictureViewer {
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             );
-        // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs): under glass the
-        // backdrop is a veil of the view's own background (the chat's work area colour) at 60%,
-        // as `glass_veil` in helpers/window_glass.rs, not black at 45%.
-        let dim = if crate::app::helpers::window_glass_active() {
-            p.background.opacity(0.6)
-        } else {
-            gpui::black().opacity(0.7)
-        };
+        // Very dark black backdrop with slight transparency in both glass and opaque modes
+        // (CDXC:SessionChat 2026-12-30 DECISION on `BACKDROP_OPACITY`, Q3973).
+        let dim =
+            gpui::black().opacity(crate::app::native_chat::image_viewer::gallery::BACKDROP_OPACITY);
         div()
             .size_full()
             .relative()

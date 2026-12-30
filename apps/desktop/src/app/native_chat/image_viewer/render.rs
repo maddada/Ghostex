@@ -411,16 +411,9 @@ impl Render for ImageViewerWindow {
             .flex_col()
             .items_center()
             .justify_center()
-            // Under glass the window blurs the chat behind the picture, so a veil of the chat's own
-            // colour at 60% (as `glass_veil`) dims it instead of black (CDXC:Theming 2026-11-20 in
-            // helpers/chrome_palette.rs; supersedes the black 45% dim under glass).
-            .bg(
-                if crate::app::helpers::window_glass_active_for(self.chat.read(cx).main_window) {
-                    p.background.opacity(0.6)
-                } else {
-                    gpui::Hsla::from(gpui::rgb(0x000000)).opacity(0.7)
-                },
-            )
+            // Very dark black backdrop with slight transparency in both glass and opaque modes
+            // (CDXC:SessionChat 2026-12-30 DECISION on `BACKDROP_OPACITY`, Q3973).
+            .bg(gpui::black().opacity(super::gallery::BACKDROP_OPACITY))
             // With a picture the stage tells a click from a drag (pan.rs).
             .when(!has_picture, |viewer| {
                 viewer.on_mouse_down(

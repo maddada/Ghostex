@@ -210,9 +210,10 @@
   };
 
   // In a shadow root, so the page's own styles never reach the viewer and the viewer's never leak out.
+  // Backdrop matches `BACKDROP_OPACITY` (0.92, Q3973) in native_chat/image_viewer/gallery.rs.
   const STYLE = `
     :host { all: initial; position: fixed; inset: 0; z-index: 2147483647; }
-    .viewer { position: absolute; inset: 0; overflow: hidden; background: rgba(0, 0, 0, 0.7);
+    .viewer { position: absolute; inset: 0; overflow: hidden; background: rgba(0, 0, 0, 0.92);
       font: 13px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; touch-action: none;
       user-select: none; -webkit-user-select: none; outline: none; }
     .picture { position: absolute; max-width: none; max-height: none; -webkit-user-drag: none; }

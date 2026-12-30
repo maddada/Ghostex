@@ -25,6 +25,10 @@ const ARROW_SIZE: f32 = 44.0;
 const ARROW_INSET: f32 = 16.0;
 const ARROW_FADE: Duration = Duration::from_millis(160);
 
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User (Q3973): "Why is the background so transparent? Please make it super dark. It should be a little bit transparent, but should be black and very dark, so I can just focus on the image and the thumbnails below." Shared by the chat viewer, the Files/Library viewer, and Live pages (`page_script.js`), superseding the 2026-11-20 glass veil for the picture viewer so the backdrop stays near-black even under window glass.
+pub(crate) const BACKDROP_OPACITY: f32 = 0.92;
+
 /// A small picture's size.
 pub(crate) const SMALL: (f32, f32) = (76.0, 52.0);
 
@@ -305,8 +309,8 @@ impl Gallery {
 
         let width = strip_width(count, window.width);
         self.follow(index, count, width);
-        // The backdrop is black in both themes, and the chat's own colour under glass.
-        let ring = if p.window_glass { ink } else { gpui::white() };
+        // The backdrop is near-black in both themes and under glass (`BACKDROP_OPACITY`).
+        let ring = gpui::white();
         let stride = SMALL.0 + SMALL_GAP;
         // A chat can hold hundreds of pictures: only those in sight are read and drawn.
         let first = (f32::from(-self.scroll.offset().x) / stride)
