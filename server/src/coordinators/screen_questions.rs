@@ -277,7 +277,7 @@ pub(crate) fn agent_reported(
                 note_behind(&thread, session_chat_prompt_setting(&session));
             }
             show_session(state, &session);
-            if again {
+            if again && !crate::acp::session_is_acp(&session) {
                 // The same words are stored already, so nothing else tells the lists.
                 screen_waits_changed();
                 thread_card_changed();
@@ -303,9 +303,14 @@ pub(crate) async fn question_answered(state: &AppState, params: &Map<String, Val
     };
     let state = state.clone();
     let _ = tokio::task::spawn_blocking(move || {
-        screen_waits_changed();
-        if let Some(session) = stored_session(&state, &(project, session)) {
-            show_session(&state, &session);
+        let Some(session) = stored_session(&state, &(project, session)) else {
+            return;
+        };
+        // A Native chat's card goes when its host says so, and that wakes the pass by itself.
+        if !crate::acp::session_is_acp(&session) {
+            screen_waits_changed();
+        }
+        if show_session(&state, &session) {
             thread_card_changed();
         }
     })
