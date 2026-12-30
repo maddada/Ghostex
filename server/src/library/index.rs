@@ -68,6 +68,8 @@ pub(super) struct Item {
     pub(super) height: Option<u32>,
     /// Its file isn't there any more. Only set by the list (`listing.rs`).
     pub(super) gone: bool,
+    /// The user took it out of the list. The file stays, and the row, for putting it back.
+    pub(super) removed: bool,
 }
 
 impl Item {
@@ -105,6 +107,9 @@ impl Item {
         if self.gone {
             item["gone"] = json!(true);
         }
+        if self.removed {
+            item["removed"] = json!(true);
+        }
         item
     }
 
@@ -131,6 +136,7 @@ impl Item {
             width: row.get("width")?,
             height: row.get("height")?,
             gone: false,
+            removed: row.get("removed")?,
         })
     }
 }
@@ -201,7 +207,8 @@ impl Index {
                 mediaId TEXT,
                 prompt TEXT,
                 width INTEGER,
-                height INTEGER
+                height INTEGER,
+                removed INTEGER NOT NULL DEFAULT 0
              );
              CREATE INDEX IF NOT EXISTS items_created ON items(createdMs DESC);
              CREATE INDEX IF NOT EXISTS items_project ON items(projectId);
@@ -314,7 +321,9 @@ impl Index {
             params![path.to_string_lossy(), id],
         )?;
         self.db.execute(
-            "UPDATE items SET path = ?1, place = ?2, kind = ?3, name = ?4 WHERE id = ?5",
+            "UPDATE items SET path = ?1, place = ?2, kind = ?3, name = ?4,
+                removed = CASE WHEN ?2 = 'folder' THEN 0 ELSE removed END
+             WHERE id = ?5",
             params![path.to_string_lossy(), place.id(), kind, name, id],
         )?;
         self.db
@@ -328,6 +337,16 @@ impl Index {
         self.db
             .execute("DELETE FROM waiting WHERE itemId = ?1", [id])?;
         self.db.execute("DELETE FROM items WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Takes the row out of the list, or puts it back as it was.
+    pub(super) fn set_removed(&self, id: i64, removed: bool) -> Answer<()> {
+        self.changed();
+        self.db.execute(
+            "UPDATE items SET removed = ?2 WHERE id = ?1",
+            params![id, removed],
+        )?;
         Ok(())
     }
 
@@ -409,11 +428,11 @@ impl Index {
         Ok(())
     }
 
-    /// The newest files waiting for room.
+    /// The newest files waiting for room. One the user took out of the list gets no copy.
     pub(super) fn waiting(&self, most: usize) -> Answer<Vec<Item>> {
         self.rows(
             "SELECT items.* FROM items JOIN waiting ON waiting.itemId = items.id
-             ORDER BY items.createdMs DESC LIMIT ?1",
+             WHERE items.removed = 0 ORDER BY items.createdMs DESC LIMIT ?1",
             &[&(most as i64)],
         )
     }
@@ -422,7 +441,8 @@ impl Index {
     pub(super) fn waiting_size(&self) -> (u64, u64) {
         self.db
             .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM waiting",
+                "SELECT COUNT(*), COALESCE(SUM(waiting.bytes), 0) FROM waiting
+                 JOIN items ON items.id = waiting.itemId WHERE items.removed = 0",
                 [],
                 |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
             )

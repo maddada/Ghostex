@@ -210,6 +210,7 @@ impl Keeper<'_> {
             width: None,
             height: None,
             gone: false,
+            removed: false,
         };
         self.copy_in(&mut file, item, &key)
     }
@@ -461,6 +462,7 @@ impl Keeper<'_> {
             width: None,
             height: None,
             gone: false,
+            removed: false,
         }
     }
 

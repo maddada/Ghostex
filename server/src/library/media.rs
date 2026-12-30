@@ -113,6 +113,7 @@ fn made_as(
         width: made.width,
         height: made.height,
         gone: false,
+        removed: false,
     };
     Some((file, item))
 }

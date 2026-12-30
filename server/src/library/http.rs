@@ -27,15 +27,17 @@ const READ_PICTURES: &str = "/api/readLibraryPictures";
 const READ_FOLDER: &str = "/api/readAgentsFolder";
 const RENAME: &str = "/api/renameLibraryItem";
 const DELETE: &str = "/api/deleteLibraryItems";
+const PUT_BACK: &str = "/api/putBackLibraryItems";
 const SAVE: &str = "/api/saveToLibrary";
 
-pub(crate) const LIBRARY_ENDPOINTS: [&str; 7] = [
+pub(crate) const LIBRARY_ENDPOINTS: [&str; 8] = [
     READ,
     READ_ITEMS,
     READ_PICTURES,
     READ_FOLDER,
     RENAME,
     DELETE,
+    PUT_BACK,
     SAVE,
 ];
 /// Deleted with one press at most.
@@ -123,7 +125,7 @@ fn answer(
     params: &Value,
     asker: &Asker,
 ) -> Result<Value, DomainStateError> {
-    let changes = [RENAME, DELETE, SAVE].contains(&endpoint);
+    let changes = [RENAME, DELETE, PUT_BACK, SAVE].contains(&endpoint);
     if changes && !asker.is_user {
         return Err(refused(
             "Only you can change what is in your Agents folder.",
@@ -218,6 +220,15 @@ fn answer(
             let item = actions::rename(paths, &index, &projects_of(state)?, id, name)
                 .map_err(DomainStateError::bad_request)?;
             Ok(json!({ "item": item.json() }))
+        }
+        PUT_BACK => {
+            let problems: Map<String, Value> = (ids.into_iter().take(MOST_DELETED))
+                .filter_map(|id| {
+                    let problem = actions::put_back(&index, id).err()?;
+                    Some((id.to_string(), json!(problem)))
+                })
+                .collect();
+            Ok(json!({ "problems": problems }))
         }
         DELETE => {
             let keep_files = params.get("keepFiles").and_then(Value::as_bool) == Some(true);

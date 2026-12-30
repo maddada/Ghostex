@@ -16,7 +16,7 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::groups::Item;
-use super::model::{LibraryPage, say};
+use super::model::{LibraryPage, REMOVED, say};
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::menus::SidebarMenuOpener;
 use crate::app::sound_player::{SoundLoad, SoundSource};
@@ -162,7 +162,16 @@ impl LibraryPage {
             delete["danger"] = json!(true);
             rows.push(delete);
         } else {
-            rows.push(row(tr("Remove from the Library"), "x", "takeOut"));
+            let removed = self.asked.kind == Some(REMOVED);
+            rows.push(if removed {
+                let mut back = row(tr("Put back in list"), "x", "putBack");
+                back["iconPath"] = json!("modals/settings/arrow-back-up.svg");
+                back
+            } else {
+                let mut out = row(tr("Remove from list"), "x", "takeOut");
+                out["detail"] = json!(tr("The file stays"));
+                out
+            });
         }
         self.menu_for = Some(item.clone());
         let region = self
@@ -197,7 +206,8 @@ impl LibraryPage {
                     busy: false,
                 });
             }
-            "takeOut" => self.take_out(&item, cx),
+            "takeOut" => self.set_listed(&item, false, cx),
+            "putBack" => self.set_listed(&item, true, cx),
             _ => {}
         }
         cx.notify();
@@ -293,12 +303,18 @@ impl LibraryPage {
         cx.notify();
     }
 
-    /// Lists it no more; the file stays where it is.
-    fn take_out(&mut self, item: &Rc<Item>, cx: &mut Context<Self>) {
+    /// Lists it no more, or again; the file stays where it is.
+    fn set_listed(&mut self, item: &Rc<Item>, listed: bool, cx: &mut Context<Self>) {
         let (machine, item) = (self.machine_of(item), item.clone());
         cx.spawn(async move |this, cx| {
-            let params = json!({ "ids": [item.id], "keepFiles": true });
-            let endpoint = "/api/deleteLibraryItems";
+            let (endpoint, params) = if listed {
+                ("/api/putBackLibraryItems", json!({ "ids": [item.id] }))
+            } else {
+                (
+                    "/api/deleteLibraryItems",
+                    json!({ "ids": [item.id], "keepFiles": true }),
+                )
+            };
             let answer = say(&this, &machine, endpoint, params, TIMEOUT, cx).await;
             let _ = this.update(cx, |page, cx| match refusal(answer) {
                 Some(error) => {
@@ -311,10 +327,29 @@ impl LibraryPage {
                         );
                     });
                 }
-                None => page.changed(&item, cx),
+                None => {
+                    page.changed(&item, cx);
+                    if !listed {
+                        page.offer_undo(item, cx);
+                    }
+                }
             });
         })
         .detach();
+    }
+
+    fn offer_undo(&self, item: Rc<Item>, cx: &mut Context<Self>) {
+        let page = cx.weak_entity();
+        let _ = self.app.update(cx, |app, cx| {
+            app.show_undo_notice(
+                tr("Removed from list").to_string(),
+                Some(tr("The file stays where it is.").to_string()),
+                move |_, cx| {
+                    let _ = page.update(cx, |page, cx| page.set_listed(&item, true, cx));
+                },
+                cx,
+            );
+        });
     }
 
     /// After a file changed its name or went.

@@ -11375,7 +11375,6 @@
  "Oldest first": "Önce en eski",
  "Open the Agents folder": "Agents klasörünü aç",
  "Pictures, videos, sounds, documents and pages your agents show you are kept here and in your Agents folder.": "Ajanlarınızın size gösterdiği resimler, videolar, sesler, belgeler ve sayfalar burada ve Agents klasörünüzde saklanır.",
- "Remove from the Library": "Kitaplık'tan kaldır",
  "Rename the file": "Dosyayı yeniden adlandır",
  "Rename...": "Yeniden adlandır...",
  "Search names, chats and prompts...": "Ad, sohbet ve istem ara...",
@@ -11411,5 +11410,10 @@
  "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} dosyalarının burada listelenmesi için daha yeni bir Ghostex gerekiyor.",
  "There is a project in this folder. Choose one without projects.": "Bu klasörde bir proje var. Proje içermeyen bir klasör seçin.",
  "This file belongs to a project, so the Library leaves it alone.": "Bu dosya bir projeye ait, bu yüzden Kitaplık ona dokunmuyor.",
- "There is no Recycle Bin for this file, so it was not deleted.": "Bu dosya için Geri Dönüşüm Kutusu yok, bu yüzden silinmedi."
+ "There is no Recycle Bin for this file, so it was not deleted.": "Bu dosya için Geri Dönüşüm Kutusu yok, bu yüzden silinmedi.",
+ "Remove from list": "Listeden kaldır",
+ "Removed from list": "Listeden kaldırıldı",
+ "Put back in list": "Listeye geri koy",
+ "The file stays where it is.": "Dosya olduğu yerde kalır.",
+ "The file stays": "Dosya kalır"
 }

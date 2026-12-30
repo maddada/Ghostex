@@ -77,6 +77,7 @@ pub(super) fn keep(keeper: Keeper<'_>, repository: &DomainRepository<'_>, id: &s
         width: None,
         height: None,
         gone: false,
+        removed: false,
     };
     keeper.write_in(page.html.as_bytes(), item, &key)
 }

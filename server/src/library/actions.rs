@@ -160,7 +160,8 @@ pub(super) fn delete(
     Ok(())
 }
 
-/// Takes a file that lies elsewhere (a project's own) out of the list. The file stays.
+/// Takes a file that lies elsewhere (a project's own) out of the list. The file stays, and
+/// `put_back` lists it again.
 pub(super) fn take_out(index: &Index, id: i64) -> Done<()> {
     let item = index
         .item(id)
@@ -170,7 +171,21 @@ pub(super) fn take_out(index: &Index, id: i64) -> Done<()> {
             "A file of the Agents folder stays in the Library as long as it is there.".into(),
         );
     }
-    index.forget(id).map_err(|error| error.to_string())
+    if item.media_id.is_some() {
+        return Err("What Media Gen made stays in the Library as long as it is there.".into());
+    }
+    index
+        .set_removed(id, true)
+        .map_err(|error| error.to_string())
+}
+
+pub(super) fn put_back(index: &Index, id: i64) -> Done<()> {
+    index
+        .item(id)
+        .ok_or("This file isn't in the Library any more.")?;
+    index
+        .set_removed(id, false)
+        .map_err(|error| error.to_string())
 }
 
 /// The user deleted `media_id` in Media Gen itself: its copy goes to the Trash as well.

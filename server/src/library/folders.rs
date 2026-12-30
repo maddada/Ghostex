@@ -287,6 +287,7 @@ fn read(
                 width: None,
                 height: None,
                 gone: false,
+                removed: false,
             }),
         }
         names.insert(key);

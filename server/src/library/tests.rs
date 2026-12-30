@@ -10,7 +10,7 @@ use ghostex_paths::agents_folder::AgentsFolderKind;
 use super::copying::{self, Opened, Trouble};
 use super::index::{Index, Place};
 use super::keep::{Chat, Found, Keeper, Shown};
-use super::{actions, chats, folders, place};
+use super::{actions, chats, folders, listing, place};
 use crate::paths::GxserverPaths;
 
 struct Rig {
@@ -227,8 +227,32 @@ fn a_projects_document_is_listed_where_it_is_and_left_alone() {
     assert_eq!((item.place, item.path.as_path()), (Place::Project, &*plan));
     assert!(actions::rename(&rig.paths, &rig.index, &rig.projects, id, "other.md").is_err());
     assert!(actions::delete(&rig.paths, &rig.index, &rig.projects, id).is_err());
+    let listed = |kind: &str| {
+        let asked = listing::Asked::from(&serde_json::json!({ "kind": kind }));
+        let list = listing::read(&rig.index, &asked).unwrap();
+        (
+            list["items"].as_array().unwrap().len(),
+            list["kinds"]["removed"].clone(),
+        )
+    };
+    assert_eq!(
+        (listed(""), listed("removed")),
+        ((1, 0.into()), (0, 0.into()))
+    );
     actions::take_out(&rig.index, id).unwrap();
     assert!(plan.is_file());
+    assert_eq!(
+        (listed(""), listed("removed")),
+        ((0, 1.into()), (1, 1.into()))
+    );
+    // Shown again by its chat, it stays out until the user puts it back.
+    rig.show(&rig.chat(), &plan, Shown::Written);
+    assert_eq!(listed("").0, 0);
+    actions::put_back(&rig.index, id).unwrap();
+    assert_eq!(
+        (listed(""), listed("removed")),
+        ((1, 0.into()), (0, 0.into()))
+    );
 }
 
 #[test]

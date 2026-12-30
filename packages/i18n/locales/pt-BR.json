@@ -11374,7 +11374,6 @@
  "Oldest first": "Mais antigos primeiro",
  "Open the Agents folder": "Abrir a pasta Agents",
  "Pictures, videos, sounds, documents and pages your agents show you are kept here and in your Agents folder.": "Imagens, vídeos, sons, documentos e páginas que seus agentes mostram ficam guardados aqui e na sua pasta Agents.",
- "Remove from the Library": "Remover da Biblioteca",
  "Rename the file": "Renomear o arquivo",
  "Rename...": "Renomear...",
  "Search names, chats and prompts...": "Buscar nomes, chats e prompts...",
@@ -11410,5 +11409,10 @@
  "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} precisa de um Ghostex mais novo para que os arquivos dele apareçam aqui.",
  "There is a project in this folder. Choose one without projects.": "Há um projeto nesta pasta. Escolha uma sem projetos.",
  "This file belongs to a project, so the Library leaves it alone.": "Este arquivo pertence a um projeto, então a Biblioteca não mexe nele.",
- "There is no Recycle Bin for this file, so it was not deleted.": "Não há Lixeira para este arquivo, então ele não foi excluído."
+ "There is no Recycle Bin for this file, so it was not deleted.": "Não há Lixeira para este arquivo, então ele não foi excluído.",
+ "Remove from list": "Remover da lista",
+ "Removed from list": "Removido da lista",
+ "Put back in list": "Colocar de volta na lista",
+ "The file stays where it is.": "O arquivo fica onde está.",
+ "The file stays": "O arquivo fica"
 }

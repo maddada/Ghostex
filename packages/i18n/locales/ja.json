@@ -11378,7 +11378,6 @@
  "Oldest first": "古い順",
  "Open the Agents folder": "Agents フォルダを開く",
  "Pictures, videos, sounds, documents and pages your agents show you are kept here and in your Agents folder.": "エージェントが見せた画像、動画、サウンド、書類、ページは、ここと Agents フォルダに保存されます。",
- "Remove from the Library": "ライブラリから外す",
  "Rename the file": "ファイル名を変更",
  "Rename...": "名前を変更...",
  "Search names, chats and prompts...": "名前、チャット、プロンプトを検索...",
@@ -11414,5 +11413,10 @@
  "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} のファイルをここに表示するには、新しい Ghostex が必要です。",
  "There is a project in this folder. Choose one without projects.": "このフォルダにはプロジェクトがあります。プロジェクトのないフォルダを選んでください。",
  "This file belongs to a project, so the Library leaves it alone.": "このファイルはプロジェクトのものなので、ライブラリからは変更しません。",
- "There is no Recycle Bin for this file, so it was not deleted.": "このファイルに使えるごみ箱がないため、削除しませんでした。"
+ "There is no Recycle Bin for this file, so it was not deleted.": "このファイルに使えるごみ箱がないため、削除しませんでした。",
+ "Remove from list": "リストから外す",
+ "Removed from list": "リストから外しました",
+ "Put back in list": "リストに戻す",
+ "The file stays where it is.": "ファイルは今の場所に残ります。",
+ "The file stays": "ファイルは残ります"
 }

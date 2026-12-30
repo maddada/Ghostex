@@ -12,6 +12,8 @@ use super::index::{Answer, Index, Item};
 /// Files sent with the first answer, and at most per question after it.
 const FIRST_ITEMS: usize = 120;
 const MOST_ITEMS: usize = 400;
+/// Stands among the kinds for what the user took out of the list.
+const REMOVED: &str = "removed";
 
 /// What the reader wants to see.
 #[derive(Clone, Debug, Default)]
@@ -20,6 +22,8 @@ pub(super) struct Asked {
     media: bool,
     /// `None`: every kind but working files.
     kind: Option<AgentsFolderKind>,
+    /// Only what the user took out of the list, of every kind: asked for as the kind `removed`.
+    removed: bool,
     /// Any of these projects; empty: all.
     projects: Vec<String>,
     /// Words in the name, the chat's title or what Media Gen was asked for.
@@ -54,6 +58,7 @@ impl Asked {
         Self {
             media: params.get("media").and_then(Value::as_bool) == Some(true),
             kind: AgentsFolderKind::from_id(text("kind")),
+            removed: text("kind") == REMOVED,
             projects: params
                 .get("projects")
                 .and_then(Value::as_array)
@@ -132,7 +137,9 @@ impl Where {
         }
         .to_string()];
         let mut values: Vec<Box<dyn ToSql>> = Vec::new();
-        if without != Without::Kind {
+        let removed = asked.removed && without != Without::Kind;
+        parts.push(format!("removed = {}", u8::from(removed)));
+        if without != Without::Kind && !removed {
             match asked.kind {
                 Some(kind) => {
                     values.push(Box::new(kind.id()));
@@ -219,11 +226,23 @@ pub(super) fn read(index: &Index, asked: &Asked) -> Answer<Value> {
             FIRST_ITEMS - items.len(),
         )?);
     }
-    let kinds: HashMap<String, u64> =
+    let mut kinds: HashMap<String, u64> =
         counts(index, "kind", &Where::of(asked, Without::Kind), "part")?
             .into_iter()
             .map(|(kind, count, _)| (kind, count))
             .collect();
+    let removed = Where::of(
+        &Asked {
+            removed: true,
+            ..asked.clone()
+        },
+        Without::Nothing,
+    );
+    let removed: u64 = counts(index, "''", &removed, "part")?
+        .iter()
+        .map(|(_, count, _)| count)
+        .sum();
+    kinds.insert(REMOVED.to_string(), removed);
     let projects = counts(
         index,
         "project",
@@ -231,7 +250,7 @@ pub(super) fn read(index: &Index, asked: &Asked) -> Answer<Value> {
         "3 DESC",
     )?;
     let media: i64 = index.db.query_row(
-        "SELECT COUNT(*) FROM items WHERE source = 'media'",
+        "SELECT COUNT(*) FROM items WHERE source = 'media' AND removed = 0",
         [],
         |row| row.get(0),
     )?;

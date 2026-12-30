@@ -11373,7 +11373,6 @@
  "Oldest first": "Terlama dulu",
  "Open the Agents folder": "Buka folder Agents",
  "Pictures, videos, sounds, documents and pages your agents show you are kept here and in your Agents folder.": "Gambar, video, suara, dokumen, dan halaman yang ditunjukkan agen Anda disimpan di sini dan di folder Agents Anda.",
- "Remove from the Library": "Hapus dari Pustaka",
  "Rename the file": "Ganti nama file",
  "Rename...": "Ganti nama...",
  "Search names, chats and prompts...": "Cari nama, chat, dan prompt...",
@@ -11409,5 +11408,10 @@
  "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} perlu Ghostex yang lebih baru agar file-filenya bisa dicantumkan di sini.",
  "There is a project in this folder. Choose one without projects.": "Ada proyek di folder ini. Pilih folder tanpa proyek.",
  "This file belongs to a project, so the Library leaves it alone.": "File ini milik sebuah proyek, jadi Pustaka membiarkannya.",
- "There is no Recycle Bin for this file, so it was not deleted.": "Tidak ada Recycle Bin untuk file ini, jadi file tidak dihapus."
+ "There is no Recycle Bin for this file, so it was not deleted.": "Tidak ada Recycle Bin untuk file ini, jadi file tidak dihapus.",
+ "Remove from list": "Hapus dari daftar",
+ "Removed from list": "Dihapus dari daftar",
+ "Put back in list": "Kembalikan ke daftar",
+ "The file stays where it is.": "File tetap di tempatnya.",
+ "The file stays": "File tetap ada"
 }

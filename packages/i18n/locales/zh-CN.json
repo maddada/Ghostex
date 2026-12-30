@@ -11380,7 +11380,6 @@
  "Oldest first": "最早的在前",
  "Open the Agents folder": "打开 Agents 文件夹",
  "Pictures, videos, sounds, documents and pages your agents show you are kept here and in your Agents folder.": "智能体向您展示的图片、视频、声音、文档和页面会保存在这里和您的 Agents 文件夹中。",
- "Remove from the Library": "从资料库中移除",
  "Rename the file": "重命名文件",
  "Rename...": "重命名...",
  "Search names, chats and prompts...": "搜索名称、聊天和提示词...",
@@ -11416,5 +11415,10 @@
  "{computer} needs a newer Ghostex before its files can be listed here.": "{computer} 需要更新的 Ghostex，才能在此列出它的文件。",
  "There is a project in this folder. Choose one without projects.": "此文件夹中有项目。请选择没有项目的文件夹。",
  "This file belongs to a project, so the Library leaves it alone.": "此文件属于某个项目，因此资料库不会改动它。",
- "There is no Recycle Bin for this file, so it was not deleted.": "此文件没有可用的回收站，因此未删除。"
+ "There is no Recycle Bin for this file, so it was not deleted.": "此文件没有可用的回收站，因此未删除。",
+ "Remove from list": "从列表中移除",
+ "Removed from list": "已从列表中移除",
+ "Put back in list": "放回列表",
+ "The file stays where it is.": "文件保留在原处。",
+ "The file stays": "文件会保留"
 }

@@ -14,7 +14,7 @@ use gpui::{
 use gpui_component::{ElementExt as _, h_flex, v_flex};
 
 use super::groups::{GroupBy, Sort};
-use super::model::{KINDS, Laid, LibraryPage, Line, Menu, kind};
+use super::model::{KINDS, Laid, LibraryPage, Line, Menu, REMOVED, kind};
 use crate::app::helpers::workspace_column_background;
 use crate::app::native_media_gen::{DETAILS, OpenPicture};
 use crate::app::window::native_modal_kit::{
@@ -408,9 +408,7 @@ impl LibraryPage {
         }
         if open {
             let picked = match menu {
-                Menu::Kind => (self.asked.kind)
-                    .and_then(|id| KINDS.iter().position(|(kind, ..)| *kind == id))
-                    .map_or(0, |at| at + 1),
+                Menu::Kind => self.picked_kind(),
                 Menu::Project => 0,
                 Menu::Group => self.picked_group(),
                 Menu::Sort => self.picked_sort(),
@@ -430,7 +428,10 @@ impl LibraryPage {
         self.menus[menu as usize].close();
         match menu {
             Menu::Kind => {
-                self.asked.kind = row.checked_sub(1).and_then(|at| Some(KINDS.get(at)?.0));
+                self.asked.kind = row.checked_sub(1).and_then(|at| {
+                    let removed = self.lists_removed().then_some(REMOVED);
+                    KINDS.get(at).map(|(id, ..)| *id).or(removed)
+                });
                 self.ask(std::time::Duration::ZERO, true, cx);
             }
             Menu::Project => {
@@ -454,6 +455,18 @@ impl LibraryPage {
         cx.notify();
     }
 
+    fn picked_kind(&self) -> usize {
+        self.asked.kind.map_or(0, |id| {
+            let at = KINDS.iter().position(|(kind, ..)| *kind == id);
+            at.unwrap_or(KINDS.len()) + 1
+        })
+    }
+
+    /// Whether the type menu has the row for what was taken out of the list.
+    fn lists_removed(&self) -> bool {
+        !self.asked.media && (self.asked.kind == Some(REMOVED) || self.kind_count(REMOVED) > 0)
+    }
+
     /// Row 0 of the project menu is every project, the ones after it are what its search leaves.
     fn project_rows(&self, cx: &gpui::App) -> Vec<Option<usize>> {
         let every = self.project_search.read(cx).value().trim().is_empty();
@@ -466,9 +479,9 @@ impl LibraryPage {
         match menu {
             Menu::Kind => std::iter::once(tr("All types").to_string())
                 .chain(
-                    KINDS
-                        .iter()
-                        .map(|(id, name, _)| format!("{} ({})", tr(name), self.kind_count(id))),
+                    (KINDS.iter().map(|(id, ..)| *id))
+                        .chain(self.lists_removed().then_some(REMOVED))
+                        .map(|id| format!("{} ({})", kind(id).0, self.kind_count(id))),
                 )
                 .collect(),
             Menu::Project => (self.project_rows(cx).into_iter())
@@ -526,9 +539,7 @@ impl LibraryPage {
         let picked = match menu {
             Menu::Group => self.picked_group(),
             Menu::Sort => self.picked_sort(),
-            _ => (self.asked.kind)
-                .and_then(|id| KINDS.iter().position(|(kind, ..)| *kind == id))
-                .map_or(0, |at| at + 1),
+            _ => self.picked_kind(),
         };
         modal_select_menu(
             p,

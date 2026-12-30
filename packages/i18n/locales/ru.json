@@ -11377,7 +11377,6 @@
  "Oldest first": "Сначала старые",
  "Open the Agents folder": "Открыть папку Agents",
  "Pictures, videos, sounds, documents and pages your agents show you are kept here and in your Agents folder.": "Картинки, видео, звуки, документы и страницы, которые вам показывают агенты, хранятся здесь и в вашей папке Agents.",
- "Remove from the Library": "Убрать из Библиотеки",
  "Rename the file": "Переименовать файл",
  "Rename...": "Переименовать...",
  "Search names, chats and prompts...": "Поиск по именам, чатам и промптам...",
@@ -11413,5 +11412,10 @@
  "{computer} needs a newer Ghostex before its files can be listed here.": "Чтобы показать здесь файлы компьютера {computer}, на нём нужен более новый Ghostex.",
  "There is a project in this folder. Choose one without projects.": "В этой папке есть проект. Выберите папку без проектов.",
  "This file belongs to a project, so the Library leaves it alone.": "Этот файл относится к проекту, поэтому Библиотека его не трогает.",
- "There is no Recycle Bin for this file, so it was not deleted.": "Для этого файла нет корзины, поэтому он не был удалён."
+ "There is no Recycle Bin for this file, so it was not deleted.": "Для этого файла нет корзины, поэтому он не был удалён.",
+ "Remove from list": "Убрать из списка",
+ "Removed from list": "Убрано из списка",
+ "Put back in list": "Вернуть в список",
+ "The file stays where it is.": "Файл остаётся на своём месте.",
+ "The file stays": "Файл остаётся"
 }

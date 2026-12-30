@@ -49,7 +49,13 @@ pub(super) const KINDS: [(&str, &str, &str); 7] = [
     ("workingFiles", "Working files", "titlebar/flask.svg"),
 ];
 
+/// Stands after them in the filter for what the user took out of the list.
+pub(super) const REMOVED: &str = "removed";
+
 pub(super) fn kind(id: &str) -> (&'static str, &'static str) {
+    if id == REMOVED {
+        return (tr("Removed from list"), "titlebar/x.svg");
+    }
     KINDS.iter().find(|(kind, ..)| *kind == id).map_or(
         (tr("Other files"), "titlebar/file.svg"),
         |(_, name, icon)| (tr(name), icon),
