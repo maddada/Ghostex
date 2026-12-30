@@ -188,10 +188,7 @@ fn prompt_is_gone(
     if prompt.is_answered(thread) {
         return false;
     }
-    let at_work =
-        crate::session_chat_options::cached_session_chat_screen_state(state, &thread.0, &thread.1)
-            .activity
-            .is_some();
+    let at_work = shows_work(&composer.screen_tail);
     let card = stored.filter(|card| !prompt.asks_another(card));
     over_approvals::note_answered_in_terminal(
         &thread.0,
@@ -202,6 +199,17 @@ fn prompt_is_gone(
     );
     screen_waits_changed();
     true
+}
+
+/// Whether the agent's own working line is on the screen: Claude's "✻ Baking… (2m 14s)", which reads
+/// "✻ Baked for 2m 14s" once its turn has ended, or one that says how to interrupt it. Its rows of
+/// messages and tools are no sign: they stay, that of a refused command too.
+fn shows_work(screen: &[String]) -> bool {
+    screen.iter().any(|line| {
+        line.contains("esc to interrupt")
+            || line.contains("esc interrupt")
+            || (line.starts_with(['·', '✢', '✳', '✶', '✻', '✽', '*']) && line.contains('…'))
+    })
 }
 
 /// Reads the thread's screen after `wait` and lets the lists follow, at last also without a reading.
