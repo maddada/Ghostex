@@ -18,7 +18,6 @@ use crate::app::window::whats_new_modal::*;
 use crate::app::workspace_windows::any_workspace_window_has_modal;
 use crate::prelude::*;
 use crate::whats_new;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, InteractiveElement as _, IntoElement as _, MouseButton,
     MouseDownEvent, ParentElement as _, SharedString, Styled as _, div, px, svg,

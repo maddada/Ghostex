@@ -15,7 +15,8 @@ use crate::whats_new::Page;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _, Window, div, px, size,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px, size,
 };
 use gpui_component::h_flex;
 use std::cell::Cell;
