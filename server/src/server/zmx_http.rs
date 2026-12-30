@@ -836,6 +836,16 @@ pub(crate) async fn handle_renderer_command_http(
                 rpc_error("forbidden", message, Some(request_id)),
             );
         }
+        // A Sync switch goes on only once what it changes was seen (settings_sync/not_seen.rs).
+        if let Some(Value::Object(patch)) = payload.get("patch").cloned() {
+            let state = state.clone();
+            let looked = crate::server::blocking_section(move || {
+                crate::settings_sync::look_before_saving(&state, &patch)
+            });
+            if let Err(error) = looked.await {
+                return domain_error_response(endpoint_path, request_id, error);
+            }
+        }
     }
     let timeout_ms = match normalize_renderer_command_timeout_ms(params.get("timeoutMs")) {
         Ok(timeout_ms) => timeout_ms,

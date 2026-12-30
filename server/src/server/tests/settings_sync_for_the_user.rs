@@ -210,6 +210,43 @@ async fn with_a_main_computer_the_user_turns_sync_on_in_a_saved_setting() {
     );
 }
 
+/// `ghostex settings set` says at once that the switch stays off, and saves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_switch_stays_off_until_its_changes_were_seen() {
+    let own = |copy: bool| existing(json!({ SWITCH: false, COPY: copy }));
+    let mut main = Computer::new("S1a", own(true)).await;
+    let mut laptop = Computer::new("S2b", own(false)).await;
+    follow(&mut main, &mut laptop).await;
+    let before = main.settings();
+    for user in users(&main.state) {
+        for (patch, more) in [
+            (json!({ SWITCH: true }), false),
+            (json!({ SWITCH: true, "completionSound": "arcade" }), true),
+        ] {
+            let (status, body) = save(&mut main, &user, patch).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{}: {body}", user.name);
+            let message = body["message"].as_str().unwrap_or_default();
+            assert!(message.starts_with("Sync wasn't turned on"), "{message}");
+            assert!(message.contains("Settings > Sync"), "{message}");
+            assert_eq!(message.contains("Nothing in this request"), more);
+            assert_eq!(main.settings(), before, "{}", user.name);
+        }
+        taken(
+            &user,
+            save(&mut main, &user, json!({ SWITCH: false })).await,
+        );
+    }
+    assert!(!syncs(&main, SWITCH).await);
+
+    // Seen and turned on, saving it again starts nothing.
+    let user = the_app(&main.state);
+    let turn_on = json!({ "switches": [SWITCH] });
+    taken(&user, call(&main.state, &user, TURN_ON, turn_on).await);
+    main.app_saves().await;
+    taken(&user, save(&mut main, &user, json!({ SWITCH: true })).await);
+    assert!(syncs(&main, SWITCH).await);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_main_computer_an_agent_turns_sync_on_too() {
     let mut one = Computer::new("S1a", existing(json!({}))).await;
