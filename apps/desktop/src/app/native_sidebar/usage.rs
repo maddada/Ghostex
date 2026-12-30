@@ -511,7 +511,7 @@ impl GhostexGpuiApp {
             .or_else(|| self.render_native_sidebar_phone_notice(appearance, cx))
             .or_else(|| {
                 #[cfg(not(ghostex_web))]
-                if self.space_suggestion_shown(cx) {
+                if self.space_start_shown(cx) {
                     return None;
                 }
                 if super::import_card::showing() {

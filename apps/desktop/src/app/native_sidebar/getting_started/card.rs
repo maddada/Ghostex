@@ -46,7 +46,7 @@ impl GhostexGpuiApp {
         };
         let low = window.viewport_size().height < px(LOW_WINDOW * appearance.scale);
         #[cfg(not(ghostex_web))]
-        let suggests_spaces = self.space_suggestion_shown(cx);
+        let suggests_spaces = self.space_start_shown(cx);
         #[cfg(ghostex_web)]
         let suggests_spaces = false;
         let folded = board.folded || ((notice.is_some() || suggests_spaces || low) && !opened_over);

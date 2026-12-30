@@ -8,7 +8,7 @@ use super::super::project_tile::{ProjectMark, project_icon_element};
 use super::answers;
 use crate::{GhostexGpuiApp, app::helpers::*};
 use ghostex_gx_core::{
-    MachineId, SpaceMemberKind, SpaceStartRow, project_sidebar_icon_data_url,
+    MachineId, SidebarMode, SpaceMemberKind, SpaceStartRow, project_sidebar_icon_data_url,
     project_sidebar_icon_tile, space_start_rows,
 };
 use ghostex_i18n::tr;
@@ -24,10 +24,20 @@ use gpui_component::{h_flex, v_flex};
 pub(crate) struct SpaceMaker {
     pub(crate) input: Entity<InputState>,
     rows: Vec<MakerRow>,
+    /// Where the sidebar stood when it opened: going to another place closes it.
+    place: MakerPlace,
     /// The icon and colour the Space gets.
     look: (&'static str, &'static str),
     scroll: ScrollHandle,
     _subscription: Subscription,
+}
+
+/// The computer, the Space and the mode the sidebar shows.
+#[derive(PartialEq)]
+struct MakerPlace {
+    machine: String,
+    space: Option<String>,
+    mode: SidebarMode,
 }
 
 struct MakerRow {
@@ -106,8 +116,11 @@ impl GhostexGpuiApp {
             InputEvent::Change => cx.notify(),
             _ => {}
         });
+        // The list moves a Space switch on as it is drawn, and the maker stands in its place.
+        self.native_sidebar.space_gesture.end_transition();
         self.native_sidebar.space_start.maker = Some(SpaceMaker {
             input: input.clone(),
+            place: self.space_maker_place(),
             rows,
             look,
             scroll: ScrollHandle::new(),
@@ -117,6 +130,28 @@ impl GhostexGpuiApp {
         self.reclaim_gpui_root_for_native_chat_composer(window);
         input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
+    }
+
+    fn space_maker_place(&self) -> MakerPlace {
+        let ui = &self.gx_store.sidebar_list.last_inputs.ui;
+        let machine = ui.section_key();
+        MakerPlace {
+            space: ui.collapse.selected_space_by_section.get(&machine).cloned(),
+            mode: self.gx_store_sidebar_mode(),
+            machine,
+        }
+    }
+
+    /// Closes the maker once the sidebar shows another Space, computer or mode, where the user
+    /// wants to see the list.
+    pub(crate) fn close_space_maker_elsewhere(&mut self, cx: &mut gpui::Context<Self>) {
+        let elsewhere = match &self.native_sidebar.space_start.maker {
+            Some(maker) => maker.place != self.space_maker_place(),
+            None => false,
+        };
+        if elsewhere {
+            self.close_space_maker(cx);
+        }
     }
 
     fn close_space_maker(&mut self, cx: &mut gpui::Context<Self>) {

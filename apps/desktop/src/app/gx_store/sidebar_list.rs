@@ -641,7 +641,7 @@ impl GhostexGpuiApp {
             list.built = true;
         }
         #[cfg(not(ghostex_web))]
-        self.gx_store_count_space_start();
+        self.gx_store_count_space_start(cx);
         // Keep the adaptive sidebar clock in sync with armed Delayed Send / Close After Done
         // timers across snapshots, deltas and local delayed-send mutations.
         self.gx_store_sync_armed_actions_clock(cx);
