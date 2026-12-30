@@ -213,6 +213,10 @@ impl Picture {
         self.drawn.borrow().as_ref().is_some_and(Drawn::is_there)
     }
 
+    fn is_saved(&self) -> bool {
+        matches!(*self.drawn.borrow(), Some(Drawn::Before(_)))
+    }
+
     fn is_sharp_at(&self, scale: f32) -> bool {
         let drawn = self.drawn.borrow();
         drawn
@@ -263,6 +267,8 @@ pub(super) struct Pictures {
     /// What the pictures were taken with.
     looks: Option<Looks>,
     looks_changed: Option<Instant>,
+    /// Broadcast mode ended: what is on the disk from before it can be shown again.
+    pub(super) read_again: bool,
     kept: HashMap<ContentId, Picture>,
     /// Those that may not show any more. The states of their chats are kept with them until there
     /// are new ones.
@@ -343,10 +349,21 @@ impl Pictures {
         self.live = std::mem::take(&mut self.live_now);
         let looks = Some(Looks::now());
         if self.looks != looks {
-            // Not shown any more: the new ones look as the chats do now.
+            // Not shown any more: the new ones look as the chats do now. A web page looks after itself,
+            // and one that does not run now would have a card until it does.
             let before = std::mem::replace(&mut self.looks, looks);
+            let was_broadcast = before.as_ref().is_some_and(|before| before.broadcast);
+            let broadcast = screenshot_mode_on();
             self.looks_changed = before.map(|_| Instant::now());
-            self.put_away.extend(self.kept.drain());
+            self.read_again |= was_broadcast && !broadcast;
+            let stays = |picture: &Picture| {
+                picture.stands == Stands::AsWide && !was_broadcast && !broadcast
+            };
+            let old = self.kept.extract_if(|_, picture| !stays(picture));
+            self.put_away.extend(old);
+            self.kept
+                .values_mut()
+                .for_each(|picture| picture.stale = true);
             self.live.clear();
         }
         let kept = &self.kept;
@@ -447,7 +464,10 @@ impl Pictures {
             self.owed.clear();
             if std::mem::take(&mut self.opened) {
                 let mut kept = std::mem::take(&mut self.kept);
-                kept.retain(|_, picture| picture.is_there() && self.is_in_its_look(picture.taken));
+                kept.retain(|_, picture| {
+                    let sure = picture.is_saved() || self.is_in_its_look(picture.taken);
+                    picture.is_there() && sure
+                });
                 self.kept = kept;
                 let kept = self.kept.values_mut();
                 kept.for_each(|picture| picture.rest(scale));
@@ -456,10 +476,10 @@ impl Pictures {
         self.due
     }
 
-    /// Whether a chat pictured then had surely drawn itself as chats look now.
+    /// Whether a chat pictured then had surely drawn itself as chats looked by then.
     fn is_in_its_look(&self, taken: Instant) -> bool {
-        let changed = self.looks_changed;
-        changed.is_none_or(|changed| taken.saturating_duration_since(changed) > NEW_LOOK)
+        self.looks_changed
+            .is_none_or(|changed| taken < changed || taken - changed > NEW_LOOK)
     }
 
     /// Lets go of the pictures of what is no island any more.
@@ -484,7 +504,8 @@ impl Pictures {
         looks: &Looks,
     ) {
         let now = self.looks.get_or_insert_with(Looks::now);
-        if self.kept.contains_key(&id) || *now != *looks {
+        let fits = *now == *looks || stands == Stands::AsWide && !now.broadcast;
+        if self.kept.contains_key(&id) || !fits {
             return;
         }
         let saved = Saved {

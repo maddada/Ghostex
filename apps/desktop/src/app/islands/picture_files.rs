@@ -190,6 +190,12 @@ impl IslandsStage {
     /// Writes the new pictures once the strip stands still.
     pub(super) fn save_pictures_soon(&self, cx: &mut Context<Self>) {
         let mut pictures = self.pictures.borrow_mut();
+        if std::mem::take(&mut pictures.read_again) {
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.read_island_pictures(cx));
+            });
+        }
         if pictures.saving.is_some() || !pictures.has_unsaved() {
             return;
         }
