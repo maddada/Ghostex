@@ -33,6 +33,12 @@ pub(super) async fn read_first_shapes(app: &WeakEntity<GhostexGpuiApp>, cx: &mut
     let wanted = wanted.await.unwrap_or_default();
     for read in wanted {
         background.timer(BETWEEN_PAGES).await;
+        // Another page may have given the same, or Settings was open and the page was visited.
+        match with_quiet_settings(app, cx, |store| read.wanted(store)).await {
+            Some(true) => {}
+            Some(false) => continue,
+            None => return,
+        }
         let next = read.next;
         let answers = background.spawn(async move {
             let mut answered: Vec<Answered> = Vec::new();
