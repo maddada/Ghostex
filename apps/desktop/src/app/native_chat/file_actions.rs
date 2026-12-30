@@ -165,6 +165,29 @@ impl NativeChatView {
         })
     }
 
+    /// The words of Download in a picture's preview, asked while they show.
+    pub(super) fn picture_download_label(
+        &self,
+        image: &Value,
+    ) -> impl Fn() -> &'static str + 'static {
+        let file = image_file_path(image).filter(|path| self.file_downloadable(path));
+        let (machine, project) = (
+            self.config.machine_id.clone(),
+            self.config.project_id.clone(),
+        );
+        move || match &file {
+            Some(path) => download_label(&machine, &project, path),
+            None => ghostex_i18n::tr("Download"),
+        }
+    }
+
+    /// Whether a picture's file is on its way now, so that its Download cancels.
+    pub(super) fn picture_downloading(&self, image: &Value) -> bool {
+        image_file_path(image).is_some_and(|path| {
+            is_downloading(&self.config.machine_id, &self.config.project_id, &path)
+        })
+    }
+
     /// Download on a picture (its tile, its preview).
     pub(super) fn download_picture(&mut self, image: &Value, cx: &mut Context<Self>) {
         match image_file_path(image).filter(|path| self.file_downloadable(path)) {
@@ -311,13 +334,20 @@ impl NativeChatView {
 }
 
 fn download_label(machine_id: &str, project_id: &str, path: &str) -> &'static str {
-    #[cfg(not(ghostex_web))]
-    if crate::app::native_docs::download::is_downloading_chat_file(machine_id, project_id, path) {
-        return ghostex_i18n::tr("Cancel Download");
+    if is_downloading(machine_id, project_id, path) {
+        ghostex_i18n::tr("Cancel Download")
+    } else {
+        ghostex_i18n::tr("Download")
     }
-    #[cfg(ghostex_web)]
-    let _ = (machine_id, project_id, path);
-    ghostex_i18n::tr("Download")
+}
+
+#[cfg(not(ghostex_web))]
+use crate::app::native_docs::download::is_downloading_chat_file as is_downloading;
+
+/// The web version has no file downloads.
+#[cfg(ghostex_web)]
+fn is_downloading(_machine_id: &str, _project_id: &str, _path: &str) -> bool {
+    false
 }
 
 /// What a picture saved from its bytes is called, with the ending its bytes call for.
@@ -328,7 +358,16 @@ fn picture_file_name(image: &Value, format: gpui::ImageFormat) -> String {
         if name.is_empty() { "image" } else { name }.to_string()
     });
     let name = named.rsplit(['/', '\\']).next().unwrap_or(&named);
-    if std::path::Path::new(name).extension().is_some() {
+    // Any other dot is part of the name: "Screenshot 10.30".
+    const PICTURES: &[&str] = &[
+        "png", "jpg", "jpeg", "jfif", "gif", "webp", "svg", "bmp", "tif", "tiff", "ico", "avif",
+        "heic", "heif", "pbm", "pgm", "ppm", "pnm",
+    ];
+    let ending = std::path::Path::new(name).extension();
+    let ending = ending
+        .and_then(|ending| ending.to_str())
+        .unwrap_or_default();
+    if PICTURES.contains(&ending.to_ascii_lowercase().as_str()) {
         return name.to_string();
     }
     let ending = format.mime_type().rsplit('/').next().unwrap_or("png");
