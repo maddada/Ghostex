@@ -647,7 +647,7 @@ impl AccountsTab {
             if let Some(account) = data.accounts().into_iter().find(|a| a.id() == id) {
                 let name = account_text(&account.shown_name(), hide);
                 return if account.user_disabled() {
-                    format!("Auto while {name} is paused")
+                    ghostex_i18n::tr_args("Auto while {name} is paused", &[("name", &name)])
                 } else {
                     name
                 };
@@ -664,8 +664,8 @@ impl AccountsTab {
                             .as_str()
                             .map(str::to_string)
                     })
-                    .unwrap_or_else(|| "a hub".to_string());
-                return format!("the hub · {hub}");
+                    .unwrap_or_else(|| ghostex_i18n::tr("a hub").to_string());
+                return ghostex_i18n::tr_args("the hub · {hub}", &[("hub", &hub)]);
             }
         }
         let rule = choice["rule"].as_str().unwrap_or("auto");
@@ -702,16 +702,17 @@ impl AccountsTab {
         } else if usage_only {
             (
                 "Account added".to_string(),
-                format!(
-                    "Its usage shows here and in the sidebar. Ghostex keeps one {label} account per computer."
+                ghostex_i18n::tr_args(
+                    "Its usage shows here and in the sidebar. Ghostex keeps one {label} account per computer.",
+                    &[("label", &label)],
                 ),
             )
         } else {
             (
                 "Account added".to_string(),
                 format!(
-                    "{} Chats already open keep their accounts.",
-                    if account.user_disabled() {
+                    "{} {}",
+                    ghostex_i18n::tr(if account.user_disabled() {
                         "Paused."
                     } else if account.rigid() {
                         "Only used when you pick it, and its chats stay on it."
@@ -721,7 +722,8 @@ impl AccountsTab {
                         "Available automatically and shown in the sidebar."
                     } else {
                         "Available automatically."
-                    }
+                    }),
+                    ghostex_i18n::tr("Chats already open keep their accounts.")
                 ),
             )
         };
@@ -943,7 +945,7 @@ pub(crate) fn focused_stage(
                                 .line_height(px(29.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(title),
+                                .child(crate::app::window::native_modal_kit::tr_text(title)),
                         )
                         .children(note.map(|note| {
                             div()
@@ -951,7 +953,7 @@ pub(crate) fn focused_stage(
                                 .line_height(px(19.0))
                                 .text_color(hsla(p.muted))
                                 .text_center()
-                                .child(note)
+                                .child(crate::app::window::native_modal_kit::tr_text(note))
                         })),
                 )
                 .children(body)

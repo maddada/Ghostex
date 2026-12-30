@@ -3,31 +3,10 @@
 //! shared/account-usage-windows.ts (deleted 2026-10-01), shared/account-display.ts (deleted 2026-10-01) (Hide emails) and
 //! shared/reset-countdown.ts (deleted 2026-10-01).
 use super::super::super::catalog::{module, settings_catalog};
-use chrono::Datelike as _;
-use ghostex_i18n::{Language, language, tr, tr_args, tr_sent_with};
+pub(super) use super::super::super::fields::action_words::running_words;
+pub(super) use super::super::super::fields::dates::{date, day_and_time};
+use ghostex_i18n::{tr, tr_args, tr_sent_with};
 use serde_json::Value;
-
-/// The short weekdays from Monday on, translated where [`day_and_time`] shows one.
-const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-/// "Fri 21:29", with the day in the app's language.
-pub(super) fn day_and_time(at: chrono::DateTime<chrono::Local>) -> String {
-    let day = WEEKDAYS[at.weekday().num_days_from_monday() as usize];
-    format!("{} {}", tr(day), at.format("%-H:%M"))
-}
-
-/// A day as `english` writes it (strftime); in another language 2027-12-28, with the time after it
-/// when `english` has one, as the Achievements page writes its days.
-pub(super) fn date(at: chrono::DateTime<chrono::Local>, english: &str) -> String {
-    let format = if language() == Language::English {
-        english
-    } else if english.contains("%M") {
-        "%Y-%m-%d %H:%M"
-    } else {
-        "%Y-%m-%d"
-    };
-    at.format(format).to_string()
-}
 
 /// "45m" or "2h 14m", with the app's language's own units.
 fn short_time(minutes: i64) -> String {
@@ -265,7 +244,7 @@ impl Account {
         if crate::app::screenshot_mode::screenshot_mode_on() {
             return match self.selector().as_str() {
                 "" => "Account".to_string(),
-                selector => format!("Account {selector}"),
+                selector => ghostex_i18n::tr_args("Account {selector}", &[("selector", &selector)]),
             };
         }
         self.name()
@@ -905,26 +884,5 @@ impl HelperTool {
             && (self.can("install")
                 || self.unavailable_reason().is_some()
                 || self.running_action().is_some())
-    }
-}
-
-/// "Installing Claude Swap…" and the like, while the helper `name` works.
-pub(super) fn running_words(action: &str, name: &str) -> String {
-    let named = [("name", name)];
-    match action {
-        "install" => tr_args("Installing {name}…", &named),
-        "update" => tr_args("Updating {name}…", &named),
-        "reinstall" => tr_args("Reinstalling {name}…", &named),
-        _ => tr_args("Uninstalling {name}…", &named),
-    }
-}
-
-/// `ACTION_WORDS`, done and failed.
-pub(crate) fn action_words(action: &str) -> (&'static str, &'static str) {
-    match action {
-        "install" => ("installed", "install failed"),
-        "update" => ("updated", "update failed"),
-        "reinstall" => ("reinstalled", "reinstall failed"),
-        _ => ("uninstalled", "uninstall failed"),
     }
 }

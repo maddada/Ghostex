@@ -355,7 +355,10 @@ impl AccountsTab {
                     p,
                     "accounts-reconnect",
                     super::widgets::account_logo(p, provider, 26.),
-                    format!("Reconnect {}", account_text(&account.shown_name(), hide)),
+                    ghostex_i18n::tr_args(
+                        "Reconnect {account}",
+                        &[("account", &account_text(&account.shown_name(), hide))],
+                    ),
                     Some("Your chat history and preferences stay in place.".into()),
                     vec![flow],
                     vec![],
@@ -370,13 +373,12 @@ impl AccountsTab {
             let helper_missing = self.helper_missing_sentence(provider, cx);
             let reason = match account.synced_from().filter(|_| on_token.is_none()) {
                 // CDXC:SettingsSync 2026-11-07 WHY in gx-core settings_sync/lists.rs: logins stay on each computer.
-                Some(from) => self.here_or_there(&format!("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here."), |name| format!("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there."), cx),
+                Some(from) => self.here_or_there(&ghostex_i18n::tr_args("Added from {from}. Logins stay on each computer, so sign in on this one once to use it here.", &[("from", &from)]), |name| ghostex_i18n::tr_args("Added from {from}. Logins stay on each computer, so sign in on {name} once to use it there.", &[("from", &from), ("name", &name)]), cx),
                 None if on_token.is_some() => ghostex_i18n::tr_args(
                     "Its sign-in ended. Chats run on the one-year one since {time} until you sign in again.",
                     &[("time", on_token.as_deref().unwrap_or_default())],
                 ),
-                None => "Its login stopped working. Reconnect to see its usage and use it again."
-                    .to_string(),
+                None => ghostex_i18n::tr("Its login stopped working. Reconnect to see its usage and use it again.").to_string(),
             };
             let reason = match &helper_missing {
                 Some(missing) => format!("{reason} {missing}"),
@@ -504,9 +506,7 @@ impl AccountsTab {
                 .id(SharedString::from(format!("account-{id}-disabled-reason")))
                 .text_size(px(11.5))
                 .text_color(hsla(p.destructive))
-                .tooltip(tooltip_text(format!(
-                    "{reason} Ghostex only uses this account when you pick it now. Set Use this account back to Automatically, reconnect it, or pick it for a session when its access works again."
-                )))
+                .tooltip(tooltip_text(ghostex_i18n::tr_args("{reason} Ghostex only uses this account when you pick it now. Set Use this account back to Automatically, reconnect it, or pick it for a session when its access works again.", &[("reason", &reason)])))
                 .child(ghostex_i18n::tr("Subscription access disabled"))
         });
         h_flex()
@@ -881,7 +881,10 @@ impl AccountsTab {
                             .child(if open {
                                 String::new()
                             } else {
-                                format!("Account number {}", account.selector())
+                                ghostex_i18n::tr_args(
+                                    "Account number {selector}",
+                                    &[("selector", &account.selector())],
+                                )
                             }),
                     )
                     .into_any_element(),
@@ -979,10 +982,7 @@ impl AccountsTab {
             p,
             SharedString::from(format!("account-editor-{id}-indicator-row")),
             RowSpec::new("Session badge")
-                .description(format!(
-                    "Up to two letters or numbers on this account's session icons, such as cw for Claude work. Enter - to show none, or leave it empty to show its number, {}.",
-                    account.selector()
-                ))
+                .description(ghostex_i18n::tr_args("Up to two letters or numbers on this account's session icons, such as cw for Claude work. Enter - to show none, or leave it empty to show its number, {selector}.", &[("selector", &account.selector())]))
 ,
             None,
             h_flex()
@@ -1111,16 +1111,16 @@ impl AccountsTab {
         setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-swap-row")),
-            RowSpec::new(format!("Account number {}", account.selector()))
+            RowSpec::new(ghostex_i18n::tr_args("Account number {selector}", &[("selector", &account.selector())]))
             .hint(if account.provider() == "claude" {
                 "Swap numbers in Claude Swap. Stop chats on both accounts first."
             } else {
                 "Swap numbers in Codex Swap. Chats keep their accounts."
             }).description(
                 if account.provider() == "claude" {
-                    format!("{helper}'s number for this login (cswap run {}). Swap it with another account to change the order. Stop sessions using either account first.", account.selector())
+                    ghostex_i18n::tr_args("{helper}'s number for this login (cswap run {selector}). Swap it with another account to change the order. Stop sessions using either account first.", &[("helper", &helper), ("selector", &account.selector())])
                 } else {
-                    format!("{helper}'s number for this login (xswap run {}). Swap it with another account to change the order.", account.selector())
+                    ghostex_i18n::tr_args("{helper}'s number for this login (xswap run {selector}). Swap it with another account to change the order.", &[("helper", &helper), ("selector", &account.selector())])
                 },
             ),
             None,
@@ -1198,10 +1198,14 @@ impl AccountsTab {
             let computer = super::super::machine_picker::changed_computer(self.store.read(cx));
             let sessions = account.session_count();
             let effect = match sessions {
-                0 => "No saved chats are linked.".to_string(),
-                1 => "One saved chat is linked. Choose another account to resume it.".to_string(),
-                count => format!(
-                    "{count} saved chats are linked. Choose another account to resume them."
+                0 => ghostex_i18n::tr("No saved chats are linked.").to_string(),
+                1 => ghostex_i18n::tr(
+                    "One saved chat is linked. Choose another account to resume it.",
+                )
+                .to_string(),
+                count => ghostex_i18n::tr_args(
+                    "{count} saved chats are linked. Choose another account to resume them.",
+                    &[("count", &count.to_string())],
                 ),
             };
             column = column.child(
@@ -1219,11 +1223,7 @@ impl AccountsTab {
                             .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(format!(
-                                "Remove {} from {}?",
-                                account_text(&account.shown_name(), hide),
-                                computer.as_deref().unwrap_or("Ghostex")
-                            )),
+                            .child(ghostex_i18n::tr_args("Remove {account} from {place}?", &[("account", &account_text(&account.shown_name(), hide)), ("place", &computer.as_deref().unwrap_or("Ghostex"))])),
                     )
                     .child(
                         div()
@@ -1231,15 +1231,9 @@ impl AccountsTab {
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(if account.usage_only() {
-                                format!(
-                                    "Its sign-in is deleted from {}. You can add it again at any time.",
-                                    computer.as_deref().unwrap_or("this computer")
-                                )
+                                match computer.as_deref() { Some(computer) => ghostex_i18n::tr_args("Its sign-in is deleted from {computer}. You can add it again at any time.", &[("computer", computer)]), None => ghostex_i18n::tr("Its sign-in is deleted from this computer. You can add it again at any time.").to_string() }
                             } else {
-                                format!(
-                                    "{effect} Your login and history stay in {}.",
-                                    helper_label(&account.provider())
-                                )
+                                ghostex_i18n::tr_args("{effect} Your login and history stay in {helper}.", &[("effect", &effect), ("helper", &helper_label(&account.provider()))])
                             }),
                     )
                     .child(h_flex().gap(px(8.0)).child(confirm).child(cancel)),

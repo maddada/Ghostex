@@ -96,7 +96,7 @@ impl AccountsTab {
             .filter(|tool| tool.update_available() == Some(true))
             .count();
         match updates {
-            1 => "1 update".to_string(),
+            1 => ghostex_i18n::tr("1 update").to_string(),
             n if n > 1 => ghostex_i18n::tr_args("{count} updates", &[("count", &n.to_string())]),
             _ if tools.iter().all(|tool| !tool.installed()) => "Not installed".to_string(),
             _ if tools

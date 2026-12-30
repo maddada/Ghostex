@@ -444,7 +444,7 @@ pub(crate) fn status_tag(
         .whitespace_nowrap()
         .text_color(hsla(foreground))
         .children(dot.map(|dot| div().size(px(6.0)).rounded_full().bg(hsla(dot))))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 

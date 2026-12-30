@@ -74,7 +74,7 @@ fn phase_line(
             .text_size(px(12.5))
             .line_height(px(17.0))
             .text_color(hsla(p.muted))
-            .child(detail)
+            .child(crate::app::window::native_modal_kit::tr_text(detail))
             .into_any_element(),
     }
 }
@@ -107,14 +107,14 @@ pub(crate) fn waiting_line(
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child(title.into()),
+                        .child(crate::app::window::native_modal_kit::tr_text(title)),
                 )
                 .child(
                     div()
                         .text_size(px(12.5))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
-                        .child(detail.into()),
+                        .child(crate::app::window::native_modal_kit::tr_text(detail)),
                 ),
         )
         .into_any_element()

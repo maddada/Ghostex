@@ -5,6 +5,7 @@
 //! overview.rs).
 //! SEE-ALSO: server/src/accounts/helper_tools.rs, the Trycua row (Computer use on your screen) in tabs/integrations.rs.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::action_words::{done_words, failed_words};
 use super::super::super::fields::{
     ListItemStatus, SizedButtonSize, SizedButtonVariant, settings_icon, settings_list_item,
     settings_list_item_wrapped_with_icon, settings_sized_button, tooltip_text,
@@ -12,7 +13,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::AccountsTab;
-use super::data::{HelperTool, action_words, helper_label, provider_label, running_words};
+use super::data::{HelperTool, helper_label, provider_label, running_words};
 use super::settled::Notice;
 use super::widgets::account_logo;
 use ghostex_i18n::{tr, tr_args};
@@ -97,24 +98,32 @@ impl AccountsTab {
                 installs.push((known, job["status"] == "complete"));
             }
             let name = helper_label(&provider);
-            let (done, failed) = action_words(job["action"].as_str().unwrap_or_default());
+            let action = job["action"].as_str().unwrap_or_default();
             if job["status"] == "complete" {
                 if let Some(message) = tool.pending_switch_message() {
-                    self.helper_toast("success", &format!("{name} is ready"), &message, cx);
+                    self.helper_toast(
+                        "success",
+                        &ghostex_i18n::tr_args("{name} is ready", &[("name", &name)]),
+                        &message,
+                        cx,
+                    );
                     continue;
                 }
                 let description = if job["action"] == "uninstall" {
                     "Saved logins and shared conversations were kept.".to_string()
                 } else if let Some(version) = tool.version() {
-                    format!("Version {version} is installed.")
+                    ghostex_i18n::tr_args(
+                        "Version {version} is installed.",
+                        &[("version", &version)],
+                    )
                 } else {
-                    format!("{name} is installed.")
+                    ghostex_i18n::tr_args("{name} is installed.", &[("name", &name)])
                 };
-                self.helper_toast("success", &format!("{name} {done}"), &description, cx);
+                self.helper_toast("success", &done_words(action, &name), &description, cx);
             } else {
                 self.helper_toast(
                     "error",
-                    &format!("{name} {failed}"),
+                    &failed_words(action, &name),
                     job["error"]
                         .as_str()
                         .unwrap_or("The command did not finish."),
@@ -254,26 +263,34 @@ impl AccountsTab {
                         match tool.update_available() {
                             Some(true) => page.helper_toast(
                                 "info",
-                                &format!("{name} update available"),
-                                &format!(
-                                    "Version {} is available; {} is installed.",
-                                    tool.latest_version().unwrap_or_default(),
-                                    tool.version().unwrap_or_default()
+                                &ghostex_i18n::tr_args(
+                                    "{name} update available",
+                                    &[("name", &name)],
+                                ),
+                                &ghostex_i18n::tr_args(
+                                    "Version {latest} is available; {version} is installed.",
+                                    &[
+                                        ("latest", &tool.latest_version().unwrap_or_default()),
+                                        ("version", &tool.version().unwrap_or_default()),
+                                    ],
                                 ),
                                 cx,
                             ),
                             Some(false) => page.helper_toast(
                                 "success",
-                                &format!("{name} is up to date"),
-                                &format!(
-                                    "Version {} is the latest release.",
-                                    tool.version().unwrap_or_default()
+                                &ghostex_i18n::tr_args("{name} is up to date", &[("name", &name)]),
+                                &ghostex_i18n::tr_args(
+                                    "Version {version} is the latest release.",
+                                    &[("version", &tool.version().unwrap_or_default())],
                                 ),
                                 cx,
                             ),
                             None => page.helper_toast(
                                 "warning",
-                                &format!("Couldn't check for {name} updates"),
+                                &ghostex_i18n::tr_args(
+                                    "Couldn't check for {name} updates",
+                                    &[("name", &name)],
+                                ),
                                 &tool
                                     .check_error()
                                     .unwrap_or_else(|| "Try again in a moment.".into()),
@@ -322,10 +339,9 @@ impl AccountsTab {
                             }
                         }
                         Err(error) => {
-                            let (_, failed) = action_words(action);
                             page.helper_toast(
                                 "error",
-                                &format!("{} {failed}", helper_label(&provider)),
+                                &failed_words(action, helper_label(&provider)),
                                 if error.is_empty() {
                                     "The command could not start."
                                 } else {
@@ -800,7 +816,7 @@ impl AccountsTab {
                         Some(ListItemStatus::Warning),
                         None,
                         super::super::machine_picker::question_naming(
-                            &format!("Uninstall {name}?"),
+                            &ghostex_i18n::tr_args("Uninstall {name}?", &[("name", &name)]),
                             "from",
                             super::super::machine_picker::changed_computer(self.store.read(cx))
                                 .as_deref(),
@@ -808,9 +824,7 @@ impl AccountsTab {
                         Some(
                             div()
                                 .whitespace_normal()
-                                .child(format!(
-                                    "Saved logins and shared conversations stay. Ghostex can't add, reconnect or switch {provider_name} accounts until you install it again."
-                                ))
+                                .child(ghostex_i18n::tr_args("Saved logins and shared conversations stay. Ghostex can't add, reconnect or switch {agent} accounts until you install it again.", &[("agent", &provider_name)]))
                                 .into_any_element(),
                         ),
                         Some(
@@ -882,7 +896,7 @@ fn footer_line(
                 .text_ellipsis()
                 .text_size(px(12.5))
                 .text_color(hsla(p.muted))
-                .child(text),
+                .child(crate::app::window::native_modal_kit::tr_text(text)),
         )
         .children(buttons)
         .into_any_element()

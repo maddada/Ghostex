@@ -440,17 +440,21 @@ impl AccountsTab {
                 )
             } else if flow.switching() {
                 let stay = if email.is_empty() {
-                    "You stay signed in until it's accepted.".to_string()
+                    ghostex_i18n::tr("You stay signed in until it's accepted.").to_string()
                 } else {
-                    format!(
-                        "You stay signed in as {} until it's accepted.",
-                        account_text(email, hide)
+                    ghostex_i18n::tr_args(
+                        "You stay signed in as {account} until it's accepted.",
+                        &[("account", &account_text(email, hide))],
                     )
                 };
                 (
                     "Switching Google account".to_string(),
                     format!(
-                        "Sign in with the account you want, then paste the code its last page shows. {stay}"
+                        "{} {}",
+                        ghostex_i18n::tr(
+                            "Sign in with the account you want, then paste the code its last page shows."
+                        ),
+                        stay
                     ),
                 )
             } else {

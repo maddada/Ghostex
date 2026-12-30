@@ -217,9 +217,9 @@ impl AccountsTab {
             return;
         }
         // Another computer: connect this one too, as `ghostex accounts hub setup --computer` does.
-        self.hub_setup.lines.push(format!(
-            "Adding it to the hub list on {}…",
-            crate::host_name::local_computer_name()
+        self.hub_setup.lines.push(ghostex_i18n::tr_args(
+            "Adding it to the hub list on {computer}…",
+            &[("computer", &crate::host_name::local_computer_name())],
         ));
         cx.notify();
         let this = cx.weak_entity();
@@ -231,13 +231,14 @@ impl AccountsTab {
                     match outcome {
                         Ok(()) => {
                             page.hub_setup.connected_here = true;
-                            page.hub_setup.lines.push(format!(
-                                "Added it to the hub list on {}.",
-                                crate::host_name::local_computer_name()
+                            page.hub_setup.lines.push(ghostex_i18n::tr_args(
+                                "Added it to the hub list on {computer}.",
+                                &[("computer", &crate::host_name::local_computer_name())],
                             ));
                         }
-                        Err(error) => page.hub_setup.lines.push(format!(
-                            "The hub is set up, but it wasn't added on this computer: {error}"
+                        Err(error) => page.hub_setup.lines.push(ghostex_i18n::tr_args(
+                            "The hub is set up, but it wasn't added on this computer: {error}",
+                            &[("error", &error)],
                         )),
                     }
                     page.hub_setup.status = SetupStatus::Done;
@@ -446,9 +447,15 @@ impl AccountsTab {
         }
 
         let label = match status {
-            SetupStatus::Running => format!("Setting up on {}…", self.hub_setup.target_name),
+            SetupStatus::Running => ghostex_i18n::tr_args(
+                "Setting up on {computer}…",
+                &[("computer", &self.hub_setup.target_name)],
+            ),
             SetupStatus::Done | SetupStatus::Failed(_) => "Run setup again".to_string(),
-            SetupStatus::Idle => format!("Set up the hub on {}", self.hub_setup.target_name),
+            SetupStatus::Idle => ghostex_i18n::tr_args(
+                "Set up the hub on {computer}",
+                &[("computer", &self.hub_setup.target_name)],
+            ),
         };
         body = body.child(h_flex().child(settings_sized_button(
             p,
@@ -520,28 +527,40 @@ impl AccountsTab {
         let version = field("version");
         let accounts = result["accounts"].as_u64().unwrap_or(0);
         let headline = format!(
-            "{} the hub on {computer}{}",
+            "{}{}",
             if result["adopted"] == true {
-                "Took over"
+                ghostex_i18n::tr_args(
+                    "Took over the hub on {computer}",
+                    &[("computer", &computer)],
+                )
             } else {
-                "Installed"
+                ghostex_i18n::tr_args(
+                    "Installed the hub on {computer}",
+                    &[("computer", &computer)],
+                )
             },
             if version.is_empty() {
                 String::new()
             } else {
                 format!(" (CLIProxyAPI {version})")
-            },
+            }
         );
         let mut facts = vec![
-            format!("Address: {}", field("address")),
+            ghostex_i18n::tr_args("Address: {address}", &[("address", &field("address"))]),
             if accounts == 1 {
                 "It holds 1 account.".to_string()
             } else {
-                format!("It holds {accounts} accounts.")
+                ghostex_i18n::tr_args(
+                    "It holds {count} accounts.",
+                    &[("count", &accounts.to_string())],
+                )
             },
         ];
         if let Some(backup) = result["backup"].as_str() {
-            facts.push(format!("Its old config is saved as {backup}."));
+            facts.push(ghostex_i18n::tr_args(
+                "Its old config is saved as {backup}.",
+                &[("backup", &backup)],
+            ));
         }
         for note in result["notes"].as_array().into_iter().flatten() {
             if let Some(note) = note.as_str() {

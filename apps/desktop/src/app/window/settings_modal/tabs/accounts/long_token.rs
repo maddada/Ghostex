@@ -316,7 +316,8 @@ impl AccountsTab {
                 SharedString::from(format!("account-{id}-year")),
                 row(
                     detail.into(),
-                    day(year["endsAt"].as_str()).map(|ends| format!("Until {ends}")),
+                    day(year["endsAt"].as_str())
+                        .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)])),
                 ),
                 |page: &mut Self, _window, cx| page.open_year_overview(cx),
                 cx,
@@ -348,7 +349,8 @@ impl AccountsTab {
             let detail = div().child(tr_text(words)).into_any_element();
             return Some(settings_list_item(p, None, None, TITLE, Some(detail), None));
         };
-        let ends = day(token.ends_at.as_deref()).map(|ends| format!("Until {ends}"));
+        let ends = day(token.ends_at.as_deref())
+            .map(|ends| ghostex_i18n::tr_args("Until {ends}", &[("ends", &ends)]));
         let (detail, value) = match &token.state {
             LongTokenState::Ready if token.night_cover => {
                 ("It takes over when the sign-in ends.", ends)
@@ -485,21 +487,19 @@ impl AccountsTab {
                 "Token",
                 match (day(token.made_at.as_deref()), ends) {
                     (Some(made), Some(ends)) if token.boxes => {
-                        format!("Made {made}, ends {ends}. Cloud boxes use it too.")
+                        ghostex_i18n::tr_args("Made {made}, ends {ends}. Cloud boxes use it too.", &[("made", &made), ("ends", &ends)])
                     }
-                    (Some(made), Some(ends)) => format!("Made {made}, ends {ends}."),
+                    (Some(made), Some(ends)) => ghostex_i18n::tr_args("Made {made}, ends {ends}.", &[("made", &made), ("ends", &ends)]),
                     _ => {
                         let added = day(token.added_at.as_deref())
-                            .map(|day| format!("Added {day}. "))
+                            .map(|day| format!("{} ", ghostex_i18n::tr_args("Added {day}.", &[("day", &day)])))
                             .unwrap_or_default();
                         let boxes = if token.boxes {
-                            " Cloud boxes use it too."
+                            format!(" {}", ghostex_i18n::tr("Cloud boxes use it too."))
                         } else {
-                            ""
+                            String::new()
                         };
-                        format!(
-                            "{added}Ghostex doesn't know its end day, so it can't remind you.{boxes}"
-                        )
+                        format!("{added}{}{boxes}", ghostex_i18n::tr("Ghostex doesn't know its end day, so it can't remind you."))
                     }
                 },
             ),
@@ -707,11 +707,17 @@ impl AccountsTab {
 fn held_token_row(p: &SettingsPalette, held: &Value) -> AnyElement {
     let from = held["from"].as_str();
     let detail = match (day(held["endsAt"].as_str()), from) {
-        (Some(ends), Some(from)) => {
-            format!("This computer uses the one from {from} until {ends}. Change it there.")
+        (Some(ends), Some(from)) => ghostex_i18n::tr_args(
+            "This computer uses the one from {from} until {ends}. Change it there.",
+            &[("from", &from), ("ends", &ends)],
+        ),
+        (None, Some(from)) => ghostex_i18n::tr_args(
+            "This computer uses the one from {from}. Change it there.",
+            &[("from", &from)],
+        ),
+        (Some(ends), None) => {
+            ghostex_i18n::tr_args("This computer uses it until {ends}.", &[("ends", &ends)])
         }
-        (None, Some(from)) => format!("This computer uses the one from {from}. Change it there."),
-        (Some(ends), None) => format!("This computer uses it until {ends}."),
         (None, None) => "This computer uses it.".to_string(),
     };
     settings_list_item(
@@ -722,7 +728,9 @@ fn held_token_row(p: &SettingsPalette, held: &Value) -> AnyElement {
         Some(
             div()
                 .child(format!(
-                    "{detail} claude.ai connectors and Remote Control don't work with it."
+                    "{} {}",
+                    ghostex_i18n::tr(&detail),
+                    ghostex_i18n::tr("claude.ai connectors and Remote Control don't work with it.")
                 ))
                 .into_any_element(),
         ),

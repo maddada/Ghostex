@@ -199,7 +199,10 @@ impl AccountsTab {
                     .child(mark_box(account_logo(p, provider, 22.0)))
                     .child(identity(
                         p,
-                        format!("{} sign-in waiting", provider_label(provider)),
+                        ghostex_i18n::tr_args(
+                            "{agent} sign-in waiting",
+                            &[("agent", &provider_label(provider))],
+                        ),
                         Some(ghostex_i18n::tr_args(
                             "Finish it in your browser. The login goes to {computer}.",
                             &[("computer", &place)],
@@ -839,7 +842,7 @@ fn asks_state(p: &SettingsPalette, words: String) -> AnyElement {
         .text_size(px(13.0))
         .text_color(hsla(p.foreground))
         .whitespace_nowrap()
-        .child(words)
+        .child(crate::app::window::native_modal_kit::tr_text(words))
         .into_any_element()
 }
 
@@ -944,7 +947,7 @@ fn identity(
             .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(if strong { p.foreground } else { p.muted }))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     v_flex()
         .flex_1()

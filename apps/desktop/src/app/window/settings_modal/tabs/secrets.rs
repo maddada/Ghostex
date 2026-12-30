@@ -258,7 +258,10 @@ impl SecretsTab {
             )),
             Some(Ok(providers)) if providers.is_empty() => rows.push(settings_note_row(
                 p,
-                format!("{name} has no 1Password accounts added."),
+                ghostex_i18n::tr_args(
+                    "{name} has no 1Password accounts added.",
+                    &[("name", &name)],
+                ),
             )),
             Some(Ok(providers)) => {
                 crate::app::broadcast_known_values::contribute(
@@ -269,9 +272,12 @@ impl SecretsTab {
                 );
                 for provider in providers {
                     let status = match provider.status.as_str() {
-                        "ready" => format!("Signed in on {name}"),
+                        "ready" => ghostex_i18n::tr_args("Signed in on {name}", &[("name", &name)]),
                         "" => provider.account.clone(),
-                        other => format!("{other} on {name}"),
+                        other => ghostex_i18n::tr_args(
+                            "{state} on {name}",
+                            &[("state", &other.to_string()), ("name", &name)],
+                        ),
                     };
                     rows.push(setting_row(
                         p,
@@ -287,11 +293,11 @@ impl SecretsTab {
         }
         rows.push(settings_note_row(
             p,
-            format!("Add, remove and check accounts in Settings on {name}: 1Password may ask to unlock there. Secret values never leave a computer."),
+            ghostex_i18n::tr_args("Add, remove and check accounts in Settings on {name}: 1Password may ask to unlock there. Secret values never leave a computer.", &[("name", &name)]),
         ));
         settings_section(
             p,
-            format!("1Password on {name}"),
+            ghostex_i18n::tr_args("1Password on {name}", &[("name", &name)]),
             Some(ONE_PASSWORD_SUBTITLE.into()),
             None,
             rows,
@@ -769,7 +775,7 @@ impl SecretsTab {
         for index in 0..to_come {
             let label = match to_come {
                 1 => "Check".to_string(),
-                _ => format!("Check with {}", "1Password"),
+                _ => ghostex_i18n::tr_args("Check with {name}", &[("name", &"1Password")]),
             };
             let button = settings_button(
                 p,
@@ -789,7 +795,7 @@ impl SecretsTab {
             let label = if readable.len() == 1 {
                 "Check".to_string()
             } else {
-                format!("Check with {}", provider.label)
+                ghostex_i18n::tr_args("Check with {name}", &[("name", &provider.label)])
             };
             buttons = buttons.child(settings_button(
                 p,

@@ -183,12 +183,12 @@ impl FreefallTab {
             .into_iter()
             .map(|vendor| KeyField {
                 input: cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .masked(true)
-                        .placeholder(format!(
-                            "Paste your {} API key or an op:// reference",
-                            vendor.label()
-                        ))
+                    InputState::new(window, cx).masked(true).placeholder(
+                        crate::app::window::native_modal_kit::tr_text(ghostex_i18n::tr_args(
+                            "Paste your {name} API key or an op:// reference",
+                            &[("name", vendor.label())],
+                        )),
+                    )
                 }),
                 configured: None,
                 reference: None,
@@ -595,14 +595,19 @@ impl FreefallTab {
             "Freefall works on a Mac, on Linux (x86_64) and on Windows (x86_64) only.".to_string()
         } else {
             match state {
-                "installed" => format!("Installed: {version}."),
+                "installed" => {
+                    ghostex_i18n::tr_args("Installed: {version}.", &[("version", &version)])
+                }
                 // The step already says what runs ("Installing Freefall", "Downloading Freefall").
                 "installing" => format!("{}…", install["step"].as_str().unwrap_or("Getting ready")),
                 "failed" => install["message"]
                     .as_str()
                     .unwrap_or("The install stopped.")
                     .to_string(),
-                "missing" => format!("Not installed. Install gets Freefall {version}."),
+                "missing" => ghostex_i18n::tr_args(
+                    "Not installed. Install gets Freefall {version}.",
+                    &[("version", &version)],
+                ),
                 _ => String::new(),
             }
         };
@@ -703,7 +708,11 @@ impl FreefallTab {
         let status: SharedString = match (busy, configured) {
             (true, _) => "Saving…".into(),
             (false, Some(true)) => match &reference {
-                Some(reference) => format!("Read from 1Password: {reference}").into(),
+                Some(reference) => ghostex_i18n::tr_args(
+                    "Read from 1Password: {reference}",
+                    &[("reference", &reference)],
+                )
+                .into(),
                 None => "A key is saved on this computer.".into(),
             },
             (false, Some(false)) => "No key yet.".into(),

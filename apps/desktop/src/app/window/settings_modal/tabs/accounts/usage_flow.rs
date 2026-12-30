@@ -347,7 +347,7 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.5))
                     .text_color(hsla(p.destructive))
-                    .child(message)
+                    .child(crate::app::window::native_modal_kit::tr_text(message))
                     .into_any_element(),
             );
             if let Some(said) = job["errorDetail"].as_str().filter(|said| !said.is_empty()) {
@@ -415,7 +415,10 @@ impl AccountsTab {
             } else if starting || status == "starting" {
                 (
                     "Opening your browser…".to_string(),
-                    format!("Ghostex is starting the {label} sign-in."),
+                    ghostex_i18n::tr_args(
+                        "Ghostex is starting the {label} sign-in.",
+                        &[("label", &label)],
+                    ),
                 )
             } else if status == "saving" {
                 (
@@ -1034,7 +1037,7 @@ fn antigravity_one_account_note(p: &SettingsPalette, note: String) -> AnyElement
         .text_size(px(12.0))
         .line_height(px(17.0))
         .text_color(hsla(p.muted))
-        .child(note)
+        .child(crate::app::window::native_modal_kit::tr_text(note))
         .into_any_element()
 }
 

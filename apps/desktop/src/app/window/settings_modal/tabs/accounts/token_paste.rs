@@ -173,7 +173,7 @@ impl TokenPaste {
                     .child(
                         div().flex_none().w(px(230.0)).child(
                             DatePicker::new(&self.made)
-                                .placeholder("Day it was made (optional)")
+                                .placeholder(crate::app::window::native_modal_kit::tr_text("Day it was made (optional)"))
                                 .cleanable(true)
                                 .focus_ring(false),
                         ),
