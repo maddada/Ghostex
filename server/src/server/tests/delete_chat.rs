@@ -72,11 +72,23 @@ impl Home {
         (response.status(), response_json(response).await)
     }
 
+    /// Delete as the app does it: it says that the Undo is on the screen.
     async fn delete(&self, chat: &str) -> StatusCode {
+        let (status, until) = self.delete_without_a_word(chat).await;
+        if status == StatusCode::OK {
+            let shown = json!({ "projectId": self.project, "sessionId": chat, "undoShown": until });
+            let (said, _) = self.post(session_delete::DELETE_ENDPOINT, shown).await;
+            assert_eq!(said, StatusCode::OK);
+        }
+        status
+    }
+
+    async fn delete_without_a_word(&self, chat: &str) -> (StatusCode, Value) {
         let token = self.state.auth_token.clone();
-        self.call(&token, session_delete::DELETE_ENDPOINT, chat)
-            .await
-            .0
+        let (status, answer) = self
+            .call(&token, session_delete::DELETE_ENDPOINT, chat)
+            .await;
+        (status, answer["result"]["undoUntil"].clone())
     }
 
     async fn undo(&self, chat: &str) -> StatusCode {
@@ -550,4 +562,43 @@ async fn a_deleted_coordinator_is_not_the_next_main_one() {
     let (status, _) = home.post("/api/transitionSession", close).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(main_now(), Some(next));
+}
+
+#[tokio::test]
+async fn a_delete_that_comes_after_the_app_took_it_back_deletes_nothing() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    home.fill(&chat);
+    let before = home.rows(&chat);
+    // The app gave up on its Delete and sent the Undo, which overtook it.
+    assert_eq!(home.undo(&chat).await, StatusCode::OK);
+    let (status, _) = home.delete_without_a_word(&chat).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!home.listed(&chat));
+
+    assert_eq!(home.removal(&chat, UNDO_FOR_MS + 1), Step::Over);
+    assert!(home.listed(&chat));
+    assert_eq!(home.rows(&chat), before);
+}
+
+#[tokio::test]
+async fn the_word_for_one_delete_does_not_count_for_a_later_one() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    let (_, first) = home.delete_without_a_word(&chat).await;
+    assert_eq!(home.undo(&chat).await, StatusCode::OK);
+    let shown = json!({ "projectId": home.project, "sessionId": chat, "undoShown": first });
+    // On its way since then, it marks nothing.
+    home.post(session_delete::DELETE_ENDPOINT, shown.clone())
+        .await;
+    assert!(home.listed(&chat));
+
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    home.delete_without_a_word(&chat).await;
+    home.post(session_delete::DELETE_ENDPOINT, shown).await;
+    // A restart keeps that it wasn't offered.
+    session_delete::server_stopped(&home.key(&chat));
+    session_delete::load(&home.db()).unwrap();
+    assert_eq!(home.removal(&chat, UNDO_FOR_MS + 1), Step::Over);
+    assert!(home.listed(&chat));
 }

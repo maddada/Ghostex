@@ -42,6 +42,8 @@ pub(crate) struct Mark {
     pub(crate) at_ms: i64,
     /// Undo works until its removal starts, which is not before this.
     pub(crate) until_ms: i64,
+    /// The app said that it offered the Undo ([`shown`]). Without that the chat comes back.
+    pub(crate) shown: bool,
     /// Its removal has started: there is no way back, and a restart finishes it.
     pub(crate) going: bool,
 }
@@ -99,7 +101,7 @@ fn write(db: &Connection, key: &Key, mark: Mark) -> Result<(), DomainStateError>
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
         params![
             metadata_key(key),
-            json!({ "at": mark.at_ms, "until": mark.until_ms, "going": mark.going }).to_string(),
+            json!({ "at": mark.at_ms, "until": mark.until_ms, "shown": mark.shown, "going": mark.going }).to_string(),
             chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         ],
     )
@@ -112,6 +114,7 @@ fn mark_from(value: &str) -> Option<Mark> {
     Some(Mark {
         at_ms: value["at"].as_i64()?,
         until_ms: value["until"].as_i64()?,
+        shown: value["shown"] == true,
         going: value["going"] == true,
     })
 }
@@ -143,6 +146,7 @@ pub(crate) fn mark(
         let mark = Mark {
             at_ms: now_ms,
             until_ms: now_ms + UNDO_FOR_MS,
+            shown: false,
             going: false,
         };
         write(db, key, mark)?;
@@ -150,6 +154,29 @@ pub(crate) fn mark(
     })?;
     keep(key, Some(mark));
     Ok((mark, new))
+}
+
+/// The app offers the Undo of the Delete that was answered with `until_ms`.
+///
+/// CDXC:Sessions 2026-12-31 WHY:
+/// A Delete can be stuck on the way until the app gave up on it, said that the chat wasn't deleted and took it back. It then arrives after that Undo, and the chat would go without the user ever seeing one. So a chat goes only after this second word, which names its Delete; a time sent with the Delete would need the clocks of two computers to agree.
+pub(crate) fn shown(db: &Connection, key: &Key, until_ms: i64) -> Result<(), DomainStateError> {
+    let _changing = changing();
+    let mark = with_write_tx(db, |db| {
+        let Some(mark) = stored(db, key)?.filter(|mark| mark.until_ms == until_ms) else {
+            return Ok(None);
+        };
+        let mark = Mark {
+            shown: true,
+            ..mark
+        };
+        write(db, key, mark)?;
+        Ok(Some(mark))
+    })?;
+    if mark.is_some() {
+        keep(key, mark);
+    }
+    Ok(())
 }
 
 /// Undo: takes the mark off. An error once the removal has started or is done. A chat that is there
@@ -167,7 +194,8 @@ pub(crate) fn unmark(db: &Connection, key: &Key) -> Result<(), DomainStateError>
 }
 
 /// The removal begins, if the time is over and nobody took it back. From here on there is no Undo.
-/// The database decides: a mark that is only here goes, and the chat is back.
+/// The database decides: a mark that is only here goes, and the chat is back. So is one whose Undo
+/// no app offered.
 pub(crate) fn begin_removal(
     db: &Connection,
     key: &Key,
@@ -180,6 +208,10 @@ pub(crate) fn begin_removal(
         };
         if !mark.going && now_ms < mark.until_ms {
             return Ok((Some(mark), false));
+        }
+        if !mark.going && !mark.shown {
+            forget(db, key)?;
+            return Ok((None, false));
         }
         let mark = Mark {
             going: true,
@@ -213,6 +245,7 @@ pub(crate) fn mark_in_memory_only(key: &Key) {
     let mark = Mark {
         at_ms: 0,
         until_ms: 0,
+        shown: false,
         going: false,
     };
     keep(key, Some(mark));
