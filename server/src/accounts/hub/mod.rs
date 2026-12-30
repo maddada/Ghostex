@@ -601,6 +601,20 @@ pub(crate) fn rows(paths: &GxserverPaths, wait: Wait) -> Vec<Value> {
         .collect()
 }
 
+/// How many accounts each hub had when it was last read, for `accounts/shape.rs`; `None` while one
+/// wasn't read since gxserver's start. It has none of them read.
+pub(super) fn account_counts(paths: &GxserverPaths) -> Option<Vec<usize>> {
+    let hubs = {
+        let _lock = store::lock();
+        store::read(paths).unwrap_or_default()
+    };
+    let count = |hub: &store::Hub| match hub.management_key.is_empty() {
+        true => Some(0),
+        false => reading(&hub.id).map(|reading| reading.accounts.len()),
+    };
+    hubs.iter().map(count).collect()
+}
+
 /// When the first of hub `hub_id`'s `provider` accounts has room again, from the last reading: an
 /// account the hub is cooling down frees up at its retry time, one with a used-up window when that
 /// window resets. `None` when an account looks free already or nothing says when.

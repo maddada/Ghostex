@@ -521,7 +521,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Hermes Web")),
     ]),
     // CDXC:Extensions 2026-11-09 DECISION:
-    // User: "let's please add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Built like Claude: its own sidebar button beside Claude's, the page in the sessions column's place with the same takeover (apps/desktop/src/app/claude_web/takeover.rs), and a bar above the page to switch logins. Ghostex has no saved Grok accounts, so the logins are its own (`grokWebLogins`), each a named browser profile with its own cookies; the bar adds one, its Settings page renames and removes them (Settings > Grok Bot Embed since 2026-12-10, general/tools.rs `grok_web`). The start page is one setting for every login (`grokWebStartPage`, grok.com by default; the coordinator, for the user: "that url is mine but it should open grok.com usually"), as Claude has no per-account settings. A whole-feature entry with a new key (`grokWebHidden`, default on = hidden, so it starts off like Claude). Off removes the button, the page and the two rows; every login's sign-in is kept.
+    // User: "let's please add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Built like Claude: its own sidebar button beside Claude's, the page in the sessions column's place with the same takeover (apps/desktop/src/app/claude_web/takeover.rs), and a bar above the page to switch logins. Ghostex has no saved Grok accounts, so the logins are its own (`grokWebLogins`), each a named browser profile with its own cookies; the bar adds one, its Settings page renames and removes them (Settings > Accounts since 2026-12-30, pages/accounts.rs; the start page is on Settings > Grok Bot Embed). The start page is one setting for every login (`grokWebStartPage`, grok.com by default; the coordinator, for the user: "that url is mine but it should open grok.com usually"), as Claude has no per-account settings. A whole-feature entry with a new key (`grokWebHidden`, default on = hidden, so it starts off like Claude). Off removes the button, the page and the two rows; every login's sign-in is kept.
     // SEE-ALSO: apps/desktop/src/app/claude_web/grok.rs (the logins and the bar), apps/desktop/src/app/claude_web/place.rs (Claude or Grok).
     J::Obj(&[
         ("description", J::Str("Use grok.com inside Ghostex from a button on the rail, with several Grok logins kept apart, each with its own sign-in, and a bar above the page to switch between them or add another.")),
@@ -675,14 +675,14 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     ]),
     // CDXC:GxAir 2026-12-26 DECISION: User, on the Gx Air prototype: "please build this and merge it directly into main but put it as disabled beta extension". Off, nothing in the window changes; on, it only adds Switch to Gx Air to the sidebar's menu.
     J::Obj(&[
-        ("description", J::Str("A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu.")),
+        ("description", J::Str("A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("gxAir")),
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("gxAirEnabled")),
         ("settingsKeyEnables", J::Bool(true)),
         ("appWide", J::Bool(true)),
-        ("title", J::Str("Gx Air")),
+        ("title", J::Str("Bots mode")),
         ("badge", J::Str("Beta")),
     ]),
     // CDXC:Settings 2026-12-11 DECISION: User, on GitHub #1564: "let's please remove 'Faster rendering' from the app". The Experimental switch is gone and every window draws in full each frame; a saved `fasterRendering` is ignored (older versions still read their own value). Supersedes the 2026-10-08 and 2026-11-09 Faster rendering decisions.

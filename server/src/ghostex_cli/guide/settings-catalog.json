@@ -637,6 +637,29 @@
       "agentWritable": true
     },
     {
+      "key": "chatAnswerTap",
+      "title": "Tapping an answer",
+      "subtitle": "What tapping an answer in a chat or its Inbox does: send it right away, or put it in the chat box, where you can add words and send several answers together. What you were writing waits in the queue, paused, and comes back once the answers are sent. A tapped answer goes straight to the worker who asked. From the chat box it goes to the coordinator first, which uses more tokens. Approvals, and answers in Catch up and the sidebar's Inbox, are always sent right away. The phone follows this too.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "enum",
+      "default": "send",
+      "options": [
+        {
+          "label": "Send it",
+          "value": "send"
+        },
+        {
+          "label": "Put in chat",
+          "value": "chat"
+        }
+      ],
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "readAloudVoice",
       "title": "Read aloud voice",
       "subtitle": "The voice Read aloud speaks the agent's replies with: System voice, or one of the voices installed on this computer. Add voices in your computer's speech or accessibility settings. The phone has its own Voice in its Settings > Chat.",
@@ -9241,18 +9264,6 @@
       "agentWritable": true
     },
     {
-      "key": "grokWebLogins",
-      "title": "Grok Bot logins",
-      "subtitle": "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add one there or here; removing one signs it out. Shown while the Grok Bot extension is on.",
-      "tab": "grokWeb",
-      "tabTitle": "Grok Bot Embed",
-      "section": "grokWeb",
-      "sectionTitle": "Grok Bot",
-      "type": "json",
-      "default": [],
-      "agentWritable": false
-    },
-    {
       "key": "sidebarTheme",
       "title": "Ghostex uses",
       "subtitle": "Dark shows the Dark setup, Light the Light setup, and Auto follows your computer's light or dark mode.",
@@ -11899,6 +11910,18 @@
       "section": "accounts",
       "sectionTitle": "Configuration",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "grokWebLogins",
+      "title": "Grok Bot logins",
+      "subtitle": "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.",
+      "tab": "accounts",
+      "tabTitle": "Accounts",
+      "section": "accounts",
+      "sectionTitle": "Configuration",
+      "type": "json",
+      "default": [],
       "agentWritable": false
     },
     {
@@ -15397,8 +15420,8 @@
     },
     {
       "key": "gxAir",
-      "title": "Gx Air",
-      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "title": "Bots mode",
+      "subtitle": "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15731,8 +15754,8 @@
     },
     {
       "key": "gxAirEnabled",
-      "title": "Gx Air",
-      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "title": "Bots mode",
+      "subtitle": "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15743,8 +15766,8 @@
     },
     {
       "key": "gxAirShowBig",
-      "title": "Gx Air: big picture",
-      "subtitle": "Each project in Gx Air has a ghost and an icon. This picks the big one, for all projects.",
+      "title": "Bots mode: big picture",
+      "subtitle": "Each project in Bots mode has a ghost and an icon. This picks the big one, for all projects.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15765,8 +15788,8 @@
     },
     {
       "key": "gxAirOpenPages",
-      "title": "Gx Air: open Live pages",
-      "subtitle": "Where a Live page opens in Gx Air: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
+      "title": "Bots mode: open Live pages",
+      "subtitle": "Where a Live page opens in Bots mode: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15787,8 +15810,8 @@
     },
     {
       "key": "gxAirArchiveAfter",
-      "title": "Gx Air: archive quiet projects",
-      "subtitle": "How long after your last message a project goes under Archived in Gx Air. It comes back when you write to it.",
+      "title": "Bots mode: archive quiet projects",
+      "subtitle": "How long after your last message a project goes under Archived in Bots mode. It comes back when you write to it.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

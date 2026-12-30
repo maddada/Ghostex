@@ -2,37 +2,21 @@
 //! whole main window.
 //!
 //! CDXC:Docs 2026-10-24 SEE-ALSO:
-//! The chat's viewer (apps/desktop/src/app/native_chat/image_viewer/) belongs to a chat pane and reads its pictures through the session, so Files draws the same viewer here from the same sizing code (`fitted_size`, `painted_size`, `zoom_widths` and `stage_inset`): the picture opens centred, a click steps through three zoom levels up to its own pixels and back to fitted, dragging pans, and Escape, the close button or a click around the picture closes it. Its copy buttons are the chat's Copy path and Copy image. A change to how the chat's viewer looks or zooms belongs in both.
+//! The chat's viewer (apps/desktop/src/app/native_chat/image_viewer/) belongs to a chat pane and reads its pictures through the session, so Files draws the same viewer here on the same stage (`PictureStage` in its pan.rs): the picture opens centred, the wheel or a pinch zooms, dragging moves it, and Escape, the close button or a click anywhere closes it. Its copy buttons are the chat's Copy path and Copy image. A change to how the chat's viewer looks belongs in both.
 
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, DispatchPhase, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollHandle, Size, StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity,
-    Window, WindowBounds, WindowOptions, canvas, div, img, point, px, svg,
+    AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Render, Size, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, WeakEntity, Window, WindowBounds, WindowOptions, div, img, point, px, svg,
 };
 use gpui_component::Root;
 
 use crate::GhostexGpuiApp;
 use crate::app::native_chat::appearance::ChatAppearance;
-use crate::app::native_chat::image_viewer::pan::stage_inset;
-use crate::app::native_chat::image_viewer::render::{ZOOM_LEVEL_COUNT, painted_size, zoom_widths};
-
-/// How far a press on the picture travels before it is a drag instead of a zoom click.
-const DRAG_THRESHOLD: f32 = 4.0;
-
-struct ViewerPress {
-    start: Point<Pixels>,
-    offset: Point<Pixels>,
-    panning: bool,
-}
-
-struct ZoomAnchor {
-    fraction: Point<f32>,
-    at: Point<Pixels>,
-}
+use crate::app::native_chat::image_viewer::pan::PictureStage;
 
 pub(crate) struct DocsPictureViewer {
     app: WeakEntity<GhostexGpuiApp>,
@@ -44,12 +28,7 @@ pub(crate) struct DocsPictureViewer {
     /// The other computer the picture is on.
     computer: Option<String>,
     natural: Option<Size<Pixels>>,
-    /// 0 is the fitted size; every step after it enlarges, and the last step returns to fitted.
-    zoom: usize,
-    scroll: ScrollHandle,
-    press: Option<ViewerPress>,
-    zoom_anchor: Option<ZoomAnchor>,
-    painted: Option<Size<Pixels>>,
+    stage: PictureStage,
     completed: Option<&'static str>,
     focus: FocusHandle,
 }
@@ -177,11 +156,7 @@ impl GhostexGpuiApp {
                                     download,
                                     computer,
                                     natural,
-                                    zoom: 0,
-                                    scroll: ScrollHandle::new(),
-                                    press: None,
-                                    zoom_anchor: None,
-                                    painted: None,
+                                    stage: PictureStage::default(),
                                     completed: None,
                                     focus,
                                 }
@@ -228,104 +203,6 @@ impl DocsPictureViewer {
             .update(cx, |app, cx| app.native_docs_close_picture_viewer(cx));
     }
 
-    fn press_picture(&mut self, position: Point<Pixels>) {
-        self.press = Some(ViewerPress {
-            start: position,
-            offset: self.scroll.offset(),
-            panning: false,
-        });
-    }
-
-    fn drag_picture(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(press) = &mut self.press else {
-            return;
-        };
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.press = None;
-            cx.notify();
-            return;
-        }
-        let travel = event.position - press.start;
-        if !press.panning {
-            if f32::from(travel.x).hypot(f32::from(travel.y)) < DRAG_THRESHOLD {
-                return;
-            }
-            press.panning = true;
-            cx.notify();
-        }
-        let max = self.scroll.max_offset();
-        let next = press.offset + travel;
-        let next = point(next.x.clamp(-max.x, px(0.0)), next.y.clamp(-max.y, px(0.0)));
-        if next != self.scroll.offset() {
-            self.scroll.set_offset(next);
-            cx.notify();
-        }
-    }
-
-    fn release_picture(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        match self.press.take() {
-            Some(press) if press.panning => cx.notify(),
-            Some(_) => self.zoom_at(event.position, cx),
-            None => {}
-        }
-    }
-
-    /// Steps the zoom, keeping the spot of the picture under `at` there.
-    fn zoom_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.zoom_anchor = self.painted.map(|painted| {
-            let scroll = self.scroll.bounds();
-            let origin = scroll.origin + self.scroll.offset() + stage_inset(scroll, painted);
-            let fraction = |from: Pixels, size: Pixels| {
-                if size > px(0.0) {
-                    (f32::from(from) / f32::from(size)).clamp(0.0, 1.0)
-                } else {
-                    0.5
-                }
-            };
-            ZoomAnchor {
-                fraction: point(
-                    fraction(at.x - origin.x, painted.width),
-                    fraction(at.y - origin.y, painted.height),
-                ),
-                at,
-            }
-        });
-        self.zoom = if self.zoom >= ZOOM_LEVEL_COUNT {
-            0
-        } else {
-            self.zoom + 1
-        };
-        cx.notify();
-    }
-
-    fn follow_zoom_anchor(&mut self, painted: Option<Size<Pixels>>) {
-        if let (Some(anchor), Some(painted)) = (self.zoom_anchor.take(), painted) {
-            let scroll = self.scroll.bounds();
-            let inset = stage_inset(scroll, painted);
-            let offset =
-                |at: Pixels, start: Pixels, inset: Pixels, spot: Pixels, overflow: Pixels| {
-                    (at - start - inset - spot).clamp(-overflow.max(px(0.0)), px(0.0))
-                };
-            self.scroll.set_offset(point(
-                offset(
-                    anchor.at.x,
-                    scroll.origin.x,
-                    inset.x,
-                    painted.width * anchor.fraction.x,
-                    painted.width - scroll.size.width,
-                ),
-                offset(
-                    anchor.at.y,
-                    scroll.origin.y,
-                    inset.y,
-                    painted.height * anchor.fraction.y,
-                    painted.height - scroll.size.height,
-                ),
-            ));
-        }
-        self.painted = painted;
-    }
-
     fn action_button(
         &self,
         id: &'static str,
@@ -369,59 +246,26 @@ impl Render for DocsPictureViewer {
             self.focus.focus(window, cx);
         }
         let viewport = window.viewport_size();
-        let painted = self
-            .natural
-            .map(|natural| painted_size(natural, viewport, self.zoom));
-        self.follow_zoom_anchor(painted);
-        let zooms = self
-            .natural
-            .is_some_and(|natural| zoom_widths(natural, viewport).is_some());
-        let picture = img(self.picture.clone()).object_fit(gpui::ObjectFit::Contain);
-        let picture = match painted {
-            Some(size) => picture.w(size.width).h(size.height),
-            None => picture
-                .max_w(viewport.width * 0.9)
-                .max_h(viewport.height * 0.75),
-        };
-        let content = div()
-            .id("docs-picture-viewer-picture")
-            .map(|element| match (zooms, self.zoom >= ZOOM_LEVEL_COUNT) {
-                (false, _) => element.cursor_pointer(),
-                (true, false) => element.cursor(gpui::CursorStyle::ZoomIn),
-                (true, true) => element.cursor(gpui::CursorStyle::ZoomOut),
-            })
-            .flex_shrink_0()
-            .when_some(painted, |element, size| {
-                element.w(size.width).h(size.height)
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.press_picture(event.position);
-                }),
-            )
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(picture);
-        let body = div()
-            .id("docs-picture-viewer-scroll")
-            .track_scroll(&self.scroll)
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_scroll()
-            .flex()
-            .items_start()
-            .child(
+        let picture = self.picture.clone();
+        let body = self.stage.draw(
+            viewport,
+            self.natural,
+            |size| {
                 div()
-                    .flex_shrink_0()
-                    .min_w(viewport.width)
-                    .min_h(viewport.height)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(content),
-            );
+                    .id("docs-picture-viewer-picture")
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        img(picture)
+                            .w(size.width)
+                            .h(size.height)
+                            .object_fit(gpui::ObjectFit::Contain),
+                    )
+                    .into_any_element()
+            },
+            |this: &mut Self| &mut this.stage,
+            |this, cx| this.close(cx),
+            cx,
+        );
         // The sidebar tooltip bubble's fill: these float over the picture (CDXC:Tooltips 2026-10-25
         // on `in_window_bubble`).
         let surface = crate::app::native_sidebar::link_chips::in_window_bubble(
@@ -540,35 +384,11 @@ impl Render for DocsPictureViewer {
                             .text_color(crate::app::helpers::titlebar_popup_menu_foreground()),
                     )
                     .tooltip(|window, cx| {
-                        crate::app::screenshot_mode::tooltip("Close (or click outside the image)")
+                        crate::app::screenshot_mode::tooltip("Close (or click anywhere)")
                             .build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             );
-        let view = cx.weak_entity();
-        let panning = self.press.as_ref().is_some_and(|press| press.panning);
-        let pan_listeners = canvas(
-            |_, _, _| (),
-            move |_, _, window, _| {
-                if panning {
-                    window.set_window_cursor_style(gpui::CursorStyle::ClosedHand);
-                }
-                let moved = view.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture {
-                        let _ = moved.update(cx, |this, cx| this.drag_picture(event, cx));
-                    }
-                });
-                let released = view.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        let _ = released.update(cx, |this, cx| this.release_picture(event, cx));
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full();
         // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs): under glass the
         // backdrop is a veil of the view's own background (the chat's work area colour) at 60%,
         // as `glass_veil` in helpers/window_glass.rs, not black at 45%.
@@ -586,10 +406,6 @@ impl Render for DocsPictureViewer {
             .flex_col()
             .bg(dim)
             .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.close(cx)),
-            )
-            .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _, _, cx| this.close(cx)),
             )
@@ -600,7 +416,8 @@ impl Render for DocsPictureViewer {
                         true
                     }
                     "enter" | "space" => {
-                        this.zoom_at(this.scroll.bounds().center(), cx);
+                        this.stage.step();
+                        cx.notify();
                         true
                     }
                     _ => false,
@@ -613,6 +430,5 @@ impl Render for DocsPictureViewer {
             .child(body)
             .child(toolbar)
             .child(close)
-            .child(pan_listeners)
     }
 }

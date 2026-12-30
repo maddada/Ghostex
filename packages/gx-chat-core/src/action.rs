@@ -183,6 +183,7 @@ action_kinds! {
     RefreshComposerChrome => "refreshComposerChrome",
     Stash => "stash",
     RestoreReturned => "restoreReturned",
+    BoxAnswersPlaced => "boxAnswersPlaced",
     ApplyReturned => "applyReturned",
     RestoreSubmission => "restoreSubmission",
     EditUnsent => "editUnsent",

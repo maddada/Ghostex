@@ -63,13 +63,17 @@ pub(super) fn refresh_summary<V: HasCustomizeCoordinator>(page: &mut V, cx: &mut
         RPC_TIMEOUT,
         move |result, cx| {
             let _ = this.update(cx, |page, cx| {
-                if let Ok(view) = result {
-                    let loaded = CustomizeLoaded::from_view(&view);
-                    let state = page.customize_coordinator();
-                    state.summary_badge = Some(loaded.summary_badge);
-                    state.old_copies = loaded.old_copies;
-                    cx.notify();
+                let state = page.customize_coordinator();
+                match result {
+                    Ok(view) => {
+                        let loaded = CustomizeLoaded::from_view(&view);
+                        state.summary_badge = Some(loaded.summary_badge);
+                        state.old_copies = loaded.old_copies;
+                    }
+                    // Nothing waits any longer, and nothing is claimed.
+                    Err(_) => _ = state.summary_badge.get_or_insert_default(),
                 }
+                cx.notify();
             });
         },
         cx,
@@ -388,10 +392,7 @@ pub(super) fn send_customize<V: HasCustomizeCoordinator>(
                                 sheet.pending_text = Some(next_text);
                             }
                             if !saved_files.is_empty() {
-                                sheet.saved_note = Some(format!(
-                                    "Switched to Ghostex's playbook. Old copies saved in {}.",
-                                    saved_files.join(", ")
-                                ));
+                                sheet.saved_note = Some(ghostex_i18n::tr_args("Switched to Ghostex's playbook. Old copies saved in {files}.", &[("files", &saved_files.join(", "))]));
                             } else if let Some(ref dir) = exported {
                                 #[cfg(not(ghostex_web))]
                                 if open_exported_dir {
@@ -403,9 +404,7 @@ pub(super) fn send_customize<V: HasCustomizeCoordinator>(
                                 }
                                 #[cfg(ghostex_web)]
                                 let _ = open_exported_dir;
-                                sheet.saved_note = Some(format!(
-                                    "Files ready in {dir} (coordinator.md, worker.md, extra.md). Edits reload automatically."
-                                ));
+                                sheet.saved_note = Some(ghostex_i18n::tr_args("Files ready in {dir} (coordinator.md, worker.md, extra.md). Edits reload automatically.", &[("dir", &dir)]));
                             } else {
                                 sheet.saved_note = status_note.clone();
                             }
@@ -575,8 +574,10 @@ pub(super) fn apply_pending_text<V: HasCustomizeCoordinator>(
     }
     let input = cx.new(|cx| {
         TextareaState::new(window, cx)
-            .auto_grow(10, 18)
-            .placeholder("Write instructions here...")
+            .auto_grow(10, MOST_LINES)
+            .placeholder(crate::app::window::native_modal_kit::tr_text(
+                "Write instructions here...",
+            ))
             .default_value(text)
     });
     let subscription = cx.subscribe_in(

@@ -1,11 +1,12 @@
 //! Where the Agents card's rows come from: gxserver's `agentRoster` (every agent, on and off,
 //! with when it was last used), the switches flipped here that have not come back yet, the
 //! dragged order, and the split between the list and Add an agent.
-use super::super::super::fields::keep_answer;
+use super::super::super::fields::{keep_answer, last_answer, move_index};
 use super::super::super::store::store_gxserver_rpc;
 use super::AgentsTab;
+use super::kept_list::forget_saved_texts;
 use super::model::{
-    AgentButton, agents_from_hud, merge_ids, reconcile_draft_ids, roster_from_hud_answer,
+    AgentButton, agents_from_hud, agents_known_first, merge_ids, reconcile_draft_ids,
 };
 use super::row_controls::permission_mode;
 use super::still::{self, KnownRoster};
@@ -31,11 +32,50 @@ fn refill(all: Vec<String>, shown: &[String], order: Vec<String>) -> Vec<String>
         .collect()
 }
 
+/// `all` with the agent at `at` of `shown` beside the one it is shown beside: some of `shown` don't
+/// stand at their own places (still.rs `FirstRows`), and those keep them.
+fn beside_as_shown(mut all: Vec<String>, shown: &[String], at: usize) -> Vec<String> {
+    let Some(agent) = shown.get(at) else {
+        return all;
+    };
+    all.retain(|id| id != agent);
+    let place = |other: Option<&String>| {
+        let other = other?;
+        all.iter().position(|id| id == other)
+    };
+    let place = match at.checked_sub(1) {
+        Some(before) => place(shown.get(before)).map(|before| before + 1),
+        None => place(shown.get(1)),
+    };
+    all.insert(place.unwrap_or(all.len()), agent.clone());
+    all
+}
+
+/// Keeps the list the app asked for at its start (`readSidebarHud { includeAgentRoster }`), so the
+/// first visit begins with it. Nothing changes when a visit read it since.
+pub(crate) fn know_agents(answer: &Value) {
+    if last_answer::<KnownRoster>(still::PAGE, None, still::ROSTER).is_none()
+        && let Some(known) = KnownRoster::read(answer, Some(answer))
+    {
+        keep_answer(still::PAGE, None, still::ROSTER, known);
+    }
+}
+
 impl AgentsTab {
     /// Reads `readSidebarHud { includeAgentRoster }`. An older gxserver answers without the
     /// roster, and the page keeps showing `hud.agents` (every row on, nothing under Add an agent).
     pub(super) fn roster_refresh(&mut self, cx: &mut Context<Self>) {
         self.roster_refresh_with(Vec::new(), cx);
+    }
+
+    /// An agent may have changed somewhere. One read at a time: what changes while one runs is in
+    /// the one after it, so many changes in a row never keep the list away.
+    pub(super) fn roster_changed(&mut self, cx: &mut Context<Self>) {
+        if self.roster_reading {
+            self.roster_again = true;
+        } else {
+            self.roster_refresh(cx);
+        }
     }
 
     /// `settle`: the agents of a write that had time to land; their switches and What it may do
@@ -47,8 +87,9 @@ impl AgentsTab {
         self.roster_seq += 1;
         let seq = self.roster_seq;
         self.roster_reading = true;
-        let hud = self.hud_agents_signature(cx);
-        self.roster_hud_signature = Some(hud.clone());
+        self.roster_again = false;
+        self.roster_hud_signature = Some(self.hud_agents_signature(cx));
+        let hud = self.store.read(cx).hud().cloned();
         let weak = cx.entity().downgrade();
         let store = self.store.clone();
         store_gxserver_rpc(
@@ -63,13 +104,15 @@ impl AgentsTab {
                     }
                     page.roster_reading = false;
                     let read = result.is_ok();
-                    if !page.roster_answered {
-                        page.roster_answered = true;
+                    page.roster_error = result.as_ref().err().cloned();
+                    page.roster_answered = true;
+                    if !read {
                         cx.notify();
                     }
                     if let Ok(answer) = result
-                        && let Some(roster) = roster_from_hud_answer(&answer)
+                        && let Some(known) = KnownRoster::read(&answer, hud.as_ref())
                     {
+                        let roster = &known.agents;
                         for agent_id in &settle {
                             page.pending_enabled.remove(agent_id);
                             page.pending_modes.remove(agent_id);
@@ -86,34 +129,22 @@ impl AgentsTab {
                                 .find(|agent| &agent.agent_id == agent_id)
                                 .is_some_and(|agent| agent.enabled != *enabled)
                         });
-                        page.roster = Some(roster);
+                        forget_saved_texts(&mut page.inline_committed, roster);
+                        page.roster = Some(known.agents.clone());
+                        page.agent_model_pins = known.pins.clone();
                         page.roster_fresh = true;
-                        if let Some(pins) = answer
-                            .get("agentModelPins")
-                            .and_then(Value::as_object)
-                        {
-                            page.agent_model_pins = pins
-                                .iter()
-                                .filter_map(|(family, pin)| {
-                                    let model = pin.get("model").and_then(Value::as_str)?;
-                                    (!ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(
-                                        model,
-                                    ))
-                                    .then(|| (family.clone(), model.to_string()))
-                                })
-                                .collect();
-                        }
-                        let known = KnownRoster {
-                            hud,
-                            agents: page.roster.clone().unwrap_or_default(),
-                            pins: page.agent_model_pins.clone(),
-                        };
+                        page.roster_unread = false;
                         keep_answer(still::PAGE, None, still::ROSTER, known);
+                        page.remember_roster_rows(cx);
                         cx.notify();
                     } else if read {
                         // An older gxserver has no roster: the page falls back to `hud.agents`.
                         page.roster = None;
+                        page.roster_unread = false;
                         cx.notify();
+                    }
+                    if std::mem::take(&mut page.roster_again) {
+                        page.roster_refresh(cx);
                     }
                 });
             },
@@ -148,12 +179,19 @@ impl AgentsTab {
             .shows_agents_in_terminal()
     }
 
+    /// Every agent by what is known now, also the ones the page has no row for.
+    pub(super) fn known_agents(&self, cx: &gpui::App) -> Vec<AgentButton> {
+        let hud = self.store.read(cx).hud();
+        match &self.roster {
+            Some(roster) => roster.clone(),
+            None if self.roster_unread => agents_known_first(hud),
+            None => agents_from_hud(hud),
+        }
+    }
+
     /// Every agent in the shared order, with what was just changed here applied.
     pub(super) fn all_agents(&self, cx: &Context<Self>) -> Vec<AgentButton> {
-        let mut agents = match &self.roster {
-            Some(roster) => roster.clone(),
-            None => agents_from_hud(self.store.read(cx).hud()),
-        };
+        let mut agents = self.known_agents(cx);
         // Agents that only run in a terminal have no row while those are hidden (CDXC:Experience
         // 2026-12-27 in packages/settings-catalog/src/agents_in_terminal.rs). The user's own stay:
         // one made of a plain command would vanish the moment it is added, so its row says why no
@@ -178,7 +216,7 @@ impl AgentsTab {
         let agents: Vec<AgentButton> = self
             .all_agents(cx)
             .into_iter()
-            .filter(AgentButton::listed)
+            .filter(|agent| self.has_row(agent))
             .collect();
         let synced: Vec<String> = agents.iter().map(|agent| agent.agent_id.clone()).collect();
         if synced != self.synced_agent_ids {
@@ -202,7 +240,7 @@ impl AgentsTab {
         let mut agents: Vec<AgentButton> = self
             .all_agents(cx)
             .into_iter()
-            .filter(|agent| !agent.listed())
+            .filter(|agent| !self.has_row(agent))
             .collect();
         agents.sort_by_key(|agent| !self.cli_found(&self.cli_agent_id(agent)));
         self.hold_order(&mut agents, |agent| &agent.agent_id);
@@ -235,8 +273,14 @@ impl AgentsTab {
         };
         let all = ids(self.ordered_agents(cx));
         let shown = ids(self.listed_agents(cx));
-        let moved = super::super::super::fields::move_index(&shown, from, to);
-        let next = refill(all, &shown, moved);
+        let moved = move_index(&shown, from, to);
+        let next = match &mut self.held.first {
+            Some(first) => {
+                first.rows = moved.clone();
+                beside_as_shown(all, &moved, to)
+            }
+            None => refill(all, &shown, moved),
+        };
         self.draft_agent_ids = Some(next.clone());
         self.post(
             json!({ "agentIds": next, "requestId": super::model::reorder_request_id(), "type": "syncSidebarAgentOrder" }),
@@ -291,5 +335,21 @@ impl AgentsTab {
             let _ = this.update(cx, |page, cx| page.roster_refresh_with(agent_ids, cx));
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::beside_as_shown;
+
+    /// "off" is drawn last on the first visit, wherever it stands.
+    #[test]
+    fn a_drop_moves_only_the_dropped_agent() {
+        let ids = |ids: [&str; 4]| ids.map(str::to_string).to_vec();
+        let all = ids(["a", "off", "b", "c"]);
+        let drop = |shown, at| beside_as_shown(all.clone(), &ids(shown), at);
+        assert_eq!(drop(["c", "a", "b", "off"], 0), ids(["c", "a", "off", "b"]));
+        assert_eq!(drop(["b", "a", "c", "off"], 1), ids(["off", "b", "a", "c"]));
+        assert_eq!(drop(["a", "off", "b", "c"], 1), ids(["a", "off", "b", "c"]));
     }
 }

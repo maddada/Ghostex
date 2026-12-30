@@ -26,6 +26,7 @@ use super::model::CaptureAction;
 use super::placement::Screen;
 use super::platform;
 use crate::GhostexGpuiApp;
+use crate::app::window::screen_points;
 
 /// How near (points) a press must be to a handle to grab it.
 const HANDLE_SLOP: f32 = 8.0;
@@ -49,6 +50,58 @@ pub(crate) struct AreaSession {
     /// The box, in points from the top-left corner of the screen it is on.
     selection: Option<(usize, Area)>,
     drag: Option<AreaDrag>,
+    /// The window here that took the keyboard, and the one that had it.
+    #[cfg(target_os = "linux")]
+    keyboard: Option<(platform::NativeWindow, Option<platform::NativeWindow>)>,
+}
+
+impl AreaSession {
+    /// The app's points are `by` times what they were, and the windows stay as large.
+    pub(super) fn zoom(&mut self, by: f32) {
+        let area = |area: Area| Area {
+            left: area.left / by,
+            top: area.top / by,
+            right: area.right / by,
+            bottom: area.bottom / by,
+        };
+        let spot = |p: P| P::new(p.x / by, p.y / by);
+        for entry in &mut self.screens {
+            entry.screen.bounds = entry.screen.bounds.map(|side| side / by);
+            entry.screen.visible = entry.screen.visible.map(|side| side / by);
+        }
+        self.selection = self.selection.map(|(index, box_)| (index, area(box_)));
+        self.drag = self.drag.map(|drag| match drag {
+            AreaDrag::New { from } => AreaDrag::New { from: spot(from) },
+            AreaDrag::Handle { handle, start } => AreaDrag::Handle {
+                handle,
+                start: area(start),
+            },
+            AreaDrag::Move { from, start } => AreaDrag::Move {
+                from: spot(from),
+                start: area(start),
+            },
+        });
+    }
+
+    /// Gives the window over the screen `index` the keyboard.
+    ///
+    /// CDXC:GhostexCapture 2026-12-30 WHY:
+    /// No window manager looks after these windows on Linux, so none gives them the keyboard, not even after a click. On Hyprland Escape, Enter, A, Space and F went to the window behind the picture, which covers every screen: there was no way out of it.
+    #[cfg(target_os = "linux")]
+    fn take_keyboard(&mut self, index: usize, native: platform::NativeWindow) {
+        let before = match self.keyboard {
+            Some((_, before)) => before,
+            None => platform::keyboard_owner(),
+        };
+        self.keyboard = Some((native, before));
+        platform::show_window(native, true);
+        crate::linux_hyprland::keyboard::take_for_area(area_title(index));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn area_title(index: usize) -> String {
+    format!("{}{}", platform::AREA_TITLE, index + 1)
 }
 
 fn to_render_image(image: &RgbaImage) -> Arc<RenderImage> {
@@ -78,7 +131,8 @@ impl GhostexGpuiApp {
             self.finish_ghostex_capture(cx);
             return;
         }
-        let pointer = platform::pointer(self.ghostex_capture_scale());
+        let scale = self.ghostex_capture_scale();
+        let pointer = platform::pointer(scale);
         let frames: Vec<(usize, Screen)> = screens
             .iter()
             .enumerate()
@@ -95,7 +149,9 @@ impl GhostexGpuiApp {
                     .iter()
                     .position(|entry| entry.screen.key == last.display)?;
                 // Saved in the display's points.
-                let ours = |length: f32| crate::app::app_zoom::from_system_points(length.into());
+                let now = screen_points::kept_on(Some(&last.display)).kept();
+                let ours =
+                    |length: f32| crate::app::app_zoom::from_system_points(length.into()) * now;
                 let bounds = screens[index].screen.bounds;
                 let area = Area {
                     left: ours(last.left),
@@ -110,6 +166,8 @@ impl GhostexGpuiApp {
             screens,
             selection,
             drag: None,
+            #[cfg(target_os = "linux")]
+            keyboard: None,
         });
         let app = cx.weak_entity();
         App::defer(cx, move |cx| {
@@ -136,6 +194,9 @@ impl GhostexGpuiApp {
                         ..Default::default()
                     },
                     move |window, cx| {
+                        // Hyprland is told which window it is by this (usable_areas.rs `OwnWindow`).
+                        #[cfg(target_os = "linux")]
+                        window.set_window_title(&area_title(index));
                         let view = cx.new(|cx| AreaOverlayView {
                             app: owner.clone(),
                             index,
@@ -169,6 +230,9 @@ impl GhostexGpuiApp {
                 if let Some(native) = native {
                     platform::prepare_floating_window(*native, true);
                     platform::cover_screen(*native, *bounds);
+                    // Hyprland opens each on the monitor in use.
+                    #[cfg(target_os = "linux")]
+                    platform::set_window_frame(*native, *bounds, scale);
                 }
             }
             let Some(app) = app.upgrade() else {
@@ -176,6 +240,10 @@ impl GhostexGpuiApp {
             };
             app.update(cx, |app, cx| {
                 if let Some(area) = app.ghostex_capture.area.as_mut() {
+                    #[cfg(target_os = "linux")]
+                    if let Some((index, _, Some(native), _, _)) = opened.last() {
+                        area.take_keyboard(*index, *native);
+                    }
                     for (index, handle, _, _, _) in opened {
                         if let Some(entry) = area.screens.get_mut(index) {
                             entry.window = Some(handle);
@@ -198,6 +266,10 @@ impl GhostexGpuiApp {
         let Some(area) = self.ghostex_capture.area.take() else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        if let Some((native, Some(before))) = area.keyboard {
+            platform::return_keyboard(native, before);
+        }
         for handle in area.screens.into_iter().filter_map(|entry| entry.window) {
             App::defer(cx, move |cx| {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -315,12 +387,14 @@ impl GhostexGpuiApp {
         )
         .to_image();
         let screen = entry.screen.clone();
+        let own = screen_points::kept_on(Some(&screen.key)).to_keep();
+        let kept = |length: f32| crate::app::app_zoom::system_points(length) as f32 * own;
         self.ghostex_capture.saved.last_area = Some(super::persistence::SavedArea {
             display: screen.key.clone(),
-            left: crate::app::app_zoom::system_points(selection.left) as f32,
-            top: crate::app::app_zoom::system_points(selection.top) as f32,
-            right: crate::app::app_zoom::system_points(selection.right) as f32,
-            bottom: crate::app::app_zoom::system_points(selection.bottom) as f32,
+            left: kept(selection.left),
+            top: kept(selection.top),
+            right: kept(selection.right),
+            bottom: kept(selection.bottom),
         });
         super::persistence::save(&self.ghostex_capture.saved);
         self.close_ghostex_capture_area(cx);
@@ -444,6 +518,16 @@ impl Render for AreaOverlayView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.focus.focus(window, cx);
+                    #[cfg(target_os = "linux")]
+                    if !window.is_window_active()
+                        && let Ok(native) = crate::app::helpers::cef_parent_native_view(window)
+                    {
+                        this.with_app(cx, move |app, _| {
+                            if let Some(area) = app.ghostex_capture.area.as_mut() {
+                                area.take_keyboard(index, native as usize);
+                            }
+                        });
+                    }
                     let at = event.position;
                     this.with_app(cx, move |app, cx| {
                         app.ghostex_capture_area_down(index, at, cx)

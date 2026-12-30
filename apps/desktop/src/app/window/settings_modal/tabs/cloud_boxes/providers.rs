@@ -3,14 +3,16 @@
 //! server), and the Add Server form that registers your own server over SSH.
 use super::super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, Off, settings_button, settings_section,
-    settings_text_input,
+    settings_text_input, skeleton, waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
 use super::cloud_state::AGENTBOX_STATUS;
+use super::last_answers::SERVERS;
 use super::model::{
     ProviderKind, ProviderRow, StatusSummary, provider_rows, valid_alias, valid_ssh_target,
 };
-use super::{CloudBoxesTab, info_row};
+use super::rows::words_to_come;
+use super::{CloudBoxesTab, info_row, info_row_of, info_title};
 use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
     div, px,
@@ -67,21 +69,36 @@ fn provider_state(
 /// What a provider row's info icon explains: the provider and what its buttons do.
 fn provider_tooltip(row: &ProviderRow, extra: Option<String>) -> String {
     let base = match row.kind {
-        ProviderKind::Local => format!("{} Set Up builds the box image once.", row.description),
+        ProviderKind::Local => format!(
+            "{} {}",
+            ghostex_i18n::tr(&row.description),
+            ghostex_i18n::tr("Set Up builds the box image once.")
+        ),
         ProviderKind::Cloud => format!(
-            "{} Log In asks for an API token from your {} account; Prepare builds its base image once. Cloud boxes bill while they exist.",
-            row.description, row.label
+            "{} {}",
+            ghostex_i18n::tr(&row.description),
+            ghostex_i18n::tr_args(
+                "Log In asks for an API token from your {label} account; Prepare builds its base image once. Cloud boxes bill while they exist.",
+                &[("label", &row.label)]
+            )
         ),
         ProviderKind::RemoteDocker => {
-            format!("{} Check tests that boxes can run there.", row.description)
+            format!(
+                "{} {}",
+                ghostex_i18n::tr(&row.description),
+                ghostex_i18n::tr("Check tests that boxes can run there.")
+            )
         }
         ProviderKind::RemoteDockerSetup => format!(
-            "{} Add Server registers it by a name and its SSH address (user@host, host:port, or a name from ~/.ssh/config). The server needs Docker, and the terminal may ask you to trust its key.",
-            row.description
+            "{} {}",
+            ghostex_i18n::tr(&row.description),
+            ghostex_i18n::tr(
+                "Add Server registers it by a name and its SSH address (user@host, host:port, or a name from ~/.ssh/config). The server needs Docker, and the terminal may ask you to trust its key."
+            )
         ),
     };
     match extra {
-        Some(extra) => format!("{base} {extra}"),
+        Some(extra) => format!("{base} {}", ghostex_i18n::tr_sent(&extra)),
         None => base,
     }
 }
@@ -115,6 +132,7 @@ impl CloudBoxesTab {
         let rows = provider_rows(self.status.as_ref());
         // Steps need agentbox; until it is installed every button says so.
         let blocked = self.agentbox_blocked(summary, cx);
+        let to_come = self.to_come(AGENTBOX_STATUS, cx);
         let mut elements: Vec<AnyElement> = Vec::new();
         for row in &rows {
             let key = match row.kind {
@@ -125,6 +143,20 @@ impl CloudBoxesTab {
             };
             if !show(key) {
                 continue;
+            }
+            if to_come && row.kind == ProviderKind::RemoteDockerSetup {
+                let servers = self.rows_to_come(SERVERS, 0, cx);
+                elements.extend((0..servers).map(|index| {
+                    info_row_of(
+                        p,
+                        &format!("server-to-come-{index}"),
+                        Some(ListItemStatus::Neutral),
+                        ICON_SERVER,
+                        waiting_name(p, index, 18.9).into_any_element(),
+                        Some(waiting_bar(p, 60.0, 18.2).into_any_element()),
+                        vec![skeleton(p, div().h(px(32.0)).w_full()).into_any_element()],
+                    )
+                }));
             }
             elements.push(self.provider_row(p, row, summary, blocked.clone(), cx));
             if row.kind == ProviderKind::RemoteDockerSetup && self.adding_server {
@@ -259,9 +291,15 @@ impl CloudBoxesTab {
             ProviderKind::Cloud => ICON_CLOUD,
             ProviderKind::RemoteDocker | ProviderKind::RemoteDockerSetup => ICON_SERVER,
         };
+        let row_id = format!("provider-{}", row.id);
+        if row.kind != ProviderKind::RemoteDockerSetup && self.to_come(AGENTBOX_STATUS, cx) {
+            let title = info_title(p, &row_id, row.label.clone(), tooltip);
+            let state = words_to_come(p, "Not set up");
+            return info_row_of(p, &row_id, Some(dot), icon, title, Some(state), controls);
+        }
         info_row(
             p,
-            &format!("provider-{}", row.id),
+            &row_id,
             Some(dot),
             icon,
             row.label.clone(),
@@ -325,7 +363,7 @@ impl CloudBoxesTab {
                 .flex_shrink_0()
                 .text_size(px(13.0))
                 .text_color(gpui::Hsla::from(p.muted))
-                .child(text.to_string())
+                .child(ghostex_i18n::tr(text).to_string())
         };
         let cancel = settings_button(
             p,
@@ -403,7 +441,7 @@ impl CloudBoxesTab {
                             .min_w_0()
                             .text_size(px(13.0))
                             .text_color(gpui::Hsla::from(p.destructive))
-                            .children(problem),
+                            .children(problem.map(ghostex_i18n::tr)),
                     )
                     .child(
                         h_flex()

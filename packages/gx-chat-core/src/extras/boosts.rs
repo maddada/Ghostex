@@ -134,7 +134,7 @@ pub const BOOSTS: [Boost; 26] = [
         // the Live page of options to pick from, so the two don't read as the same Boost.
         description: "The answer comes back as a page you open: mockups, explainers, small tools.",
         preview: "page",
-        prompt: "Answer with a Live page: one self-contained HTML page you publish with `ghostex show`, then paste the block it prints into your reply. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Answer with a Live page: a short list of ready-made parts you publish with `ghostex show page.json`, then paste the block it prints into your reply. If you haven't in this conversation, run `ghostex visual parts` first; for what no part covers, `ghostex visual guide pages`.",
     },
     Boost {
         id: "chart",
@@ -146,7 +146,7 @@ pub const BOOSTS: [Boost; 26] = [
         // CDXC:Boosts 2026-11-20 DECISION: User: Chart it asks for "a Live page with charts (built
         // with ghostex show / the visual guide's chart section), NOT charts drawn inline in the chat
         // message".
-        prompt: "Show the numbers in your answer on a Live page: charts, stat tiles and tables on one self-contained HTML page you publish with `ghostex show`, each chart with one plain sentence on what it shows, then paste the block it prints into your reply. Don't draw the charts in a ```visual block in the chat. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it (charts take its --chart-1 to --chart-6 colours).",
+        prompt: "Show the numbers in your answer on a Live page: the `graph`, `numbers` and `table` parts (`ghostex visual parts`), published with `ghostex show page.json`, each chart with one plain sentence on what it shows, then paste the block it prints into your reply. Don't draw the charts in a ```visual block in the chat. If you haven't in this conversation, run `ghostex visual parts graph numbers table` first; a chart no part draws goes in a `canvas`, in the --chart-1 to --chart-6 colours of `ghostex visual guide pages`.",
     },
     // CDXC:Boosts 2026-11-27 DECISION:
     // User, on the page comparing Live page and Side by side ("Merge"): "i want side by side to be
@@ -162,7 +162,7 @@ pub const BOOSTS: [Boost; 26] = [
         category: "show",
         description: "A Live page of real options drawn side by side, picked with clicks.",
         preview: "compare",
-        prompt: "Answer with a Live page: one self-contained HTML page you publish with `ghostex show`, then paste the block it prints into your reply. On it, lay out the real options side by side, each drawn as it would really look or work, with its trade-offs and your recommended pick. Ask as many questions as the decision needs, one per kind of choice, each right under its options, so I can choose with clicks. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Answer with a Live page: a short list of ready-made parts you publish with `ghostex show page.json`, then paste the block it prints into your reply. On it, lay out the real options side by side, each drawn as it would really look or work, with its trade-offs and your recommended pick. Ask as many questions as the decision needs, one per kind of choice, each right under its options, so I can choose with clicks. If you haven't in this conversation, run `ghostex visual parts options try canvas` first.",
     },
     Boost {
         id: "map",
@@ -171,7 +171,7 @@ pub const BOOSTS: [Boost; 26] = [
         category: "show",
         description: "How the parts connect, drawn as a diagram on a Live page.",
         preview: "map",
-        prompt: "Explain it as a map on a Live page: a diagram of the parts and how they connect (a Mermaid diagram works), with a short plain note on each part and on what flows between them. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it.",
+        prompt: "Explain it as a map on a Live page: a diagram of what there is and how it connects (the `flow` part, or your own drawing in a `canvas`), with a short plain note on each part and on what flows between them. If you haven't in this conversation, run `ghostex visual parts` first.",
     },
     Boost {
         id: "form",
@@ -246,7 +246,7 @@ With more than about 5 items, spread the reading over the subagents built into y
 
 Make one Live page per topic, titled "Triage: <topic>", with about 4 to 10 cards, one per item. Pick topics from what you find (new in the latest release, an app area, outside pull requests, replies owed); requests and messages about the same thing go together. One or two items join the nearest topic, and no item is on two pages. Make one page for about 8 items or fewer, or when I ask for one. Each page stands alone with its own Send; publish each when ready, most urgent first. End the last page with one compact list of items that are settled or wait on someone else.
 
-Open every card with who posted it: avatar, name and @login linked, relation to the project (owner, member, contributor, first-time, bot), their past issues here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and a search for `repo:<owner>/<repo> type:issue author:<login>` their past issues. For a message: the sender's avatar, name, handle and send time. Then a link, one plain sentence on what they hit, short bullets on what it asks for and a visual where it helps. Keep that, your recommendation and choices I can click in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show open mentions, DMs, promises and unanswered asks, most urgent first, with a suggested reply and a note box. If you haven't yet, run `ghostex visual guide pages` first and follow it."#,
+Open every card with who posted it: avatar, name and @login linked, relation to the project (owner, member, contributor, first-time, bot), their past issues here and how those went, when it was opened and last active, and the Ghostex version and OS they report ("not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` has these, and a search for `repo:<owner>/<repo> type:issue author:<login>` their past issues. For a message: the sender's avatar, name, handle and send time. Then a link, one plain sentence on what they hit, short bullets on what it asks for and a visual where it helps. Keep that, your recommendation and choices I can click in view; fold the rest under Details: screenshots and attachments inline, the code area it touches, an effort and risk guess, commits or PRs that may already fix it, duplicates, their version against the latest release, 👍 and comment counts, and the last comment with who owes the next reply. For messages, show open mentions, DMs, promises and unanswered asks, most urgent first, with a suggested reply and a note box. If you haven't yet, run `ghostex visual parts item person reply details closing question` first and make the pages of these parts."#,
     },
     Boost {
         id: "image-gen",

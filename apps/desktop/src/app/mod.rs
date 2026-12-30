@@ -157,6 +157,7 @@ pub(crate) mod page_change_box;
 pub(crate) mod page_dictation;
 pub(crate) mod page_find_bar;
 pub(crate) mod page_pictures;
+pub(crate) mod page_preview;
 pub(crate) mod panel_motion;
 pub(crate) mod path_links;
 pub(crate) mod pending_actions;
@@ -173,6 +174,8 @@ pub(crate) mod remote_gxserver_install_modal_lifecycle;
 pub(crate) mod rename_session_modal_lifecycle;
 pub(crate) mod rename_worktree_modal_lifecycle;
 pub(crate) mod render;
+#[cfg(not(ghostex_web))]
+pub(crate) mod reopen_open_reading;
 pub(crate) mod row_open;
 pub(crate) mod scrollbar_system;
 pub(crate) mod security_upgrade_modal_lifecycle;

@@ -982,6 +982,11 @@ pub struct ReadSessionChatResult {
     /// the same way as `catch_up`; off, it opens the small reply form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_reply_in_chat: Option<bool>,
+    /// Whether an answer tapped in a chat goes into the chat box (`chatAnswerTap` set to `chat`), the
+    /// same way as `catch_up`; off, it is sent. Absent, this gxserver can't queue a message already
+    /// paused, so tapped answers are sent whatever the client's own setting says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_tap_in_chat: Option<bool>,
     /// Whether a plain model or effort pick applies to this chat only (`chatModelPickScope` set to
     /// `session`), the same way as `catch_up`; off or absent, a pick saves the agent's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]

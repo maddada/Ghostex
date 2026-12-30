@@ -49,7 +49,7 @@ every route as `RouteHttpRequest::caller`.
 | --- | --- | --- |
 | `Owner { device_id }` | `gxo_…`, in the desktop app's memory only | Opened with the owner key (`/api/openOwnerSession`). gxserver keeps only its hash (newest four per device), so it survives a gxserver restart. Since the owner-only door (below), the app opens it on its own computer's gxserver and sends it only with pairing codes and Approve (`owner_security::door_token`); its other calls use the token file. |
 | `Device { device_id }` | `gxd_…`, bound to the phone's device key | A paired phone; `device_id` is its row in Paired devices (pairing v2, see below). |
-| `Session { project_id, session_id, role }` | `gxs_…`, in the session's `GHOSTEX_SESSION_TOKEN` | Issued when an agent or terminal starts (zmx and wmx), the same token again when that session starts again, revoked when the session is deleted (and by a 5-minute sweep for sessions deleted another way). `role` from the coordinator markers: `agent`, `coordinator`, `thread`; `head` is never stored (see "Chief's head role" below). The `ghostex` CLI inside a session sends it. |
+| `Session { project_id, session_id, role }` | `gxs_…`, in the file `GHOSTEX_SESSION_TOKEN_FILE` names (`GHOSTEX_SESSION_TOKEN` holds `gxs_in-file`; see "Session keys" below) | Issued when an agent or terminal starts (zmx and wmx), a new one when its terminal really starts again with nothing of it running, revoked when the session is deleted (and by a 5-minute sweep for sessions deleted another way). `role` from the coordinator markers: `agent`, `coordinator`, `thread`; `head` is never stored (see "Chief's head role" below). The `ghostex` CLI inside a session sends it. |
 | `LocalAgent` | the token file `gxserver/auth/token` | You: the desktop app (for every call but pairing codes and Approve), the GPUI web build, the CLI in your own terminal, a phone on its SSH login, and another computer's app through its SSH tunnel. Hooks, plugins and older sessions use it too, and any agent can read it, so once the computer has an owner device it no longer keeps the door (below). |
 | `Peer { server_id, name }` | a connected computer's grant | Keeps `PEER_ALLOWED_ENDPOINTS`. |
 | `Guest { share_id }` | `gxshare_…` | Keeps `GUEST_ENDPOINTS`. |
@@ -67,6 +67,40 @@ session sends it for `ghostex voice` and `ghostex browser mcp`. No client in a s
 others, so they keep refusing it. A cloud box attach (`ghostex_cli/cloud_attach.rs`) sends the
 box's own token file, peers and extensions open no socket. Test:
 `server/src/server/tests/socket_tokens.rs`.
+
+## Session keys: files, not environment variables (29 Dec 2026)
+
+A session has two keys: its `gxs_` token, and in a Native chat the `gxacp_` secret with which its host
+(`ghostex acp-host`) opens `/api/agentChatChannel`. Neither may be in an environment or on a command
+line, because a process listing with environments puts them into chats and logs. **This stops accidents
+only.** Any program of the same user can still open a 0600 file: the same-user limit of #495 stands.
+
+- **The token** is in a 0600 file (`server/src/security/session_token_files.rs`), whose path is in
+  `GHOSTEX_SESSION_TOKEN_FILE`. The path stays the same as long as the session exists; a renewed token
+  replaces the content, and the file goes when the session is deleted. Files are in
+  `auth/session-keys/` (0700). Those of GBot API chats are in `session-keys-api/` beside the auth
+  folder, which can be passed through but not listed (0300): their sandbox closes the auth folder. A
+  fork keeps the sandbox but no mark of it, so the start also looks at the command. On Windows theirs
+  are with the others. `GHOSTEX_SESSION_TOKEN` is also set to the fixed value `gxs_in-file` (never
+  a token of its own), which keeps running sessions working with an older `ghostex`.
+- **Read it only through `ghostex_agent_tools::session_token`.** A named file that can't be read means
+  the session has ended (`Held::Ended`): refuse, never fall back to `auth/token` and never take it for
+  "no session" (`Held::None`), or what an ended session left running would act as the user.
+- **The channel secret** is in a one-shot 0600 file in `auth/acp-secrets/`, named by
+  `GHOSTEX_ACP_CHANNEL_SECRET_FILE` when a terminal starts and by `--channel-secret-file` when a host
+  is typed into a running shell. The host deletes it as it reads it. The secret is made from the
+  session's token, so it is renewed with it.
+- **Renewing both** for one session: close or sleep it until nothing of it runs, then start it again.
+  gxserver never renews the keys of a running session, because a running host keeps its own in memory;
+  when it can't tell whether something still runs, it doesn't renew either (`zmx/launch.rs` `nothing_runs`).
+- **Sessions an older gxserver started** have the values themselves in `GHOSTEX_SESSION_TOKEN` and
+  `GHOSTEX_ACP_CHANNEL_SECRET`, and outlive the update. Both are still read, and the older channel
+  secret (made from ids only) still counts, until the session's terminal starts again. That code can go
+  once no session can still run that was started before the first release with the files.
+- **Going back a version** with sessions running: `ghostex` in a running session keeps working with
+  `GHOSTEX_SESSION_TOKEN=gxs_in-file`; an older gxserver refuses the new channel secret, and an
+  older Claude SessionStart hook or a Native host started inside that shell sends `gxs_in-file` as
+  it is, so running Native chats must be put to sleep and woken.
 
 ## The owner-only door (W524, 16 Nov)
 
@@ -381,7 +415,7 @@ request's card shows. The desktop reads a card's request back before Approve and
 ## Persistence
 
 `gxserver/auth/security.json` (0600, written whole through a rename): `ownerKeys`,
-`approverKeys`, `sessionTokens` (whole tokens, so a restarted session gets the same one; the file
+`approverKeys`, `sessionTokens` (whole tokens, so a session that still runs after a gxserver restart keeps the same one; the file
 is as readable to a same-user program as the token file), `ownerSessions` (hashes only),
 `approvedComputers` (server id → when; read by nothing since option B, kept so the file
 round-trips), `rememberedApprovals` (key → when: approvals asked once and kept for good, today

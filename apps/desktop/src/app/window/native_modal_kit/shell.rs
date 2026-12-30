@@ -505,7 +505,7 @@ pub(crate) struct ModalCornerCloseFade {
     /// The opacity the current fade started from.
     from: f32,
     /// When the current fade started; `None` when it was set at once.
-    since: Option<std::time::Instant>,
+    since: Option<web_time::Instant>,
 }
 
 impl ModalCornerCloseFade {
@@ -513,13 +513,13 @@ impl ModalCornerCloseFade {
         if shown == self.shown {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         self.from = self.opacity_at(now);
         self.shown = shown;
         self.since = (!reduce_motion).then_some(now);
     }
 
-    fn progress(&self, now: std::time::Instant) -> Option<f32> {
+    fn progress(&self, now: web_time::Instant) -> Option<f32> {
         let since = self.since?;
         let duration = if self.shown {
             MODAL_CORNER_CLOSE_FADE_IN
@@ -530,7 +530,7 @@ impl ModalCornerCloseFade {
         (t < 1.0).then_some(t)
     }
 
-    fn opacity_at(&self, now: std::time::Instant) -> f32 {
+    fn opacity_at(&self, now: web_time::Instant) -> f32 {
         let target = if self.shown { 1.0 } else { 0.0 };
         let Some(t) = self.progress(now) else {
             return target;
@@ -545,7 +545,7 @@ impl ModalCornerCloseFade {
 
     /// The X's opacity for this frame, asking for the next one while it fades.
     pub(crate) fn opacity(&self, window: &mut Window) -> f32 {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if self.progress(now).is_some() {
             window.request_animation_frame();
         }

@@ -23,9 +23,7 @@ const PILL_FACE: f32 = 18.0;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_gx_air_header(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let update = self.update_available
-            || self.update_downloading
-            || !self.updates_badge_items().is_empty();
+        let update = self.titlebar_update_button_shown();
         let side = || {
             h_flex()
                 .flex_1()

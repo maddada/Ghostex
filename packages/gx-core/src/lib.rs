@@ -18,6 +18,7 @@ mod agentbox;
 pub mod alert_rule;
 mod app_lifecycle;
 mod attention;
+pub mod background_model;
 /// The Beads view's rules; used module-qualified (`beads_view::build_tree`).
 pub mod beads_view;
 pub mod bot_feed;
@@ -220,7 +221,8 @@ pub use crate::sidebar_actions::{
 };
 pub use crate::sidebar_actions::{
     close_confirmation, close_confirmation_for, close_source, coordinator_open_workers,
-    menu_row_asks_first, sidebar_close_targets, CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
+    menu_row_asks_first, sidebar_close_targets, CloseConfirmMode, CloseConfirmation,
+    CONFIRM_SESSION_CLOSE_SETTING_KEY,
 };
 pub use crate::sidebar_actions::{
     delayed_send_seed, group_sessions_by_tags_list, normalize_remote_machine_settings,
@@ -267,6 +269,7 @@ pub use crate::sidebar_drag::{
     PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW,
     SESSION_DROP_ZONE_LIST_END,
 };
+pub use crate::sidebar_menu::GX_AIR_FOLD_MESSAGE_TYPE;
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
     agent_logo_svg, colored_agent_logo, folder_display_name, hover_slots, hover_strip,
@@ -373,8 +376,9 @@ pub use crate::sidebar_view::{
 };
 pub use crate::sidebar_view::{own_row_count, own_rows_by_project, ListedSession};
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
-pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};
+pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView, CHIEF_TITLE};
 pub use crate::sidebar_view::{FolderProblemCause, FolderProblemPath, FolderProblemView};
+pub use crate::sidebar_view::{SpaceGroups, SpacePlace};
 pub use crate::start_failure::{
     agent_short_name, start_failure_words, StartFailure, StartFailureWords, Starting,
     PROJECT_FOLDER_MISSING,

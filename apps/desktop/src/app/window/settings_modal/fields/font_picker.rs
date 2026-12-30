@@ -73,7 +73,7 @@ fn font_picker_label(value: &str, installed: Option<&[(String, bool)]>) -> Strin
                 .iter()
                 .any(|(name, _)| name.eq_ignore_ascii_case(family)) =>
         {
-            format!("{family} (not installed)")
+            ghostex_i18n::tr_args("{label} (not installed)", &[("label", &family)])
         }
         _ => family.to_string(),
     }
@@ -352,7 +352,11 @@ fn font_row<V: SettingsPage>(
         FontRow::TerminalConfig => (TERMINAL_CONFIG_LABEL.to_string(), None, None),
         FontRow::NotInstalled(name) => (name.clone(), Some("Not installed"), None),
         FontRow::Custom(name) => (name.clone(), Some("Custom"), None),
-        FontRow::UseTyped(name) => (format!("Use \"{name}\""), Some("Custom"), None),
+        FontRow::UseTyped(name) => (
+            ghostex_i18n::tr_args("Use \"{name}\"", &[("name", &name)]),
+            Some("Custom"),
+            None,
+        ),
         FontRow::Family { name, monospaced } => (
             name.clone(),
             // Every row of the monospace list is one, so only the app font's list says so.

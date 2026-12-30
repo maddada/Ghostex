@@ -467,11 +467,12 @@ pub const NEW_ORCHESTRATOR_BENEFITS: &str = "Recommended
 • It keeps improving as it saves memories about your project
 • Needs a very good model, e.g. Opus 5.6 at high or xhigh";
 
-/// `providerFor`: only Claude and Codex have an account switcher.
+/// `providerFor`: the agents with an account switcher.
 pub(crate) fn account_provider(agent_id: &str, icon: Option<&str>) -> Option<&'static str> {
     match icon.unwrap_or(agent_id) {
         "claude" => Some("claude"),
         "codex" => Some("codex"),
+        "grok" | "grok-build" => Some("grok"),
         _ => None,
     }
 }
@@ -501,6 +502,30 @@ mod tests {
             .into_iter()
             .filter_map(|item| item.label)
             .find(|label| label.starts_with("Create Linear") || label.starts_with("Create GitHub"))
+    }
+
+    #[test]
+    fn grok_build_offers_accounts_only_where_it_has_several() {
+        let agent = |id: &str, icon: &str, grok_accounts| crate::sidebar_menu::LauncherAgent {
+            agent_id: id.into(),
+            icon: Some(icon.into()),
+            grok_accounts,
+            ..Default::default()
+        };
+        assert_eq!(agent("grok", "grok-build", false).account_provider(), None);
+        assert_eq!(
+            agent("grok", "grok-build", true).account_provider(),
+            Some("grok")
+        );
+        assert_eq!(
+            agent("codex", "codex", false).account_provider(),
+            Some("codex")
+        );
+        let host = crate::sidebar_menu::MenuHost {
+            agents: vec![agent("grok", "grok-build", true)],
+            ..Default::default()
+        };
+        assert!(host.grok_accounts("project-1"));
     }
 
     #[test]

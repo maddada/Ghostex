@@ -20,8 +20,9 @@ pub(super) fn pair_again_text(waiting: usize) -> String {
         "1 phone or computer still uses the old pairing and can't connect until you pair it again."
             .to_string()
     } else {
-        format!(
-            "{waiting} phones and computers still use the old pairing and can't connect until you pair them again."
+        ghostex_i18n::tr_args(
+            "{count} phones and computers still use the old pairing and can't connect until you pair them again.",
+            &[("count", &waiting.to_string())],
         )
     }
 }

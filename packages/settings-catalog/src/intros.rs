@@ -21,7 +21,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("macPermissions", "What macOS lets Ghostex do on this Mac."),
     ("notifications", "Sounds and alerts when an agent finishes or needs you."),
     ("tools", "Where files, links and dev servers open: in Ghostex, your browser or your editor."),
-    ("grokWeb", "The Grok Bot view: the page it opens on and the Grok Bot logins its bar switches between."),
+    ("grokWeb", "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts."),
     ("browser", "The Browser view: how agents and links open pages in it, how its pages run, its sign-ins and its profiles."),
     ("system", "Guarding the computer's memory, when idle views sleep, and keeping the computer awake."),
     ("dictation", "Talk instead of typing: the engine that turns speech into text, the hotkey and past recordings."),

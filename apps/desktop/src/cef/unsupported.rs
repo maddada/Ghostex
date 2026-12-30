@@ -387,6 +387,10 @@ impl CefBrowser {
 
     pub fn blur(&self) {}
 
+    pub fn main_frame_address(&self) -> Option<String> {
+        None
+    }
+
     pub fn typed_in_frame(&self) -> bool {
         false
     }
