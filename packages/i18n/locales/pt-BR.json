@@ -12394,5 +12394,7 @@
  "{name} now runs Ghostex {version}.": "{name} agora usa o Ghostex {version}.",
  "Update did not finish": "A atualização não terminou",
  "Updating {name}": "Atualizando {name}",
- "Check {name} for updates": "Procurar atualizações para {name}"
+ "Check {name} for updates": "Procurar atualizações para {name}",
+ "New chats can use it.": "Novos chats podem usá-la.",
+ "Only used when you choose it.": "Usada só quando você a escolhe."
 }

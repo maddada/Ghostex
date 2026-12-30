@@ -12394,5 +12394,7 @@
  "{name} now runs Ghostex {version}.": "{name} artık Ghostex {version} çalıştırıyor.",
  "Update did not finish": "Güncelleme tamamlanmadı",
  "Updating {name}": "{name} güncelleniyor",
- "Check {name} for updates": "{name} için güncellemeleri denetle"
+ "Check {name} for updates": "{name} için güncellemeleri denetle",
+ "New chats can use it.": "Yeni sohbetler kullanabilir.",
+ "Only used when you choose it.": "Yalnızca siz seçtiğinizde kullanılır."
 }

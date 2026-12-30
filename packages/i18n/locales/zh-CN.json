@@ -12399,5 +12399,7 @@
  "{name} now runs Ghostex {version}.": "{name} 现在运行 Ghostex {version}。",
  "Update did not finish": "更新未完成",
  "Updating {name}": "正在更新 {name}",
- "Check {name} for updates": "检查 {name} 的更新"
+ "Check {name} for updates": "检查 {name} 的更新",
+ "New chats can use it.": "新聊天可以使用它。",
+ "Only used when you choose it.": "仅在你选择时使用。"
 }

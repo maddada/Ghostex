@@ -12397,5 +12397,7 @@
  "{name} now runs Ghostex {version}.": "{name} は Ghostex {version} になりました。",
  "Update did not finish": "更新が完了しませんでした",
  "Updating {name}": "{name} を更新中",
- "Check {name} for updates": "{name} の更新を確認"
+ "Check {name} for updates": "{name} の更新を確認",
+ "New chats can use it.": "新規チャットで使えます。",
+ "Only used when you choose it.": "選んだときだけ使います。"
 }

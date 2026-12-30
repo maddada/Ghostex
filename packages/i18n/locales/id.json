@@ -12392,5 +12392,7 @@
  "{name} now runs Ghostex {version}.": "{name} sekarang menjalankan Ghostex {version}.",
  "Update did not finish": "Pembaruan tidak selesai",
  "Updating {name}": "Memperbarui {name}",
- "Check {name} for updates": "Periksa pembaruan untuk {name}"
+ "Check {name} for updates": "Periksa pembaruan untuk {name}",
+ "New chats can use it.": "Chat baru bisa memakainya.",
+ "Only used when you choose it.": "Hanya dipakai saat Anda memilihnya."
 }
