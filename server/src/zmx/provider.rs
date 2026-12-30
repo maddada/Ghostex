@@ -961,6 +961,49 @@ impl PendingBackgroundKill {
     }
 }
 
+fn zmx_for_close(repository: &DomainRepository<'_>) -> ZmxEndpointResult<GxserverResolvedTool> {
+    #[cfg(test)]
+    if let Some(zmx) = close_test_zmx::for_database(repository) {
+        return Ok(zmx);
+    }
+    #[cfg(not(test))]
+    let _ = repository;
+    require_zmx()
+}
+
+/// A `zmx` that does nothing, for tests that close sessions where none is bundled. It counts only
+/// for closes in the test's own folder: a test that shares the process keeps its missing zmx.
+#[cfg(test)]
+pub(crate) mod close_test_zmx {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    use super::{DomainRepository, GxserverResolvedTool};
+
+    static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    fn real(path: &Path) -> PathBuf {
+        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    pub(crate) fn install(folder: &Path) {
+        FOLDERS.lock().expect("folders").push(real(folder));
+    }
+
+    pub(super) fn for_database(repository: &DomainRepository<'_>) -> Option<GxserverResolvedTool> {
+        let database = real(Path::new(repository.connection().path()?));
+        let folders = FOLDERS.lock().expect("folders");
+        folders
+            .iter()
+            .any(|folder| database.starts_with(folder))
+            .then(|| GxserverResolvedTool {
+                executable_path: if cfg!(windows) { "cmd" } else { "/bin/true" }.to_string(),
+                source: "testStub".to_string(),
+                tool: "zmx".to_string(),
+            })
+    }
+}
+
 /// Registers the background teardown barrier, invalidates the zmx identity cache, and commits the
 /// lifecycle update in SQLite (joining the caller's transaction when one is active) without
 /// spawning background teardown threads yet. Callers running multiple closes in one
@@ -971,7 +1014,7 @@ pub(crate) fn prepare_and_write_lifecycle_kill_in_tx(
     lifecycle_state: &str,
 ) -> ZmxEndpointResult<(ProviderKill, Value, Option<PendingBackgroundKill>)> {
     let session = require_session(repository, lifecycle)?;
-    let zmx = require_zmx()?;
+    let zmx = zmx_for_close(repository)?;
     let zmx_name = provider_zmx_session_name(&session)?;
     // CDXC:SessionSleep 2026-12-25 WHY:
     // Waiting synchronously on `zmx kill --force` + `stop_orphaned_session_daemons`

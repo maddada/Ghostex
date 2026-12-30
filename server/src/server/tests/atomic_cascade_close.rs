@@ -51,8 +51,8 @@ fn drain_presentation_deltas(
 
 #[tokio::test]
 async fn closing_coordinator_emits_children_and_subworkers_before_parent_atomically() {
-    crate::zmx::session_glue::install_test_zmx_stub();
     let temp = tempfile::tempdir().expect("tempdir");
+    crate::zmx::provider::close_test_zmx::install(temp.path());
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     let state = test_app_state(paths.clone());
     let token = state.auth_token.clone();
@@ -181,8 +181,8 @@ async fn closing_coordinator_emits_children_and_subworkers_before_parent_atomica
 
 #[tokio::test]
 async fn closing_worker_under_open_coordinator_reparents_subworker_before_worker_removal() {
-    crate::zmx::session_glue::install_test_zmx_stub();
     let temp = tempfile::tempdir().expect("tempdir");
+    crate::zmx::provider::close_test_zmx::install(temp.path());
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     let state = test_app_state(paths.clone());
     let token = state.auth_token.clone();
@@ -257,8 +257,8 @@ async fn closing_worker_under_open_coordinator_reparents_subworker_before_worker
 
 #[tokio::test]
 async fn batch_close_sessions_closes_lead_workers_before_lead_in_one_atomic_write() {
-    crate::zmx::session_glue::install_test_zmx_stub();
     let temp = tempfile::tempdir().expect("tempdir");
+    crate::zmx::provider::close_test_zmx::install(temp.path());
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     let state = test_app_state(paths.clone());
     let token = state.auth_token.clone();
@@ -335,8 +335,8 @@ async fn batch_close_sessions_closes_lead_workers_before_lead_in_one_atomic_writ
 
 #[tokio::test]
 async fn closing_coordinator_reports_awake_claude_cloud_thread_in_kept_open_sessions() {
-    crate::zmx::session_glue::install_test_zmx_stub();
     let temp = tempfile::tempdir().expect("tempdir");
+    crate::zmx::provider::close_test_zmx::install(temp.path());
     let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
     let state = test_app_state(paths.clone());
     let token = state.auth_token.clone();
@@ -443,9 +443,9 @@ async fn closing_coordinator_reports_awake_claude_cloud_thread_in_kept_open_sess
 /// stands in for stays open and is sent to where it goes next, after the removals.
 #[tokio::test]
 async fn closing_the_main_coordinator_leaves_the_worker_it_stands_in_for() {
-    crate::zmx::session_glue::install_test_zmx_stub();
     for batch in [false, true] {
         let temp = tempfile::tempdir().expect("tempdir");
+        crate::zmx::provider::close_test_zmx::install(temp.path());
         let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
         let state = test_app_state(paths.clone());
         let token = state.auth_token.clone();
