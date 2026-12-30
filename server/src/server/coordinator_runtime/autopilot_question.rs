@@ -11,7 +11,15 @@ pub(in crate::server) async fn ask_coordinator_about_thread(
     question: &str,
 ) -> std::result::Result<(), DomainStateError> {
     if let Some(outcome) = super::coordinator_remote_note::forward_to_remote_coordinator(
-        state, &key.0, &key.1, question, true,
+        state,
+        &key.0,
+        &key.1,
+        question,
+        super::coordinator_remote_note::NoteWord {
+            wake: true,
+            kind: None,
+            wait_ms: None,
+        },
     )
     .await
     {
