@@ -725,6 +725,12 @@ pub(super) fn dispatch_checked(
             if let Some(account) = removed.filter(|a| a.provider == Provider::Grok) {
                 super::grok_homes::Homes::of(&state.paths)
                     .remove(&account.selector, &account.identity);
+                // The last reading would list it for some seconds more, as one to add again.
+                state.accounts.invalidate();
+                snapshot.accounts.retain(|found| account_id(found) != id);
+                super::runtime::update_snapshot(|known| {
+                    known.accounts.retain(|found| account_id(found) != id)
+                });
             }
             super::epoch::bump(id);
             meters_changed(state);
