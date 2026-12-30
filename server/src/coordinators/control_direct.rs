@@ -32,7 +32,7 @@ pub(super) struct Switch {
     pub guard: bool,
 }
 
-pub(super) const SWITCHES: [Switch; 7] = [
+pub(super) const SWITCHES: [Switch; 8] = [
     Switch {
         key: "workItems",
         name: "work-items",
