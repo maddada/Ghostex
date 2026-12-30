@@ -23,9 +23,9 @@ pub(crate) use account_pick::{cloud_session_accounts, select_cloud_account};
 pub(crate) use chat::send_chat_text;
 pub(crate) use endpoint::claude_cloud_action;
 pub(crate) use poller::{notification_text, start_claude_cloud_poller, wake_claude_cloud_poller};
-pub(crate) use subworker::{
-    refuse_one_more_subworker, waits_on_cloud_subworkers, CLOUD_SUBWORKER_BRIEF, SUBWORKER_GUIDE,
-};
+pub(crate) use subworker::{refuse_one_more_subworker, waits_on_cloud_subworkers};
+// The CLI is a crate of its own (commands.rs) and prints these two.
+pub use subworker::{CLOUD_SUBWORKER_BRIEF, SUBWORKER_GUIDE};
 pub(crate) use work::{add_started_cloud_session, StartedCloudSession};
 
 pub(crate) use create::{

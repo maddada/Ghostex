@@ -46,10 +46,10 @@ const REPLY_MAX_CHARS: usize = 6_000;
 const TOLD_KEY: &str = "workerTold";
 
 /// `ghostex claude-cloud guide`.
-pub(crate) const SUBWORKER_GUIDE: &str = include_str!("subworker_guide.md");
+pub const SUBWORKER_GUIDE: &str = include_str!("subworker_guide.md");
 
 /// Added to a worker's brief by `start-thread` when cloud subworkers are on for it.
-pub(crate) const CLOUD_SUBWORKER_BRIEF: &str = "\n\nClaude cloud subworkers: the user wants the parts of this task that need only the code on GitHub done by Claude cloud subworkers, under you. Read `ghostex claude-cloud guide` first: it says which parts qualify, how to start them, and how their pull requests go. This is the user's go-ahead to push their branches and open those pull requests, not to merge. Do the rest, and the final check, yourself. A task with no part that qualifies you simply do yourself.";
+pub const CLOUD_SUBWORKER_BRIEF: &str = "\n\nClaude cloud subworkers: the user wants the parts of this task that need only the code on GitHub done by Claude cloud subworkers, under you. Read `ghostex claude-cloud guide` first: it says which parts qualify, how to start them, and how their pull requests go. This is the user's go-ahead to push their branches and open those pull requests, not to merge. Do the rest, and the final check, yourself. A task with no part that qualifies you simply do yourself.";
 
 /// Under the task of a cloud subworker.
 const RULES: &str = "---\nYou work in Claude's cloud for another agent, which reads your last message and passes the result on.\n- You have a fresh copy of the repository from GitHub and no `ghostex` command: ignore any \"Reply to\" line. Your last message is your report.\n- Work on the branch this session was given, commit, and push only that branch. Never push to the default branch, never merge, and don't open a pull request: the other agent does.\n- Do only this task. If it needs something you don't have here (a password, a device, a running app, files that are not in the repository), say so instead of working around it.\n- Run the checks this computer can run. End with what you changed, what you ran and its result, and what you did not test. Ask in your last message when you can't go on.";
