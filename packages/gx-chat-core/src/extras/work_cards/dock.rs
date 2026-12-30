@@ -1032,7 +1032,10 @@ pub(super) fn stops_agent(row: &Value) -> bool {
     )
 }
 
-/// The line under Mark everything as read: what it does to which rows, and that nothing is deleted.
+/// The line under Mark everything as read: what it does to which rows, and that questions stay.
+///
+/// CDXC:Inbox 2026-12-30 DECISION:
+/// User, of "Nothing is deleted: seen pages stay in Resources." underlined in this line: "please remove this text here".
 fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
@@ -1055,12 +1058,7 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
         [first, second] => format!("Marks {first} and {second}."),
         [first, rest @ .., last] => format!("Marks {first}, {} and {last}.", rest.join(", ")),
     };
-    let kept = if pages > 0 {
-        " Questions stay. Nothing is deleted: seen pages stay in Resources."
-    } else {
-        " Questions stay. Nothing is deleted."
-    };
-    format!("{what}{kept}")
+    format!("{what} Questions stay.")
 }
 
 /// Whether `haystack` references any page id in `page_ids` (via `/visual/<id>` or `/p/<id>`).

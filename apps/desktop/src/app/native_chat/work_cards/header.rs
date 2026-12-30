@@ -502,14 +502,15 @@ impl NativeChatView {
     /// The Inbox header's ⋯: the round control the Work item pop-up and the page window wear
     /// (page_controls.rs `control_button`), with Mark everything as read (Clear Inbox until
     /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards/dock.rs) and the line under it saying what it
-    /// marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only while
+    /// marks and that questions stay (gx-chat-core `clear_inbox_hint`). It shows only while
     /// Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
     ///
     /// CDXC:Coordinators 2026-11-25 DECISION:
     /// User (Q4932): Archive all moves to a new ⋯ in the Inbox header; "pls name it correct so
     /// people understand wtf is archive and that it wont get rid of ones that are seen and it should
     /// have undo button also when i click this to undo all the ones archived pls". The item is
-    /// "Clear Inbox", its line names what it marks and that seen pages stay in Resources.
+    /// "Clear Inbox", its line names what it marks. Since 2026-12-30 it no longer says that seen pages stay in
+    /// Resources ("please remove this text here").
     fn work_dock_header_menu(
         &self,
         p: &ChatAppearance,
