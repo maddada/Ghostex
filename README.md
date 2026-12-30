@@ -52,9 +52,17 @@ Pages to answer, questions with a recommended answer, blocked work and to-dos. A
 
 Who does what, on which computer, and how long it takes. Ask an agent for a page about anything, at any time.
 
-## Click to Connect GrokBot:
+## Use Ghostex from Grok Bot, Claude, ChatGPT and more
 
-Manage your agents from Grok Bot and send tasks from any thread to any coordinator or session running in Ghostex!
+Ask Grok Bot, Claude, ChatGPT, Poke, Muse, Instinct, OpenClaw, Hermes Agent or any other app that speaks MCP what your agents are doing, send them messages, and start new chats from there.
+
+1. In Ghostex, open **Settings > Devices > Apps** (on your phone **Settings > Apps**) and click **Connect an app**.
+2. Pick the app and sign in there. It shows a six-character code.
+3. Type the code into Ghostex, choose what the app may do and in which projects, and approve.
+
+An app sees only the projects you pick, also on your other computers if you want. It can never approve anything for you, and you can switch it off or remove it at any time. Your computer has to be awake with Ghostex running.
+
+Grok Bot can also use a ready-made Ghostex bot, which steers your agents with the `ghostex` command on your computer:
 
 <p align="center"><a href="https://x.ai/bot/W-heW_JNPbQxU7bWKxNP5" target="_blank"><img width="400" alt="2026-11-19_Grok Bot_09-49-08@2x" src="media/readme/gx-grokbot.webp" /></a></p>
 
