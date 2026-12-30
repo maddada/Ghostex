@@ -310,7 +310,7 @@ pub(crate) fn effort_slider(
     }
 
     let (measure, moving, letting_go) = (drag.clone(), drag.clone(), drag.clone());
-    let (move_steps, key_steps) = (steps.clone(), steps.clone());
+    let (move_steps, key_steps, key_drag) = (steps.clone(), steps.clone(), drag.clone());
     let (set, key_set) = (on_set.clone(), on_set);
     let track = div()
         .id(id)
@@ -326,16 +326,26 @@ pub(crate) fn effort_slider(
         .when(look.takes_focus && live, |track| {
             track
                 .track_focus(&state.focus)
+                // An outline of its own: a shadow would shine through the clear pill, a border
+                // would move the dots.
                 .when(focused, |track| {
-                    track.shadow(vec![gpui::BoxShadow {
-                        color: look.muted.opacity(0.6),
-                        offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(0.0),
-                        spread_radius: px(1.0),
-                        inset: false,
-                    }])
+                    track.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(look.muted.opacity(0.6)),
+                    )
                 })
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    // Escape gives up the drag, not the form around it.
+                    if event.keystroke.key == "escape" && EffortDrag::cancel(&key_drag, cx) {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        window.refresh();
+                        return;
+                    }
                     let usable = |index: &usize| !key_steps[*index].blocked;
                     let from = current.unwrap_or(0);
                     let next = match event.keystroke.key.as_str() {

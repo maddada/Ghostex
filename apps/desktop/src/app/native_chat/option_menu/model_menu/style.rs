@@ -33,7 +33,7 @@ pub(super) fn button_lines(buttons: usize) -> (usize, usize) {
     )
 }
 pub(super) const ERROR_HEIGHT: f32 = 58.0;
-/// A coordinator picker's quiet note along the card's bottom edge, one row.
+/// A coordinator picker's quiet note under the models, one row.
 pub(super) const DEGRADED_NOTE_HEIGHT: f32 = 26.0;
 
 /// The picker's tones, from the same two surfaces the chat's other menus use.

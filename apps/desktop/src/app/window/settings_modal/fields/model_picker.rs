@@ -192,7 +192,7 @@ fn step_effort(row: &Value, current: &str, forward: bool) -> Option<String> {
         .filter(|efforts| !efforts.is_empty())?;
     let value = |index: usize| efforts.get(index)?["value"].as_str().map(str::to_owned);
     match efforts.iter().position(|entry| entry["value"] == current) {
-        None => value(if forward { 0 } else { efforts.len() - 1 }),
+        None => value(0),
         Some(index) if forward => value(index + 1),
         Some(index) => index.checked_sub(1).and_then(value),
     }
@@ -1416,6 +1416,9 @@ impl ModelPickerField {
         let mut icons = vec![("titlebar/star.svg", "Favorite: keeps it under the star tab")];
         if menu["refresh"].is_object() {
             icons.push(("titlebar/refresh.svg", "Fetch latest models"));
+        }
+        if menu["addAgent"] == true {
+            icons.push(("titlebar/plus.svg", "Add agents"));
         }
         let keys = [("↑↓", "Model"), ("←→", "Effort"), ("Enter", "Use it")];
         let (muted, rule, hover) = (tones.muted, tones.ink(0.1), tones.ink(0.08));

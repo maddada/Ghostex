@@ -2,8 +2,8 @@ use super::super::super::{mode_section::mode_view, state::NativeChatView};
 use super::super::window::{ChatOptionMenu, ChatOptionMenuPanel};
 use super::bottom_line::{LINE_HEIGHT, on_the_line};
 use super::style::{
-    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, DEGRADED_NOTE_HEIGHT, ERROR_HEIGHT, LIST_HEIGHT,
-    MODE_NOTE_HEIGHT, SEARCH_HEIGHT, TRAIT_ROW_HEIGHT, button_lines,
+    BAR_HEIGHT, BUTTON_GAP, CARD_WIDTH, ERROR_HEIGHT, LIST_HEIGHT, MODE_NOTE_HEIGHT, SEARCH_HEIGHT,
+    TRAIT_ROW_HEIGHT, button_lines,
 };
 use crate::app::window::native_modal_kit::EffortDrag;
 use gpui::{
@@ -113,7 +113,6 @@ fn shape(view: &Value) -> Value {
         "error": view["error"].is_string(),
         "search": view["searchEnabled"] == true,
         "note": view["mode"]["note"].is_string(),
-        "degraded": view["degradedNote"].is_string(),
     })
 }
 
@@ -228,12 +227,7 @@ pub(in crate::app::native_chat::option_menu) fn menu_height(marker: &Value) -> f
     } else {
         0.0
     };
-    let degraded = if marker["degraded"] == true {
-        DEGRADED_NOTE_HEIGHT
-    } else {
-        0.0
-    };
-    2.0 + BAR_HEIGHT + search + error + LIST_HEIGHT + LINE_HEIGHT + note + tray + degraded - 14.0
+    2.0 + BAR_HEIGHT + search + error + LIST_HEIGHT + LINE_HEIGHT + note + tray - 14.0
 }
 
 impl ModelMenuState {
@@ -505,7 +499,23 @@ fn offers_effort(row: &Value, effort: &str) -> bool {
         .is_some_and(|efforts| efforts.iter().any(|entry| entry["value"] == effort))
 }
 
-/// The level Left or Right moves `row` to from `current`, or `None` at an end or on a model without levels.
+/// Whether the chat ran on the held level and no longer does. Until it first runs on it the level is
+/// only on its way, and on another tab the setting is another agent's.
+fn level_left(before: &Value, next: &Value, held: Option<&str>) -> bool {
+    let on = |view: &Value| {
+        view["effort"]["choices"]
+            .as_array()
+            .and_then(|choices| choices.iter().find(|choice| choice["selected"] == true))
+            .and_then(|choice| choice["value"].as_str().map(str::to_owned))
+    };
+    held.is_some()
+        && before["tab"] == next["tab"]
+        && on(before).as_deref() == held
+        && on(next).as_deref() != held
+}
+
+/// The level Left or Right moves `row` to from `current`, or `None` at an end or on a model without
+/// levels. With no level set yet either one starts at the first.
 pub(super) fn step_effort(row: &Value, current: &str, forward: bool) -> Option<String> {
     let efforts = row["efforts"]
         .as_array()
@@ -513,15 +523,12 @@ pub(super) fn step_effort(row: &Value, current: &str, forward: bool) -> Option<S
     let position = efforts.iter().position(|entry| entry["value"] == current);
     // Levels this chat can't use are passed over.
     let usable = |entry: &&Value| !entry["unavailable"].is_string();
-    let next = if forward {
+    let next = if forward || position.is_none() {
         efforts[position.map_or(0, |index| index + 1)..]
             .iter()
             .find(usable)
     } else {
-        efforts[..position.unwrap_or(efforts.len())]
-            .iter()
-            .rev()
-            .find(usable)
+        efforts[..position.unwrap_or(0)].iter().rev().find(usable)
     };
     next?["value"].as_str().map(str::to_owned)
 }
@@ -547,8 +554,14 @@ impl ChatOptionMenuPanel {
         if next == state.view {
             return;
         }
-        // A level the agent refused is not the one it runs on: the knob goes back.
-        if next["error"].is_string() && next["error"] != state.view["error"] {
+        // A level the agent refused, or took and then left, is not the one it runs on: the knob
+        // follows the chat again.
+        let left = level_left(
+            &state.view,
+            &next,
+            self.menu.read(cx).model_effort.as_deref(),
+        );
+        if left || (next["error"].is_string() && next["error"] != state.view["error"]) {
             self.menu.update(cx, |menu, _| menu.model_effort = None);
         }
         let mut marker = shape(&next);
@@ -569,7 +582,6 @@ impl ChatOptionMenuPanel {
             || marker["error"] != current["error"]
             || marker["search"] != current["search"]
             || marker["note"] != current["note"]
-            || marker["degraded"] != current["degraded"]
         {
             marker["reopen"] = true.into();
             // The card made again for the Mode row's note keeps its cursor (`kept_stop`).
@@ -797,7 +809,10 @@ impl NativeChatView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ListCursor, drawn_stops, fold_split, footer_start, line_start, list_item};
+    use super::{
+        ListCursor, drawn_stops, fold_split, footer_start, level_left, line_start, list_item,
+        step_effort,
+    };
     use serde_json::{Value, json};
 
     /// A Claude tab: four current models and, when `open`, Fable 5.1 from its Legacy models list.
@@ -812,6 +827,44 @@ mod tests {
             rows.push(json!({"key":"claude:fable-5-1","legacy":true}));
         }
         json!({"rows": rows, "legacy": {"label":"Legacy models","count":1,"open":open}})
+    }
+
+    /// The level the chat's own setting is on, in a menu state of `tab`.
+    fn runs_on(tab: &str, level: Option<&str>) -> Value {
+        let choices: Vec<Value> = ["low", "high", "max"]
+            .iter()
+            .map(|value| json!({"value": value, "selected": Some(*value) == level}))
+            .collect();
+        json!({"tab": tab, "effort": {"choices": choices}})
+    }
+
+    /// The knob stayed on Max while the chat had gone back to its default.
+    #[test]
+    fn the_slider_lets_go_of_a_level_the_chat_left() {
+        let (high, max, none) = (
+            runs_on("claude", Some("high")),
+            runs_on("claude", Some("max")),
+            runs_on("claude", None),
+        );
+        // On its way: the chat still runs on the old level, then takes the new one.
+        assert!(!level_left(&high, &high, Some("max")));
+        assert!(!level_left(&high, &max, Some("max")));
+        assert!(level_left(&max, &none, Some("max")));
+        assert!(level_left(&max, &high, Some("max")));
+        // Another agent's tab has a setting of its own, and nothing held is nothing to let go of.
+        assert!(!level_left(&max, &runs_on("codex", None), Some("max")));
+        assert!(!level_left(&max, &none, None));
+    }
+
+    #[test]
+    fn left_and_right_start_at_the_first_level_when_none_is_set() {
+        let row = json!({"efforts": [{"value":"low"}, {"value":"high"}, {"value":"ultracode"}]});
+        for forward in [false, true] {
+            assert_eq!(step_effort(&row, "", forward).as_deref(), Some("low"));
+        }
+        assert_eq!(step_effort(&row, "high", false).as_deref(), Some("low"));
+        assert_eq!(step_effort(&row, "low", false), None);
+        assert_eq!(step_effort(&row, "ultracode", true), None);
     }
 
     #[test]

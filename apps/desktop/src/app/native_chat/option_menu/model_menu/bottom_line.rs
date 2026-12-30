@@ -267,10 +267,11 @@ impl ChatOptionMenuPanel {
         let fast = setting["id"] == "fastMode";
         let on = fast && value == "On";
         let spoken = format!("{label}: {value}");
-        let mut words = if fast {
-            if on { "Fast is on" } else { "Fast is off" }.to_owned()
-        } else {
-            label.to_owned()
+        let mut words = match (fast, on) {
+            (true, true) => "Fast is on".to_owned(),
+            (true, false) if setting["disabled"] == true => "Fast can't be used here".to_owned(),
+            (true, false) => "Fast is off".to_owned(),
+            (false, _) => label.to_owned(),
         };
         // The core's note: Codex keeps Fast for new sessions too.
         if let Some(hint) = setting["hint"].as_str() {

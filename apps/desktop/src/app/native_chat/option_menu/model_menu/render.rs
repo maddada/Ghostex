@@ -1196,6 +1196,9 @@ impl ChatOptionMenuPanel {
                     // CDXC:AgentModelCatalog 2026-11-12 DECISION:
                     // User: "please align legacy models item to the bottom of the picker always". The shut Legacy models row is pinned to the bottom of the list's room, right above the footer buttons, however short the list; the models scroll above it. Opened, it stays the last thing after the current models and its models are listed under it (the list draws it then, above).
                     .child(div().flex_1().min_h_0().overflow_hidden().child(list))
+                    .children(
+                        degraded_note.map(|note| render_degraded_note(note, &appearance, &palette)),
+                    )
                     .when(pinned_fold, |area| {
                         let legacy = view["legacy"].as_object().cloned().unwrap_or_default();
                         let index = fold.unwrap_or(count);
@@ -1218,20 +1221,16 @@ impl ChatOptionMenuPanel {
                 window,
                 cx,
             ))
-            .when(view["degradedNote"].is_string(), |card| {
-                card.child(render_degraded_note(degraded_note, &appearance, &palette))
-            })
             .into_any_element()
     }
 }
 
-/// A coordinator picker's quiet note along the card's bottom edge while the highlighted pick may
-/// give a degraded experience. Its room stays while there is nothing to say, so pointing along the
-/// models never moves the card.
+/// A coordinator picker's quiet note under the models while the highlighted pick may give a
+/// degraded experience. The list gives it its room, so it never moves the card or the slider.
 ///
 /// CDXC:Coordinators 2026-11-18 DECISION: GitHub #665, user: "let's just show a warning in the model picker if it's a low end model ... just say you might get degraded experience that's all". A small amber mark and muted words, never red and never a dialog. SEE-ALSO: gx-protocol `coordinator_model_may_degrade` (the rule).
 fn render_degraded_note(
-    note: Option<String>,
+    note: String,
     appearance: &ChatAppearance,
     palette: &Palette,
 ) -> AnyElement {
@@ -1240,22 +1239,19 @@ fn render_degraded_note(
         .id("model-menu-degraded-note")
         .flex_shrink_0()
         .h(px(DEGRADED_NOTE_HEIGHT * scale))
-        .pb(px(5.0 * scale))
         .px(px(12.0 * scale))
         .flex()
         .items_center()
         .gap(px(6.0 * scale))
         .text_size(px(11.0 * scale))
         .text_color(palette.muted)
-        .when_some(note, |line, note| {
-            line.child(
-                svg()
-                    .path("titlebar/alert-triangle.svg")
-                    .size(px(11.0 * scale))
-                    .text_color(palette.star),
-            )
-            .child(note)
-        })
+        .child(
+            svg()
+                .path("titlebar/alert-triangle.svg")
+                .size(px(11.0 * scale))
+                .text_color(palette.star),
+        )
+        .child(note)
         .into_any_element()
 }
 
