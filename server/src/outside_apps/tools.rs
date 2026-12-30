@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::door::Runtime;
 use super::service::now_ms;
 use super::store::{Level, OutsideApp};
-use super::{act, events, look, send};
+use super::{act, elsewhere, events, look, send};
 use crate::server::AppState;
 
 const WITHIN: Duration = Duration::from_secs(45);
@@ -37,17 +37,28 @@ fn project() -> Value {
     string("Only this project: its id from list_projects.")
 }
 
+fn computer() -> Value {
+    string("Another computer of the user: its id from list_computers. Left out, it is this one.")
+}
+
 pub(super) fn chat() -> Value {
     string("The chat's id from list_chats or search_chats.")
 }
 
 const TOOLS: &[Tool] = &[
     Tool {
+        name: "list_computers",
+        title: "List computers",
+        level: Level::Look,
+        description: "The user's computers this app may use: this one and, when the user allowed it, others. Name one in `computer` to list what is there; ids from another computer lead back to it by themselves.",
+        takes: Vec::new,
+    },
+    Tool {
         name: "list_projects",
         title: "List projects",
         level: Level::Look,
-        description: "The projects this app may see on the user's computer: id and name.",
-        takes: Vec::new,
+        description: "The projects this app may see on a computer of the user: id and name.",
+        takes: || vec![("computer", computer(), false)],
     },
     Tool {
         name: "list_chats",
@@ -59,6 +70,7 @@ const TOOLS: &[Tool] = &[
             vec![
                 ("project", project(), false),
                 ("only_waiting", waiting, false),
+                ("computer", computer(), false),
             ]
         },
     },
@@ -94,6 +106,7 @@ const TOOLS: &[Tool] = &[
                 ("query", string("The words to look for."), true),
                 ("project", project(), false),
                 ("count", how_many, false),
+                ("computer", computer(), false),
             ]
         },
     },
@@ -102,14 +115,14 @@ const TOOLS: &[Tool] = &[
         title: "List what waits for the user",
         level: Level::Look,
         description: "What the agents wait for from the user: questions with their answers to pick from, approvals and to-dos, by chat.",
-        takes: || vec![("project", project(), false)],
+        takes: || vec![("project", project(), false), ("computer", computer(), false)],
     },
     Tool {
         name: "list_automations",
         title: "List automations",
         level: Level::Look,
         description: "The prompts Ghostex runs on a schedule: name, project, when they run and whether they are on.",
-        takes: || vec![("project", project(), false)],
+        takes: || vec![("project", project(), false), ("computer", computer(), false)],
     },
     Tool {
         name: "send_message",
@@ -171,6 +184,11 @@ pub(super) fn level_of(name: &str) -> Option<Level> {
     Some(tool.level)
 }
 
+pub(super) fn title_of(name: &str) -> Option<&'static str> {
+    let tool = TOOLS.iter().find(|tool| tool.name == name)?;
+    Some(tool.title)
+}
+
 /// The tools of a level, always in the same order.
 pub(super) fn definitions(level: Level) -> Vec<Value> {
     let own = TOOLS.iter().filter(|tool| tool.level <= level);
@@ -221,6 +239,8 @@ pub(super) fn still_in(
         let app = apps.app(app_id).filter(|app| apps.on && app.enabled);
         app.cloned()
     });
+    // Or one that came over another computer of the user.
+    let app = app.or_else(|| runtime.visits.app(app_id));
     app.filter(|app| app.level >= needs)
         .ok_or_else(|| "The user doesn't let this app do that any more.".to_string())
 }
@@ -252,6 +272,12 @@ async fn dispatch(
     name: &str,
     arguments: &Value,
 ) -> Result<Value, String> {
+    let (there, arguments) = elsewhere::target(state.metadata.server_id.as_str(), &app, arguments)?;
+    if let Some(there) = there {
+        let needs = level_of(name).ok_or("Unknown tool")?;
+        return elsewhere::run(state, &app, there, needs, name, arguments).await;
+    }
+    let arguments = &arguments;
     // It waits far longer than it looks.
     if name == "wait_for_chat" {
         return events::wait_for_chat(state, &app, arguments).await;
@@ -279,6 +305,7 @@ async fn dispatch(
     tokio::task::spawn_blocking(move || {
         let _turn = turn;
         match name.as_str() {
+            "list_computers" => Ok(elsewhere::list_computers(&state, &app)),
             "list_projects" => look::list_projects(&state, &app),
             "list_chats" => look::list_chats(&state, &app, &arguments),
             "search_chats" => look::search_chats(&state, &app, &arguments),

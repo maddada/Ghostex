@@ -2,7 +2,8 @@
 //! (default: the apps), `loading`, `opening` (the address never comes), `offline` (it can't be
 //! opened), `claude`, `grok-bot`, `chatgpt`, `openclaw`, `other` (each app's hand-over with an empty
 //! code), `own` (`claude` with the user's own address open), `wrong` (a wrong code), `ask` (the
-//! right code, nothing picked), `ask-send` (Send messages, two projects), `ask-unusual` (it signs
+//! right code, nothing picked), `ask-send` (Send messages, two projects), `ask-computers` (two
+//! more computers, one of them away), `ask-unusual` (it signs
 //! in from an unusual address), `finishing`, `done`.
 use super::connect_app_modal::*;
 use gpui::{App, AppContext as _, Entity, Task, WindowHandle};
@@ -154,6 +155,13 @@ fn answer(state: &str, params: &Value, approved: &Cell<bool>) -> ConnectAppAnswe
                 "unusualHost": unusual,
             }))
         }
+        "computers" if state == "ask-computers" => Ok(json!({ "computers": [
+            { "id": "S2", "name": "Mini", "projects": [
+                { "id": "api", "name": "Shop API" },
+                { "id": "notes", "name": "Notes" },
+            ] },
+            { "id": "S3", "name": "Studio", "why": "Studio can't be reached right now." },
+        ] })),
         "decide" => {
             approved.set(params["yes"] == true);
             Ok(json!({}))
@@ -237,6 +245,12 @@ async fn walk(state: &str, (window, view): Opened, cx: &mut gpui::AsyncApp) {
         modal.preview_choose(1, &["shop", "website"], cx)
     })
     .await;
+    if state == "ask-computers" {
+        step(cx, &|modal, _, cx| {
+            modal.preview_elsewhere(&[("S2", "api")], cx)
+        })
+        .await;
+    }
     if !asks {
         step(cx, &|modal, window, cx| modal.preview_approve(window, cx)).await;
     }

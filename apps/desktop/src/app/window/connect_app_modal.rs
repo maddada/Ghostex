@@ -8,6 +8,7 @@
 //! server/src/outside_apps/http.rs (what every call does and who may make it).
 
 use super::native_modal_kit::*;
+use ghostex_gx_core::outside_apps::{Elsewhere, ITS_NOTICES, what_it_may};
 use ghostex_i18n::{tr_args, tr_sent};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -77,8 +78,9 @@ enum Stage {
     Done,
 }
 
-/// The error, the own address' field, the level and "All projects".
-type Shape = (Option<String>, bool, usize, bool);
+/// The error, the own address' field, the level, "All projects", and what is picked on how many other
+/// computers.
+type Shape = (Option<String>, bool, usize, bool, Elsewhere, usize);
 
 /// A refusal that the user can answer with one more button.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,6 +113,9 @@ pub(crate) struct GpuiConnectAppWindow {
     level: usize,
     all_projects: bool,
     projects: BTreeSet<String>,
+    /// The user's other computers with their projects, once they said.
+    computers: Vec<Value>,
+    elsewhere: Elsewhere,
     connected: Option<String>,
     copied: Option<&'static str>,
     copied_count: u64,
@@ -156,6 +161,8 @@ impl GpuiConnectAppWindow {
             level: 0,
             all_projects: false,
             projects: BTreeSet::new(),
+            computers: Vec::new(),
+            elsewhere: Elsewhere::default(),
             connected: None,
             copied: None,
             copied_count: 0,
@@ -228,6 +235,8 @@ impl GpuiConnectAppWindow {
             self.own_open,
             self.level,
             self.all_projects,
+            self.elsewhere.clone(),
+            self.computers.len(),
         )
     }
 
@@ -277,6 +286,7 @@ impl GpuiConnectAppWindow {
                     this.at(Stage::Hand);
                     this.focus_handle.focus(window, cx);
                     this.tell_picked(window, cx);
+                    this.ask_computers(window, cx);
                 }
                 Err(refusal) => {
                     this.refused(refusal);
@@ -305,7 +315,20 @@ impl GpuiConnectAppWindow {
             "kind": self.kind,
             "level": LEVELS[self.level].0,
             "projects": projects,
+            "computers": self.elsewhere.params(),
         })
+    }
+
+    /// While the user is at the app: the answer takes as long as the slowest of them.
+    fn ask_computers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ask = json!({ "op": "computers" });
+        self.call(ask, window, cx, |this, answer, _, _| {
+            // Without an answer there is this computer alone.
+            if let Ok(answer) = answer {
+                let computers = answer["computers"].as_array().cloned();
+                this.computers = computers.unwrap_or_default();
+            }
+        });
     }
 
     /// What is picked, so gxserver knows it before the characters come.
@@ -583,7 +606,7 @@ impl GpuiConnectAppWindow {
     }
 
     fn may_approve(&self) -> bool {
-        self.all_projects || !self.projects.is_empty()
+        self.all_projects || !self.projects.is_empty() || !self.elsewhere.is_empty()
     }
 
     fn title(&self) -> String {
@@ -947,56 +970,111 @@ impl GpuiConnectAppWindow {
         .into_any_element()
     }
 
+    /// One line to tick in a list of projects.
+    fn tick_row(
+        &self,
+        id: String,
+        name: String,
+        ticked: bool,
+        first: bool,
+        toggle: impl Fn(&mut Self) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.palette;
+        h_flex()
+            .id(SharedString::from(id))
+            .role(gpui::Role::CheckBox)
+            .aria_toggled(a11y_toggled(ticked))
+            .aria_label(SharedString::from(name.clone()))
+            .w_full()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(12.0))
+            .py(px(7.0))
+            .when(!first, |row| {
+                row.border_t_1().border_color(hsla(p.hairline))
+            })
+            .cursor_pointer()
+            .hover(|row| row.bg(hsla(switch_row_wash(p.foreground))))
+            .on_press(cx, move |this: &mut Self, _, cx| {
+                if !this.busy {
+                    toggle(this);
+                    cx.notify();
+                }
+            })
+            .child(modal_checkbox(&p, ticked))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(13.0))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(crate::app::screenshot_mode::masked_string(name)),
+            )
+            .into_any_element()
+    }
+
     fn projects_part(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let rows = self.state["projects"].as_array().cloned();
         let rows = rows.unwrap_or_default();
+        if rows.is_empty() {
+            return modal_hint(&p, "No projects on this computer yet.").into_any_element();
+        }
         let mut panel = modal_panel(&p);
         for (index, project) in rows.iter().enumerate() {
             let (id, name) = (text(&project["id"]), text(&project["name"]));
             let ticked = self.projects.contains(&id);
-            panel = panel.child(
-                h_flex()
-                    .id(SharedString::from(format!("connect-app-project-{id}")))
-                    .role(gpui::Role::CheckBox)
-                    .aria_toggled(a11y_toggled(ticked))
-                    .aria_label(SharedString::from(name.clone()))
-                    .w_full()
-                    .items_center()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(7.0))
-                    .when(index > 0, |row| {
-                        row.border_t_1().border_color(hsla(p.hairline))
-                    })
-                    .cursor_pointer()
-                    .hover(|row| row.bg(hsla(switch_row_wash(p.foreground))))
-                    .on_press(cx, move |this: &mut Self, _, cx| {
-                        if this.busy {
-                            return;
-                        }
-                        if !this.projects.remove(&id) {
-                            this.projects.insert(id.clone());
-                        }
-                        cx.notify();
-                    })
-                    .child(modal_checkbox(&p, ticked))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.0))
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(crate::app::screenshot_mode::masked_string(name)),
-                    ),
-            );
-        }
-        if rows.is_empty() {
-            return modal_hint(&p, "No projects on this computer yet.").into_any_element();
+            let toggle = {
+                let id = id.clone();
+                move |this: &mut Self| {
+                    if !this.projects.remove(&id) {
+                        this.projects.insert(id.clone());
+                    }
+                }
+            };
+            let row = format!("connect-app-project-{id}");
+            panel = panel.child(self.tick_row(row, name, ticked, index == 0, toggle, cx));
         }
         panel.into_any_element()
+    }
+
+    /// Another computer of the user: the app reaches it through this one, only where it is ticked.
+    fn computer_part(&self, computer: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let (id, name) = (text(&computer["id"]), text(&computer["name"]));
+        let title = tr_args("On {name}", &[("name", &name)]);
+        let part = v_flex()
+            .w_full()
+            .gap(px(8.0))
+            .child(modal_section_title(&p, title));
+        if let Some(why) = computer["why"].as_str() {
+            return part.child(modal_hint(&p, tr_sent(why))).into_any_element();
+        }
+        let all = self.elsewhere.is_all(&id);
+        let key = |what: &str| format!("connect-app-there-{id}-{what}");
+        let toggle = {
+            let id = id.clone();
+            move |this: &mut Self| this.elsewhere.toggle_all(&id)
+        };
+        let label = tr_text("All projects, also later ones").to_string();
+        let mut panel =
+            modal_panel(&p).child(self.tick_row(key("all"), label, all, true, toggle, cx));
+        let projects = computer["projects"].as_array().into_iter().flatten();
+        for project in projects.filter(|_| !all) {
+            let own = text(&project["id"]);
+            let ticked = self.elsewhere.has(&id, &own);
+            let row = key(&format!("project-{own}"));
+            let toggle = {
+                let id = id.clone();
+                move |this: &mut Self| this.elsewhere.toggle(&id, &own)
+            };
+            let name = text(&project["name"]);
+            panel = panel.child(self.tick_row(row, name, ticked, false, toggle, cx));
+        }
+        part.child(panel).into_any_element()
     }
 
     fn ask_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1048,10 +1126,7 @@ impl GpuiConnectAppWindow {
                     },
                     cx,
                 ))
-                .child(modal_hint(
-                    &p,
-                    ghostex_gx_core::outside_apps::what_it_may(LEVELS[self.level].0),
-                )),
+                .child(modal_hint(&p, what_it_may(LEVELS[self.level].0))),
         );
         body = body.child(
             v_flex()
@@ -1076,6 +1151,10 @@ impl GpuiConnectAppWindow {
                     part.child(self.projects_part(cx))
                 }),
         );
+        for computer in &self.computers {
+            body = body.child(self.computer_part(computer, cx));
+        }
+        let body = body.child(modal_hint(&p, ITS_NOTICES));
         body.child(modal_hint(
             &p,
             "It can never say yes for you: merging, permissions, passwords and settings stay with you.",
@@ -1300,6 +1379,13 @@ impl GpuiConnectAppWindow {
     ) {
         self.level = level;
         self.projects = projects.iter().map(|id| id.to_string()).collect();
+        cx.notify();
+    }
+
+    pub(crate) fn preview_elsewhere(&mut self, picked: &[(&str, &str)], cx: &mut Context<Self>) {
+        for (computer, project) in picked {
+            self.elsewhere.toggle(computer, project);
+        }
         cx.notify();
     }
 

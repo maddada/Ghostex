@@ -324,6 +324,7 @@ fn is_page_click(path: &str, params: &Value) -> bool {
                     | "pick"
                     | "look"
                     | "decide"
+                    | "letVisitor"
             )
         ),
         _ => false,

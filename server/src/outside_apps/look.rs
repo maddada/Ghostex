@@ -51,7 +51,13 @@ pub(super) fn list_projects(state: &AppState, app: &OutsideApp) -> Result<Value,
             Some(json!({ "id": id, "name": reach.project_name(id) }))
         })
         .collect();
-    Ok(json!({ "projects": projects }))
+    let mut said = json!({ "projects": projects });
+    if !app.computers.is_empty() {
+        said["note"] = json!(
+            "These are this computer's. There are more on others: list_computers names them."
+        );
+    }
+    Ok(said)
 }
 
 pub(super) fn list_chats(

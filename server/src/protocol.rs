@@ -1407,6 +1407,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/ghostexToolRules" => full_local(path),
         // CDXC:Connectors 2026-12-11 WHY: the user's other computers send their agents' connector calls to the main computer for connectors (connectors/main_computer/); that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, and only while this computer is the main one.
         "/api/connectorsRemote" => remote_allowed(path),
+        // An app the user let in on another computer (outside_apps/visits.rs): the handler answers
+        // only a peer.
+        crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT => remote_allowed(path),
         // A Claude account's one-year token for this computer, from the user's computer that made it
         // (accounts/long_token/receive.rs): the handler answers only a peer.
         crate::accounts::long_token::ENDPOINT => remote_allowed(path),

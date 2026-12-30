@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 
 use super::door::{self, Door, Note, Runtime};
 use super::oauth;
-use super::store::{token_hash, Closed, Closing, Level, OutsideApp, Projects, Store};
+use super::store::{
+    token_hash, Closed, Closing, Level, OutsideApp, Projects, Store, There, Visitor,
+};
 use crate::audit::{self, Action, Actor, Outcome};
 use crate::constants::GXSERVER_PROTOCOL_VERSION;
 use crate::logging::{GxserverLogInput, LogLevel};
@@ -475,6 +477,7 @@ impl Service {
                     .map(|(id, name)| json!({ "id": id, "name": name }))
                     .collect::<Vec<_>>(),
                 "kinds": super::apps::list(url.as_deref()),
+                "visitors": apps.visitors().map(visitor_json).collect::<Vec<_>>(),
             })
         })
     }
@@ -488,11 +491,36 @@ fn app_json(app: &OutsideApp, now_ms: i64) -> Value {
         "returnHost": app.return_host,
         "level": app.level.as_str(),
         "projects": projects_json(&app.projects),
+        "computers": computers_json(&app.computers),
         "enabled": app.enabled,
         "signedIn": app.is_signed_in(now_ms),
         "connectedAtMs": app.connected_at_ms,
         "lastUsedAtMs": app.last_used_at_ms,
     })
+}
+
+fn visitor_json(visitor: &Visitor) -> Value {
+    json!({
+        "computerId": visitor.server_id,
+        "computer": visitor.computer,
+        "appId": visitor.app_id,
+        "name": visitor.name,
+        "kind": visitor.kind,
+        "level": visitor.level.as_str(),
+        "stopped": visitor.stopped,
+        "lastUsedAtMs": visitor.last_used_at_ms,
+    })
+}
+
+pub(super) fn computers_json(computers: &[There]) -> Value {
+    let one = |there: &There| {
+        json!({
+            "id": there.server_id,
+            "name": there.name,
+            "projects": projects_json(&there.projects),
+        })
+    };
+    computers.iter().map(one).collect()
 }
 
 pub(super) fn projects_json(projects: &Projects) -> Value {
@@ -502,16 +530,21 @@ pub(super) fn projects_json(projects: &Projects) -> Value {
     }
 }
 
-/// "send messages in 2 projects", for the security log.
-pub(super) fn said(level: Level, projects: &Projects) -> String {
+/// "send messages in 2 projects, also in 1 project on Mini", for the security log.
+pub(super) fn said(level: Level, projects: &Projects, computers: &[There]) -> String {
     let level = match level {
         Level::Look => "look",
         Level::Send => "look and send messages",
         Level::Start => "look, send messages and start chats",
     };
-    match projects {
-        Projects::All => format!("{level} in all projects"),
-        Projects::Only(ids) if ids.len() == 1 => format!("{level} in 1 project"),
-        Projects::Only(ids) => format!("{level} in {} projects", ids.len()),
+    let within = |projects: &Projects| match projects {
+        Projects::All => "all projects".to_string(),
+        Projects::Only(ids) if ids.len() == 1 => "1 project".to_string(),
+        Projects::Only(ids) => format!("{} projects", ids.len()),
+    };
+    let mut said = format!("{level} in {}", within(projects));
+    for there in computers {
+        said += &format!(", also in {} on {}", within(&there.projects), there.name);
     }
+    said
 }

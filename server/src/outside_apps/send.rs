@@ -23,6 +23,7 @@ use super::reach::Reach;
 use super::service::now_ms;
 use super::store::{Level, OutsideApp};
 use super::tools::still_in;
+use super::visits::{ask_again, NotNow};
 use crate::domain::DomainStateError;
 use crate::security::{ActionRequest, Principal, SessionRole};
 use crate::server::AppState;
@@ -68,12 +69,14 @@ const NOTHING_SENT: [&str; 5] = [
 const WAITS_FOR_CHAT: &str = "It waits until the chat is free.";
 const WAITS_FOR_PROMPT: &str = "The chat waits for an answer of the user. It goes in after that.";
 const WAITS_FOR_DRAFT: &str = "The user is typing in the chat's terminal. It goes in after that.";
+const WAITS_FOR_COMPUTER: &str =
+    "The computer this app is connected to can't be reached. It goes in after that.";
 const WAITS_FOR_YES: &str = "The user has to allow this message first: they were asked in Ghostex.";
 const AFTER_A_NO: &str = "The user said no to a message of yours in this chat. Don't send there for the next 10 minutes.";
+pub(super) const NO_MESSAGE: &str = "No such message. Messages are remembered for a few minutes.";
 const LEFT_IN_BOX: &str =
     "It stands in the chat's input box, but wasn't sent. The user can send or delete it.";
 
-pub(super) const NO_MESSAGE: &str = "No such message. Messages are remembered for a few minutes.";
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stands {
     /// Why, for the app.
@@ -95,11 +98,11 @@ struct Message {
     words: String,
     until_ms: i64,
     stands: Stands,
+    /// When it began to go in, which is before the chat's agent can have begun with it.
+    sent_ms: i64,
     /// The card that asks the user, and whether they said yes.
     card: Option<String>,
     allowed: bool,
-    /// When it began to go in, which is before the chat's agent can have begun with it.
-    sent_ms: i64,
 }
 
 /// The apps' messages: those that wait, and for a while those that don't any more.
@@ -225,9 +228,14 @@ async fn as_of_now(
         })
         .ok_or_else(|| over("This message is over."))?;
     let (known, one) = (state.clone(), message.clone());
-    let looked = tokio::task::spawn_blocking(move || look(&known, &one)).await;
+    let looked = move || look(&known, &one, LAST_WORD_WITHIN_MS);
+    let looked = tokio::task::spawn_blocking(looked).await;
     let chat = looked.map_err(|_| error(NOT_NOW, WAITS_FOR_CHAT))?;
-    Ok((message, chat.map_err(|why| over(&why))?))
+    let chat = chat.map_err(|not| match not {
+        NotNow::Unasked => error(NOT_NOW, WAITS_FOR_COMPUTER),
+        NotNow::Over(why) => over(&why),
+    })?;
+    Ok((message, chat))
 }
 
 /// The gate before every way a send can take. Without the user's yes only a Native chat and Claude
@@ -356,6 +364,11 @@ fn screen_takes(
     }
 }
 
+/// How old the other computer's word on one of its apps may be when a message is looked at, and
+/// right before it goes in.
+const WORD_WITHIN_MS: i64 = 15_000;
+const LAST_WORD_WITHIN_MS: i64 = 3_000;
+
 /// The chat as gxserver knows it, once the app may still send there.
 struct Look {
     asleep: bool,
@@ -369,7 +382,12 @@ struct Look {
 }
 
 /// Blocking.
-fn look(state: &AppState, message: &Message) -> Result<Look, String> {
+fn look(state: &AppState, message: &Message, word_within_ms: i64) -> Result<Look, NotNow> {
+    ask_again(state, &message.app_id, word_within_ms)?;
+    look_here(state, message).map_err(NotNow::Over)
+}
+
+fn look_here(state: &AppState, message: &Message) -> Result<Look, String> {
     if state.outside_apps.runtime.messages.is_after_a_no(message) {
         return Err(AFTER_A_NO.into());
     }
@@ -417,10 +435,15 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
     };
     let wait = |why: &'static str| !messages.while_it_waits(id, Stands::Waiting(why));
     let (known, one) = (state.clone(), message.clone());
-    let looked = tokio::task::spawn_blocking(move || look(&known, &one)).await;
+    let looked = move || look(&known, &one, WORD_WITHIN_MS);
+    let looked = tokio::task::spawn_blocking(looked).await;
     let chat = match looked {
         Ok(Ok(chat)) => chat,
-        Ok(Err(why)) => return end(why),
+        Ok(Err(NotNow::Over(why))) => return end(why),
+        Ok(Err(NotNow::Unasked)) if now_ms() < message.until_ms => return wait(WAITS_FOR_COMPUTER),
+        Ok(Err(NotNow::Unasked)) => {
+            return end("The computer this app is connected to couldn't be reached.".into())
+        }
         Err(_) => return wait(WAITS_FOR_CHAT),
     };
     if now_ms() >= message.until_ms {
@@ -450,6 +473,7 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
         return true;
     };
     let source = SessionChatMessageSource::OutsideApp(known);
+    messages.set(id, |message| message.sent_ms = now_ms());
     let sent = send_session_chat_message_internal(
         state,
         &message.project_id,
@@ -473,7 +497,7 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
         Err(error) if NOTHING_SENT.contains(&error.code) => wait(match error.message.as_str() {
             WAITS_FOR_PROMPT => WAITS_FOR_PROMPT,
             WAITS_FOR_DRAFT => WAITS_FOR_DRAFT,
-    messages.set(id, |message| message.sent_ms = now_ms());
+            WAITS_FOR_COMPUTER => WAITS_FOR_COMPUTER,
             _ => WAITS_FOR_CHAT,
         }),
         // It may have arrived, or the user stopped it, so it isn't sent a second time.
@@ -615,6 +639,7 @@ pub(super) async fn hand_over(
         words,
         until_ms: now + WAITS_MS,
         stands: Stands::Waiting(WAITS_FOR_CHAT),
+        sent_ms: 0,
         card: None,
         allowed: false,
     };
@@ -639,32 +664,7 @@ pub(super) async fn hand_over(
         }
     }
     let stands = messages.get(&id).map(|message| message.stands);
-        sent_ms: 0,
     stands.map_or_else(|| Err("Try again.".into()), |stands| Ok(say(&id, &stands)))
-}
-
-/// How a message of this app stands.
-pub(super) fn check(state: &AppState, app: &OutsideApp, id: &str) -> Result<Value, String> {
-    let message = state.outside_apps.runtime.messages.get(id);
-    let own = message.filter(|message| message.app_id == app.id);
-    own.map(|message| say(id, &message.stands))
-        .ok_or_else(|| NO_MESSAGE.into())
-}
-
-/// The messages that wait, for the owner's own view.
-pub(super) fn waiting(messages: &Messages) -> Vec<Value> {
-    let all = messages.lock();
-    let waits = all.values().filter_map(|message| match message.stands {
-        Stands::Waiting(why) => Some(json!({
-            "appId": message.app_id,
-            "projectId": message.project_id,
-            "sessionId": message.session_id,
-            "text": message.words,
-            "why": why,
-        })),
-        _ => None,
-    });
-    waits.collect()
 }
 
 /// A message of an app as `wait_for_chat` sees it.
@@ -700,6 +700,30 @@ pub(super) fn heard(
         sent_ms: (message.stands == Stands::Sent).then_some(message.sent_ms),
         waits: matches!(message.stands, Stands::Waiting(_)),
     })
+}
+
+/// How a message of this app stands.
+pub(super) fn check(state: &AppState, app: &OutsideApp, id: &str) -> Result<Value, String> {
+    let message = state.outside_apps.runtime.messages.get(id);
+    let own = message.filter(|message| message.app_id == app.id);
+    own.map(|message| say(id, &message.stands))
+        .ok_or_else(|| NO_MESSAGE.into())
+}
+
+/// The messages that wait, for the owner's own view.
+pub(super) fn waiting(messages: &Messages) -> Vec<Value> {
+    let all = messages.lock();
+    let waits = all.values().filter_map(|message| match message.stands {
+        Stands::Waiting(why) => Some(json!({
+            "appId": message.app_id,
+            "projectId": message.project_id,
+            "sessionId": message.session_id,
+            "text": message.words,
+            "why": why,
+        })),
+        _ => None,
+    });
+    waits.collect()
 }
 
 #[cfg(test)]

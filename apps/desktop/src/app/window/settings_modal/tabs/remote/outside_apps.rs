@@ -13,6 +13,7 @@ use super::super::super::model::SettingsTabId;
 use super::RemoteTab;
 use super::paired_devices::{device_row, row_name};
 use super::style::*;
+use ghostex_gx_core::outside_apps::Elsewhere;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -64,6 +65,7 @@ struct Change {
     level: &'static str,
     all: bool,
     projects: BTreeSet<String>,
+    elsewhere: Elsewhere,
 }
 
 #[derive(Default)]
@@ -80,6 +82,8 @@ pub(super) struct OutsideAppsView {
     changes: u64,
     changing: Option<Change>,
     confirming: Option<String>,
+    /// The user's other computers with their projects, asked for when a change begins.
+    computers: Vec<Value>,
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -122,6 +126,11 @@ fn app_line(app: &Value, now: i64) -> String {
         1 => ghostex_i18n::tr("1 project").to_string(),
         count => ghostex_i18n::tr_args("{n} projects", &[("n", &count.to_string())]),
     });
+    let elsewhere = app["computers"].as_array().into_iter().flatten();
+    parts
+        .extend(elsewhere.map(|there| {
+            ghostex_i18n::tr_args("also on {name}", &[("name", text(there, "name"))])
+        }));
     if app["signedIn"] != true {
         // In front: a line that is too long loses its end, and many languages need more room.
         parts.insert(
@@ -159,7 +168,7 @@ impl RemoteTab {
     }
 
     /// The window preview's states (bin/native_modal_demo/settings_f2_remote.rs).
-    pub(super) fn preview_outside_apps(&mut self, state: &str) {
+    pub(super) fn preview_outside_apps(&mut self, state: &str, cx: &mut Context<Self>) {
         let view = &mut self.outside_apps;
         match state {
             "remote-apps-change" => {
@@ -168,11 +177,24 @@ impl RemoteTab {
                     level: "send",
                     all: false,
                     projects: ["shop".to_string(), "docs".to_string()].into(),
+                    elsewhere: Elsewhere::of(&json!([{ "id": "S2", "projects": ["api"] }])),
                 });
+                self.ask_computers(cx);
             }
             "remote-apps-remove" => view.confirming = Some("grok".into()),
             _ => {}
         }
+    }
+
+    /// Asked when a change begins, since every one of them has to answer first.
+    fn ask_computers(&mut self, cx: &mut Context<Self>) {
+        let ask = json!({ "op": "computers" });
+        self.rpc(ENDPOINT, ask, TIMEOUT, cx, |tab, answer, cx| {
+            let computers = answer.ok();
+            let computers = computers.and_then(|answer| answer["computers"].as_array().cloned());
+            tab.outside_apps.computers = computers.unwrap_or_default();
+            cx.notify();
+        });
     }
 
     /// Sends a change for `row`. Every answer is the whole state again.
@@ -259,6 +281,7 @@ pub(super) fn outside_apps_sections(
     let mut sections = Vec::new();
     sections.extend(devices_section(t, "", None, None, way));
     sections.extend(devices_section(t, "Your apps", None, connect, rows));
+    sections.extend(visitor_section(tab, t, &state, cx));
     if !none {
         let log = row_button(
             t,
@@ -437,7 +460,9 @@ fn app_row(
                     level: level_of(&change_app),
                     all: change_app["projects"] == "all",
                     projects: projects_of(&change_app),
+                    elsewhere: Elsewhere::of(&change_app["computers"]),
                 });
+                tab.ask_computers(cx);
                 cx.notify();
             },
             cx,
@@ -634,7 +659,8 @@ fn change_part(
         .collect();
     let (app, level_now, all_now) = (change.app.clone(), change.level, change.all);
     let projects_now = change.projects.clone();
-    let nothing = !change.all && change.projects.is_empty();
+    let elsewhere_now = change.elsewhere.params();
+    let nothing = !change.all && change.projects.is_empty() && change.elsewhere.is_empty();
     let buttons = h_flex()
         .w_full()
         .justify_end()
@@ -667,6 +693,7 @@ fn change_part(
                 };
                 let params = json!({
                     "op": "setApp", "appId": app, "level": level_now, "projects": projects,
+                    "computers": elsewhere_now,
                 });
                 tab.change_outside_apps(&app, params, cx);
             },
@@ -682,8 +709,133 @@ fn change_part(
             .when(!change.all && !picked.is_empty(), |part| {
                 part.child(super::paired_devices::rows_frame(t, picked))
             })
+            .children(computer_parts(tab, t, state, change, cx))
             .child(buttons),
     )
+}
+
+/// The user's other computers. One that isn't connected now keeps what was picked on it, and can
+/// only be taken away.
+fn computer_parts(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    state: &Value,
+    change: &Change,
+    cx: &mut Context<RemoteTab>,
+) -> Vec<AnyElement> {
+    let mut computers = tab.outside_apps.computers.clone();
+    let apps = state["apps"].as_array().into_iter().flatten();
+    let app = apps.filter(|app| text(app, "id") == change.app);
+    for had in app.flat_map(|app| app["computers"].as_array().into_iter().flatten()) {
+        if !computers.iter().any(|one| one["id"] == had["id"]) {
+            computers.push(json!({ "id": had["id"], "name": had["name"], "why": "It isn't connected right now." }));
+        }
+    }
+    let part = |computer: &Value| {
+        let (id, name) = (text(computer, "id").to_string(), text(computer, "name"));
+        let all = change.elsewhere.is_all(&id);
+        let key = |what: &str| format!("outside-app-there-{id}-{what}");
+        let title = ghostex_i18n::tr_args("On {name}", &[("name", name)]);
+        let mut rows = Vec::new();
+        if let Some(why) = computer["why"].as_str() {
+            if change.elsewhere.names(&id) {
+                let label = ghostex_i18n::tr("What you picked there before").to_string();
+                let all_of_it = id.clone();
+                let forget = move |change: &mut Change| {
+                    if !change.elsewhere.is_all(&all_of_it) {
+                        change.elsewhere.toggle_all(&all_of_it);
+                    }
+                    change.elsewhere.toggle_all(&all_of_it);
+                };
+                rows.push(tick_row(t, key("had"), label, true, forget, cx));
+            }
+            rows.push(card_inset(detail(t, ghostex_i18n::tr_sent(why), true)));
+        } else {
+            let label = ghostex_i18n::tr("All projects, also later ones").to_string();
+            let there = id.clone();
+            let toggle = move |change: &mut Change| change.elsewhere.toggle_all(&there);
+            rows.push(tick_row(t, key("all"), label, all, toggle, cx));
+            let projects = computer["projects"].as_array().into_iter().flatten();
+            for project in projects.filter(|_| !all) {
+                let (there, own) = (id.clone(), text(project, "id").to_string());
+                let ticked = change.elsewhere.has(&id, &own);
+                let row = key(&format!("project-{own}"));
+                let toggle = move |change: &mut Change| change.elsewhere.toggle(&there, &own);
+                let name = text(project, "name").to_string();
+                rows.push(tick_row(t, row, name, ticked, toggle, cx));
+            }
+        }
+        v_flex()
+            .w_full()
+            .gap(px(6.0))
+            .child(detail(t, title, false))
+            .child(super::paired_devices::rows_frame(t, rows))
+            .into_any_element()
+    };
+    computers.iter().map(part).collect()
+}
+
+/// Apps that come over another computer of the user: which, from where, and a way to stop them here.
+///
+/// CDXC:OutsideApps 2026-12-30 DECISION: the security review for the user: what an app does here over another computer shows on this computer, by name and computer, and can be stopped on this one.
+/// SEE-ALSO: server/src/outside_apps/visits.rs
+fn visitor_section(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    state: &Value,
+    cx: &mut Context<RemoteTab>,
+) -> Vec<AnyElement> {
+    let visitors = state["visitors"].as_array().cloned().unwrap_or_default();
+    if visitors.is_empty() {
+        return Vec::new();
+    }
+    let locked = tab.outside_apps.busy.is_some();
+    let row = |visitor: &Value| {
+        let (computer, app) = (
+            text(visitor, "computerId").to_string(),
+            text(visitor, "appId").to_string(),
+        );
+        let name = text(visitor, "name").to_string();
+        let key = format!("{computer}/{app}");
+        let button_key = key.clone();
+        let switch = switch_control(
+            &t.p,
+            SharedString::from(format!("outside-app-visitor-{key}")),
+            name.clone(),
+            visitor["stopped"] != true,
+            locked,
+            None,
+            move |tab: &mut RemoteTab, next, _, cx| {
+                let op = if next { "letVisitor" } else { "stopVisitor" };
+                let params = json!({ "op": op, "computerId": computer, "appId": app });
+                tab.change_outside_apps(&button_key, params, cx);
+            },
+            cx,
+        );
+        let may = match level_of(visitor) {
+            "send" => "Look and send messages",
+            "start" => "Look, send messages and start chats",
+            _ => "Only look",
+        };
+        let mut parts = vec![
+            ghostex_i18n::tr_args("Over {name}", &[("name", text(visitor, "computer"))]),
+            ghostex_i18n::tr(may).to_string(),
+        ];
+        let used = visitor["lastUsedAtMs"].as_i64().filter(|at| *at > 0);
+        parts.extend(used.map(|at| ago(tab.now, at)));
+        device_row(
+            t,
+            glyph(t, visitor),
+            row_name(t, on_screen(name)),
+            None,
+            parts.join(" · "),
+            switch.into_any_element(),
+        )
+    };
+    let rows = visitors.iter().map(row).collect();
+    devices_section(t, "Apps of your other computers", None, None, rows)
+        .into_iter()
+        .collect()
 }
 
 fn project_row(
@@ -697,8 +849,26 @@ fn project_row(
         text(project, "name").to_string(),
     );
     let ticked = change.projects.contains(&id);
+    let row = format!("outside-app-project-{id}");
+    let toggle = move |change: &mut Change| {
+        if !change.projects.remove(&id) {
+            change.projects.insert(id.clone());
+        }
+    };
+    tick_row(t, row, name, ticked, toggle, cx)
+}
+
+/// One line to tick in what is being changed.
+fn tick_row(
+    t: &RemoteTokens,
+    id: String,
+    name: String,
+    ticked: bool,
+    toggle: impl Fn(&mut Change) + 'static,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
     h_flex()
-        .id(SharedString::from(format!("outside-app-project-{id}")))
+        .id(SharedString::from(id))
         .role(gpui::Role::CheckBox)
         .aria_toggled(a11y_toggled(ticked))
         .aria_label(SharedString::from(name.clone()))
@@ -711,9 +881,7 @@ fn project_row(
         .hover(|row| row.bg(hsla(switch_row_wash(t.foreground))))
         .on_press(cx, move |tab: &mut RemoteTab, _, cx| {
             if let Some(change) = tab.outside_apps.changing.as_mut() {
-                if !change.projects.remove(&id) {
-                    change.projects.insert(id.clone());
-                }
+                toggle(change);
                 cx.notify();
             }
         })

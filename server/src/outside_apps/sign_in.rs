@@ -12,7 +12,7 @@ use subtle::ConstantTimeEq;
 use ghostex_gx_protocol::pairing::PAIRING_PIN_ALPHABET;
 
 use super::oauth::{random_token, return_host, verifier_matches, SignIn};
-use super::store::{token_hash, Level, Projects};
+use super::store::{token_hash, Level, Projects, There};
 
 /// How long the connect window takes sign-ins.
 pub(crate) const WINDOW_MS: i64 = 10 * 60 * 1000;
@@ -37,6 +37,7 @@ pub(crate) struct Picked {
     pub(crate) kind: Option<String>,
     pub(crate) level: Level,
     pub(crate) projects: Projects,
+    pub(crate) computers: Vec<There>,
 }
 
 impl Default for Picked {
@@ -46,7 +47,15 @@ impl Default for Picked {
             kind: None,
             level: Level::Look,
             projects: Projects::Only(Vec::new()),
+            computers: Vec::new(),
         }
+    }
+}
+
+impl Picked {
+    fn is_nothing(&self) -> bool {
+        let nothing = Projects::Only(Vec::new());
+        self.projects == nothing && self.computers.iter().all(|there| there.projects == nothing)
     }
 }
 
@@ -296,7 +305,7 @@ impl SignIns {
     ) -> Result<(), Refused> {
         let at = self.find(id, typed, now_ms)?;
         let window = self.window(id, now_ms)?;
-        if yes && window.picked.projects == Projects::Only(Vec::new()) {
+        if yes && window.picked.is_nothing() {
             return Err(Refused::NothingPicked);
         }
         let picked = window.picked.clone();
@@ -464,6 +473,7 @@ mod tests {
             kind: Some("claude".into()),
             level,
             projects: Projects::All,
+            computers: Vec::new(),
         }
     }
 

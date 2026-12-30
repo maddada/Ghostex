@@ -123,6 +123,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // The main computer for connectors serving this computer's agents' connector calls
     // (connectors/main_computer/). Only gxserver itself sends it: the relay never forwards it.
     "/api/connectorsRemote",
+    // An app outside Ghostex that the user let in on the other computer and gave projects here
+    // (outside_apps/visits.rs). Only gxserver itself sends it: the relay never forwards it.
+    crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT,
     // The computer that made a Claude account's one-year token giving it to this one, taking it back
     // and sending that account's usage (accounts/long_token/). Only gxserver itself sends it: the
     // relay never forwards it.

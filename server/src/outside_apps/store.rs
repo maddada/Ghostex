@@ -19,6 +19,8 @@ use subtle::ConstantTimeEq;
 const FILE: &str = "outside-apps.json";
 /// More than anybody connects; it keeps the file and the page readable.
 pub(crate) const APPS_MAX: usize = 32;
+/// Apps of other computers remembered here, beside the stopped ones.
+const VISITORS_MAX: usize = 32;
 /// The refresh token used last still works this long, for an app that never got the answer.
 const REFRESH_GRACE_MS: i64 = 60_000;
 pub(crate) const ACCESS_MS: i64 = 60 * 60 * 1000;
@@ -71,6 +73,25 @@ impl Projects {
             Self::Only(ids) => ids.iter().any(|id| id == project_id),
         }
     }
+
+    /// Whether this names a project `had` doesn't.
+    pub(crate) fn is_more_than(&self, had: &Self) -> bool {
+        match (had, self) {
+            (Self::All, _) => false,
+            (Self::Only(_), Self::All) => true,
+            (had, Self::Only(ids)) => ids.iter().any(|id| !had.allows(id)),
+        }
+    }
+
+    /// Those of `asked` that were there already.
+    fn cut_to(&self, asked: &Self) -> Self {
+        match asked {
+            Self::All => self.clone(),
+            Self::Only(ids) => {
+                Self::Only(ids.iter().filter(|id| self.allows(id)).cloned().collect())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -93,6 +114,54 @@ impl StoredToken {
     }
 }
 
+/// What an app reaches on one of the user's other computers, with the level it has here.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct There {
+    pub(crate) server_id: String,
+    pub(crate) name: String,
+    pub(crate) projects: Projects,
+}
+
+/// Whether `asked` gives something on another computer that `had` doesn't.
+pub(crate) fn is_more_there(had: &[There], asked: &[There]) -> bool {
+    asked.iter().any(|new| {
+        let had = had.iter().find(|had| had.server_id == new.server_id);
+        had.is_none_or(|had| new.projects.is_more_than(&had.projects))
+    })
+}
+
+/// An app of another computer that used this one through it (`visits.rs`), so that the user sees
+/// it here and can stop it here. It gives nothing: what it may do comes with every call.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Visitor {
+    pub(crate) server_id: String,
+    pub(crate) computer: String,
+    pub(crate) app_id: String,
+    pub(crate) name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<String>,
+    pub(crate) level: Level,
+    #[serde(default)]
+    pub(crate) stopped: bool,
+    pub(crate) last_used_at_ms: i64,
+}
+
+impl Visitor {
+    fn is(&self, server_id: &str, app_id: &str) -> bool {
+        self.server_id == server_id && self.app_id == app_id
+    }
+}
+
+/// One this version can't read counts as stopped, and is written back as it was.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum Visited {
+    Visitor(Visitor),
+    Unreadable(Value),
+}
+
 /// One app the user let in.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +177,9 @@ pub(crate) struct OutsideApp {
     pub(crate) client_id: String,
     pub(crate) level: Level,
     pub(crate) projects: Projects,
+    /// The user's other computers it reaches through this one. "All projects" never means these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) computers: Vec<There>,
     /// Off: its access tokens open nothing. It may still fetch new ones, which open nothing either,
     /// so it works again when switched on without another sign-in.
     pub(crate) enabled: bool,
@@ -277,6 +349,8 @@ pub(crate) struct OutsideApps {
     pub(crate) signing_key: String,
     #[serde(default, rename = "apps")]
     entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    visitors: Vec<Visited>,
     #[serde(flatten)]
     later: Map<String, Value>,
 }
@@ -314,6 +388,10 @@ pub(crate) enum Closing {
     LevelAtMost(String, Level),
     /// Only those of these projects it already had.
     OnlyProjects(String, Vec<String>),
+    /// Only what it already had on these other computers.
+    OnlyThere(String, Vec<There>),
+    /// An app of another computer (its server id), on this one.
+    Visitor(String, String),
 }
 
 impl OutsideApps {
@@ -337,6 +415,52 @@ impl OutsideApps {
 
     pub(crate) fn app_mut(&mut self, id: &str) -> Option<&mut OutsideApp> {
         self.apps_mut().find(|app| app.id == id)
+    }
+
+    pub(crate) fn visitors(&self) -> impl Iterator<Item = &Visitor> {
+        self.visitors.iter().filter_map(|visited| match visited {
+            Visited::Visitor(visitor) => Some(visitor),
+            Visited::Unreadable(_) => None,
+        })
+    }
+
+    pub(crate) fn visitor_mut(&mut self, server_id: &str, app_id: &str) -> Option<&mut Visitor> {
+        let mut own = self
+            .visitors
+            .iter_mut()
+            .filter_map(|visited| match visited {
+                Visited::Visitor(visitor) => Some(visitor),
+                Visited::Unreadable(_) => None,
+            });
+        own.find(|visitor| visitor.is(server_id, app_id))
+    }
+
+    /// Whether the user stopped this app of another computer here.
+    pub(crate) fn is_stopped(&self, server_id: &str, app_id: &str) -> bool {
+        self.visitors.iter().any(|visited| match visited {
+            Visited::Visitor(visitor) => visitor.stopped && visitor.is(server_id, app_id),
+            Visited::Unreadable(value) => {
+                value["serverId"] == server_id && value["appId"] == app_id
+            }
+        })
+    }
+
+    /// Notes a visit; the user's stop stays. The one unused longest goes when there are too many,
+    /// but never one that is stopped.
+    pub(crate) fn note_visitor(&mut self, mut new: Visitor) {
+        if let Some(known) = self.visitor_mut(&new.server_id, &new.app_id) {
+            new.stopped = known.stopped;
+            *known = new;
+            return;
+        }
+        if self.visitors().filter(|one| !one.stopped).count() >= VISITORS_MAX {
+            let oldest = self.visitors().filter(|one| !one.stopped);
+            let oldest = oldest.min_by_key(|one| one.last_used_at_ms).cloned();
+            self.visitors.retain(|visited| {
+                !matches!((visited, &oldest), (Visited::Visitor(one), Some(old)) if one == old)
+            });
+        }
+        self.visitors.push(Visited::Visitor(new));
     }
 
     /// Id and name of the entries a newer Ghostex wrote and this one can't read: listed so the
@@ -375,6 +499,22 @@ impl OutsideApps {
                     let mut kept = projects.clone();
                     kept.retain(|project| app.projects.allows(project));
                     app.projects = Projects::Only(kept);
+                }
+            }
+            Closing::OnlyThere(id, asked) => {
+                if let Some(app) = self.app_mut(id) {
+                    app.computers.retain_mut(|had| {
+                        let same = asked.iter().find(|asked| asked.server_id == had.server_id);
+                        if let Some(asked) = same {
+                            had.projects = had.projects.cut_to(&asked.projects);
+                        }
+                        same.is_some()
+                    });
+                }
+            }
+            Closing::Visitor(server_id, app_id) => {
+                if let Some(visitor) = self.visitor_mut(server_id, app_id) {
+                    visitor.stopped = true;
                 }
             }
         }

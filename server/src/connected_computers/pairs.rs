@@ -1616,10 +1616,12 @@ pub(super) fn list() -> Vec<registry::ConnectedComputer> {
 /// What a link takes. SEE-ALSO: `newest_release_without` in older_link.rs, for a computer that is too
 /// old for one of these.
 pub(super) fn allowed(path: &str) -> bool {
-    relay::relay_forwards(path)
-        && matches!(
-            path,
-            "/api/listProjects"
+    // gxserver's own (own_call.rs), so the relay's no doesn't speak for it.
+    path == crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT
+        || relay::relay_forwards(path)
+            && matches!(
+                path,
+                "/api/listProjects"
                 | "/api/listRecentProjects"
                 | "/api/listSessions"
                 | "/api/findSessions"
@@ -1641,7 +1643,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/listAgentTypes"
                 | crate::free_computers::READ_ENDPOINT
                 | crate::accounts::reset_asks::READ_ENDPOINT
-        )
+            )
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2313,6 +2315,9 @@ mod tests {
         assert!(s.entries.is_empty());
         assert!(!allowed("/api/computers/S4/relay/api/listSessions"));
         assert!(!allowed(ENDPOINT));
+        // Between two gxservers only: no agent gets it through the relay.
+        let own = crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT;
+        assert!(allowed(own) && !relay::relay_forwards(own));
         for caller in [
             Principal::Anonymous,
             Principal::LocalAgent,

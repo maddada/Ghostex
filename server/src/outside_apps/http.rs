@@ -9,9 +9,9 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 
 use super::oauth;
-use super::service::{now_ms, projects_json, said, For, NotOpened, Service, Way};
+use super::service::{computers_json, now_ms, projects_json, said, For, NotOpened, Service, Way};
 use super::sign_in::{Picked, Refused};
-use super::store::{Closed, Closing, Level, Projects};
+use super::store::{is_more_there, Closed, Closing, Level, Projects, There};
 use crate::audit::{self, Action, Actor, Outcome};
 use crate::domain::read_domain_rpc_params;
 use crate::protocol::{rpc_error, rpc_success};
@@ -127,6 +127,41 @@ fn projects(value: &Value) -> Result<Projects, Not> {
         .ok_or_else(|| bad("projects is \"all\" or a list of projects."))
 }
 
+/// The same from another computer.
+pub(super) fn read_projects(value: &Value) -> Option<Projects> {
+    projects(value).ok()
+}
+
+/// What is picked on other computers: `[{id, projects}]`. One without projects is left out. `had`
+/// keeps its name while it isn't connected.
+fn computers(value: &Value, had: &[There]) -> Result<Vec<There>, Not> {
+    let listed = match value {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(listed) if listed.len() <= super::elsewhere::COMPUTERS_MAX => listed,
+        _ => return Err(bad("computers is a list of computers.")),
+    };
+    let mut picked: Vec<There> = Vec::new();
+    for one in listed {
+        let id = text(one, "id")?;
+        let projects = projects(&one["projects"])?;
+        if picked.iter().any(|there| there.server_id == id) {
+            return Err(bad("A computer is listed twice."));
+        }
+        if projects == Projects::Only(Vec::new()) {
+            continue;
+        }
+        let known = had.iter().find(|there| there.server_id == id);
+        let connected = || Some(crate::connected_computers::find(id)?.name);
+        let name = known.map(|there| there.name.clone()).or_else(connected);
+        picked.push(There {
+            server_id: id.to_string(),
+            name: name.ok_or_else(|| failed("That computer isn't connected any more."))?,
+            projects,
+        });
+    }
+    Ok(picked)
+}
+
 fn way(params: &Value) -> Result<Option<Way>, Not> {
     match &params["way"] {
         Value::Null => Ok(None),
@@ -206,6 +241,15 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
             return Ok(after(service, closed));
         }
         "setApp" => return set_app(service, caller, params).await,
+        // Asks them, so it takes a moment: the window opens without it.
+        "computers" => {
+            let offered = match service.runtime.state() {
+                Some(state) => super::elsewhere::offered(&state).await,
+                None => Vec::new(),
+            };
+            return Ok(json!({ "computers": offered }));
+        }
+        "stopVisitor" | "letVisitor" => return set_visitor(service, caller, params, op).await,
         _ => {}
     }
     if !may_open(caller) {
@@ -222,6 +266,7 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
             {
                 return Err(failed("Connect an app first."));
             }
+            confirmed(service, params)?;
             switch_on(service, params, For::Good).await?;
         }
         "newAddress" => {
@@ -266,7 +311,6 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
         }
         "pick" => {
             let kind = params["kind"].as_str().map(str::to_string);
-            confirmed(service, params)?;
             if kind.as_deref().is_some_and(|id| !super::apps::is_kind(id)) {
                 return Err(bad("Unknown app."));
             }
@@ -274,6 +318,7 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
                 kind,
                 level: level(params)?,
                 projects: projects(&params["projects"])?,
+                computers: computers(&params["computers"], &[])?,
             };
             let id = window()?;
             let done = service.runtime.sign_ins(|all| all.pick(id, picked, now));
@@ -292,6 +337,7 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
                 "kind": found.picked.kind,
                 "level": found.picked.level.as_str(),
                 "projects": projects_json(&found.picked.projects),
+                "computers": computers_json(&found.picked.computers),
             }));
         }
         "decide" => {
@@ -300,6 +346,7 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
             let found = service.runtime.sign_ins(|all| all.look(id, code, now));
             let found = found.map_err(refused)?;
             if yes {
+                confirmed(service, params)?;
                 has_room(service, &found.client_id)?;
             }
             // What is granted is what the window holds now, so that is what is logged.
@@ -309,7 +356,8 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
             });
             let found = decided.map_err(refused)?;
             if yes {
-                let may = said(found.picked.level, &found.picked.projects);
+                let picked = &found.picked;
+                let may = said(picked.level, &picked.projects, &picked.computers);
                 let summary = format!("Let the app \"{}\" in: it may {may}", found.name);
                 log("outsideApps.connect", summary, Some(&found.return_host));
             }
@@ -346,7 +394,6 @@ fn not_opened(why: NotOpened) -> Not {
             "The tunnel's service no longer knows this computer's address. A new address works, but every app has to be connected again.".into(),
         ),
         NotOpened::Failed(reason) => failed(reason),
-                confirmed(service, params)?;
     }
 }
 
@@ -409,6 +456,42 @@ fn after(service: &Service, closed: Closed) -> Value {
     answer
 }
 
+/// Stops an app that comes over another computer, or lets it go on. Stopping takes every caller
+/// that may change settings.
+async fn set_visitor(service: &Service, caller: &Principal, params: &Value, op: &str) -> Answer {
+    let (computer, app) = (text(params, "computerId")?, text(params, "appId")?);
+    let known = service.runtime.store.read(|apps| {
+        let mut all = apps.visitors();
+        all.find(|one| one.server_id == computer && one.app_id == app)
+            .cloned()
+    });
+    let known = known.ok_or_else(gone)?;
+    let stop = op == "stopVisitor";
+    if !stop {
+        if !may_open(caller) {
+            return Err(owner_only());
+        }
+        confirmed(service, params)?;
+    }
+    let closed = super::visits::stop(service, computer, app, stop).await;
+    let closed = closed.map_err(|reason| failed(format!("Couldn't save it: {reason}")))?;
+    let who = format!("The app \"{}\" from {}", known.name, known.computer);
+    if stop {
+        log(
+            "outsideApps.narrow",
+            format!("{who} is stopped here"),
+            Some(app),
+        );
+    } else {
+        log(
+            "outsideApps.widen",
+            format!("{who} may use this computer again"),
+            Some(app),
+        );
+    }
+    Ok(after(service, closed))
+}
+
 /// Switches an app on or off and sets its level and projects. What takes something away goes
 /// first and always counts; the rest is only the owner's to give.
 async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answer {
@@ -433,14 +516,20 @@ async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answe
     let enabled = new_enabled.unwrap_or(app.enabled);
     let level = new_level.unwrap_or(app.level);
     let projects = new_projects.clone().unwrap_or_else(|| app.projects.clone());
-    let more_projects = match (&app.projects, &projects) {
-        (Projects::All, _) => false,
-        (Projects::Only(_), Projects::All) => true,
-        (had, Projects::Only(ids)) => ids.iter().any(|id| !had.allows(id)),
+    let new_computers = match &params["computers"] {
+        Value::Null => None,
+        value => Some(computers(value, &app.computers)?),
     };
-    let more = (enabled && !app.enabled) || level > app.level || more_projects;
+    let there = new_computers.as_ref().unwrap_or(&app.computers);
+    let more = (enabled && !app.enabled)
+        || level > app.level
+        || projects.is_more_than(&app.projects)
+        || is_more_there(&app.computers, there);
     if more && !may_open(caller) {
         return Err(owner_only());
+    }
+    if more {
+        confirmed(service, params)?;
     }
     let mut closings = Vec::new();
     if !enabled && app.enabled {
@@ -453,6 +542,9 @@ async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answe
         if projects != app.projects {
             closings.push(Closing::OnlyProjects(id.clone(), ids.clone()));
         }
+    }
+    if *there != app.computers {
+        closings.push(Closing::OnlyThere(id.clone(), there.clone()));
     }
     let mut closed = Closed::Saved;
     for closing in closings {
@@ -478,6 +570,9 @@ async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answe
                     if let Some(projects) = new_projects {
                         app.projects = projects;
                     }
+                    if let Some(computers) = new_computers {
+                        app.computers = computers;
+                    }
                     true
                 })
             })
@@ -498,7 +593,7 @@ async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answe
         "outsideApps.narrow"
     };
     let summary = if now.enabled {
-        let may = said(now.level, &now.projects);
+        let may = said(now.level, &now.projects, &now.computers);
         format!("The app \"{name}\" may now {may}")
     } else {
         format!("The app \"{name}\" is switched off")
@@ -510,6 +605,3 @@ async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answe
 #[cfg(test)]
 #[path = "http_tests.rs"]
 mod tests;
-    if more {
-        confirmed(service, params)?;
-    }

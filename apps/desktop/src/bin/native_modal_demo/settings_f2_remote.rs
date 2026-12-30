@@ -331,11 +331,11 @@ fn fixture_for(state: &str) -> RemoteFixture {
 }
 
 /// The apps that may use Ghostex: `remote-apps`, `-none`, `-off`, `-lost`, `-own`, `-change`,
-/// `-remove`.
+/// `-remove`, `-visitors`.
 fn outside_apps(state: &str) -> Value {
     let now = chrono::Utc::now().timestamp_millis();
     let apps = json!([
-        { "id": "claude", "name": "Claude", "kind": "claude", "level": "send", "projects": ["shop", "docs"], "enabled": true, "signedIn": true, "lastUsedAtMs": now - 120_000 },
+        { "id": "claude", "name": "Claude", "kind": "claude", "level": "send", "projects": ["shop", "docs"], "computers": [{ "id": "S2", "name": "Mini", "projects": ["api"] }], "enabled": true, "signedIn": true, "lastUsedAtMs": now - 120_000 },
         { "id": "grok", "name": "Grok Bot", "kind": "grok-bot", "level": "look", "projects": "all", "enabled": true, "signedIn": true, "lastUsedAtMs": now - 7_200_000 },
         { "id": "own", "name": "Home assistant", "kind": "other", "level": "start", "projects": ["shop"], "enabled": false, "signedIn": false, "lastUsedAtMs": null },
     ]);
@@ -346,6 +346,18 @@ fn outside_apps(state: &str) -> Value {
         "addressLost": state == "remote-apps-lost",
         "apps": if state == "remote-apps-none" { json!([]) } else { apps },
         "fromNewer": [],
+        // Also the answer to "computers".
+        "computers": [
+            { "id": "S2", "name": "Mini", "projects": [
+                { "id": "api", "name": "Shop API" },
+                { "id": "notes", "name": "Notes" },
+            ] },
+        ],
+        "visitors": if state == "remote-apps-visitors" {
+            json!([{ "computerId": "S3", "computer": "Studio", "appId": "poke", "name": "Poke", "kind": "poke", "level": "look", "stopped": false, "lastUsedAtMs": now - 300_000 }])
+        } else {
+            json!([])
+        },
         "projects": [
             { "id": "shop", "name": "Shop" },
             { "id": "docs", "name": "Docs" },

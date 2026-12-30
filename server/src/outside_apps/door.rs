@@ -112,6 +112,7 @@ pub(crate) struct Runtime {
     tell: Box<dyn Fn(Note) + Send + Sync>,
     pub(super) messages: super::send::Messages,
     pub(super) events: super::events::Log,
+    pub(super) visits: super::visits::Visits,
     /// Each app's turn to read something (`turn_to_look`).
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The gxserver the tools work in, once it runs.
@@ -133,6 +134,7 @@ impl Runtime {
             tell,
             messages: super::send::Messages::default(),
             events: super::events::Log::default(),
+            visits: super::visits::Visits::default(),
             turns: Mutex::default(),
             state: OnceLock::new(),
         }
@@ -655,6 +657,7 @@ pub(super) fn let_in(
         client_id: sign_in.client.id,
         level: picked.level,
         projects: picked.projects,
+        computers: picked.computers,
         enabled: true,
         connected_at_ms: now,
         last_used_at_ms: None,
