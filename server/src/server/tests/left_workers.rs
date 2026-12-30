@@ -6,7 +6,11 @@ use crate::coordinators::{
     own_session_counts, read_thread, set_main_coordinator, threads_open_under, SessionKey,
 };
 use crate::presentation::build_presentation_session_delta;
+use crate::previous_session_restore::{
+    restore_previous_session_with_db, RestorePreviousSessionRequest,
+};
 use crate::server::left_workers_refresh::{remember_places, ClosingCoordinator};
+use crate::server::open_conversation_http::PooledRestoreDb;
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -263,6 +267,62 @@ fn a_restored_coordinator_takes_its_workers_back_under_its_new_session() {
         (restored.1.as_str(), false)
     );
     assert_eq!(fixture.row(&main)["coordinatorRemoteThreads"], Value::Null);
+}
+
+/// Its row first goes out before its link has moved over, so it is sent again with it.
+#[test]
+fn a_restored_worker_shows_under_the_main_coordinator_at_once() {
+    let fixture = Fixture::new();
+    let main = fixture.coordinator("Main");
+    let closed = fixture.coordinator("Flow Layout");
+    let worker = fixture.session("Reviewer");
+    let db = fixture.db();
+    set_main_coordinator(&db, &DomainRepository::new(&db, "S7k"), &main, None).expect("main");
+    link_thread(&db, &worker.0, &worker.1, &closed.0, &closed.1, "task").expect("link");
+    fixture.set_lifecycle(&worker, "stopped");
+    fixture.set_lifecycle(&closed, "stopped");
+
+    let mut events = fixture.state.event_hub.subscribe();
+    let call = |path: &str, body: Value| -> Result<Value, DomainStateError> {
+        match path {
+            "/api/listPreviousSessions" => Ok(json!({ "results": [{
+                "projectId": worker.0, "sessionId": worker.1, "title": "Reviewer",
+                "agentId": "claude", "lifecycleState": "stopped",
+            }] })),
+            "/api/createSession" => {
+                let db = fixture.db();
+                let repository = DomainRepository::new(&db, "S7k");
+                let session =
+                    repository.create_session(body.as_object().expect("params"), false)?;
+                let id = session["sessionId"]
+                    .as_str()
+                    .expect("sessionId")
+                    .to_string();
+                fixture.send(&repository, &(worker.0.clone(), id));
+                Ok(json!({ "session": session }))
+            }
+            "/api/removeSession" => Ok(json!({})),
+            other => panic!("unexpected call {other}"),
+        }
+    };
+    let request = RestorePreviousSessionRequest {
+        project_id: worker.0.clone(),
+        session_id: worker.1.clone(),
+        reason: "test".to_string(),
+    };
+    let db_access = PooledRestoreDb {
+        state: &fixture.state,
+    };
+    let answer =
+        restore_previous_session_with_db(&request, &db_access, true, &call).expect("restore");
+
+    let mut last = Value::Null;
+    while let Ok(event) = events.try_recv() {
+        if event["delta"]["session"]["sessionId"] == answer["sessionId"] {
+            last = event["delta"]["session"].clone();
+        }
+    }
+    assert_eq!(shown_under(&last), (main.1.as_str(), true));
 }
 
 #[test]
