@@ -391,9 +391,10 @@ spec), which goes at the end of the page and can use `ghostex.picks` and
 cards sit right under the example. When two or more sections each show a
 competing choice of a question asked further down, give each one
 `"pick": {"question": "layout", "choice": "tabs"}` (that question's `name` and
-the choice's `value`) so each gets its Pick button. Never put `"pick"` on just
-one section for a question about all the pictures ("Merge it?", "Repair it?",
-Yes / No): those need no `"pick"` at all.
+the choice's `value`) so each gets its Pick button. Never put `"pick"` (or
+`data-question` / `data-choice`) on pictures for a yes/change question
+("Merge it?", "Build it?", "Repair it?", "Seen") or on a single choice: leave
+them as plain sections or figures.
 A section that asks something adds `question` (its text; `tag`, `name`,
 `note` and `multiple` are optional) and either:
 
@@ -1007,16 +1008,15 @@ and `data-choice` (first bullet below), which gives it a Pick button:
     another heading, gets no button, because a wrong Pick is worse than none.
   - When a question sits under mockups and no Pick could be tied,
     `ghostex visual check` fails and `ghostex show` says so, naming the
-    question. Add the attributes and check again. Pictures of finished work
-    above one question about all of them ("Merge it?" / "Change something",
-    Yes / No, "Repair it?" / "Leave it") pass without Pick buttons — never tie
-    one picture to a single choice (Pick buttons only show when at least two
-    choices of a question have tied drawings). For other context pictures
-    (such as a before-and-after pair above a non-yes/no question), put
-    `data-gx-no-pick` on each `<figure>` or on the element around them so the
-    checker leaves them alone — never use `data-gx-no-pick` on designs the
-    reader chooses between. (`ghostex visual build` adds it automatically for
-    a report section's own pictures.)
+    question. Add the attributes and check again. Never put `data-question` /
+    `data-choice` (or `"pick"`) on pictures for a yes/change question
+    ("Merge it?", "Build it?", "Repair it?", "Seen") or on a single choice —
+    leave them as plain sections or figures, and they pass without Pick buttons.
+    For other context pictures (such as a before-and-after pair above a
+    non-yes/no question), put `data-gx-no-pick` on each `<figure>` or on the
+    element around them so the checker leaves them alone — never use
+    `data-gx-no-pick` on designs the reader chooses between. (`ghostex visual build`
+    adds it automatically for a report section's own pictures.)
 - **A list you ask about carries its picks on its rows** (see "Lists you
   ask about" below): never list the items above a question and then again
   as its choices.
