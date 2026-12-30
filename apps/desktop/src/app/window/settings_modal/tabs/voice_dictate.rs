@@ -19,6 +19,7 @@
 //! apps/desktop/src/app/voice_agent/dictate_hotkey.rs, microphones.rs.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
+use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
     ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, keep_answer,
     last_answer, row_card, setting_row, settings_button, settings_segmented, settings_select,
@@ -338,6 +339,10 @@ impl VoiceAgentTab {
             }
             // How many rows the engine needs decides where the others stand.
             if self.dictate.unread() {
+                if self.dictate.machine.is_none() {
+                    let coming = [HOTKEY_MODE, SPACING];
+                    note_followed_coming(coming.into_iter().filter(|row| visible(row)), cx);
+                }
                 return rows;
             }
         } else {
