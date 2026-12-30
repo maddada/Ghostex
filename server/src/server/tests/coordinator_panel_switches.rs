@@ -538,3 +538,39 @@ async fn a_list_that_is_too_long_already_can_be_saved_but_not_grow() {
     rules.push(rule);
     assert!(save(&view, more).await.is_err());
 }
+
+/// Version 15.0 refuses a whole `config` that holds a key it doesn't know, and the panel of an
+/// older app sends the switch back missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cloud_switch_stays_out_of_config_and_survives_a_save_without_it() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    panel.set(&me, "cloud-subworkers", "on").await.expect("set");
+    let stored = || {
+        let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
+        let row: String = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key = ?1",
+                [format!(
+                    "coordinatorControl/v1/{}/{}",
+                    panel.project, panel.coordinator
+                )],
+                |row| row.get(0),
+            )
+            .expect("row");
+        serde_json::from_str::<Value>(&row).expect("json")
+    };
+    assert_eq!(stored()["cloudSubworkers"], true);
+    assert!(stored()["config"].get("cloudSubworkers").is_none());
+
+    let view = panel.call(&user, "read", json!({})).await.expect("read");
+    let mut draft = view["draft"].clone();
+    draft["config"]
+        .as_object_mut()
+        .expect("config")
+        .remove("cloudSubworkers");
+    let with = json!({ "revision": view["revision"], "draft": draft });
+    panel.call(&user, "save", with).await.expect("save");
+    assert_eq!(panel.shown("cloud-subworkers").await, ("on".into(), true));
+}

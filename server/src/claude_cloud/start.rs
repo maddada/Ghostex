@@ -198,18 +198,18 @@ fn start_inner(
         Some(branch) => task_with_branch(&task, branch),
         None => task.clone(),
     };
-    let length = prompt.chars().count();
-    if length > MAX_CLOUD_PROMPT_CHARS {
-        return Err(DomainStateError::bad_request(format!(
-            "The task is {length} characters; a cloud session starts with at most {MAX_CLOUD_PROMPT_CHARS}. Shorten it and try again."
-        )));
-    }
     // Another agent's subworker is told how its work gets back (subworker.rs).
     let subworker = super::subworker::is_subworker(&db, project_id, session_id);
     let prompt = match subworker {
         true => super::subworker::with_rules(&prompt),
         false => prompt,
     };
+    let length = prompt.chars().count();
+    if length > MAX_CLOUD_PROMPT_CHARS {
+        return Err(DomainStateError::bad_request(format!(
+            "The task is {length} characters; a cloud session starts with at most {MAX_CLOUD_PROMPT_CHARS}. Shorten it and try again."
+        )));
+    }
     let login = remote::login_for(&state.paths.home_dir, &db, &record);
     let one_year =
         super::accounts::one_year_refusal(&db, text(&record.raw, "accountId").as_deref());
@@ -260,6 +260,8 @@ fn start_inner(
             record
                 .raw
                 .insert("startedAt".to_string(), json!(crate::domain::now_iso()));
+            // claude.ai just answered: its worker rests until the first look.
+            super::subworker::note_read(project_id, session_id);
         }
         Err(error) => {
             record.state = CloudState::Failed;
@@ -269,6 +271,34 @@ fn start_inner(
     save(state, &db, &repository, project_id, session_id, &record)?;
     super::poller::wake_claude_cloud_poller();
     Ok(answer(&record))
+}
+
+/// Puts a start that was refused before it began into the record, where the row and a worker see
+/// it: nobody waits for its answer.
+pub(super) fn note_refused_start(
+    state: &AppState,
+    params: &Map<String, Value>,
+    error: &DomainStateError,
+) -> Result<(), DomainStateError> {
+    let project_id = text(params, "projectId").unwrap_or_default();
+    let session_id = text(params, "sessionId").unwrap_or_default();
+    let db = open(state)?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let (_, mut record) = load(&repository, &project_id, &session_id)?;
+    if is_starting(&project_id, &session_id)
+        || !matches!(record.state, CloudState::Draft | CloudState::Failed)
+    {
+        return Ok(());
+    }
+    record.state = CloudState::Failed;
+    record.error = Some(error.message.clone());
+    record.raw.insert(
+        "startRequestedAt".to_string(),
+        json!(crate::domain::now_iso()),
+    );
+    save(state, &db, &repository, &project_id, &session_id, &record)?;
+    super::poller::wake_claude_cloud_poller();
+    Ok(())
 }
 
 /// `send {projectId, sessionId, text}`: one follow-up message to the running cloud session.

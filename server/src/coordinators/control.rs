@@ -168,6 +168,8 @@ impl Draft {
         let mut d: Self = serde_json::from_value(v.clone())
             .map_err(|e| bad(format!("Invalid control panel edit: {e}")))?;
         d.config.validate()?;
+        // The panel has no control for it, and an older app or a profile leaves it out.
+        d.config.cloud_subworkers = d.config.cloud_subworkers.or(now.config.cloud_subworkers);
         if let Some(rules) = d.standing_rules.take() {
             let now = now.standing_rules.as_ref().map_or(0, Vec::len);
             d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules, now)?);
@@ -213,8 +215,11 @@ pub fn apply_controls(
 }
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
     let row = read_metadata(db, &storage(k))?;
-    serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
-        .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))
+    let mut config: Config =
+        serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
+            .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
+    config.cloud_subworkers = row["cloudSubworkers"].as_bool();
+    Ok(config)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {
@@ -294,11 +299,20 @@ fn write_config(
     config: &Config,
     first_request: &str,
 ) -> Result<()> {
-    let payload = json!({
+    // Beside `config`: 15.0 refuses a whole `config` that holds a key it doesn't know.
+    let cloud_subworkers = config.cloud_subworkers;
+    let config = Config {
+        cloud_subworkers: None,
+        ..config.clone()
+    };
+    let mut payload = json!({
         "config": config,
         "firstRequest": first_request,
         "nonce": uuid::Uuid::new_v4().to_string(),
     });
+    if let Some(on) = cloud_subworkers {
+        payload["cloudSubworkers"] = json!(on);
+    }
     write_metadata(db, &storage(k), &payload)
 }
 pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
@@ -726,6 +740,8 @@ pub(crate) fn handle(
                 )?
                 .config;
                 c.profile = name.into();
+                // As in `write_config`: 15.0 could not read a profile that holds it.
+                c.cloud_subworkers = None;
                 profiles[name] = json!(c);
                 write_metadata(db, PROFILES, &profiles)?;
                 return Ok(json!({"profiles":profiles}));

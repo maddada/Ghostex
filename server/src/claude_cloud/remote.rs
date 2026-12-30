@@ -127,6 +127,8 @@ pub(super) fn repo_access(login: &Login, repo: &str) -> RepoAccess {
             access => return access,
         }
     }
+    // Every token was refused, as in `get`.
+    crate::accounts::claude_resets::forget_keychain_reads();
     RepoAccess::Unknown
 }
 

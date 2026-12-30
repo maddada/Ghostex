@@ -41,6 +41,8 @@ const READ_FRESH: Duration = Duration::from_secs(15 * 60);
 const SILENT_AFTER_MINUTES: i64 = 10;
 /// A finished turn that could not be passed on for this long keeps no worker resting.
 const PASS_ON_MINUTES: i64 = 30;
+/// A new session that has not started by then has no task coming.
+const DRAFT_MINUTES: i64 = 2;
 /// The most of a subworker's last message passed on; the rest is read with `ghostex claude-cloud`.
 const REPLY_MAX_CHARS: usize = 6_000;
 /// The record key holding what the worker was already told.
@@ -223,6 +225,8 @@ fn follow_up_is_unread(record: &CloudRecord) -> bool {
 fn news_is_coming(record: &CloudRecord) -> bool {
     match record.state {
         CloudState::Starting => true,
+        // Just made: its task is on the way and starts it (chat.rs).
+        CloudState::Draft => minutes_since(raw_text(record, "createdAt")) < DRAFT_MINUTES,
         CloudState::Running => {
             // Not read yet, working, or its finished turn is about to be passed on.
             matches!(raw_text(record, "remoteStatus"), "" | "working")
@@ -247,7 +251,8 @@ pub(crate) fn waits_on_cloud_subworkers(
         .iter()
         .any(|(link, record)| {
             news_is_coming(record)
-                && (record.state == CloudState::Starting || read_lately(&link.key()))
+                && (matches!(record.state, CloudState::Draft | CloudState::Starting)
+                    || read_lately(&link.key()))
         })
 }
 
@@ -326,11 +331,17 @@ fn review_news(review: &PullRequestReview, round: u64, reference: &str) -> Strin
         "" => "none ran",
         _ => "still running after a long wait",
     };
-    let reviewer = match review.reviewed {
-        true => "has reviewed it",
-        false => "said nothing",
+    let reviewer = match (review.reviewed, review.wrote, review.wants_changes) {
+        (_, _, true) => "asks for changes",
+        (true, true, _) => "has reviewed it and wrote a summary: read it",
+        (true, false, _) => "has reviewed it",
+        (false, ..) => "said nothing",
     };
-    let next = if review.checks == "SUCCESS" && review.open_comments == 0 {
+    let next = if review.checks == "SUCCESS"
+        && review.open_comments == 0
+        && !review.wants_changes
+        && !review.wrote
+    {
         "Nothing is left to fix from the review. Do your own final check now, then report."
             .to_string()
     } else if round > REVIEW_ROUNDS {
@@ -352,7 +363,8 @@ pub(super) struct News {
     told: Value,
 }
 
-/// When a pull request's head was first seen without its review.
+/// When a pull request's head was first seen without checks, with running ones, and with finished
+/// ones: the reviewer's time starts only with the last.
 fn review_waits() -> &'static Mutex<HashMap<String, Instant>> {
     static WAITS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     WAITS.get_or_init(Default::default)
@@ -381,9 +393,15 @@ fn review_of(record: &CloudRecord) -> Option<(String, PullRequestReview)> {
         return None;
     }
     let waited = {
+        let checks = match review.checks.as_str() {
+            "" => "none",
+            "PENDING" | "EXPECTED" => "running",
+            _ => "in",
+        };
         let mut waits = review_waits().lock().ok()?;
+        waits.retain(|_, since| since.elapsed() < Duration::from_secs(24 * 60 * 60));
         waits
-            .entry(format!("{url}@{head}"))
+            .entry(format!("{url}@{head} {checks}"))
             .or_insert_with(Instant::now)
             .elapsed()
     };
@@ -410,7 +428,16 @@ fn news_of(state: &AppState, link: SubworkerLink, look_at_reviews: bool) -> Opti
     let (record, login) = {
         let db = open(state).ok()?;
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let (_, record) = load(&repository, &link.project_id, &link.session_id).ok()?;
+        let (session, record) = load(&repository, &link.project_id, &link.session_id).ok()?;
+        // Nobody is left to tell, and asking claude.ai and GitHub again would never end.
+        let opener = link.opener_key();
+        let opener = repository.get_session(&opener.0, &opener.1).ok()??;
+        if [&session, &opener]
+            .iter()
+            .any(|session| session["lifecycleState"] == "stopped")
+        {
+            return None;
+        }
         // Only a turn not told yet is read on claude.ai.
         let login = (record.state == CloudState::Running
             && told(&record, "at") != turn_stamp(&record))
@@ -425,7 +452,10 @@ fn news_of(state: &AppState, link: SubworkerLink, look_at_reviews: bool) -> Opti
     );
     match record.state {
         CloudState::Failed => {
-            let start = raw_text(&record, "startRequestedAt");
+            let start = match raw_text(&record, "startRequestedAt") {
+                "" => "never",
+                at => at,
+            };
             (told(&record, "start") != start).then(|| News {
                 text: failed_start_news(&record),
                 told: json!({ "start": start }),
@@ -561,6 +591,11 @@ mod tests {
     #[test]
     fn a_worker_rests_only_while_news_is_coming() {
         assert!(news_is_coming(&record(json!({}))));
+        let mut draft = record(json!({ "createdAt": chrono::Utc::now().to_rfc3339() }));
+        draft.state = CloudState::Draft;
+        assert!(news_is_coming(&draft));
+        draft.raw["createdAt"] = json!("2026-12-01T00:00:00Z");
+        assert!(!news_is_coming(&draft));
         assert!(news_is_coming(&record(
             json!({ "remoteStatus": "working", "remoteUpdatedAt": "t1" })
         )));
@@ -611,6 +646,8 @@ mod tests {
             head: String::new(),
             checks: checks.to_string(),
             reviewed,
+            wrote: false,
+            wants_changes: false,
             open_comments: 0,
         };
         let soon = Duration::from_secs(60);
