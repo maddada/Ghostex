@@ -500,6 +500,21 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// The time the Undo of the last thing done in `run` has, when it runs out.
+    pub(crate) fn inbox_run_undo_clock(
+        &self,
+        run: &InboxRun,
+        cx: &gpui::App,
+    ) -> Option<crate::app::window::toast::UndoClock> {
+        let sent = run.undoable()?.sent.as_deref()?;
+        #[cfg(not(ghostex_web))]
+        if let Some(page_id) = InboxRun::page_waits(sent) {
+            return crate::app::pending_actions::undo_clock(page_id, cx);
+        }
+        let _ = cx;
+        self.gx_store.inbox.undo_clock(sent)
+    }
+
     /// Takes the last thing back, with what was sent for it.
     pub(crate) fn inbox_run_undo(&mut self, cx: &mut gpui::Context<Self>) {
         let mut sent = None;

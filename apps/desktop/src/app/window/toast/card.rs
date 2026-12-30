@@ -24,13 +24,17 @@ pub(super) fn toast_surface_compact(
     toast_surface_sized(colors, light, frosted, true)
 }
 
+fn toast_radius(compact: bool) -> f32 {
+    if compact { 9.0 } else { 10.0 }
+}
+
 fn toast_surface_sized(
     colors: &GpuiAppToastColors,
     light: bool,
     frosted: bool,
     compact: bool,
 ) -> gpui::Div {
-    let radius = if compact { 9.0 } else { 10.0 };
+    let radius = toast_radius(compact);
     let pad_x = if compact {
         10.0
     } else {
@@ -141,6 +145,7 @@ pub(super) fn toast_word(
         .px(px(6.0))
         .flex()
         .items_center()
+        .gap(px(6.0))
         .rounded(px(6.0))
         .hover(move |style| style.bg(ink.opacity(0.08)))
         .active(move |style| style.bg(ink.opacity(0.14)))
@@ -164,9 +169,8 @@ pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors
         .into_any_element()
 }
 
-/// Compact Undo icon button placed directly below the green status dot inside a sidebar toast
-/// (CDXC:AppModal 2026-12-30 DECISION: User: "for 2nd one i don't like undo there at the bottom
-/// let's move it to be just icon button below the green dot there").
+/// Undo in a sidebar toast: an icon button, which `sidebar_toast_left_column` puts in the dot's
+/// place.
 pub(super) fn toast_undo_icon_button(
     id: impl Into<gpui::ElementId>,
     colors: &GpuiAppToastColors,
@@ -192,33 +196,52 @@ pub(super) fn toast_undo_icon_button(
         )
 }
 
-/// Left column for a compact sidebar toast: status dot on line 1, with the Undo icon button
-/// centered directly below it when present.
+/// Left column for a compact sidebar toast: the status dot, and in its place the Undo icon button
+/// while the toast is `hovered`. The unseen button stays in the tree for screen readers, and nothing
+/// moves when it shows.
+///
+/// CDXC:AppModal 2026-12-30 DECISION:
+/// User, of the button that always stood below the dot: "only show the undo icon button if I hover over". Then on the Live page "Sidebar Undo toast: a bar instead of the circle" they picked "In the green dot's place". Supersedes the same day's "let's move it to be just icon button below the green dot there".
 pub(super) fn sidebar_toast_left_column(
     indicator: AnyElement,
     undo_icon: Option<AnyElement>,
+    hovered: bool,
 ) -> AnyElement {
     let Some(undo_icon) = undo_icon else {
         return indicator;
     };
+    let shown = |shown: bool| if shown { 1.0 } else { 0.0 };
     div()
+        .relative()
         .flex_shrink_0()
         .self_start()
         .w(px(20.0))
+        .h(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT))
         .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(4.0))
-        .child(div().w_full().flex().justify_center().child(indicator))
-        .child(undo_icon)
+        .justify_center()
+        .child(div().flex().opacity(shown(!hovered)).child(indicator))
+        .child(
+            div()
+                .absolute()
+                .top(px(-1.0))
+                .left_0()
+                .opacity(shown(hovered))
+                .child(undo_icon),
+        )
         .into_any_element()
+}
+
+/// How long the Undo on a toast's card is still there, along the card's bottom edge.
+pub(super) fn toast_countdown(clock: &UndoClock, light: bool, compact: bool) -> AnyElement {
+    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
+    clock.bar(px(toast_radius(compact) - 1.0), ink)
 }
 
 /// Visible expand/collapse chevron pill on the right of compact sidebar toasts whose details or
 /// overflowed title are hidden until clicked (CDXC:AppModal 2026-12-30 DECISION: User: "Make the
 /// toast never longer than 2. If I click on the toast, it expands, but we need to indicate this
 /// when I hover, or even without hovering. We need to indicate that this can expand so I can click
-/// on it to expand it."). Stays on the right so the card's bottom 2px and bottom-left remain free.
+/// on it to expand it."). Stays on the right so the countdown has the card's bottom edge.
 pub(super) fn sidebar_toast_expand_button(
     id: impl Into<gpui::ElementId>,
     expanded: bool,
@@ -280,7 +303,7 @@ pub(super) fn sidebar_toast_expand_button(
         .child(gpui::svg().path(icon).size(px(12.0)).text_color(icon_color))
 }
 
-/// Compact sidebar toast row: left column (dot, plus Undo icon below when present), full-width
+/// Compact sidebar toast row: left column (dot, or Undo in its place), full-width
 /// clickable text column, and optional expand/collapse chevron on the right.
 pub(super) fn sidebar_toast_row(
     left: AnyElement,
@@ -325,11 +348,11 @@ pub(crate) fn standing_toast(
     let light = chrome_uses_light_appearance();
     let colors = GpuiAppToastColors::resolve(light);
     let words = |words: &str| crate::app::screenshot_mode::masked_string(words.to_string());
+    let clock = undo.as_ref().and_then(|undo| undo.clock.clone());
     let undo = undo.map(|undo| {
         let word = toast_word(id, "Undo", &colors, light)
             .role(gpui::Role::Button)
             .aria_label("Undo")
-            .gap(px(6.0))
             .children(undo.key)
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -351,6 +374,7 @@ pub(crate) fn standing_toast(
             detail,
             undo,
         ))
+        .children(clock.map(|clock| toast_countdown(&clock, light, false)))
         .into_any_element()
 }
 
@@ -424,9 +448,11 @@ pub(crate) fn pressable_toast(toast: PressableToast) -> gpui::Stateful<gpui::Div
         ))
 }
 
-/// Undo on a [`standing_toast`]: its key's cap, and what a press does.
+/// Undo on a [`standing_toast`]: its key's cap, the time it has when it runs out, and what a press
+/// does.
 pub(crate) struct StandingUndo {
     pub(crate) key: Option<AnyElement>,
+    pub(crate) clock: Option<UndoClock>,
     pub(crate) press: Box<dyn Fn(&mut Window, &mut gpui::App)>,
 }
 

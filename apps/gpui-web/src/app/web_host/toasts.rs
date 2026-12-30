@@ -319,6 +319,7 @@ impl GhostexGpuiApp {
             command,
             label: None,
             run: Some(run),
+            clock: Default::default(),
         };
         self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
@@ -376,6 +377,7 @@ impl GhostexGpuiApp {
         }
         toasts.epoch = toasts.epoch.wrapping_add(1);
         toast.epoch = toasts.epoch;
+        toast.start_undo_clock();
         let auto_dismiss =
             (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.shown_ms()));
         if let Some(existing) = toasts
@@ -411,25 +413,41 @@ impl GhostexGpuiApp {
             }
         }
         if let Some((toast_id, epoch, duration_ms)) = auto_dismiss {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(duration_ms))
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    if this
-                        .web_host
-                        .toasts
-                        .toasts
-                        .iter()
-                        .any(|toast| toast.id == toast_id && toast.epoch == epoch)
-                    {
-                        this.remove_gpui_app_toast(&toast_id, cx);
-                    }
-                });
-            })
-            .detach();
+            self.dismiss_toast_after(toast_id, epoch, duration_ms, cx);
         }
         self.sync_web_toasts(cx);
+    }
+
+    /// The desktop's `schedule_gpui_app_toast_auto_dismiss`: an Undo the pointer stopped is asked
+    /// again for the time it has left.
+    fn dismiss_toast_after(
+        &mut self,
+        toast_id: String,
+        epoch: u64,
+        duration_ms: u64,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(duration_ms))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(toast) = (this.web_host.toasts.toasts.iter())
+                    .find(|toast| toast.id == toast_id && toast.epoch == epoch)
+                else {
+                    return;
+                };
+                let left = toast
+                    .undo_clock()
+                    .map_or(0, |clock| clock.left().as_millis());
+                if left > 0 {
+                    this.dismiss_toast_after(toast_id, epoch, (left as u64).max(50), cx);
+                } else {
+                    this.remove_gpui_app_toast(&toast_id, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// A notice's button. The page has no Settings, so it says where to go.
