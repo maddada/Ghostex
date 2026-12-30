@@ -397,22 +397,11 @@ impl GhostexGpuiApp {
         });
         cx.spawn(async move |this, cx| {
             let mut ended = false;
-            // The engine stops the background server to copy a damaged database.
-            let mut server_stopped = false;
             while let Some(event) = receiver.next().await {
                 ended = !matches!(event, DowngradeEvent::Stage(_));
-                server_stopped |= matches!(
-                    event,
-                    DowngradeEvent::Stage(DowngradeStage::DataCopied { damaged: true })
-                        | DowngradeEvent::Failed(DowngradeError::BackupFailed { .. })
-                );
                 let version = version.clone();
                 let quits = event == DowngradeEvent::Stage(DowngradeStage::ReadyToQuit);
                 let there = this.update(cx, |app, cx| {
-                    // Ghostex stays, so it needs its server; also when the window is closed.
-                    if ended && server_stopped {
-                        app.start_gpui_local_gxserver_bootstrap(false, cx);
-                    }
                     app.downgrade_event(&run, version, event, kept_here, cx)
                 });
                 if there.is_err() || quits || ended {
