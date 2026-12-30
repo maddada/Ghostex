@@ -2578,8 +2578,6 @@ mod tests {
         assert!(working.get("preview").is_none());
     }
 
-    /// Otherwise a question the worker is already answering also pings the user, and a sign-in only
-    /// the user can do must still reach them.
     /// Its item stays under In progress, and nobody is woken to give it an owner.
     #[test]
     fn a_worker_resting_for_the_cloud_is_still_on_its_task() {
@@ -2626,6 +2624,8 @@ mod tests {
         assert_eq!(wait(true), "Waiting for its Claude cloud subworkers");
     }
 
+    /// Otherwise a question the worker is already answering also pings the user, and a sign-in only
+    /// the user can do must still reach them.
     #[test]
     fn a_cloud_subworkers_question_is_no_ping() {
         let now = chrono::Utc::now();
