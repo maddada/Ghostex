@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use ghostex_gx_core::{MachineId, SessionKey};
+use ghostex_gx_core::{MachineId, ProjectKey, SessionKey};
 use serde_json::{Value, json};
 
 use super::GpuiExtensionPlacement;
@@ -12,8 +12,8 @@ use super::snapshot::copy_details_from_presentation_session;
 use super::types::GpuiExtensionPermission;
 use crate::app::core::*;
 
-/// The open chat and the Space; a page hears of it when they change.
-pub(super) type SidebarPagePlace = (Option<SessionKey>, Option<String>);
+/// What a page's context is about: the open chat, the Space and the project in view.
+pub(super) type SidebarPagePlace = (Option<SessionKey>, Option<String>, Option<ProjectKey>);
 
 /// What `sessions()` says of a chat too.
 const OPEN_CHAT_FIELDS: [&str; 7] = [
@@ -25,22 +25,15 @@ const OPEN_CHAT_FIELDS: [&str; 7] = [
     "agent",
     "lastActive",
 ];
-/// What only `projects()` says.
-const OPEN_CHAT_PROJECT_FIELDS: [&str; 5] = [
-    "project",
-    "projectPath",
-    "worktree",
-    "worktreeBranch",
-    "parentProject",
-];
+/// What `projects()` says of a chat's project.
+const OPEN_CHAT_PROJECT_FIELDS: [&str; 2] = ["project", "projectPath"];
 
 impl GhostexGpuiApp {
     pub(super) fn sidebar_page_place(&self) -> SidebarPagePlace {
-        let spaces = &self.gx_store.sidebar_list.view().spaces;
-        let space = spaces.iter().find(|space| space.selected);
         (
             self.sidebar_page_open_chat(),
-            space.map(|space| space.id.to_string()),
+            self.sidebar_page_space(),
+            self.sidebar_page_project(),
         )
     }
 
@@ -51,8 +44,20 @@ impl GhostexGpuiApp {
         open.machine.is_local().then_some(open)
     }
 
+    fn sidebar_page_space(&self) -> Option<String> {
+        let spaces = &self.gx_store.sidebar_list.view().spaces;
+        let space = spaces.iter().find(|space| space.selected)?;
+        Some(space.id.to_string())
+    }
+
+    /// The project in view, on this computer: `projects()` lists no other's.
+    fn sidebar_page_project(&self) -> Option<ProjectKey> {
+        let project = ProjectKey::parse_workspace_project_id(self.view_project_id()?)?;
+        project.machine.is_local().then_some(project)
+    }
+
     /// CDXC:Extensions 2026-12-31 WHY:
-    /// A sidebar page stands where all chats are listed, so its context says only what the user ticked at the install. Views and popups keep the general one (`extension_context_payload`).
+    /// A sidebar page stands where all chats are listed, so its context says only what the user ticked at the install, and is put together here from nothing: what the general one (`extension_context_payload`, for views and popups) gains later never reaches a page unasked.
     pub(super) fn sidebar_page_context(&self, extension_id: &str) -> Value {
         let extension = self.extensions_snapshot.installed.get(extension_id);
         let allowed = |permission| {
@@ -61,22 +66,28 @@ impl GhostexGpuiApp {
             })
         };
         let projects = allowed(GpuiExtensionPermission::ProjectsRead);
-        let mut context = self.extension_context_payload(
-            &self.extension_surface_context(GpuiExtensionPlacement::View),
-        );
-        context["startSession"] = Value::Null;
-        context["activeSession"] = allowed(GpuiExtensionPermission::SessionsRead)
+        let chat = allowed(GpuiExtensionPermission::SessionsRead)
             .then(|| self.sidebar_page_open_chat_details(projects))
+            .flatten();
+        let space = allowed(GpuiExtensionPermission::SpacesRead)
+            .then(|| self.sidebar_page_space())
+            .flatten();
+        let presentation = self.gx_store.core.presentation();
+        let project = projects
+            .then(|| self.sidebar_page_project())
             .flatten()
-            .unwrap_or_default();
-        if !allowed(GpuiExtensionPermission::SpacesRead) {
-            context["activeSpaceId"] = Value::Null;
-        }
-        if !projects {
-            context["project"] = json!({ "name": "", "path": null });
-            context["worktree"] = json!({ "isWorktree": false, "branch": null });
-        }
-        context
+            .and_then(|project| presentation.project(&project));
+        json!({
+            "activeSession": chat,
+            "activeSpaceId": space,
+            "startSession": null,
+            "project": {
+                "name": project.map_or("", |project| project.title.as_str()),
+                "path": project.and_then(|project| project.path.as_deref()),
+            },
+            "worktree": { "isWorktree": false, "branch": null },
+            "placement": GpuiExtensionPlacement::View.as_str(),
+        })
     }
 
     fn sidebar_page_open_chat_details(&self, with_project: bool) -> Option<Value> {

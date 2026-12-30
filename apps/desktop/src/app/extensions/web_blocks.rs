@@ -67,6 +67,8 @@ struct WebBlockPage {
     surface: Entity<CefSurface>,
     url: String,
     full_sidebar: bool,
+    /// The context a full-height page was last told, so it hears of nothing it may not see.
+    told: Option<serde_json::Value>,
 }
 
 #[derive(Default)]
@@ -90,7 +92,7 @@ struct WebBlockFrame {
     /// The sidebar's look when it last drew a full-height page, and whether that one is news.
     look: Option<SidebarPageLook>,
     look_changed: bool,
-    /// The open chat and Space the full-height pages were last told of.
+    /// What the full-height pages' context was last about.
     place: Option<SidebarPagePlace>,
 }
 
@@ -550,6 +552,7 @@ impl GhostexGpuiApp {
                             surface,
                             url,
                             full_sidebar,
+                            told: None,
                         },
                     ) {
                         old.surface
@@ -628,25 +631,41 @@ impl GhostexGpuiApp {
                 &self.extension_surface_context(GpuiExtensionPlacement::View),
             ),
         );
-        let pages: Vec<(Entity<CefSurface>, serde_json::Value)> = self
+        let sidebar_pages: Vec<(WebBlockKey, serde_json::Value)> = self
+            .extension_web_blocks
+            .pages
+            .keys()
+            .filter(|key| key.is_sidebar_page())
+            .map(|key| (key.clone(), self.sidebar_page_context(&key.extension_id)))
+            .collect();
+        let others: Vec<Entity<CefSurface>> = self
             .extension_web_blocks
             .pages
             .iter()
-            .map(|(key, page)| {
-                let message = if key.is_sidebar_page() {
-                    cef::sidebar_bridge_manifest::extension_bridge_context_changed_message(
-                        self.sidebar_page_context(&key.extension_id),
-                    )
-                } else {
-                    message.clone()
-                };
-                (page.surface.clone(), message)
-            })
+            .filter(|(key, _)| !key.is_sidebar_page())
+            .map(|(_, page)| page.surface.clone())
             .collect();
-        for (surface, message) in pages {
+        for surface in others {
             surface.update(cx, |surface, _| {
                 surface.dispatch_extension_bridge_message(&message);
             });
+        }
+        for (key, context) in sidebar_pages {
+            let Some(page) = self.extension_web_blocks.pages.get_mut(&key) else {
+                continue;
+            };
+            if page.told.as_ref() == Some(&context) {
+                continue;
+            }
+            let message = cef::sidebar_bridge_manifest::extension_bridge_context_changed_message(
+                context.clone(),
+            );
+            let arrived = page.surface.update(cx, |surface, _| {
+                surface.dispatch_extension_bridge_message(&message)
+            });
+            if arrived {
+                page.told = Some(context);
+            }
         }
     }
 
