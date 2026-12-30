@@ -11,6 +11,9 @@ const SCREENSHOT_MAX_HEIGHT: f64 = 48000.0;
 /// The most PNG bytes kept of one size's screenshot; a longer page is cut there. An answer from
 /// gxserver holds at least one size (request.rs `ANSWER_MAX_BYTES`).
 const SCREENSHOT_MAX_BYTES: usize = 18 * 1024 * 1024;
+/// The most PNG bytes kept in a single slice; a heavier slice is retaken at half height so at
+/// least two parts fit within `SCREENSHOT_MAX_BYTES` instead of cutting after the first slice.
+const SCREENSHOT_PART_MAX_BYTES: usize = SCREENSHOT_MAX_BYTES / 2;
 pub(super) const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(crate) struct PageCheck {
@@ -275,7 +278,7 @@ fn check_width(browser: &mut Browser, page_url: &str, check: &PageCheck) -> CliR
                 let png = BASE64_STANDARD.decode(data).map_err(|error| {
                     CliError::Other(format!("Chrome's screenshot could not be read: {error}"))
                 })?;
-                if png.len() <= SCREENSHOT_MAX_BYTES || part <= 1.0 {
+                if png.len() <= SCREENSHOT_PART_MAX_BYTES || part <= 1.0 {
                     break png;
                 }
                 part = (part / 2.0).floor().max(1.0);
@@ -1647,7 +1650,7 @@ mod tests {
         std::fs::write(
             &page,
             r#"<!doctype html><html><head><title>Noise</title><style>
-body{margin:0;padding:0;background:#000}canvas{display:block;width:1000px;height:3000px}
+body{margin:0;padding:0;background:#000}canvas{display:block;width:1000px;max-width:none;height:3000px}
 </style></head><body>
 <canvas id="a" width="2000" height="6000"></canvas>
 <canvas id="b" width="2000" height="6000"></canvas>
@@ -1686,11 +1689,11 @@ for (const id of ['a', 'b']) {
         for file in &result.screenshots {
             let len = std::fs::metadata(file).expect("part file exists").len() as usize;
             assert!(
-                len > 0 && len <= SCREENSHOT_MAX_BYTES,
+                len > 0 && len <= SCREENSHOT_PART_MAX_BYTES,
                 "part {} size {} must fit within {}",
                 file.display(),
                 len,
-                SCREENSHOT_MAX_BYTES
+                SCREENSHOT_PART_MAX_BYTES
             );
             total_bytes += len;
         }
