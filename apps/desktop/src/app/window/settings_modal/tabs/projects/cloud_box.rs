@@ -37,6 +37,7 @@ use std::time::Duration;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Saving a snapshot asks the provider to start it; deleting one waits for the provider.
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(90);
+const SAVE_FAILED: &str = "Couldn't save the cloud box settings";
 
 #[derive(Clone, Default)]
 pub(super) struct ProjectCloudBoxState {
@@ -327,9 +328,11 @@ impl ProjectsTab {
             read.clone(),
             READ_TIMEOUT,
             move |result, cx: &mut App| {
+                let notices = store.clone();
                 let answered = move |result: Result<ProjectSettingsResult, String>,
                                      cx: &mut App| {
-                    let _ = this.update(cx, |page, cx| {
+                    let error = result.as_ref().err().cloned();
+                    let on_page = this.update(cx, |page, cx| {
                         match result {
                             Ok(saved) if page.cloud_box.project_id == project_id => {
                                 page.cloud_box.busy.remove("settings");
@@ -343,6 +346,12 @@ impl ProjectsTab {
                         page.cloud_box.keep();
                         cx.notify();
                     });
+                    // Settings closed: the notice shows in the app's own window.
+                    if let (Err(_), Some(error)) = (on_page, error) {
+                        notices.update(cx, |store, cx| {
+                            store.toast("error", SAVE_FAILED, &error, cx)
+                        });
+                    }
                 };
                 let mut newest = match parse::<ProjectSettingsResult>(result) {
                     Ok(newest) => newest,
@@ -371,7 +380,7 @@ impl ProjectsTab {
         error: &str,
         cx: &mut Context<Self>,
     ) {
-        self.toast_error("Couldn't save the cloud box settings", error, cx);
+        self.toast_error(SAVE_FAILED, error, cx);
         if self.cloud_box.project_id == project_id {
             self.cloud_box.busy.remove("settings");
             self.cloud_box.settings = Some(before);
@@ -1189,6 +1198,24 @@ mod tests {
         let last = host.borrow().asked.len() - 1;
         answer(&host, last, Ok(json!({ "size": "small" })), cx);
         assert_eq!(sent(&host)["settings"]["size"], "large");
+    }
+
+    #[gpui::test]
+    fn a_failed_save_is_said_also_when_settings_closed(cx: &mut TestAppContext) {
+        for read_works in [false, true] {
+            let (store, host) = settings(cx);
+            let page = open(&store, cx);
+            answer(&host, 0, Ok(json!({ "size": "small" })), cx);
+            pick_size(&page, "large", cx);
+            drop(page);
+            cx.run_until_parked();
+            let newest = |host: &Rc<RefCell<Host>>| host.borrow().asked.len() - 1;
+            if read_works {
+                answer(&host, newest(&host), Ok(json!({ "size": "small" })), cx);
+            }
+            answer(&host, newest(&host), Err("no answer".to_string()), cx);
+            assert_eq!(host.borrow().told, ["no answer"]);
+        }
     }
 
     #[gpui::test]
