@@ -131,7 +131,6 @@ impl GhostexGpuiApp {
             content_width,
             window,
         );
-        let popup_bounds = self.flow_update_list_bounds(kind, trigger_bounds, popup_bounds, window);
         let popup_height = popup_bounds.size.height.as_f32();
         // PopupMenu's bordered root owns this chrome outside its inner items column.
         let menu_width =

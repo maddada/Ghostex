@@ -727,7 +727,7 @@ A much simpler outside for the same Ghostex window: your projects with their coo
 
 Unified updater for Ghostex, remote computers' Ghostex, enabled agent CLIs, Claude/Codex Swap, Cua Driver, SpaceO, installed tools, Hex, extensions, `code-server`, CEF runtime, and the Easy Connect helper.
 
-- **Open / enable**: **Settings > Updates** (`ghostex settings open --tab updates`) or the down-arrow update button that shows while an update is waiting: in the header in Classic; in Flow in the sidebar's top row, or at the bottom of the left rail while the sidebar is closed or too narrow for it.
+- **Open / enable**: **Settings > Updates** (`ghostex settings open --tab updates`) or the down-arrow update button that shows while an update is waiting: in the header in Classic; in Flow at the top right of the pane you are in, left of its three dots (no pane shows it while a full page such as the Inbox is open).
 - **Key capabilities**: Per-category check intervals (`updatesCheckGhostex|Agents|Tools|Extensions`), **Download proxy** (`downloadProxy`, `downloadProxyUrl`), **Machine picker** + **Update all machines**, **Not installed** one-click installer list, **Update all** (restarts updated agents into the same chat once idle; Ghostex updates last without stopping agents), per-card **Auto-update** (off by default), and Linux package-manager agent updates (`pacman`/`apt`/`dnf`, plus **Switch, no more passwords** / `ghostex agent-cli switch-install <agent>`).
 - **CLI & settings**: `ghostex app-update status|check|install|auto|restart`, `ghostex agent-cli update|switch-install <agent>`. Settings: `updatesCheck*`, `downloadProxy`, `downloadProxyUrl`.
 - **Gotchas**:

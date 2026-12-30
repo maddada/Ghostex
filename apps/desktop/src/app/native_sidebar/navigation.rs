@@ -96,32 +96,6 @@ impl GhostexGpuiApp {
         room >= top_row_narrowest(others, scale)
     }
 
-    /// Whether the docked sidebar's top row can hold Flow's Update button (app/islands/update_sign.rs)
-    /// in its free middle, with every other button there at its full size: none of them moves when
-    /// it comes.
-    #[cfg(not(ghostex_web))]
-    pub(crate) fn docked_top_row_has_room_for_update_sign(&self) -> bool {
-        let snapshot = self.native_sidebar.snapshot.as_ref();
-        let Some(snapshot) = snapshot.filter(|_| self.sidebar_laid_out_docked()) else {
-            return false;
-        };
-        let scale = SidebarAppearance::scale_of(&snapshot.hud);
-        let back_forward =
-            self.flow_back_forward_on() && self.docked_top_row_has_room_for_back_forward();
-        let buttons = 2
-            + usize::from(self.titlebar_notification_bell_visible())
-            + self.native_extension_sidebar_view().modes.len();
-        let mut taken = buttons as f32 * (SIDEBAR_TOP_ROW_BUTTON_WIDTH + TOP_ROW_GAP)
-            + crate::app::islands::update_sign::UPDATE_SIGN_WIDTH;
-        if back_forward {
-            taken += crate::navigation_history::BACK_FORWARD_WIDTH + TOP_ROW_GAP;
-        }
-        let room = self.sidebar_width
-            - self.docked_top_row_leading(scale)
-            - self.native_sidebar_side_insets(scale).right;
-        room >= taken * scale
-    }
-
     /// What lies between the sidebar's own right edge and the edge the user sees there: docked
     /// beside the work area card, the divider's 1pt and the frame's gutter (6pt in all, not
     /// zoomed: the window's, not the sidebar's); nothing for the floating sidebar, a card of its
@@ -469,23 +443,6 @@ impl GhostexGpuiApp {
         .then(|| self.render_back_forward_buttons(scale, cx));
         #[cfg(ghostex_web)]
         let back_forward: Option<AnyElement> = None;
-        // Then its Update button, in the free middle (app/islands/update_sign.rs).
-        #[cfg(not(ghostex_web))]
-        let update_sign = (owns_window_corner
-            && self.flow_update_sign_place()
-                == Some(crate::app::islands::update_sign::UpdateSignPlace::Sidebar))
-        .then(|| {
-            use crate::app::titlebar::titlebar_buttons_misc::UpdateButtonPlace;
-            let button = self.render_update_button(UpdateButtonPlace::SidebarRow(scale), cx);
-            // First in the row it starts where the rows under it do.
-            let indent = if back_forward.is_some() { 0.0 } else { 5.0 };
-            div()
-                .ml(px(indent * scale))
-                .child(button)
-                .into_any_element()
-        });
-        #[cfg(ghostex_web)]
-        let update_sign: Option<AnyElement> = None;
         #[cfg(not(ghostex_web))]
         let back_forward_width = match &back_forward {
             Some(_) => (crate::navigation_history::BACK_FORWARD_WIDTH + TOP_ROW_TIGHT_GAP) * scale,
@@ -556,7 +513,6 @@ impl GhostexGpuiApp {
             than the header's bright one (since 2026-10-29 that grey is the header's own icon colour, see `SidebarAppearance::chrome_icon`).
             */
             .children(back_forward)
-            .children(update_sign)
             // The negative margin cancels the row gap this zero-width spacer adds, so the buttons
             // right of it keep their even slots.
             .when(toggle_here, |row| row.child(div().flex_1().mr(px(-gap))))

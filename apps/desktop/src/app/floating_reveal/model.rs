@@ -178,7 +178,7 @@ impl GhostexGpuiApp {
     /// Whether the window may be inactive only because the panel's own window just went.
     ///
     /// CDXC:Sidebar 2026-12-29 WHY:
-    /// On Linux the main window loses the focus twice within a few milliseconds when the panel's window closes (X11 reports the pointer's window as focused in between), so the first return must not end the wait. A press on the rail while the sidebar floats closes the panel and opens a menu, and that moment closed the menu again: the rail's right-click menus and Flow's Updates list needed a second click. Nothing tells that moment from the user leaving for another app, so menus stay at first and `close_menus_unless_focus_returns` (workspace_windows/open.rs) looks once more and closes them if the focus stayed away.
+    /// On Linux the main window loses the focus twice within a few milliseconds when the panel's window closes (X11 reports the pointer's window as focused in between), so the first return must not end the wait. A press on the rail while the sidebar floats closes the panel and opens a menu, and that moment closed the menu again: the rail's right-click menus needed a second click. Nothing tells that moment from the user leaving for another app, so menus stay at first and `close_menus_unless_focus_returns` (workspace_windows/open.rs) looks once more and closes them if the focus stayed away.
     pub(crate) fn floating_reveal_took_focus_along(&self) -> bool {
         cfg!(target_os = "linux")
             && self

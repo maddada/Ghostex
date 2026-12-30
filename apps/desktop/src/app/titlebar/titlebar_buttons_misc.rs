@@ -42,36 +42,39 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::progress_indicators::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::titlebar_mode::*;
-use crate::app::sidebar_rail::{RAIL_BUTTON, RAIL_BUTTON_RADIUS};
 use crate::app::window::settings_modal::fields::short_version;
 use crate::app::window::titlebar_panels::*;
 use crate::prelude::*;
 
-/// Where the Update button stands: Classic's header, and in Ghostex Flow, which has no header, the
-/// sidebar's top row (at the sidebar's zoom) or the rail (app/islands/update_sign.rs).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum UpdateButtonPlace {
-    Header,
-    SidebarRow(f32),
-    Rail,
-}
-
-impl UpdateButtonPlace {
-    /// How much bigger than in the header it is drawn.
-    fn scale(self) -> f32 {
-        match self {
-            Self::Header => 1.0,
-            Self::SidebarRow(scale) => scale,
-            // Beside the rail's 20pt icons the header's 14pt one looks lost.
-            Self::Rail => 1.25,
-        }
-    }
+/// What the Update button's looks depend on, for a bar that keeps a picture of it (app/islands/).
+#[derive(Clone, PartialEq)]
+pub(crate) struct UpdateButtonLook {
+    downloading: Option<Option<f64>>,
+    /// How many updates its list has, and how many of them failed.
+    pub(crate) badge: usize,
+    failed: usize,
+    busy: bool,
+    ghostex: bool,
 }
 
 impl GhostexGpuiApp {
     /// Whether there is anything the Update button tells of.
     pub(crate) fn titlebar_update_button_shown(&self) -> bool {
         self.update_available || self.update_downloading || !self.updates_badge_items().is_empty()
+    }
+
+    /// `None` while there is nothing the button tells of, and so no button.
+    pub(crate) fn update_button_look(&self) -> Option<UpdateButtonLook> {
+        self.titlebar_update_button_shown()
+            .then(|| UpdateButtonLook {
+                downloading: self
+                    .update_downloading
+                    .then_some(self.update_download_progress),
+                badge: self.updates_badge_items().len(),
+                failed: self.updates_failed_count(),
+                busy: self.updates_running(),
+                ghostex: self.titlebar_ghostex_update_waiting().is_some(),
+            })
     }
 
     /// The titlebar update affordance: renders while a Ghostex update is available or downloading,
@@ -84,32 +87,16 @@ impl GhostexGpuiApp {
     /// CDXC:Updates 2026-11-05 DECISION:
     /// User (Q1361): the chat's top bar tells the user about updates with a quiet badge, and Update all is one click away from it. The existing ↑ button (left of the project name, 2026-09-20 below) carries the count of what Q1362 lights up; a click opens the small Updates list with Update all and Open Updates…
     pub(crate) fn render_titlebar_update_button(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
-        self.render_update_button(UpdateButtonPlace::Header, cx)
+        self.render_update_button(TITLEBAR_LEADING_TALL_BUTTON_HEIGHT, 1.0, cx)
     }
 
-    /// The same button in `place`.
+    /// The same button, `height` tall at 100% and `scale` times as big.
     pub(crate) fn render_update_button(
         &self,
-        place: UpdateButtonPlace,
+        height: f32,
+        scale: f32,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let (button, tooltip) = self.update_button(place, cx);
-        // CDXC:Updates 2026-11-07 WHY:
-        // To the button's right the "5 updates" tooltip covered the "Ghostex" breadcrumb beside it; below the button, like the other titlebar tooltips, it covers nothing the user is reading.
-        button
-            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
-                titlebar_tooltip(tooltip.clone(), window, cx)
-            })
-            .into_any_element()
-    }
-
-    /// The button without its tooltip, and what that says: the rail's come up beside it.
-    pub(crate) fn update_button(
-        &self,
-        place: UpdateButtonPlace,
-        cx: &mut gpui::Context<Self>,
-    ) -> (gpui::Stateful<gpui::Div>, gpui::SharedString) {
-        let scale = place.scale();
         let downloading = self.update_downloading;
         let progress = self.update_download_progress;
         let badge = self.updates_badge_items().len();
@@ -123,12 +110,6 @@ impl GhostexGpuiApp {
         let others = ghostex.as_ref().map_or(badge, |ghostex| {
             badge.saturating_sub(ghostex.in_badge as usize)
         });
-        // The rail's square holds a count of one digit at the rail's size, of two at the header's.
-        let count = if ghostex_face { others } else { badge };
-        let scale = match place {
-            UpdateButtonPlace::Rail if count > 9 => 1.0,
-            _ => scale,
-        };
         let version = ghostex.as_ref().and_then(|ghostex| ghostex.latest.clone());
         let accent = titlebar_ghostex_update_accent();
         let button_bounds = self.titlebar_update_button_bounds.clone();
@@ -171,29 +152,17 @@ impl GhostexGpuiApp {
         } else {
             TITLEBAR_UPDATE_AVAILABLE_TOOLTIP.into()
         };
-        let button = div()
+        div()
             .id("ghostex-gpui-titlebar-button-update")
             .relative()
             .flex()
-            .map(|this| match place {
-                UpdateButtonPlace::Rail => {
-                    this.size(px(RAIL_BUTTON)).rounded(px(RAIL_BUTTON_RADIUS))
-                }
-                // Same corner rounding as Back/Forward next to it, so its hover background matches theirs.
-                _ => this
-                    .h(px(TITLEBAR_LEADING_TALL_BUTTON_HEIGHT * scale))
-                    .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING * scale))
-                    .rounded(px(TITLEBAR_BUTTON_RADIUS * scale)),
-            })
-            // The sidebar's top row moves the window, which on Windows takes a press on a button
-            // that does not occlude (native_sidebar/navigation.rs).
-            .when(
-                cfg!(target_os = "windows") && matches!(place, UpdateButtonPlace::SidebarRow(_)),
-                |this| this.occlude(),
-            )
+            .h(px(height * scale))
+            .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING * scale))
             .flex_shrink_0()
             .items_center()
             .justify_center()
+            // Same corner rounding as Back/Forward next to it, so its hover background matches theirs.
+            .rounded(px(TITLEBAR_BUTTON_RADIUS * scale))
             .group(super::updates_menu_rows::UPDATE_BUTTON_GROUP)
             .when(failed && !downloading, |this| {
                 this.bg(super::updates_menu_rows::update_button_failed_background())
@@ -215,10 +184,6 @@ impl GhostexGpuiApp {
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    if place == UpdateButtonPlace::Rail {
-                        // The hidden sidebar would float out over the list.
-                        this.hold_sidebar_rail_reveal_for_menu(cx);
-                    }
                     this.toggle_gpui_titlebar_updates_menu(window, cx);
                 }),
             )
@@ -231,6 +196,11 @@ impl GhostexGpuiApp {
                     window,
                     cx,
                 );
+            })
+            // CDXC:Updates 2026-11-07 WHY:
+            // To the button's right the "5 updates" tooltip covered the "Ghostex" breadcrumb beside it; below the button, like the other titlebar tooltips, it covers nothing the user is reading.
+            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
+                titlebar_tooltip(update_tooltip.clone(), window, cx)
             })
             .map(|this| {
                 if downloading {
@@ -262,8 +232,8 @@ impl GhostexGpuiApp {
                         busy, failed, badge, scale,
                     ))
                 }
-            });
-        (button, update_tooltip)
+            })
+            .into_any_element()
     }
 
     /// A Ghostex release waiting on this computer: the platform updater found one
@@ -418,25 +388,24 @@ fn ghostex_update_icon_face(
     accent: gpui::Hsla,
     others: usize,
     downloaded: bool,
-    scale: f32,
 ) -> impl IntoElement {
     // How far the dot sticks out past the icon's right edge. The plain arrow is narrow, so its dot
     // sits close in; the restart icon's arc reaches the top-right corner, so its dot sits further
     // out to stay clear of the stroke. The margin keeps the count the same 3px from either dot.
-    let overhang = scale * if downloaded { 3.0 } else { 1.0 };
+    let overhang = if downloaded { 3.0 } else { 1.0 };
     gpui_component::h_flex()
         .items_center()
-        .gap(px(3.0 * scale))
+        .gap(px(3.0))
         .child(
             div()
                 .relative()
                 .flex()
-                .ml(px(scale))
+                .ml(px(1.0))
                 .mr(px(overhang))
-                .mt(px(0.5 * scale))
+                .mt(px(0.5))
                 .child(
                     gpui::svg()
-                        .size(px(TITLEBAR_UPDATE_ICON_SIZE * scale))
+                        .size(px(TITLEBAR_UPDATE_ICON_SIZE))
                         .path(if downloaded {
                             TITLEBAR_ICON_RESTART_UPDATE
                         } else {
@@ -447,15 +416,15 @@ fn ghostex_update_icon_face(
                 .child(
                     div()
                         .absolute()
-                        .top(px(-2.0 * scale))
+                        .top(px(-2.0))
                         .right(px(-overhang))
-                        .size(px(6.0 * scale))
+                        .size(px(6.0))
                         .rounded_full()
                         .bg(accent),
                 ),
         )
         .when(others > 0, |this| {
-            this.child(super::updates_menu_rows::update_button_count(others, scale))
+            this.child(super::updates_menu_rows::update_button_count(others))
         })
 }
 

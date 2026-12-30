@@ -408,23 +408,6 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// Flow's Update button while the sidebar has no place for it (app/islands/update_sign.rs).
-    #[cfg(not(ghostex_web))]
-    fn render_sidebar_rail_update_sign(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::app::islands::update_sign::UpdateSignPlace;
-        use crate::app::titlebar::titlebar_buttons_misc::UpdateButtonPlace;
-        if self.flow_update_sign_place() != Some(UpdateSignPlace::Rail) {
-            return None;
-        }
-        let (button, words) = self.update_button(UpdateButtonPlace::Rail, cx);
-        // The header's tooltip, which wraps: the sidebar's would cut the sentence short.
-        let button = button.rail_tooltip(
-            move |window, cx| titlebar_tooltip(words.clone(), window, cx),
-            cx,
-        );
-        Some(rail_drop_slot(button.into_any_element(), None, cx))
-    }
-
     /// The rail's foot, top to bottom, each in its slot: the Account usage switch and the Settings
     /// gear, always there (CDXC:Sidebar 2026-12-27 on gx-core `RAIL_FOOT_ITEM`).
     fn render_sidebar_rail_foot(
@@ -623,10 +606,6 @@ impl GhostexGpuiApp {
             cx,
         ));
         let foot = self.render_sidebar_rail_foot(&appearance, cx);
-        #[cfg(not(ghostex_web))]
-        let update_sign = self.render_sidebar_rail_update_sign(cx);
-        #[cfg(ghostex_web)]
-        let update_sign: Option<AnyElement> = None;
         // An unpinned item opened from ⋯ shows here while its page is on screen. The side panel
         // views and the feed are no rail items (CDXC:Sidebar 2026-11-21 on gx-core's `RAIL_ITEMS`),
         // so an open view never shows here.
@@ -677,7 +656,7 @@ impl GhostexGpuiApp {
             in_view,
         };
         let foot_padding = 5.0;
-        let foot_height = (foot.len() + usize::from(update_sign.is_some())) as f32 * RAIL_SLOT;
+        let foot_height = foot.len() as f32 * RAIL_SLOT;
         let bottom_kept_height = rail_entries_height(&bottom.kept);
         let rail_height = self
             .sidebar_rail
@@ -1000,8 +979,6 @@ impl GhostexGpuiApp {
             )
             .child(spacer)
             .children(bottom_fold)
-            // Over the icons at the bottom, which so keep their places.
-            .children(update_sign)
             .when(!bottom.kept.is_empty(), |rail| {
                 rail.child(
                     v_flex()

@@ -22,6 +22,7 @@ use crate::GhostexGpuiApp;
 use crate::app::consts::{TITLEBAR_ICON_DOTS, TITLEBAR_ICON_MAXIMIZE, TITLEBAR_ICON_TERMINAL};
 use crate::app::helpers::*;
 use crate::app::model::TabSound;
+use crate::app::titlebar::titlebar_buttons_misc::UpdateButtonLook;
 use crate::navigation_history::{BACK_FORWARD_WIDTH, GpuiNavigationHistoryState};
 
 pub(super) const TEXT: f32 = 13.5;
@@ -76,6 +77,7 @@ pub(super) struct BarLook {
     /// The user is in it, and then what it has of the header's controls.
     current: bool,
     slots: Vec<SlotLook>,
+    update: Option<UpdateButtonLook>,
     filled: Option<bool>,
     /// It has Back and Forward, and which of them has somewhere to go.
     back_forward: Option<GpuiNavigationHistoryState>,
@@ -341,6 +343,15 @@ impl IslandsStage {
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= tabs_least;
+        // Left to a title is nothing then, and to tabs one at its narrowest.
+        let kept = match alone {
+            true => marks,
+            false => {
+                let page = page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
+                page + add_tab_room + GRIP + super::tabs::LEAST
+            }
+        };
+        let (signs, signs_width) = self.bar_signs(tile, room - buttons - GAP - kept, window, cx);
         let add_tab_btn = adds_tabs.then(|| {
             // The key adds it in the pane the user is in.
             let tip = match current {
@@ -376,6 +387,8 @@ impl IslandsStage {
             .items_center()
             .map(|what| {
                 if alone {
+                    // CDXC:Islands 2026-12-30 DECISION:
+                    // User: "I don't want to see the dot next to the name of the chat in Flow mode". How the chat is doing (`Face::dot`; done is as blue as the Update button's dot) shows in the sidebar, on a tab, and in the overview, but not behind the title.
                     let Some(face) = self.face(content) else {
                         return what;
                     };
@@ -383,11 +396,11 @@ impl IslandsStage {
                     what.gap(at_scale(ICON_GAP))
                         .child(icon)
                         .child(title(face, TEXT * scale))
-                        .children(face.dot.map(|color| dot(color, scale)))
                 } else {
                     let page =
                         page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
-                    let room = (room - buttons - GAP - page - add_tab_room - GRIP).max(0.0);
+                    let room = room - buttons - signs_width - GAP - page - add_tab_room - GRIP;
+                    let room = room.max(0.0);
                     // The address stays readable before the tabs get wider than they need.
                     let readable_tabs = tile.tabs.len() as f32 * (TAB_READABLE + BETWEEN);
                     let room = match page > 0.0 {
@@ -469,6 +482,7 @@ impl IslandsStage {
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
                     })
+                    .children(signs)
                     .child({
                         let anchor = more_owner.clone();
                         button(
@@ -603,6 +617,7 @@ impl IslandsStage {
             active: tile.active,
             current: self.is_current(tile),
             slots: self.bar_slots(tile, cx),
+            update: self.bar_update_look(tile, cx),
             filled: self.fills_window(tile.id),
             back_forward: self.bar_back_forward(tile, cx),
             ink: titlebar_text_color(),
