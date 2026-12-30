@@ -1099,7 +1099,12 @@ fn drop_saved(c: &mut Checks, id: &str) {
 /// Takes what is remembered of computers that aren't `saved` any more off the page.
 #[cfg(not(ghostex_web))]
 fn drop_forgotten(c: &mut Checks, saved: &[Value]) {
-    let known: Vec<String> = c.sources.iter().flatten().cloned().collect();
+    let mut known: Vec<String> = c.sources.iter().flatten().cloned().collect();
+    // One that wasn't connected, or that `add_new` gave its row, stands only in this computer's list.
+    if let Some((_, Ok(data))) = c.reports.first() {
+        let listed = rows(data).iter().filter(|row| row["kind"] == "computer");
+        known.extend(listed.filter_map(|row| Some(row["machineId"].as_str()?.to_owned())));
+    }
     for id in known {
         if !saved.iter().any(|one| one["id"] == id.as_str()) {
             drop_saved(c, &id);
