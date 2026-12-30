@@ -105,3 +105,12 @@ pub(crate) fn runs_default_claude_login(
     uses_own_claude_login(repository, session)
         && !crate::accounts::launch::session_uses_own_login(Provider::Claude, session)
 }
+
+#[cfg(test)]
+pub(crate) fn set_claude_signed_in_for_test(signed_in_since: Option<i64>) {
+    let mut book = OWN_LOGIN.lock().unwrap_or_else(|e| e.into_inner());
+    book.read_at = Some(Instant::now());
+    book.reading = false;
+    book.signed_in = Some(signed_in_since.is_some());
+    book.signed_in_since = signed_in_since;
+}
