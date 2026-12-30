@@ -739,10 +739,27 @@ pub fn send_now(
     context: &ChatContext,
     message: Option<&str>,
 ) -> Vec<Effect> {
-    // Paused while its picture was on its way, it is not paused any more. The ones before it stay so.
-    if let Some(at) = message.and_then(|message| position(state, message)) {
-        let id = state.composer.unsend.waiting[at].id.clone();
-        crate::composer::queue_early::resume_waiting(state, &id);
+    // Paused while its picture was on its way, it is not paused any more. A single row's press
+    // leaves earlier rows paused; SendWaitingNow (no name) sends everything that waits.
+    match message {
+        Some(message) => {
+            if let Some(at) = position(state, message) {
+                let id = state.composer.unsend.waiting[at].id.clone();
+                crate::composer::queue_early::resume_waiting(state, &id);
+            }
+        }
+        None => {
+            let ids: Vec<String> = state
+                .composer
+                .unsend
+                .waiting
+                .iter()
+                .map(|waiting| waiting.id.clone())
+                .collect();
+            for id in ids {
+                crate::composer::queue_early::resume_waiting(state, &id);
+            }
+        }
     }
     end_wait(state, context, message)
 }
