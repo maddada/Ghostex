@@ -1,25 +1,25 @@
-//! How long an Undo can still be pressed, and the ring that shows it.
+//! How long an Undo can still be pressed, and the bar that shows it.
 //!
 //! CDXC:AppModal 2026-12-30 DECISION:
-//! User, of the toast with Undo: "let's please show the timer here on this toast that has undo". Picked on the Live page "Undo toast countdown timer": the ring with seconds that Unsend shows beside a waiting message, on every Undo that runs out, and with the pointer on the toast the countdown stops and goes on from the same second when it leaves. What goes out or becomes final at the end never waits for the pointer, so its ring keeps running (`UndoClock::on_time`).
+//! User, of the toast with Undo: "let's please show the timer here on this toast that has undo", then of the ring that stood there first: "remove the circle around the undo. Make it just a bar at the bottom, and only show the undo icon button if I hover over". On the Live page "Sidebar Undo toast: a bar instead of the circle" they picked the bar for every Undo that runs out, also in both Catch ups and on the phone. With the pointer on the toast the countdown stops and goes on from the same second when it leaves (picked before, as "pause"). What goes out or becomes final at the end never waits for the pointer, so its bar keeps running (`UndoClock::on_time`). Unsend keeps its ring with seconds (native_chat/unsend.rs).
 //!
-//! SEE-ALSO: apps/mobile/app/src/components/common/CountdownRing.tsx draws the same ring on the phone.
+//! SEE-ALSO: apps/mobile/app/src/components/common/CountdownBar.tsx draws the same bar on the phone.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Hsla, IntoElement as _, ParentElement as _, PathBuilder, Styled as _, canvas, div,
-    point, px,
+    AnyElement, Bounds, ContentMask, Hsla, IntoElement, ParentElement as _, Pixels, Styled as _,
+    canvas, div, fill, point, px, size,
 };
 use web_time::Instant;
 
 use crate::app::helpers::ThrottledAnimationExt as _;
 
-pub(crate) const COUNTDOWN_RING_SIZE: f32 = 20.0;
+const COUNTDOWN_BAR_HEIGHT: f32 = 2.0;
 
-/// The time an Undo has left. Its clones are one clock, so the toast's ring, what closes the toast
+/// The time an Undo has left. Its clones are one clock, so the toast's bar, what closes the toast
 /// and Cmd+Z all go by the same time, also when the pointer stops it.
 #[derive(Clone, Default)]
 pub(crate) struct UndoClock {
@@ -82,109 +82,52 @@ impl UndoClock {
         });
     }
 
-    /// What of the ring is left, and the seconds in it.
-    fn reading(&self) -> (f32, u64) {
+    /// What is left of it, from 1 down to 0.
+    fn share(&self) -> f32 {
         let total = self.time.get().total.as_secs_f32().max(0.001);
         let left = self.left().as_secs_f32();
-        let seconds = left.ceil().max(1.0);
-        let share = if crate::app::helpers::gpui_macos_reduce_motion_enabled() {
-            seconds / total
+        let left = if crate::app::helpers::gpui_macos_reduce_motion_enabled() {
+            left.ceil()
         } else {
-            left / total
+            left
         };
-        (share.clamp(0.0, 1.0), seconds as u64)
+        (left / total).clamp(0.0, 1.0)
     }
 
-    /// The ring with the seconds in it, for beside the word Undo.
-    pub(crate) fn ring(&self, track: Hsla, color: Hsla) -> AnyElement {
-        self.draw(track, color, true)
-    }
-
-    /// The ring alone, around an Undo that is an icon: it fills its parent.
-    pub(crate) fn ring_around(&self, track: Hsla, color: Hsla) -> AnyElement {
-        self.draw(track, color, false)
-    }
-
-    fn draw(&self, track: Hsla, color: Hsla, seconds: bool) -> AnyElement {
+    /// The bar along the bottom edge of its parent, which is `relative`. `radius` is the
+    /// parent's rounding inside its border.
+    pub(crate) fn bar(&self, radius: Pixels, ink: Hsla) -> AnyElement {
         let clock = self.clone();
-        let ring = div()
-            .flex_shrink_0()
-            .size(px(COUNTDOWN_RING_SIZE))
-            .flex()
-            .items_center()
-            .justify_center();
-        let ring = if seconds {
-            ring.relative()
-                .text_size(px(11.0))
-                .line_height(px(12.0))
-                .font_weight(gpui::FontWeight::NORMAL)
-                .text_color(color)
-        } else {
-            ring.absolute().top_0().left_0()
-        };
-        let draw = move |ring: gpui::Div| {
-            let (share, left) = clock.reading();
-            let ring = ring.child(countdown_arc(share, 1.5, track, color));
-            if seconds {
-                ring.child(left.to_string())
-            } else {
-                ring
-            }
-        };
+        let bar = div().absolute().inset_0();
+        let draw = move |bar: gpui::Div| bar.child(countdown_bar(clock.share(), radius, ink));
         if self.time.get().since.is_none() {
             // Nothing to redraw until the pointer leaves, which draws the toast anew.
-            return draw(ring).into_any_element();
+            return draw(bar).into_any_element();
         }
-        ring.with_throttled_animation("undo-countdown", Duration::from_secs(1), move |ring, _| {
-            draw(ring)
+        bar.with_throttled_animation("undo-countdown", Duration::from_secs(1), move |bar, _| {
+            draw(bar)
         })
         .counting_down(self.left())
         .into_any_element()
     }
 }
 
-/// A ring that empties clockwise from the top, `share` of it left, over its whole parent.
-pub(crate) fn countdown_arc(share: f32, stroke: f32, track: Hsla, color: Hsla) -> AnyElement {
+/// `share` of the line along the bottom of its parent, over its whole track. Both are the bottom of
+/// the parent's own rounded shape, so the corners stay round.
+fn countdown_bar(share: f32, radius: Pixels, ink: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let radius = (bounds.size.width.as_f32() - stroke) / 2.0;
-            let center = bounds.center();
-            let mut arc = |share: f32, color: Hsla| {
-                // Several arcs: one arc cannot say a whole turn.
-                let at = |turn: f32| {
-                    let angle = (turn - 0.25) * std::f32::consts::TAU;
-                    point(
-                        center.x + px(radius * angle.cos()),
-                        center.y + px(radius * angle.sin()),
-                    )
+            for (share, color) in [(1.0, ink.opacity(0.07)), (share, ink.opacity(0.5))] {
+                let line = Bounds {
+                    origin: point(bounds.left(), bounds.bottom() - px(COUNTDOWN_BAR_HEIGHT)),
+                    size: size(bounds.size.width * share, px(COUNTDOWN_BAR_HEIGHT)),
                 };
-                let mut path = PathBuilder::stroke(px(stroke));
-                let from = 1.0 - share;
-                path.move_to(at(from));
-                let mut next = from;
-                while next < 1.0 {
-                    next = (next + 0.45).min(1.0);
-                    path.arc_to(
-                        point(px(radius), px(radius)),
-                        px(0.0),
-                        false,
-                        true,
-                        at(next),
-                    );
-                }
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, color);
-                }
-            };
-            arc(1.0, track);
-            if share > 0.01 {
-                arc(share, color);
+                window.with_content_mask(Some(ContentMask { bounds: line }), |window| {
+                    window.paint_quad(fill(bounds, color).corner_radii(radius));
+                });
             }
         },
     )
-    .absolute()
-    .inset_0()
     .size_full()
-    .into_any_element()
 }

@@ -24,13 +24,17 @@ pub(super) fn toast_surface_compact(
     toast_surface_sized(colors, light, frosted, true)
 }
 
+fn toast_radius(compact: bool) -> f32 {
+    if compact { 9.0 } else { 10.0 }
+}
+
 fn toast_surface_sized(
     colors: &GpuiAppToastColors,
     light: bool,
     frosted: bool,
     compact: bool,
 ) -> gpui::Div {
-    let radius = if compact { 9.0 } else { 10.0 };
+    let radius = toast_radius(compact);
     let pad_x = if compact {
         10.0
     } else {
@@ -127,12 +131,10 @@ pub(super) fn toast_row(
         .children(action)
 }
 
-/// A toast's action: the word alone, washed on hover, after the countdown of an Undo that runs out.
-/// It goes in [`behind_divider`].
+/// A toast's action: the word alone, washed on hover. It goes in [`behind_divider`].
 pub(super) fn toast_word(
     id: impl Into<gpui::ElementId>,
     label: impl Into<gpui::SharedString>,
-    clock: Option<&UndoClock>,
     colors: &GpuiAppToastColors,
     light: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -152,7 +154,6 @@ pub(super) fn toast_word(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(colors.title)
         .whitespace_nowrap()
-        .children(clock.map(|clock| clock.ring(colors.divider, colors.description)))
         .child(label.into())
 }
 
@@ -168,25 +169,21 @@ pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors
         .into_any_element()
 }
 
-/// Compact Undo icon button placed directly below the green status dot inside a sidebar toast
-/// (CDXC:AppModal 2026-12-30 DECISION: User: "for 2nd one i don't like undo there at the bottom
-/// let's move it to be just icon button below the green dot there"). The countdown of one that runs
-/// out goes around the icon: there is no room for the seconds.
+/// Undo in a sidebar toast: an icon button, which `sidebar_toast_left_column` puts in the dot's
+/// place.
 pub(super) fn toast_undo_icon_button(
     id: impl Into<gpui::ElementId>,
-    clock: Option<&UndoClock>,
     colors: &GpuiAppToastColors,
     light: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let ink: Hsla = if light { gpui::black() } else { gpui::white() };
     div()
         .id(id)
-        .relative()
         .size(px(20.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(if clock.is_some() { 10.0 } else { 5.0 }))
+        .rounded(px(5.0))
         .bg(ink.opacity(0.06))
         .hover(move |style| style.bg(ink.opacity(0.14)))
         .active(move |style| style.bg(ink.opacity(0.20)))
@@ -194,32 +191,50 @@ pub(super) fn toast_undo_icon_button(
         .child(
             gpui::svg()
                 .path("titlebar/arrow-back-up.svg")
-                .size(px(if clock.is_some() { 11.0 } else { 13.0 }))
+                .size(px(13.0))
                 .text_color(colors.title.opacity(0.9)),
         )
-        .children(clock.map(|clock| clock.ring_around(colors.divider, colors.description)))
 }
 
-/// Left column for a compact sidebar toast: status dot on line 1, with the Undo icon button
-/// centered directly below it when present.
+/// Left column for a compact sidebar toast: the status dot, and in its place the Undo icon button
+/// while the toast is `hovered`. The unseen button stays in the tree for screen readers, and nothing
+/// moves when it shows.
+///
+/// CDXC:AppModal 2026-12-30 DECISION:
+/// User, of the button that always stood below the dot: "only show the undo icon button if I hover over". Then on the Live page "Sidebar Undo toast: a bar instead of the circle" they picked "In the green dot's place". Supersedes the same day's "let's move it to be just icon button below the green dot there".
 pub(super) fn sidebar_toast_left_column(
     indicator: AnyElement,
     undo_icon: Option<AnyElement>,
+    hovered: bool,
 ) -> AnyElement {
     let Some(undo_icon) = undo_icon else {
         return indicator;
     };
+    let shown = |shown: bool| if shown { 1.0 } else { 0.0 };
     div()
+        .relative()
         .flex_shrink_0()
         .self_start()
         .w(px(20.0))
+        .h(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT))
         .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(4.0))
-        .child(div().w_full().flex().justify_center().child(indicator))
-        .child(undo_icon)
+        .justify_center()
+        .child(div().flex().opacity(shown(!hovered)).child(indicator))
+        .child(
+            div()
+                .absolute()
+                .top(px(-1.0))
+                .left_0()
+                .opacity(shown(hovered))
+                .child(undo_icon),
+        )
         .into_any_element()
+}
+
+/// How long the Undo on a toast's card is still there, along the card's bottom edge.
+pub(super) fn toast_countdown(clock: &UndoClock, light: bool, compact: bool) -> AnyElement {
+    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
+    clock.bar(px(toast_radius(compact) - 1.0), ink)
 }
 
 /// Subtle expand/collapse chevron button for compact sidebar toasts whose description is hidden
@@ -256,7 +271,7 @@ pub(super) fn sidebar_toast_expand_button(
         )
 }
 
-/// Compact sidebar toast row: left column (dot, plus Undo icon below when present), full-width
+/// Compact sidebar toast row: left column (dot, or Undo in its place), full-width
 /// clickable text column, and optional expand/collapse chevron on the right.
 pub(super) fn sidebar_toast_row(
     left: AnyElement,
@@ -301,8 +316,9 @@ pub(crate) fn standing_toast(
     let light = chrome_uses_light_appearance();
     let colors = GpuiAppToastColors::resolve(light);
     let words = |words: &str| crate::app::screenshot_mode::masked_string(words.to_string());
+    let clock = undo.as_ref().and_then(|undo| undo.clock.clone());
     let undo = undo.map(|undo| {
-        let word = toast_word(id, "Undo", undo.clock.as_ref(), &colors, light)
+        let word = toast_word(id, "Undo", &colors, light)
             .role(gpui::Role::Button)
             .aria_label("Undo")
             .children(undo.key)
@@ -326,6 +342,7 @@ pub(crate) fn standing_toast(
             detail,
             undo,
         ))
+        .children(clock.map(|clock| toast_countdown(&clock, light, false)))
         .into_any_element()
 }
 

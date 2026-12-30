@@ -63,7 +63,7 @@ pub(super) struct RunButton {
     pub(super) menu: bool,
     pub(super) look: Look,
     pub(super) tip: SharedString,
-    /// The countdown before its label, on an Undo that runs out.
+    /// The countdown along its bottom edge, on an Undo that runs out.
     clock: Option<UndoClock>,
     off: bool,
 }
@@ -146,6 +146,7 @@ impl RunButton {
             .h(at(30.0))
             .px(at(11.0))
             .gap(at(7.0))
+            .relative()
             .rounded(at(MODAL_RADIUS_CONTROL))
             .bg(hsla(fills.rest))
             .when(!self.off, |button| {
@@ -163,7 +164,6 @@ impl RunButton {
             .when_some(self.icon, |button, icon| {
                 button.child(icon_at(icon, 14.0, p.muted))
             })
-            .children((self.clock).map(|clock| clock.ring(hsla(p.hairline), hsla(p.muted))))
             .child(div().min_w_0().truncate().child(self.label))
             .when(!self.key.is_empty(), |button| {
                 button.child(key_cap(&self.key, p))
@@ -171,6 +171,7 @@ impl RunButton {
             .when(self.menu, |button| {
                 button.child(icon_at("titlebar/chevron-down.svg", 13.0, p.muted))
             })
+            .children((self.clock).map(|clock| clock.bar(at(MODAL_RADIUS_CONTROL), hsla(ink))))
             .when(!tip.is_empty(), |button| {
                 button.managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
                     crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)

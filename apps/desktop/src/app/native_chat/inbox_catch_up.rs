@@ -1252,10 +1252,12 @@ impl NativeChatView {
         let undo = done["undo"].is_object().then(|| {
             let command = done["undo"].clone();
             let key = Some(bound_key("catchUpUndo")).filter(|key| !key.is_empty());
-            let ring = undo_clock(done).map(|clock| clock.ring(p.border, p.muted));
-            plain_button_after("inbox-catch-up-undo", ring, "Undo", quiet_fills(p), p)
+            let radius = px(BUTTON_RADIUS * s - 1.0);
+            plain_button("inbox-catch-up-undo", "Undo", quiet_fills(p), p)
+                .relative()
                 .flex_shrink_0()
                 .children(key.map(|key| key_cap(&key, p)))
+                .children(undo_clock(done).map(|clock| clock.bar(radius, p.foreground)))
                 .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
                 .into_any_element()
         });
@@ -1556,17 +1558,6 @@ fn plain_button(
     fills: super::appearance::ChatButtonFills,
     p: &ChatAppearance,
 ) -> gpui::Stateful<gpui::Div> {
-    plain_button_after(id, None, label, fills, p)
-}
-
-/// The same with `lead` before its label.
-fn plain_button_after(
-    id: impl Into<gpui::ElementId>,
-    lead: Option<AnyElement>,
-    label: &str,
-    fills: super::appearance::ChatButtonFills,
-    p: &ChatAppearance,
-) -> gpui::Stateful<gpui::Div> {
     let s = p.scale;
     div()
         .id(id)
@@ -1581,7 +1572,6 @@ fn plain_button_after(
         .text_color(p.foreground)
         .chat_filled(fills, true)
         .chat_cursor_pointer()
-        .children(lead)
         .child(label.to_string())
 }
 

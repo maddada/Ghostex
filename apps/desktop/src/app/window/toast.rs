@@ -17,11 +17,11 @@ pub(crate) use card::{
 };
 use card::{
     behind_divider, one_line, sidebar_toast_expand_button, sidebar_toast_left_column,
-    sidebar_toast_row, toast_detail_line, toast_dot, toast_row, toast_surface,
+    sidebar_toast_row, toast_countdown, toast_detail_line, toast_dot, toast_row, toast_surface,
     toast_surface_compact, toast_title_line, toast_undo_icon_button, toast_word,
 };
 
-pub(crate) use undo_clock::{UndoClock, countdown_arc};
+pub(crate) use undo_clock::UndoClock;
 
 pub(crate) use placement::{BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker};
 
@@ -852,12 +852,11 @@ impl GpuiAppToastWindow {
         cx.notify();
     }
 
-    /// Compact Undo icon button rendered directly below the status dot inside sidebar toasts.
+    /// Compact Undo icon button inside sidebar toasts, in the status dot's place under the pointer.
     fn render_chat_undo_icon(
         &self,
         toast_id: String,
         undo: GpuiChatUndoToast,
-        clock: Option<&UndoClock>,
         colors: &GpuiAppToastColors,
         light: bool,
         cx: &mut gpui::Context<Self>,
@@ -866,7 +865,7 @@ impl GpuiAppToastWindow {
         let label = (undo.label.clone()).unwrap_or_else(|| ghostex_i18n::tr("Undo").to_owned());
         let tip = label.clone();
         let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
-        toast_undo_icon_button(gpui::SharedString::from(id), clock, colors, light)
+        toast_undo_icon_button(gpui::SharedString::from(id), colors, light)
             .role(gpui::Role::Button)
             .aria_label(label)
             .tooltip(move |window, cx| {
@@ -899,7 +898,6 @@ impl GpuiAppToastWindow {
         &self,
         toast_id: String,
         undo: GpuiChatUndoToast,
-        clock: Option<&UndoClock>,
         colors: &GpuiAppToastColors,
         light: bool,
         cx: &mut gpui::Context<Self>,
@@ -907,7 +905,7 @@ impl GpuiAppToastWindow {
         let app = self.app.clone();
         let label = (undo.label.clone()).unwrap_or_else(|| ghostex_i18n::tr("Undo").to_owned());
         let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
-        toast_word(gpui::SharedString::from(id), label, clock, colors, light)
+        toast_word(gpui::SharedString::from(id), label, colors, light)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
@@ -1174,7 +1172,6 @@ impl Render for GpuiAppToastWindow {
                                         Some(self.render_chat_undo_icon(
                                             toast.id.clone(),
                                             (**undo).clone(),
-                                            toast.undo_clock(),
                                             &colors,
                                             light,
                                             cx,
@@ -1182,7 +1179,7 @@ impl Render for GpuiAppToastWindow {
                                     }
                                     _ => None,
                                 };
-                                let left = sidebar_toast_left_column(indicator, undo_icon);
+                                let left = sidebar_toast_left_column(indicator, undo_icon, hovered);
                                 let title_div = toast_title_line(&colors);
                                 let title = if expanded {
                                     title_div
@@ -1276,7 +1273,6 @@ impl Render for GpuiAppToastWindow {
                                             self.render_chat_undo_word(
                                                 toast.id.clone(),
                                                 (**undo).clone(),
-                                                toast.undo_clock(),
                                                 &colors,
                                                 light,
                                                 cx,
@@ -1305,7 +1301,12 @@ impl Render for GpuiAppToastWindow {
                                 });
                                 card.child(toast_row(indicator, title, detail, inline_action))
                             }
-                        }),
+                        })
+                        .children(
+                            toast
+                                .undo_clock()
+                                .map(|clock| toast_countdown(clock, light, compact_sidebar)),
+                        ),
                     )
                     .when(hovered, |toast_element| {
                         toast_element.child(self.render_close_button(toast_id, light, cx))
