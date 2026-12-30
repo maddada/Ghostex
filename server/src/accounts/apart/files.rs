@@ -140,20 +140,26 @@ pub(crate) fn bring_back(store: &Path, claude_home: &Path) -> io::Result<Option<
         &claude_home.join("history.jsonl"),
     )?;
     let name = store.file_name().unwrap_or_default().to_string_lossy();
-    let kept_in = store
+    let copies = store
         .parent()
         .and_then(Path::parent)
         .unwrap_or(store)
-        .join(format!("{FOLDER}-copies"))
-        .join(format!(
-            "{name}-{}",
-            chrono::Utc::now().format("%Y%m%d-%H%M%S%3f")
-        ));
-    if let Some(parent) = kept_in.parent() {
-        private_dir(parent)?;
-    }
+        .join(format!("{FOLDER}-copies"));
+    private_dir(&copies)?;
+    let now = chrono::Utc::now().format("%Y%m%d-%H%M%S%3f");
+    let kept_in = free_name(&copies, &format!("{name}-{now}"));
     fs::rename(store, &kept_in)?;
     Ok(Some(Brought { kept_in, different }))
+}
+
+/// `name` in `folder`, or `name-2` and so on: the clock can say the same time twice.
+fn free_name(folder: &Path, name: &str) -> PathBuf {
+    let free = |path: &PathBuf| fs::symlink_metadata(path).is_err();
+    let numbered = (2..).map(|n| folder.join(format!("{name}-{n}")));
+    std::iter::once(folder.join(name))
+        .chain(numbered)
+        .find(free)
+        .unwrap_or_else(|| folder.join(name))
 }
 
 fn add_tree(from: &Path, to: &Path, different: &mut usize) -> io::Result<()> {
@@ -496,6 +502,16 @@ mod tests {
         assert_eq!(read(shared), "start\nshared\n");
         let kept = brought.kept_in.join("projects/p/same.jsonl");
         assert_eq!(read(kept), "start\nown\n");
+    }
+
+    #[test]
+    fn a_copy_set_aside_never_takes_the_name_of_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        for expected in ["a", "a-2", "a-3"] {
+            let path = free_name(dir.path(), "a");
+            assert_eq!(path, dir.path().join(expected));
+            fs::create_dir(path).unwrap();
+        }
     }
 
     /// On, off and on again, with a chat on each side every time.
