@@ -29,12 +29,48 @@ pub(crate) struct CatalogSnapshot {
     pub(crate) url: String,
 }
 
-/// An extension icon: loading, the SVG bytes to mask with the icon colour, or nothing to draw.
+/// An extension icon: loading (with the one an earlier visit drew, which stays until this one is
+/// there), the SVG bytes to mask with the icon colour, or nothing to draw.
 #[derive(Clone)]
 pub(crate) enum IconSlot {
-    Loading,
+    Loading(Option<Arc<[u8]>>),
     Ready(Arc<[u8]>),
     Missing,
+}
+
+impl IconSlot {
+    fn last_drawn(key: &str) -> Option<Arc<[u8]>> {
+        last_answer::<Option<Arc<[u8]>>>("extensions", None, &format!("icon:{key}")).flatten()
+    }
+
+    fn loading(key: &str) -> Self {
+        Self::Loading(Self::last_drawn(key))
+    }
+
+    /// What reading the icon `key` brought. A failed read says nothing about it, so the last one
+    /// stays.
+    fn read(key: &str, answer: Result<Option<Vec<u8>>, String>) -> Self {
+        let bytes: Option<Arc<[u8]>> = match answer {
+            Ok(bytes) => {
+                let bytes = bytes
+                    .filter(|bytes| looks_like_svg(bytes))
+                    .map(Arc::<[u8]>::from);
+                keep_answer("extensions", None, &format!("icon:{key}"), bytes.clone());
+                bytes
+            }
+            Err(_) => Self::last_drawn(key),
+        };
+        bytes.map_or(Self::Missing, Self::Ready)
+    }
+
+    /// What there is to draw now.
+    fn drawn(&self) -> Option<Arc<[u8]>> {
+        match self {
+            Self::Ready(bytes) => Some(bytes.clone()),
+            Self::Loading(last) => last.clone(),
+            Self::Missing => None,
+        }
+    }
 }
 
 /// A Store screenshot: its decoded image and size.
@@ -596,7 +632,8 @@ impl ExtensionsTab {
     }
 
     /// `iconUrlForInstalled` / `iconUrlForCatalogEntry`: the icon of an installed extension, read
-    /// once from gxserver's static files. `None` while it loads or when there is nothing to draw.
+    /// once from gxserver's static files. `None` while it loads for the first time or when there is
+    /// nothing to draw.
     pub(crate) fn extension_icon(
         &mut self,
         id: &str,
@@ -606,37 +643,32 @@ impl ExtensionsTab {
         if !self.has_transport(cx) || icon.is_empty() {
             return None;
         }
-        match self.browser.icons.get(id) {
-            Some(IconSlot::Ready(bytes)) => return Some(bytes.clone()),
-            Some(IconSlot::Loading | IconSlot::Missing) => return None,
-            None => {}
+        if let Some(slot) = self.browser.icons.get(id) {
+            return slot.drawn();
         }
-        self.browser.icons.insert(id.to_string(), IconSlot::Loading);
+        let loading = IconSlot::loading(id);
+        let last = loading.drawn();
+        self.browser.icons.insert(id.to_string(), loading);
         let key = id.to_string();
         let this = cx.weak_entity();
         store_http_get(
             &self.store.clone(),
             extension_static_asset_path(id, icon),
             move |result, cx| {
+                let slot = IconSlot::read(&key, result.map(Some));
                 let _ = this.update(cx, |page, cx| {
-                    let slot = match result {
-                        Ok(bytes) if !bytes.is_empty() && looks_like_svg(&bytes) => {
-                            IconSlot::Ready(Arc::from(bytes.into_boxed_slice()))
-                        }
-                        _ => IconSlot::Missing,
-                    };
                     page.browser.icons.insert(key, slot);
                     cx.notify();
                 });
             },
             cx,
         );
-        None
+        last
     }
 
     /// The icon of a Store entry that is not installed, read once from its zip through gxserver
     /// (`/api/extensionStoreContent`): it has no static files to serve the icon from yet.
-    /// `None` while it loads or when there is nothing to draw.
+    /// `None` while it loads for the first time or when there is nothing to draw.
     pub(crate) fn store_icon(
         &mut self,
         id: &str,
@@ -647,12 +679,12 @@ impl ExtensionsTab {
             return None;
         }
         let key = format!("store:{id}");
-        match self.browser.icons.get(&key) {
-            Some(IconSlot::Ready(bytes)) => return Some(bytes.clone()),
-            Some(IconSlot::Loading | IconSlot::Missing) => return None,
-            None => {}
+        if let Some(slot) = self.browser.icons.get(&key) {
+            return slot.drawn();
         }
-        self.browser.icons.insert(key.clone(), IconSlot::Loading);
+        let loading = IconSlot::loading(&key);
+        let last = loading.drawn();
+        self.browser.icons.insert(key.clone(), loading);
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -660,15 +692,9 @@ impl ExtensionsTab {
             json!({ "id": id }),
             STORE_CONTENT_TIMEOUT,
             move |result, cx| {
-                let slot = match result
-                    .ok()
-                    .and_then(|value| value["icon"].as_str().map(|icon| icon.as_bytes().to_vec()))
-                {
-                    Some(bytes) if !bytes.is_empty() && looks_like_svg(&bytes) => {
-                        IconSlot::Ready(Arc::from(bytes.into_boxed_slice()))
-                    }
-                    _ => IconSlot::Missing,
-                };
+                let icon =
+                    |value: Value| value["icon"].as_str().map(|icon| icon.as_bytes().to_vec());
+                let slot = IconSlot::read(&key, result.map(icon));
                 let _ = this.update(cx, |page, cx| {
                     page.browser.icons.insert(key, slot);
                     cx.notify();
@@ -676,14 +702,14 @@ impl ExtensionsTab {
             },
             cx,
         );
-        None
+        last
     }
 
     /// Whether [`Self::store_icon`] is still reading this entry's icon.
     pub(crate) fn store_icon_loading(&self, id: &str) -> bool {
         matches!(
             self.browser.icons.get(&format!("store:{id}")),
-            Some(IconSlot::Loading)
+            Some(IconSlot::Loading(_))
         )
     }
 
@@ -950,6 +976,39 @@ mod tests {
         assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
         assert!(page.read_with(cx, |page, _| page.browser.read_error().is_none()));
         assert!(!is_on(&page, cx));
+    }
+
+    #[gpui::test]
+    fn an_icon_stays_from_the_last_visit_until_it_is_read_again(cx: &mut TestAppContext) {
+        const CONTENT: &str = "/api/extensionStoreContent";
+        let (page, host, cx) = open(cx);
+        let drawn = |cx: &mut VisualTestContext| {
+            let icon = page.update(cx, |page, cx| page.store_icon("notes", "icon.svg", cx));
+            icon.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        };
+        let open_again = |cx: &mut VisualTestContext| {
+            page.update(cx, |page, _| page.browser = BrowserState::last_known());
+        };
+        assert_eq!(drawn(cx), None);
+        answer(&host, CONTENT, Ok(json!({ "icon": "<svg>1</svg>" })), cx);
+        assert_eq!(drawn(cx).as_deref(), Some("<svg>1</svg>"));
+
+        open_again(cx);
+        assert_eq!(drawn(cx).as_deref(), Some("<svg>1</svg>"));
+        answer(&host, CONTENT, Ok(json!({ "icon": "<svg>2</svg>" })), cx);
+        assert_eq!(drawn(cx).as_deref(), Some("<svg>2</svg>"));
+
+        // A read that fails doesn't take it away, one that finds none does.
+        open_again(cx);
+        assert_eq!(drawn(cx).as_deref(), Some("<svg>2</svg>"));
+        answer(&host, CONTENT, Err("no answer".to_string()), cx);
+        assert_eq!(drawn(cx).as_deref(), Some("<svg>2</svg>"));
+        open_again(cx);
+        assert_eq!(drawn(cx).as_deref(), Some("<svg>2</svg>"));
+        answer(&host, CONTENT, Ok(json!({})), cx);
+        assert_eq!(drawn(cx), None);
+        open_again(cx);
+        assert_eq!(drawn(cx), None);
     }
 
     #[gpui::test]
