@@ -73,9 +73,11 @@ pub(super) fn toast_detail_line(colors: &GpuiAppToastColors) -> gpui::Div {
         .text_color(colors.description)
 }
 
-/// The dot, the lines and the word at the end, side by side.
+/// The dot, the lines and the word at the end, side by side. `press` lies behind the lines when they
+/// can be opened.
 pub(super) fn toast_row(
     indicator: AnyElement,
+    press: Option<AnyElement>,
     title: gpui::Div,
     detail: Option<gpui::Div>,
     action: Option<AnyElement>,
@@ -86,14 +88,15 @@ pub(super) fn toast_row(
         .gap(px(10.0))
         .child(indicator)
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
-                .flex_1()
-                .min_w_0()
-                .child(title)
-                .children(detail),
+            div().relative().flex_1().min_w_0().children(press).child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
+                    .child(title)
+                    .children(detail),
+            ),
         )
         .children(action)
 }
@@ -103,6 +106,7 @@ pub(super) fn toast_row(
 pub(super) fn open_toast_row(
     toast_id: &str,
     indicator: AnyElement,
+    press: AnyElement,
     title: gpui::Div,
     detail: Option<gpui::Div>,
     action: Option<AnyElement>,
@@ -125,17 +129,23 @@ pub(super) fn open_toast_row(
         .child(indicator)
         .child(
             div()
-                .id(format!("ghostex-gpui-app-toast-text-{toast_id}"))
-                .flex()
-                .flex_col()
-                .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .mt(px((closed - lines) / 2.0))
-                .max_h(most)
-                .overflow_y_scroll()
-                .child(title.flex_shrink_0())
-                .children(detail.map(|detail| detail.flex_shrink_0())),
+                .child(press)
+                .child(
+                    div()
+                        .id(format!("ghostex-gpui-app-toast-text-{toast_id}"))
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
+                        .max_h(most)
+                        .overflow_y_scroll()
+                        .child(title.flex_shrink_0())
+                        .children(detail.map(|detail| detail.flex_shrink_0())),
+                ),
         )
         .children(action.map(|action| {
             div()
@@ -143,6 +153,24 @@ pub(super) fn open_toast_row(
                 .mt(px((closed - word) / 2.0))
                 .child(action)
         }))
+}
+
+/// What a click on a toast's lines lands on: a faint shade behind them while the pointer or the
+/// keyboard is there, half as strong as the one behind a [`toast_word`].
+pub(super) fn text_press(id: String, light: bool) -> gpui::Stateful<gpui::Div> {
+    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
+    let shade = ink.opacity(0.045);
+    div()
+        .id(id)
+        .absolute()
+        .top(px(-4.0))
+        .bottom(px(-4.0))
+        .left(px(-6.0))
+        .right(px(-6.0))
+        .rounded(px(7.0))
+        .cursor_pointer()
+        .hover(move |style| style.bg(shade))
+        .focus(move |style| style.bg(shade))
 }
 
 /// A toast's action: the word alone, washed on hover. It goes in [`behind_divider`].
@@ -237,6 +265,7 @@ pub(crate) fn standing_toast(
         .occlude()
         .child(toast_row(
             toast_dot(GpuiAppToastLevel::Success, light).into_any_element(),
+            None,
             title,
             detail,
             undo,
@@ -308,6 +337,7 @@ pub(crate) fn pressable_toast(toast: PressableToast) -> gpui::Stateful<gpui::Div
         })
         .child(toast_row(
             toast_dot(GpuiAppToastLevel::Info, light).into_any_element(),
+            None,
             title,
             detail,
             Some(close),
