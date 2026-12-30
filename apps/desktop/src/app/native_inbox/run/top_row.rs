@@ -7,8 +7,8 @@
 use ghostex_gx_core::{InboxRun, InboxRunStep};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ElementExt as _, Placement, h_flex};
 
