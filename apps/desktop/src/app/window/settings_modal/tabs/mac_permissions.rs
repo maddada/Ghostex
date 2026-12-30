@@ -736,7 +736,7 @@ impl MacPermissionsTab {
         shown: &Shown,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let major = shown.list.as_ref().and_then(|list| list.macos_major);
+        let macos = shown.list.as_ref().and_then(|list| list.macos());
         let show = shown.other.is_none().then(|| {
             settings_button(
                 p,
@@ -758,7 +758,7 @@ impl MacPermissionsTab {
         opened(p)
             .pl(px(ROW_PADDING_X + ICON_SIZE + ICON_GAP))
             .children(
-                id.lists(major)
+                id.lists(macos)
                     .into_iter()
                     .map(|list| pair(p, list, id.listed_as(), false)),
             )

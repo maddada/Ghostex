@@ -32,7 +32,7 @@ pub(crate) fn gpui_spaceo_supported() -> bool {
         {
             // `hw.optional.arm64` stays 1 under Rosetta, where the build's own arch would say x86_64.
             let apple_silicon = gpui_sysctl_int("hw.optional.arm64") == Some(1);
-            apple_silicon && gpui_macos_major().is_some_and(|major| major >= 14)
+            apple_silicon && gpui_macos_version().is_some_and(|macos| macos.major >= 14)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -41,12 +41,12 @@ pub(crate) fn gpui_spaceo_supported() -> bool {
     })
 }
 
-/// This Mac's macOS version without its minor part, such as 27; `None` elsewhere.
-pub(crate) fn gpui_macos_major() -> Option<u32> {
+/// This Mac's macOS version, such as 27.3; `None` elsewhere.
+pub(crate) fn gpui_macos_version() -> Option<ghostex_gx_protocol::remote_screen::MacosVersion> {
     #[cfg(target_os = "macos")]
     {
-        gpui_sysctl_text("kern.osproductversion")
-            .and_then(|version| version.split('.').next()?.parse().ok())
+        let version = gpui_sysctl_text("kern.osproductversion")?;
+        ghostex_gx_protocol::remote_screen::MacosVersion::parse(&version)
     }
     #[cfg(not(target_os = "macos"))]
     None

@@ -130,7 +130,7 @@ pub(crate) fn panel_overlay(panel: Entity<FreefallPanel>) -> AnyElement {
 /// The names macOS gives the lists Freefall is missing from, as this Mac's macOS spells them.
 fn missing_words(missing: &[&'static str]) -> String {
     let names = ghostex_gx_protocol::remote_screen::macos_privacy_names(
-        crate::app::helpers::gpui_macos_major(),
+        crate::app::helpers::gpui_macos_version(),
     );
     let names: Vec<_> = missing
         .iter()

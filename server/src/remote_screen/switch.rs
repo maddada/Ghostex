@@ -93,7 +93,7 @@ fn setup_steps(
     enabled: bool,
     perms: Option<ghostex_gx_protocol::remote_screen::RemoteScreenPermissions>,
     portal_token_saved: bool,
-    macos_major: Option<u32>,
+    macos: Option<ghostex_gx_protocol::remote_screen::MacosVersion>,
 ) -> (Vec<Value>, bool, bool, bool) {
     let mut steps = Vec::with_capacity(4);
 
@@ -133,7 +133,7 @@ fn setup_steps(
         let input_ok = perms.map(|p| p.accessibility).unwrap_or(false);
         // The rows as this Mac's System Settings names them (`macos_privacy_names`, CDXC:RemoteScreen
         // 2026-12-22 in gx-protocol).
-        let names = ghostex_gx_protocol::remote_screen::macos_privacy_names(macos_major);
+        let names = ghostex_gx_protocol::remote_screen::macos_privacy_names(macos);
         let (screen_row, input_row) = (names.screen_recording, names.accessibility);
         steps.push(json!({
             "id": "screenRecording",
@@ -266,7 +266,7 @@ fn entry_json(state: &AppState, caller: &Principal, params: &Map<String, Value>)
         enabled,
         perms,
         portal_saved,
-        gate::macos_major(),
+        gate::macos_version(),
     );
     let active_viewer_id = active_viewer_id_for_caller(session.as_ref(), caller);
     let can_toggle = crate::machine_extensions::may_switch_with(caller, params);
@@ -518,7 +518,7 @@ pub(crate) async fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ghostex_gx_protocol::remote_screen::RemoteScreenPermissions;
+    use ghostex_gx_protocol::remote_screen::{MacosVersion, RemoteScreenPermissions};
 
     fn write_settings(paths: &crate::paths::GxserverPaths, body: &str) {
         std::fs::create_dir_all(&paths.app_config_dir).unwrap();
@@ -576,19 +576,46 @@ mod tests {
             screen_recording: false,
             accessibility: false,
         });
-        let (steps, ..) = setup_steps("MacBook", "macos", true, None, true, off, false, Some(27));
+        let (steps, ..) = setup_steps(
+            "MacBook",
+            "macos",
+            true,
+            None,
+            true,
+            off,
+            false,
+            MacosVersion::parse("27.0"),
+        );
         let input = steps[3]["detail"].as_str().unwrap();
         assert!(input.contains("Privacy & Security > Device Control and Data Access"));
         assert!(steps[3]["title"]
             .as_str()
             .unwrap()
             .starts_with("Device Control and Data Access"));
-        let (steps, ..) = setup_steps("MacBook", "macos", true, None, true, off, false, Some(26));
+        let (steps, ..) = setup_steps(
+            "MacBook",
+            "macos",
+            true,
+            None,
+            true,
+            off,
+            false,
+            MacosVersion::parse("26.0"),
+        );
         assert!(steps[3]["detail"]
             .as_str()
             .unwrap()
             .contains("Privacy & Security > Accessibility"));
-        let (steps, ..) = setup_steps("MacBook", "macos", true, None, true, off, false, Some(14));
+        let (steps, ..) = setup_steps(
+            "MacBook",
+            "macos",
+            true,
+            None,
+            true,
+            off,
+            false,
+            MacosVersion::parse("14.0"),
+        );
         assert!(steps[2]["detail"]
             .as_str()
             .unwrap()
@@ -608,7 +635,7 @@ mod tests {
                 accessibility: false,
             }),
             false,
-            Some(27),
+            MacosVersion::parse("27.0"),
         );
         assert_eq!(steps.len(), 4);
         assert!(ready);
@@ -631,7 +658,7 @@ mod tests {
                 accessibility: true,
             }),
             false,
-            Some(27),
+            MacosVersion::parse("27.0"),
         );
         assert!(!ready_off);
         assert!(!can_see_off);

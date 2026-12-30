@@ -183,17 +183,35 @@ impl RemoteScreenPermissions {
         self.next_missing().is_none()
     }
 
-    /// What is still off, in words for a person on another computer, which does not know the
-    /// Mac's version: both names of the input row (`macos_privacy_names(None)`).
-    pub fn missing_words(self) -> Option<&'static str> {
-        match (self.screen_recording, self.accessibility) {
-            (true, true) => None,
-            (false, false) => Some(
-                "Screen & System Audio Recording and Accessibility (Device Control and Data Access on macOS 27)",
-            ),
-            (false, true) => Some("Screen & System Audio Recording"),
-            (true, false) => Some("Accessibility (Device Control and Data Access on macOS 27)"),
-        }
+    /// The rows that are still off, as a Mac with this macOS names them.
+    pub fn missing_rows(self, macos: Option<MacosVersion>) -> Vec<&'static str> {
+        let names = macos_privacy_names(macos);
+        [
+            (self.screen_recording, names.screen_recording),
+            (self.accessibility, names.accessibility),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| (!on).then_some(name))
+        .collect()
+    }
+}
+
+/// A Mac's macOS version, as far as the names of its privacy rows depend on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MacosVersion {
+    pub major: u32,
+    /// `None` when a Ghostex that knows only the major part said it.
+    pub minor: Option<u32>,
+}
+
+impl MacosVersion {
+    /// Reads macOS's own spelling, such as `27.3` or `27.2.1`.
+    pub fn parse(version: &str) -> Option<Self> {
+        let mut parts = version.trim().split('.');
+        Some(Self {
+            major: parts.next()?.parse().ok()?,
+            minor: parts.next().and_then(|minor| minor.parse().ok()),
+        })
     }
 }
 
@@ -206,31 +224,34 @@ pub struct MacPrivacyNames {
     pub accessibility: &'static str,
 }
 
-/// The names of the two rows on a Mac running this major version of macOS; `None` when the
-/// version is unknown (another computer's), which names the input row both ways.
+/// The names of the two rows on a Mac running this macOS; without a version (another computer's
+/// that doesn't say) the input row has every name it can have there.
 ///
 /// CDXC:RemoteScreen 2026-12-22 WHY: macOS 15 renamed Screen Recording to Screen & System Audio
-/// Recording, and macOS 27 renamed Accessibility to Device Control and Data Access (the system's
-/// own permission table on 27.3; Jump Desktop's permission page says the same), so steps that said
-/// "Privacy & Security > Accessibility" sent people to a row that is no longer there.
-pub fn macos_privacy_names(macos_major: Option<u32>) -> MacPrivacyNames {
-    match macos_major {
-        Some(major) if major >= 27 => MacPrivacyNames {
-            screen_recording: "Screen & System Audio Recording",
-            accessibility: "Device Control and Data Access",
-        },
-        Some(major) if major >= 15 => MacPrivacyNames {
-            screen_recording: "Screen & System Audio Recording",
-            accessibility: "Accessibility",
-        },
-        Some(_) => MacPrivacyNames {
-            screen_recording: "Screen Recording",
-            accessibility: "Accessibility",
-        },
-        None => MacPrivacyNames {
-            screen_recording: "Screen & System Audio Recording",
-            accessibility: "Accessibility (Device Control and Data Access on macOS 27)",
-        },
+/// Recording, and macOS 27 renamed Accessibility to Device Control and Data Access, so steps that
+/// said "Privacy & Security > Accessibility" sent people to a row that is no longer there. macOS
+/// 27.3 split that row (its release notes, support.apple.com/149699): apps that control the Mac are
+/// under System & App Protection Override, and Accessibility is only for assistive technologies
+/// with Apple's entitlement, which neither Ghostex nor GhostexScreen has.
+pub fn macos_privacy_names(macos: Option<MacosVersion>) -> MacPrivacyNames {
+    let screen_recording = match macos {
+        Some(MacosVersion { major: ..15, .. }) => "Screen Recording",
+        _ => "Screen & System Audio Recording",
+    };
+    let accessibility = match macos.map(|macos| (macos.major, macos.minor)) {
+        Some((..27, _)) => "Accessibility",
+        Some((27, Some(..3))) => "Device Control and Data Access",
+        Some((27, None)) => {
+            "Device Control and Data Access (System & App Protection Override since macOS 27.3)"
+        }
+        Some(_) => "System & App Protection Override",
+        None => {
+            "Accessibility (Device Control and Data Access on macOS 27, System & App Protection Override since 27.3)"
+        }
+    };
+    MacPrivacyNames {
+        screen_recording,
+        accessibility,
     }
 }
 
@@ -334,6 +355,8 @@ pub struct RemoteScreenStatus {
     /// macOS only, from a gxserver new enough to check: GhostexScreen's Screen Recording and
     /// Accessibility (server/src/remote_screen/permissions.rs).
     pub permissions: Option<RemoteScreenPermissions>,
+    /// That Mac's macOS, such as `27.3`; `None` elsewhere and from an older gxserver.
+    pub macos_version: Option<String>,
     /// One-shot event for the host Mac only. Never set on a status read.
     #[serde(deserialize_with = "crate::de::null_as_default")]
     pub open_permission_guide: bool,
@@ -425,26 +448,39 @@ mod tests {
 
     #[test]
     fn privacy_rows_are_named_as_the_mac_names_them() {
-        let names = macos_privacy_names(Some(27));
-        assert_eq!(names.screen_recording, "Screen & System Audio Recording");
-        assert_eq!(names.accessibility, "Device Control and Data Access");
-        let names = macos_privacy_names(Some(26));
-        assert_eq!(names.accessibility, "Accessibility");
-        let names = macos_privacy_names(Some(14));
-        assert_eq!(names.screen_recording, "Screen Recording");
-        // Unknown version (another computer's): both names, so either Mac finds the row.
-        let names = macos_privacy_names(None);
-        assert!(names.accessibility.contains("Accessibility"));
-        assert!(names
-            .accessibility
-            .contains("Device Control and Data Access"));
+        let on = |version: &str| macos_privacy_names(MacosVersion::parse(version));
+        for (version, input) in [
+            ("26.4", "Accessibility"),
+            ("27.0", "Device Control and Data Access"),
+            ("27.2.1", "Device Control and Data Access"),
+            ("27.3", "System & App Protection Override"),
+            ("27.10", "System & App Protection Override"),
+            ("28.0", "System & App Protection Override"),
+        ] {
+            assert_eq!(on(version).accessibility, input, "{version}");
+        }
+        assert_eq!(
+            on("27.0").screen_recording,
+            "Screen & System Audio Recording"
+        );
+        assert_eq!(on("14.7").screen_recording, "Screen Recording");
+        // Unknown version (another computer's): every name, so any Mac's user finds the row.
+        let unknown = macos_privacy_names(None).accessibility;
+        for version in ["26.0", "27.0", "27.3"] {
+            assert!(unknown.contains(on(version).accessibility));
+        }
+        // Only the major part is known: both names of macOS 27.
+        let only_27 = on("27").accessibility;
+        assert!(only_27.contains(on("27.0").accessibility));
+        assert!(only_27.contains(on("27.3").accessibility));
         let off = RemoteScreenPermissions {
             screen_recording: true,
             accessibility: false,
         };
-        assert!(off
-            .missing_words()
-            .is_some_and(|words| words.contains("Device Control and Data Access")));
+        assert_eq!(
+            off.missing_rows(MacosVersion::parse("27.3")),
+            ["System & App Protection Override"]
+        );
     }
     use serde_json::json;
 

@@ -179,9 +179,11 @@ pub(crate) fn note_turned_on(state: &AppState, guide: bool) {
     {
         return;
     }
-    let Some(missing) = check_now().and_then(Permissions::missing_words) else {
+    let missing = check_now().map(|now| now.missing_rows(super::gate::macos_version()));
+    let Some(missing) = missing.filter(|rows| !rows.is_empty()) else {
         return;
     };
+    let missing = missing.join(" and ");
     if !super::gate::remote_screen_enabled(&state.paths) {
         return;
     }

@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::remote_screen::macos_privacy_names;
+use crate::remote_screen::{macos_privacy_names, MacosVersion};
 
 /// The endpoint every client reads the list from.
 pub const MAC_PERMISSIONS_ENDPOINT: &str = "/api/macPermissions";
@@ -193,8 +193,8 @@ impl MacPermissionId {
     }
 
     /// The names System Settings gives the lists it needs, as this Mac's macOS spells them.
-    pub fn lists(self, macos_major: Option<u32>) -> Vec<&'static str> {
-        let names = macos_privacy_names(macos_major);
+    pub fn lists(self, macos: Option<MacosVersion>) -> Vec<&'static str> {
+        let names = macos_privacy_names(macos);
         match self {
             Self::Screenshots => vec![names.screen_recording],
             Self::RemoteScreen | Self::ComputerUse | Self::Spaceo | Self::Freefall => {
@@ -276,11 +276,20 @@ impl MacPermissionRow {
 pub struct MacPermissions {
     pub rows: Vec<MacPermissionRow>,
     pub macos_major: Option<u32>,
+    /// `None` from a Ghostex older than this field.
+    pub macos_minor: Option<u32>,
     /// When the app on that Mac last read them.
     pub read_at_ms: u64,
 }
 
 impl MacPermissions {
+    pub fn macos(&self) -> Option<MacosVersion> {
+        Some(MacosVersion {
+            major: self.macos_major?,
+            minor: self.macos_minor,
+        })
+    }
+
     pub fn state(&self, id: MacPermissionId) -> Option<MacPermissionState> {
         self.rows
             .iter()
@@ -386,7 +395,7 @@ impl MacPermissions {
 
     /// The same list, whenever it was read.
     pub fn same_as(&self, other: &MacPermissions) -> bool {
-        self.rows == other.rows && self.macos_major == other.macos_major
+        self.rows == other.rows && self.macos() == other.macos()
     }
 }
 
@@ -445,6 +454,7 @@ mod tests {
                 })
                 .collect(),
             macos_major: Some(27),
+            macos_minor: Some(3),
             read_at_ms: 1,
         }
     }

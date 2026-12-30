@@ -25,8 +25,10 @@ use super::super::mac_permissions::{mac_permissions_listed, open_mac_permission}
 use super::RemoteTab;
 use super::style::*;
 use super::your_devices::Answer;
+#[cfg(not(ghostex_web))]
+use crate::app::helpers::gpui_macos_version;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
-use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
+use ghostex_gx_protocol::remote_screen::{MacosVersion, RemoteScreenStatus, macos_privacy_names};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
@@ -258,6 +260,7 @@ pub(super) fn status_to_keep(status: &RemoteScreenStatus) -> Option<RemoteScreen
         platform: status.platform.clone(),
         portal_token_saved: status.portal_token_saved,
         permissions: status.permissions,
+        macos_version: status.macos_version.clone(),
         approved_devices: status.approved_devices.clone(),
         ..Default::default()
     })
@@ -657,17 +660,20 @@ fn capture_row(
             false,
         ),
         "linux-x11" => ("X11: the screen is captured directly.", "Ready", false),
-        "macos" => match status.permissions {
-            Some(permissions) => {
+        "macos" => {
+            if let Some(permissions) = status.permissions {
                 return Some(mac_permissions_row(tab, t, Some(permissions), cx));
             }
             // An older gxserver can't check.
-            None => (
-                "macOS asks for Screen & System Audio Recording and Accessibility (Device Control and Data Access on macOS 27), under System Settings > Privacy & Security.",
-                "Needs permission",
-                false,
-            ),
-        },
+            let names = macos_privacy_names(macos_here(tab));
+            let both = rows_in_words(&[names.screen_recording, names.accessibility])?;
+            let help = ghostex_i18n::tr_args(
+                "macOS asks for {permission}, under System Settings > Privacy & Security.",
+                &[("permission", &both)],
+            );
+            let value = value_text(t, "Needs permission").into_any_element();
+            return Some(info_row(t, ID, TITLE, help, value));
+        }
         "windows" => (DIRECTLY, "Ready", false),
         _ => ("This computer can share its screen.", "Ready", false),
     };
@@ -692,15 +698,43 @@ fn capture_row(
     Some(info_row(t, ID, TITLE, help, value))
 }
 
+/// The macOS of the computer whose page this is. Before its first answer the app knows its own.
+fn macos_here(tab: &RemoteTab) -> Option<MacosVersion> {
+    let status = tab.remote_screen.status.as_ref();
+    status
+        .and_then(|status| MacosVersion::parse(status.macos_version.as_deref()?))
+        .or_else(gpui_macos_version)
+}
+
+/// A browser can't read it.
+#[cfg(ghostex_web)]
+fn gpui_macos_version() -> Option<MacosVersion> {
+    None
+}
+
+/// Rows of Privacy & Security in the app's language; `None` without any.
+fn rows_in_words(rows: &[&str]) -> Option<String> {
+    let (last, first) = rows.split_last()?;
+    let last = ghostex_i18n::tr(last);
+    Some(match first {
+        [] => last.to_string(),
+        [first, ..] => {
+            let first = ghostex_i18n::tr(first);
+            ghostex_i18n::tr_args("{a} and {b}", &[("a", first), ("b", last)])
+        }
+    })
+}
+
 /// The line beside another computer's Open screen while its macOS doesn't let GhostexScreen do
 /// everything, in the app's language.
 #[cfg(not(ghostex_web))]
 pub(crate) fn still_needs(
     permissions: ghostex_gx_protocol::remote_screen::RemoteScreenPermissions,
+    macos: Option<MacosVersion>,
     name: &str,
 ) -> Option<String> {
-    let permission = ghostex_i18n::tr(permissions.missing_words()?);
-    let named = [("name", name), ("permission", permission)];
+    let permission = rows_in_words(&permissions.missing_rows(macos))?;
+    let named = [("name", name), ("permission", permission.as_str())];
     Some(if permissions.screen_recording {
         ghostex_i18n::tr_args(
             "{name} still needs {permission} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then you can see it but not control it.",
@@ -788,13 +822,13 @@ fn mac_permissions_row(
             accessibility: missing < 1,
         }
     });
-    let missing = likely.missing_words();
+    let missing = rows_in_words(&likely.missing_rows(macos_here(tab)));
     let spec = RowSpec::new("Permissions");
     let (spec, value) = match &missing {
         Some(missing) => {
             let hint = ghostex_i18n::tr_args(
                 "macOS doesn't allow {permission} for GhostexScreen yet.",
-                &[("permission", ghostex_i18n::tr(missing))],
+                &[("permission", missing)],
             );
             let value = value_text(t, "Not allowed");
             if comes {

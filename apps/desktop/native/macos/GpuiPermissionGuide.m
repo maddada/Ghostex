@@ -13,23 +13,31 @@
 
 // CDXC:RemoteScreen 2026-12-22 WHY: the guide names the Privacy & Security rows as this Mac's
 // System Settings does: macOS 15 renamed Screen Recording, macOS 27 renamed Accessibility to
-// Device Control and Data Access. The version is read the way gxserver reads it
+// Device Control and Data Access, macOS 27.3 to System & App Protection Override. The version is read the way gxserver reads it
 // (`kern.osproductversion`, server/src/remote_screen/gate.rs), so both name the same rows.
 // SEE-ALSO: packages/gx-protocol/src/remote_screen.rs (`macos_privacy_names`).
-static long GhostexMacosMajor(void) {
+static long GhostexMacosVersion(long *minor) {
   char version[32] = {0};
   size_t size = sizeof(version) - 1;
+  *minor = 0;
   if (sysctlbyname("kern.osproductversion", version, &size, NULL, 0) != 0) return 0;
-  return strtol(version, NULL, 10);
+  char *rest = version;
+  long major = strtol(version, &rest, 10);
+  if (*rest == '.') *minor = strtol(rest + 1, NULL, 10);
+  return major;
 }
 
 static NSString *GhostexScreenRecordingRow(void) {
-  long major = GhostexMacosMajor();
+  long minor = 0;
+  long major = GhostexMacosVersion(&minor);
   return major == 0 || major >= 15 ? @"Screen & System Audio Recording" : @"Screen Recording";
 }
 
 static NSString *GhostexInputRow(void) {
-  return GhostexMacosMajor() >= 27 ? @"Device Control and Data Access" : @"Accessibility";
+  long minor = 0;
+  long major = GhostexMacosVersion(&minor);
+  if (major > 27 || (major == 27 && minor >= 3)) return @"System & App Protection Override";
+  return major == 27 ? @"Device Control and Data Access" : @"Accessibility";
 }
 
 /// The largest on-screen window of System Settings in GPUI's global space (points from the

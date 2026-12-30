@@ -156,6 +156,11 @@ pub(crate) mod menu_letters;
 pub(crate) mod helpers {
     pub(crate) use super::menu_letters;
 
+    /// The preview's Mac (os_cli/spaceo_status.rs reads the real one's).
+    pub(crate) fn gpui_macos_version() -> Option<ghostex_gx_protocol::remote_screen::MacosVersion> {
+        ghostex_gx_protocol::remote_screen::MacosVersion::parse("27.3")
+    }
+
     /// The app's read also logs a slow one (helpers/clipboard_read.rs).
     pub(crate) fn gpui_read_clipboard(
         cx: &gpui::App,
@@ -1190,6 +1195,10 @@ pub(crate) mod remote_screen_state {
             screen_recording: true,
             accessibility: state != "remote-screen-machine-permission",
         };
-        crate::app::window::settings_modal::tabs::remote::still_needs(permissions, name)
+        crate::app::window::settings_modal::tabs::remote::still_needs(
+            permissions,
+            helpers::gpui_macos_version(),
+            name,
+        )
     }
 }
