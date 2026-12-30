@@ -857,6 +857,9 @@ pub const CHAT_INBOX_REPLY_ARROW_OPTIONS: &[Opt] = &[
     opt("Reply in the chat", "chat"),
 ];
 
+/// What tapping an answer in a chat does (`chatAnswerTap`), in the Settings control's order.
+pub const CHAT_ANSWER_TAP_OPTIONS: &[Opt] = &[opt("Send it", "send"), opt("Put in chat", "chat")];
+
 /// Where a page an agent published in chat (`ghostex show`) opens when its card is clicked, in the Settings control's order.
 pub const CHAT_PAGE_OPEN_TARGET_OPTIONS: &[Opt] = &[
     opt("Popup", "popup"),

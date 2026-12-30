@@ -127,6 +127,9 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::RefreshComposerChrome => refresh_chrome(state, action),
         ActionKind::Stash => stash(state, action),
         ActionKind::RestoreReturned => restore_returned(state, action),
+        ActionKind::BoxAnswersPlaced => {
+            crate::questions::box_answers::placed(state, action, context)
+        }
         ActionKind::ApplyReturned => apply_returned(action),
         ActionKind::RestoreSubmission => {
             let content =

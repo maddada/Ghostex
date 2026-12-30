@@ -101,6 +101,10 @@ pub struct ComposerState {
     pub queue_mutations: Vec<crate::composer::queue_press::QueueMutation>,
     /// The latest of them that went through.
     pub queue_answered: u64,
+    /// The questions the chat box answers now, and the text that was read for it
+    /// (`crate::questions::box_answers`).
+    pub in_box: crate::state::Stamped<crate::questions::box_answers::InBox>,
+    pub in_box_text: String,
     /// Edit on a queued row, between its removal and the text landing in the composer.
     pub queue_edit: Option<crate::composer::queue_edit::QueueEdit>,
     /// Unsend on a message the agent queued, until its text lands in the composer.

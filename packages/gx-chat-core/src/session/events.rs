@@ -183,6 +183,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(in_chat) = settings.inbox_reply_in_chat {
                 state.core.inbox_reply_in_chat = in_chat;
             }
+            if let Some(in_chat) = settings.answer_tap_in_chat {
+                state.core.answer_tap_in_chat = in_chat;
+            }
             if let Some(session_only) = settings.model_picks_session_only {
                 state.core.model_picks_session_only = session_only;
             }
@@ -369,6 +372,9 @@ pub fn boot_read(
         }
         if let Some(in_chat) = settings.inbox_reply_in_chat {
             state.core.inbox_reply_in_chat = in_chat;
+        }
+        if let Some(in_chat) = settings.answer_tap_in_chat {
+            state.core.answer_tap_in_chat = in_chat;
         }
         if let Some(session_only) = settings.model_picks_session_only {
             state.core.model_picks_session_only = session_only;
@@ -1011,6 +1017,8 @@ fn apply_read_result(
     let before = FrameIdentity::capture(state);
     let moved = side_state_moves(state, read.lifecycle.as_ref(), true, &read.state)
         || carries_new_agents(read);
+    // The chat's gxserver can have gone back to an older version since the last read.
+    state.core.answer_tap_supported = read.answer_tap_in_chat.is_some();
     apply_draft_agent_carriage(state, read);
     let folded = fold_state(state.messages.snapshot.as_ref(), StateCarrier::Read(read));
     apply_authoritative(state, read, true, true, context);

@@ -831,6 +831,7 @@ fn empty_result() -> ReadSessionChatResult {
         answers_wait_for_idle: None,
         varied_working_words: None,
         inbox_reply_in_chat: None,
+        answer_tap_in_chat: None,
         model_picks_session_only: None,
         enabled_agent_icons: None,
         marked_heading_strength: None,

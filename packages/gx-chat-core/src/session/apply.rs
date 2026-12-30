@@ -624,6 +624,10 @@ pub fn apply_draft_agent_carriage(state: &mut ChatState, result: &ReadSessionCha
     if let Some(in_chat) = result.inbox_reply_in_chat {
         state.core.inbox_reply_in_chat = in_chat;
     }
+    if let Some(in_chat) = result.answer_tap_in_chat {
+        state.core.answer_tap_supported = true;
+        state.core.answer_tap_in_chat = in_chat;
+    }
     if let Some(session_only) = result.model_picks_session_only {
         state.core.model_picks_session_only = session_only;
     }

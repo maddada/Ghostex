@@ -1200,7 +1200,10 @@ pub fn intercept(
     if state.extras.panels.inbox_catch_up.sending {
         return None;
     }
-    in_run(state, action, context).or_else(|| super::inbox_undo::hold(state, context, action))
+    in_run(state, action, context)
+        // Tapped in the chat itself, with Tapping an answer set to the chat box.
+        .or_else(|| crate::questions::box_answers::take(state, action, context))
+        .or_else(|| super::inbox_undo::hold(state, context, action))
 }
 
 fn in_run(

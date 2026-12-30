@@ -297,6 +297,31 @@ impl NativeChatView {
         Some((row.into_any_element(), width))
     }
 
+    /// [`Self::unsend_indicator`] for answers from the chat box, drawn as a card as wide as the chat
+    /// (page_answers.rs): under the card, or under the line it is folded to in Quiet View.
+    pub(super) fn answers_unsend_line(
+        &self,
+        message: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let (indicator, _) = self.unsend_indicator(message, || None, p, cx)?;
+        let keys = self.unsend_keys(&text(message, "id"), p);
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(4.0 * p.scale))
+                .when(p.left_aligned(), |line| line.items_start())
+                .when(!p.left_aligned(), |line| line.items_end())
+                .child(indicator)
+                .children(keys)
+                .into_any_element(),
+        )
+    }
+
     /// The keys under the message they act on, in words, while it waits: Esc unsends the newest
     /// waiting message, so only that one has them. Send now's key shows while a press would send,
     /// which takes an empty chat box ([`Self::send_waiting_on_key`]).

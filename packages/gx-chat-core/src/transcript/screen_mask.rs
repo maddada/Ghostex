@@ -221,6 +221,8 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         relayed_approvals,
         approval_in_dock,
         inbox_reply_in_chat,
+        answers_go_in_chat,
+        answers_in_box,
         agent_message_bubbles,
         work_cards,
         work_ask_tags,
@@ -291,6 +293,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         pending_attachments,
         notice_visible,
         inbox_reply_in_chat,
+        answers_go_in_chat,
         agent_message_bubbles,
         rewind_available,
         rewind_enabled,
@@ -308,6 +311,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
     // Ids and page lists the renderers match on.
     let _ = (
         reply_folds,
+        answers_in_box,
         retired_async_question_ids,
         agent,
         agent_session_id,

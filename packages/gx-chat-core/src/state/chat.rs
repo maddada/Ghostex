@@ -86,6 +86,12 @@ pub struct CoreState {
     /// The Inbox reply arrow setting (`chatInboxReplyArrow` set to `chat`), from the chat settings or the latest
     /// read; off by default, which keeps the small reply form.
     pub inbox_reply_in_chat: bool,
+    /// The Tapping an answer setting (`chatAnswerTap` set to `chat`), from the chat settings or the
+    /// latest read; off by default, which sends a tapped answer (`questions/box_answers.rs`).
+    pub answer_tap_in_chat: bool,
+    /// This chat's gxserver can queue a message already paused, which that setting needs: it says
+    /// so by sending the setting with its reads. An older one never does.
+    pub answer_tap_supported: bool,
     /// The Picking a model setting (`chatModelPickScope` set to `session`), from the chat settings
     /// or the latest read; off by default, which makes a pick the agent's default for new chats
     /// (`model_pick_scope` in menus/picker/model_picker.rs).

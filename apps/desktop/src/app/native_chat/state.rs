@@ -2413,6 +2413,16 @@ impl NativeChatView {
                 Some("composerClearExpected") => {
                     if request["params"]["text"].as_str() == Some(self.draft.as_str()) { self.replace_draft("",false,false,cx); }
                 }
+                // A tapped answer goes into the chat box, or what stood there comes back
+                // (gx-chat-core `questions/box_answers.rs`).
+                Some("composerSwapExpected") => {
+                    let placed = request["params"]["expected"].as_str() == Some(self.draft.as_str());
+                    if placed {
+                        let content = request["params"]["content"].as_str().unwrap_or_default();
+                        self.replace_draft(content,false,false,cx);
+                    }
+                    self.invoke(json!({"type":"boxAnswersPlaced","placed":placed,"text":self.draft}),cx);
+                }
                 Some("returnedPrompt") => self.invoke(json!({"type":"applyReturned","text":request["params"]["text"],"current":self.draft}),cx),
                 Some("composerInit") => {
                     let live_input = self
