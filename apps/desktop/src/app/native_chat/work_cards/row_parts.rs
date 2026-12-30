@@ -18,7 +18,7 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
     let (icon, tooltip, command) = match action {
         "approve" => (
             "titlebar/check.svg",
-            "Tell the agent to go ahead with this, such as merging it. You have a few seconds to undo.",
+            "Tell the agent to merge this. You have a few seconds to undo.",
             row["review"]["approve"]["command"].clone(),
         ),
         "reply" => (

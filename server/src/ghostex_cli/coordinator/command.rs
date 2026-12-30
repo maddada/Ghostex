@@ -1428,6 +1428,9 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
             .map_err(|error| CliError::Other(error.to_string()))?;
         params.insert("review".into(), json!(what));
     }
+    if parsed.flags.truthy("lookOnly") || parsed.flags.truthy("look-only") {
+        params.insert("lookOnly".into(), json!(true));
+    }
     let picture_warning = ["title", "detail", "details"]
         .iter()
         .filter_map(|key| params.get(*key).and_then(Value::as_str))

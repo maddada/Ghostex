@@ -1,4 +1,5 @@
-//! Dismiss all on the Inbox's Pings header: every ping's own Dismiss, with one Undo.
+//! Dismiss all and Merge everything on the Inbox's Pings header: every ping's own Dismiss, or its own
+//! Merge, with one Undo.
 //!
 //! The pings leave at once and nothing is sent. Undo forgets the press, so everything is as it was:
 //! the order, the tags, half-written answers and who waits. When the time is over each ping still
@@ -12,6 +13,9 @@
 //! read, where their 2026-12-12 rule puts what is rare on pings (`inbox_pings`), and does to each
 //! ping what its own Dismiss does. A card that asks for a permission or a secret is never answered
 //! by it: it stays, and the Undo notice says how many stayed and why.
+//!
+//! CDXC:Inbox 2026-12-30 DECISION:
+//! User, of what replaces Approve all (Q3968 "two rows"): "in the dropdown above the inbox, where on pings, if I click on the three dots, ... we should also have "Merge everything", and then you tell me how many will merge. If I hover, you can tell me. Ask the agent to merge the ones waiting." It presses Merge on every ping that has one Merge to press ([`merge_of`]), and the number stands in its tooltip. The rest stay.
 //!
 //! CDXC:Coordinators 2026-12-25 WHY:
 //! The wait is kept only here, with no copy at gxserver as Catch up's answers have (`held.rs`): if
@@ -51,11 +55,14 @@ struct HeldPing {
     title: String,
     /// When it was asked; `None` when its row does not say.
     since: Option<i64>,
+    /// Its Merge goes out, not its Dismiss.
+    merges: bool,
 }
 
 impl HeldPing {
-    fn of(row: &Value) -> Self {
+    fn of(row: &Value, merges: bool) -> Self {
         Self {
+            merges,
             key: text(row, "key").to_string(),
             title: text(row, "title").to_string(),
             since: row["since"].as_i64(),
@@ -77,6 +84,30 @@ fn each(rows: &[Value]) -> impl Iterator<Item = &Value> {
     rows.iter().flat_map(|row| {
         std::iter::once(row).chain(row["duplicates"].as_array().into_iter().flatten())
     })
+}
+
+/// The command of the one answer of `row` that merges, for a row of the dock or an item of the Inbox
+/// of every project. `None` with a choice between two ("Merge now", "Merge after 15.0.0"): that one
+/// is the user's to make.
+pub fn merge_of(row: &Value) -> Option<&Value> {
+    if row["multiple"] == true || row["settled"] == true || row["busy"] == true {
+        return None;
+    }
+    let answers = (row["answers"].as_array()).or_else(|| row["buttons"].as_array())?;
+    let mut merging = (answers.iter())
+        .filter(|answer| super::row_asks::merges(text(answer, "label")))
+        .map(|answer| &answer["command"]);
+    (merging.next())
+        .filter(|command| command.is_object())
+        .filter(|_| merging.next().is_none())
+}
+
+/// Its row in a ⋯.
+pub const MERGE_ALL: &str = "Merge everything";
+
+/// "Merging 3", while it can be undone.
+pub fn merging_label(count: usize) -> String {
+    format!("Merging {count}")
 }
 
 /// Why a ping stays, by what it asks for; `None` for one that is dismissed.
@@ -172,7 +203,25 @@ pub(super) fn action(rows: &[Value]) -> Value {
     }
 }
 
-/// Whether the ping `row`, asked `at`, was just dismissed with the others.
+/// Merge everything over `rows`, the ones the user sees, `{label, hint, command}`: `null` when none
+/// has a Merge. The command names them, so one that comes between the look and the press stays.
+pub fn merge_action<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Value {
+    let keys: Vec<&str> = (rows.into_iter())
+        .flat_map(|row| each(std::slice::from_ref(row)))
+        .filter(|row| merge_of(row).is_some())
+        .map(|row| text(row, "key"))
+        .collect();
+    if keys.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "label": MERGE_ALL,
+        "hint": super::inbox_hints::pings_merge(keys.len()),
+        "command": { "type": "inboxPings", "op": "mergeAll", "keys": keys },
+    })
+}
+
+/// Whether the ping `row`, asked `at`, was just dismissed or merged with the others.
 pub(super) fn holds(state: &ChatState, row: &Value, at: i64) -> bool {
     (state.extras.panels.inbox_dismiss_all.as_ref())
         .is_some_and(|press| press.pings.iter().any(|ping| ping.is(row, Some(at))))
@@ -201,29 +250,50 @@ pub(super) fn undo_toast(state: &ChatState, now_ms: i64) -> Option<(i64, Value)>
     ))
 }
 
-/// Puts every ping that has a Dismiss behind one Undo. A press while another still waits joins it:
-/// one Undo brings back both.
-pub(super) fn press(state: &mut ChatState, context: &ChatContext, id: u64) -> Vec<Effect> {
+/// Puts every ping that has a Dismiss, or the ones named in `merge` with their Merge, behind one Undo. A press while
+/// another still waits joins it: one Undo brings back both.
+pub(super) fn press(
+    state: &mut ChatState,
+    context: &ChatContext,
+    id: u64,
+    merge: Option<&[String]>,
+) -> Vec<Effect> {
+    let merges = merge.is_some();
     let dock = super::work_cards::dock(state, context);
     let rows = dock["rows"].as_array().map_or(&[][..], Vec::as_slice);
     let open: Vec<&Value> = each(rows).filter(|row| row["settled"] != true).collect();
     let mut pings: Vec<HeldPing> = (open.iter())
-        .filter(|row| stays(row).is_none())
-        .map(|row| HeldPing::of(row))
+        .filter(|row| match merge {
+            Some(keys) => merge_of(row).is_some() && keys.iter().any(|key| key == text(row, "key")),
+            None => stays(row).is_none(),
+        })
+        .map(|row| HeldPing::of(row, merges))
         .collect();
     if pings.is_empty() {
         return Vec::new();
     }
     let mut count = PressCount::default();
-    open.iter().for_each(|row| count.add(row));
+    if !merges {
+        open.iter().for_each(|row| count.add(row));
+    }
+    let mut stayed = count.stayed();
     if let Some(before) = state.extras.panels.inbox_dismiss_all.take() {
-        count.dismissed += before.pings.len();
+        if merges {
+            stayed = before.stayed;
+        }
         pings.extend(before.pings);
     }
+    let merging = pings.iter().filter(|ping| ping.merges).count();
+    count.dismissed = pings.len() - merging;
+    let label = match (merging, count.dismissed) {
+        (0, _) => count.label(),
+        (_, 0) => merging_label(merging),
+        _ => format!("{}, {}", merging_label(merging), count.label()),
+    };
     state.extras.panels.inbox_dismiss_all = Some(DismissAll {
         id,
-        label: count.label(),
-        stayed: count.stayed(),
+        label,
+        stayed,
         expires_at_ms: context.now_millis() + super::actions::quiet_undo_ms(context),
         pings,
     });
@@ -247,7 +317,7 @@ pub(super) fn undo(state: &mut ChatState, id: Option<u64>) {
     state.core.request_publish();
 }
 
-/// The time to undo is over: each ping that is still there runs its own Dismiss.
+/// The time to undo is over: each ping that is still there runs its own Dismiss or Merge.
 pub(super) fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     if !state.core.timer_fired(TIMER) {
         return Vec::new();
@@ -259,9 +329,15 @@ pub(super) fn tick(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> 
     let dock = super::work_cards::dock(state, context);
     let rows = dock["rows"].as_array().map_or(&[][..], Vec::as_slice);
     let commands: Vec<(String, Value)> = each(rows)
-        .filter(|row| stays(row).is_none())
-        .filter(|row| (press.pings.iter()).any(|ping| ping.is(row, row["since"].as_i64())))
-        .map(|row| (text(row, "key").to_string(), row["dismiss"].clone()))
+        .filter_map(|row| {
+            let ping = (press.pings.iter()).find(|ping| ping.is(row, row["since"].as_i64()))?;
+            let command = if ping.merges {
+                merge_of(row)?
+            } else {
+                Some(&row["dismiss"]).filter(|_| stays(row).is_none())?
+            };
+            Some((text(row, "key").to_string(), command.clone()))
+        })
         .collect();
     commands
         .into_iter()

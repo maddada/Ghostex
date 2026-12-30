@@ -47,6 +47,9 @@ pub(crate) struct WorkPullRequestInfo {
     pub(crate) reviewers: Option<Vec<String>>,
     /// Who it is assigned to (logins); `None` when the read did not say.
     pub(crate) assignees: Option<Vec<String>>,
+    /// Whether the user's own GitHub account may merge in its repository; `None` when the read did
+    /// not say (only the batch asks).
+    pub(crate) viewer_can_merge: Option<bool>,
     /// Who opened it and who did what on it lately, for Watch to tell the user's own comments and
     /// reviews from everyone else's (issue #2372).
     pub(crate) people: PullRequestPeople,
@@ -292,6 +295,13 @@ pub(crate) fn refresh_work_pull_request(cwd: &str, selector: &str) -> bool {
     )
     .and_then(|output| parse_pull_request(&output));
     if let Ok(mut cache) = cache().lock() {
+        // This read doesn't say who may merge: what the batch said of it stands.
+        let known = (cache.pull_requests.get(&key))
+            .and_then(|cached| cached.value.as_ref()?.viewer_can_merge);
+        let info = info.map(|info| WorkPullRequestInfo {
+            viewer_can_merge: info.viewer_can_merge.or(known),
+            ..info
+        });
         cache.pull_requests.insert(key, Cached::now(info));
     }
     true
@@ -416,6 +426,10 @@ pub(super) fn parse_pull_request_value(value: &Value) -> Option<WorkPullRequestI
         head_sha: None,
         reviewers: names_of(value.get("reviewers")),
         assignees: names_of(value.get("assignees")),
+        viewer_can_merge: value
+            .get("viewerPermission")
+            .and_then(Value::as_str)
+            .map(|may| matches!(may, "ADMIN" | "MAINTAIN" | "WRITE")),
         people: people_of(value),
     })
 }

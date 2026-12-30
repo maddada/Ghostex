@@ -1,0 +1,298 @@
+//! A pull request that is ready asks the user under Pings, as a to-do with Merge and Not yet
+//! ([`Ask`] on [`store::NeedsYouItem`]). The status it came with (`S18`) waits behind its question:
+//! it leaves Review while the question is open, and is under Finished once the work is in.
+//!
+//! CDXC:Inbox 2026-12-30 DECISION:
+//! Issue #3467: an agent's card said another team merges that pull request, its button said Approve, and pressing it told the agent to merge. The user first picked to split Merge from a plain Approve, wrote "Maybe we need both options, like merge and scene or something. Give me better than this", and then picked "merges move to pings" (Q3967): Pings holds everything that needs their yes, with Merge and Not yet, and Review is only for looking, so all of it says Seen and never starts work. Supersedes "approving means go ahead" of 2026-12-24 (Q2485) and "it stands first in Review" of 2026-12-28.
+//!
+//! Only a pull request that is ready and that this user may merge asks (`review.rs` `is_ready`), and never one its agent marked `--look-only`. What the agent hears is written here, never by a client, so an old phone app says the same.
+//! SEE-ALSO: packages/gx-chat-core/src/extras/inbox_dismiss_all.rs (Merge everything).
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::coordinators::SessionKey;
+use crate::domain::DomainRepository;
+use crate::server::AppState;
+
+use super::review;
+use super::store::{self, NeedsYouRecord, NewItem, StatusNote};
+
+/// Why no agent answers one or takes it back.
+pub(super) const ONLY_THE_USER: &str = "Ghostex asked this about your pull request, so only the user answers it or puts it away. It goes away by itself once the pull request is merged or closed. To take it back, drop its status (`ghostex needs-you drop S<n>`).";
+pub(super) const MERGE: &str = "Merge";
+pub(super) const NOT_YET: &str = "Not yet";
+const NOT_YET_SAID: &str = "The user said Not yet to merging ";
+const REPLIED: &str = "The user did not say to merge ";
+
+/// What a merge question is about.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct Ask {
+    /// The status it came with (`S18`).
+    pub(crate) status: String,
+    /// The pull requests a Merge is for: the ones that were ready when it was asked.
+    pub(crate) pull_requests: Vec<String>,
+    /// The thread that sent the status, by name and as `<project>:<session>`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) thread: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) thread_ref: String,
+}
+
+/// Whether `text` is one of the messages below that says no: an answer, so a coordinator logs no
+/// new request for it.
+pub(super) fn is_message(text: &str) -> bool {
+    text.starts_with(NOT_YET_SAID) || text.starts_with(REPLIED)
+}
+
+fn number_of(link: &str) -> Option<u64> {
+    crate::work_mode::repo_and_number_of_url(link).map(|(_, number)| number)
+}
+
+/// "pull request 412", "pull requests 412 and 415".
+fn named(links: &[String]) -> String {
+    let numbers: Vec<String> = (links.iter())
+        .filter_map(|link| number_of(link))
+        .map(|number| number.to_string())
+        .collect();
+    match numbers.as_slice() {
+        [] => "its pull request".to_string(),
+        [one] => format!("pull request {one}"),
+        [first @ .., last] => format!("pull requests {} and {last}", first.join(", ")),
+    }
+}
+
+/// The status as the user's question about it: its words, then the pull request to open.
+fn question_of(note: &StatusNote, ready: Vec<String>) -> (String, String, Ask) {
+    let links = (ready.iter())
+        .map(|link| {
+            let name = number_of(link).map_or("Pull request".to_string(), |number| {
+                format!("Pull request {number}")
+            });
+            format!("[{name}]({link})")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let check = (!note.review.is_empty()).then(|| format!("**What to check:** {}", note.review));
+    // The link stays whole: what is cut is the status's own words.
+    let tail = [check.unwrap_or_default(), links]
+        .into_iter()
+        .filter(|words| !words.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let detail = [
+        store::shortened_detail_beside(note.whole_detail().trim(), tail.chars().count() + 2),
+        tail,
+    ]
+    .into_iter()
+    .filter(|words| !words.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
+    let ask = Ask {
+        status: note.id.clone(),
+        pull_requests: ready,
+        thread: note.thread.clone(),
+        thread_ref: note.thread_ref.clone(),
+    };
+    (note.title.clone(), detail, ask)
+}
+
+/// The words of every question the agents asked themselves that a choice of merges, open now.
+fn asked_by_agents(
+    db: &rusqlite::Connection,
+    key: &SessionKey,
+    record: &NeedsYouRecord,
+) -> Vec<String> {
+    use ghostex_gx_chat_core::extras::row_asks::merges;
+    let own = (record.open.iter())
+        .filter(|item| item.merge.is_none() && item.answers.iter().any(|answer| merges(answer)))
+        .map(|item| format!("{} {}", item.title, item.detail));
+    let of_work = crate::coordinators::list_work_items(db, key)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| item.dropped_at.is_none())
+        .flat_map(|item| item.asks)
+        .filter(|ask| {
+            let mut answers = ask.answers.split(',');
+            ask.is_open() && answers.any(|answer| merges(answer.trim().trim_end_matches('*')))
+        })
+        .map(|ask| format!("{} {}", ask.text, ask.detail));
+    own.chain(of_work).collect()
+}
+
+/// Whether `words` name pull request `link`: its address, or its number as `#412` or `PR 412`.
+fn names(words: &str, link: &str) -> bool {
+    let Some(number) = number_of(link) else {
+        return false;
+    };
+    let words = words.to_lowercase();
+    ["pull/", "#", "pr ", "pull request "].iter().any(|before| {
+        let wanted = format!("{before}{number}");
+        words.match_indices(&wanted).any(|(at, found)| {
+            !words[at + found.len()..].starts_with(|next: char| next.is_ascii_digit())
+        })
+    })
+}
+
+/// Settles the pull requests of what is unread in `record` against what is known of them now, and
+/// its merge questions with them: one is asked for each status that is ready, and one whose status
+/// is no longer ready, or was merged, goes away unanswered. Returns whether anything changed.
+pub(super) fn settle(
+    db: &rusqlite::Connection,
+    key: &SessionKey,
+    record: &mut NeedsYouRecord,
+) -> bool {
+    let before = record.clone();
+    for note in &mut record.statuses {
+        if note.seen_at.is_empty() && !note.pull_requests.is_empty() {
+            review::settle_why(note);
+        }
+    }
+    let agents = asked_by_agents(db, key, record);
+    let mut wanted: Vec<(String, (String, String, Ask))> = Vec::new();
+    // Asked before, and what GitHub says of them now is not known yet.
+    let mut kept: Vec<String> = Vec::new();
+    for note in &mut record.statuses {
+        if !note.seen_at.is_empty() || !note.awaits_merge {
+            continue;
+        }
+        let ready = review::ready_pull_requests(note);
+        if ready.is_empty() {
+            kept.push(note.id.clone());
+            continue;
+        }
+        // Its agent asked itself: one question about it is enough, and the status is to look at.
+        if ready
+            .iter()
+            .any(|link| agents.iter().any(|words| names(words, link)))
+        {
+            note.awaits_merge = false;
+            continue;
+        }
+        wanted.push((note.id.clone(), question_of(note, ready)));
+    }
+    record.open.retain(|item| {
+        item.merge.as_ref().is_none_or(|ask| {
+            kept.contains(&ask.status) || wanted.iter().any(|(id, _)| *id == ask.status)
+        })
+    });
+    for (id, (title, detail, ask)) in wanted {
+        let open = (record.open.iter_mut())
+            .find(|item| item.merge.as_ref().is_some_and(|ask| ask.status == id));
+        if let Some(item) = open {
+            item.title = title;
+            item.detail = detail;
+            item.merge = Some(ask);
+            continue;
+        }
+        let floor = super::api::tag_floor(db, key);
+        let new = NewItem {
+            title,
+            detail,
+            answers: vec![MERGE.to_string(), NOT_YET.to_string()],
+            ..NewItem::default()
+        };
+        // Past the most one chat holds, its status keeps its own Merge under Review.
+        let Ok(added) = store::add(record, new, floor, &crate::coordinators::now_iso()) else {
+            continue;
+        };
+        let note = (record.statuses.iter_mut()).find(|note| note.id == id);
+        let asked_before = note.is_some_and(|note| std::mem::replace(&mut note.merge_asked, true));
+        if let Some(item) = record.open.iter_mut().find(|item| item.tag == added.tag) {
+            item.merge = Some(ask);
+            // Checks that fail and pass again make no second sound.
+            item.notified = asked_before;
+        }
+    }
+    *record != before
+}
+
+/// Alerts the user of a question that came up while the chat was quiet; a working one alerts when
+/// its turn ends, as any to-do.
+pub(super) fn alert(state: &AppState, repository: &DomainRepository<'_>, key: &SessionKey) {
+    let Ok(Some(session)) = repository.get_session(&key.0, &key.1) else {
+        return;
+    };
+    let working = session
+        .pointer("/runtimeSettings/agentActivity/activity")
+        .and_then(Value::as_str)
+        == Some("working");
+    if !working {
+        super::api::turn_ended(state, &key.0, &key.1, false);
+    }
+}
+
+/// After the user settled the question `item`: its status is seen too, so the
+/// two never stand in the Inbox at once.
+pub(super) fn note_settled(record: &mut NeedsYouRecord, item: &Ask, at: &str) {
+    if let Some(note) = record.status_mut(&item.status) {
+        note.seen_at = at.to_string();
+    }
+}
+
+/// After a settled question was put back: its status waits behind it again.
+pub(super) fn note_restored(record: &mut NeedsYouRecord, tag: &str) {
+    let ask = (record.open.iter())
+        .find(|item| item.tag.eq_ignore_ascii_case(tag))
+        .and_then(|item| item.merge.clone());
+    if let Some(note) = ask.and_then(|ask| record.status_mut(&ask.status)) {
+        note.seen_at = String::new();
+    }
+}
+
+/// How the agent knows it: `S18 "Faster photo upload" (from thread "Uploads", https://…/pull/412)`,
+/// as `review.rs` names one, which the chip of the message is read from.
+fn described(title: &str, ask: &Ask) -> String {
+    let clean = |words: &str| {
+        words
+            .replace('"', "'")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut about = Vec::new();
+    if !ask.thread.is_empty() {
+        about.push(format!("from thread \"{}\"", clean(&ask.thread)));
+    }
+    about.extend(ask.pull_requests.iter().cloned());
+    format!("{} \"{}\" ({})", ask.status, clean(title), about.join(", "))
+}
+
+/// What the agent hears of the user's `answer` to the question `title`, with what they wrote beside
+/// it.
+pub(super) fn message_for(title: &str, ask: &Ask, answer: &str, note: &str) -> String {
+    let what = described(title, ask);
+    let which = named(&ask.pull_requests);
+    let pass_on = if ask.thread.is_empty() {
+        ""
+    } else {
+        " Pass it on to the thread it came from."
+    };
+    let said = if answer.eq_ignore_ascii_case(MERGE) {
+        format!(
+            "{}{what}. {} That is only {which}.{pass_on}",
+            review::APPROVED,
+            review::GO_AHEAD_START
+        )
+    } else if answer.eq_ignore_ascii_case(NOT_YET) {
+        format!("{NOT_YET_SAID}{what}. Don't merge it. Leave it open, and ask again when something changed.{pass_on}")
+    } else {
+        format!("{REPLIED}{what}. They answered: \"{answer}\". Merge it only if those words say so.{pass_on}")
+    };
+    match note.trim() {
+        "" => said,
+        note => format!("{said}\n\nThey added: \"{note}\""),
+    }
+}
+
+/// What the agent learns with its next message of one the user put away.
+pub(super) fn dismissed_name(item_title: &str, ask: &Ask) -> String {
+    let title: String = item_title.replace('"', "'").chars().take(80).collect();
+    format!(
+        "{} \"{}\" (question to merge {}, put away: no yes to merge)",
+        ask.status,
+        title.trim(),
+        named(&ask.pull_requests)
+    )
+}

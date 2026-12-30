@@ -20,7 +20,7 @@ use crate::app::native_chat::seats::SEATS_GAP;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{ROW_TEXT, at};
-use crate::app::native_inbox::rows::approve_word;
+use crate::app::native_inbox::rows::review_press;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
@@ -59,16 +59,16 @@ pub(super) struct PageBar {
 }
 
 impl InboxPage {
-    /// Whether a page for review has its Approve in the row, where another page has Submit. Without
+    /// Whether a page for review has its Seen or Merge in the row, where another page has Submit. Without
     /// the room, or with a refusal to show, it stands over the row like any other answer.
     pub(super) fn approves_in_row(&self, row: &Value, gone: bool, p: &ModalPalette) -> bool {
         !gone
-            && row["review"]["approve"]["command"].is_object()
+            && review_press(row).is_some()
             && self.row_takes_page_buttons()
             && self.run_refused(row, false, p).is_none()
     }
 
-    /// Ask for changes and Submit or Approve, at the right end of the row.
+    /// Ask for changes and Submit or Seen, at the right end of the row.
     pub(super) fn page_buttons(
         &self,
         on: &InboxStepId,
@@ -80,9 +80,10 @@ impl InboxPage {
         if !self.row_takes_page_buttons() {
             return None;
         }
-        // Approve, or Merge on work that waits for it.
-        let approve =
-            (self.approves_in_row(row, gone, p)).then(|| approve_word(&row["review"]["approve"]));
+        // Seen, or Merge on work that waits for it.
+        let approve = (review_press(row))
+            .filter(|_| self.approves_in_row(row, gone, p))
+            .map(|(word, _)| word);
         let bar = self.page_bar().unwrap_or_default();
         let items: Vec<_> = [(bar.ask, Look::Plain), (bar.send, Look::Primary)]
             .into_iter()

@@ -193,6 +193,15 @@ pub fn rows_split(
             "holds": item["holds"] == true,
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
+        // A question whether to merge comes from the thread that sent its status (gxserver
+        // `merge_asks.rs`), as `inbox_sender` names it.
+        if let Some((project, session)) = text(item, "threadRef").split_once(':') {
+            row["asker"] = json!({
+                "projectId": project,
+                "sessionId": session,
+                "title": text(item, "thread"),
+            });
+        }
         // If a to-do (e.g. from an older server) links a Live page that is not already open in
         // Pings, expose the floating card's native "Open Live page" button in its footer
         // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).

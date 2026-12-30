@@ -99,6 +99,7 @@ fn pull_request_info(pull_request: &Value) -> Option<WorkPullRequestInfo> {
         head_sha: None,
         reviewers: None,
         assignees: None,
+        viewer_can_merge: None,
         people: Default::default(),
     })
 }

@@ -7,7 +7,9 @@
 //! The user replied to your suggestion "The list is cut off" (Bug): later
 //! The user said Do it to a thread's suggestion "Clean up old logs": <detail>
 //! The user queued a suggestion for you to do.\n\n"Clean up old logs" (Bug, S14)\n\n<detail>[\n\nThe user's comment on this suggestion:\n<words>]
-//! The user approved S12 "Mic fix is ready" (W34). Go ahead: …
+//! The user approved S12 "Mic fix is ready" (W34). Go ahead: …[\n\nThey added: "words"]
+//! The user said Not yet to merging S12 "Mic fix is ready" (https://…/pull/412). Don't merge it. …
+//! The user did not say to merge S12 "Mic fix is ready" (https://…/pull/412). They answered: "words". …
 //! W34 Q56: Option B
 //! The user replied about "Remove the helper?" (Q56, from thread "Clean up", their answer was "Yes"): why
 //! The user changed their answer to "Remove the helper?" (Q56, it was "Yes"): No
@@ -52,6 +54,9 @@ pub struct CardReply {
 
 const APPROVED: &str = "The user approved ";
 const GO_AHEAD: &str = "Go ahead: merge what is still waiting to be merged.";
+const NOT_YET: &str = "The user said Not yet to merging ";
+const NOT_MERGED: &str = "The user did not say to merge ";
+const THEY_ADDED: &str = "\n\nThey added: \"";
 const STATUS: &str = "The user replied to the status \"";
 const REPLIED: &str = "The user replied to ";
 const DO_IT: &str = "The user said Do it to ";
@@ -94,6 +99,7 @@ pub fn read(text: &str) -> Option<PageChange> {
             .or_else(|| read_suggestion(text))
             .or_else(|| read_queued(text))
             .or_else(|| read_approval(text))
+            .or_else(|| read_no_merge(text))
             .or_else(|| read_switch(text));
     }
     read_status_pill(text).or_else(|| read_tagged(text))
@@ -344,11 +350,34 @@ fn approved_item(text: &str) -> Option<PageChange> {
     Some(reply("status", id.to_string(), title, "Approved", true))
 }
 
+/// `item` with what the user wrote beside their answer, in place of the button's word.
+fn with_added(mut item: PageChange, text: &str) -> PageChange {
+    let added = (text.split_once(THEY_ADDED)).and_then(|(_, words)| words.strip_suffix('"'));
+    say(&mut item, added.map(js_trim).unwrap_or_default());
+    item
+}
+
+/// Not yet, or an answer in the user's own words, to a question whether to merge.
+fn read_no_merge(text: &str) -> Option<PageChange> {
+    if let Some(rest) = text.strip_prefix(NOT_YET) {
+        let (about, _) = rest.split_once(". Don't merge it. ")?;
+        let mut item = approved_item(about)?;
+        item.note = "Not yet".to_string();
+        return Some(with_added(item, text));
+    }
+    let rest = text.strip_prefix(NOT_MERGED)?;
+    let (about, answer) = rest.split_once(". They answered: \"")?;
+    let (words, _) = answer.rsplit_once("\". Merge it only if those words say so.")?;
+    let mut item = approved_item(about)?;
+    say(&mut item, words);
+    Some(item)
+}
+
 fn read_approval(text: &str) -> Option<PageChange> {
     let rest = text.strip_prefix(APPROVED)?;
     let about = &rest[..rest.rfind(GO_AHEAD)?];
     if let Some(one) = about.strip_suffix(". ") {
-        return approved_item(one);
+        return approved_item(one).map(|item| with_added(item, text));
     }
     let list = about
         .strip_prefix("these ")

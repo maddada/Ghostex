@@ -82,7 +82,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             section: "statuses:review",
             element: "work-dock-statuses-review",
             more: "work-dock-statuses-review-more",
-            mark: "work-dock-statuses-review-approve-all",
+            mark: "work-dock-statuses-review-mark-seen",
             ink: StatusesInk::Review,
         },
         "suggestions" => StatusesKind {

@@ -27,7 +27,7 @@ use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{ROW_TEXT, at};
-use crate::app::native_inbox::rows::text;
+use crate::app::native_inbox::rows::{review_press, text};
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
@@ -194,8 +194,7 @@ impl RunSeat {
 
 /// Seen, on what is only there to be seen: a finished item, or a page that asks nothing.
 pub(super) fn run_seen(row: &Value) -> Option<Value> {
-    let approves = row["review"]["approve"]["command"].is_object();
-    if row["finished"] == true && !approves {
+    if row["finished"] == true && review_press(row).is_none() {
         return Some(row["read"].clone());
     }
     let dismiss = &row["dismiss"];
@@ -219,15 +218,15 @@ fn dismisses(row: &Value, answer: &Value) -> bool {
     text(row, "kind") == "suggestion" && answer["command"]["type"] == "markAllInboxRead"
 }
 
-/// The numbered answers above the bar: Approve for what is for review, and an item's own without
+/// The numbered answers above the bar: Seen or Merge for what is for review, and an item's own without
 /// what the bar has.
 pub(super) fn run_item_answers(row: &Value) -> Vec<Value> {
-    let approve = &row["review"]["approve"];
-    if approve["command"].is_object() {
+    if let Some((word, command)) = review_press(row) {
         return vec![json!({
-            "label": crate::app::native_inbox::rows::approve_word(approve),
-            "command": approve["command"],
-            "approves": true,
+            "label": word,
+            "command": command,
+            "approves": word == "Merge",
+            "sees": word == "Seen",
         })];
     }
     let comment = &row["comment"];
