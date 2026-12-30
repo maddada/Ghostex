@@ -420,7 +420,7 @@ pub(crate) fn repair_rows_beside(
     };
     if is_new {
         // A thread that can't start drops `end`, which ends the run.
-        let mut end = EndRun {
+        let end = EndRun {
             db_file,
             run: run.clone(),
             changed: false,
@@ -429,6 +429,9 @@ pub(crate) fn repair_rows_beside(
         let _ = std::thread::Builder::new()
             .name("gx-list-repairs".to_string())
             .spawn(move || {
+                // The whole guard: naming only `end.changed` would capture that field alone and
+                // end the run here and now.
+                let mut end = end;
                 let _off_worker = super::http_dispatch::mark_off_worker();
                 // After a failure some rows may have changed: the list is read again.
                 end.changed = repair_listed_rows(&state, reason).unwrap_or(true);

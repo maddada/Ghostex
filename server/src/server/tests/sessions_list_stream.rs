@@ -2047,6 +2047,9 @@ async fn the_list_does_not_wait_for_a_database_that_takes_no_writes() {
     );
     // A write gives up after 5 seconds at the soonest (storage/fair_busy.rs).
     assert!(waited < Duration::from_secs(4), "{waited:?}");
+    // The run that waits for the database is still the one everybody joins.
+    let joined = repair_rows_beside(&state, "test", Duration::from_millis(300));
+    assert_eq!(joined, None, "the repairs were taken for finished");
 
     // The repairs still happen, once the database takes writes again.
     writer.execute_batch("ROLLBACK").expect("let writes go on");
