@@ -157,6 +157,40 @@ pub fn inbox_digest(key: &SessionKey) -> u64 {
     hasher.finish()
 }
 
+/// Digest of a coordinator's panel summary plus any live relayed-card / Autopilot overlay, for
+/// `readSessionChat`'s long-poll fingerprint (`session_chat_read.rs`); 0 when the session has no
+/// panel.
+pub fn panel_fingerprint_digest(key: &SessionKey) -> u64 {
+    let Ok(panels) = panels().lock() else {
+        return 0;
+    };
+    let Some(panel) = panels.get(key) else {
+        return 0;
+    };
+    let mut hasher = DefaultHasher::new();
+    panel.summary_digest.hash(&mut hasher);
+    for card in open_cards(&panel.summary) {
+        if let Some(since) = super::relay::since(card) {
+            1u8.hash(&mut hasher);
+            hash_json_value(&card["key"], &mut hasher);
+            hash_json_value(&since.ended, &mut hasher);
+            if let Some(next) = since.next.as_ref() {
+                hash_json_value(next, &mut hasher);
+            }
+            since.waits.hash(&mut hasher);
+        }
+        if let Some(line) = crate::autopilot::relayed_card_line(
+            card["projectId"].as_str().unwrap_or_default(),
+            card["sessionId"].as_str().unwrap_or_default(),
+        ) {
+            2u8.hash(&mut hasher);
+            hash_json_value(&card["key"], &mut hasher);
+            hash_json_value(&line, &mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
 /// The relayed cards a panel lists as open.
 fn open_cards(summary: &Value) -> impl Iterator<Item = &Value> {
     ["approvals", "relayedWaits"]
