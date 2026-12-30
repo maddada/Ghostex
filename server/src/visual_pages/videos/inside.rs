@@ -123,6 +123,90 @@ pub(in crate::visual_pages) fn films_inside(
     (out, left_out)
 }
 
+/// `html` with each picture kept beside it (parts/media.rs) as `with` gives it back: its new address,
+/// and attributes to add. One that `with` has no answer for shows only its words.
+pub(in crate::visual_pages) fn replace_pictures(
+    html: &str,
+    mut with: impl FnMut(&str) -> Option<(String, String)>,
+) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut at = 0;
+    for token in markup::tokens(html) {
+        let markup::Token::Start(image) = token else {
+            continue;
+        };
+        if image.name != "img" {
+            continue;
+        }
+        let Some(tag) = parse_start_tag(html, image.start) else {
+            continue;
+        };
+        let Some(source) = tag.attributes.iter().position(|(name, _)| name == "src") else {
+            continue;
+        };
+        let address = tag.attributes[source].1.as_str();
+        if !is_film_address(address) {
+            continue;
+        }
+        let (address, more) = with(address).unwrap_or(("data:,".to_string(), String::new()));
+        let name = image.start + "<img".len();
+        out.push_str(&html[at..name]);
+        out.push_str(&more);
+        out.push_str(&html[name..tag.value_spans[source].start]);
+        out.push_str(&address);
+        at = tag.value_spans[source].end;
+    }
+    out.push_str(&html[at..]);
+    out
+}
+
+/// `html` with its pictures inside, for a reader who can't ask this Ghostex for them, and takes what
+/// they weigh off `room`. When they don't all fit as they are, each goes in smaller.
+pub(in crate::visual_pages) fn pictures_inside(
+    html: String,
+    room: &mut u64,
+    read: &dyn Fn(&str, u64) -> Result<Vec<u8>, Missing>,
+) -> String {
+    use super::super::parts::media::{as_data_uri, scaled};
+    let mut pictures = std::collections::HashMap::new();
+    replace_pictures(&html, |address| {
+        if !pictures.contains_key(address) {
+            let picture = read(
+                address,
+                super::super::store::VISUAL_PAGE_MAX_BYTES as u64 * 2,
+            )
+            .ok();
+            pictures.insert(address.to_string(), picture);
+        }
+        None
+    });
+    if pictures.is_empty() {
+        return html;
+    }
+    let weight = |bytes: &Vec<u8>| bytes.len() as u64;
+    let whole = pictures.values().flatten().map(weight).sum::<u64>() <= *room;
+    let inside: std::collections::HashMap<String, String> = pictures
+        .into_iter()
+        .filter_map(|(address, bytes)| {
+            let bytes = bytes?;
+            if whole {
+                *room -= weight(&bytes);
+                return Some((address, as_data_uri(&bytes)));
+            }
+            // A quarter of base64 is not picture.
+            [1400, 700, 240].into_iter().find_map(|side| {
+                let smaller = scaled(&bytes, side)?;
+                let takes = smaller.len() as u64 * 3 / 4;
+                *room = room.checked_sub(takes)?;
+                Some((address.clone(), smaller))
+            })
+        })
+        .collect();
+    replace_pictures(&html, |address| {
+        inside.get(address).map(|uri| (uri.clone(), String::new()))
+    })
+}
+
 /// Whether `address` is a recording kept beside a page, also as a page read through a connected
 /// computer names it (`/linked/<computer>/visual/video/…`).
 fn is_film_address(address: &str) -> bool {

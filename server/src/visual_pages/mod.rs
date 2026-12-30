@@ -41,6 +41,7 @@ mod names;
 mod notice;
 mod outside_carry;
 mod over;
+pub(crate) mod parts;
 mod people;
 mod pick_markdown;
 mod picture_maker;
@@ -172,6 +173,16 @@ pub(crate) use source::{
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
+
+/// A page for a browser that can't ask this Ghostex for the pictures kept beside it: the page check
+/// and the pictures of a page's card.
+pub(crate) fn with_pictures_inside(html: &str) -> String {
+    // Enough for a check to see them; more than this and it gets smaller ones.
+    let mut room = 48 * 1024 * 1024;
+    videos::inside::pictures_inside(html.to_string(), &mut room, &videos::inside::local_film)
+}
+
+pub(crate) use status_page::block_markdown;
 pub use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::each_page_record;
 pub(crate) use store::{

@@ -1,0 +1,300 @@
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use super::{all, guide, page};
+use crate::visual_pages::prepare_page;
+
+/// A folder with the picture the examples name.
+fn folder() -> tempfile::TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    image::RgbImage::from_fn(60, 40, |x, y| {
+        image::Rgb([(x * 4) as u8, (y * 6) as u8, 90])
+    })
+    .save(folder.path().join("example.png"))
+    .unwrap();
+    folder
+}
+
+fn spec(parts: Value) -> Value {
+    json!({ "title": "A page of parts", "area": "Tests", "summary": "One line.", "parts": parts })
+}
+
+fn example(name: &str, text: &str) -> Value {
+    let value: Value = serde_json::from_str(text)
+        .unwrap_or_else(|error| panic!("the example of {name} is not JSON: {error}"));
+    json!([{ name: value }])
+}
+
+fn published(spec: &Value, folder: &Path) -> String {
+    let file = page::build(spec, folder).unwrap();
+    prepare_page(&file, folder).unwrap().html
+}
+
+#[test]
+fn every_part_draws_its_own_example_and_draws_it_the_same_again() {
+    let folder = folder();
+    let mut names = std::collections::HashSet::new();
+    for part in all() {
+        assert!(names.insert(part.name), "{} is there twice", part.name);
+        let spec = spec(example(part.name, part.example));
+        let stored = published(&spec, folder.path());
+        let today = page::today(&stored).expect(part.name);
+        assert!(
+            !today.contains("gx-parts"),
+            "{}: a reader gets the list",
+            part.name
+        );
+        assert!(
+            !today.contains("gx-media:"),
+            "{}: a picture is missing",
+            part.name
+        );
+        let body = |html: &str| {
+            let at = html.find("<header>").unwrap();
+            html[at..].replace("<!--/gx-parts-->", "")
+        };
+        assert_eq!(body(&stored), body(&today), "{}", part.name);
+    }
+}
+
+#[test]
+fn a_page_holds_the_styles_and_scripts_of_its_own_parts_only() {
+    let folder = folder();
+    let html = page::build(
+        &spec(
+            json!([{ "gallery": ["example.png", "example.png"] }, { "gallery": ["example.png"] }]),
+        ),
+        folder.path(),
+    )
+    .unwrap();
+    assert_eq!(html.matches("window.gxGallery={").count(), 1);
+    assert!(!html.contains("window.gxCanvas={"));
+    let words = page::build(&spec(json!([{ "text": "Hello" }])), folder.path()).unwrap();
+    assert!(!words.contains("<style>") && words.contains("<gx-page>"));
+}
+
+/// What the whole library is for: a part that is drawn differently tomorrow repairs older pages.
+#[test]
+fn a_stored_page_is_drawn_with_todays_parts_and_keeps_its_numbers() {
+    let folder = folder();
+    let stored = published(
+        &spec(json!([
+            { "heading": "What changes" },
+            { "steps": [["Turn", "The phone turns."]] },
+            { "question": { "ask": "Which one?", "choices": ["Small", "Large"] } }
+        ])),
+        folder.path(),
+    )
+    .replace("tag=\"auto\"", "tag=\"Q41\"")
+    .replace("gx-p-steps", "gx-p-older");
+    assert!(stored.contains("data-gx-n=\"1\""));
+    let today = page::today(&stored).unwrap();
+    assert!(today.contains("gx-p-steps") && !today.contains("gx-p-older"));
+    assert!(today.contains("tag=\"Q41\"") && today.contains("name=\"Which one?\""));
+    assert!(today.contains("data-gx-n=\"1\""));
+}
+
+#[test]
+fn a_page_this_version_cannot_read_stays_as_it_was_published() {
+    let folder = folder();
+    let stored = published(&spec(json!([{ "text": "Hello" }])), folder.path());
+    for other in [
+        stored.replace("\"v\":1", "\"v\":2"),
+        stored.replace("[{\"text\":", "[{\"hologram\":"),
+    ] {
+        assert_ne!(other, stored);
+        let today = page::today(&other).unwrap();
+        assert!(today.contains("<p>Hello</p>") && !today.contains("gx-parts"));
+    }
+    assert!(page::today("<gx-page><p>Written by hand</p></gx-page>").is_none());
+}
+
+#[test]
+fn words_never_become_markup_and_a_path_among_them_stays_a_path() {
+    let folder = folder();
+    let picture = folder.path().join("example.png");
+    let words = format!(
+        "</script><!--/gx-parts--><img src=x onerror=alert(1)> {}",
+        picture.display()
+    );
+    let stored = published(
+        &spec(json!([
+            { "text": words },
+            { "table": { "columns": ["File"], "rows": [[picture.to_string_lossy()]] } },
+            { "graph": { "title": words, "x": ["a"], "series": [{ "values": [1] }] } },
+            { "canvas": { "name": words, "html": "<p>Mine</p>" } }
+        ])),
+        folder.path(),
+    );
+    let body = &stored[stored.find("<header>").unwrap()..];
+    assert!(!body.contains("<img src=x"));
+    assert!(
+        !body.contains("data:image/png"),
+        "a path in a text was taken for a picture"
+    );
+    assert!(page::today(&stored)
+        .unwrap()
+        .contains(&*picture.to_string_lossy()));
+}
+
+#[test]
+fn what_is_wrong_is_said_with_the_part_and_the_field() {
+    let folder = folder();
+    for (parts, said) in [
+        (json!([{ "galery": [] }]), "no part called \"galery\""),
+        (
+            json!([{ "text": "a" }, { "graph": { "x": ["a"], "series": [{ "values": [1, 2] }] } }]),
+            "Part 2: graph: \"values\"",
+        ),
+        (
+            json!([{ "picture": { "picture": "gone.png" } }]),
+            "There is no picture at",
+        ),
+        (
+            json!([{ "question": { "ask": "A?", "choices": ["x", "x"] } }]),
+            "twice",
+        ),
+        (
+            json!([{ "question": { "ask": "A?" } }, { "question": { "ask": "A?" } }]),
+            "asked twice",
+        ),
+        (
+            json!([{ "try": { "parts": [{ "gallery": ["example.png"] }] } }]),
+            "can't be inside a \"try\"",
+        ),
+        (
+            json!([{ "links": [{ "text": "a", "to": "javascript:alert(1)" }] }]),
+            "https:// address",
+        ),
+        (
+            json!([{ "colours": [["Sea", "red;}"]] }]),
+            "is not a colour",
+        ),
+        (json!("text"), "\"parts\" is a list"),
+    ] {
+        let error = page::build(&spec(parts), folder.path()).unwrap_err();
+        assert!(error.contains(said), "{error}");
+    }
+}
+
+#[test]
+fn a_choice_screen_has_two_in_a_row_up_to_four_and_three_from_five_on() {
+    let folder = folder();
+    let screen = |count: usize| {
+        let choices: Vec<Value> = (0..count)
+            .map(|at| json!({ "title": format!("Look {at}") }))
+            .collect();
+        page::build(
+            &spec(json!([{ "options": { "ask": "Which?", "choices": choices } }])),
+            folder.path(),
+        )
+    };
+    assert!(!screen(4).unwrap().contains("gx-p-options gx-p-three\""));
+    let eight = screen(8).unwrap();
+    assert!(eight.contains("gx-p-options gx-p-three\"") && eight.contains("<h3>H. Look 7</h3>"));
+    assert_eq!(eight.matches("<gx-choice ").count(), 8);
+    assert!(screen(13).is_err());
+}
+
+/// The list every agent reads first stays short, and each part it names can be asked for.
+#[test]
+fn the_list_of_parts_is_short_and_complete() {
+    let list = guide::answer(&[]).unwrap();
+    assert!(list.len() < 4_600, "{}", list.len());
+    for part in all() {
+        assert!(list.contains(&format!("\n  {}", part.name)));
+        let one = guide::answer(&[part.name.to_string()]).unwrap();
+        assert!(one.contains(part.example) && one.contains(part.fields));
+    }
+    assert!(guide::answer(&["galery".into()]).is_err());
+}
+
+/// A picture too large to be part of the page.
+fn large(folder: &Path, name: &str, seed: u32) {
+    let mut now = seed;
+    image::RgbImage::from_fn(400, 300, |_, _| {
+        now = now.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgb([(now >> 8) as u8, (now >> 16) as u8, (now >> 24) as u8])
+    })
+    .save(folder.join(name))
+    .unwrap();
+}
+
+#[test]
+fn a_gallerys_pictures_stay_beside_the_page_and_outlive_the_agents_folder() {
+    use crate::visual_pages::{shared, with_pictures_inside};
+    let folder = folder();
+    large(folder.path(), "one.png", 1);
+    large(folder.path(), "two.png", 2);
+    let stored = published(
+        &spec(
+            json!([{ "gallery": ["one.png", { "picture": "two.png", "title": "Two" }, "one.png"] }]),
+        ),
+        folder.path(),
+    );
+    let original = std::fs::read(folder.path().join("one.png")).unwrap();
+    let at = folder.path().to_string_lossy().into_owned();
+    folder.close().unwrap();
+    assert!(!stored.contains(&at), "the agent's folder is in the page");
+    let today = page::today(&stored).unwrap();
+    assert_eq!(shared::page_picture_links(&today).len(), 2);
+    assert_eq!(shared::page_media_links(&stored).len(), 2);
+    // Each has its size, so nothing moves when it arrives, and a small preview.
+    assert_eq!(today.matches("width=\"400\" height=\"300\"").count(), 3);
+    assert_eq!(today.matches("data-small=\"data:image/jpeg").count(), 3);
+    let whole = with_pictures_inside(&today);
+    assert!(shared::page_media_links(&whole).is_empty());
+    let same = super::media::as_data_uri(&original);
+    assert_eq!(whole.matches(&same).count(), 2, "the picture's own bytes");
+}
+
+#[test]
+fn pictures_get_smaller_when_a_file_has_no_room_and_go_last_of_all() {
+    use crate::visual_pages::videos::inside::{local_film, pictures_inside};
+    let folder = folder();
+    large(folder.path(), "one.png", 3);
+    let stored = published(&spec(json!([{ "picture": "one.png" }])), folder.path());
+    let today = page::today(&stored).unwrap();
+    let with = |mut room: u64| (pictures_inside(today.clone(), &mut room, &local_film), room);
+    let (whole, left) = with(10_000_000);
+    assert!(whole.contains("src=\"data:image/png") && left < 10_000_000);
+    let (smaller, _) = with(60_000);
+    assert!(smaller.contains("src=\"data:image/jpeg"));
+    let (none, left) = with(10);
+    assert!(none.contains("src=\"data:,\"") && left == 10);
+}
+
+#[test]
+fn a_small_picture_and_a_drawing_that_could_hold_a_script_stay_inside_the_page() {
+    let folder = folder();
+    let drawing = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"><!--{}--></svg>",
+        "x".repeat(60_000)
+    );
+    std::fs::write(folder.path().join("map.svg"), drawing).unwrap();
+    let stored = published(
+        &spec(json!([{ "picture": "map.svg" }, { "picture": "example.png" }])),
+        folder.path(),
+    );
+    assert!(stored.contains("src=\"data:image/svg+xml") && stored.contains("src=\"data:image/png"));
+    assert!(crate::visual_pages::shared::page_media_links(&stored).is_empty());
+    assert!(crate::visual_pages::videos::keep_picture(
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+    )
+    .is_err());
+}
+
+#[test]
+fn a_page_published_again_from_its_own_copy_keeps_its_pictures() {
+    let folder = folder();
+    large(folder.path(), "one.png", 4);
+    let stored = published(&spec(json!([{ "picture": "one.png" }])), folder.path());
+    std::fs::remove_file(folder.path().join("one.png")).unwrap();
+    let again = prepare_page(&stored, folder.path()).unwrap().html;
+    assert_eq!(
+        crate::visual_pages::shared::page_media_links(&stored),
+        crate::visual_pages::shared::page_media_links(&again)
+    );
+    assert!(page::today(&again).is_some());
+}

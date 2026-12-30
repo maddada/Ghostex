@@ -176,6 +176,13 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .text("computer")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty() && value != "true");
+    // A page made of parts can be published from its list (visual_page_build.rs).
+    let built = match &computer {
+        None => super::visual_page_build::page_of_spec(file)?,
+        Some(_) => None,
+    };
+    let built = built.map(|path| path.to_string_lossy().into_owned());
+    let file = built.as_ref().unwrap_or(file);
     let page = match &computer {
         Some(computer) => remote_page(&parsed.flags, computer, file)?,
         None => local_page(file)?,

@@ -23,7 +23,9 @@ use crate::visual_pages::{inline_markdown, render_status_page, StatusPage};
 const BUILD_HELP: &str = "Usage: ghostex visual build <spec.json> [--out page.html]
        ghostex visual build --example [status]
 
-Writes a Live page from a short JSON spec: a working example the reader tries
+Writes a Live page from a short JSON spec. `ghostex visual parts` lists the
+ready-made parts a page can be made of (`parts`), and `ghostex show spec.json`
+builds and publishes such a page in one step. The older spec has `sections`: a working example the reader tries
 (`example`: its html, named screens and script), option cards with Pick buttons,
 a Recommended ribbon, each question right under its cards, report text and cards.
 Then publish it (`ghostex show` checks it first and says what to fix):
@@ -180,23 +182,8 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
     let text = fs::read_to_string(&spec_path).map_err(|error| {
         CliError::Other(format!("Could not read {}: {error}", spec_path.display()))
     })?;
-    let spec: Value = serde_json::from_str(&text).map_err(|error| {
-        CliError::Other(format!(
-            "{} is not valid JSON: {error}. Run `ghostex visual build --example` for the shape.",
-            spec_path.display()
-        ))
-    })?;
-    let folder = spec_path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    let folder = fs::canonicalize(if folder.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        &folder
-    })
-    .unwrap_or(folder);
-    let html = build_page(&spec, &folder).map_err(CliError::Other)?;
+    let spec = read_spec(&text, &spec_path)?;
+    let html = build_page(&spec, &spec_folder(&spec_path)).map_err(CliError::Other)?;
     let out = out.unwrap_or_else(|| spec_path.with_extension("html"));
     fs::write(&out, html)
         .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
@@ -209,6 +196,58 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
         shell_word(&out.display().to_string())
     );
     Ok(())
+}
+
+fn read_spec(text: &str, path: &Path) -> CliResult<Value> {
+    serde_json::from_str(text).map_err(|error| {
+        CliError::Other(format!(
+            "{} is not valid JSON: {error}. Run `ghostex visual parts` or `ghostex visual build --example` for the shape.",
+            path.display()
+        ))
+    })
+}
+
+/// Where a spec's files are looked for: beside it.
+fn spec_folder(path: &Path) -> PathBuf {
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
+/// `ghostex show page.json`: the page of a spec made of parts, written beside it. `None` for any
+/// other file.
+pub(crate) fn page_of_spec(file: &str) -> CliResult<Option<PathBuf>> {
+    let path = crate::ghostex_cli::show::absolute_path(file);
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+    {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path)
+        .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
+    let spec = read_spec(&text, &path)?;
+    let html = build_page(&spec, &spec_folder(&path)).map_err(CliError::Other)?;
+    let out = path.with_extension("html");
+    fs::write(&out, html)
+        .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
+    Ok(Some(out))
+}
+
+/// [`page_of_spec`] for a list of parts only: any other JSON is a ```visual block or a form.
+pub(crate) fn page_of_parts(file: &str) -> CliResult<Option<PathBuf>> {
+    let is_list = file.to_ascii_lowercase().ends_with(".json")
+        && fs::read_to_string(crate::ghostex_cli::show::absolute_path(file))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .is_some_and(|spec: Value| crate::visual_pages::parts::page::is_spec(&spec));
+    if is_list {
+        page_of_spec(file)
+    } else {
+        Ok(None)
+    }
 }
 
 fn shell_word(text: &str) -> String {
@@ -227,6 +266,15 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
     let title = text(spec, "title").ok_or_else(|| {
         "The spec needs a \"title\": what the page asks or shows, such as \"Sidebar: where the pin button goes\".".to_string()
     })?;
+    if crate::visual_pages::parts::page::is_spec(spec) {
+        if spec.get("sections").is_some() {
+            return Err(
+                "The spec has \"parts\" and \"sections\": put everything into \"parts\"."
+                    .to_string(),
+            );
+        }
+        return crate::visual_pages::parts::page::build(spec, folder);
+    }
     let sections = spec
         .get("sections")
         .and_then(Value::as_array)

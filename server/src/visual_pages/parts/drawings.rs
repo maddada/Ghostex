@@ -1,0 +1,237 @@
+//! Drawings: the canvas for an agent's own markup, a drawing to try on both screens, a flow, a chat
+//! and a working example.
+//!
+//! CDXC:LivePages 2026-12-30 DECISION:
+//! User (Q3767): a mockup that is wider than the screen "should open as real size but i want toggle button somewhere to shrink it", on phones and computers.
+//!
+//! CDXC:LivePages 2026-12-30 WHY:
+//! A canvas is a sandboxed frame: whatever an agent draws in it can neither leave its borders nor change the page around it, and it tells the page how much room it needs (look/canvas_inside.html). Drawings of a Try it share one state, kept outside of them, so a press on the phone also shows on the computer.
+
+use serde_json::{json, Value};
+
+use super::{
+    attr, esc, field, field_lines, flag, line, list, need, pictures::banded, script_json, word,
+    Draw, Drawn, Part,
+};
+
+const CANVAS_CSS: &str = include_str!("look/canvas.css");
+const CANVAS_JS: &str = include_str!("look/canvas.js");
+/// What every drawing has inside its frame: its size told to the page, and presses without a script.
+const INSIDE: &str = concat!(
+    include_str!("look/canvas_inside.html"),
+    include_str!("look/states_inside.html")
+);
+
+pub(super) const PARTS: &[Part] = &[
+    Part {
+        name: "canvas",
+        group: "Drawings",
+        what: "Your own drawing: a mockup, a diagram, a graph of a special kind. It can't break the page, and a wide one scrolls or shrinks.",
+        fields: "\"html\" (your markup with its own <style> and, if you need one, <script>; or the path of an .html or .svg file), \"name\" (shown above it), \"wide\" (true: wider than the text) and \"min\" (the width in pixels it needs at least).\nDraw it at its real size and don't scale it yourself. In it, data-show=\"step=asked\" shows an element only then, data-go=\"step=asked\" sets it on a press, data-on=\"step=asked\" makes a button look pressed then, data-after=\"5 step=ready\" sets it after 5 seconds.",
+        example: r#"{"name": "The new list", "html": "<style>.row{padding:10px 14px;border:1px solid #8886;border-radius:10px;width:420px}</style><div class=\"row\">Fix the login bug</div>"}"#,
+        css: &[CANVAS_CSS],
+        js: &[CANVAS_JS, include_str!("look/tryit.js")],
+        draw: canvas,
+    },
+    Part {
+        name: "try",
+        group: "Drawings",
+        what: "One card or drawing to try out, on a computer and a phone side by side, with switches that change both.",
+        fields: "\"switches\" (a list of {\"name\", \"values\", \"clears\"}: the reader's switches above it; \"clears\" lists what goes back to nothing when one is pressed) and \"parts\" (or \"html\", as in \"canvas\"). \"screens\": [\"phone\"] or [\"computer\"] shows only one.\nA part here can have \"when\" beside it: {\"text\": \"Hallo\", \"when\": \"Language=Deutsch\"}. An \"item\" can have \"buttons\", \"says\" and \"fold\" here (`ghostex visual parts item`). A question in it is only shown, never sent: ask below it.",
+        example: r#"{"switches": [{"name": "Language", "values": ["English", "Deutsch"]}], "parts": [{"text": "The page is ready.", "when": "Language=English"}, {"text": "Die Seite ist fertig.", "when": "Language=Deutsch"}]}"#,
+        css: &[CANVAS_CSS, include_str!("look/tryit.css")],
+        js: &[CANVAS_JS, include_str!("look/tryit.js")],
+        draw: try_it,
+    },
+    Part {
+        name: "flow",
+        group: "Drawings",
+        what: "Steps in boxes with arrows between them. On a phone it scrolls sideways.",
+        fields: "A list of [name, text], two to eight. For branches draw your own in a \"canvas\".",
+        example: r#"[["Turn", "The phone turns"], ["Keep", "The text is saved"], ["Show", "The text is back"]]"#,
+        css: &[include_str!("look/flow.css")],
+        js: &[],
+        draw: flow,
+    },
+    Part {
+        name: "chat",
+        group: "Drawings",
+        what: "What somebody wrote, as bubbles: how an agent talks, what a reporter said.",
+        fields: "A list of {\"from\", \"text\"}; \"me\": true puts a bubble on the right.",
+        example: r#"[{"from": "Lena", "text": "My note is gone after I turned the phone."}, {"text": "Found it. The repair is in the next version.", "me": true}]"#,
+        css: &[include_str!("look/chat.css")],
+        js: &[],
+        draw: chat,
+    },
+    Part {
+        name: "example",
+        group: "Drawings",
+        what: "A working example that follows the answers on the page (`ghostex visual guide forms`).",
+        fields: "\"html\", \"script\" (code, or the path of a .js file) and \"screens\" (names of its screens). For a drawing that only shows something use \"canvas\" or \"try\".",
+        example: r#"{"html": "<p id=\"said\">Nothing pressed yet</p>", "script": "document.getElementById('said').textContent='Ready';"}"#,
+        css: &[],
+        js: &[],
+        draw: example,
+    },
+];
+
+/// Where the reader's "Real size / Fit" switch is.
+const SWITCH_PLACE: &str = "top";
+
+fn frame(name: &str, label: &str, min: Option<u64>, inside: Option<&str>) -> String {
+    let min = min
+        .map(|min| format!(" data-min=\"{min}\""))
+        .unwrap_or_default();
+    let document = inside
+        .map(|markup| {
+            format!(
+                " srcdoc=\"{}\"",
+                attr(&format!(
+                    "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">{INSIDE}</head><body>{markup}</body></html>"
+                ))
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "<div class=\"gx-canvas\" data-place=\"{SWITCH_PLACE}\" data-name=\"{}\"{min} data-gx-no-pick><div class=\"gx-canvas-view\"><iframe title=\"{}\" sandbox=\"allow-scripts\"{document}></iframe></div></div>",
+        attr(name),
+        attr(label)
+    )
+}
+
+pub(super) fn canvas(draw: &mut Draw, value: &Value) -> Drawn {
+    let markup = draw.media.markup(&need(
+        value,
+        "html",
+        "the markup of your drawing, or its file",
+    )?)?;
+    let name = field(value, "name").unwrap_or_default();
+    let label = if name.is_empty() { "Drawing" } else { &name };
+    let min = value
+        .get("min")
+        .and_then(Value::as_u64)
+        .map(|min| min.min(8000));
+    Ok(banded(value, frame(&name, label, min, Some(&markup))))
+}
+
+/// The drawing itself is put together in the reader's browser (look/tryit.js), from the page's own
+/// styles: a copy of them in each frame would make the page several times as large.
+fn try_it(draw: &mut Draw, value: &Value) -> Drawn {
+    if draw.shown {
+        return Err("a \"try\" can't be inside another one.".to_string());
+    }
+    let mut switches = Vec::new();
+    for switch in value
+        .get("switches")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let values = field_lines(switch, "values");
+        if values.len() < 2 {
+            return Err("\"switches\": each one needs at least two \"values\".".to_string());
+        }
+        switches.push(json!({
+            "name": need(switch, "name", "the words beside the switch")?,
+            "values": values,
+            "clears": field_lines(switch, "clears"),
+        }));
+    }
+    let screens = match field_lines(value, "screens") {
+        screens if screens.is_empty() => vec!["computer".to_string(), "phone".to_string()],
+        screens => screens,
+    };
+    if screens
+        .iter()
+        .any(|screen| !matches!(screen.as_str(), "computer" | "phone"))
+    {
+        return Err("\"screens\" are \"computer\" and \"phone\".".to_string());
+    }
+    let (html, css, own) = if let Some(markup) = field(value, "html") {
+        (draw.media.markup(&markup)?, String::new(), true)
+    } else {
+        // What only the drawing needs stays out of the page around it.
+        let (css, js) = (std::mem::take(&mut draw.css), std::mem::take(&mut draw.js));
+        draw.shown = true;
+        let html = draw.parts(value.get("parts").unwrap_or(&Value::Null));
+        draw.shown = false;
+        let inside = std::mem::replace(&mut draw.css, css);
+        draw.js = js;
+        (html?, inside.join("\n"), false)
+    };
+    let mut frames = String::new();
+    for (screen, name) in [("computer", "Computer"), ("phone", "Phone")] {
+        if screens.iter().any(|shown| shown == screen) {
+            frames.push_str(&format!(
+                "<div class=\"gx-try-{screen}\"><p>{name}</p><div>{}</div></div>",
+                frame("", &format!("On a {screen}"), None, None)
+            ));
+        }
+    }
+    let only = if screens.len() == 1 { " data-one" } else { "" };
+    Ok(format!(
+        "<gx-wide><div class=\"gx-try\"{only} data-switches=\"{}\" data-gx-no-pick><script type=\"application/json\">{}</script><div class=\"gx-try-screens\">{frames}</div></div></gx-wide>",
+        attr(&Value::Array(switches).to_string()),
+        script_json(&json!({ "html": html, "css": css, "own": own, "inside": INSIDE })),
+    ))
+}
+
+fn flow(_: &mut Draw, value: &Value) -> Drawn {
+    let steps = super::rows_of::<2>(value, "flow")?;
+    if !(2..=8).contains(&steps.len()) {
+        return Err("\"flow\" has two to eight steps.".to_string());
+    }
+    Ok(format!(
+        "<div class=\"gx-flow\" tabindex=\"0\" role=\"group\" aria-label=\"Steps\">{}</div>",
+        steps
+            .iter()
+            .map(|[name, text]| format!("<div><b>{}</b>{}</div>", esc(name), line(text)))
+            .collect::<String>()
+    ))
+}
+
+fn chat(_: &mut Draw, value: &Value) -> Drawn {
+    let mut html = String::new();
+    let mut last = None;
+    for bubble in list(value, "chat")? {
+        let text = need(bubble, "text", "what they wrote")?;
+        let from = field(bubble, "from");
+        if from.is_some() && from != last {
+            html.push_str(&format!(
+                "<small>{}</small>",
+                esc(from.as_deref().unwrap_or_default())
+            ));
+        }
+        last = from;
+        html.push_str(&format!(
+            "<p{}>{}</p>",
+            if flag(bubble, "me") { " data-me" } else { "" },
+            line(&text)
+        ));
+    }
+    Ok(format!("<div class=\"gx-talk\">{html}</div>"))
+}
+
+fn example(draw: &mut Draw, value: &Value) -> Drawn {
+    let markup = draw
+        .media
+        .markup(&need(value, "html", "the markup of the working example")?)?;
+    let screens = field_lines(value, "screens");
+    if screens.iter().any(|name| name.contains(',')) {
+        return Err("\"screens\": a name can't have a comma.".to_string());
+    }
+    if let Some(code) = value.get("script").and_then(word) {
+        draw.scripts.push_str(&format!(
+            "<script>\n{}\n</script>\n",
+            code.replace("</script", "<\\/script")
+        ));
+    }
+    let screens = if screens.is_empty() {
+        String::new()
+    } else {
+        format!(" screens=\"{}\"", attr(&screens.join(", ")))
+    };
+    Ok(format!(
+        "<gx-example{screens}><div>{markup}</div></gx-example>"
+    ))
+}

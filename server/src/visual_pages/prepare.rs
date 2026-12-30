@@ -80,6 +80,13 @@ pub fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String
 }
 
 fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<PreparedPage, String> {
+    // A page made of parts is drawn first (parts/page.rs); what follows treats it like any other.
+    let made = if live {
+        super::parts::page::take_in(source, base_dir)?
+    } else {
+        None
+    };
+    let source = made.as_deref().unwrap_or(source);
     let scan = scan_document(source);
     // Rows' Markdown first, so the images it names are embedded with the rest.
     let rows = super::pick_markdown::render_pick_markdown(source);
@@ -97,6 +104,7 @@ fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<Prepare
         VISUAL_PAGE_MAX_BYTES.saturating_sub(head_room),
         live,
     )?;
+    let with_media = super::parts::page::settle(with_media);
     let html = inject_head(&with_media, &scan);
     if html.len() > VISUAL_PAGE_MAX_BYTES {
         return Err(page_too_large(html.len()));
@@ -562,7 +570,10 @@ fn css_urls(html: &str, span: Range<usize>) -> Vec<Range<usize>> {
     urls
 }
 
-fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>), String> {
+pub(super) fn load_image(
+    path: &str,
+    kept_out: &KeptOut,
+) -> Result<(&'static str, Vec<u8>), String> {
     let metadata = fs::metadata(path).map_err(|_| "not found")?;
     if !metadata.is_file() {
         return Err("not a file".to_string());
@@ -580,7 +591,7 @@ fn load_image(path: &str, kept_out: &KeptOut) -> Result<(&'static str, Vec<u8>),
 }
 
 /// The image type the bytes themselves declare; the file name is never trusted.
-fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG") {
         return Some("image/png");
     }

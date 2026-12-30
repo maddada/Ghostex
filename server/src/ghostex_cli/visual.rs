@@ -1,5 +1,6 @@
 //! `ghostex visual`: draw a ```visual block to a PNG so an agent can look at it before replying
-//! (`check`), write a Live page from a short spec (`build`, visual_page_build.rs), write a page as
+//! (`check`), write a Live page from a short spec (`build`, visual_page_build.rs), list the
+//! ready-made parts of one (`parts`, visual_pages/parts/guide.rs), write a page as
 //! an exported page (`export`, visual_export.rs), and print the guide (`guide`, visual_guide.rs).
 //!
 //! CDXC:SessionChat 2026-10-06 SEE-ALSO:
@@ -37,6 +38,12 @@ pub fn visual_command(args: &[String]) -> CliResult<()> {
         }
         "check" => check_command(rest),
         "build" => crate::ghostex_cli::visual_page_build::build_command(rest),
+        "parts" | "part" => {
+            let answer =
+                crate::visual_pages::parts::guide::answer(rest).map_err(CliError::Other)?;
+            println!("{answer}");
+            Ok(())
+        }
         "export" => crate::ghostex_cli::visual_export::export_command(rest),
         "install-skill" => skills::install_visuals_skill_command(rest),
         "guide" => crate::ghostex_cli::visual_guide::guide_command(rest),
@@ -349,9 +356,13 @@ fn check_command(args: &[String]) -> CliResult<()> {
         println!("{}", usage::visuals_usage());
         return Ok(());
     };
-    if visual_page_check::is_page_file(&options.file) {
+    // The list of a page made of parts is checked as the page it becomes.
+    let built = super::visual_page_build::page_of_parts(&options.file)?;
+    let built = built.map(|path| path.to_string_lossy().into_owned());
+    let file = built.as_ref().unwrap_or(&options.file);
+    if visual_page_check::is_page_file(file) {
         return visual_page_check::check_page_command(
-            &options.file,
+            file,
             options.width.map(|width| width.round().max(1.0) as u32),
             options.text_scale,
             options.light,

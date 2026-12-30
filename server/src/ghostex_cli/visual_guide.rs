@@ -29,6 +29,8 @@ before you make one, once per conversation:
                                  small tools, triage pages, questions with
                                  pictures; option and report pages built
                                  from a spec with `ghostex visual build`)
+  ghostex visual parts           The ready-made parts of a Live page: start
+                                 here, most pages need nothing else
   ghostex visual guide pages export  Exporting a Live page
   ghostex visual guide pages picks   Lists with picks on rows
   ghostex visual guide example   A complete Live page to copy the shape of

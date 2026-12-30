@@ -356,6 +356,34 @@ mentions `ghostex-answer:`; older versions show plain links.
 
 ## Live pages: HTML published with `ghostex show`
 
+### Build the page from ready-made parts
+
+Start here for every page. Write a list of parts, and Ghostex draws them: right on
+phones and computers, in dark and light, with the questions, numbers and Pick
+buttons in place. You don't write HTML and don't need to look at the result.
+
+```bash
+ghostex visual parts                    # every part, one line each
+ghostex visual parts gallery question   # how to write the ones you need
+ghostex show page.json                  # builds the page, checks it and publishes it
+```
+
+```json
+{"title": "Sidebar: where the pin goes", "area": "Sidebar", "summary": "One sentence.",
+ "parts": [{"gallery": ["a.png", "b.png"]},
+           {"question": {"ask": "Which one?", "choices": ["Left", "Right"]}}]}
+```
+
+- Several pictures: `gallery`. They stay outside the page and load when someone
+  opens it, so use as many as you need. A recording: `video`.
+- Numbers over time or side by side: `graph`. It scrolls on a phone by itself.
+- Looks to choose from: `options`. Something to try: `try`.
+- Your own drawing, mockup or chart: `canvas`, with your HTML in it. It opens in
+  its real size, scrolls inside its borders and can't push the page wider.
+
+A page keeps its list, so a part that is improved later also improves the pages
+made with it before. The rest of this guide is for what no part covers.
+
 ### Build the page from a spec (options and reports)
 
 When the decision is about how something behaves, put it inside a task the

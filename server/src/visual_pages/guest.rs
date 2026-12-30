@@ -133,8 +133,11 @@ fn page_with_state(
     } else {
         with_read_only(page, NOT_THIS_CHAT_NOTE)
     };
+    // Nor can it ask for the pictures kept beside the page.
+    let html = String::from_utf8(page).ok()?;
+    let mut room = VISUAL_PAGE_MAX_BYTES.saturating_sub(html.len()) as u64 * 3 / 4;
     Some(GuestPage {
-        html: String::from_utf8(page).ok()?,
+        html: pictures_inside(html, &mut room, &local_film),
         title,
         page_id: Some(id.to_string()),
         answerable,

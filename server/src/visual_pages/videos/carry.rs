@@ -1,4 +1,4 @@
-//! A Live page read from another computer brings its recordings along.
+//! A Live page read from another computer brings its recordings and pictures along.
 //!
 //! CDXC:SessionChat 2026-12-22 WHY:
 //! A page's HTML names its recordings by a token that only the gxserver holding the file knows (files.rs). A page read there and published here kept those addresses, so every video in it answered 404 here and the reader saw "Can't play here" on the phone and the computer alike. The recordings are copied, not streamed from the other computer on demand, because the page has to play while that computer sleeps.
@@ -12,7 +12,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::{json, Value};
 
-use super::{super::shared::page_video_links, files, separate::snapshot};
+use super::{super::shared::page_media_links, files, separate::snapshot_any};
 
 /// One answer's share of a recording: small enough for a slow link inside the reader's timeout.
 const CHUNK_BYTES: u64 = 2 * 1024 * 1024;
@@ -38,11 +38,11 @@ pub(crate) fn carry_videos(
     mut ask: impl FnMut(Value) -> Option<Value>,
 ) -> (String, Vec<String>) {
     let mut missing = Vec::new();
-    for link in page_video_links(&html) {
+    for link in page_media_links(&html) {
         if files::resolve(&link).is_some() {
             continue;
         }
-        let copied = snapshot(RemoteRecording {
+        let copied = snapshot_any(RemoteRecording {
             link: &link,
             ask: &mut ask,
             offset: 0,
@@ -55,7 +55,7 @@ pub(crate) fn carry_videos(
         match copied {
             Some(local) => html = html.replace(&link, &local),
             None => missing.push(
-                "A video could not be copied from the other computer, so it will not play here. Update Ghostex there if it is older, then publish the page again."
+                "A picture or video could not be copied from the other computer, so it will not show here. Update Ghostex there if it is older, then publish the page again."
                     .to_string(),
             ),
         }

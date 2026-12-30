@@ -31,7 +31,9 @@ use super::{
     prepare::{page_too_large, prepare_page},
     serve::{in_head, with_page_state, VISUAL_PAGE_ROUTE_PREFIX},
     store::{is_page_id, new_page_id, read_page, read_record, VISUAL_PAGE_MAX_BYTES},
-    videos::inside::{films_inside, local_film, Missing, MAX_FILM_BYTES, PLAIN_CALLER_FILM_BYTES},
+    videos::inside::{
+        films_inside, local_film, pictures_inside, Missing, MAX_FILM_BYTES, PLAIN_CALLER_FILM_BYTES,
+    },
 };
 
 pub(crate) const VISUAL_PAGE_EXPORT_SUFFIX: &str = "/export";
@@ -111,7 +113,8 @@ fn export(
         html,
         &format!("<script>window.__gxExported={marker};</script>"),
     );
-    let room = film_room(&html, film_bytes);
+    let mut room = film_room(&html, film_bytes);
+    let html = pictures_inside(html, &mut room, film);
     let (html, films_left_out) = films_inside(html, room, film);
     ExportedPage {
         id: id.to_string(),
