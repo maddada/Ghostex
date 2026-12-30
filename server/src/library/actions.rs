@@ -74,7 +74,7 @@ pub(super) fn rename(paths: &GxserverPaths, index: &Index, id: i64, wanted: &str
     };
     let name = format!("{stem}{ending}");
     if stem.trim().is_empty() || safe_name(&name, "") != name {
-        return Err("Choose a name without / \\ : * ? \" < > | and without a dot in front.".into());
+        return Err("Choose a name without special characters and without a dot in front.".into());
     }
     if name == item.name {
         return Ok(item);

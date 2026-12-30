@@ -183,9 +183,7 @@ impl ProjectsTab {
                         return;
                     }
                     let problem = match answer {
-                        Ok(answer) => answer["problem"]
-                            .as_str()
-                            .map(|problem| ghostex_i18n::tr(problem).to_string()),
+                        Ok(answer) => answer["problem"].as_str().map(ghostex_i18n::tr_sent),
                         Err(error) => Some(error),
                     };
                     if problem.is_none() {

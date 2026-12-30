@@ -609,7 +609,7 @@ impl LibraryPage {
             (
                 tr("Nothing here yet"),
                 Some(tr(
-                    "Pictures, films, sounds, documents and pages your agents show you are kept here and in your Agents folder.",
+                    "Pictures, videos, sounds, documents and pages your agents show you are kept here and in your Agents folder.",
                 )),
             )
         };

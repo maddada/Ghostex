@@ -545,21 +545,22 @@ impl LibraryPage {
         for computer in &self.computers {
             let name = computer.name.as_str();
             let here = name.is_empty();
-            let named = |words: &'static str, on: &'static str| {
-                if here {
-                    tr(words).to_string()
-                } else {
-                    tr_args(on, &[("computer", name)])
-                }
-            };
+            let named = &[("computer", name)];
             match computer.error {
-                Some("old") => notes.push(named(
-                    "Ghostex on this computer is still being updated. Open this page again soon.",
+                Some("old") if here => notes.push(
+                    tr("Ghostex on this computer is still being updated. Open this page again soon.")
+                        .to_string(),
+                ),
+                Some("old") => notes.push(tr_args(
                     "{computer} needs a newer Ghostex before its files can be listed here.",
+                    named,
                 )),
-                Some(_) => notes.push(named(
-                    "Your files could not be read. Trying again.",
+                Some(_) if here => {
+                    notes.push(tr("Your files could not be read. Trying again.").to_string());
+                }
+                Some(_) => notes.push(tr_args(
                     "{computer} did not answer. Its files are not listed.",
+                    named,
                 )),
                 None => {}
             }

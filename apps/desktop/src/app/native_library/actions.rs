@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use ghostex_gx_core::{MachineId, SessionKey};
-use ghostex_i18n::{tr, tr_args};
+use ghostex_i18n::{tr, tr_args, tr_sent};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement as _,
@@ -517,12 +517,11 @@ fn refusal(answer: Result<Value, Option<crate::app::gx_store::GxRpcError>>) -> O
     match answer {
         Ok(answer) => (answer["problems"].as_object())
             .and_then(|problems| problems.values().next())
-            .map(|problem| {
-                (problem.as_str())
-                    .unwrap_or(tr("That did not work."))
-                    .to_string()
+            .map(|problem| match problem.as_str() {
+                Some(why) => tr_sent(why),
+                None => tr("That did not work.").to_string(),
             }),
-        Err(Some(error)) if !error.unanswered => Some(error.message),
+        Err(Some(error)) if !error.unanswered => Some(tr_sent(&error.message)),
         Err(_) => Some(tr("That computer can't be reached now.").to_string()),
     }
 }
