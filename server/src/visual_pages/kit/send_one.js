@@ -1,13 +1,15 @@
-/* "Send this one": on a page with 5 or more questions, one card goes to the agent on its own and folds to a line that says how it is going; the rest of the page stays open. The user's decisions and the rules are on server/src/visual_pages/cards.rs, which keeps what was sent (`ghostex.sentCards`, by question key) and answers the page's `/card`.
+/* "Send this one", on every card that asks something: that card goes to the agent on its own and folds to a line that says how it is going; the rest of the page stays open. Where one press takes every question of the page, it is the page's own Send (`host.send()`). The user's decisions and the rules are on server/src/visual_pages/cards.rs, which keeps what was sent (`ghostex.sentCards`, by question key) and answers the page's `/card`.
    A press shows at once (the user's decision on kit/steady.js): the card folds on the click and Ghostex hears of it right after. `known` is what Ghostex said last, `going` the presses it has not answered yet, and `cards` the two together, which is all the page shows. A press that fails is taken back out: the card opens again with its answer and says why.
-   `host` is what setup.js lends: `busy()` says why nothing can go yet (or ""), `redraw()` brings the page's other parts up to date (options, boxes, the count, the main button), `save()` keeps the draft, `saved()` promises whether it is with Ghostex, `say(text)` tells the reader what they can't see from here, `place` holds their place (kit/steady.js), and `done(answers)` closes a page whose last card went out. Returns null on a page that has no single cards. */
+   `host` is what setup.js lends: `busy()` says why nothing can go yet (or ""), `redraw()` brings the page's other parts up to date (options, boxes, the count, the main button), `save()` keeps the draft, `saved()` promises whether it is with Ghostex, `say(text)` tells the reader what they can't see from here, `place` holds their place (kit/steady.js), and `done(answers)` closes a page whose last card went out. Returns null on a page that has no single cards.
+   ONE_MIN: a computer with an older Ghostex takes single cards only from pages with this many questions, and says nothing of `anyCard`. */
 /* ONE_HOLD: how long Ghostex holds a card for Unsend (Settings > Chat, `unsendMs` of /draft), for the countdown until it says so itself. */
 var ONE_MIN=5,ONE_HOLD=5000,holdKnown=false,ONE_STATES={held:"Sent",sending:"Sending\u2026",sent:"Sent",working:"Working",finished:"Finished",left:"Left open",failed:"Not sent yet"};
 function sendOne(questions,host){
   var api=window.ghostex;
   if(!api||api.exported||api.shared)return null;
   var known=api.sentCards||{},cards=known,going=[],earlier={},place=host.place;
-  if(!Object.keys(cards).length&&(questions.length<ONE_MIN||window.__gxReadOnly||api.answered||api.withdrawn||api.takenBack&&api.takenBack.reached))return null;
+  var few=questions.length<ONE_MIN&&!api.anyCard;
+  if(!questions.length||!Object.keys(cards).length&&(few||window.__gxReadOnly||api.answered||api.withdrawn||api.takenBack&&api.takenBack.reached))return null;
   /* `reopened`: sent cards the reader opened for a change, kept in the draft. `until`: when a held card goes, on this device's clock. `told`: the same as Ghostex put it, to notice when a card sent on another device starts the wait again. `asked` counts the presses, so an answer to an older look never undoes what a press just did. */
   var reopened={},until={},told={},locked={},closed=false,previewing=false,asked=0,pressedAt=-1000,looking=false,timer=0,ticker=0,wait=0,queue=Promise.resolve(),units=[],folds=[];
   questions.forEach(function(q){
@@ -90,8 +92,8 @@ function sendOne(questions,host){
   }
   function focusOn(b){if(b&&!b.disabled)b.focus({preventScroll:true});}
   function drawFoot(fold){
-    var unit=fold.unit,change=fold.qs.some(function(q){return !!reopened[q.key];}),whole=unit.qs.length===questions.length||questions.length<ONE_MIN;
-    var ready=unit.qs.every(has)&&(!change||unit.qs.some(edited)),show=!closed&&!previewing&&(change||!whole);
+    var unit=fold.unit,change=fold.qs.some(function(q){return !!reopened[q.key];}),whole=unit.qs.length===questions.length;
+    var ready=unit.qs.every(has)&&(!change||unit.qs.some(edited)),show=!closed&&!previewing&&(change||!few);
     var foot=fold.foot;
     if(!foot){if(!show)return;foot=fold.foot=el("div","gx-one-foot");fold.qs[fold.qs.length-1].el.append(foot);}
     foot.hidden=!show;
@@ -103,8 +105,8 @@ function sendOne(questions,host){
       var n=unit.qs.length,said=unit.error||(change?"Already sent. The agent will be told what changed.":blank?"These go together. Answer \u201c"+questionText(blank)+"\u201d too.":"");
       if(said){var say=el("span",unit.error?"gx-one-said gx-one-error":"gx-one-said",said);say.setAttribute("role","status");foot.append(say);}
       if(change)foot.append(button("",n>1?"Keep both as sent":"Keep as sent",function(){keep(fold);}));
-      var go=button("gx-one-go",change?"Send the change":n===1?"Send this one":n===2?"Send both":"Send all "+n,function(){press(fold,change?"change":"send");});
-      if(!change)go.setAttribute("data-gx-tip",n===1?"Sends only this card. The rest stays open.":"These go together. The rest stays open.");
+      var go=button("gx-one-go",change?"Send the change":n===1?"Send this one":n===2?"Send both":"Send all "+n,function(){if(whole&&!change)host.send();else press(fold,change?"change":"send");});
+      if(!change)go.setAttribute("data-gx-tip",whole?(n>1?"These go together. ":"")+"Nothing else is left on this page.":n===1?"Sends only this card. The rest stays open.":"These go together. The rest stays open.");
       go.classList.add("gx-one-act");foot.append(go);
       if(change&&n>2)foot.querySelector(".gx-one-b").textContent="Keep all as sent";
     }

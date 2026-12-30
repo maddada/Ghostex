@@ -619,6 +619,8 @@ fn push_state_script(
                 state["deliveryPending"] = serde_json::Value::Bool(true);
             }
         }
+        // A page of any length takes single cards here (kit/send_one.js `anyCard`).
+        state["anyCard"] = serde_json::Value::Bool(true);
         if let Some(cards) = super::cards::served_cards(record) {
             state["sentCards"] = cards;
         }

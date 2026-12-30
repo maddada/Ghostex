@@ -524,6 +524,7 @@ function setup(root){
     redraw:function(){syncOptions();allPills();syncAnswerButton();if(folk)folk.paint();if(typeof tallied==="function")tallied();},
     save:function(){ghostex.__saveDraft("kit",collect());},
     saved:function(){return ghostex.__saved();},
+    send:pressSend,
     say:function(text){say("A card was not sent","Not sent",text,true);},
     place:place,
     done:function(answers){ghostex.__allSent(answers);lock();}

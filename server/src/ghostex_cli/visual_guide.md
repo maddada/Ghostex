@@ -1119,7 +1119,7 @@ and `data-choice` (first bullet below), which gives it a Pick button:
 
 ### One card on its own
 
-On a page with five or more questions the reader can send one card before the
+On a page with two or more questions the reader can send one card before the
 rest ("Send this one"), so its work can start while they read on. You then get
 only that card, and the page stays open:
 

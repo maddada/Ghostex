@@ -1,4 +1,4 @@
-//! "Send this one": one card of a long question page goes to the agent on its own while the rest of
+//! "Send this one": one card of a question page goes to the agent on its own while the rest of
 //! the page stays open (`POST /visual/<id>/card`).
 //!
 //! What was sent is kept on the page's record under `sentCards`, by question key; the page itself
@@ -9,8 +9,7 @@
 //! CDXC:LivePages 2026-12-23 DECISION:
 //! User picks on the proposal page (W874, ca1453d3):
 //! - Q2372 "Button on each card": every card has its own "Send this one".
-//! - Q2373, on which pages: "i think if page has more than 4 questions, if less than that it's not
-//!   worth it", so pages with 5 or more questions ([`MIN_QUESTIONS`]).
+//! - Q2373, on which pages: pages with 5 or more questions, until the 2026-12-30 DECISION below.
 //! - Q2374 "The agent that made the page" starts a worker when a note asks for one; there is no
 //!   "Start a worker" button.
 //! - Shown on that page and agreed with it: 5 seconds of Unsend on a single card (cards sent within
@@ -20,6 +19,13 @@
 //! - User, on taking a sent message back: "call the undo send feature "unsend" so you can unsend a
 //!   message please everywhere 1 name. "unsend"". A sent card's button says Unsend for the same
 //!   reason, never Undo (gx-chat-core composer/unsend.rs is the chat's).
+//!
+//! CDXC:LivePages 2026-12-30 DECISION:
+//! User: "I really want to always have the "Send this one" button there. Sometimes it's not there in
+//! the triage pages that I get from you." It was missing on pages with fewer than 5 questions, so now
+//! every card that asks something has it, on every page. Where one press takes all the page asks (one
+//! question, or a group that is the whole page) it is the page's own Send (kit/send_one.js), which
+//! takes the words in "Anything else?" along; the route refuses such a card. Supersedes Q2373.
 //!
 //! CDXC:LivePages 2026-12-28 DECISION:
 //! User: "If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did on a live page or on something like this." A card waits as long as Unsend is set to (Settings > Chat), not always five seconds, and not at all while that is off. Submit waits too (held.rs).
@@ -63,9 +69,6 @@ use super::{
 pub(crate) const VISUAL_PAGE_CARD_SUFFIX: &str = "/card";
 pub const REPORT_VISUAL_PAGE_CARD_ENDPOINT: &str = "/api/reportVisualPageCard";
 
-/// The fewest questions a page asks for its cards to get "Send this one" (kit/send_one.js has the
-/// same number).
-pub(super) const MIN_QUESTIONS: usize = 5;
 /// How often one card can be changed after it was sent: a page's script reaches this route without
 /// a token, so it must not be able to type to the agent without end.
 const MAX_CHANGES: u32 = 20;
@@ -510,13 +513,6 @@ fn read_cards(
     questions: &[PageQuestion],
     change: bool,
 ) -> Result<Vec<(String, Map<String, Value>)>, Refusal> {
-    // A shorter page that replaced a long one still takes changes to the cards that came along.
-    if !change && questions.len() < MIN_QUESTIONS {
-        return Err(Refusal(
-            StatusCode::BAD_REQUEST,
-            "Send the whole page: single cards go only from pages with 5 or more questions.",
-        ));
-    }
     let mut cards = Vec::new();
     for question in questions {
         let Some(answers) = given.get(&question.key).and_then(Value::as_object) else {
@@ -537,7 +533,7 @@ fn read_cards(
         if !change && group.len() == questions.len() {
             return Err(Refusal(
                 StatusCode::BAD_REQUEST,
-                "These questions all go together. Use Send.",
+                "Nothing else is left on this page. Use Send.",
             ));
         }
         if group
