@@ -5,7 +5,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SettingsValues;
 use super::controls::RowControl;
-use super::steady::{skeleton, unseen, waiting_name, waiting_words};
+use super::steady::{RoomSide, room_for, skeleton, unseen, waiting_name, waiting_words};
 use super::{SettingsPage, icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -1011,6 +1011,19 @@ pub(crate) fn settings_section(
     actions: Option<AnyElement>,
     rows: Vec<AnyElement>,
 ) -> Option<Div> {
+    settings_section_unread(p, title, description, None, actions, rows)
+}
+
+/// [`settings_section`] with an `unread_line` (fields/steady.rs) in the room of its description
+/// while what its rows show couldn't be read.
+pub(crate) fn settings_section_unread(
+    p: &SettingsPalette,
+    title: impl Into<SharedString>,
+    description: Option<SharedString>,
+    unread: Option<AnyElement>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Option<Div> {
     if rows.is_empty() {
         return None;
     }
@@ -1023,8 +1036,9 @@ pub(crate) fn settings_section(
     });
     let title: SharedString = tr_text(title);
     let description = tr_text_opt(description);
-    let heading = (!title.is_empty() || description.is_some() || actions.is_some())
-        .then(|| settings_section_heading(p, title, description, actions));
+    let headed =
+        !title.is_empty() || description.is_some() || unread.is_some() || actions.is_some();
+    let heading = headed.then(|| section_heading(p, title, description, unread, actions));
     Some(
         v_flex().w_full().gap(px(12.0)).children(heading).child(
             v_flex()
@@ -1048,12 +1062,38 @@ pub(crate) fn settings_section_heading(
     description: Option<SharedString>,
     actions: Option<AnyElement>,
 ) -> Div {
+    section_heading(p, title.into(), description, None, actions)
+}
+
+fn section_heading(
+    p: &SettingsPalette,
+    title: SharedString,
+    description: Option<SharedString>,
+    unread: Option<AnyElement>,
+    actions: Option<AnyElement>,
+) -> Div {
     let title: SharedString = tr_text(title);
     let description = tr_text_opt(description.filter(|_| !p.narrow));
     // The links' element ids: the title, or the description itself when there is no title.
     let link_key = match (&title, &description) {
         (title, Some(description)) if title.is_empty() => description.to_string(),
         (title, _) => title.to_string(),
+    };
+    let description = description.map(|description| {
+        div()
+            .text_size(px(13.0))
+            .line_height(px(18.85))
+            .text_color(hsla(p.muted))
+            // A path in the text opens in Files (CDXC:PathLinks 2026-11-08).
+            .child(linkified_text(&link_key, &description))
+            .into_any_element()
+    });
+    let line = match (unread, description) {
+        (Some(unread), Some(description)) => {
+            let room = room_for(RoomSide::Start, Some(unread), vec![description]);
+            Some(room.into_any_element())
+        }
+        (unread, description) => unread.or(description),
     };
     h_flex()
         .w_full()
@@ -1081,14 +1121,7 @@ pub(crate) fn settings_section_heading(
                             )),
                     )
                 })
-                .children(description.map(|description| {
-                    div()
-                        .text_size(px(13.0))
-                        .line_height(px(18.85))
-                        .text_color(hsla(p.muted))
-                        // A path in the text opens in Files (CDXC:PathLinks 2026-11-08).
-                        .child(linkified_text(&link_key, &description))
-                })),
+                .children(line),
         )
         .children(actions.map(|actions| {
             h_flex()

@@ -8,15 +8,15 @@
 use super::super::super::super::native_modal_kit::{NoticeCard, bind_press};
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, Off, Wait, settings_button, settings_section,
+    ButtonVariant, ListItemStatus, Off, Wait, say_unread, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::tool_sections::{self, SkillHome, skill_home};
 use super::{
     ICON_DOWNLOAD, ICON_REFRESH, ICON_TERMINAL, ICON_TRASH, IntegrationsTab, RowTitle,
-    SKILL_MAIN_BUTTON_WIDTH, Skill, catalog_skills, ghost_icon_button, integration_row, skill_icon,
-    skill_invocation, trycua_name,
+    SKILL_MAIN_BUTTON_WIDTH, Skill, catalog_skills, controls_to_come, ghost_icon_button,
+    integration_row, skill_icon, skill_invocation, trycua_name,
 };
 use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
@@ -43,6 +43,15 @@ pub(super) struct RemoteIntegrations {
     pub(super) busy_skill: Option<String>,
 }
 
+/// A `status` answer like most, which only gives the skeletons their size until the real one.
+fn likely_status() -> Value {
+    let skills: Vec<Value> = catalog_skills(true)
+        .iter()
+        .map(|skill| json!({ "skillName": skill.skill_name, "installed": true }))
+        .collect();
+    json!({ "ghostexCli": { "installed": true }, "skills": skills })
+}
+
 /// One skill row's state on the machine.
 fn remote_skill<'a>(status: Option<&'a Value>, skill_name: &str) -> Option<&'a Value> {
     status?
@@ -61,7 +70,8 @@ impl RemoteIntegrations {
         }
     }
 
-    /// Takes the machine's answer. What an earlier visit read makes way when this one can't.
+    /// Takes the machine's answer. What an earlier visit read stays when this one can't, with its
+    /// buttons off (`off`).
     fn take(&mut self, result: Result<Value, String>) {
         self.loading = false;
         match result {
@@ -70,24 +80,17 @@ impl RemoteIntegrations {
                 self.own_answer = true;
                 self.error = None;
             }
-            Err(error) => {
-                if !self.own_answer {
-                    self.status = None;
-                }
-                self.error = Some(error);
-            }
+            Err(error) => self.error = Some(error),
         }
     }
 
-    /// Whether the buttons are off: a read or a change is under way.
+    /// Whether the buttons are off: a read or a change is under way, or this visit's couldn't be
+    /// read.
     pub(super) fn off(&self, cx: &App) -> Off {
         let failed = self.error.is_some();
-        let reading = self.wait.off(!self.loading, failed, cx);
+        let answered = self.own_answer && !self.loading;
+        let reading = self.wait.off(answered, failed, cx);
         reading.or(self.busy_skill.is_some())
-    }
-
-    pub(super) fn unread(&self) -> bool {
-        self.status.is_none() && self.error.is_none()
     }
 
     /// The machine's platform from its last answer (`windows`, `macos`, `linux`).
@@ -100,16 +103,11 @@ impl RemoteIntegrations {
     }
 
     /// Whether the machine's last answer says it can already create symbolic links (`Some(true)`);
-    /// `None` while the first request is still out, and `Some(false)` when it failed, so the
-    /// Developer Mode notice shows instead of staying hidden without an answer.
+    /// `None` without an answer: the Developer Mode notice would push the page down.
     pub(super) fn can_create_symlinks(&self) -> Option<bool> {
-        match (&self.status, &self.error) {
-            (Some(status), _) => Some(super::super::windows_link_notice::can_create_symlinks(
-                status,
-            )),
-            (None, Some(_)) => Some(false),
-            (None, None) => None,
-        }
+        self.status
+            .as_ref()
+            .map(super::super::windows_link_notice::can_create_symlinks)
     }
 }
 
@@ -144,6 +142,7 @@ impl IntegrationsTab {
                         );
                     }
                     page.remote.take(result);
+                    page.remember_lists(cx);
                     on_done(page, cx);
                     cx.notify();
                 });
@@ -213,216 +212,158 @@ impl IntegrationsTab {
         cx: &mut Context<Self>,
     ) -> Vec<(&'static str, AnyElement)> {
         let machine = self.shown_machine_label();
-        let status = self.remote.status.clone();
-        let status = status.as_ref();
-        let loading = self.remote.loading;
+        // Until the answer: a likely one, with skeletons for what it says.
+        let coming = self.remote.status.is_none();
+        let status = &self.remote.status.clone().unwrap_or_else(likely_status);
         let mut sections = Vec::new();
-        if let Some(error) = self.remote.error.clone() {
-            let row = integration_row(
-                p,
-                "remote-integrations-error",
-                Some(ListItemStatus::Warning),
-                None,
-                RowTitle {
-                    label: error,
-                    description: format!("Ghostex asked {machine}'s Ghostex for its integrations."),
-                    badge: None,
-                    pill: None,
-                    link: None,
-                },
-                vec![settings_button(
-                    p,
-                    "remote-integrations-retry",
-                    "Try again",
-                    Some(ICON_REFRESH),
-                    ButtonVariant::Outline,
-                    loading,
-                    None,
-                    |page: &mut Self, _window, cx| page.load_remote_integrations(cx),
-                    cx,
-                )],
-            );
-            sections.extend(
-                settings_section(
-                    p,
-                    format!("Integrations on {machine}"),
-                    None,
-                    None,
-                    vec![row],
-                )
-                .map(|section| ("remoteError", section.into_any_element())),
-            );
+        if let Some(line) = self.integrations_unread_line(p, cx) {
+            say_unread(line, cx);
         }
         // Ghostex CLI: installed with the machine's Ghostex, so there is nothing to repair from here.
-        if let Some(status) = status {
-            let cli = status.get("ghostexCli");
-            let installed = cli
-                .and_then(|cli| cli.get("installed"))
-                .and_then(Value::as_bool)
-                == Some(true);
-            let path = cli
-                .and_then(|cli| cli.get("path"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let row = integration_row(
-                p,
-                "remote-ghostex-cli",
-                Some(if installed {
-                    ListItemStatus::Success
+        let cli = status.get("ghostexCli");
+        let installed = cli
+            .and_then(|cli| cli.get("installed"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let path = cli
+            .and_then(|cli| cli.get("path"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let row = integration_row(
+            p,
+            "remote-ghostex-cli",
+            Some(if coming {
+                ListItemStatus::Neutral
+            } else if installed {
+                ListItemStatus::Success
+            } else {
+                ListItemStatus::Warning
+            }),
+            Some(ICON_TERMINAL),
+            RowTitle {
+                label: "Command line tool".to_string(),
+                description: if coming {
+                    "Checking…".to_string()
+                } else if installed {
+                    format!("New terminals on {machine} run {path}.")
                 } else {
-                    ListItemStatus::Warning
-                }),
-                Some(ICON_TERMINAL),
-                RowTitle {
-                    label: "Command line tool".to_string(),
-                    description: if installed {
-                        format!("New terminals on {machine} run {path}.")
-                    } else {
-                        format!(
-                            "New terminals on {machine} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Devices to set it up again."
-                        )
-                    },
-                    badge: None,
-                    pill: (!installed).then(|| "Not found".to_string()),
-                    link: None,
+                    format!(
+                        "New terminals on {machine} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Devices to set it up again."
+                    )
                 },
-                vec![settings_button(
-                    p,
-                    "remote-ghostex-cli-refresh",
-                    "Refresh",
-                    Some(ICON_REFRESH),
-                    ButtonVariant::Ghost,
-                    self.remote.off(cx).dimmed(),
-                    Some("Checking…".into()),
-                    |page: &mut Self, _window, cx| page.load_remote_integrations(cx),
-                    cx,
-                )],
-            );
-            sections.extend(
-                settings_section(p, "Ghostex CLI", None, None, vec![row])
-                    .map(|section| ("ghostexCli", section.into_any_element())),
-            );
-            if let Some(skills) = self.remote_skills_section(p, Some(status), &machine, cx) {
-                sections.push(("agentSkills", skills));
-            }
-            // The managed tools with their own sections (server/src/managed_tools/desktop_control.rs).
-            let mut trycua_rows = self.managed_rows_for(p, &["trycua"], cx);
-            let mut spaceo_rows = self.managed_rows_for(p, &["spaceo"], cx);
-            // A gxserver from before these tools lists the others without them.
-            if trycua_rows.is_empty() && spaceo_rows.is_empty() && self.managed.has_tools() {
-                let card = NoticeCard::new(
-                    "remote-desktop-control-old",
-                    "titlebar/download.svg",
-                    format!("Update Ghostex on {machine}"),
-                )
-                .body(format!(
-                    "Its Ghostex is too old to install {} or SpaceO from here.",
-                    trycua_name()
-                ));
-                // Without the machine's id there is nothing to send an update to: the card only says why.
-                let card = match self.shown_machine.clone() {
-                    Some(machine_id) => {
-                        crate::app::remote_conn::app_update::with_remote_update_action(
-                            card,
-                            &machine_id,
-                            &machine,
-                            |op| {
-                                let machine_id = machine_id.clone();
-                                bind_press(cx, move |page: &mut Self, _window, cx| {
-                                    post_store_message(
-                                        &page.store,
-                                        json!({
-                                            "type": "remoteAppUpdate",
-                                            "op": op,
-                                            "remoteMachineId": machine_id,
-                                        }),
-                                        cx,
-                                    );
-                                })
-                            },
-                        )
-                    }
-                    None => card,
-                }
-                .render(&settings_notice_colors(p));
-                sections.push(("remoteGhostexOld", card));
-            }
-            let grants_note = format!(
-                "Only someone at {machine} can allow Accessibility and Screen Recording after an install. Macs only."
-            );
-            trycua_rows.extend(self.remote_skill_rows(
+                badge: None,
+                pill: (!installed).then(|| "Not found".to_string()),
+                link: None,
+            },
+            vec![settings_button(
                 p,
-                SkillHome::ComputerBrowserUse,
-                Some(status),
-                &machine,
+                "remote-ghostex-cli-refresh",
+                "Refresh",
+                Some(ICON_REFRESH),
+                ButtonVariant::Ghost,
+                self.remote.loading && self.remote.off(cx).dimmed(),
+                Some("Checking…".into()),
+                |page: &mut Self, _window, cx| page.load_remote_integrations(cx),
                 cx,
-            ));
-            sections.extend(
-                settings_section(
-                    p,
-                    tool_sections::COMPUTER_BROWSER_USE_TITLE,
-                    Some(grants_note.clone().into()),
-                    None,
-                    trycua_rows,
-                )
-                .map(|section| ("computerBrowserUse", section.into_any_element())),
-            );
-            spaceo_rows.extend(self.remote_skill_rows(
-                p,
-                SkillHome::HiddenScreen,
-                Some(status),
-                &machine,
-                cx,
-            ));
-            sections.extend(
-                settings_section(
-                    p,
-                    tool_sections::HIDDEN_SCREEN_TITLE,
-                    Some(grants_note.into()),
-                    None,
-                    spaceo_rows,
-                )
-                .map(|section| ("hiddenScreen", section.into_any_element())),
-            );
-            let embedded_rows =
-                self.remote_skill_rows(p, SkillHome::EmbeddedBrowser, Some(status), &machine, cx);
-            sections.extend(
-                settings_section(
-                    p,
-                    tool_sections::EMBEDDED_BROWSER_TITLE,
-                    None,
-                    None,
-                    embedded_rows,
-                )
-                .map(|section| ("embeddedBrowser", section.into_any_element())),
-            );
-        } else if self.remote.error.is_none() {
-            let row = integration_row(
-                p,
-                "remote-integrations-loading",
-                Some(ListItemStatus::Neutral),
-                None,
-                RowTitle {
-                    label: format!("Reading the integrations on {machine}…"),
-                    description: String::new(),
-                    badge: None,
-                    pill: None,
-                    link: None,
-                },
-                Vec::new(),
-            );
-            sections.extend(
-                settings_section(
-                    p,
-                    format!("Integrations on {machine}"),
-                    None,
-                    None,
-                    vec![row],
-                )
-                .map(|section| ("remoteLoading", section.into_any_element())),
-            );
+            )],
+        );
+        sections.extend(
+            settings_section(p, "Ghostex CLI", None, None, vec![row])
+                .map(|section| ("ghostexCli", section.into_any_element())),
+        );
+        if let Some(skills) = self.remote_skills_section(p, Some(status), &machine, cx) {
+            sections.push(("agentSkills", skills));
         }
+        // The managed tools with their own sections (server/src/managed_tools/desktop_control.rs).
+        let mut trycua_rows = self.managed_rows_for(p, &["trycua"], cx);
+        let mut spaceo_rows = self.managed_rows_for(p, &["spaceo"], cx);
+        // A gxserver from before these tools lists the others without them.
+        if trycua_rows.is_empty() && spaceo_rows.is_empty() && self.managed.has_tools() {
+            let card = NoticeCard::new(
+                "remote-desktop-control-old",
+                "titlebar/download.svg",
+                format!("Update Ghostex on {machine}"),
+            )
+            .body(format!(
+                "Its Ghostex is too old to install {} or SpaceO from here.",
+                trycua_name()
+            ));
+            // Without the machine's id there is nothing to send an update to: the card only says why.
+            let card = match self.shown_machine.clone() {
+                Some(machine_id) => crate::app::remote_conn::app_update::with_remote_update_action(
+                    card,
+                    &machine_id,
+                    &machine,
+                    |op| {
+                        let machine_id = machine_id.clone();
+                        bind_press(cx, move |page: &mut Self, _window, cx| {
+                            post_store_message(
+                                &page.store,
+                                json!({
+                                    "type": "remoteAppUpdate",
+                                    "op": op,
+                                    "remoteMachineId": machine_id,
+                                }),
+                                cx,
+                            );
+                        })
+                    },
+                ),
+                None => card,
+            }
+            .render(&settings_notice_colors(p));
+            sections.push(("remoteGhostexOld", card));
+        }
+        let grants_note = format!(
+            "Only someone at {machine} can allow Accessibility and Screen Recording after an install. Macs only."
+        );
+        trycua_rows.extend(self.remote_skill_rows(
+            p,
+            SkillHome::ComputerBrowserUse,
+            Some(status),
+            &machine,
+            cx,
+        ));
+        sections.extend(
+            settings_section(
+                p,
+                tool_sections::COMPUTER_BROWSER_USE_TITLE,
+                Some(grants_note.clone().into()),
+                None,
+                trycua_rows,
+            )
+            .map(|section| ("computerBrowserUse", section.into_any_element())),
+        );
+        spaceo_rows.extend(self.remote_skill_rows(
+            p,
+            SkillHome::HiddenScreen,
+            Some(status),
+            &machine,
+            cx,
+        ));
+        sections.extend(
+            settings_section(
+                p,
+                tool_sections::HIDDEN_SCREEN_TITLE,
+                Some(grants_note.into()),
+                None,
+                spaceo_rows,
+            )
+            .map(|section| ("hiddenScreen", section.into_any_element())),
+        );
+        let embedded_rows =
+            self.remote_skill_rows(p, SkillHome::EmbeddedBrowser, Some(status), &machine, cx);
+        sections.extend(
+            settings_section(
+                p,
+                tool_sections::EMBEDDED_BROWSER_TITLE,
+                None,
+                None,
+                embedded_rows,
+            )
+            .map(|section| ("embeddedBrowser", section.into_any_element())),
+        );
         sections
     }
 
@@ -528,11 +469,13 @@ impl IntegrationsTab {
                     .into_any_element(),
             );
         }
+        let coming = self.skills_coming();
+        let controls = controls_to_come(p, coming, controls);
         let agent_lines = self.skill_agent_lines(p, skill, installed, cx);
         let row = integration_row(
             p,
             &format!("remote-skill-{}", skill.id),
-            Some(if installed {
+            Some(if installed && !coming {
                 ListItemStatus::Success
             } else {
                 ListItemStatus::Neutral
@@ -540,7 +483,7 @@ impl IntegrationsTab {
             Some(skill_icon(&skill.id)),
             RowTitle {
                 link: (installed && !skill.skill_name.is_empty())
-                    .then(|| skill_invocation(p, &skill.skill_name)),
+                    .then(|| skill_invocation(p, &skill.skill_name, coming)),
                 label: skill.name.clone(),
                 description: format!("{}\n\n{}", skill.description, skill.command),
                 badge: None,
@@ -591,20 +534,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn known_integrations_make_way_when_the_first_read_fails() {
+    fn known_integrations_stay_when_the_first_read_fails() {
         let known = || RemoteIntegrations {
             status: Some(json!({ "platform": "linux" })),
             ..Default::default()
         };
         let mut page = known();
         page.take(Err("no answer".to_string()));
-        assert!(page.status.is_none() && page.error.is_some());
+        assert_eq!(page.platform().as_deref(), Some("linux"));
+        assert!(!page.own_answer && page.error.is_some());
 
         // A failed install later leaves what this visit read.
         let mut page = known();
         page.take(Ok(json!({ "platform": "macos" })));
         page.take(Err("no answer".to_string()));
         assert_eq!(page.platform().as_deref(), Some("macos"));
+        assert!(page.own_answer);
     }
 
     #[test]
