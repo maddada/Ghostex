@@ -4,7 +4,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, settings_button_sized, settings_icon, settings_section,
-    settings_section_heading, settings_text_width, tooltip_text,
+    settings_section_heading, settings_text_width, skeleton, tooltip_text, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
@@ -39,10 +39,16 @@ impl AgentsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let agents = self.unlisted_agents(cx);
-        let mut tiles: Vec<AnyElement> = agents
-            .iter()
-            .map(|agent| self.render_agent_chip(p, agent, cx))
-            .collect();
+        let mut tiles: Vec<AnyElement> = if self.agents_unknown(cx) {
+            // Some of these are on: which ones, isn't known yet.
+            let count = agents.len().saturating_sub(self.rows_to_come(0, cx));
+            (0..count).map(|index| waiting_tile(p, index)).collect()
+        } else {
+            agents
+                .iter()
+                .map(|agent| self.render_agent_chip(p, agent, cx))
+                .collect()
+        };
         let hover = p.raised_hover;
         tiles.push(
             self.add_tile(
@@ -117,19 +123,10 @@ impl AgentsTab {
         label: SharedString,
         tip: SharedString,
     ) -> gpui::Stateful<gpui::Div> {
-        h_flex()
+        tile_frame(p)
             .id(id)
             .role(gpui::Role::Button)
             .aria_label(label)
-            .min_w_0()
-            .h(px(40.0))
-            .px(px(12.0))
-            .gap(px(10.0))
-            .items_center()
-            .rounded(px(MODAL_RADIUS_SECTION))
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .bg(hsla(p.raised))
             .cursor_pointer()
             .tooltip(tooltip_text(tip))
     }
@@ -284,6 +281,27 @@ impl AgentsTab {
                 .into_any_element(),
         )
     }
+}
+
+fn tile_frame(p: &SettingsPalette) -> gpui::Div {
+    h_flex()
+        .min_w_0()
+        .h(px(40.0))
+        .px(px(12.0))
+        .gap(px(10.0))
+        .items_center()
+        .rounded(px(MODAL_RADIUS_SECTION))
+        .border_1()
+        .border_color(hsla(p.hairline))
+        .bg(hsla(p.raised))
+}
+
+/// A tile while it isn't known which agents have one.
+fn waiting_tile(p: &SettingsPalette, index: usize) -> AnyElement {
+    tile_frame(p)
+        .child(skeleton(p, div().size(px(18.0))).flex_shrink_0())
+        .child(waiting_name(p, index, 20.0))
+        .into_any_element()
 }
 
 fn tile_name(p: &SettingsPalette, name: String) -> gpui::Div {

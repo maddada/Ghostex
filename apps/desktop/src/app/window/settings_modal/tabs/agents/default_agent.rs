@@ -68,9 +68,8 @@ impl AgentsTab {
     pub(super) fn terminal_agent_hidden(&self, agent_id: &str, cx: &Context<Self>) -> bool {
         !self.terminal_agents_shown(cx)
             && self
-                .roster
+                .known_agents(cx)
                 .iter()
-                .flatten()
                 .any(|agent| agent.agent_id == agent_id && agent.terminal_only)
     }
 
@@ -87,8 +86,8 @@ impl AgentsTab {
     /// off and, while those are hidden, none that only runs in a terminal
     /// (server/src/agents/terminal_only.rs). The page's own list still knows both by name.
     pub(super) fn unlisted_agent_label(&self, agent_id: &str, cx: &Context<Self>) -> String {
-        let roster = self.roster.as_deref().unwrap_or_default();
-        let name = agent_name(roster, agent_id);
+        let roster = self.known_agents(cx);
+        let name = agent_name(&roster, agent_id);
         if self.terminal_agent_hidden(agent_id, cx) {
             return format!(
                 "{name} ({})",
@@ -163,7 +162,8 @@ impl AgentsTab {
             .collect();
         let spec = RowSpec::new("New chats start with")
             .hint("In every project where you haven't picked another agent.");
-        if options.is_empty() {
+        let unknown = self.agents_unknown(cx);
+        if options.is_empty() && !unknown {
             return vec![setting_row(
                 p,
                 DEFAULT_AGENT,
@@ -185,10 +185,7 @@ impl AgentsTab {
                     value: shown.clone(),
                     label: ghostex_i18n::tr_args(
                         "{name} (turned off)",
-                        &[(
-                            "name",
-                            &agent_name(self.roster.as_deref().unwrap_or(agents), &shown),
-                        )],
+                        &[("name", &agent_name(&self.known_agents(cx), &shown))],
                     ),
                     icon: Some(icon.unwrap_or_else(|| "custom".to_string())),
                 },
@@ -232,7 +229,7 @@ impl AgentsTab {
         let mut rows = vec![setting_row(
             p,
             DEFAULT_AGENT,
-            spec.modified(!saved.is_empty()),
+            spec.modified(!saved.is_empty()).coming(unknown),
             Some(Rc::new(|page: &mut Self, _window, cx| {
                 page.pick_default_agent(String::new(), cx)
             })),

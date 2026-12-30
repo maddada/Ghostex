@@ -19,7 +19,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     reorder_handle, reorder_order, reorder_row, reorder_scroll_container, settings_icon,
-    settings_section, switch_control, waiting_bar, wrapped_tooltip_text,
+    settings_section, skeleton, switch_control, waiting_bar, waiting_name, wrapped_tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -60,10 +60,16 @@ const WIDE_LIST: f32 = 820.0;
 const ROW_AROUND: f32 = 246.0;
 /// The least room for a name ("Antigravity"); its versions then stand on two lines.
 const ROW_NAME_ROOM: f32 = 74.0;
-/// A row's name, a line of its second line, and a row with one of them.
+/// A row's name and a line of its second line.
 const NAME_LINE: f32 = 20.0;
 const NOTE_LINE: f32 = 18.5714;
-const ROW_HEIGHT: f32 = 67.0;
+/// Above and below them: the row's own, and the button's that opens the agent.
+const ROW_PAD: f32 = 6.0;
+const NAME_PAD: f32 = 8.0;
+/// A row without dropdowns below it.
+const ROW_HEIGHT: f32 = 2.0 * (ROW_PAD + NAME_PAD) + NAME_LINE + NOTE_LINE;
+/// The grip and the arrow at a row's ends.
+const ROW_END: f32 = 28.0;
 /// About "Version 2.1.267".
 pub(super) const WAITING_NOTE: f32 = 92.0;
 /// The logo tile of a row and what is left of it, which the second line starts under.
@@ -229,10 +235,18 @@ impl AgentsTab {
     /// The agents of the list on this pass: every listed one but those under Needs you.
     pub(super) fn listed_agents(&mut self, cx: &Context<Self>) -> Vec<AgentButton> {
         let broken = self.needs_you(cx).agents;
-        self.ordered_agents(cx)
+        let mut agents: Vec<AgentButton> = self
+            .ordered_agents(cx)
             .into_iter()
             .filter(|agent| !agent.enabled || !broken.contains(&agent.agent_id))
-            .collect()
+            .collect();
+        if let Some(first) = &self.held.first {
+            agents.sort_by_key(|agent| {
+                let place = first.rows.iter().position(|id| *id == agent.agent_id);
+                place.unwrap_or(usize::MAX)
+            });
+        }
+        agents
     }
 
     pub(super) fn render_roster(
@@ -247,15 +261,19 @@ impl AgentsTab {
         let any_listed = !self.ordered_agents(cx).is_empty();
         let agents = self.listed_agents(cx);
         let unlisted = self.unlisted_agents(cx);
-        let pending = self.roster_pending(cx);
+        let to_come = self.rows_to_come(agents.len(), cx);
+        self.hold_first_rows(&agents, &unlisted, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
-        if let Some(tidy) = self.render_tidy_up(p, &all, cx) {
+        // Known only after the rows were drawn, the offer waits for the next visit: it leads them.
+        if self.held.first.is_none()
+            && let Some(tidy) = self.render_tidy_up(p, &all, cx)
+        {
             rows.push(tidy);
         }
         // No agent on: a notice card in the list's place.
         // A Settings search shows only matching rows, so the card waits until the search is cleared.
         let searching = self.store.read(cx).is_searching();
-        let notice = (!any_listed && !searching && !pending)
+        let notice = (!any_listed && !searching && to_come == 0)
             .then(|| self.render_no_agents_notice(p, !unlisted.is_empty(), cx));
         let permission_width = self.permission_width(
             agents.iter().filter(|agent| agent.enabled),
@@ -263,22 +281,19 @@ impl AgentsTab {
             window,
             cx,
         );
-        let button = if pending {
-            update_button_width(window)
-        } else {
-            self.held_button_room(&agents, status.as_ref(), loading, window, cx)
-        };
+        let button = self.held_button_room(&agents, status.as_ref(), loading, window, cx);
         let layout = RowLayout::new(self.list_width.get(), button, permission_width);
-        if pending {
-            // The card as high as the rows known so far, until the list is.
-            let height = ROW_HEIGHT * agents.len().max(1) as f32;
-            rows.push(div().w_full().h(px(height)).into_any_element());
-        } else if !agents.is_empty() {
+        if !agents.is_empty() || to_come > 0 {
             let handle = self
                 .store
                 .update(cx, |store, _| store.scroll_handle(SettingsTabId::Agents));
             reorder_scroll_container(self, LIST, handle);
             let order = reorder_order(self, LIST, agents.len(), cx);
+            let place = |slot: usize| {
+                div().w_full().px(px(16.0)).when(slot > 0, |this| {
+                    this.border_t_1().border_color(hsla(p.hairline))
+                })
+            };
             let mut list = v_flex().w_full();
             for (slot, index) in order.iter().copied().enumerate() {
                 let agent = agents[index].clone();
@@ -301,15 +316,11 @@ impl AgentsTab {
                     |page: &mut Self, from, to, _window, cx| page.move_agent(from, to, cx),
                     cx,
                 );
-                list = list.child(
-                    div()
-                        .w_full()
-                        .px(px(16.0))
-                        .when(slot > 0, |this| {
-                            this.border_t_1().border_color(hsla(p.hairline))
-                        })
-                        .child(wrapped),
-                );
+                list = list.child(place(slot).child(wrapped));
+            }
+            for slot in agents.len()..agents.len() + to_come {
+                let row = self.waiting_agent_row(p, slot, cx);
+                list = list.child(place(slot).child(row));
             }
             rows.push(list.into_any_element());
         }
@@ -357,6 +368,30 @@ impl AgentsTab {
                 .children(section)
                 .into_any_element(),
         )
+    }
+
+    /// A row that only gxserver's list knows, until it is there: an agent of the user's own that is
+    /// off. Every part stands where the real one has it.
+    fn waiting_agent_row(
+        &self,
+        p: &SettingsPalette,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let switch = switch_control(
+            p,
+            SharedString::from(format!("agent-to-come-{index}")),
+            "",
+            false,
+            true,
+            None,
+            |_: &mut Self, _, _window, _cx| {},
+            cx,
+        );
+        waiting_agent(p, index, true)
+            .child(skeleton(p, switch).flex_shrink_0())
+            .child(div().flex_shrink_0().size(px(ROW_END)))
+            .into_any_element()
     }
 
     /// "No agents are on": the agents to turn on are right below it, and Add your own while its
@@ -409,7 +444,7 @@ impl AgentsTab {
             .flex_1()
             .flex_basis(px(164.0))
             .min_w_0()
-            .p(px(8.0))
+            .p(px(NAME_PAD))
             .gap(px(12.0))
             .items_center()
             .rounded(px(MODAL_RADIUS_CONTROL))
@@ -591,7 +626,7 @@ impl AgentsTab {
         let name = agent.name.clone();
         let waits = self.list_waits().is_some();
         let grip = div()
-            .size(px(28.0))
+            .size(px(ROW_END))
             .flex()
             .items_center()
             .justify_center()
@@ -688,7 +723,7 @@ impl AgentsTab {
             .id(SharedString::from(format!("agent-row-{agent_id}")))
             .mx(px(-16.0))
             .px(px(16.0))
-            .py(px(6.0))
+            .py(px(ROW_PAD))
             .min_h(px(56.0))
             .gap_x(px(10.0))
             .items_center()
@@ -745,6 +780,35 @@ impl AgentsTab {
                 && super::model::non_cli_mode_family(&agent.agent_id, agent.icon.as_deref())
                     .is_some())
     }
+}
+
+/// A row that is still to come, up to the end of its name and second line. What stands behind them
+/// follows. `grip`: with the room of one at its start.
+pub(super) fn waiting_agent(p: &SettingsPalette, index: usize, grip: bool) -> gpui::Div {
+    h_flex()
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .gap_x(px(10.0))
+        .items_center()
+        .when(grip, |this| {
+            this.child(div().flex_shrink_0().size(px(ROW_END)))
+        })
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .px(px(NAME_PAD))
+                .gap(px(12.0))
+                .items_center()
+                .child(skeleton(p, div().size(px(36.0))).flex_shrink_0())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(waiting_name(p, index, NAME_LINE))
+                        .child(waiting_bar(p, WAITING_NOTE, NOTE_LINE)),
+                ),
+        )
 }
 
 /// The Custom tag of the user's own agents.

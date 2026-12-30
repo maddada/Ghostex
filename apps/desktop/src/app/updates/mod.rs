@@ -32,6 +32,7 @@ use crate::GhostexGpuiApp;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
 use crate::app::window::settings_modal::fields::primary_line;
 use crate::app::window::settings_modal::store as settings_store;
+use crate::app::window::settings_modal::tabs::agents::know_agents;
 use crate::app::window::settings_modal::tabs::extensions::know_extensions;
 
 const ENDPOINT: &str = "/api/updates";
@@ -130,7 +131,8 @@ fn without_dismissed_failure(mut item: Value, dismissed: &HashMap<String, String
 /// Asks once an app run, at its start, which pages Settings lists on this computer and which
 /// computer is the main one, so its first window opens with the rail (settings_modal/page_listing.rs)
 /// and the main computer's lines (settings_modal/fields/primary_line.rs) complete. The same for the
-/// cards of Settings > Extensions, with the catalog gxserver read last: nothing is downloaded.
+/// cards of Settings > Extensions, with the catalog gxserver read last: nothing is downloaded. And
+/// every agent for Settings > Agents, also the ones that are off.
 ///
 /// Each app window then reads what its own Settings opens with (`app_modal_hydrate.rs`).
 fn ask_for_settings_rail(
@@ -175,15 +177,19 @@ async fn read_settings_rail(
     if came {
         let _ = app.update(cx, |app, cx| app.read_app_modal_hydrate_ahead(cx));
     }
-    let (sync, installed, catalog) = background
+    let (agents, sync, installed, catalog) = background
         .spawn(async move {
             (
+                ask("/api/readSidebarHud", json!({ "includeAgentRoster": true })),
                 ask("/api/readSettingsSync", json!({})),
                 ask("/api/listExtensions", json!({})),
                 ask("/api/extensionsCatalog", json!({ "cached": true })),
             )
         })
         .await;
+    if let Some(agents) = &agents {
+        know_agents(agents);
+    }
     know_extensions(installed, catalog);
     if let Some(status) = sync {
         cx.update(|cx| primary_line::know_main_computer(&status, cx));

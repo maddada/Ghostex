@@ -42,8 +42,10 @@ mod status;
 mod still;
 mod turn_on;
 
+pub(crate) use roster_data::know_agents;
+
 use super::super::fields::{
-    FieldStates, OpenMenu, SettingsPage, keep_answer, push_power_user_flags, unseen,
+    FieldStates, OpenMenu, SettingsPage, keep_answer, push_power_user_flags,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -143,13 +145,18 @@ pub(crate) struct AgentsTab {
     /// gxserver's remembered per-agent last-used model (`agentModelPins`, family -> model id).
     agent_model_pins: HashMap<String, String>,
     roster_seq: u64,
-    /// gxserver answered on this visit, with a roster or without one.
+    /// Nothing is known of `roster` yet and it is on its way: the page shows what the app knows by
+    /// itself (model.rs `agents_known_first`), and skeletons for what only the roster says.
+    roster_unread: bool,
+    /// gxserver answered on this visit, with a roster or without one, or the read failed.
     roster_answered: bool,
     /// `roster` was read on this visit; until then it is what was known last (kept_list.rs).
     roster_fresh: bool,
     /// Its answer takes long or failed, so what waits for it is dimmed.
     roster_late: bool,
     roster_reading: bool,
+    /// Why the last read of it failed.
+    roster_error: Option<String>,
     /// The `hud.agents` the roster was read against; a change re-reads it.
     roster_hud_signature: Option<String>,
     /// Switches flipped here whose write has not come back yet.
@@ -281,10 +288,12 @@ impl AgentsTab {
             roster: None,
             agent_model_pins: HashMap::new(),
             roster_seq: 0,
+            roster_unread: false,
             roster_answered: false,
             roster_fresh: false,
             roster_late: false,
             roster_reading: false,
+            roster_error: None,
             roster_hud_signature: None,
             pending_enabled: HashMap::new(),
             pending_modes: HashMap::new(),
@@ -358,6 +367,8 @@ impl AgentsTab {
             return;
         }
         self.recall(cx);
+        // The app's own answer, so it is there for the first picture.
+        self.default_agent_refresh(cx);
         // Like the React effects, the requests go out after the page is mounted.
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |page, cx| {
@@ -378,7 +389,6 @@ impl AgentsTab {
                     page.request_hook_status(cx);
                 }
                 page.cli_list_refresh(cx);
-                page.default_agent_refresh(cx);
                 page.roster_refresh(cx);
                 page.watch_kept_list(cx);
                 machine_picker::request_machine_states(&page.store, cx);
@@ -541,14 +551,6 @@ impl AgentsTab {
     }
 }
 
-/// Keeps the places of `blocks` for links into the page, and draws none of them.
-fn keep_out_of_sight(blocks: &mut [PageBlock]) {
-    for block in blocks {
-        let element = std::mem::replace(&mut block.element, div().into_any_element());
-        block.element = unseen(element);
-    }
-}
-
 impl super::HoldsUnsavedInput for AgentsTab {
     /// The Add custom agent form or the uninstall hooks confirmation is open.
     fn holds_unsaved_input(&self, _cx: &gpui::App) -> bool {
@@ -622,6 +624,7 @@ impl Render for AgentsTab {
         if let Some(page) = self.render_own_page(&p, window, cx) {
             return div().size_full().child(page).into_any_element();
         }
+        self.say_what_is_unread(&p, cx);
         let mut blocks: Vec<PageBlock> = Vec::new();
         if search.tab.is_searching && !search.tab.has_visible() {
             let store = self.store.clone();
@@ -708,17 +711,12 @@ impl Render for AgentsTab {
             if let Some(section) = self.render_remote_agents(&p, cx) {
                 blocks.push(PageBlock::section(ROSTER_ANCHOR, section));
             }
-            let known = blocks.len();
             if should_show_section(&search.section(HOOKS_ANCHOR), None)
                 && let Some(section) = self.render_hooks_card(&p, &search, window, cx)
             {
                 blocks.push(PageBlock::section(HOOKS_ANCHOR, section));
             }
             blocks.extend(late_notice);
-            // How many agents the computer has says where the rest stands.
-            if self.cli.list.is_empty() && self.cli.list_error.is_none() {
-                keep_out_of_sight(&mut blocks[known..]);
-            }
             let dialog = self.render_uninstall_hooks_dialog(&p, window, cx);
             return div()
                 .size_full()
@@ -751,7 +749,6 @@ impl Render for AgentsTab {
         if list_shown && let Some(section) = self.render_roster(&p, window, cx) {
             blocks.push(PageBlock::section(ROSTER_ANCHOR, section));
         }
-        let known = blocks.len();
         let add_shown = !search.tab.is_searching
             || search
                 .section("agentList")
@@ -814,9 +811,6 @@ impl Render for AgentsTab {
             push_power_user_flags(&self.store, &p, tab, &mut blocks, flag_blocks, cx);
         }
         blocks.extend(late_notice);
-        if self.roster_pending(cx) {
-            keep_out_of_sight(&mut blocks[known..]);
-        }
         self.row_tier = None;
         let dialog = self
             .render_uninstall_hooks_dialog(&p, window, cx)
