@@ -26,6 +26,7 @@
 - **Fork from here is back under an agent's reply.** On the computer, the ⋯ menu under the last reply of a turn has it again, as on the phone: a new chat opens with everything up to that reply, and the old chat stays as it is ([#3526](https://github.com/maddada/Ghostex/issues/3526)).
 - **Go through pictures without closing them.** With more than one, small pictures stand at the bottom of the large view, and arrows show while you move the mouse. A sideways swipe or drag goes to the next one too. It works the same in chats and Live pages, and in Files with all pictures of the folder.
 - **Bring Back to Parent is now Send to Original Chat, and only in Branches.** Open a fork, then **⋯ > Branches**: the last row sends what is new there to the chat it was forked from. It no longer fills the other chat menus, on the computer or the phone.
+- **Unsend is on for everyone.** Your message waits 5 seconds before the agent gets it, so you can take it back. After three messages that waited, a small card at the bottom of the sidebar asks once whether to keep it. If you switched Unsend off yourself, it stays off.
 
 ### 🌊 Ghostex Flow
 
@@ -54,6 +55,7 @@
 - **`ghostex agents send` no longer sends a lone /compact or /clear as text.** It names the command that does it, and `ghostex compact-command` now works on a full chat too.
 - **Automate fits a narrow pane.** The tabs get a line of their own, so Refresh and + Automation no longer cover Reminders. Where the list and the details don't fit side by side, click a row to open its details and go back with the arrow.
 - **Ctrl+G opens Ghostex's prompt editor unless you picked another one** (macOS and Windows). It opened your computer's own editor until you had saved the setting once. To keep that one, pick **Use default from this machine** in Settings > Terminal.
+- **Esc takes a waiting message back after a click in the chat too.** It only worked while you were in the chat box.
 
 ## 15.0.2 - 2026-12-29
 

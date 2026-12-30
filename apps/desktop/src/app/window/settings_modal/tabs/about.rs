@@ -576,12 +576,9 @@ fn reset_all(store: &Entity<SettingsStore>, sync_off: bool, cx: &mut App) {
         if store.value(ghostex_settings_catalog::new_views::NEW_VIEWS_KEY) == json!(true) {
             ghostex_settings_catalog::new_views::apply(&mut defaults);
         }
-        // Whoever started without Unsend starts without it again; nobody is asked about it twice.
+        // Nobody is asked about Unsend twice.
         let asked = ghostex_settings_catalog::unsend::ASKED_KEY;
         defaults.insert(asked.to_string(), store.value(asked));
-        if store.value(ghostex_settings_catalog::unsend::STARTED_OFF_KEY) == json!(true) {
-            ghostex_settings_catalog::unsend::start_off(&mut defaults);
-        }
         // What Ghostex reads is a choice about privacy, synced to every computer: a reset keeps it,
         // or `{}` would sync out and undo Don't allow everywhere (CDXC:AgentDataAccess 2026-11-29
         // in server/src/agent_data_access.rs).
