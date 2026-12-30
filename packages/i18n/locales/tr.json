@@ -13102,5 +13102,8 @@
   "~{words} words": "~{words} kelime",
   "~{words} words · Inheriting default": "~{words} kelime · Varsayılan devralınıyor",
   "~{words} words · {characters} chars": "~{words} kelime · {characters} karakter",
-  " repo. Reviewed and tested by @maddada.": " (@maddada tarafından incelendi ve test edildi)."
+  " repo. Reviewed and tested by @maddada.": " (@maddada tarafından incelendi ve test edildi).",
+  "{chat} opened {view}": "{chat}, {view} görünümünü açtı",
+  "An agent opened {view}": "Bir ajan {view} görünümünü açtı",
+  "{view} opened its view": "{view} kendi görünümünü açtı"
 }

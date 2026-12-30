@@ -13102,5 +13102,8 @@
   "~{words} words": "~{words} palabras",
   "~{words} words · Inheriting default": "~{words} palabras · Hereda el valor predeterminado",
   "~{words} words · {characters} chars": "~{words} palabras · {characters} caracteres",
-  " repo. Reviewed and tested by @maddada.": " (repositorio). Revisadas y probadas por @maddada."
+  " repo. Reviewed and tested by @maddada.": " (repositorio). Revisadas y probadas por @maddada.",
+  "{chat} opened {view}": "{chat} abrió {view}",
+  "An agent opened {view}": "Un agente abrió {view}",
+  "{view} opened its view": "{view} abrió su vista"
 }

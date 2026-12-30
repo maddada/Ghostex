@@ -13100,5 +13100,8 @@
   "~{words} words": "~{words} kata",
   "~{words} words · Inheriting default": "~{words} kata · Mewarisi default",
   "~{words} words · {characters} chars": "~{words} kata · {characters} karakter",
-  " repo. Reviewed and tested by @maddada.": " (repo). Ditinjau dan diuji oleh @maddada."
+  " repo. Reviewed and tested by @maddada.": " (repo). Ditinjau dan diuji oleh @maddada.",
+  "{chat} opened {view}": "{chat} membuka {view}",
+  "An agent opened {view}": "Sebuah agen membuka {view}",
+  "{view} opened its view": "{view} membuka tampilannya"
 }

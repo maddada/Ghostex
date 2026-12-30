@@ -13105,5 +13105,8 @@
   "~{words} words": "約{words}語",
   "~{words} words · Inheriting default": "約{words}語 · デフォルトを継承中",
   "~{words} words · {characters} chars": "約{words}語 · {characters}文字",
-  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。"
+  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。",
+  "{chat} opened {view}": "{chat} が {view} を開きました",
+  "An agent opened {view}": "エージェントが {view} を開きました",
+  "{view} opened its view": "{view} が自分のビューを開きました"
 }

@@ -13107,5 +13107,8 @@
   "~{words} words": "约 {words} 词",
   "~{words} words · Inheriting default": "约 {words} 词 · 继承默认",
   "~{words} words · {characters} chars": "约 {words} 词 · {characters} 个字符",
-  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。"
+  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。",
+  "{chat} opened {view}": "{chat} 打开了 {view}",
+  "An agent opened {view}": "智能体打开了 {view}",
+  "{view} opened its view": "{view} 打开了自己的视图"
 }

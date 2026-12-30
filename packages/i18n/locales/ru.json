@@ -13104,5 +13104,8 @@
   "~{words} words": "Слов: ~{words}",
   "~{words} words · Inheriting default": "Слов: ~{words} · Наследует значение по умолчанию",
   "~{words} words · {characters} chars": "Слов: ~{words} · Символов: {characters}",
-  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada."
+  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada.",
+  "{chat} opened {view}": "Чат «{chat}» открыл {view}",
+  "An agent opened {view}": "Агент открыл {view}",
+  "{view} opened its view": "{view}: расширение открыло свой вид"
 }
