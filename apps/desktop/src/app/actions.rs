@@ -57,6 +57,7 @@ gpui::actions!(
         FocusWorkspaceUp,
         FocusWorkspaceDown,
         AboutGhostexGpui,
+        WhatsNewGpui,
         CheckForGhostexGpuiUpdates,
         HideGhostexGpui,
         HideGhostexGpuiOthers,

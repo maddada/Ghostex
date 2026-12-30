@@ -216,7 +216,7 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "2.29",
         instructions: "f8730c2cc6b4c001",
-        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Chief and restore archived chats. Disk review is read-only.",
+        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Ghostex AI and restore archived chats. Disk review is read-only.",
     },
     CoordinatorRelease {
         version: "2.30",

@@ -397,8 +397,11 @@ impl GhostexGpuiApp {
         // Autopilot row that already starts with its computer's icon (`icon_machine`) draws no
         // computer icon at its end, so the computer shows once, as on the phone.
         // CDXC:Coordinators 2026-12-07 DECISION:
-        // User, of a coordinator's worker rows: "also please show the worker threads OS always here", then "not OS I meant machine icon". A coordinator's thread row always draws its computer's icon (the machine icon, no OS logo or label: the same icon, in the same first place among the badges), at rest and while its hover buttons show, whatever Show computer icons only on hover (`hideComputerIconUntilHover`) says. As on every row, the icon shows while the sidebar has more than one computer (this computer's threads included), and a thread from a computer the sidebar does not list keeps the plain computer icon.
+        // User, of a coordinator's worker rows: "also please show the worker threads OS always here", then "not OS I meant machine icon". A coordinator's thread row always draws its computer's icon (the machine icon, no OS logo or label: the same icon), at rest and while its hover buttons show, whatever Show computer icons only on hover (`hideComputerIconUntilHover`) says. As on every row, the icon shows while the sidebar has more than one computer (this computer's threads included), and a thread from a computer the sidebar does not list keeps the plain computer icon.
         let always_computer_icon = session.is_coordinator_thread;
+        // CDXC:RemoteMachines 2026-12-30 DECISION:
+        // User, of worker rows whose PR numbers of different widths stood between the computer's icon and the time: "i want the machine logo to be switched with the pr links thing please so the alignment is better". An icon that is always drawn comes last, right before the trailing slot, so the icons line up down the list, as on the phone. One that shows only on hover still comes first among the badges, so nothing shifts when it appears (2026-11-25 below).
+        let computer_icon_last = always_computer_icon || !hide_computer_icon;
         let computer_badge = (machine_fold_child.is_none()
             && machine_fold_lead.is_none()
             && icon_machine.is_none()
@@ -413,7 +416,7 @@ impl GhostexGpuiApp {
             })
             .flatten();
         // CDXC:RemoteMachines 2026-11-25 DECISION:
-        // User, of a row whose computer icon shows on hover: "please we should swap the machine and the #112 so #112 doesn't shift when i hover" and "same here swap machine icon to be left one pls so workers icon doesnt shift". The computer's icon comes first among the badges after the title (the links or merge badge, the workers count, the agentbox and cloud badges), and the trailing slot keeps its width whenever the row has a computer to show, drawn or not, so nothing at the right of the row moves when the icon appears on hover. Supersedes the icon's place just before the trailing slot (2026-11-12, status.rs).
+        // User, of a row whose computer icon shows on hover: "please we should swap the machine and the #112 so #112 doesn't shift when i hover" and "same here swap machine icon to be left one pls so workers icon doesnt shift". An icon that shows only on hover comes first among the badges after the title (the links or merge badge, the workers count, the agentbox and cloud badges), and the trailing slot keeps its width whenever the row has a computer to show, drawn or not, so nothing at the right of the row moves when the icon appears on hover. Supersedes the icon's place just before the trailing slot (2026-11-12, status.rs).
         let has_computer_badge = !buttons_shown
             && machine_fold_child.is_none()
             && machine_fold_lead.is_none()
@@ -423,6 +426,11 @@ impl GhostexGpuiApp {
                 || self
                     .session_computer_badge(session, appearance, true)
                     .is_some());
+        let (first_computer_badge, last_computer_badge) = if computer_icon_last {
+            (None, computer_badge)
+        } else {
+            (computer_badge, None)
+        };
         // Neutral `+N` chip on Main Hub's per-computer lead rows (Ask Ghostex AI, Autopilot
         // supervisor); stays visible on hover so clicking it never misses when hover actions open.
         let machine_fold_chip = machine_fold_lead.map(|(fold_key, count, expanded, _)| {
@@ -609,11 +617,11 @@ impl GhostexGpuiApp {
                 .children(super::threads::thread_apart_mark(session, appearance))
                 .child(div().id(format!("native-session-title-{session_id}")).flex_1().min_w_0().h_full().flex().items_center().child(title_with_rename_shake(div().min_w_0().truncate().when_some(title_color, |title, color| title.text_color(color)).when(bold_title, |title| title.font_weight(gpui::FontWeight::SEMIBOLD)).child(display_label), &session_id, session.rename_failed_at.as_deref(), scale)).when(session_tooltips && self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag(), |row| row.managed_discrete_tooltip_with_placement(tooltip_span.placement(), appearance.tooltip_delay, move |window, cx| super::tooltips::sidebar_tooltip(tooltip.clone(), tooltip_span, scale, window, cx))))
                 // CDXC:Sidebar 2026-10-29 DECISION: User: "please swap the order of these 2 things (the threads one for orchestrator with the link tag)". The links badge comes before a coordinator's workers badge; the phone's SessionRow.tsx follows.
-                // The computer's icon leads the badges, so the badges after it never move when it
-                // shows on hover (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace
+                // A computer's icon that shows on hover leads the badges, so the badges after it never
+                // move (CDXC:RemoteMachines 2026-11-25 above). When hover buttons replace
                 // the badges while hideComputerIconUntilHover is on, it still renders before the
                 // hover strip so pointing at the row reveals which computer it runs on.
-                .children(computer_badge)
+                .children(first_computer_badge)
                 // A merged PR the row offers to clean up shows as its merge badge, in the links
                 // badge's place (work_chips.rs).
                 .when(!buttons_shown, |row| match &merged_offer {
@@ -627,6 +635,7 @@ impl GhostexGpuiApp {
                 .when(!buttons_shown, |row| row.children(self.render_voice_call_badge(&session.session_id, appearance)))
                 .when(!buttons_shown, |row| row.children(super::agentbox::agentbox_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .when(!buttons_shown, |row| row.children(super::cloud_box::cloud_box_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
+                .children(last_computer_badge)
                 .children(machine_fold_chip)
                 .when(buttons_shown, |row| row.child(self.render_native_session_hover_strip(session, strip_expanded, strip_toggle, appearance, cx)))
                 .when(!trailing.is_empty() || has_computer_badge, |row| row.child(h_flex().flex_shrink_0().justify_end().gap(px(6.0 * scale)).when(has_computer_badge, |slot| slot.min_w(px(super::status::TRAILING_SLOT_WIDTH * scale))).children(trailing))))

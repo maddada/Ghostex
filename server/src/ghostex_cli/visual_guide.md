@@ -759,14 +759,16 @@ skeleton below.
 Wrap a working example in `<gx-example screens="Working, Asked first,
 Archived">` (or give a spec section an `example`). The kit draws it on a
 card with a bar under it: the named screens, which open that state when
-pressed, and Restart. The example stays mounted while the reader picks;
-only Restart starts it over. In the page's script:
+pressed, and Restart. Each shows only once the page's script answers it
+(`onScreen`, `onRestart`). The example stays mounted while the reader picks;
+only Restart starts it over. A still drawing needs no `<gx-example>`: use a
+`canvas`, or put it on the page as it is. In the page's script:
 
 ```js
 ghostex.picks.get("archive");                  // the pick now: a value, a list for `multiple`, or null
 ghostex.picks.on("archive", (value) => draw()); // now and on every change, also when a saved draft comes back
 ghostex.example.onScreen((name) => open(name)); // a Screens button, or `ghostex visual check --screens`
-ghostex.example.onRestart(() => reset());       // the Restart button
+ghostex.example.onRestart(() => reset());       // puts the example back to its start; without it there is no Restart button
 ghostex.example.at("Asked first");             // tell the bar which screen the example is on
 ```
 
@@ -959,8 +961,8 @@ Ghostex injects the page's look, so a page that styles itself fights it:
     for an option's trade-offs and
     `<div class="gx-stats"><div class="gx-stat"><small>Time</small><b>28m</b></div></div>`
     for the numbers each option is judged by (one quiet line in an option).
-  - `<gx-example screens="A, B">` around a working example (see "A working
-    example" above).
+  - `<gx-example screens="A, B">` around a working example, not a still drawing (see
+    "A working example" above).
   - `<figure class="gx-figure">` with an `<img>` or a `.gx-frame`, and a
     `<figcaption>`.
   - `<gx-tabs>` with one child per tab: `<section data-tab="Before">…`. The

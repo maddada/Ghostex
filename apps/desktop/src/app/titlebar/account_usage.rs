@@ -1116,9 +1116,8 @@ impl GhostexGpuiApp {
                 let reading = meter_reading(account, &copies);
                 let mut tooltip = computers_tooltip(&label, &copies, reading);
                 let now = now_ms() as i64;
-                let outdated = provider == "claude"
-                    && (reading["usageStale"] == true
-                        || super::account_readings::overdue(reading, now));
+                let outdated = reading["usageStale"] == true
+                    || (provider == "claude" && super::account_readings::overdue(reading, now));
                 let fill = tile_fill(
                     signed_out_everywhere(&copies),
                     tile_numbers(reading),

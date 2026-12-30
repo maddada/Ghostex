@@ -142,7 +142,7 @@ pub(crate) async fn handle_cleanup_http(
             request_id,
             DomainStateError {
                 code: "forbidden",
-                message: "Archive management requires the owner or Chief.".into(),
+                message: "Archive management requires the owner or Ghostex AI.".into(),
             },
         );
     }
@@ -228,7 +228,7 @@ pub(crate) async fn handle_cleanup_http(
                 if !preview_allowed {
                     return Err(DomainStateError {
                         code: "forbidden",
-                        message: "Only the owner, Chief, a coordinator, or an owner-connected computer may run cleanup preview.".to_string(),
+                        message: "Only the owner, Ghostex AI, a coordinator, or an owner-connected computer may run cleanup preview.".to_string(),
                     });
                 }
                 let kind = params

@@ -1,4 +1,5 @@
 {
+  "Update Settings": "Ustawienia aktualizacji",
   " Skipped: {names}.": " Pominięto: {names}.",
   " · {newer} available": " · dostępna {newer}",
   " · {newer} held back by mise": " · {newer} zablokowana przez mise",
@@ -7270,7 +7271,7 @@
   "Opens this agent's card in Agent Sync, with every skill it has and Fix for what's missing.": "Otwiera kartę tego agenta w Synchronizacji agentów, z każdą jego umiejętnością i przyciskiem Napraw przy brakujących.",
   "Opens this agent.": "Otwiera tego agenta.",
   "Opens this computer's screen in its own window.": "Otwiera ekran tego komputera w osobnym oknie.",
-  "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.": "Pokazuje na tym komputerze, co przyniosła ta wersja Ghostex: obrazy, krótkie podsumowanie i pełną listę zmian, ze strzałkami do wcześniejszych wersji. Po aktualizacji to samo okno raz otwiera się samo we Flow; Classic, Air i Web pokazują zamiast tego niebieski przycisk Co nowego.",
+  "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.": "Pokazuje na tym komputerze, co przyniosła ta wersja Ghostex: obrazy, krótkie podsumowanie i pełną listę zmian, ze strzałkami do wcześniejszych wersji. Po aktualizacji to samo okno raz otwiera się samo we Flow; Classic i tryb Boty pokazują zamiast tego niebieski przycisk Co nowego.",
   "Opens while this computer is off. It is served from the public GitHub repository for your Live pages, so don't use this for private content.": "Otwiera się także, gdy ten komputer jest wyłączony. Jest udostępniana z publicznego repozytorium GitHub dla Twoich stron Live, więc nie używaj tego do prywatnych treści.",
   "Opens while this computer is off. We'll create a public GitHub repository for your Live pages and serve them from there, so don't use this for private content.": "Otwiera się także, gdy ten komputer jest wyłączony. Utworzymy publiczne repozytorium GitHub dla Twoich stron Live i stamtąd będziemy je udostępniać, więc nie używaj tego do prywatnych treści.",
   "Opens your projects and serves your phone and other computers": "Otwiera Twoje projekty i obsługuje telefon oraz inne komputery",
