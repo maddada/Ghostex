@@ -158,6 +158,7 @@ pub(super) fn ask_again(state: &AppState, id: &str, within_ms: i64) -> Result<()
 }
 
 /// Runs what an app of another computer asked for.
+#[crate::one_copy]
 async fn tool(
     state: &Arc<AppState>,
     server_id: &str,
@@ -274,7 +275,10 @@ pub(crate) async fn handle_outside_app_call_http(
         let error = rpc_error(code, message, Some(request_id));
         routed_json(Some(endpoint_path.clone()), status, error)
     };
-    let Principal::Peer { server_id, name } = caller else {
+    let Principal::Peer {
+        server_id, name, ..
+    } = caller
+    else {
         let message = "Only another computer's Ghostex uses this.";
         return refuse(StatusCode::FORBIDDEN, "forbidden", message, request_id);
     };

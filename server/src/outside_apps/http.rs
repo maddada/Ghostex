@@ -292,6 +292,9 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
                 let back = apps.apps().filter(|app| !apps.on && app.enabled);
                 back.map(|app| app.name.clone()).collect()
             });
+            if !again.is_empty() {
+                confirmed(service, params)?;
+            }
             // First the window: a door nobody waits at closes again.
             let id = service.runtime.sign_ins(|all| all.open(now));
             if let Err(refused) = switch_on(service, params, For::Window).await {

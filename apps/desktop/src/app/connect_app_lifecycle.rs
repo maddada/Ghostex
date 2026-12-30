@@ -48,7 +48,17 @@ async fn call(mut params: Value) -> Result<Value, ConnectAppRefusal> {
             .map_err(|message| refusal(None, message))?;
         params[CONFIRMED] = json!(true);
     }
-    let answer = gx_rpc(None, OUTSIDE_APPS, params).await;
+    let opens = params["op"] == "openWindow";
+    let mut answer = gx_rpc(None, OUTSIDE_APPS, params.clone()).await;
+    // Opening the window lets the apps connected before in again too: gxserver says when that
+    // takes the check.
+    if opens && matches!(&answer, Err(error) if error.code.as_deref() == Some("presenceRequired")) {
+        let reason = || "let your connected apps in again on this computer".to_string();
+        crate::app::owner_security::presence_when_asked_for(reason)
+            .map_err(|message| refusal(None, message))?;
+        params[CONFIRMED] = json!(true);
+        answer = gx_rpc(None, OUTSIDE_APPS, params).await;
+    }
     answer.map_err(|error| refusal(error.code, error.message))
 }
 

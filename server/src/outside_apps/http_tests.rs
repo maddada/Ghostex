@@ -497,4 +497,14 @@ async fn with_the_touch_id_switch_on_no_yes_counts_without_the_check() {
     let mut said = yes.clone();
     said["confirmed"] = json!(true);
     rig.ask(&phone(), said).await.unwrap();
+
+    // While they are off, opening the window lets the ones from before in again: a yes too.
+    let own = json!({ "op": "openWindow", "way": "own", "address": "https://g.example.com" });
+    rig.ask(&phone(), own.clone()).await.unwrap();
+    rig.ask(&phone(), json!({ "op": "off" })).await.unwrap();
+    assert!(refused(rig.ask(&phone(), own.clone()).await));
+    let mut said = own.clone();
+    said["confirmed"] = json!(true);
+    let opened = rig.ask(&phone(), said).await.unwrap();
+    assert!(!opened["letsInAgain"].as_array().unwrap().is_empty());
 }

@@ -135,6 +135,22 @@ async fn a_message_that_waited_needs_a_new_word_from_its_computer() {
     assert_eq!(stopped, Ok(Closed::Saved));
     let over = ask("S7/app-1", 60_000).await.unwrap();
     assert!(matches!(over, Err(NotNow::Over(_))));
+
+    // Its own computer may still describe it a moment later: stopped here stays stopped.
+    let runtime = rig.runtime();
+    let known = read_app(
+        "S7",
+        "Laptop",
+        &asks(&rig, "look", "list_projects", json!({}))["app"],
+    )
+    .unwrap();
+    runtime.visits.keep(known);
+    let still = || tools::still_in(runtime, "S7/app-1", Level::Look).is_ok();
+    assert!(!still());
+    stop(&rig.state.outside_apps, "S7", "app-1", false)
+        .await
+        .unwrap();
+    assert!(still());
 }
 
 #[tokio::test]

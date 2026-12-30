@@ -183,6 +183,8 @@ enum Got {
     Taken(String),
     /// Refused for good.
     Refused,
+    /// Nobody wants any there any more.
+    Gone,
     /// Anything else. Why isn't kept: it would tell an app what stands at the address.
     Nothing,
 }
@@ -280,7 +282,8 @@ fn post(letter: &Letter) -> Got {
             let body = answer.body_mut().with_config().limit(ANSWER_MAX);
             Got::Taken(body.read_to_string().unwrap_or_default())
         }
-        410 | 413 => Got::Refused,
+        410 => Got::Gone,
+        413 => Got::Refused,
         _ => Got::Nothing,
     }
 }
@@ -573,6 +576,9 @@ async fn deliver(runtime: Arc<Runtime>, id: String, run: String, mut told_gap: b
                 };
                 let letter = Letter::new(&now.url, &id, &message, &now.keys, body.to_string());
                 let got = send(&runtime, letter).await;
+                if got == Got::Gone {
+                    return hooks.end(&id, &run);
+                }
                 let pause = PAUSES.get(failed).filter(|_| got == Got::Nothing);
                 if let Some(pause) = pause {
                     again = Instant::now() + *pause;

@@ -268,6 +268,18 @@ async fn an_address_that_stays_silent_is_left_alone_until_it_is_renewed() {
 }
 
 #[tokio::test]
+async fn an_address_that_says_gone_gets_no_more() {
+    let rig = rig();
+    let sent = receiver(&rig, |_| Got::Gone);
+    ask(&rig, &wish(URL)).await.unwrap();
+    rig.happens(What::Finished, &rig.shop);
+    until(|| hooks_of(&rig) == 0).await;
+    rig.happens(What::Finished, &rig.shop);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(locked(&sent).len(), 1);
+}
+
+#[tokio::test]
 async fn an_app_gets_only_so_many() {
     let rig = rig();
     receiver(&rig, |_| Got::Taken(String::new()));

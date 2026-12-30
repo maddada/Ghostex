@@ -239,10 +239,23 @@ pub(super) fn still_in(
         let app = apps.app(app_id).filter(|app| apps.on && app.enabled);
         app.cloned()
     });
-    // Or one that came over another computer of the user.
-    let app = app.or_else(|| runtime.visits.app(app_id));
+    // Or one that came over another computer of the user, unless the user stopped it here.
+    let app = app.or_else(|| {
+        runtime
+            .visits
+            .app(app_id)
+            .filter(|_| !is_stopped(runtime, app_id))
+    });
     app.filter(|app| app.level >= needs)
         .ok_or_else(|| "The user doesn't let this app do that any more.".to_string())
+}
+
+fn is_stopped(runtime: &Runtime, visitor: &str) -> bool {
+    let Some((server_id, app_id)) = visitor.split_once('/') else {
+        return false;
+    };
+    let store = &runtime.store;
+    store.read(|apps| apps.is_stopped(server_id, app_id))
 }
 
 pub(super) async fn run(
