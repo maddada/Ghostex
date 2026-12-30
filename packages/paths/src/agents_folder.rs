@@ -328,7 +328,15 @@ pub fn safe_name(name: &str, fallback: &str) -> String {
     while !stem.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}{ending}", stem[..end].trim_end())
+    let stem = if ending.is_empty() {
+        stem[..end].trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+    } else {
+        stem[..end].trim_end()
+    };
+    if stem.is_empty() && ending.is_empty() {
+        return fallback.to_string();
+    }
+    format!("{stem}{ending}")
 }
 
 /// `report.pdf` as `report` and `.pdf`. An ending longer than 16 bytes is part of the name.

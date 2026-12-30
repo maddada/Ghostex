@@ -37,6 +37,8 @@ enum State {
     Wanted,
     Asked,
     Done,
+    /// The RPC failed; cleared when that computer answers again.
+    Failed,
 }
 
 #[derive(Default)]
@@ -82,9 +84,15 @@ impl Pictures {
         drop_images(std::mem::take(&mut self.entries).into_values(), cx);
     }
 
+    /// Drops failed entries for `on` once that computer answers again, so the next draw retries.
+    pub(super) fn retry_failed(&mut self, on: usize) {
+        self.entries
+            .retain(|key, entry| !(key.0 == on && entry.state == State::Failed));
+    }
+
     fn over(&mut self) -> Vec<Entry> {
         let mut held: Vec<(u64, Key)> = (self.entries.iter())
-            .filter(|(_, entry)| entry.state == State::Done)
+            .filter(|(_, entry)| matches!(entry.state, State::Done | State::Failed))
             .map(|(key, entry)| (entry.drawn, *key))
             .collect();
         let over = held.len().saturating_sub(KEEP);
@@ -143,29 +151,43 @@ impl LibraryPage {
                 let endpoint = "/api/readLibraryPictures";
                 let answer = say(&this, &machine, endpoint, params, TIMEOUT, cx).await;
                 let images = match answer {
-                    Ok(answer) => {
+                    Ok(answer) => Some(
                         cx.background_executor()
                             .spawn(async move {
                                 (ids.iter())
                                     .map(|id| decode(&answer["pictures"][id.to_string()]))
                                     .collect::<Vec<_>>()
                             })
-                            .await
-                    }
-                    Err(_) => vec![None; keys.len()],
+                            .await,
+                    ),
+                    Err(_) => None,
                 };
                 let _ = this.update(cx, |page, cx| {
                     page.pictures.questions -= 1;
-                    for (key, image) in keys.iter().zip(images) {
-                        if let Some(entry) = page.pictures.entries.get_mut(key) {
-                            entry.image = image;
-                            entry.state = State::Done;
+                    let had_answer = images.is_some();
+                    match images {
+                        Some(images) => {
+                            for (key, image) in keys.iter().zip(images) {
+                                if let Some(entry) = page.pictures.entries.get_mut(key) {
+                                    entry.image = image;
+                                    entry.state = State::Done;
+                                }
+                            }
+                        }
+                        None => {
+                            for key in &keys {
+                                if let Some(entry) = page.pictures.entries.get_mut(key) {
+                                    entry.state = State::Failed;
+                                }
+                            }
                         }
                     }
                     let gone = page.pictures.over();
                     drop_images(gone.into_iter(), cx);
                     page.ask_for_pictures(cx);
-                    cx.notify();
+                    if had_answer {
+                        cx.notify();
+                    }
                 });
             })
             .detach();

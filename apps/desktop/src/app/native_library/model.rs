@@ -196,6 +196,9 @@ pub(crate) struct LibraryPage {
     /// The file whose menu is open.
     pub(super) menu_for: Option<Rc<Item>>,
     pub(super) dialog: Option<Dialog>,
+    pub(super) last_dialog: u64,
+    /// Files with a rename or delete on its way, by computer place and row id.
+    pub(super) changing: HashSet<(usize, i64)>,
     pub(super) rename: Entity<InputState>,
     /// Media Gen's box, its details and its menus, once Media Gen was on.
     pub(super) media: Option<Entity<MediaGenPage>>,
@@ -265,6 +268,8 @@ impl LibraryPage {
             pictures: Pictures::default(),
             menu_for: None,
             dialog: None,
+            last_dialog: 0,
+            changing: HashSet::new(),
             rename,
             media: None,
             subscriptions: vec![typed, narrowed, released],
@@ -445,6 +450,11 @@ impl LibraryPage {
             }
         }
         self.computers = computers;
+        for (on, computer) in self.computers.iter().enumerate() {
+            if computer.error.is_none() && !computer.away {
+                self.pictures.retry_failed(on);
+            }
+        }
         let answers: Vec<(usize, &Value)> = (self.computers.iter().enumerate())
             .map(|(on, computer)| (on, &computer.answer))
             .collect();
@@ -641,7 +651,7 @@ impl LibraryPage {
             .filter(|at| {
                 crate::app::window::native_modal_kit::modal_select_filter_matches(
                     &typed,
-                    &self.projects[*at].0,
+                    project_label(&self.projects[*at].0),
                 )
             })
             .collect()
@@ -695,6 +705,20 @@ pub(super) async fn say(
     gx_rpc_with_timeout(remote, endpoint, params, timeout)
         .await
         .map_err(Some)
+}
+
+/// Whether `name` is the placeholder for files of chats without a project.
+pub(super) fn is_no_project(name: &str) -> bool {
+    name.is_empty() || name == ghostex_paths::agents_folder::NO_PROJECT_FOLDER_NAME
+}
+
+/// The project's display label, translating the server's `"No project"` placeholder.
+pub(super) fn project_label(name: &str) -> &str {
+    if is_no_project(name) {
+        tr("No project")
+    } else {
+        name
+    }
 }
 
 /// Every computer's projects: the same name is one, and the one worked in last comes first.

@@ -253,10 +253,10 @@ impl LibraryPage {
     /// "Ghostex · Arch · 3h": what neither the heading nor a filter says already.
     fn words_below(&self, item: &Item) -> String {
         let known = self.grouped_by == GroupBy::Project || self.asked.project.is_some();
-        let project = match item.project.as_str() {
-            _ if known => "",
-            "" => tr("No project"),
-            project => project,
+        let project = if known {
+            ""
+        } else {
+            super::model::project_label(&item.project)
         };
         let last = if item.gone {
             tr("Moved or deleted").to_string()
@@ -417,8 +417,7 @@ impl LibraryPage {
         let cells: Vec<AnyElement> = (self.columns_shown())
             .map(|column| {
                 let words = match column {
-                    Column::Project if item.project.is_empty() => tr("No project").to_string(),
-                    Column::Project => item.project.clone(),
+                    Column::Project => super::model::project_label(&item.project).to_string(),
                     Column::Kind => kind(&item.kind).0.to_string(),
                     Column::Size => bytes(item.bytes),
                     Column::Created => moment(item.created_ms),

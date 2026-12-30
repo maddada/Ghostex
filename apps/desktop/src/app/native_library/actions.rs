@@ -30,6 +30,8 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The question in front of the page.
 pub(super) struct Dialog {
+    /// Tells this dialog apart from one opened later for the same file.
+    id: u64,
     pub(super) asks: Asks,
     pub(super) item: Rc<Item>,
     /// Why it did not work.
@@ -200,14 +202,7 @@ impl LibraryPage {
                 cx,
             ),
             "reveal" => self.reveal(item.path.clone(), window, cx),
-            "delete" => {
-                self.dialog = Some(Dialog {
-                    asks: Asks::Delete,
-                    item,
-                    error: None,
-                    busy: false,
-                });
-            }
+            "delete" => self.open_dialog(Asks::Delete, item),
             "takeOut" => self.set_listed(&item, false, cx),
             "putBack" => self.set_listed(&item, true, cx),
             _ => {}
@@ -236,18 +231,24 @@ impl LibraryPage {
         });
     }
 
+    fn open_dialog(&mut self, asks: Asks, item: Rc<Item>) {
+        self.last_dialog += 1;
+        self.dialog = Some(Dialog {
+            id: self.last_dialog,
+            asks,
+            item,
+            error: None,
+            busy: false,
+        });
+    }
+
     fn ask_rename(&mut self, item: Rc<Item>, window: &mut Window, cx: &mut Context<Self>) {
         let name = item.name.clone();
         self.rename.update(cx, |input, cx| {
             input.set_value(name, window, cx);
             input.focus(window, cx);
         });
-        self.dialog = Some(Dialog {
-            asks: Asks::Rename,
-            item,
-            error: None,
-            busy: false,
-        });
+        self.open_dialog(Asks::Rename, item);
     }
 
     pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -257,11 +258,18 @@ impl LibraryPage {
     }
 
     pub(super) fn confirm_dialog(&mut self, cx: &mut Context<Self>) {
-        let Some(dialog) = self.dialog.as_mut().filter(|dialog| !dialog.busy) else {
+        let Some(dialog) = self.dialog.as_ref().filter(|dialog| !dialog.busy) else {
             return;
         };
+        let key = (dialog.item.on, dialog.item.id);
+        // A rename or delete for this file is still on its way.
+        if self.changing.contains(&key) {
+            return;
+        }
+        let id = dialog.id;
+        let asks = dialog.asks;
         let item = dialog.item.clone();
-        let (endpoint, params) = match dialog.asks {
+        let (endpoint, params) = match asks {
             Asks::Rename => {
                 let name = self.rename.read(cx).value().trim().to_string();
                 if name.is_empty() || name == item.name {
@@ -276,14 +284,18 @@ impl LibraryPage {
             }
             Asks::Delete => ("/api/deleteLibraryItems", json!({ "ids": [item.id] })),
         };
-        dialog.busy = true;
-        dialog.error = None;
+        if let Some(dialog) = self.dialog.as_mut() {
+            dialog.busy = true;
+            dialog.error = None;
+        }
+        self.changing.insert(key);
         let machine = self.machine_of(&item);
         cx.spawn(async move |this, cx| {
             let answer = say(&this, &machine, endpoint, params, TIMEOUT, cx).await;
             let _ = this.update(cx, |page, cx| {
-                // Another question may stand there by now.
-                let waits = |dialog: &&mut Dialog| dialog.busy && Rc::ptr_eq(&dialog.item, &item);
+                page.changing.remove(&key);
+                // Another question may stand there by now, even for the same file.
+                let waits = |dialog: &&mut Dialog| dialog.id == id && dialog.busy;
                 match refusal(answer) {
                     Some(error) => {
                         if let Some(dialog) = page.dialog.as_mut().filter(waits) {
@@ -597,7 +609,9 @@ fn refusal(answer: Result<Value, Option<crate::app::gx_store::GxRpcError>>) -> O
 /// The picture a computer answers with (`/api/readSessionChatImage`).
 #[cfg_attr(ghostex_web, allow(dead_code))]
 pub(super) fn picture(answer: &Value) -> Option<gpui::Image> {
-    let format = gpui::ImageFormat::from_mime_type(answer["mediaType"].as_str()?)?;
+    let media = answer["mediaType"].as_str()?;
+    let format = gpui::ImageFormat::from_mime_type(media)
+        .or_else(|| (media == "image/x-icon").then_some(gpui::ImageFormat::Ico))?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(answer["base64Data"].as_str()?)
         .ok()?;

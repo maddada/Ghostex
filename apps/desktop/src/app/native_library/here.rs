@@ -35,7 +35,18 @@ impl LibraryPage {
             return;
         }
         let Some(project) = self.project_for(&machine, item, cx) else {
-            self.reveal(item.path.clone(), window, cx);
+            if machine.is_empty() {
+                self.reveal(item.path.clone(), window, cx);
+            } else {
+                self.with_app(window, cx, |app, _, cx| {
+                    app.dispatch_gpui_workspace_action_toast(
+                        "warning",
+                        tr("Could not open the file"),
+                        "",
+                        cx,
+                    );
+                });
+            }
             return;
         };
         if !machine.is_empty() {
@@ -203,7 +214,11 @@ impl LibraryPage {
     }
 }
 
+/// Formats GPUI's picture gallery can decode (`gpui::ImageFormat`). Others (such as `.excalidraw`,
+/// `.avif`, `.heic`) open through the file viewer instead.
 fn is_picture(item: &Item) -> bool {
-    use ghostex_paths::agents_folder::AgentsFolderKind;
-    AgentsFolderKind::of_file(&item.name) == AgentsFolderKind::Pictures
+    matches!(
+        item.ending().to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "tif" | "tiff" | "ico"
+    )
 }

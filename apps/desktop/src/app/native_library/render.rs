@@ -357,6 +357,8 @@ impl LibraryPage {
         };
         let grouped = GROUPS[self.picked_group()].1;
         let sorted = SORTS[self.picked_sort()].2;
+        let project = (self.asked.project.as_deref())
+            .map(|name| super::model::project_label(name).to_string());
         h_flex()
             .flex_shrink_0()
             .w_full()
@@ -373,7 +375,7 @@ impl LibraryPage {
                 cx,
             )))
             .child(which)
-            .child(self.trigger(p, Menu::Project, self.asked.project.clone(), cx))
+            .child(self.trigger(p, Menu::Project, project, cx))
             .child(self.trigger(p, Menu::Group, Some(tr(grouped).to_string()), cx))
             .child(self.trigger(p, Menu::Sort, Some(tr(sorted).to_string()), cx))
             .into_any_element()
@@ -487,7 +489,11 @@ impl LibraryPage {
             Menu::Project => (self.project_rows(cx).into_iter())
                 .map(|row| match row {
                     None => tr("All projects").to_string(),
-                    Some(at) => format!("{} ({})", self.projects[at].0, self.projects[at].1),
+                    Some(at) => format!(
+                        "{} ({})",
+                        super::model::project_label(&self.projects[at].0),
+                        self.projects[at].1
+                    ),
                 })
                 .collect(),
             Menu::Group => GROUPS.map(|(_, words)| tr(words).to_string()).to_vec(),
@@ -740,7 +746,9 @@ impl LibraryPage {
         match self.grouped_by {
             GroupBy::Day => day(key).into(),
             GroupBy::Kind => kind(key).0.into(),
-            GroupBy::Project | GroupBy::Nothing if key.is_empty() => tr("No project").into(),
+            GroupBy::Project | GroupBy::Nothing if super::model::is_no_project(key) => {
+                tr("No project").into()
+            }
             GroupBy::Project | GroupBy::Nothing => {
                 crate::app::screenshot_mode::masked_string(key.to_string()).into()
             }
