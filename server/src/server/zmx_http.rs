@@ -62,6 +62,7 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
     request_id: String,
     params: Map<String, Value>,
 ) -> RoutedResponse {
+    crate::session_chat_native_watch::before_start(state, &endpoint_path, &params);
     let db_result = if endpoint_path == "/api/createWorkspaceTerminal" {
         /*
         Concurrent Windows terminal clicks use independent gxserver SQLite

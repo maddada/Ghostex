@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::coordinators::ThreadTranscriptPath;
 use crate::domain::DomainRepository;
@@ -452,6 +452,48 @@ pub(crate) fn put_back(
     Ok(true)
 }
 
+/// BLOCKING. The one door to [`host_died`] for every way a chat is started again: both callers of the
+/// lifecycle endpoints that can wake a chat ask here first (`dispatch_zmx_lifecycle_http_blocking`,
+/// `accounts::endpoint::cycle`).
+///
+/// CDXC:SessionChat 2026-12-30 WHY: It was called where the queue and the self-heal wake a chat. The
+/// queue's sender also restarts one itself (send_heal.rs, a sleep and a wake): when that came first,
+/// the new host was up before anybody looked, and the held messages ended as Not sent after all.
+pub(crate) fn before_start(state: &AppState, endpoint_path: &str, params: &Map<String, Value>) {
+    let is = |key: &str| params.get(key) == Some(&Value::Bool(true));
+    let starts = matches!(
+        endpoint_path,
+        "/api/wakeSession" | "/api/startSessionProvider"
+    );
+    if !starts || is("asleep") {
+        return;
+    }
+    let Ok(chat) = crate::zmx::read_lifecycle_params(params) else {
+        return;
+    };
+    if !holds(&chat.project_id, &chat.session_id) {
+        return;
+    }
+    let session = open_gxserver_database(&state.paths).ok().and_then(|db| {
+        DomainRepository::new(&db, state.metadata.server_id.as_str())
+            .get_session(&chat.project_id, &chat.session_id)
+            .ok()
+            .flatten()
+    });
+    // A chat closed by now is not started again, so what it holds stays as it is.
+    let stays_closed =
+        |session: &Value| is("unlessClosed") && session["lifecycleState"] == "stopped";
+    if let Some(session) = session.filter(|session| !stays_closed(session)) {
+        host_died(state, &session);
+    }
+}
+
+fn holds(project_id: &str, session_id: &str) -> bool {
+    watched().lock().is_ok_and(|sends| {
+        (sends.iter()).any(|send| send.project_id == project_id && send.session_id == session_id)
+    })
+}
+
 /// BLOCKING. Before the agent of the chat `session` is started again: what its host took along when
 /// it died goes back into the queue, in front, and out by itself once the agent runs. A message
 /// waits in the host for as long as the agent works or compacts.
@@ -466,15 +508,14 @@ pub(crate) fn put_back(
 pub(crate) fn host_died(state: &AppState, session: &Value) {
     let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let (project_id, session_id) = (of("projectId"), of("sessionId"));
-    let holds = watched().lock().is_ok_and(|sends| {
-        (sends.iter()).any(|send| send.project_id == project_id && send.session_id == session_id)
-    });
-    if !holds {
+    if !holds(project_id, session_id) {
         return;
     }
     let Ok(zmx_name) = crate::zmx::provider_zmx_session_name(session) else {
         return;
     };
+    // A sleep stops the old host in the background.
+    crate::zmx::provider::wait_for_pending_teardown(&zmx_name);
     let back = bring_back(state, session, || {
         crate::acp::channel::live(project_id, session_id, "send").is_none()
             && crate::acp::host_lock::is_host_lock_held(&state.paths, &zmx_name).is_none()

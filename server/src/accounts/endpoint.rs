@@ -1598,6 +1598,7 @@ pub(crate) fn cycle(
         ),
     };
     let params = json!({"projectId":session["projectId"],"sessionId":session["sessionId"]});
+    crate::session_chat_native_watch::before_start(state, path, params.as_object().unwrap());
     crate::zmx::dispatch_zmx_lifecycle_endpoint(
         repository,
         path,

@@ -226,4 +226,23 @@ async fn what_a_dead_host_held_goes_out_again_first_and_in_order() {
     assert!(bring_back(&state, &stopped, || true));
     assert!(queue(&stopped).iter().all(|row| row.paused));
     assert_eq!(texts(&stopped), ["third"]);
+
+    // Every start asks by itself; a sleep and a chat that stays closed don't.
+    let other = chat();
+    follow(&other, &["fourth"]);
+    let start = |session: &Value, path: &str, unless_closed: bool| {
+        let params = json!({ "projectId": project_id, "sessionId": session["sessionId"],
+            "unlessClosed": unless_closed });
+        before_start(&state, path, params.as_object().unwrap());
+    };
+    start(&other, "/api/sleepSession", false);
+    let closed = json!({ "projectId": project_id, "sessionId": other["sessionId"],
+        "lifecycleState": "stopped" });
+    repository
+        .update_session_for_lifecycle(closed.as_object().unwrap())
+        .unwrap();
+    start(&other, "/api/wakeSession", true);
+    assert!(texts(&other).is_empty());
+    start(&other, "/api/wakeSession", false);
+    assert_eq!(texts(&other), ["fourth"]);
 }
