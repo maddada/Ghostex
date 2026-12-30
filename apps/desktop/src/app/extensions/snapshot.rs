@@ -90,7 +90,8 @@ impl GhostexGpuiApp {
         self.refresh_extensions_in_background(cx);
     }
 
-    /// gxserver said an extension was installed, updated, removed or switched on or off.
+    /// gxserver said an extension was installed, updated, removed or switched on or off, or the
+    /// server of a view has started.
     ///
     /// CDXC:Extensions 2026-12-30 WHY:
     /// Installing over an extension ends its server, and the next one has another address. The app only read the extensions again when something else in the window changed, so an open page of the extension stayed on the dead address until then, or for good when its server was running again by that time. A read that is under way may be from before the change, so another follows it.

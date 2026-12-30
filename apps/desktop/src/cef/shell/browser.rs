@@ -1192,6 +1192,11 @@ impl CefBrowser {
         extension_server_gone_for(self.identifier())
     }
 
+    /// Whether any extension's page lost its server in the last `time`.
+    pub fn extension_server_gone_within(time: std::time::Duration) -> bool {
+        extension_server_gone_within(time)
+    }
+
     /// Whether it shows Chromium's error page instead of the page.
     pub fn page_load_failed(&self) -> bool {
         page_load_failed(self.identifier())

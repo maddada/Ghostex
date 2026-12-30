@@ -415,6 +415,10 @@ impl CefBrowser {
         None
     }
 
+    pub fn extension_server_gone_within(_time: std::time::Duration) -> bool {
+        false
+    }
+
     pub fn page_load_failed(&self) -> bool {
         false
     }
