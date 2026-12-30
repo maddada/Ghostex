@@ -493,7 +493,11 @@ pub(super) fn supervise(
             }
             ThreadState::Finished | ThreadState::Sleeping if thread.observed_working => {
                 let since = *memory.not_working_since.entry(key.clone()).or_insert(now);
-                (now - since >= FINISH_STABILITY_MS).then_some(ReportKind::Finished {
+                // Ghostex is still trying to get past a refused request: one report once that
+                // worked or it stopped (accounts/refused_request.rs).
+                (now - since >= FINISH_STABILITY_MS
+                    && !crate::accounts::refused_request::recovery_pending(&session))
+                .then_some(ReportKind::Finished {
                     cut_off: state_now == ThreadState::Sleeping && turn_open,
                 })
             }

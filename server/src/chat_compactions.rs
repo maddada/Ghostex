@@ -49,9 +49,11 @@ pub(crate) const WORKER: &str = "worker";
 pub(crate) const RESTART: &str = "restart";
 pub(crate) const LIMIT: &str = "limit";
 pub(crate) const AUTOPILOT: &str = "autopilot";
+/// The agent refused to go on with a full chat (accounts/refused_request.rs).
+pub(crate) const FULL_CHAT: &str = "fullChat";
 
 /// Every cause a send may name.
-const CAUSES: [&str; 10] = [
+const CAUSES: [&str; 11] = [
     IDLE_CLAUDE,
     "idle:antigravity",
     "idle:opencode",
@@ -61,6 +63,7 @@ const CAUSES: [&str; 10] = [
     RESTART,
     LIMIT,
     AUTOPILOT,
+    FULL_CHAT,
     rows::BEFORE_SENDING,
 ];
 
