@@ -29,6 +29,8 @@ pub struct ThreadLive {
     pub unfinished: Option<(IdleWaitReason, i64)>,
     /// What an idle thread told its coordinator it waits for (worker_words.rs).
     pub waits_for: Option<String>,
+    /// It rests while its Claude cloud subworkers work (claude_cloud/subworker.rs).
+    pub on_cloud: bool,
 }
 
 fn live() -> &'static Mutex<HashMap<SessionKey, ThreadLive>> {
