@@ -235,6 +235,7 @@ pub(super) fn test_health(build_identity: &str) -> ServerHealthResponse {
         tools: vec![],
         launch_context: None,
         open_files: None,
+        blocking_pool_full_ms: None,
     }
 }
 

@@ -189,6 +189,10 @@ pub struct ServerHealthResponse {
     /// Unix only: the daemon's open-file soft limit and how many descriptors it holds now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_files: Option<OpenFilesReport>,
+    /// Set while no thread is free for blocking work, so chats can't be read or sent: for how many
+    /// milliseconds (`server/stall_watch.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking_pool_full_ms: Option<u64>,
 }
 
 /// CDXC:ServerDaemon 2026-11-05 WHY:

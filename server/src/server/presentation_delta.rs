@@ -1068,6 +1068,15 @@ pub(crate) async fn run_zmx_title_observer(
         let Some(stdout) = child.stdout.take() else {
             return;
         };
+        // One watcher per open terminal, idle nearly all the time: none may hold a thread.
+        let stdout = match crate::platform::child_output::without_thread(stdout) {
+            Ok(stdout) => stdout,
+            Err(_) => {
+                failure_count += 1;
+                delay_zmx_title_observer_retry(failure_count).await;
+                continue;
+            }
+        };
         /*
         watch-title spawns successfully even when the zmx session no longer
         exists, then exits immediately with no output. A spawn therefore does
