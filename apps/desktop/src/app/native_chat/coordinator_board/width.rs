@@ -1,0 +1,204 @@
+//! The docked Work panel's width: a drag of its left edge sets it, a double-click on that edge puts
+//! it back, and it is remembered for every chat and the next start.
+//!
+//! CDXC:Coordinators 2026-12-30 DECISION:
+//! The user asked for the Work panel to be resizable by dragging its edge, and for the last width they set to come back whenever Work is opened again, also after a restart. One width for every chat, saved with the sidebar's own width in this computer's settings file (`workPanelWidth`). A pane too narrow for it shows less without changing what is remembered.
+
+use super::*;
+use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+use std::cell::Cell;
+
+/// The narrowest the panel gets (unscaled): its top row and an Inbox row still read.
+const MIN_WIDTH: f32 = 300.0;
+/// The chat keeps at least this much (unscaled) beside a panel dragged wider, as beside Gx Air's
+/// panel (session_details/air.rs).
+const CHAT_KEEPS: f32 = 420.0;
+/// The part of the panel's left edge that takes the drag, unscaled.
+const EDGE: f32 = 8.0;
+
+thread_local! {
+    /// The remembered width (unscaled) for every chat's panel; the outer `None` is not read yet.
+    static REMEMBERED: Cell<Option<Option<f32>>> = const { Cell::new(None) };
+}
+
+#[cfg(not(ghostex_web))]
+const WIDTH_SETTING: &str = "workPanelWidth";
+
+#[cfg(not(ghostex_web))]
+fn read() -> Option<f32> {
+    crate::app::helpers::native_chrome_width(WIDTH_SETTING)
+        .filter(|width| width.is_finite() && *width > 0.0)
+}
+
+/// The page keeps no settings file: the width lasts while the page is open.
+#[cfg(ghostex_web)]
+fn read() -> Option<f32> {
+    None
+}
+
+fn remembered() -> Option<f32> {
+    REMEMBERED.get().unwrap_or_else(|| {
+        let width = read();
+        REMEMBERED.set(Some(width));
+        width
+    })
+}
+
+fn remember(width: f32) {
+    let width = width.round();
+    REMEMBERED.set(Some(Some(width)));
+    #[cfg(not(ghostex_web))]
+    if let Some(number) = serde_json::Number::from_f64(f64::from(width)) {
+        crate::app::helpers::write_native_chrome_number_setting(WIDTH_SETTING, number);
+    }
+}
+
+/// What a pane `pane` wide shows of a panel that wants `wanted` (unscaled, both).
+fn shown(wanted: f32, pane: f32) -> f32 {
+    let most = (pane - CHAT_KEEPS).max(MIN_WIDTH);
+    wanted.clamp(MIN_WIDTH, most)
+}
+
+/// A drag of the panel's edge.
+#[derive(Clone, Copy)]
+pub(crate) struct WidthDrag {
+    /// Where the pointer went down, and the panel's width then (unscaled).
+    from: gpui::Pixels,
+    before: f32,
+    width: f32,
+}
+
+impl NativeChatView {
+    /// The docked column's width this frame, unscaled.
+    pub(in crate::app::native_chat) fn board_width(&self) -> f32 {
+        if self.board.width > 0.0 {
+            self.board.width
+        } else {
+            BOARD_WIDTH
+        }
+    }
+
+    /// Decides this frame's width; called before anything measures the transcript's.
+    pub(super) fn sync_board_width(&mut self, p: &ChatAppearance) {
+        let wanted = match self.board.width_drag {
+            Some(drag) => {
+                // The edge is under the pointer already: no slide towards it.
+                self.board.motion.reset();
+                drag.width
+            }
+            None => remembered().unwrap_or(BOARD_WIDTH),
+        };
+        let pane = self.session_details_pane_bounds().get().size.width.as_f32() / p.scale;
+        self.board.width = if pane > 0.0 {
+            shown(wanted, pane)
+        } else {
+            wanted
+        };
+    }
+
+    fn end_width_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(drag) = self.board.width_drag.take() else {
+            return;
+        };
+        if (self.board_width() - drag.before).abs() >= 1.0 {
+            remember(self.board_width());
+        }
+        cx.notify();
+    }
+
+    /// The panel's left edge: a drag resizes it, and a line shows while the pointer is on it.
+    pub(super) fn board_width_edge(
+        &self,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let dragging = self.board.width_drag;
+        let line = p.foreground.opacity(0.2);
+        let chat = cx.weak_entity();
+        div()
+            .id("chat-work-panel-edge")
+            .group("chat-work-panel-edge")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-2.0 * s))
+            .w(px(EDGE * s))
+            .cursor_col_resize()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(1.0 * s))
+                    .w(px(2.0 * s))
+                    .when(dragging.is_some(), |edge| edge.bg(line))
+                    .group_hover("chat-work-panel-edge", move |edge| edge.bg(line)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    let width = this.board_width();
+                    if event.click_count >= 2 {
+                        this.board.width_drag = None;
+                        this.board.motion.reset();
+                        remember(BOARD_WIDTH);
+                    } else {
+                        this.board.width_drag = Some(WidthDrag {
+                            from: event.position.x,
+                            before: width,
+                            width,
+                        });
+                    }
+                    cx.notify();
+                }),
+            )
+            // The pointer leaves the edge while it is dragged, so the moves are the window's.
+            .children(dragging.map(|_| {
+                let done = chat.clone();
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if !phase.capture() {
+                                return;
+                            }
+                            let _ = chat.update(cx, |chat, cx| {
+                                if !event.dragging() {
+                                    chat.end_width_drag(cx);
+                                } else if let Some(drag) = chat.board.width_drag.as_mut() {
+                                    let moved = (drag.from - event.position.x).as_f32() / s;
+                                    drag.width = drag.before + moved;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase.capture() {
+                                let _ = done.update(cx, |chat, cx| chat.end_width_drag(cx));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0()
+            }))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_narrow_pane_shows_less_of_the_remembered_width() {
+        assert_eq!(shown(560.0, 1400.0), 560.0);
+        assert_eq!(shown(560.0, 900.0), 480.0);
+        assert_eq!(shown(120.0, 1400.0), MIN_WIDTH);
+        // Never wider than the chat can spare, and never a clamp whose ends cross.
+        assert_eq!(shown(560.0, 500.0), MIN_WIDTH);
+    }
+}

@@ -53,7 +53,9 @@ const GROUP_BLINK_FOR: std::time::Duration = std::time::Duration::from_millis(18
 /// `coordinator_board_menu_body`), so the outline lands within it, never clipped. Its top and
 /// bottom are the group's own edges: the groups above and below start right there, so going past
 /// them would draw over their headers.
-const GROUP_BLINK_ROOM: f32 = 10.0;
+pub(super) const GROUP_BLINK_ROOM: f32 = 10.0;
+/// The same for an Inbox section in the docked panel, whose rows keep 8 pt inside their own edges.
+const SECTION_BLINK_ROOM: f32 = 2.0;
 
 /// The outline's opacity at the top of each blink: a soft line, not a full white one.
 const GROUP_BLINK_PEAK: f32 = 0.4;
@@ -62,10 +64,11 @@ const GROUP_BLINK_PEAK: f32 = 0.4;
 /// on its top and bottom edges (absolute, so the group's own padding, margin, fill and border stay
 /// as they are), white in dark mode and near black in light mode, two smooth fades in and out over
 /// [`GROUP_BLINK_FOR`], then gone. Keyed by the jump's `seq`, so a second click on the same pill
-/// plays it again.
+/// plays it again. `room` is [`GROUP_BLINK_ROOM`] for a group.
 pub(super) fn group_blink_outline(
     id: &str,
     seq: u64,
+    room: f32,
     p: &ChatAppearance,
     s: f32,
 ) -> impl IntoElement {
@@ -75,7 +78,7 @@ pub(super) fn group_blink_outline(
     } else {
         gpui::hsla(0.0, 0.0, 1.0, 1.0)
     };
-    let room = px(-GROUP_BLINK_ROOM * s);
+    let room = px(-room * s);
     div()
         .absolute()
         .top_0()
@@ -97,7 +100,83 @@ pub(super) fn group_blink_outline(
         )
 }
 
+/// The Inbox section that lists what `group` holds (gx-chat-core `work_panel::in_inbox`).
+fn inbox_section_of(group: &str) -> Option<&'static str> {
+    match group {
+        "needs" | "blocked" => Some("pings"),
+        "moving" => Some("beingBuilt"),
+        _ => None,
+    }
+}
+
 impl NativeChatView {
+    /// A jump to a group, or to a card in one, that the docked panel leaves to its Inbox points at
+    /// that Inbox section instead, unfolded.
+    fn focus_inbox_section(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.snapshot.clone();
+        let Some(focus) = self.board.focus.as_mut() else {
+            return;
+        };
+        let groups = board_rows(&snapshot["coordinatorBoard"], "groups");
+        let covered = groups.iter().find(|group| {
+            group["inInbox"] == true
+                && match &focus.group {
+                    Some(id) => group["id"] == id.as_str(),
+                    None => (board_rows(group, "columnRows").iter())
+                        .any(|row| row["key"] == focus.key.as_str()),
+                }
+        });
+        let Some(group) = covered.map(|group| text(group, "id")) else {
+            return;
+        };
+        let section = inbox_section_of(&group);
+        focus.group = Some(group);
+        let dock = &snapshot["workDock"];
+        let (name, open) = match section {
+            Some("pings") => ("pings", dock["pings"]["folded"] != true),
+            Some(name) => (name, dock["beingBuilt"]["open"] == true),
+            None => return,
+        };
+        if !self.effective_dock_section_open(name, open) {
+            self.press_dock_section(name, false, cx);
+        }
+    }
+
+    /// An Inbox section of the docked panel, scrolled to and outlined while a jump points at it.
+    pub(in crate::app::native_chat) fn inbox_section_shown(
+        &self,
+        name: &str,
+        section: AnyElement,
+        p: &ChatAppearance,
+    ) -> AnyElement {
+        let focus = (self.board.focus.as_ref())
+            .filter(|_| self.board.drawing_panel.get())
+            .filter(|focus| focus.group.as_deref().and_then(inbox_section_of) == Some(name));
+        let Some(focus) = focus else {
+            return section;
+        };
+        let s = p.scale;
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(scroll_into_view(
+                self.board.scroll.clone(),
+                focus.tries.clone(),
+                0.0,
+                s,
+            ))
+            .child(section)
+            .child(group_blink_outline(
+                name,
+                focus.seq,
+                SECTION_BLINK_ROOM,
+                p,
+                s,
+            ))
+            .into_any_element()
+    }
+
     /// A new board pill click in `snapshot` (its board's `focus.seq` moved since `before`): the
     /// board opens at that card. A chat seen for the first time leaves an older click alone.
     pub(in crate::app::native_chat) fn adopt_board_focus(
@@ -180,6 +259,7 @@ impl NativeChatView {
         } else if self.board_fits(p) {
             self.board.open = true;
             self.work_panel_takes_the_spot(cx);
+            self.focus_inbox_section(cx);
         } else if !self.chat_menu_is_open(BOARD_TRIGGER) {
             // Under the header's Work button, as that button opens it (or the pane's corner).
             let anchor = self.work_card_anchor();

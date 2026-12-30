@@ -2193,9 +2193,10 @@ impl NativeChatView {
                     || drawn["secretRequests"] != self.snapshot["secretRequests"]));
         if board_changed {
             self.note_work_button(cx);
-            if self.board.docked {
-                gpui::App::notify(cx, self.board_dock_host.entity_id());
-            }
+        }
+        // The docked panel lists the Inbox too.
+        if (board_changed || dock_changed) && self.board.docked {
+            gpui::App::notify(cx, self.board_dock_host.entity_id());
         }
         if saw_drained
             && (dock_changed || self.snapshot["workDock"].is_object())

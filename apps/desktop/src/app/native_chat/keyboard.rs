@@ -998,13 +998,12 @@ impl NativeChatView {
         }
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
         let rows = self.inbox_rows_shown();
-        let dock = &self.snapshot["workDock"];
         if rows.is_empty() {
             self.board.inbox_focus = None;
             cx.notify();
             return false;
         }
-        let limit = super::work_cards::dock_limit(dock);
+        let limit = self.inbox_ping_limit();
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -1046,8 +1045,7 @@ impl NativeChatView {
         };
         // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
         let rows = self.inbox_rows_shown();
-        let dock = &self.snapshot["workDock"];
-        let limit = super::work_cards::dock_limit(dock);
+        let limit = self.inbox_ping_limit();
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()
         } else {
@@ -1058,12 +1056,12 @@ impl NativeChatView {
         }
         let index = current.min(visible_count - 1);
         if action_id == "inboxNextItem" {
-            self.board.inbox_focus = Some((index + 1) % visible_count);
+            self.set_inbox_focus((index + 1) % visible_count);
             cx.notify();
             return true;
         }
         if action_id == "inboxPreviousItem" {
-            self.board.inbox_focus = Some((index + visible_count - 1) % visible_count);
+            self.set_inbox_focus((index + visible_count - 1) % visible_count);
             cx.notify();
             return true;
         }
@@ -1107,9 +1105,14 @@ impl NativeChatView {
             let snooze =
                 super::option_menu::snooze_rows(&row["snooze"], Some("modals/settings/moon.svg"));
             if !snooze.is_empty() {
-                let y = self.board.dock_top.get().unwrap_or(gpui::px(240.0));
-                let x = gpui::px(360.0);
-                self.show_dock_row_menu(snooze, gpui::point(x, y), window, cx);
+                let at = if self.inbox_in_panel() {
+                    let panel = self.board.panel_bounds.get().origin;
+                    gpui::point(panel.x + gpui::px(40.0), panel.y + gpui::px(80.0))
+                } else {
+                    let y = self.board.dock_top.get().unwrap_or(gpui::px(240.0));
+                    gpui::point(gpui::px(360.0), y)
+                };
+                self.show_dock_row_menu(snooze, at, window, cx);
             }
             return true;
         }

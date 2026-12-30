@@ -76,17 +76,8 @@ impl NativeChatView {
     /// the button that opens the work items list, and the chevron; a click anywhere on it collapses
     /// the dock to that one bar or opens it again. With no rows (work still in progress, nothing to
     /// answer) the bar stays as one quiet line with no chevron. Nothing while a long message is
-    /// typed. While the Work panel is docked beside the chat only what it never lists stays here.
-    ///
-    /// CDXC:Coordinators 2026-12-09 DECISION:
-    /// User, on "Docked Work panel: it hides Inbox-only sections like Snoozed, Recent and Catch up.
-    /// Show the Inbox alongside it?": "Do it". Docked beside the chat, the Work panel no longer
-    /// hides the whole Inbox: Catch up, the to-dos, forms and pages under Pings, Statuses, the
-    /// coming Live pages, Snoozed and Recent stay on the chat box, while the work items' asks and
-    /// blocked rows (gx-chat-core `work_panel::lists_inbox_row`), the running tasks, finished work items
-    /// and the bar's counts (the panel's Needs you, Blocked, In progress and Finished today) are
-    /// left to the panel so nothing shows twice. An approval the agent waits on still brings the
-    /// whole Inbox back. With nothing of its own left the Inbox goes.
+    /// typed. While the Work panel is docked beside the chat the Inbox is in that panel, and only
+    /// the bar stays here (panel_inbox.rs, with the user's decision).
     ///
     /// CDXC:Coordinators 2026-11-10 DECISION:
     /// User, picking on the dock header page: layout "A. Header on the dock, pills row stays
@@ -98,9 +89,10 @@ impl NativeChatView {
     /// the desktop's pills row (pills_strip.rs). The phone keeps its own dock and pills.
     /// Which card the approval row in the dock stands for (`"notice"` or `"prompt"`, gx-chat-core
     /// `approvalInDock`), or "" when the card itself is drawn: also while the chat box is
-    /// maximized, which draws no dock, so an approval is never waiting without being drawn.
+    /// maximized, which draws no dock, so an approval is never waiting without being drawn, and
+    /// while the Inbox is in the docked Work panel, whose list may be scrolled or folded over it.
     pub(in crate::app::native_chat) fn approval_in_dock(&self) -> String {
-        if self.maximized_window.is_some() {
+        if self.maximized_window.is_some() || self.inbox_in_panel() {
             String::new()
         } else {
             text(&self.snapshot, "approvalInDock")
@@ -134,16 +126,9 @@ impl NativeChatView {
             self.board.dock_peeked = false;
         }
         self.board.dock_folded_for_room = folded_for_room;
-        let beside_panel = lists.beside_panel;
-        let has_dock_content = lists.any_ping
-            || !lists.statuses.is_empty()
-            || !lists.snoozed.is_empty()
-            || !lists.recent.is_empty()
-            || lists.being_built.is_object()
-            || dock["catchUp"].is_object();
-        // Beside the docked Work panel a dock with nothing of its own left goes away: its bar's
-        // counts are the panel's.
-        if !has_dock_content && (!board.is_object() || beside_panel) {
+        let in_panel = self.inbox_in_panel();
+        let has_dock_content = lists.any() || dock["catchUp"].is_object();
+        if !has_dock_content && !board.is_object() {
             self.board.inbox_hold = None;
             return None;
         }
@@ -158,9 +143,13 @@ impl NativeChatView {
         // row that was not there when it collapsed arrives. While an error banner sits above the
         // dock or a long text sits under it, fold to the header row until that is over or the user
         // expands it manually.
-        let collapsible = has_dock_content;
+        // While the docked Work panel has it, the bar stays shut, and its click brings it back here.
+        let collapsible = has_dock_content || in_panel;
         let hidden_in_core = self.effective_dock_hidden();
-        let open = collapsible && !hidden_in_core && (!folded_for_room || self.board.dock_peeked);
+        let open = collapsible
+            && !in_panel
+            && !hidden_in_core
+            && (!folded_for_room || self.board.dock_peeked);
         // Collapsing or opening, the rows ease their height and fade as the chat's other folds do
         // (disclosure_motion.rs, its timing and the reduced motion setting), the chevron turning
         // with them; the bar and the chat box under the dock follow its height.
@@ -203,21 +192,19 @@ impl NativeChatView {
             .bg(p.composer_background)
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s))
-            .when_some(self.board.inbox_focus_handle.as_ref(), |surface, handle| {
-                surface.track_focus(handle)
-            })
+            .when_some(
+                (self.board.inbox_focus_handle.as_ref()).filter(|_| !in_panel),
+                |surface, handle| surface.track_focus(handle),
+            )
             .child(header);
-        if !open && motion.is_none() {
+        if !open && motion.is_none() && !in_panel {
             // No list under the pointer: nothing to hold (inbox_hold.rs).
             self.board.inbox_hold = None;
         }
         if open || motion.is_some() {
             // While the pointer is over the list its rows hold their places, and the ones that
             // arrive wait behind the "N new" pill (inbox_hold.rs).
-            let rows = &lists.pings;
             let limit = dock_limit(dock);
-            let hidden = rows.len().saturating_sub(limit);
-            let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
             let most = (DOCK_MAX_HEIGHT * s).min(window_height * DOCK_WINDOW_SHARE);
             let queued = self.inbox_queue_growth();
             let kept = self.kept_inbox_height();
@@ -242,156 +229,7 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .p(px(DOCK_LIST_PAD * s));
-            let mut list = div().w_full().min_w_0().flex_shrink_0().flex().flex_col();
-            let pings = &lists.pings_head;
-            let pings_open = self.effective_dock_section_open("pings", pings["folded"] != true);
-            let (pings_motion, pings_turn) = if pings.is_object() {
-                self.dock_fold(super::inbox_pings::PINGS_MOTION, pings_open, cx)
-            } else {
-                (None, 0.0)
-            };
-            let pings_header = pings
-                .is_object()
-                .then(|| self.work_dock_pings_header(pings, pings_open, pings_turn, p, cx));
-            let pings_shown = !pings.is_object() || pings_open || pings_motion.is_some();
-            let mut pings_body = div().w_full().min_w_0().flex().flex_col();
-            let ping =
-                |chat: &Self, row: &Value, idx, p: &ChatAppearance, cx: &mut Context<Self>| {
-                    chat.dock_row_at(row, chat.board.inbox_focus == Some(idx), p, cx)
-                };
-            // Folded and still, the rows are not built at all.
-            if pings_shown && !rows.is_empty() {
-                let first = 0..limit.min(rows.len());
-                pings_body = pings_body.child(self.dock_lines(rows, first, p, cx, ping));
-            }
-            // The rows past the first `limit` open and shut under "Show N more" (`dock_fold`).
-            let (all_motion, _) = if hidden > 0 {
-                self.dock_fold(DOCK_ALL_MOTION, all, cx)
-            } else {
-                (None, 0.0)
-            };
-            if pings_shown && hidden > 0 && (all || all_motion.is_some()) {
-                let more = self.dock_lines(rows, limit..rows.len(), p, cx, ping);
-                pings_body = pings_body.child(self.disclosure_body_motion(
-                    DOCK_ALL_MOTION,
-                    all_motion,
-                    0.0,
-                    more,
-                ));
-            }
-            // Clear Inbox lives in the header's ⋯ menu (`work_dock_header_menu`), and its Undo, like
-            // a row's Seen or Dismiss, is a toast (`sync_inbox_undo_toast`).
-            if pings_shown && hidden > 0 {
-                pings_body = pings_body.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0 * s))
-                        .px(px(DOCK_ROW_PAD_X * s))
-                        .pt(px(4.0 * s))
-                        .pb(px(5.0 * s))
-                        .child(
-                            div()
-                                .id("work-dock-more")
-                                .role(gpui::Role::Button)
-                                .pl(px(23.0 * s))
-                                .text_color(p.muted)
-                                .chat_cursor_pointer()
-                                .hover(|style| style.text_color(p.foreground))
-                                .aria_expanded(all)
-                                .child(if all {
-                                    "Show fewer".to_string()
-                                } else {
-                                    lists.more_label.clone()
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.free_inbox_height();
-                                    if !this.expanded.remove(DOCK_ALL_ROWS) {
-                                        this.expanded.insert(DOCK_ALL_ROWS.to_string());
-                                    }
-                                    this.notify_composer(cx);
-                                })),
-                        ),
-                );
-            }
-            // CDXC:Coordinators 2026-11-24 DECISION:
-            // User: combine Handled and Done into one Recent drawer ordered after Snoozed,
-            // newest first, with the same row left inset for all drawers. Since 2026-11-25 it has no
-            // Archive all: it clears itself (gx-chat-core work_cards/dock.rs, Q4915).
-            // CDXC:Coordinators 2026-11-25 DECISION: User, of the Snoozed and Recent groups: "i
-            // wish there was a way to tell that the items under snoozed and recent are part of
-            // that group? i wanna still keep the alignment between all tho". They picked Q4969 C
-            // and D: a hairline across the drawer above each group header (when something sits
-            // above it) with the header as a small label, and the group's rows a step
-            // quieter (`DockRowLook::quiet`). Icons and titles keep the pings' columns.
-            // Then, of the lines: "let's please not show the lines when it's collapsed, show only
-            // when expanded". A group's line shows only while that group is open.
-            // CDXC:Coordinators 2026-11-26 DECISION: User, of the space between the Snoozed and
-            // Recent headers: "the gap here between snoozed recent is too big pls fix make it like
-            // the gap between other items". The line takes no room (drawn over the header's top
-            // edge, `dock_group_line`), and a header is as tall as a row, so the headers and rows
-            // sit as close as the pings do and opening a group still never moves a header.
-            // A group's line stays while its fold is still closing (`dock_fold`).
-            // CDXC:Coordinators 2026-12-12 DECISION: User, pointing between an open Finished
-            // list's "16 more" and the folded In progress header: "please show a line here". A
-            // header also draws the line when the group just above it is open, closing that
-            // group off; two folded headers in a row still have none.
-            let pings_body = pings_shown.then(|| {
-                if pings.is_object() {
-                    self.disclosure_body_motion(
-                        super::inbox_pings::PINGS_MOTION,
-                        pings_motion,
-                        0.0,
-                        pings_body.into_any_element(),
-                    )
-                } else {
-                    pings_body.into_any_element()
-                }
-            });
-            match (pings_header, pings_body) {
-                (Some(header), body) => {
-                    let mut parts = vec![header.into_any_element()];
-                    parts.extend(body);
-                    list = list.child(self.dock_sticky(parts, p));
-                }
-                (None, body) => list = list.children(body),
-            }
-            // Nothing left to answer or read: one All caught up line where the pings were
-            // (gx-chat-core `inbox_fold::caught_up`, Q1941 A).
-            let caught_up =
-                rows.is_empty() && lists.statuses.is_empty() && dock["caughtUp"].is_object();
-            if caught_up {
-                list = list.child(self.work_dock_caught_up(&dock["caughtUp"], p));
-            }
-            // The Pings header sits above the sections under it even while folded.
-            let rows_above = caught_up
-                || pings.is_object()
-                || rows.len().min(if all { rows.len() } else { limit }) > 0;
-            // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
-            // Whether the group just above is open (or folding), so the next header draws the
-            // hairline that closes it off (`dock_group_line`).
-            let mut open_above = false;
-            let mut above = rows_above;
-            for section in &lists.statuses {
-                let parts = self.work_dock_statuses(section, above, &mut open_above, p, cx);
-                list = list.child(self.dock_sticky(parts, p));
-                above = true;
-            }
-            if lists.being_built.is_object() {
-                let parts = self.work_dock_being_built(&lists, above, &mut open_above, p, cx);
-                list = list.child(self.dock_sticky(parts, p));
-                above = true;
-            }
-            if !lists.snoozed.is_empty() {
-                let parts = self.work_dock_snoozed(&lists.snoozed, above, &mut open_above, p, cx);
-                list = list.child(self.dock_sticky(parts, p));
-                above = true;
-            }
-            if !lists.recent.is_empty() {
-                let parts = self.work_dock_recent(&lists.recent, above, &mut open_above, p, cx);
-                list = list.child(self.dock_sticky(parts, p));
-            }
+            let mut list = self.inbox_sections(&lists, limit, p, cx);
             list = list.child(self.board.dock_opened.content_end(&self.board.dock_scroll));
             // What is kept is the height of what the list holds, so a low pane still cuts it.
             let kept = kept.map(|height| height.min(list_height) - 2.0 * DOCK_LIST_PAD * s);
@@ -471,6 +309,191 @@ impl NativeChatView {
         )
     }
 
+    /// Every section of the open Inbox, from the pings to Recent, for the list that scrolls them:
+    /// the one on the chat box, or the docked Work panel's (panel_inbox.rs). The pings past the
+    /// first `limit` wait under "Show N more".
+    pub(super) fn inbox_sections(
+        &mut self,
+        lists: &Rc<DockLists>,
+        limit: usize,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut list = div().w_full().min_w_0().flex_shrink_0().flex().flex_col();
+        let snapshot = self.snapshot.clone();
+        let dock = &snapshot["workDock"];
+        let s = p.scale;
+        let rows = &lists.pings;
+        let hidden = rows.len().saturating_sub(limit);
+        let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
+        let pings = &lists.pings_head;
+        let pings_open = self.effective_dock_section_open("pings", pings["folded"] != true);
+        let (pings_motion, pings_turn) = if pings.is_object() {
+            self.dock_fold(super::inbox_pings::PINGS_MOTION, pings_open, cx)
+        } else {
+            (None, 0.0)
+        };
+        let pings_header = pings
+            .is_object()
+            .then(|| self.work_dock_pings_header(pings, pings_open, pings_turn, p, cx));
+        let pings_shown = !pings.is_object() || pings_open || pings_motion.is_some();
+        let mut pings_body = div().w_full().min_w_0().flex().flex_col();
+        let ping = |chat: &Self, row: &Value, idx, p: &ChatAppearance, cx: &mut Context<Self>| {
+            let keyed = chat.board.inbox_focus == Some(idx);
+            let row = chat.dock_row_at(row, keyed, p, cx);
+            if !keyed {
+                return row;
+            }
+            // The section's header sticks to the list's top over it.
+            div()
+                .relative()
+                .child(row)
+                .child(super::coordinator_board::scroll_into_view(
+                    chat.inbox_scroll_drawn(),
+                    chat.board.inbox_focus_tries.clone(),
+                    DOCK_BAR_HEIGHT,
+                    p.scale,
+                ))
+                .into_any_element()
+        };
+        // Folded and still, the rows are not built at all.
+        if pings_shown && !rows.is_empty() {
+            let first = 0..limit.min(rows.len());
+            pings_body = pings_body.child(self.dock_lines(rows, first, p, cx, ping));
+        }
+        // The rows past the first `limit` open and shut under "Show N more" (`dock_fold`).
+        let (all_motion, _) = if hidden > 0 {
+            self.dock_fold(DOCK_ALL_MOTION, all, cx)
+        } else {
+            (None, 0.0)
+        };
+        if pings_shown && hidden > 0 && (all || all_motion.is_some()) {
+            let more = self.dock_lines(rows, limit..rows.len(), p, cx, ping);
+            pings_body = pings_body.child(self.disclosure_body_motion(
+                DOCK_ALL_MOTION,
+                all_motion,
+                0.0,
+                more,
+            ));
+        }
+        // Clear Inbox lives in the header's ⋯ menu (`work_dock_header_menu`), and its Undo, like
+        // a row's Seen or Dismiss, is a toast (`sync_inbox_undo_toast`).
+        if pings_shown && hidden > 0 {
+            pings_body = pings_body.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0 * s))
+                    .px(px(DOCK_ROW_PAD_X * s))
+                    .pt(px(4.0 * s))
+                    .pb(px(5.0 * s))
+                    .child(
+                        div()
+                            .id("work-dock-more")
+                            .role(gpui::Role::Button)
+                            .pl(px(23.0 * s))
+                            .text_color(p.muted)
+                            .chat_cursor_pointer()
+                            .hover(|style| style.text_color(p.foreground))
+                            .aria_expanded(all)
+                            .child(if all {
+                                "Show fewer".to_string()
+                            } else {
+                                lists.more_label.clone()
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.free_inbox_height();
+                                if !this.expanded.remove(DOCK_ALL_ROWS) {
+                                    this.expanded.insert(DOCK_ALL_ROWS.to_string());
+                                }
+                                this.notify_inbox(cx);
+                            })),
+                    ),
+            );
+        }
+        // CDXC:Coordinators 2026-11-24 DECISION:
+        // User: combine Handled and Done into one Recent drawer ordered after Snoozed,
+        // newest first, with the same row left inset for all drawers. Since 2026-11-25 it has no
+        // Archive all: it clears itself (gx-chat-core work_cards/dock.rs, Q4915).
+        // CDXC:Coordinators 2026-11-25 DECISION: User, of the Snoozed and Recent groups: "i
+        // wish there was a way to tell that the items under snoozed and recent are part of
+        // that group? i wanna still keep the alignment between all tho". They picked Q4969 C
+        // and D: a hairline across the drawer above each group header (when something sits
+        // above it) with the header as a small label, and the group's rows a step
+        // quieter (`DockRowLook::quiet`). Icons and titles keep the pings' columns.
+        // Then, of the lines: "let's please not show the lines when it's collapsed, show only
+        // when expanded". A group's line shows only while that group is open.
+        // CDXC:Coordinators 2026-11-26 DECISION: User, of the space between the Snoozed and
+        // Recent headers: "the gap here between snoozed recent is too big pls fix make it like
+        // the gap between other items". The line takes no room (drawn over the header's top
+        // edge, `dock_group_line`), and a header is as tall as a row, so the headers and rows
+        // sit as close as the pings do and opening a group still never moves a header.
+        // A group's line stays while its fold is still closing (`dock_fold`).
+        // CDXC:Coordinators 2026-12-12 DECISION: User, pointing between an open Finished
+        // list's "16 more" and the folded In progress header: "please show a line here". A
+        // header also draws the line when the group just above it is open, closing that
+        // group off; two folded headers in a row still have none.
+        let pings_body = pings_shown.then(|| {
+            if pings.is_object() {
+                self.disclosure_body_motion(
+                    super::inbox_pings::PINGS_MOTION,
+                    pings_motion,
+                    0.0,
+                    pings_body.into_any_element(),
+                )
+            } else {
+                pings_body.into_any_element()
+            }
+        });
+        match (pings_header, pings_body) {
+            (Some(header), body) => {
+                let mut parts = vec![header.into_any_element()];
+                parts.extend(body);
+                let section = self.dock_sticky(parts, p);
+                list = list.child(self.inbox_section_shown("pings", section, p));
+            }
+            (None, body) => list = list.children(body),
+        }
+        // Nothing left to answer or read: one All caught up line where the pings were
+        // (gx-chat-core `inbox_fold::caught_up`, Q1941 A).
+        let caught_up =
+            rows.is_empty() && lists.statuses.is_empty() && dock["caughtUp"].is_object();
+        if caught_up {
+            list = list.child(self.work_dock_caught_up(&dock["caughtUp"], p));
+        }
+        // The Pings header sits above the sections under it even while folded.
+        let rows_above = caught_up
+            || pings.is_object()
+            || rows.len().min(if all { rows.len() } else { limit }) > 0;
+        // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
+        // Whether the group just above is open (or folding), so the next header draws the
+        // hairline that closes it off (`dock_group_line`).
+        let mut open_above = false;
+        let mut above = rows_above;
+        for section in &lists.statuses {
+            let parts = self.work_dock_statuses(section, above, &mut open_above, p, cx);
+            list = list.child(self.dock_sticky(parts, p));
+            above = true;
+        }
+        if lists.being_built.is_object() {
+            let parts = self.work_dock_being_built(lists, above, &mut open_above, p, cx);
+            let section = self.dock_sticky(parts, p);
+            list = list.child(self.inbox_section_shown("beingBuilt", section, p));
+            above = true;
+        }
+        if !lists.snoozed.is_empty() {
+            let parts = self.work_dock_snoozed(&lists.snoozed, above, &mut open_above, p, cx);
+            list = list.child(self.dock_sticky(parts, p));
+            above = true;
+        }
+        if !lists.recent.is_empty() {
+            let parts = self.work_dock_recent(&lists.recent, above, &mut open_above, p, cx);
+            list = list.child(self.dock_sticky(parts, p));
+        }
+        list
+    }
+
     /// An Inbox section (its header first, then its rows) whose header sticks to the top of the
     /// Inbox's list while its rows scroll (sticky_section.rs), with no band fill of its own.
     fn dock_sticky(&self, mut parts: Vec<AnyElement>, p: &ChatAppearance) -> AnyElement {
@@ -492,7 +515,7 @@ impl NativeChatView {
         super::sticky_section::sticky_section(
             header,
             parts,
-            self.board.dock_scroll.clone(),
+            self.inbox_scroll_drawn(),
             px(DOCK_LIST_PAD * s),
         )
         .into_any_element()

@@ -66,12 +66,14 @@ impl NativeChatView {
     /// The Work panel's top: "Add a topic" (a button) at the left, or the "Topic" heading with its
     /// words (or the field rewriting them) under it, and `trailing` (the ×, and List View in the
     /// columns) at the right end. `None` when there is neither a Topic nor anything at the right.
+    /// Without a Topic, `label` stands at the left (the docked panel's Inbox).
     ///
     /// CDXC:Coordinators 2026-12-07 DECISION:
     /// User: "make the add a topic thingy a button left aligned there when he clicks on it turns into a \"Topic\" heading and below it there's text area to type the topic in", and a close button at the panel's top right. Enter or a click elsewhere saves, Escape cancels, as before; a set Topic shows under its heading and a click rewrites it.
     pub(super) fn work_topic_row(
         &self,
         board: &Value,
+        label: Option<AnyElement>,
         trailing: Vec<AnyElement>,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
@@ -97,7 +99,7 @@ impl NativeChatView {
             .flatten();
         let heading = editable && (editing.is_some() || !words.is_empty());
         let lead = if !editable {
-            None
+            label
         } else if heading {
             Some(
                 div()
