@@ -3,7 +3,7 @@
 .gx-one-foot[hidden],.gx-one-line[hidden]{display:none}
 .gx-one-said{flex:1 1 200px;min-width:0}
 .gx-one-acts{display:flex;flex:none;flex-wrap:wrap;justify-content:flex-end;gap:8px 10px;max-width:100%;margin-left:auto}
-.gx-one-foot>.gx-one-state{align-items:baseline}
+.gx-one-foot>.gx-one-state{align-items:baseline;-webkit-user-select:none;user-select:none}
 .gx-one-foot>.gx-one-state:not(.gx-one-finished)::before{position:relative;top:-1px}
 a.gx-one-b{text-decoration:none}
 .gx-one-b{display:inline-flex;flex:none;align-items:center;gap:6px;height:28px;box-sizing:border-box;padding:0 11px;border:1px solid transparent;border-radius:8px;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-text);font:500 13px/1 var(--font-sans);white-space:nowrap;cursor:pointer}
