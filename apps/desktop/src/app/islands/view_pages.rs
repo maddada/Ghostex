@@ -88,6 +88,9 @@ pub(crate) struct ViewPages {
     pub(super) code_runtimes: Vec<SourceCodeServerRuntimeOwner>,
     /// One of `code_runtimes` is in Classic's place while an answer for it is dealt with.
     pub(super) runtime_aside: bool,
+    /// Pending timer deadline and generation for stopping warm-idle local VS Code servers.
+    pub(super) warm_code_runtime_expiry_at: Option<std::time::Instant>,
+    pub(super) warm_code_runtime_expiry_generation: u64,
     /// How often a page was made again because it stayed blank (`open_blank_view_page_again`).
     blank: HashMap<(String, ProjectWorkareaCefSurfaceSlotKey), u8>,
     due: bool,

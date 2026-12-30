@@ -3,9 +3,12 @@
 //! (`source_code_server_runtime`). The strip can have VS Code open for projects on several
 //! computers, so the others are here, and take its place while the app works for one of theirs.
 
+use std::time::{Duration, Instant};
+
 use gpui::Context;
 
 use crate::GhostexGpuiApp;
+use crate::app::consts::SOURCE_CODE_SERVER_WARM_KEEP_ALIVE;
 use crate::app::model::runtime_state::*;
 use crate::app::model::titlebar_mode::*;
 
@@ -120,7 +123,8 @@ impl GhostexGpuiApp {
     }
 
     /// Stops the servers nothing needs: no page of a pane, no page of Classic, and no project of
-    /// `open`.
+    /// `open`. Ready local servers stay warm for `SOURCE_CODE_SERVER_WARM_KEEP_ALIVE` (Q3941) so
+    /// reopens within 10 minutes skip server startup, then stop automatically.
     pub(super) fn stop_code_runtimes_but_of(&mut self, open: Vec<String>, cx: &mut Context<Self>) {
         let mut needed = self.projects_with_code_pages();
         needed.extend(self.projects_with_parked_code_from_flow());
@@ -133,19 +137,79 @@ impl GhostexGpuiApp {
                     .iter()
                     .any(|project| CodeMachine::of_project(project) == machine)
         };
-        self.islands.view_pages.code_runtimes.retain(needs);
+        let mut next_warm_expiry: Option<Duration> = None;
+        let note_warm_expiry = |next: &mut Option<Duration>, remaining: Duration| {
+            *next = Some(next.map_or(remaining, |current| current.min(remaining)));
+        };
+        self.islands.view_pages.code_runtimes.retain_mut(|runtime| {
+            if needs(runtime) {
+                runtime.clear_warm_idle();
+                return true;
+            }
+            let _ = runtime.refresh_child_exit();
+            if let Some(remaining) = runtime.warm_idle_remaining(SOURCE_CODE_SERVER_WARM_KEEP_ALIVE)
+            {
+                note_warm_expiry(&mut next_warm_expiry, remaining);
+                return true;
+            }
+            false
+        });
         let classics = self.project_workarea_runtime_cef_surfaces.keys();
         let classics = classics.copied().any(|slot| slot.is_code_editor());
-        let current = &self.source_code_server_runtime;
         // In Classic, VS Code on screen may still be starting, without a page.
-        if (self.islands_on() || self.active_mode != TitlebarMode::Source)
-            && !current.is_unused()
-            && !needs(current)
-            && !classics
-            && !self.has_parked_code_pages()
-        {
-            self.stop_source_code_server_runtime(cx);
+        let current_needed = !(self.islands_on() || self.active_mode != TitlebarMode::Source)
+            || needs(&self.source_code_server_runtime)
+            || classics
+            || self.has_parked_code_pages();
+        if current_needed {
+            self.source_code_server_runtime.clear_warm_idle();
+        } else if !self.source_code_server_runtime.is_unused() {
+            let _ = self.source_code_server_runtime.refresh_child_exit();
+            if let Some(remaining) = self
+                .source_code_server_runtime
+                .warm_idle_remaining(SOURCE_CODE_SERVER_WARM_KEEP_ALIVE)
+            {
+                note_warm_expiry(&mut next_warm_expiry, remaining);
+            } else {
+                self.stop_source_code_server_runtime(cx);
+            }
         }
+        if let Some(delay) = next_warm_expiry {
+            self.schedule_warm_code_runtime_expiry(delay, cx);
+        }
+    }
+
+    fn schedule_warm_code_runtime_expiry(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        let deadline = Instant::now() + delay;
+        if self
+            .islands
+            .view_pages
+            .warm_code_runtime_expiry_at
+            .is_some_and(|armed| armed <= deadline)
+        {
+            return;
+        }
+        self.islands.view_pages.warm_code_runtime_expiry_generation = self
+            .islands
+            .view_pages
+            .warm_code_runtime_expiry_generation
+            .wrapping_add(1);
+        let generation = self.islands.view_pages.warm_code_runtime_expiry_generation;
+        self.islands.view_pages.warm_code_runtime_expiry_at = Some(deadline);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(delay + Duration::from_millis(100))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.islands.view_pages.warm_code_runtime_expiry_generation != generation {
+                    return;
+                }
+                this.islands.view_pages.warm_code_runtime_expiry_at = None;
+                this.stop_code_runtimes_without_pages(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Every VS Code server of this window but the one in place stops, with its pages: the app
