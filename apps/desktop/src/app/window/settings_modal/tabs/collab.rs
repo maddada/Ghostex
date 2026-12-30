@@ -480,14 +480,14 @@ impl CollabTab {
 
 fn ago(at_ms: i64) -> String {
     let minutes = (chrono::Utc::now().timestamp_millis() - at_ms).max(0) / 60_000;
+    let counted =
+        |text: &str, count: i64| ghostex_i18n::tr_args(text, &[("count", &count.to_string())]);
     match minutes {
-        0 => "just now".to_string(),
-        1..=59 => format!("{minutes} min ago"),
-        60..=1439 => format!("{} h ago", minutes / 60),
-        _ => format!(
-            "{} ago",
-            ghostex_gx_protocol::plural(minutes / 1440, "day", "days")
-        ),
+        0 => ghostex_i18n::tr("just now").to_string(),
+        1..=59 => counted("{count} min ago", minutes),
+        60..=1439 => counted("{count} h ago", minutes / 60),
+        1440..=2879 => ghostex_i18n::tr("1 day ago").to_string(),
+        _ => counted("{count} days ago", minutes / 1440),
     }
 }
 
@@ -496,17 +496,24 @@ impl CollabTab {
     fn log_entries(&self) -> Vec<(String, String, ListItemStatus)> {
         let mut out = Vec::new();
         for entry in &self.log {
-            let guest = entry["guest"].as_str().unwrap_or("A guest");
+            let guest = entry["guest"]
+                .as_str()
+                .unwrap_or(ghostex_i18n::tr("A guest"));
+            let named = |event: &str| ghostex_i18n::tr_args(event, &[("guest", guest)]);
             let text = entry["text"].as_str().unwrap_or_default();
             let short: String = text.chars().take(90).collect();
             let images = entry["images"].as_u64().unwrap_or(0);
             let (title, status, what) = match (entry["event"].as_str(), entry["outcome"].as_str()) {
                 (Some("message"), outcome) => (
                     if short.is_empty() {
-                        format!(
-                            "{guest}: {}",
-                            ghostex_gx_protocol::plural(images, "picture", "pictures")
-                        )
+                        let pictures = match images {
+                            1 => ghostex_i18n::tr("1 picture").to_string(),
+                            count => ghostex_i18n::tr_args(
+                                "{count} pictures",
+                                &[("count", &count.to_string())],
+                            ),
+                        };
+                        format!("{guest}: {pictures}")
                     } else {
                         format!("{guest}: {short}")
                     },
@@ -524,20 +531,25 @@ impl CollabTab {
                         _ => "Not accepted",
                     },
                 ),
-                (Some("joined"), _) => {
-                    (format!("{guest} joined"), ListItemStatus::Neutral, "Joined")
-                }
-                (Some("left"), _) => (format!("{guest} left"), ListItemStatus::Neutral, "Left"),
+                (Some("joined"), _) => (named("{guest} joined"), ListItemStatus::Neutral, "Joined"),
+                (Some("left"), _) => (
+                    named("{guest} left"),
+                    ListItemStatus::Neutral,
+                    "Left the chat",
+                ),
                 (Some("removed"), _) => (
-                    format!("{guest} was removed"),
+                    named("{guest} was removed"),
                     ListItemStatus::Neutral,
                     "Removed and blocked",
                 ),
                 _ => continue,
             };
             let detail = format!(
-                "{what} \u{b7} {} \u{b7} {}",
-                entry["title"].as_str().unwrap_or("A chat"),
+                "{} \u{b7} {} \u{b7} {}",
+                ghostex_i18n::tr(what),
+                entry["title"]
+                    .as_str()
+                    .unwrap_or(ghostex_i18n::tr("A chat")),
                 ago(entry["atMs"].as_i64().unwrap_or_default())
             );
             out.push((title, detail, status));
@@ -549,13 +561,13 @@ impl CollabTab {
     /// fields/log_dialog.rs).
     fn log_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
         let summary = match self.log_entries().into_iter().next() {
-            Some((title, _, _)) => format!("Latest: {title}"),
-            None => "Nothing yet".to_string(),
+            Some((title, _, _)) => ghostex_i18n::tr_args("Latest: {title}", &[("title", &title)]),
+            None => ghostex_i18n::tr("Nothing yet").to_string(),
         };
         let row = settings_log_row(
             p,
             "collab-log-open",
-            "Guest messages log",
+            ghostex_i18n::tr("Guest messages log"),
             summary,
             |page: &mut Self, window, cx| {
                 page.log_dialog = Some(open_log_dialog(window, cx));
