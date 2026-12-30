@@ -222,6 +222,17 @@ const ROW_LINE: f32 = 26.0;
 const ROW_GAP: f32 = 4.0;
 const QUEUE_FOOT: f32 = 6.0;
 const QUEUE_MOST: f32 = 156.0;
+/// The one line a folded queue is.
+const FOLDED_LINE: f32 = 28.0;
+
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User (Q3841): "Phone always folds, computer folds from 3". From three messages on, the queue is
+/// one line that says how many wait, how many are paused and how many were not sent; a click opens
+/// the rows under it and another folds them. The phone's opens in the keyboard's place
+/// (apps/mobile/app, `useQueuePanel.ts`).
+fn queue_folds(messages: usize) -> bool {
+    messages >= 3
+}
 
 /// The six-dot drag grip, also drawn by the Bot automations feed's channels in Manual order.
 pub(crate) fn grip(p: &ChatAppearance) -> AnyElement {
@@ -283,14 +294,80 @@ impl NativeChatView {
     /// How much room `render_queue` takes in the chat box, with the gap under it.
     pub(super) fn queue_height(&self) -> f32 {
         let prompts = self.snapshot["queue"]["prompts"].as_array();
-        let rows = prompts.map_or(0, Vec::len) as f32;
-        if rows == 0.0 {
+        let count = prompts.map_or(0, Vec::len);
+        if count == 0 {
             return 0.0;
         }
+        let (folds, gap) = (queue_folds(count), super::composer_rows::ROW_GAP);
+        let line = if folds { FOLDED_LINE } else { 0.0 };
+        let rows = count as f32;
         // A row has a border over and under its line.
         let all = rows * (ROW_LINE + ROW_GAP) - ROW_GAP + QUEUE_FOOT;
         let s = ChatAppearance::current(&self.snapshot).scale;
-        (all * s + 2.0 * rows).min(QUEUE_MOST * s) + super::composer_rows::ROW_GAP * s
+        if folds && !self.queue_open {
+            return (line + gap) * s;
+        }
+        let between = if folds { ROW_GAP } else { 0.0 };
+        (all * s + 2.0 * rows).min(QUEUE_MOST * s) + (line + between + gap) * s
+    }
+
+    /// The line of a queue that folds, open or not.
+    fn queue_line(&self, prompts: &[Value], p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+        let s = p.scale;
+        let count = |matches: fn(&Value) -> bool| prompts.iter().filter(|row| matches(row)).count();
+        let paused = count(|row| row["paused"] == true);
+        let failed = count(|row| row["state"] == "failed");
+        let words = |template: &'static str, count: usize| {
+            ghostex_i18n::tr_args(template, &[("count", &count.to_string())])
+        };
+        let queued = words("{count} queued", prompts.len());
+        let paused = (paused > 0).then(|| words("{count} paused", paused));
+        let failed = (failed > 0).then(|| words("{count} not sent", failed));
+        let label = (std::iter::once(&queued).chain(&paused).chain(&failed))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let icon = |path: &'static str| {
+            gpui::svg()
+                .path(path)
+                .size(px(14.0 * s))
+                .flex_shrink_0()
+                .text_color(p.muted)
+        };
+        div()
+            .id("native-chat-queue-line")
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .aria_expanded(self.queue_open)
+            .h(px(FOLDED_LINE * s))
+            .w_full()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(7.0 * s))
+            .px(px(6.0 * s))
+            .rounded(px(8.0 * s))
+            .text_size(px(12.0 * s))
+            .line_height(px(20.0 * s))
+            .text_color(p.muted)
+            .whitespace_nowrap()
+            .hover(|style| style.bg(p.foreground.opacity(0.05)))
+            .chat_cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.queue_open = !this.queue_open;
+                cx.notify();
+            }))
+            .child(icon("titlebar/stack-push.svg"))
+            .child(div().text_color(p.foreground).child(queued))
+            .children(paused)
+            .children(failed.map(|failed| div().text_color(gpui::rgb(0xef9999)).child(failed)))
+            .child(div().flex_1())
+            .child(icon(if self.queue_open {
+                "titlebar/chevron-up.svg"
+            } else {
+                "titlebar/chevron-down.svg"
+            }))
+            .into_any_element()
     }
 
     pub(super) fn render_queue(
@@ -301,6 +378,10 @@ impl NativeChatView {
         let prompts = self.snapshot["queue"]["prompts"].as_array()?;
         if prompts.is_empty() {
             return None;
+        }
+        let line = queue_folds(prompts.len()).then(|| self.queue_line(prompts, p, cx));
+        if line.is_some() && !self.queue_open {
+            return line;
         }
         let capabilities = &self.snapshot["queue"]["capabilities"];
         let blocked = self.snapshot["sendBlockedReason"].is_string();
@@ -545,17 +626,27 @@ impl NativeChatView {
                 })
                 .child(line)
         });
+        let list = div()
+            .id("native-chat-queue")
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(ROW_GAP * s))
+            .max_h(px(QUEUE_MOST * s))
+            .pb(px(QUEUE_FOOT * s))
+            .overflow_y_scroll()
+            .children(rows);
+        let Some(line) = line else {
+            return Some(list.into_any_element());
+        };
         Some(
             div()
-                .id("native-chat-queue")
                 .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(ROW_GAP * s))
-                .max_h(px(QUEUE_MOST * s))
-                .pb(px(QUEUE_FOOT * s))
-                .overflow_y_scroll()
-                .children(rows)
+                .child(line)
+                .child(list)
                 .into_any_element(),
         )
     }
