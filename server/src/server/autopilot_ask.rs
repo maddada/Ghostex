@@ -40,7 +40,7 @@ pub(super) enum Handed {
 impl Handed {
     pub(super) fn did(&self, question: &Question) -> String {
         match self {
-            Self::Card => format!("Asked you in its chat: \"{}\"", question.text),
+            Self::Card => format!("Asked you: \"{}\"", question.text),
             Self::Coordinator => {
                 format!(
                     "Handed a question to its coordinator: \"{}\"",
