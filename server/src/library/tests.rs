@@ -390,6 +390,8 @@ fn a_chat_a_guest_once_wrote_in_stays_one() {
         &["Ana (a guest in Ghostex Collab) says: hi", "ok"],
     );
     let own = transcript("own.jsonl", &["What does a guest in Ghostex Collab see?"]);
+    let start = chats::began(&own.path).unwrap();
+    assert_eq!(super::keep::millis(start), 1_798_624_800_000);
     let mut other = rig.chat();
     other.session_id = "s2".into();
     assert!(chats::had_outsiders(rig.keeper(), &rig.chat(), &guest));

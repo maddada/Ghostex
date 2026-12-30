@@ -123,6 +123,9 @@ pub(super) fn take_in(
     since_ms: i64,
 ) {
     chat.has_outsiders |= had_outsiders(keeper, &chat, transcript);
+    if let Some(began) = began(&transcript.path) {
+        chat.created = chat.created.min(began);
+    }
     let known = chat.has_outsiders;
     let rows = readable_rows(rows, &mut chat);
     if chat.has_outsiders && !known {
@@ -135,6 +138,22 @@ pub(super) fn take_in(
             let _ = Keeper { old, ..keeper }.keep(&chat, &found);
         }
     }
+}
+
+/// When the chat's file begins: a chat that was imported or moved here is older than its row.
+pub(super) fn began(transcript: &Path) -> Option<SystemTime> {
+    use std::io::Read as _;
+    let mut head = Vec::new();
+    std::fs::File::open(transcript)
+        .ok()?
+        .take(64 * 1024)
+        .read_to_end(&mut head)
+        .ok()?;
+    let at = head
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .find_map(|row| crate::session_status::parse_iso_ms(row.get("timestamp")?.as_str()?))?;
+    Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(u64::try_from(at).ok()?))
 }
 
 /// Whether someone else than the user ever wrote in this chat, by its whole transcript: a share may
