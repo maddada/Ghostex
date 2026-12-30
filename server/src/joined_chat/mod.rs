@@ -32,6 +32,7 @@
 //! - [`place`]: another project on the same computer (no_project/move_chat.rs moves the row).
 //! - [`computer`]: another computer, `/api/packChatMove` to `/api/finishChatMove`.
 //! - [`open_asks`]: what waits for the user in a chat, which goes along to the other computer.
+//! - [`outside_mark`]: repairs chats that kept an earlier agent's outside folder.
 //! - [`moved_away`]: the closed row such a chat leaves, and what is still sent to it.
 
 pub(crate) mod computer;
@@ -43,6 +44,7 @@ pub(crate) mod lead_in;
 pub(crate) mod leave;
 pub(crate) mod moved_away;
 pub(crate) mod open_asks;
+mod outside_mark;
 pub(crate) mod place;
 pub(crate) mod record;
 pub(crate) mod registry;
@@ -189,9 +191,10 @@ pub(crate) fn write_record(
     repository.update_session(&update)
 }
 
-/// Fills the registry from every session row, at start.
+/// Fills the registry from every session row, at start, and repairs rows an older Ghostex wrote.
 pub(crate) fn load(db: &rusqlite::Connection, server_id: &str) {
     if let Ok(sessions) = DomainRepository::new(db, server_id).list_sessions(None) {
         sessions.iter().for_each(registry::note_session);
+        outside_mark::repair(db, server_id, &sessions);
     }
 }

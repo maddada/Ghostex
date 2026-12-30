@@ -1,15 +1,24 @@
 //! Talking to the agent's process over ACP.
 
+use std::time::Instant;
+
 use super::*;
 
 pub(super) const ACP_LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 pub(super) const ACP_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+const TIMED_OUT_LEAD: &str = "Native host request `";
+
+/// How often a wait for an answer looks whether the agent is still there.
+const ENDED_CHECK_EVERY: Duration = Duration::from_millis(50);
 
 pub(super) struct AcpTransport {
     pub(super) stdin: Mutex<Option<ChildStdin>>,
     next_id: AtomicU64,
     pub(super) pending: Mutex<HashMap<u64, mpsc::Sender<Value>>>,
     spool: Mutex<SpoolWriter>,
+    /// The agent closed its output: nothing answers any more.
+    ended: AtomicBool,
 }
 
 impl AcpTransport {
@@ -19,6 +28,7 @@ impl AcpTransport {
             next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
             spool: Mutex::new(SpoolWriter::open(session_id)),
+            ended: AtomicBool::new(false),
         }
     }
 
@@ -90,34 +100,34 @@ impl AcpTransport {
         timeout: Duration,
     ) -> Result<Value, String> {
         match rx.recv_timeout(timeout) {
-            Ok(resp) => {
-                if let Some(error) = resp.get("error") {
-                    let message =
-                        extract_jsonrpc_error_message(error, "Native host request failed");
-                    // ACP's `auth_required` error code. agy (and other ACP agents) send it with
-                    // wording the sign-in check does not know, so name it, and the failed-start
-                    // and turn notices offer sign-in instead of a generic failure.
-                    let auth_required =
-                        error.get("code").and_then(Value::as_i64) == Some(ACP_AUTH_REQUIRED_CODE);
-                    if auth_required && !super::startup_error::looks_like_auth_error(&message) {
-                        Err(format!("Authentication required: {message}"))
-                    } else {
-                        Err(message)
-                    }
-                } else {
-                    Ok(resp.get("result").cloned().unwrap_or(Value::Null))
-                }
-            }
+            Ok(answer) => read_answer(answer),
             Err(_) => {
-                self.pending
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .remove(&id);
-                Err(format!("Native host request `{method}` timed out."))
+                self.forget(id);
+                Err(timed_out(method))
             }
         }
     }
 
+    fn forget(&self, id: u64) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&id);
+    }
+
+    /// The agent's output has closed, after everything in it was read.
+    pub(super) fn note_ended(&self) {
+        self.ended.store(true, Ordering::Release);
+    }
+
+    pub(super) fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
+    /// One request and its answer. An agent that closes meanwhile ends the wait at once.
+    ///
+    /// CDXC:AgentProviders 2026-12-31 WHY:
+    /// An agent that closed while it opened a saved conversation left the chat on Starting for the whole 90 seconds of `session/load`, and one that closed during `initialize` for 30, though nothing could answer any more.
     pub(super) fn call(
         &self,
         method: &str,
@@ -125,7 +135,25 @@ impl AcpTransport {
         timeout: Duration,
     ) -> Result<Value, String> {
         let (id, rx) = self.start_call(method, params)?;
-        self.finish_call(id, method, rx, timeout)
+        let until = Instant::now() + timeout;
+        loop {
+            // Read before the look for an answer: the last one is in the channel by then.
+            let ended = self.ended();
+            match rx.recv_timeout(
+                ENDED_CHECK_EVERY.min(until.saturating_duration_since(Instant::now())),
+            ) {
+                Ok(answer) => return read_answer(answer),
+                Err(_) if ended => {
+                    self.forget(id);
+                    return Err(format!("The agent closed before it answered `{method}`."));
+                }
+                Err(_) if Instant::now() >= until => {
+                    self.forget(id);
+                    return Err(timed_out(method));
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     pub(super) fn respond_to_agent(&self, rpc_id: Value, result: Value) -> Result<(), String> {
@@ -150,5 +178,32 @@ impl AcpTransport {
         if let Ok(mut spool) = self.spool.lock() {
             spool.append(event);
         }
+    }
+}
+
+/// How a wait for an answer ends that ran out of time.
+fn timed_out(method: &str) -> String {
+    format!("{TIMED_OUT_LEAD}{method}` timed out.")
+}
+
+/// Whether `error` is [`timed_out`], not an agent's own words that end alike.
+pub(super) fn is_timed_out(error: &str) -> bool {
+    error.starts_with(TIMED_OUT_LEAD) && error.ends_with(" timed out.")
+}
+
+/// The result in an agent's answer, or its error in words.
+fn read_answer(answer: Value) -> Result<Value, String> {
+    let Some(error) = answer.get("error") else {
+        return Ok(answer.get("result").cloned().unwrap_or(Value::Null));
+    };
+    let message = extract_jsonrpc_error_message(error, "Native host request failed");
+    // ACP's `auth_required` error code. agy (and other ACP agents) send it with
+    // wording the sign-in check does not know, so name it, and the failed-start
+    // and turn notices offer sign-in instead of a generic failure.
+    let auth_required = error.get("code").and_then(Value::as_i64) == Some(ACP_AUTH_REQUIRED_CODE);
+    if auth_required && !super::startup_error::looks_like_auth_error(&message) {
+        Err(format!("Authentication required: {message}"))
+    } else {
+        Err(message)
     }
 }
