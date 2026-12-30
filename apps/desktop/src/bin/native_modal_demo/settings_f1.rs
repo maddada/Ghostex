@@ -192,25 +192,30 @@ pub(super) enum Answer {
     Reply(Result<Value, String>),
 }
 
+/// `GHOSTEX_NATIVE_MODAL_DEMO_EXTENSIONS_UNREAD=1`, with any `extensions…` state: the app knows the
+/// extensions and reading them again fails, so their cards are locked and the page says why.
+fn unread(state: &str) -> bool {
+    state.starts_with("extensions")
+        && super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_EXTENSIONS_UNREAD") == "1"
+}
+
 /// `extensions-featured-installed`: installs it, and gives the app what it asks at its start
-/// (`read_settings_rail` in app/updates/mod.rs), unless Settings opens before that.
-pub(super) fn prepare(state: &str, known: bool) {
-    if state != "extensions-featured-installed" {
-        return;
+/// (`read_settings_rail` in app/updates/mod.rs), unless Settings opens before that. The same for
+/// [`unread`].
+pub(super) fn prepare(state: &str, app_asked: bool) {
+    let fixture = extensions();
+    let featured_installed = state == "extensions-featured-installed";
+    if featured_installed {
+        let featured = fixture["catalog"]["extensions"]
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["featured"].is_u64()))
+            .map(|entry| entry["name"].clone());
+        rpc(state, "/api/installExtension", &json!({ "id": featured }));
     }
-    let ask = |path: &str, params: Value| match rpc(state, path, &params) {
-        Answer::Reply(answer) => answer.ok(),
-        _ => None,
-    };
-    let featured = extensions()["catalog"]["extensions"]
-        .as_array()
-        .and_then(|entries| entries.iter().find(|entry| entry["featured"].is_u64()))
-        .map(|entry| entry["name"].clone());
-    let installed = ask("/api/installExtension", json!({ "id": featured }));
-    if known && installed.is_some() {
+    if (featured_installed && app_asked) || unread(state) {
         super::super::settings_modal::tabs::extensions::know_extensions(
-            ask("/api/listExtensions", json!({})),
-            ask("/api/extensionsCatalog", json!({ "cached": true })),
+            Some(json!({ "extensions": installed() })),
+            Some(json!({ "catalog": fixture["catalog"], "url": fixture["catalogUrl"] })),
         );
     }
 }
@@ -220,7 +225,9 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
         "/api/listExtensions" | "/api/extensionsCatalog" if state == "extensions-loading" => {
             Answer::Never
         }
-        "/api/listExtensions" | "/api/extensionsCatalog" if state == "extensions-error" => {
+        "/api/listExtensions" | "/api/extensionsCatalog"
+            if state == "extensions-error" || unread(state) =>
+        {
             Answer::Reply(Err("The extension registry could not be read.".to_string()))
         }
         "/api/listExtensions" => Answer::Reply(Ok(json!({ "extensions": installed() }))),
