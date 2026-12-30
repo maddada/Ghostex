@@ -789,6 +789,10 @@ impl GhostexGpuiApp {
         if modal.kind == GpuiAppModalKind::RemoteSetup {
             self.connect_window_gone(cx);
         }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::ThemeEditor {
+            cx.notify();
+        }
         // Quick Access keeps a live controller (quick_access/host.rs); tell it to
         // stop publishing when its window is replaced or dismissed.
         if crate::app::window::quick_access::QuickAccessTabId::from_modal_kind(modal.kind).is_some()

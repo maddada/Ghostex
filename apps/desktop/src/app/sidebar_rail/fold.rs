@@ -261,10 +261,16 @@ impl GhostexGpuiApp {
         gpui::canvas(
             |_, _, _| (),
             move |_, _, window, _| {
+                let down = note.clone();
                 let left = note.clone();
                 window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Capture {
                         note(Some(event.position), window, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        down(Some(event.position), window, cx);
                     }
                 });
                 window.on_mouse_event(move |event: &gpui::MouseExitEvent, phase, window, cx| {
