@@ -18,6 +18,9 @@ use crate::visual_pages::{
     PAGE_VERSION_META_TAG, PUBLISH_VISUAL_PAGE_ENDPOINT, VISUAL_PAGE_MAX_BYTES,
 };
 
+// CDXC:SessionChat 2026-12-30 DECISION (Q3743):
+// User, after one week in which 73% of the page checks agents ran themselves found nothing and `ghostex show` ran the same check again: "Let the agent decide. When it's creating a live page, we say in its instructions that it can look at the page to make sure that it's good, but don't block the agent from sending it without looking first." So no text orders `ghostex visual check` on a page any more (the guide, the builder's next step, these refusals); this command's own check stays and is the one every page passes.
+
 /// Minimum non-whitespace character count for `--allow-broken --reason "..."` so the emergency
 /// skip flag always records a real explanation.
 const MIN_SKIP_REASON_CHARS: usize = 10;
@@ -107,7 +110,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     // `--allow-broken` -> `allowBroken`).
     if !shipped_page && (parsed.flags.contains("noCheck") || parsed.flags.contains("no-check")) {
         return Err(CliError::Other(
-            "--no-check no longer skips the publish check. Fix what fails (run `ghostex visual check <file>`), or for a rare emergency pass --allow-broken --reason \"<why>\"."
+            "--no-check no longer skips the publish check. Fix what it lists and run `ghostex show` again, or for a rare emergency pass --allow-broken --reason \"<why>\"."
                 .to_string(),
         ));
     }
@@ -581,10 +584,10 @@ fn numbers_note(id: &str, result: &Value) -> Option<String> {
 fn refusal_note(blocking: &[String], file: &str, computer: Option<&str>) -> String {
     let check_hint = match computer {
         Some(computer) => format!(
-            "Ask the thread on {computer} to fix these issues, verify with `ghostex visual check {file}`, and publish again."
+            "Ask the thread on {computer} to fix these issues in {file}, then publish again."
         ),
         None => format!(
-            "Fix these issues, verify with `ghostex visual check {file}`, and run `ghostex show` again."
+            "Fix these issues in {file} and run `ghostex show` again; it checks the page itself."
         ),
     };
     let mut note = format!(
@@ -787,7 +790,7 @@ fn remote_page(flags: &Flags, computer: &str, file: &str) -> CliResult<ShowPage>
 /// User: fix pages for phones "for customers and all future inline htmls like we did previously for light dark etc". The kit fits any page, and the agent is told right where it reads `ghostex show`'s result when its page needed fitting, so its next page is written for a phone; `--no-check` skips the check.
 fn phone_note(findings: &[String], file: &str) -> String {
     let mut note = format!(
-        "Responsive fit notes ({}px, {}px, {}px, {}px, and {}px/{}px with text at {:.0}%): the page passed the publish gate, but the kit had to adjust these on narrow screens. Clean them up and verify with `ghostex visual check {file}` when you update the page.",
+        "Responsive fit notes ({}px, {}px, {}px, {}px, and {}px/{}px with text at {:.0}%): the page passed the publish gate, but the kit had to adjust these on narrow screens. Clean them up in {file} when you update the page.",
         visual_page_check::PHONE_WIDTH,
         visual_page_check::SMALL_TABLET_WIDTH,
         visual_page_check::FOLDABLE_WIDTH,
@@ -807,7 +810,7 @@ fn phone_note(findings: &[String], file: &str) -> String {
 /// (visual_page_check/pick_findings.rs `pick_findings`). A warning: the page is published and still works.
 fn picks_note(findings: &[String], file: &str) -> String {
     let mut note = format!(
-        "Pick buttons: the reader cannot pick on the cards (or at all). Fix it, look with `ghostex visual check {file}`, then run ghostex show again and reply with the new block."
+        "Pick buttons: the reader cannot pick on the cards (or at all). Fix it in {file}, then run ghostex show again and reply with the new block."
     );
     for finding in findings {
         note.push_str("\n- ");

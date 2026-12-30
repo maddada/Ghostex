@@ -140,9 +140,8 @@ Rules for every question:
   paste its ` ```visual ` block in your reply, Ghostex puts it in the user's Needs you anyway and
   flags it in `item list --check`. `item wait --on Q<n>` refuses tags that were never sent or are
   already settled.
-- Check a form's block with `ghostex visual check <file>` before sending it; a page gets
-  `ghostex visual check <page.html> --out <file.png>` before the user sees it (put that in the brief of
-  a thread that builds one). `ghostex show` (including `--computer <name>`) repairs safe mechanical
+- Check a form's block with `ghostex visual check <file>` before sending it. A page needs no check of
+  its own, and whoever builds it decides whether to look at it first. `ghostex show` (including `--computer <name>`) repairs safe mechanical
   slips and runs the full six-size layout check, generic-title check and question-placement check
   before publishing, refusing broken pages before printing a card (`--no-check` is refused).
 
