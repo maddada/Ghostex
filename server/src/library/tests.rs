@@ -355,21 +355,30 @@ fn looked_at_pictures_are_working_files_until_they_are_shown() {
 #[test]
 fn only_a_folder_of_its_own_may_be_the_agents_folder() {
     let rig = Rig::new();
-    let home = &rig.paths.home_dir;
+    // Use a non-`/tmp` home so `may_be_agents_folder`'s `/tmp` refusal doesn't shadow valid paths.
+    let placed_home = if cfg!(windows) {
+        PathBuf::from(r"C:\Users\ghostex-test")
+    } else {
+        PathBuf::from("/Users/ghostex-test")
+    };
+    let placed = crate::paths::get_gxserver_paths(Some(placed_home.clone()));
     for folder in [
-        home.clone(),
-        home.join(".ssh"),
-        home.join("Library"),
+        placed_home.clone(),
+        placed_home.join(".ssh"),
+        placed_home.join("Library"),
         PathBuf::from("/"),
         PathBuf::from("/etc/agents"),
+        PathBuf::from("/tmp/agents"),
     ] {
-        assert!(place::refusal(&rig.paths, &folder).is_some(), "{folder:?}");
+        assert!(place::refusal(&placed, &folder).is_some(), "{folder:?}");
     }
-    assert_eq!(place::refusal(&rig.paths, &home.join("Agents")), None);
+    assert_eq!(place::refusal(&placed, &placed_home.join("Agents")), None);
     assert_eq!(
-        place::refusal(&rig.paths, &home.join("Documents/From agents")),
+        place::refusal(&placed, &placed_home.join("Documents/From agents")),
         None
     );
+    let home = &rig.paths.home_dir;
+    assert_eq!(place::refusal(&rig.paths, &home.join("Agents")), None);
     let project = [serde_json::json!({ "path": rig.project })];
     for folder in [rig.project.join("files"), home.join("work")] {
         assert!(place::project_refusal(&folder, home, &project).is_some());
