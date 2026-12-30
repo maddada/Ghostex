@@ -5,6 +5,7 @@ use super::super::super::fields::{FoldFrame, FoldRow, settings_fold_row, setting
 use super::super::super::page::PageBlock;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
+use super::super::super::store::store_gxserver_rpc;
 use super::ProjectsTab;
 use super::value_row::{
     EditRow, TextKind, TextSpec, ValueRow, edit_row, first_line, page_action, row_button,
@@ -14,6 +15,7 @@ use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
 };
 use serde_json::json;
+use std::time::Duration;
 
 /// The fold's section in the settings catalog, and its place on the page for links.
 pub(super) const SECTION: &str = "everyProject";
@@ -37,15 +39,17 @@ enum SharedValue {
     WorktreesFolder,
     ProjectsFolder,
     ChatsFolder,
+    AgentsFolder,
     FilesFolders,
 }
 
-const ALL: [SharedValue; 6] = [
+const ALL: [SharedValue; 7] = [
     SharedValue::WorktreeCommand,
     SharedValue::DocsFolder,
     SharedValue::WorktreesFolder,
     SharedValue::ProjectsFolder,
     SharedValue::ChatsFolder,
+    SharedValue::AgentsFolder,
     SharedValue::FilesFolders,
 ];
 
@@ -71,6 +75,8 @@ impl SharedValue {
             Self::ProjectsFolder => "defaultProjectsFolder",
             // CDXC:Projects 2026-12-15 SEE-ALSO: server/src/no_project/project.rs `place_home_cwd` starts new No project chats here (GitHub #1610).
             Self::ChatsFolder => "noProjectChatsFolder",
+            // SEE-ALSO: server/src/library/place.rs, which also refuses a folder it can't be.
+            Self::AgentsFolder => ghostex_settings_catalog::help::AGENTS_FOLDER_SETTING,
             Self::FilesFolders => "manageAdditionalDocsFolders",
         }
     }
@@ -82,6 +88,7 @@ impl SharedValue {
             Self::WorktreesFolder => "New worktrees go in",
             Self::ProjectsFolder => "New projects go in",
             Self::ChatsFolder => "Chats without a project start in",
+            Self::AgentsFolder => "Files from agents go in",
             Self::FilesFolders => "Folders Files looks for docs in",
         }
     }
@@ -104,6 +111,9 @@ impl SharedValue {
             Self::ChatsFolder => {
                 "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder."
             }
+            Self::AgentsFolder => {
+                "Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library."
+            }
             Self::FilesFolders => {
                 "The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them."
             }
@@ -117,6 +127,7 @@ impl SharedValue {
             Self::WorktreesFolder => "/data/worktrees",
             Self::ProjectsFolder => "~/dev",
             Self::ChatsFolder => "~/Scratch",
+            Self::AgentsFolder => "~/Agents",
             Self::FilesFolders => "plans, my documents, folders/folder name",
         }
     }
@@ -129,6 +140,7 @@ impl SharedValue {
             Self::WorktreesFolder => "Beside the project",
             Self::ProjectsFolder => "The folder your current project is in",
             Self::ChatsFolder => "Your home folder",
+            Self::AgentsFolder => "Agents, in your home folder",
             Self::FilesFolders => FILES_FOLDERS,
         }
     }
@@ -154,6 +166,38 @@ impl ProjectsTab {
                 store.update_setting(key, json!(value), cx);
             }
         });
+    }
+
+    /// Saves the folder agents' files go to, once gxserver said that it can be one.
+    fn save_agents_folder(&mut self, key: String, folder: String, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        store_gxserver_rpc(
+            &self.store.clone(),
+            "/api/readAgentsFolder",
+            json!({ "folder": folder.clone() }),
+            Duration::from_secs(15),
+            move |answer, cx| {
+                let _ = this.update(cx, |tab, cx| {
+                    // Typed on, or closed, meanwhile.
+                    if tab.typed(&key).as_deref() != Some(folder.as_str()) {
+                        return;
+                    }
+                    let problem = match answer {
+                        Ok(answer) => answer["problem"]
+                            .as_str()
+                            .map(|problem| ghostex_i18n::tr(problem).to_string()),
+                        Err(error) => Some(error),
+                    };
+                    if problem.is_none() {
+                        tab.save_setting(SharedValue::AgentsFolder.setting(), folder, cx);
+                        tab.close_text(&key, cx);
+                    }
+                    tab.agents_folder_problem = problem;
+                    cx.notify();
+                });
+            },
+            cx,
+        );
     }
 
     /// The rows a search leaves on screen (all of them while not searching).
@@ -241,9 +285,17 @@ impl ProjectsTab {
         let save = {
             let key = key.to_string();
             page_action(move |tab, _window, cx| {
-                if let Some(text) = tab.typed(&key) {
+                let text = tab.typed(&key);
+                if let (SharedValue::AgentsFolder, Some(folder)) = (value, text.as_deref())
+                    && !folder.is_empty()
+                {
+                    tab.save_agents_folder(key.clone(), folder.to_string(), cx);
+                    return;
+                }
+                if let Some(text) = text {
                     tab.save_setting(value.setting(), text, cx);
                 }
+                tab.agents_folder_problem = None;
                 tab.close_text(&key, cx);
             })
         };
@@ -258,10 +310,18 @@ impl ProjectsTab {
         );
         let cancel = {
             let key = key.to_string();
-            page_action(move |tab, _window, cx| tab.close_text(&key, cx))
+            page_action(move |tab, _window, cx| {
+                tab.agents_folder_problem = None;
+                tab.close_text(&key, cx)
+            })
         };
-        let note = (value == SharedValue::FilesFolders)
-            .then(|| ghostex_i18n::tr("Always: docs, artifacts, ai, tmp").to_string());
+        let note = match value {
+            SharedValue::FilesFolders => {
+                Some(ghostex_i18n::tr("Always: docs, artifacts, ai, tmp").to_string())
+            }
+            SharedValue::AgentsFolder => self.agents_folder_problem.clone(),
+            _ => None,
+        };
         edit_row(
             p,
             EditRow {

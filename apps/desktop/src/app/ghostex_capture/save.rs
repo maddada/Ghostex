@@ -65,6 +65,16 @@ fn next_path(directory: &Path, edited: bool) -> PathBuf {
     path
 }
 
+/// Hands a saved picture to the Library (server/src/library/http.rs `saveToLibrary`), which keeps
+/// a copy in the Agents folder. The picture here stays what the chats and the editor use.
+pub(crate) fn keep_in_library(path: &Path, cx: &mut gpui::App) {
+    let params = serde_json::json!({ "path": path.to_string_lossy() });
+    cx.spawn(async move |_| {
+        let _ = crate::app::gx_store::gx_rpc(None, "/api/saveToLibrary", params).await;
+    })
+    .detach();
+}
+
 /// Writes `image` as a new PNG in the screenshots folder and returns its path.
 pub(crate) fn save_png(image: &RgbaImage, edited: bool) -> Result<PathBuf, String> {
     let directory =

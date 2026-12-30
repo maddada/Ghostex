@@ -64,6 +64,8 @@ pub(crate) struct ProjectsTab {
     every_project: bool,
     /// Whether the "For every project" fold is open.
     shared_open: bool,
+    /// Why the folder typed for agents' files can't be it.
+    agents_folder_problem: Option<String>,
     /// The rows open for editing. They stay as they are while another project's page is open.
     text_edits: HashMap<String, TextEdit>,
     view_drafts: HashMap<String, ViewDraft>,
@@ -93,6 +95,7 @@ impl ProjectsTab {
             expanded_worktrees: HashSet::new(),
             every_project: false,
             shared_open: false,
+            agents_folder_problem: None,
             text_edits: HashMap::new(),
             view_drafts: HashMap::new(),
             file_drafts: HashMap::new(),

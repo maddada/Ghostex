@@ -252,13 +252,21 @@ impl GhostexGpuiApp {
 
     /// The picture for the prompt: the original file when nothing changed, else an edited copy.
     /// A chat box picture has none: it goes back to its chat from memory.
-    fn ghostex_capture_editor_file(&mut self, image: &RgbaImage, edited: bool) -> Option<PathBuf> {
+    fn ghostex_capture_editor_file(
+        &mut self,
+        image: &RgbaImage,
+        edited: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
         let original = self.ghostex_capture.editor.as_ref()?.original.clone()?;
         if !edited {
             return Some(original);
         }
         match save::save_png(image, true) {
-            Ok(path) => Some(path),
+            Ok(path) => {
+                save::keep_in_library(&path, cx);
+                Some(path)
+            }
             Err(_) => Some(original),
         }
     }
@@ -270,7 +278,7 @@ impl GhostexGpuiApp {
         source: EditSource,
         cx: &mut Context<Self>,
     ) {
-        let path = self.ghostex_capture_editor_file(&image, edited);
+        let path = self.ghostex_capture_editor_file(&image, edited, cx);
         // Closing remembers the frame, so the target is taken out only after it.
         self.remember_ghostex_capture_editor_frame(cx);
         let Some(editor) = self.ghostex_capture.editor.take() else {
@@ -305,7 +313,7 @@ impl GhostexGpuiApp {
         edited: bool,
         cx: &mut Context<Self>,
     ) {
-        let _ = self.ghostex_capture_editor_file(&image, edited);
+        let _ = self.ghostex_capture_editor_file(&image, edited, cx);
         let mut png = Vec::new();
         if image
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
