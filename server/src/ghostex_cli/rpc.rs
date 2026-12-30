@@ -763,13 +763,23 @@ fn retry_while_busy(
         }
         if !refused && repeat_safe.is_none() {
             // Ask once whether this gxserver answers a repeat from the first run. A health check
-            // that does not answer either means it is still busy: wait and ask again.
+            // that does not answer either means it is still busy: wait and ask again with backoff.
             match fetch_gxserver_health(target, 5_000) {
                 Ok(Some(health)) => {
                     repeat_safe = Some(answers_repeats(&health) || reads_only(pathname))
                 }
                 Ok(None) => repeat_safe = Some(reads_only(pathname)),
-                Err(_) => {}
+                Err(error) => {
+                    // Refused after a timeout means gxserver restarted; the lost run may already
+                    // have applied, so do not spin or retry.
+                    let msg = error.to_string().to_ascii_lowercase();
+                    if local
+                        && timed_out
+                        && (msg.contains("connection refused") || msg.contains("connection failed"))
+                    {
+                        return outcome;
+                    }
+                }
             }
             if repeat_safe == Some(false) {
                 return outcome;
@@ -782,7 +792,7 @@ fn retry_while_busy(
             );
             said_busy = true;
         }
-        if refused {
+        if refused || repeat_safe.is_none() {
             std::thread::sleep(pause.min(left));
             pause = (pause * 2).min(Duration::from_secs(4));
         }
@@ -1978,6 +1988,7 @@ fn run_gxserver_ssh_command(
     command: &[String],
     flags: &Flags,
 ) -> Result<(String, String), SshCommandFailure> {
+    const MAX_SSH_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
     let timeout_ms = flags
         .number("sshCommandTimeoutMs")
         .map(|value| value as u64)
@@ -1998,47 +2009,54 @@ fn run_gxserver_ssh_command(
             });
         }
     };
+    // Drain stdout and stderr concurrently while waiting so >64 KiB output cannot deadlock the
+    // SSH child on a full OS pipe buffer until the timeout kills it.
+    let stdout_handle = child.stdout.take().map(|reader| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = reader.take(MAX_SSH_OUTPUT_BYTES).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|reader| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = reader.take(MAX_SSH_OUTPUT_BYTES).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut stdout = String::new();
-                let mut stderr = String::new();
-                if let Some(mut reader) = child.stdout.take() {
-                    let _ = reader.read_to_string(&mut stdout);
-                }
-                if let Some(mut reader) = child.stderr.take() {
-                    let _ = reader.read_to_string(&mut stderr);
-                }
-                if status.success() {
-                    return Ok((stdout, stderr));
-                }
-                return Err(SshCommandFailure {
-                    not_found: false,
-                    stderr,
-                    stdout,
-                });
-            }
+            Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(SshCommandFailure {
-                        not_found: false,
-                        stderr: String::new(),
-                        stdout: String::new(),
-                    });
+                    break None;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {
-                return Err(SshCommandFailure {
-                    not_found: false,
-                    stderr: String::new(),
-                    stdout: String::new(),
-                });
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
             }
         }
+    };
+    let stdout = stdout_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    match status {
+        Some(status) if status.success() => Ok((stdout, stderr)),
+        _ => Err(SshCommandFailure {
+            not_found: false,
+            stderr,
+            stdout,
+        }),
     }
 }
 
