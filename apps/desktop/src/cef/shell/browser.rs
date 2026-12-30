@@ -522,6 +522,9 @@ impl CefBrowser {
             if windowless {
                 host.set_windowless_frame_rate(OFFSCREEN_FRAME_RATE);
                 view.frame_rate().note_load_activity(&browser);
+                if view.frame_rate().external_begin_frame() {
+                    note_page_asked_for_frames(browser.identifier());
+                }
             } else {
                 #[cfg(target_os = "macos")]
                 {

@@ -3,7 +3,7 @@
 //!
 //! CDXC:Browser 2026-12-30 WHY:
 //! GitHub #3371 and the second half of #3353: Chromium draws nothing for a hidden page, so on a tab behind another one `Page.captureScreenshot` waited for a frame that never came and timed out, and each press waited 5 seconds and was then given up, so `ghostex_click` fell back to the script click, which opens no new tab. Only the commands in `needs_frames` wake a page, so a hidden page costs nothing while no agent asks. The first of them (and what follows it) waits `WAKE_SETTLE_MS` for Chromium to notice, and the page sleeps again `SLEEP_AFTER_MS` after the last answer, so one click or sized screenshot is one waking.
-//! The page still counts as hidden everywhere in Ghostex (`cef_native_view_is_hidden`, `CefBrowser::is_shown`): it takes no keyboard focus, raises no panel, and its popups open behind. The user never sees it: on Windows and macOS its view is shown `OUT_OF_SIGHT` to the left, where the window clips it; on Linux its window stays unmapped, since Chromium there only follows the window's state (`set_native_view_asleep`); a windowless page is only told it is shown, and GPUI does not draw it.
+//! The page still counts as hidden everywhere in Ghostex (`cef_native_view_is_hidden`, `CefBrowser::is_shown`): it takes no keyboard focus, raises no panel, and its popups open behind. The user never sees it: on Windows and macOS its view is shown `OUT_OF_SIGHT` to the left, where the window clips it; on Linux its window stays unmapped, since Chromium there only follows the window's state (`set_native_view_asleep`); a windowless page is told it is shown and asked for its frames here, since the element that asks for them otherwise is not on screen.
 //! SEE-ALSO: apps/desktop/src/cef/shell/devtools_relay.rs (`send_to_page`, `RelayObserver`), apps/desktop/src/cef/shell/browser.rs (`set_visible`, `set_bounds`), apps/desktop/src/cef/shell/agent_page_size.rs (a page on screen that an agent resizes).
 use super::*;
 use cef::post_delayed_task;
@@ -15,6 +15,8 @@ const WAKE_SETTLE_MS: i64 = 100;
 const SLEEP_AFTER_MS: i64 = 1_000;
 /// The longest a page stays awake for a command it never answers.
 const ANSWER_WAIT_MS: i64 = 15_000;
+/// How often a woken windowless page is asked for a frame, where Chromium draws one only when asked.
+const FRAME_EVERY_MS: i64 = 16;
 /// How far left of its place a woken page's view is shown, in GPUI logical pixels: past any
 /// window, and within the 16-bit coordinates of Windows' messages at 400%.
 #[cfg(not(target_os = "linux"))]
@@ -25,6 +27,8 @@ const OUT_OF_SIGHT: f64 = 0.0;
 
 struct AwakePage {
     browser: cef::Browser,
+    /// This waking, so a late timer of an earlier one of the same page does nothing.
+    id: u64,
     /// Commands waiting for Chromium to notice the page is awake; `None` once they were sent.
     queued: Option<Vec<(u64, String)>>,
     /// Relay ids of the waking commands the page has not answered.
@@ -34,6 +38,8 @@ struct AwakePage {
 }
 
 thread_local! {
+    /// Windowless pages Chromium draws only when asked (`PageFrameRate::external_begin_frame`).
+    static ASKED_FOR_FRAMES: RefCell<HashSet<c_int>> = RefCell::new(HashSet::new());
     static AWAKE: RefCell<HashMap<c_int, AwakePage>> = RefCell::new(HashMap::new());
     static NEXT_WAKE_GENERATION: Cell<u64> = const { Cell::new(1) };
 }
@@ -88,11 +94,13 @@ pub(crate) fn wake_and_send_to_page(
         relay_send_to_page(session, message);
         return;
     }
+    let id = next_wake_generation();
     AWAKE.with(|awake| {
         awake.borrow_mut().insert(
             browser_id,
             AwakePage {
                 browser: browser.clone(),
+                id,
                 queued: Some(vec![(session, message.to_string())]),
                 unanswered: HashSet::new(),
                 generation: next_wake_generation(),
@@ -100,9 +108,12 @@ pub(crate) fn wake_and_send_to_page(
         )
     });
     draw_out_of_sight(browser, true);
-    let mut task = GhostexAgentPageWakeFlush::new(browser_id);
+    let mut task = GhostexAgentPageWakeFlush::new(browser_id, id);
     if post_delayed_task(ThreadId::UI, Some(&mut task), WAKE_SETTLE_MS) == 0 {
-        flush_waking_page(browser_id);
+        flush_waking_page(browser_id, id);
+    }
+    if ASKED_FOR_FRAMES.with(|pages| pages.borrow().contains(&browser_id)) {
+        ask_for_frame(browser_id, id);
     }
 }
 
@@ -171,6 +182,7 @@ pub(crate) fn end_agent_page_wake(browser_id: c_int) -> bool {
 /// The page closed: its view is gone or going, so nothing is put back.
 pub(crate) fn forget_agent_page_wake(browser_id: c_int) {
     // Dropped after the borrow: the last reference to a browser may run its own teardown.
+    ASKED_FOR_FRAMES.with(|pages| pages.borrow_mut().remove(&browser_id));
     let forgotten = AWAKE.with(|awake| awake.borrow_mut().remove(&browser_id));
     drop(forgotten);
 }
@@ -206,11 +218,12 @@ fn sleep_now(browser_id: c_int, generation: u64) {
 }
 
 /// Chromium had its moment to notice: the commands that waited go to the page.
-fn flush_waking_page(browser_id: c_int) {
+fn flush_waking_page(browser_id: c_int, id: u64) {
     let Some(queued) = AWAKE.with(|awake| {
         awake
             .borrow_mut()
             .get_mut(&browser_id)
+            .filter(|page| page.id == id)
             .and_then(|page| page.queued.take())
     }) else {
         return;
@@ -220,6 +233,30 @@ fn flush_waking_page(browser_id: c_int) {
     for (session, message) in queued {
         relay_send_to_page(session, &message);
     }
+}
+
+/// `browser_id`'s page is windowless and drawn only when asked, which its element does while it is
+/// on screen.
+pub(crate) fn note_page_asked_for_frames(browser_id: c_int) {
+    ASKED_FOR_FRAMES.with(|pages| pages.borrow_mut().insert(browser_id));
+}
+
+/// Asks a woken page for its next frame, and again until it sleeps.
+fn ask_for_frame(browser_id: c_int, id: u64) {
+    let Some(browser) = AWAKE.with(|awake| {
+        awake
+            .borrow()
+            .get(&browser_id)
+            .filter(|page| page.id == id)
+            .map(|page| page.browser.clone())
+    }) else {
+        return;
+    };
+    if let Some(host) = browser.host() {
+        host.send_external_begin_frame();
+    }
+    let mut task = GhostexAgentPageFrame::new(browser_id, id);
+    post_delayed_task(ThreadId::UI, Some(&mut task), FRAME_EVERY_MS);
 }
 
 /// Lets Chromium draw a hidden page where nobody sees it, or stops it again.
@@ -244,11 +281,25 @@ fn draw_out_of_sight(browser: &cef::Browser, awake: bool) {
 wrap_task! {
     struct GhostexAgentPageWakeFlush {
         browser_id: c_int,
+        id: u64,
     }
 
     impl Task {
         fn execute(&self) {
-            flush_waking_page(self.browser_id);
+            flush_waking_page(self.browser_id, self.id);
+        }
+    }
+}
+
+wrap_task! {
+    struct GhostexAgentPageFrame {
+        browser_id: c_int,
+        id: u64,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            ask_for_frame(self.browser_id, self.id);
         }
     }
 }
