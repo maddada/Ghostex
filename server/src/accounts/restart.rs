@@ -299,7 +299,7 @@ fn typed_resume_command(
             command,
         );
     }
-    if command.len() <= TYPED_COMMAND_LIMIT {
+    if command.len() <= TYPED_COMMAND_LIMIT && !command.contains('\n') {
         return Ok((command, TempFilesGuard(Vec::new())));
     }
     let dir = state.paths.root_dir.join("account-switch");
