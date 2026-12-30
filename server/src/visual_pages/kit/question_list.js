@@ -1,9 +1,9 @@
 /* The list of all questions at the right edge of a page (kit/question_list.css).
    CDXC:LivePages 2026-12-26 DECISION: User, on the page "Live pages: section headings have numbers": "please i want on the right side of the live page on desktop especially ability to hover there to see all the questions and which answers so i click to go to one live page please". So a mark for each question stands in the page's empty right edge, and the pointer or the Tab key there opens the list: number of the section, title, the answer so far. A click goes to the question.
-   Where the marks have no room (a narrow window, a page whose content reaches the edge) or there is no hover (a phone), the count in the bar ("2 of 5 answered") is a button that opens the same list; never both. One question has no list: there is nowhere to go.
+   Where the marks have no room (a narrow window, a page whose content reaches the edge) or there is no hover (a phone), the marks are left out. The count in the bar ("2 of 5 answered") is a button that opens the same list, with "Clear" as its last line (`foot`, the 2026-12-30 DECISION in kit/clear_picks.js); until that day it was one only where the marks had no room. One question has no marks: there is nowhere to go.
    All it shows is read from the page as it stands, so a reader of a shared page sees nothing here that the page does not show them, and a question the page keeps hidden is left out.
    CDXC:LivePages 2026-12-30 DECISION: User, with a picture of the marks: "these ones here shouldn't be showing as not answered when i first open if they are answered / also need arrow above and below to jump between qs". So a mark says "open" only once the answers are known (`waiting`, a visitor's own answers that are still being fetched), and an arrow above and one below the marks go to the question before and after. Their tooltip has only the hotkey (`keys`), and the arrows stand still, faded where there is nowhere to go, as the chat's minimap has them (apps/desktop/src/app/native_chat/minimap.rs `minimap_arrow`).
-   `host` is what setup.js lends: `place` (kit/steady.js), `count` the bar's count, `panels` what opens from the bar, `suggested(q)` a pick that is only the page's so far, `sent(q)` a card that went on its own, `closed()` a page that takes no answers any more, `waiting()` a page whose answers are not here yet, `went(q)` the reader went to a question. */
+   `host` is what setup.js lends: `place` (kit/steady.js), `count` the bar's count, `panels` what opens from the bar, `suggested(q)` a pick that is only the page's so far, `sent(q)` a card that went on its own, `closed()` a page that takes no answers any more, `waiting()` a page whose answers are not here yet, `went(q)` the reader went to a question, `foot(after)` makes the list's last line. */
 function questionList(questions,host){
   var html=document.documentElement,count=host.count,box=el("div"),rail=el("button","gx-ql-rail"),list=el("div","gx-ql-list"),rows=[],now=null,held=null,mode="",isOpen=false,timer=0,due=0,sizing=0,marked=null,markTimer=0;
   /* The marks need this much of the page's own margin, which is 24px at its smallest beside a mouse. */
@@ -14,6 +14,9 @@ function questionList(questions,host){
   var up=arrow("up","Previous question",-1),down=arrow("down","Next question",1);
   box.append(up,rail,down);
   document.querySelector(".gx-bar-line").after(box);
+  var foot=host.foot?host.foot(function(){close(true);}):null;
+  /* Opened from the count, not from the marks. */
+  function fromCount(){return list.parentNode===host.panels;}
   function arrow(name,words,by){
     var b=el("button","gx-ql-step gx-ql-"+name);b.type="button";b.setAttribute("aria-label",words);
     b.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+(by<0?"m6 15 6-6 6 6":"m6 9 6 6 6-6")+'"/></svg>';
@@ -75,7 +78,7 @@ function questionList(questions,host){
     var wait=host.waiting(),there=questions.filter(kept);
     if(there.length!==rows.length||rows.some(function(r,i){return r.q!==there[i];})){
       var old=rows,had=document.activeElement;rows=there.map(function(q){return old.filter(function(r){return r.q===q;})[0]||rowFor(q);});
-      rail.replaceChildren.apply(rail,rows.map(function(r){return r.mark;}));list.replaceChildren.apply(list,rows.map(function(r){return r.row;}));
+      rail.replaceChildren.apply(rail,rows.map(function(r){return r.mark;}));list.replaceChildren.apply(list,rows.map(function(r){return r.row;}).concat(foot||[]));
       rail.style.setProperty("--gx-ql-count",rows.length);if(list.contains(had))had.focus({preventScroll:true});
       size();
     }
@@ -118,25 +121,26 @@ function questionList(questions,host){
     marked=to;void to.offsetWidth;to.classList.add("gx-ql-here");markTimer=setTimeout(function(){to.classList.remove("gx-ql-here");marked=null;},2400);
     /* The keyboard goes along; the pointer's list stays open while the pointer is on it, for the next one. */
     if(byKey){if(!to.hasAttribute("tabindex"))to.tabIndex=-1;to.focus({preventScroll:true});}
-    if(byKey||mode==="bar")close();
+    if(byKey||fromCount())close();
   }
-  function open(focus){
-    clearTimeout(timer);if(!isOpen){draw();isOpen=true;list.classList.add("gx-on");[rail,count].forEach(function(b){b.setAttribute("aria-expanded","true");});if(now)reveal(now.row);}
+  function open(focus,counted){
+    var home=counted?host.panels:box;clearTimeout(timer);if(list.parentNode!==home){close();home.append(list);}
+    if(!isOpen){draw();isOpen=true;list.classList.add("gx-on");(counted?count:rail).setAttribute("aria-expanded","true");if(now)reveal(now.row);}
     if(focus&&now)now.row.focus({preventScroll:true});
   }
   function close(back){
     clearTimeout(timer);if(!isOpen)return;isOpen=false;
-    if(back&&list.contains(document.activeElement)){var to=mode==="bar"?count:rail;quiet=true;to.focus({preventScroll:true});quiet=false;}
+    if(back&&list.contains(document.activeElement)){var to=fromCount()?count:rail;quiet=true;to.focus({preventScroll:true});quiet=false;}
     list.classList.remove("gx-on");[rail,count].forEach(function(b){b.setAttribute("aria-expanded","false");});
   }
   var quiet=false;
-  rail.addEventListener("pointerenter",function(e){if(mode!=="edge"||e.pointerType==="touch"||e.buttons)return;clearTimeout(timer);timer=setTimeout(open,isOpen?0:80);});
-  box.addEventListener("pointerleave",function(){if(mode!=="edge")return;clearTimeout(timer);timer=setTimeout(function(){if(!list.contains(document.activeElement)||!document.activeElement.matches(":focus-visible"))close();},220);});
+  rail.addEventListener("pointerenter",function(e){if(mode!=="edge"||e.pointerType==="touch"||e.buttons)return;clearTimeout(timer);timer=setTimeout(function(){open();},isOpen?0:80);});
+  box.addEventListener("pointerleave",function(){if(mode!=="edge"||fromCount()){clearTimeout(timer);return;}clearTimeout(timer);timer=setTimeout(function(){if(!list.contains(document.activeElement)||!document.activeElement.matches(":focus-visible"))close();},220);});
   rail.addEventListener("focus",function(){if(!quiet&&rail.matches(":focus-visible"))open();});
   rail.addEventListener("click",function(e){open(!e.detail);});
-  box.addEventListener("focusout",function(e){if(mode==="edge"&&!box.contains(e.relatedTarget)&&!box.matches(":hover"))close();});
-  count.addEventListener("click",function(e){if(mode!=="bar")return;if(isOpen)close();else open(!e.detail&&document.activeElement===count);});
-  count.addEventListener("keydown",function(e){if(mode==="bar"&&(e.key==="Enter"||e.key===" ")&&!e.repeat){e.preventDefault();e.stopPropagation();count.click();}});
+  box.addEventListener("focusout",function(e){if(mode==="edge"&&!fromCount()&&!box.contains(e.relatedTarget)&&!box.matches(":hover"))close();});
+  count.addEventListener("click",function(e){if(!mode)return;if(isOpen&&fromCount())close();else open(!e.detail&&document.activeElement===count,true);});
+  count.addEventListener("keydown",function(e){if(mode&&(e.key==="Enter"||e.key===" ")&&!e.repeat){e.preventDefault();e.stopPropagation();count.click();}});
   list.addEventListener("keydown",function(e){
     var step=e.key==="ArrowDown"?1:e.key==="ArrowUp"?-1:0,i=rows.map(function(r){return r.row;}).indexOf(document.activeElement);
     if(e.key==="Home"||e.key==="End")i=e.key==="Home"?0:rows.length-1;else if(!step||i<0)return;else i=Math.max(0,Math.min(rows.length-1,i+step));
@@ -171,12 +175,12 @@ function questionList(questions,host){
   function size(){
     clearTimeout(sizing);
     var free=rows.length>1&&!(window.matchMedia&&matchMedia("(pointer:coarse)").matches)&&html.getAttribute("data-gx-bar")!=="bottom"&&innerHeight>=LOW?margin():0;
-    var next=rows.length<2?"":free>=ROOM?"edge":"bar";
+    var next=!rows.length||rows.length<2&&!foot?"":free>=ROOM?"edge":"bar";
     if(next==="edge")box.style.setProperty("--gx-ql-right",Math.max(4,Math.min(12,Math.floor((free-16)/2)))+"px");
     if(next===mode)return;
-    close();mode=next;box.hidden=mode!=="edge";if(mode==="edge")box.append(list);else host.panels.append(list);
+    close();mode=next;box.hidden=mode!=="edge";(mode==="edge"?box:host.panels).append(list);
     /* A class, for the bar redraws on one (kit/send_bar.js); its items() hands a count that opens the list to the app's window as a button. */
-    var pressed=mode==="bar";
+    var pressed=!!mode;
     if(pressed){count.setAttribute("role","button");count.tabIndex=0;count.setAttribute("aria-haspopup","true");count.setAttribute("aria-expanded","false");count.setAttribute("data-gx-tip","All questions");}
     else ["role","tabindex","aria-haspopup","aria-expanded","data-gx-tip"].forEach(function(a){count.removeAttribute(a);});
     count.classList.toggle("gx-opens",pressed);
